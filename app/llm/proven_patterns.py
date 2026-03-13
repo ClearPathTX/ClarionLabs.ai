@@ -72,52 +72,32 @@ def _fetch_change_learnings(
     limit: int,
 ) -> List[Dict]:
     """Fetch from ml_change_learnings with tier priority."""
-    # Check if tiered columns exist (added in migration 044)
-    try:
-        has_tiers = db.execute(text(
-            "SELECT 1 FROM information_schema.columns "
-            "WHERE table_name = 'ml_change_learnings' AND column_name = 'learning_tier'"
-        )).fetchone() is not None
-    except Exception:
-        has_tiers = False
+    clauses = ["(learning_tier = 'global' AND organization_id = '__global__')"]
+    params: dict = {"min_confidence": min_confidence, "limit": limit}
 
-    if has_tiers:
-        clauses = ["(learning_tier = 'global' AND organization_id = '__global__')"]
-        params: dict = {"min_confidence": min_confidence, "limit": limit}
+    if industry:
+        clauses.append("(learning_tier = 'industry' AND industry = :industry)")
+        params["industry"] = industry
+    if organization_id:
+        clauses.append("(learning_tier = 'account' AND organization_id = :org_id)")
+        params["org_id"] = str(organization_id)
 
-        if industry:
-            clauses.append("(learning_tier = 'industry' AND industry = :industry)")
-            params["industry"] = industry
-        if organization_id:
-            clauses.append("(learning_tier = 'account' AND organization_id = :org_id)")
-            params["org_id"] = str(organization_id)
+    where_tiers = " OR ".join(clauses)
 
-        where_tiers = " OR ".join(clauses)
-
-        rows = db.execute(text(
-            "SELECT pattern, success_count, avg_impact_score, confidence, learning_tier"
-            " FROM ml_change_learnings"
-            " WHERE confidence >= :min_confidence"
-            " AND (" + where_tiers + ")"
-            " ORDER BY"
-            " CASE learning_tier"
-            " WHEN 'account' THEN 0"
-            " WHEN 'industry' THEN 1"
-            " ELSE 2"
-            " END,"
-            " avg_impact_score DESC"
-            " LIMIT :limit"
-        ), params).fetchall()
-    else:
-        # Fallback: no tier columns (pre-migration 044)
-        params = {"min_confidence": min_confidence, "limit": limit}
-        rows = db.execute(text("""
-            SELECT pattern, success_count, avg_impact_score, confidence, 'global' as learning_tier
-            FROM ml_change_learnings
-            WHERE confidence >= :min_confidence
-            ORDER BY avg_impact_score DESC
-            LIMIT :limit
-        """), params).fetchall()
+    rows = db.execute(text(
+        "SELECT pattern, success_count, avg_impact_score, confidence, learning_tier"
+        " FROM ml_change_learnings"
+        " WHERE confidence >= :min_confidence"
+        " AND (" + where_tiers + ")"
+        " ORDER BY"
+        " CASE learning_tier"
+        " WHEN 'account' THEN 0"
+        " WHEN 'industry' THEN 1"
+        " ELSE 2"
+        " END,"
+        " avg_impact_score DESC"
+        " LIMIT :limit"
+    ), params).fetchall()
 
     return [
         {
@@ -140,52 +120,32 @@ def _fetch_search_term_learnings(
     limit: int,
 ) -> List[Dict]:
     """Fetch from search_term_learnings with tier priority."""
-    # Check if tiered columns exist (they may not if migration hasn't run)
-    try:
-        has_tiers = db.execute(text(
-            "SELECT 1 FROM information_schema.columns "
-            "WHERE table_name = 'search_term_learnings' AND column_name = 'learning_tier'"
-        )).fetchone() is not None
-    except Exception:
-        has_tiers = False
+    clauses = ["(learning_tier = 'global' AND organization_id = '__global__')"]
+    params: dict = {"min_confidence": min_confidence, "limit": limit}
 
-    if has_tiers:
-        clauses = ["(learning_tier = 'global' AND organization_id = '__global__')"]
-        params: dict = {"min_confidence": min_confidence, "limit": limit}
+    if industry:
+        clauses.append("(learning_tier = 'industry' AND industry = :industry)")
+        params["industry"] = industry
+    if organization_id:
+        clauses.append("(learning_tier = 'account' AND organization_id = :org_id)")
+        params["org_id"] = str(organization_id)
 
-        if industry:
-            clauses.append("(learning_tier = 'industry' AND industry = :industry)")
-            params["industry"] = industry
-        if organization_id:
-            clauses.append("(learning_tier = 'account' AND organization_id = :org_id)")
-            params["org_id"] = str(organization_id)
+    where_tiers = " OR ".join(clauses)
 
-        where_tiers = " OR ".join(clauses)
-
-        rows = db.execute(text(
-            "SELECT pattern, measured_count, avg_impact, confidence, learning_tier"
-            " FROM search_term_learnings"
-            " WHERE confidence >= :min_confidence"
-            " AND (" + where_tiers + ")"
-            " ORDER BY"
-            " CASE learning_tier"
-            " WHEN 'account' THEN 0"
-            " WHEN 'industry' THEN 1"
-            " ELSE 2"
-            " END,"
-            " avg_impact DESC"
-            " LIMIT :limit"
-        ), params).fetchall()
-    else:
-        # Fallback: no tier columns
-        params = {"min_confidence": min_confidence, "limit": limit}
-        rows = db.execute(text("""
-            SELECT pattern, measured_count, avg_impact, confidence, 'global' as learning_tier
-            FROM search_term_learnings
-            WHERE confidence >= :min_confidence
-            ORDER BY avg_impact DESC
-            LIMIT :limit
-        """), params).fetchall()
+    rows = db.execute(text(
+        "SELECT pattern, measured_count, avg_impact, confidence, learning_tier"
+        " FROM search_term_learnings"
+        " WHERE confidence >= :min_confidence"
+        " AND (" + where_tiers + ")"
+        " ORDER BY"
+        " CASE learning_tier"
+        " WHEN 'account' THEN 0"
+        " WHEN 'industry' THEN 1"
+        " ELSE 2"
+        " END,"
+        " avg_impact DESC"
+        " LIMIT :limit"
+    ), params).fetchall()
 
     return [
         {
