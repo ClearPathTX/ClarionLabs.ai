@@ -299,7 +299,8 @@ def _fetch_digest_data(
             COUNT(CASE WHEN admitted = true THEN 1 END) AS admit_count
         FROM crm_enhancement
         WHERE lead_created_at >= :start_date AND lead_created_at <= :end_date
-    """), {"start_date": start_date, "end_date": end_date}).fetchone()
+          AND organization_id = :org_id
+    """), {"start_date": start_date, "end_date": end_date, "org_id": org_id}).fetchone()
 
     if crm_row and crm_row[0]:
         data["crm"] = {
@@ -316,7 +317,8 @@ def _fetch_digest_data(
             COUNT(CASE WHEN admitted = true THEN 1 END) AS admit_count
         FROM power_dialer_leads
         WHERE created_time >= :start_date AND created_time <= :end_date
-    """), {"start_date": start_date, "end_date": end_date}).fetchone()
+          AND organization_id = :org_id
+    """), {"start_date": start_date, "end_date": end_date, "org_id": org_id}).fetchone()
 
     if meta_leads_row and meta_leads_row[0]:
         data["meta_leads"] = {

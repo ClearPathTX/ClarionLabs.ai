@@ -40,8 +40,7 @@ const SERVICE_META: Record<string, {
   borderColor: string
   description: string
   connectionType: 'oauth' | 'api_key' | 'token'
-  oauthService?: 'google-ads' | 'meta-ads' | 'salesforce'
-  autoConnected?: boolean
+  oauthService?: 'google-ads' | 'ga4' | 'meta-ads' | 'salesforce'
 }> = {
   google_ads: {
     name: 'Google Ads',
@@ -61,7 +60,7 @@ const SERVICE_META: Record<string, {
     borderColor: 'border-orange-500/20',
     description: 'Web analytics & properties',
     connectionType: 'oauth',
-    autoConnected: true,
+    oauthService: 'ga4',
   },
   meta_ads: {
     name: 'Meta Ads',
@@ -406,7 +405,7 @@ export const ConnectionsPanel = () => {
                   </div>
                   <p className="text-xs text-gray-500 mt-0.5">{meta.description}</p>
                 </div>
-                {!hasConnections && !meta.autoConnected && (
+                {!hasConnections && (
                   <Button
                     variant="secondary"
                     size="sm"
@@ -422,9 +421,6 @@ export const ConnectionsPanel = () => {
                     )}
                     Connect
                   </Button>
-                )}
-                {!hasConnections && meta.autoConnected && (
-                  <span className="text-[11px] text-gray-600">Auto-connects with Google Ads</span>
                 )}
               </div>
 
@@ -599,8 +595,8 @@ export const ConnectionsPanel = () => {
                               </div>
                             </div>
 
-                            {/* Actions (hidden for auto-connected services) */}
-                            {!meta.autoConnected && (
+                            {/* Actions */}
+                            {(
                               <div className="flex items-center gap-1 flex-shrink-0">
                                 <button
                                   onClick={() => handleConnect(serviceKey, conn.id)}
@@ -649,8 +645,8 @@ export const ConnectionsPanel = () => {
                     )
                   })}
 
-                  {/* Add another connection (not for auto-connected services) */}
-                  {!meta.autoConnected && (
+                  {/* Add another connection */}
+                  {(
                     <div className="border-t border-navy-700/20 px-5 py-2.5">
                       <button
                         onClick={() => handleConnect(serviceKey)}

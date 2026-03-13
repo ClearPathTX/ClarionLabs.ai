@@ -43,6 +43,9 @@ class KeywordFetcherMixin:
                 KeywordPerformance.date <= end_date
             )
 
+            if getattr(self, 'organization_id', None):
+                query = query.filter(KeywordPerformance.organization_id == self.organization_id)
+
             if campaign_ids:
                 query = query.filter(KeywordPerformance.campaign_id.in_(campaign_ids))
 

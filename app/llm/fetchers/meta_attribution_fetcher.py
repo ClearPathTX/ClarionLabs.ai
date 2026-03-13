@@ -63,6 +63,8 @@ class MetaAttributionFetcherMixin:
                 PowerDialerLead.campaign_id.isnot(None),
             )
 
+            if getattr(self, 'organization_id', None):
+                lead_query = lead_query.filter(PowerDialerLead.organization_id == self.organization_id)
             if campaign_ids:
                 lead_query = lead_query.filter(PowerDialerLead.campaign_id.in_(campaign_ids))
             elif account_ids:
@@ -191,6 +193,8 @@ class MetaAttributionFetcherMixin:
                 PowerDialerLead.ad_id.isnot(None),
             )
 
+            if getattr(self, 'organization_id', None):
+                ad_query = ad_query.filter(PowerDialerLead.organization_id == self.organization_id)
             if campaign_ids:
                 ad_query = ad_query.filter(PowerDialerLead.campaign_id.in_(campaign_ids))
 
@@ -271,6 +275,8 @@ class MetaAttributionFetcherMixin:
                 MetaAdsInsightsDaily.date >= start_date,
                 MetaAdsInsightsDaily.date <= end_date,
             )
+            if getattr(self, 'organization_id', None):
+                ads_query = ads_query.filter(MetaAdsInsightsDaily.organization_id == self.organization_id)
             if account_ids:
                 ads_query = ads_query.filter(MetaAdsInsightsDaily.account_id.in_(account_ids))
             if campaign_ids:
@@ -290,6 +296,8 @@ class MetaAttributionFetcherMixin:
                 PowerDialerLead.created_time >= start_date,
                 PowerDialerLead.created_time <= end_date,
             )
+            if getattr(self, 'organization_id', None):
+                leads_query = leads_query.filter(PowerDialerLead.organization_id == self.organization_id)
             if campaign_ids:
                 leads_query = leads_query.filter(PowerDialerLead.campaign_id.in_(campaign_ids))
 

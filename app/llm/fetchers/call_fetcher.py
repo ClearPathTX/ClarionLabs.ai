@@ -37,6 +37,10 @@ class CallFetcherMixin:
                 CallLevelData.call_datetime < end_date + timedelta(days=1)
             ]
 
+            # Tenant isolation — defense-in-depth alongside RLS
+            if getattr(self, 'organization_id', None):
+                base_date_filter.append(CallLevelData.organization_id == self.organization_id)
+
             # Compute raw total (all event types) before applying qualified filter
             raw_query = self.db.query(func.count(CallLevelData.call_id)).filter(*base_date_filter)
             if campaign_ids:
@@ -234,7 +238,14 @@ class CallFetcherMixin:
                         'keyword': c.keyword,
                         'search_term': c.search_term,
                         'landing_page_url': c.landing_page_url,
-                        'tracking_number': getattr(c, 'tracking_number', None),
+                        'tracking_number': c.tracking_number,
+                        'tracking_source': c.tracking_source,
+                        'source': c.source,
+                        'ctm_account_id': c.ctm_account_id,
+                        'ring_time': c.ring_time,
+                        'talk_time': c.talk_time,
+                        'is_first_call': c.is_first_call,
+                        'agent_name': c.agent_name,
                         'city': c.city,
                         'state': c.state,
                     }
@@ -266,6 +277,10 @@ class CallFetcherMixin:
             'city': CallLevelData.city,
             'zip_code': CallLevelData.zip_code,
             'campaign': CallLevelData.campaign_id,
+            'tracking_source': CallLevelData.tracking_source,
+            'tracking_number': CallLevelData.tracking_number,
+            'source': CallLevelData.source,
+            'agent_name': CallLevelData.agent_name,
         }
 
         group_columns = []
@@ -363,6 +378,19 @@ class CallFetcherMixin:
             logger.info("Fetching call attribution chains")
 
             campaign_clause = " AND cld.campaign_id = ANY(:campaign_ids)" if campaign_ids else ""
+            org_filter_cld = ""
+            org_filter_crm = ""
+            params = {
+                "start_date": start_date,
+                "end_date_exclusive": end_date + timedelta(days=1),
+            }
+            if campaign_ids:
+                params["campaign_ids"] = campaign_ids
+            if getattr(self, 'organization_id', None):
+                org_filter_cld = " AND cld.organization_id = :org_id"
+                org_filter_crm = " AND crm.organization_id = :org_id"
+                params["org_id"] = self.organization_id
+
             query_str = (
                 "SELECT"
                 " cld.keyword,"
@@ -376,19 +404,17 @@ class CallFetcherMixin:
                 " AVG(cld.call_duration_seconds) AS avg_call_duration"
                 " FROM call_level_data cld"
                 " LEFT JOIN crm_enhancement crm ON cld.gclid = crm.gclid AND crm.gclid IS NOT NULL"
+                + org_filter_crm +
                 " WHERE cld.call_datetime >= :start_date"
                 " AND cld.call_datetime < :end_date_exclusive"
                 " AND cld.gclid IS NOT NULL"
-                + campaign_clause +
+                + campaign_clause
+                + org_filter_cld +
                 " GROUP BY cld.keyword, cld.searchterm, cld.landing_page_url, cld.campaign_id"
                 " ORDER BY admitted DESC, leads_from_calls DESC, total_calls DESC"
                 " LIMIT 50"
             )
-            rows = self.db.execute(sa_text(query_str), {
-                "start_date": start_date,
-                "end_date_exclusive": end_date + timedelta(days=1),
-                **({"campaign_ids": campaign_ids} if campaign_ids else {}),
-            }).fetchall()
+            rows = self.db.execute(sa_text(query_str), params).fetchall()
 
             results = []
             for row in rows:

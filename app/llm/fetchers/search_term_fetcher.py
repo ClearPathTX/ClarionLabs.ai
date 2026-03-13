@@ -51,6 +51,9 @@ class SearchTermFetcherMixin:
                 SearchTermPerformance.ad_network_type == 'SEARCH'  # KEY FILTER: Match dashboard
             )
 
+            if getattr(self, 'organization_id', None):
+                query = query.filter(SearchTermPerformance.organization_id == self.organization_id)
+
             if campaign_ids:
                 query = query.filter(SearchTermPerformance.campaign_id.in_(campaign_ids))
 
@@ -175,6 +178,9 @@ class SearchTermFetcherMixin:
                 SearchTermKeywordRecommendation.opportunity_score.desc()
             )
 
+            if getattr(self, 'organization_id', None):
+                query = query.filter(SearchTermKeywordRecommendation.organization_id == self.organization_id)
+
             if campaign_ids:
                 query = query.filter(SearchTermKeywordRecommendation.campaign_id.in_(campaign_ids))
 
@@ -227,6 +233,9 @@ class SearchTermFetcherMixin:
             ).order_by(
                 SearchTermNegativeKeywordRecommendation.risk_score.desc()
             )
+
+            if getattr(self, 'organization_id', None):
+                query = query.filter(SearchTermNegativeKeywordRecommendation.organization_id == self.organization_id)
 
             if campaign_ids:
                 query = query.filter(SearchTermNegativeKeywordRecommendation.campaign_id.in_(campaign_ids))

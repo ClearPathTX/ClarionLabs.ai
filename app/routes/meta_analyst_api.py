@@ -317,7 +317,8 @@ async def generate_smart_meta_insights(
             return await _fetch_call_notes_insights(
                 user_message=request.message,
                 marketing_db=marketing_db,
-                days=request.days
+                days=request.days,
+                organization_id=ctx.org_id,
             )
 
         # Validate and get accessible account IDs
@@ -663,7 +664,8 @@ Overall Statistics:
 async def _fetch_call_notes_insights(
     user_message: str,
     marketing_db: Session,
-    days: int = 30
+    days: int = 30,
+    organization_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Fetch call notes data and generate insights using Claude.
@@ -708,7 +710,8 @@ async def _fetch_call_notes_insights(
                 top_k=10,
                 similarity_threshold=0.65,
                 days=days,
-                admitted_filter=None  # Include both admitted and non-admitted
+                admitted_filter=None,  # Include both admitted and non-admitted
+                organization_id=organization_id,
             )
             logger.info(f"✓ Found {len(rag_search_results)} semantically similar call notes")
 
@@ -718,7 +721,8 @@ async def _fetch_call_notes_insights(
                 days=days,
                 similarity_threshold=0.75,
                 min_cluster_size=10,
-                admitted_filter=None
+                admitted_filter=None,
+                organization_id=organization_id,
             )
             logger.info(f"✓ Found {len(rag_clusters)} semantic clusters")
 
@@ -912,7 +916,8 @@ async def analyze_call_notes(
         result = await _fetch_call_notes_insights(
             user_message=request.message,
             marketing_db=marketing_db,
-            days=request.days
+            days=request.days,
+            organization_id=ctx.org_id,
         )
 
         logger.info(f"Call notes analysis generated for user {current_user.id}")
@@ -1326,6 +1331,17 @@ async def compare_creatives(
 
     Each creative should include s3_path OR (account_id + image_hash).
     """
+    # Validate SaaS user access to all accounts referenced in creatives
+    if current_user.user_type == "saas":
+        connected_accounts = get_saas_user_meta_accounts(app_db, current_user.id)
+        for creative in request.creatives:
+            acct = creative.get("account_id")
+            if acct and acct not in connected_accounts:
+                raise HTTPException(
+                    status_code=403,
+                    detail="You don't have access to this Meta Ads account."
+                )
+
     try:
         logger.info(f"Creative comparison request from user {current_user.id}: {len(request.creatives)} creatives")
 
@@ -1366,6 +1382,15 @@ async def quick_score_creative(
 
     Suitable for batch processing and leaderboards.
     """
+    # Validate SaaS user access to the account
+    if current_user.user_type == "saas":
+        connected_accounts = get_saas_user_meta_accounts(app_db, current_user.id)
+        if request.account_id not in connected_accounts:
+            raise HTTPException(
+                status_code=403,
+                detail="You don't have access to this Meta Ads account."
+            )
+
     try:
         logger.info(f"Quick score request for {request.account_id}/{request.image_hash}")
 

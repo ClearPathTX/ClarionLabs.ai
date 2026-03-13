@@ -229,6 +229,10 @@ class ParsedQuery:
     include_demographics: bool = False
     include_creatives: bool = False
     include_ads: bool = False
+    include_ga4: bool = False
+    include_salesforce: bool = False
+    include_ctm: bool = False
+    include_cross_attribution: bool = False
     confidence: float = 1.0
     ambiguity: Optional[str] = None
     suggested_clarification: Optional[str] = None
@@ -251,6 +255,10 @@ class ParsedQuery:
             "include_demographics": self.include_demographics,
             "include_creatives": self.include_creatives,
             "include_ads": self.include_ads,
+            "include_ga4": self.include_ga4,
+            "include_salesforce": self.include_salesforce,
+            "include_ctm": self.include_ctm,
+            "include_cross_attribution": self.include_cross_attribution,
             "confidence": self.confidence,
             "ambiguity": self.ambiguity,
             "suggested_clarification": self.suggested_clarification,
@@ -287,7 +295,7 @@ class ParsedQuery:
         # - date: Recoverable with defaults, higher threshold
         # - timeout/error: Always clarify
         thresholds = {
-            "facility": 0.75,       # Facility ambiguity is critical
+            "facility": 0.75,       # Account ambiguity is critical
             "date": 0.85,           # Date ambiguity is recoverable
             "metric": 0.90,         # Metrics have good defaults
             "intent": 0.80,         # Intent ambiguity - standard threshold
@@ -307,7 +315,7 @@ CRITICAL: Return ONLY valid JSON. No markdown, no explanation, just the JSON obj
 
 JSON SCHEMA:
 {{
-  "facilities": ["ONLY facilities EXPLICITLY mentioned - use EXACT names from AVAILABLE ACCOUNTS"],
+  "facilities": ["ONLY accounts EXPLICITLY mentioned - use EXACT names from AVAILABLE ACCOUNTS"],
   "metrics": {metrics_list},
   "date_range": {{
     "type": "relative|absolute",
@@ -317,7 +325,7 @@ JSON SCHEMA:
   }},
   "intent": "performance|comparison|troubleshooting|recommendation|creative_analysis|audience_analysis|cost_analysis|search",
   "comparison": {{
-    "type": "facility_vs_facility|time_period|platform|null",
+    "type": "account_vs_account|time_period|platform|null",
     "entities": ["entities being compared"]
   }},
   "include_demographics": true/false,
@@ -325,6 +333,10 @@ JSON SCHEMA:
   "include_ads": true/false,
   "include_keywords": true/false,
   "include_search_terms": true/false,
+  "include_ga4": true/false,
+  "include_salesforce": true/false,
+  "include_ctm": true/false,
+  "include_cross_attribution": true/false,
   "confidence": 0.0-1.0,
   "ambiguity": "facility|date|metric|intent|null",
   "suggested_clarification": "question if ambiguous, else null",
@@ -336,10 +348,10 @@ JSON SCHEMA:
 === CRITICAL RULES ===
 
 1. SEARCH QUERIES (NEW - HIGHEST PRIORITY):
-   When user is SEARCHING for something across facilities, use intent: "search"
+   When user is SEARCHING for something across accounts, use intent: "search"
 
-   SEARCH PATTERNS - DO NOT ask for facility clarification:
-   - "which facility has..." → intent: "search", extract search_term
+   SEARCH PATTERNS - DO NOT ask for account clarification:
+   - "which account has..." → intent: "search", extract search_term
    - "find the creative named..." → intent: "search", search_type: "creative"
    - "where is the ad called..." → intent: "search", search_type: "ad"
    - "who has a campaign named..." → intent: "search", search_type: "campaign"
@@ -347,20 +359,20 @@ JSON SCHEMA:
 
    For search queries:
    - facilities: [] (empty - we search ALL)
-   - ambiguity: null (NOT "facility" - user wants to FIND which facility)
+   - ambiguity: null (NOT "facility" - user wants to FIND which account)
    - confidence: 0.9+ (search intent is clear)
    - search_term: extract the exact name being searched for
    - search_type: "creative", "campaign", "ad", or "adset"
 
-2. FACILITY MATCHING (FOR NON-SEARCH QUERIES):
-   ONLY return facilities that are EXPLICITLY mentioned in the query.
-   - If user says "all facilities" or "every facility" → return EMPTY list [], ambiguity: null, confidence: 0.9
+2. ACCOUNT MATCHING (FOR NON-SEARCH QUERIES):
+   ONLY return accounts that are EXPLICITLY mentioned in the query.
+   - If user says "all accounts" or "every account" or "all facilities" or "every facility" → return EMPTY list [], ambiguity: null, confidence: 0.9
    - If the query is an INVENTORY/OVERVIEW query (see patterns below) → return EMPTY list [], ambiguity: null, confidence: 0.85
-   - If user mentions NO facility AND query asks about a SPECIFIC metric/performance context → return EMPTY list [] and set ambiguity: "facility"
-   - NEVER infer or guess facilities. Only match what's explicitly stated.
+   - If user mentions NO account AND query asks about a SPECIFIC metric/performance context → return EMPTY list [] and set ambiguity: "facility"
+   - NEVER infer or guess accounts. Only match what's explicitly stated.
 
-   INVENTORY/OVERVIEW PATTERNS (do NOT ask for facility clarification):
-   These queries ask "what do I have" or "show everything" — they want ALL facilities:
+   INVENTORY/OVERVIEW PATTERNS (do NOT ask for account clarification):
+   These queries ask "what do I have" or "show everything" — they want ALL accounts:
    - "what do I have running" / "what ads do I have" / "what campaigns are running"
    - "what google ads do I have" / "what facebook ads do I have"
    - "show me all my campaigns" / "show all campaigns" / "list my campaigns"
@@ -403,7 +415,7 @@ JSON SCHEMA:
    - type: "absolute", start_date: "YYYY-MM-DD", end_date: "YYYY-MM-DD"
 
 4. INTENT DETECTION:
-   - "which facility has", "find the", "where is", "locate" → "search" (PRIORITY)
+   - "which account has", "find the", "where is", "locate" → "search" (PRIORITY)
    - "how is X doing", "performance", "stats", "metrics" → "performance"
    - "compare", "vs", "versus", "which is better" → "comparison"
    - "why", "what's wrong", "problem", "issue", "worst" → "troubleshooting"
@@ -413,30 +425,35 @@ JSON SCHEMA:
 5. TYPO TOLERANCE:
    Handle common typos: "performnce" → performance, "lst" → last, "wek" → week
 
-6. CONFIDENCE SCORING:
-   - 0.95-1.0: Facility explicitly named, date clear, intent obvious
-   - 0.85-0.94: Minor typos but facility identifiable, OR inventory/overview query (all facilities intent)
-   - 0.70-0.84: Facility mentioned but slightly ambiguous
-   - 0.50-0.69: Clearly asking about a SPECIFIC facility's performance but NO facility named → set ambiguity: "facility"
+6. DATA SOURCE FLAGS:
+   - include_salesforce: Set true when query mentions salesforce, sf leads, sf status, pipeline (in Salesforce context), opportunities, deals, win rate, revenue forecast, sf campaigns
+   - include_ctm: Set true when query mentions tracking sources, tracking numbers, call sources, CTM, phone routing
+   - include_cross_attribution: Set true when query mentions attribution chain, gclid, end to end, ad to revenue, full funnel (cross-system), google to salesforce
+
+7. CONFIDENCE SCORING:
+   - 0.95-1.0: Account explicitly named, date clear, intent obvious
+   - 0.85-0.94: Minor typos but account identifiable, OR inventory/overview query (all accounts intent)
+   - 0.70-0.84: Account mentioned but slightly ambiguous
+   - 0.50-0.69: Clearly asking about a SPECIFIC account's performance but NO account named → set ambiguity: "facility"
    - <0.50: Cannot understand query → set ambiguity
 
    KEY DISTINCTION:
    - "What do I have running?" = inventory query → confidence: 0.85, no ambiguity (wants all)
-   - "How is performance?" = performance query for unknown facility → confidence: 0.55, ambiguity: "facility"
+   - "How is performance?" = performance query for unknown account → confidence: 0.55, ambiguity: "facility"
 
-7. METRICS ({platform}-specific):
+8. METRICS ({platform}-specific):
 {metrics_rules}
 
 EXAMPLES:
 - "spark leads yesterday" → facilities: ["Spark to Recovery"], date_range.value: "yesterday"
 - "Forward Recovery and Flagler last week" → facilities: ["Forward Recovery", "Flagler"], date_range.value: "last_7_days"
-- "How are all facilities doing?" → facilities: [], ambiguity: null, confidence: 0.9, date_range.value: "last_30_days"
+- "How are all accounts doing?" → facilities: [], ambiguity: null, confidence: 0.9, date_range.value: "last_30_days"
 - "What google ads do I have running currently?" → facilities: [], ambiguity: null, confidence: 0.85, date_range.value: "last_30_days"
 - "What campaigns are active?" → facilities: [], ambiguity: null, confidence: 0.85
 - "Show me all my campaigns" → facilities: [], ambiguity: null, confidence: 0.9
 - "How is performance?" → facilities: [], ambiguity: "facility", confidence: 0.5
 - "Show me performance" → facilities: [], ambiguity: "facility", confidence: 0.5
-- "which facility has a creative named Image Ad 5" → intent: "search", search_type: "creative", search_term: "Image Ad 5", facilities: [], ambiguity: null
+- "which account has a creative named Image Ad 5" → intent: "search", search_type: "creative", search_term: "Image Ad 5", facilities: [], ambiguity: null
 - "find the campaign called Summer Promo" → intent: "search", search_type: "campaign", search_term: "Summer Promo"
 - "where is the ad named Lead Gen V2" → intent: "search", search_type: "ad", search_term: "Lead Gen V2"
 - "how many leads from meta" → facilities: [], ambiguity: null, confidence: 0.85, date_range.value: "last_30_days", metrics: ["leads"]
@@ -460,7 +477,7 @@ PLATFORM_METRICS = {
    - "admission rate", "admit rate", "conversion to admit" → admission_rate"""
     },
     "google": {
-        "list": '["cost", "conversions", "cpa", "roas", "clicks", "impressions", "ctr", "quality_score", "keywords", "search_terms", "admits", "admissions", "cost_per_admit", "admission_rate"]',
+        "list": '["cost", "conversions", "cpa", "roas", "clicks", "impressions", "ctr", "quality_score", "keywords", "search_terms", "admits", "admissions", "cost_per_admit", "admission_rate", "website", "landing_pages", "traffic_sources", "bounce_rate", "sessions", "page_views", "referrers", "scroll_depth", "events", "user_types", "hourly_patterns", "site_search", "engagement", "acquisition", "salesforce_leads", "salesforce_pipeline", "salesforce_campaigns", "sf_status", "tracking_sources", "tracking_numbers", "call_sources", "cross_attribution", "full_funnel", "gclid_chain", "ad_to_revenue", "opportunities", "win_rate", "revenue", "forecast"]',
         "rules": """   - "CPA", "cost per conversion", "cost per acquisition" → cpa
    - "ROAS", "return on ad spend", "return" → roas
    - "CTR", "click rate", "click through" → ctr
@@ -471,7 +488,36 @@ PLATFORM_METRICS = {
    - "search terms", "search queries", "what people searched" → search_terms
    - "admits", "admissions", "admitted", "admission count" → admits
    - "cost per admit", "cost per admission" → cost_per_admit
-   - "admission rate", "admit rate", "conversion to admit" → admission_rate"""
+   - "admission rate", "admit rate", "conversion to admit" → admission_rate
+   - "website", "site performance", "web analytics", "GA4" → website
+   - "landing pages", "landing page performance" → landing_pages
+   - "traffic sources", "where traffic comes from", "channels" → traffic_sources
+   - "bounce rate", "bounces" → bounce_rate
+   - "sessions", "visits", "website visits" → sessions
+   - "page views", "pageviews", "pages viewed" → page_views
+   - "referrers", "referral sources", "referring sites" → referrers
+   - "scroll depth", "how far people scroll" → scroll_depth
+   - "events", "site events", "key events" → events
+   - "user types", "new vs returning", "returning users" → user_types
+   - "hourly patterns", "time of day", "peak hours" → hourly_patterns
+   - "site search", "on-site search", "what people search on site" → site_search
+   - "engagement", "engagement rate", "user engagement" → engagement
+   - "acquisition", "user acquisition", "new user sources" → acquisition
+   - "salesforce leads", "sf leads", "sf lead status" → salesforce_leads
+   - "salesforce pipeline", "sf pipeline", "pipeline stages" → salesforce_pipeline
+   - "salesforce campaigns", "sf campaigns" → salesforce_campaigns
+   - "sf status", "salesforce status" → sf_status
+   - "tracking sources", "call tracking sources", "CTM sources" → tracking_sources
+   - "tracking numbers", "call tracking numbers" → tracking_numbers
+   - "call sources", "where calls come from" → call_sources
+   - "cross attribution", "attribution chain" → cross_attribution
+   - "full funnel", "end to end", "ad to revenue" → full_funnel
+   - "gclid", "gclid chain", "click chain" → gclid_chain
+   - "ad to revenue", "spend to revenue" → ad_to_revenue
+   - "opportunities", "deals", "open deals" → opportunities
+   - "win rate", "close rate" → win_rate
+   - "revenue", "total revenue", "deal value" → revenue
+   - "forecast", "revenue forecast", "pipeline forecast" → forecast"""
     }
 }
 
@@ -534,12 +580,12 @@ class SmartQueryParser:
         """Record response time for adaptive timeout calculation (shared across instances)."""
         SmartQueryParser._shared_response_times.append(elapsed)
 
-    def _get_facility_aliases_text(self, organization_id: Optional[str] = None, db=None) -> str:
+    def _get_account_aliases_text(self, organization_id: Optional[str] = None, db=None) -> str:
         """
-        Generate facility aliases text from FacilityRegistry.
+        Generate account aliases text from FacilityRegistry.
 
         Uses org-scoped registry when organization_id is provided so only
-        that org's facility aliases appear in the Claude system prompt.
+        that org's account aliases appear in the Claude system prompt.
 
         Returns formatted string like:
         - "spark", "s2r" → Spark to Recovery
@@ -601,7 +647,7 @@ class SmartQueryParser:
             ])
 
             # Get facility variations from org-scoped registry for better matching
-            facility_aliases = self._get_facility_aliases_text(organization_id=organization_id, db=db)
+            facility_aliases = self._get_account_aliases_text(organization_id=organization_id, db=db)
 
             context_summary = ""
             if conversation_context:
@@ -638,12 +684,12 @@ PREVIOUS CONTEXT:
 AVAILABLE ACCOUNTS:
 {account_list}
 
-FACILITY ALIASES (use these to match abbreviations/typos to proper names):
+ACCOUNT ALIASES (use these to match abbreviations/typos to proper names):
 {facility_aliases}
 {campaign_map_text}{context_summary}
 USER QUERY: "{sanitized_query}"
 
-IMPORTANT: Only return facilities that are EXPLICITLY mentioned. "spark" = "Spark to Recovery", "flaggler" = "Flagler", etc.
+IMPORTANT: Only return accounts that are EXPLICITLY mentioned. "spark" = "Spark to Recovery", "flaggler" = "Flagler", etc.
 
 Parse this query and return ONLY the JSON:"""
 
@@ -913,7 +959,7 @@ Parse this query and return ONLY the JSON:"""
         # Ensure intent has a valid value (Claude might return null for unrelated queries)
         intent = parsed.get("intent") or "performance"
 
-        return ParsedQuery(
+        result = ParsedQuery(
             raw_query=query,
             facilities=final_facilities,
             account_ids=account_ids,
@@ -924,6 +970,10 @@ Parse this query and return ONLY the JSON:"""
             include_demographics=parsed.get("include_demographics", False),
             include_creatives=parsed.get("include_creatives", False),
             include_ads=parsed.get("include_ads", False),
+            include_ga4=parsed.get("include_ga4", False),
+            include_salesforce=parsed.get("include_salesforce", False),
+            include_ctm=parsed.get("include_ctm", False),
+            include_cross_attribution=parsed.get("include_cross_attribution", False),
             confidence=confidence,
             ambiguity=parsed.get("ambiguity"),
             suggested_clarification=parsed.get("suggested_clarification"),
@@ -932,6 +982,38 @@ Parse this query and return ONLY the JSON:"""
             search_term=parsed.get("search_term"),
             search_type=parsed.get("search_type"),
         )
+
+        # Post-parse detection: ensure data source flags are set even if Claude missed them
+        query_lower = query.lower()
+        metrics_lower = {m.lower() for m in (result.metrics or [])}
+
+        # Salesforce detection
+        sf_keywords = {'salesforce', 'sf_leads', 'sf_status', 'salesforce_leads', 'salesforce_pipeline',
+                       'salesforce_campaigns', 'opportunities', 'win_rate', 'revenue', 'forecast',
+                       'pipeline', 'deals', 'sf_campaigns'}
+        if any(m in sf_keywords for m in metrics_lower) or _re.search(
+            r'\b(salesforce|sf leads?|sf status|opportunit|pipeline|win rate|deal|forecast|sf campaign)\b',
+            query_lower
+        ):
+            result.include_salesforce = True
+
+        # CTM detection
+        ctm_keywords = {'tracking_sources', 'tracking_numbers', 'call_sources'}
+        if any(m in ctm_keywords for m in metrics_lower) or _re.search(
+            r'\b(tracking source|tracking number|ctm|call source|phone rout)\b',
+            query_lower
+        ):
+            result.include_ctm = True
+
+        # Cross-attribution detection
+        attr_keywords = {'cross_attribution', 'full_funnel', 'gclid_chain', 'ad_to_revenue'}
+        if any(m in attr_keywords for m in metrics_lower) or _re.search(
+            r'\b(attribution chain|gclid|end.to.end|ad.to.revenue|google.to.salesforce|full funnel)\b',
+            query_lower
+        ):
+            result.include_cross_attribution = True
+
+        return result
 
     def _calibrate_confidence(
         self,

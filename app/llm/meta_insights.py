@@ -1598,7 +1598,7 @@ class MetaInsightsMixin:
     def _generate_clarification_question(self, parsed: ParsedQuery) -> str:
         """Generate a clarification question based on ambiguity type."""
         questions = {
-            "facility": "Which facility or account would you like to analyze?",
+            "facility": "Which Meta Ads account would you like to analyze?",
             "date": "What time period would you like to look at?",
             "metric": "Which metrics are you most interested in?",
             "intent": "What would you like me to help you with?",

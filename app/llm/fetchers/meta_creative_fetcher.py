@@ -10,7 +10,7 @@ from loguru import logger
 
 from app.models.sqlalchemy_models import (
     MetaAdsAd, MetaAdsCreative, MetaAdsInsightsDaily,
-    MetaAdsImage, OrganizationMetaAdsAccount, MetaAdsCampaign,
+    MetaAdsImage, MetaAdsVideo, OrganizationMetaAdsAccount, MetaAdsCampaign,
     MetaAdsAdSet,
 )
 from app.schemas.meta_jsonb import extract_leads_from_actions as _shared_extract_leads
@@ -42,6 +42,9 @@ class MetaCreativeFetcherMixin:
                 MetaAdsCreative.image_hash,
                 MetaAdsCreative.video_id,
                 MetaAdsImage.s3_path.label("image_s3_path"),
+                MetaAdsVideo.title.label("video_title"),
+                MetaAdsVideo.duration_seconds.label("video_duration"),
+                MetaAdsVideo.thumbnail_s3_path.label("video_thumbnail"),
                 func.sum(MetaAdsInsightsDaily.spend).label("spend"),
                 func.sum(MetaAdsInsightsDaily.impressions).label("impressions"),
                 func.sum(MetaAdsInsightsDaily.clicks).label("clicks")
@@ -51,6 +54,8 @@ class MetaCreativeFetcherMixin:
                 MetaAdsInsightsDaily, MetaAdsInsightsDaily.ad_id == MetaAdsAd.ad_id
             ).outerjoin(
                 MetaAdsImage, MetaAdsImage.image_hash == MetaAdsCreative.image_hash
+            ).outerjoin(
+                MetaAdsVideo, MetaAdsVideo.video_id == MetaAdsCreative.video_id
             ).filter(
                 and_(
                     MetaAdsInsightsDaily.date >= start_date.date(),
@@ -64,9 +69,14 @@ class MetaCreativeFetcherMixin:
                 MetaAdsCreative.cta_type,
                 MetaAdsCreative.image_hash,
                 MetaAdsCreative.video_id,
-                MetaAdsImage.s3_path
+                MetaAdsImage.s3_path,
+                MetaAdsVideo.title,
+                MetaAdsVideo.duration_seconds,
+                MetaAdsVideo.thumbnail_s3_path,
             ).order_by(desc(func.sum(MetaAdsInsightsDaily.spend))).limit(limit)
 
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsCreative.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsCreative.account_id.in_(account_ids))
             if campaign_ids:
@@ -92,6 +102,9 @@ class MetaCreativeFetcherMixin:
                     "has_image": bool(row.image_hash),
                     "has_video": bool(row.video_id),
                     "image_s3_path": row.image_s3_path,
+                    "video_title": row.video_title,
+                    "video_duration_seconds": float(row.video_duration) if row.video_duration else None,
+                    "video_thumbnail": row.video_thumbnail,
                     "spend": round(spend, 2),
                     "impressions": impressions,
                     "clicks": clicks,
@@ -103,6 +116,44 @@ class MetaCreativeFetcherMixin:
             return creatives
         except Exception as e:
             logger.error(f"Error fetching creative performance: {e}")
+            return []
+
+    def fetch_video_details(
+        self,
+        account_ids: Optional[List[str]] = None,
+        limit: int = 50,
+    ) -> List[Dict]:
+        """Fetch video metadata from meta_ads_videos for AI Analyst context."""
+        try:
+            query = self.db.query(
+                MetaAdsVideo.video_id,
+                MetaAdsVideo.title,
+                MetaAdsVideo.duration_seconds,
+                MetaAdsVideo.thumbnail_s3_path,
+                MetaAdsVideo.download_status,
+                MetaAdsVideo.account_id,
+            )
+
+            if account_ids:
+                query = query.filter(MetaAdsVideo.account_id.in_(account_ids))
+
+            query = query.filter(
+                MetaAdsVideo.download_status == 'success'
+            ).order_by(MetaAdsVideo.meta_created_time.desc()).limit(limit)
+
+            rows = query.all()
+            return [
+                {
+                    "video_id": row.video_id,
+                    "title": row.title,
+                    "duration_seconds": float(row.duration_seconds) if row.duration_seconds else None,
+                    "thumbnail_s3_path": row.thumbnail_s3_path,
+                    "account_id": row.account_id,
+                }
+                for row in rows
+            ]
+        except Exception as e:
+            logger.error(f"Error fetching video details: {e}")
             return []
 
     def _get_creative_leads(
@@ -179,6 +230,8 @@ class MetaCreativeFetcherMixin:
             )
 
             # Apply filters before order_by and limit
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsAd.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsAd.account_id.in_(account_ids))
             if campaign_ids:
@@ -271,6 +324,8 @@ class MetaCreativeFetcherMixin:
                     MetaAdsInsightsDaily.date <= end_date.date()
                 )
             )
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsAd.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsAd.account_id.in_(account_ids))
             if campaign_ids:
@@ -310,6 +365,8 @@ class MetaCreativeFetcherMixin:
                 MetaAdsAd, MetaAdsAd.ad_id == MetaAdsInsightsDaily.ad_id
             ).filter(MetaAdsInsightsDaily.actions.isnot(None))
 
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsAd.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsAd.account_id.in_(account_ids))
 
@@ -359,6 +416,8 @@ class MetaCreativeFetcherMixin:
                 MetaAdsCreative.name.ilike(f"%{creative_name}%")
             )
 
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsCreative.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsCreative.account_id.in_(account_ids))
 
@@ -408,6 +467,8 @@ class MetaCreativeFetcherMixin:
                 MetaAdsAd.name.ilike(f"%{ad_name}%")
             )
 
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsAd.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsAd.account_id.in_(account_ids))
 

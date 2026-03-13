@@ -523,7 +523,7 @@ class SaaSApiService {
    * Pass connectionId to reconnect an existing connection instead of creating a new one.
    */
   async getOAuthUrl(
-    service: 'google-ads' | 'meta-ads' | 'salesforce',
+    service: 'google-ads' | 'ga4' | 'meta-ads' | 'salesforce',
     redirectAfter?: string,
     connectionId?: string,
   ): Promise<string> {

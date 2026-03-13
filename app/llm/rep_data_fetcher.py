@@ -20,8 +20,9 @@ class RepDataFetcher:
     hourly distributions, and facility breakdowns.
     """
 
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, organization_id: Optional[str] = None):
         self.db = db
+        self.organization_id = organization_id
 
     def fetch_rep_summary(
         self,
@@ -45,6 +46,7 @@ class RepDataFetcher:
             logger.info(f"Fetching rep summary ({start_date.date()} to {end_date.date()})")
 
             rep_filter = ""
+            org_filter = ""
             params: dict = {
                 "start_date": start_date.date() if hasattr(start_date, 'date') else start_date,
                 "end_date": end_date.date() if hasattr(end_date, 'date') else end_date,
@@ -54,6 +56,11 @@ class RepDataFetcher:
             if rep_ids:
                 rep_filter = "AND rds.rep_id = ANY(:rep_ids)"
                 params["rep_ids"] = rep_ids
+
+            org_filter = ""
+            if self.organization_id:
+                org_filter = " AND rds.organization_id = :org_id"
+                params["org_id"] = self.organization_id
 
             rows = self.db.execute(text(
                 "SELECT"
@@ -77,7 +84,8 @@ class RepDataFetcher:
                 " FROM rep_daily_stats rds"
                 " WHERE rds.stat_date >= :start_date"
                 " AND rds.stat_date <= :end_date"
-                " " + rep_filter +
+                " " + rep_filter
+                + org_filter +
                 " GROUP BY rds.rep_id, rds.rep_name"
                 " ORDER BY SUM(rds.total_calls) DESC"
                 " LIMIT :limit"
@@ -157,16 +165,23 @@ class RepDataFetcher:
 
             logger.info(f"Fetching rep hourly distribution ({start_date.date()} to {end_date.date()})")
 
-            rows = self.db.execute(text("""
+            params = {
+                "start_date": start_date.date() if hasattr(start_date, 'date') else start_date,
+                "end_date": end_date.date() if hasattr(end_date, 'date') else end_date,
+            }
+            org_filter = ""
+            if self.organization_id:
+                org_filter = "AND organization_id = :org_id"
+                params["org_id"] = self.organization_id
+
+            rows = self.db.execute(text(f"""
                 SELECT calls_by_hour
                 FROM rep_daily_stats
                 WHERE stat_date >= :start_date
                   AND stat_date <= :end_date
                   AND calls_by_hour IS NOT NULL
-            """), {
-                "start_date": start_date.date() if hasattr(start_date, 'date') else start_date,
-                "end_date": end_date.date() if hasattr(end_date, 'date') else end_date,
-            }).fetchall()
+                  {org_filter}
+            """), params).fetchall()
 
             # Aggregate across all rows
             hourly_totals: Dict[str, int] = {}
@@ -223,6 +238,8 @@ class RepDataFetcher:
             logger.info(f"Fetching speed-to-call ({start_date.date()} to {end_date.date()})")
 
             facility_filter = ""
+            org_filter_dca = ""
+            org_filter_pdl = ""
             params: dict = {
                 "start_date": start_date,
                 "end_date": end_date,
@@ -231,6 +248,11 @@ class RepDataFetcher:
             if facility_name:
                 facility_filter = "AND pdl.facility_name ILIKE :facility_name"
                 params["facility_name"] = f"%{facility_name}%"
+
+            if self.organization_id:
+                org_filter_dca = " AND dca.organization_id = :org_id"
+                org_filter_pdl = " AND pdl.organization_id = :org_id"
+                params["org_id"] = self.organization_id
 
             rows = self.db.execute(text(
                 "WITH lead_first_call AS ("
@@ -241,6 +263,7 @@ class RepDataFetcher:
                 " WHERE dca.started_at >= :start_date"
                 " AND dca.started_at <= :end_date"
                 " AND dca.lead_id IS NOT NULL"
+                " " + org_filter_dca +
                 " GROUP BY dca.lead_id"
                 " )"
                 " SELECT"
@@ -261,7 +284,8 @@ class RepDataFetcher:
                 " AND pdl.created_at <= :end_date"
                 " AND (lfc.first_call_at - pdl.created_at) > INTERVAL '0 seconds'"
                 " AND (lfc.first_call_at - pdl.created_at) < INTERVAL '7 days'"
-                " " + facility_filter +
+                " " + facility_filter
+                + org_filter_pdl +
                 " GROUP BY pdl.facility_name"
                 " ORDER BY COUNT(*) DESC"
             ), params).fetchall()
@@ -325,7 +349,16 @@ class RepDataFetcher:
 
             logger.info(f"Fetching facility rep breakdown ({start_date.date()} to {end_date.date()})")
 
-            rows = self.db.execute(text("""
+            params = {
+                "start_date": start_date.date() if hasattr(start_date, 'date') else start_date,
+                "end_date": end_date.date() if hasattr(end_date, 'date') else end_date,
+            }
+            org_filter = ""
+            if self.organization_id:
+                org_filter = "AND rds.organization_id = :org_id"
+                params["org_id"] = self.organization_id
+
+            rows = self.db.execute(text(f"""
                 SELECT
                     rds.rep_id,
                     rds.rep_name,
@@ -335,10 +368,8 @@ class RepDataFetcher:
                 WHERE rds.stat_date >= :start_date
                   AND rds.stat_date <= :end_date
                   AND rds.calls_by_facility IS NOT NULL
-            """), {
-                "start_date": start_date.date() if hasattr(start_date, 'date') else start_date,
-                "end_date": end_date.date() if hasattr(end_date, 'date') else end_date,
-            }).fetchall()
+                  {org_filter}
+            """), params).fetchall()
 
             # Aggregate: facility → {calls, transfers} across all days/reps
             facility_stats: Dict[str, Dict[str, int]] = {}

@@ -891,11 +891,7 @@ async def google_ads_authorize(
     params = {
         "client_id": settings.GOOGLE_SAAS_CLIENT_ID,
         "redirect_uri": settings.GOOGLE_ADS_OAUTH_REDIRECT_URI,
-        "scope": " ".join([
-            "https://www.googleapis.com/auth/adwords",
-            "https://www.googleapis.com/auth/analytics.readonly",
-            "https://www.googleapis.com/auth/analytics",
-        ]),
+        "scope": "https://www.googleapis.com/auth/adwords",
         "response_type": "code",
         "state": state_token,
         "access_type": "offline",
@@ -991,10 +987,8 @@ async def google_ads_callback(
             OrganizationOAuthConnection.organization_id == org_id,
         ).first()
 
-    google_scopes = [
+    google_ads_scopes = [
         "https://www.googleapis.com/auth/adwords",
-        "https://www.googleapis.com/auth/analytics.readonly",
-        "https://www.googleapis.com/auth/analytics",
     ]
 
     if conn:
@@ -1002,7 +996,7 @@ async def google_ads_callback(
         conn.set_access_token(access_token)
         if refresh_token:
             conn.set_refresh_token(refresh_token)
-        conn.scopes = google_scopes
+        conn.scopes = google_ads_scopes
         conn.is_connected = True
         conn.is_healthy = True
         conn.connected_at = now
@@ -1016,7 +1010,7 @@ async def google_ads_callback(
             organization_id=org_id,
             connected_by_user_id=user_id,
             service="google_ads",
-            scopes=google_scopes,
+            scopes=google_ads_scopes,
             is_connected=True,
             is_healthy=True,
             connected_at=now,
@@ -1028,49 +1022,12 @@ async def google_ads_callback(
         db.add(conn)
         db.flush()  # Get the ID for discovery
 
-    # Also create/update a GA4 connection with the same tokens
-    ga4_conn = db.query(OrganizationOAuthConnection).filter(
-        OrganizationOAuthConnection.organization_id == org_id,
-        OrganizationOAuthConnection.service == "ga4",
-    ).first()
-
-    if ga4_conn:
-        ga4_conn.set_access_token(access_token)
-        if refresh_token:
-            ga4_conn.set_refresh_token(refresh_token)
-        ga4_conn.scopes = google_scopes
-        ga4_conn.is_connected = True
-        ga4_conn.is_healthy = True
-        ga4_conn.connected_at = now
-        ga4_conn.last_refresh_at = now
-        ga4_conn.error_message = None
-        ga4_conn.updated_at = now
-        ga4_conn.connected_by_user_id = user_id
-    else:
-        ga4_conn = OrganizationOAuthConnection(
-            organization_id=org_id,
-            connected_by_user_id=user_id,
-            service="ga4",
-            scopes=google_scopes,
-            is_connected=True,
-            is_healthy=True,
-            connected_at=now,
-            last_refresh_at=now,
-        )
-        ga4_conn.set_access_token(access_token)
-        if refresh_token:
-            ga4_conn.set_refresh_token(refresh_token)
-        db.add(ga4_conn)
-        db.flush()
-
     connection_id = conn.id  # Capture before commit expires the object (RLS hides it on refresh)
-    ga4_connection_id = ga4_conn.id
     db.commit()
-    logger.info(f"Google Ads+GA4 OAuth connected for org {org_id}, ads={connection_id}, ga4={ga4_connection_id}")
+    logger.info(f"Google Ads OAuth connected for org {org_id}, connection={connection_id}")
 
-    # Run account discovery for both Google Ads and GA4 in background
+    # Run account discovery for Google Ads in background
     background_tasks.add_task(_discover_google_ads_accounts, org_id, connection_id)
-    background_tasks.add_task(_discover_ga4_properties, org_id, ga4_connection_id)
 
     redirect_after = state_data.get("redirect_after")
     if redirect_after:
@@ -1774,9 +1731,6 @@ async def disconnect_service(
 
     org_id = _get_user_org_id(current_user.id, db)
 
-    # Google Ads and GA4 share OAuth tokens — disconnecting one should disconnect both
-    paired_services = {"google_ads": "ga4", "ga4": "google_ads"}
-
     if connection_id:
         # Disconnect specific connection
         connection = db.query(OrganizationOAuthConnection).filter(
@@ -1793,30 +1747,11 @@ async def disconnect_service(
 
         cleanup = _cleanup_on_disconnect(db, org_id, service, connection_id=connection_id)
         db.delete(connection)
-
-        # Also disconnect the paired service if applicable
-        paired = paired_services.get(service)
-        paired_count = 0
-        if paired:
-            paired_conns = db.query(OrganizationOAuthConnection).filter(
-                OrganizationOAuthConnection.organization_id == org_id,
-                OrganizationOAuthConnection.service == paired,
-            ).all()
-            paired_count = len(paired_conns)
-            if paired_conns:
-                paired_cleanup = _cleanup_on_disconnect(db, org_id, paired)
-                cleanup["jobs_cancelled"] += paired_cleanup["jobs_cancelled"]
-                cleanup["accounts_deactivated"] += paired_cleanup["accounts_deactivated"]
-                for pc in paired_conns:
-                    db.delete(pc)
-
         db.commit()
         logger.info(
             f"Disconnected {service} connection {connection_id} for user: {current_user.id} "
             f"(cancelled {cleanup['jobs_cancelled']} jobs, deactivated {cleanup['accounts_deactivated']} accounts)"
         )
-        if paired_count:
-            logger.info(f"Also disconnected {paired_count} paired {paired} connection(s)")
 
         return {
             "message": f"{service} connection disconnected successfully",
@@ -1840,31 +1775,12 @@ async def disconnect_service(
         count = len(connections)
         for c in connections:
             db.delete(c)
-
-        # Also disconnect the paired service if applicable
-        paired = paired_services.get(service)
-        paired_count = 0
-        if paired:
-            paired_conns = db.query(OrganizationOAuthConnection).filter(
-                OrganizationOAuthConnection.organization_id == org_id,
-                OrganizationOAuthConnection.service == paired,
-            ).all()
-            paired_count = len(paired_conns)
-            if paired_conns:
-                paired_cleanup = _cleanup_on_disconnect(db, org_id, paired)
-                cleanup["jobs_cancelled"] += paired_cleanup["jobs_cancelled"]
-                cleanup["accounts_deactivated"] += paired_cleanup["accounts_deactivated"]
-                for pc in paired_conns:
-                    db.delete(pc)
-
         db.commit()
 
         if count > 1:
             logger.warning(f"Disconnected ALL {count} {service} connections for user: {current_user.id} (no connection_id specified)")
         else:
             logger.info(f"Disconnected {service} for user: {current_user.id}")
-        if paired_count:
-            logger.info(f"Also disconnected {paired_count} paired {paired} connection(s)")
 
         return {"message": f"{service} disconnected successfully", "count": count, **cleanup}
 

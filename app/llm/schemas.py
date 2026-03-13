@@ -160,11 +160,11 @@ class ClarificationRequest(BaseModel):
         json_schema_extra = {
             "example": {
                 "type": "facility",
-                "question": "Which facility would you like to analyze?",
+                "question": "Which account would you like to analyze?",
                 "options": [
                     {"value": "forward_recovery", "label": "Forward Recovery"},
                     {"value": "flagler", "label": "Flagler Health"},
-                    {"value": "all", "label": "All facilities"}
+                    {"value": "all", "label": "All accounts"}
                 ],
                 "allow_custom": True
             }
