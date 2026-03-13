@@ -29,7 +29,7 @@ class CreativeAnalyzer:
             api_key=os.getenv("ANTHROPIC_API_KEY"),
             timeout=httpx.Timeout(25.0, connect=5.0),
         )
-        self.model = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-5-20250929")
+        self.model = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-6")
 
     def analyze_creative(
         self,

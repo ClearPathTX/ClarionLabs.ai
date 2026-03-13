@@ -206,6 +206,13 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(hour=10, minute=0),  # Daily at 10 AM
         'options': {'expires': 3600}  # 1 hour expiry
     },
+    # Back-fill actual lead outcomes into ml_predictions_log for A/B test significance
+    'backfill-ml-prediction-actuals': {
+        'task': 'backfill_ml_prediction_actuals',
+        'schedule': crontab(hour=5, minute=30),  # Daily at 5:30 AM (after data sync)
+        'kwargs': {'observation_days': 7, 'batch_size': 500},
+        'options': {'expires': 3600}
+    },
     # =========================================================================
     # CALL NOTES RAG/EMBEDDING TASKS
     # =========================================================================

@@ -1,10 +1,9 @@
 """
 SaaS Meta Ads API Routes
 
-Provides Meta Ads data for SaaS users using their connected Meta accounts.
-Fetches data live from Meta Graph API using user's System User access token.
-
-System User tokens are set to never expire in Meta Business Manager.
+Provides Meta Ads data for SaaS users from synced database tables
+(populated by the Meta Ads Pipeline). Only /accounts uses the live
+Meta Graph API for account discovery during onboarding.
 """
 from datetime import datetime, timedelta
 from typing import List, Optional, Dict, Any
@@ -15,17 +14,24 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from loguru import logger
 from pydantic import BaseModel
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     User, OrganizationOAuthConnection, OrganizationMember,
     MetaAdsInsightsDaily, MetaAdsInsightsDemographics, MetaAdsImage, MetaAdsAd,
-    MetaAdsCampaign,
+    MetaAdsCampaign, MetaAdsAdSet, OrganizationMetaAdsAccount, MetaAdsVideo,
+)
+from app.services.s3_meta_media import get_thumbnail_url_cached
+from app.routes.meta_api import (
+    StatePerformance, CityPerformance, RadiusBandPerformance, DMAPerformance,
+    STATE_CODES, CITY_COORDS, CITY_STATE_TO_DMA, RADIUS_BANDS,
+    _get_city_targeting_with_insights,
+    CampaignPacingData,
 )
 from app.core.saas_security import get_current_saas_user
 from app.services.oauth_token_service import get_valid_token, TokenRefreshError, mark_connection_unhealthy
-from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from app.schemas.meta_jsonb import extract_leads_from_actions
 from app.services.demo_service import is_demo_org
 
@@ -60,6 +66,7 @@ class SaaSMetaKPIs(BaseModel):
     ctr: float
     reach: int
     frequency: float
+    last_synced_at: Optional[datetime] = None
     # Previous period values (from local DB) for delta calculation in the frontend
     prev_spend: float = 0.0
     prev_impressions: int = 0
@@ -103,6 +110,30 @@ def _get_user_org_id(user_id: int, db: Session) -> Optional[str]:
         OrganizationMember.status == 'active'
     ).first()
     return member.organization_id if member else None
+
+
+def _get_org_meta_context(user_id: int, db: Session) -> Optional[Dict[str, Any]]:
+    """Get org_id and last_synced_at for a user's Meta connection (no token validation)."""
+    org_id = _get_user_org_id(user_id, db)
+    if not org_id:
+        return None
+
+    accounts = db.query(OrganizationMetaAdsAccount).filter(
+        OrganizationMetaAdsAccount.organization_id == org_id,
+        OrganizationMetaAdsAccount.is_active == True,
+    ).all()
+
+    if not accounts:
+        return None
+
+    sync_times = [a.last_sync_at for a in accounts if a.last_sync_at]
+    last_synced = max(sync_times) if sync_times else None
+
+    return {
+        "org_id": org_id,
+        "account_ids": [a.account_id for a in accounts],
+        "last_synced_at": last_synced,
+    }
 
 
 async def get_user_meta_connection(
@@ -190,12 +221,13 @@ async def require_meta_connection(
 
 
 # =============================================================================
-# Demo Mode Helpers — Serve from seeded DB tables instead of Meta API
+# DB Query Helpers — Read from synced Meta Ads tables
 # =============================================================================
 
-def _demo_kpis(
+def _db_kpis(
     db: Session, org_id: str, days: int,
     start_date: Optional[str], end_date: Optional[str],
+    last_synced_at: Optional[datetime] = None,
 ) -> SaaSMetaKPIs:
     """Build KPI response from seeded MetaAdsInsightsDaily rows."""
     if start_date and end_date:
@@ -254,13 +286,15 @@ def _demo_kpis(
         prev_leads=prev_leads,
         prev_cpl=round(prev_cpl, 2),
         prev_ctr=round(prev_ctr, 2),
+        last_synced_at=last_synced_at,
     )
 
 
-def _demo_campaigns(
+def _db_campaigns(
     db: Session, org_id: str, days: int,
     start_date: Optional[str], end_date: Optional[str],
     status_filter: Optional[str],
+    account_id: Optional[str] = None,
 ) -> List[SaaSMetaCampaign]:
     """Build campaign list from seeded MetaAdsCampaign + MetaAdsInsightsDaily."""
     if start_date and end_date:
@@ -270,8 +304,14 @@ def _demo_campaigns(
         dt_end = datetime.now()
         dt_start = dt_end - timedelta(days=days)
 
+    # Strip act_ prefix — DB stores bare numeric account IDs
+    if account_id and account_id.startswith("act_"):
+        account_id = account_id[4:]
+
     # Get campaigns
     q = db.query(MetaAdsCampaign).filter(MetaAdsCampaign.organization_id == org_id)
+    if account_id:
+        q = q.filter(MetaAdsCampaign.account_id == account_id)
     if status_filter:
         q = q.filter(MetaAdsCampaign.status == status_filter.upper())
     campaigns = q.all()
@@ -321,9 +361,10 @@ def _demo_campaigns(
     return result
 
 
-def _demo_daily_breakdown(
+def _db_daily_breakdown(
     db: Session, org_id: str, days: int,
     start_date: Optional[str], end_date: Optional[str],
+    last_synced_at: Optional[datetime] = None,
 ) -> dict:
     """Build daily breakdown from seeded MetaAdsInsightsDaily rows."""
     if start_date and end_date:
@@ -370,7 +411,10 @@ def _demo_daily_breakdown(
             "cpl": round(spend / leads, 2) if leads > 0 else 0,
             "ctr": round(clicks / impressions * 100, 2) if impressions > 0 else 0,
         })
-    return {"data": result}
+    resp = {"data": result}
+    if last_synced_at:
+        resp["last_synced_at"] = last_synced_at.isoformat()
+    return resp
 
 
 
@@ -465,113 +509,17 @@ async def get_kpis(
     days: int = Query(30, ge=1, le=365),
     start_date: Optional[str] = Query(None, description="Start date YYYY-MM-DD (overrides days)"),
     end_date: Optional[str] = Query(None, description="End date YYYY-MM-DD (overrides days)"),
-    meta_conn: MetaConnectionWithToken = Depends(require_meta_connection),
     current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
-    """Get KPI metrics for the selected Meta ad account"""
-    if meta_conn.is_demo:
-        org_id = _get_user_org_id(current_user.id, db)
-        return _demo_kpis(db, org_id, days, start_date, end_date)
-
-    connection = meta_conn.connection
-    try:
-        if start_date and end_date:
-            dt_end = datetime.strptime(end_date, "%Y-%m-%d")
-            dt_start = datetime.strptime(start_date, "%Y-%m-%d")
-        else:
-            dt_end = datetime.now()
-            dt_start = dt_end - timedelta(days=days)
-            end_date = dt_end.strftime("%Y-%m-%d")
-            start_date = dt_start.strftime("%Y-%m-%d")
-
-        # Previous period for delta calculation (same window, shifted back)
-        period_len = (dt_end - dt_start).days or 1
-        dt_prev_end = dt_start
-        dt_prev_start = dt_prev_end - timedelta(days=period_len)
-
-        # Fetch account insights from Meta API
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            response = await client.get(
-                f"{META_GRAPH_API_BASE}/{connection.account_id}/insights",
-                params={
-                    "access_token": meta_conn.access_token,
-                    "time_range": f'{{"since":"{start_date}","until":"{end_date}"}}',
-                    "fields": "spend,impressions,clicks,reach,frequency,actions",
-                    "level": "account"
-                }
-            )
-
-            if response.status_code != 200:
-                logger.error(f"Meta API error: {response.text}")
-                # Return empty KPIs if API fails
-                return SaaSMetaKPIs(
-                    spend=0, impressions=0, clicks=0, leads=0,
-                    cpl=0, ctr=0, reach=0, frequency=0
-                )
-
-            data = response.json().get("data", [])
-
-            if not data:
-                return SaaSMetaKPIs(
-                    spend=0, impressions=0, clicks=0, leads=0,
-                    cpl=0, ctr=0, reach=0, frequency=0
-                )
-
-            # Aggregate data
-            total_spend = sum(float(d.get("spend", 0)) for d in data)
-            total_impressions = sum(int(d.get("impressions", 0)) for d in data)
-            total_clicks = sum(int(d.get("clicks", 0)) for d in data)
-            total_reach = sum(int(d.get("reach", 0)) for d in data)
-            total_leads = sum(extract_leads_from_actions(d.get("actions", [])) for d in data)
-
-            # Calculate derived metrics
-            cpl = total_spend / total_leads if total_leads > 0 else 0
-            ctr = (total_clicks / total_impressions * 100) if total_impressions > 0 else 0
-            frequency = total_impressions / total_reach if total_reach > 0 else 0
-
-            # Query previous period from local DB for delta calculation
-            org_id = _get_user_org_id(current_user.id, db)
-            prev_rows = []
-            if org_id:
-                prev_rows = db.query(MetaAdsInsightsDaily).filter(
-                    MetaAdsInsightsDaily.organization_id == org_id,
-                    MetaAdsInsightsDaily.date >= dt_prev_start,
-                    MetaAdsInsightsDaily.date < dt_prev_end,
-                ).all()
-
-            prev_spend = sum(float(r.spend or 0) for r in prev_rows)
-            prev_impressions = sum(int(r.impressions or 0) for r in prev_rows)
-            prev_clicks = sum(int(r.clicks or 0) for r in prev_rows)
-            prev_leads = sum(extract_leads_from_actions(r.actions) for r in prev_rows)
-            prev_cpl = prev_spend / prev_leads if prev_leads > 0 else 0.0
-            prev_ctr = (prev_clicks / prev_impressions * 100) if prev_impressions > 0 else 0.0
-
-            return SaaSMetaKPIs(
-                spend=round(total_spend, 2),
-                impressions=total_impressions,
-                clicks=total_clicks,
-                leads=total_leads,
-                cpl=round(cpl, 2),
-                ctr=round(ctr, 2),
-                reach=total_reach,
-                frequency=round(frequency, 2),
-                prev_spend=round(prev_spend, 2),
-                prev_impressions=prev_impressions,
-                prev_clicks=prev_clicks,
-                prev_leads=prev_leads,
-                prev_cpl=round(prev_cpl, 2),
-                prev_ctr=round(prev_ctr, 2),
-            )
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error fetching Meta KPIs: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Error fetching KPIs"
+    """Get KPI metrics from synced Meta Ads data."""
+    ctx = _get_org_meta_context(current_user.id, db)
+    if not ctx:
+        return SaaSMetaKPIs(
+            spend=0, impressions=0, clicks=0, leads=0,
+            cpl=0, ctr=0, reach=0, frequency=0
         )
+    return _db_kpis(db, ctx["org_id"], days, start_date, end_date, last_synced_at=ctx["last_synced_at"])
 
 
 @router.get("/campaigns", response_model=List[SaaSMetaCampaign])
@@ -580,145 +528,154 @@ async def get_campaigns(
     start_date: Optional[str] = Query(None, description="Start date YYYY-MM-DD (overrides days)"),
     end_date: Optional[str] = Query(None, description="End date YYYY-MM-DD (overrides days)"),
     status_filter: Optional[str] = Query(None, description="Filter by status: ACTIVE, PAUSED, etc."),
-    meta_conn: MetaConnectionWithToken = Depends(require_meta_connection),
+    account_id: Optional[str] = Query(None, description="Filter by Meta ad account ID"),
     current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
-    """Get campaign performance data for the selected Meta ad account"""
-    if meta_conn.is_demo:
-        org_id = _get_user_org_id(current_user.id, db)
-        return _demo_campaigns(db, org_id, days, start_date, end_date, status_filter)
+    """Get campaign performance data from synced Meta Ads data."""
+    ctx = _get_org_meta_context(current_user.id, db)
+    if not ctx:
+        return []
+    return _db_campaigns(db, ctx["org_id"], days, start_date, end_date, status_filter, account_id)
 
-    connection = meta_conn.connection
-    try:
-        if start_date and end_date:
-            pass  # Use provided dates as-is
+
+@router.get("/campaigns/pacing", response_model=List[CampaignPacingData])
+async def get_campaign_pacing(
+    account_id: Optional[str] = Query(None),
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """Budget pacing for all campaigns — today's spend vs daily/lifetime budget."""
+    ctx = _get_org_meta_context(current_user.id, db)
+    if not ctx:
+        return []
+
+    org_id = ctx["org_id"]
+    now = datetime.utcnow()
+
+    # Strip act_ prefix — DB stores bare numeric account IDs
+    if account_id and account_id.startswith("act_"):
+        account_id = account_id[4:]
+
+    # Find most recent date with data (pipeline may lag 1 day)
+    latest_date_q = db.query(func.max(MetaAdsInsightsDaily.date)).filter(
+        MetaAdsInsightsDaily.organization_id == org_id
+    )
+    if account_id:
+        latest_date_q = latest_date_q.filter(MetaAdsInsightsDaily.account_id == account_id)
+    latest_date = latest_date_q.scalar()
+
+    if not latest_date:
+        return []
+
+    data_date = latest_date.date() if hasattr(latest_date, 'date') else latest_date
+    today = now.date()
+    yesterday = today - timedelta(days=1)
+    if data_date == today:
+        data_label = "Today"
+        hours_elapsed = now.hour + now.minute / 60.0
+    elif data_date == yesterday:
+        data_label = "Yesterday"
+        hours_elapsed = 24.0
+    else:
+        data_label = data_date.strftime("%b %-d")
+        hours_elapsed = 24.0
+
+    day_start = datetime(data_date.year, data_date.month, data_date.day)
+    day_end = day_start + timedelta(days=1)
+
+    campaign_query = db.query(
+        MetaAdsCampaign.campaign_id,
+        MetaAdsCampaign.name,
+        MetaAdsCampaign.status,
+        MetaAdsCampaign.account_id,
+        MetaAdsCampaign.daily_budget,
+        MetaAdsCampaign.lifetime_budget,
+    ).filter(MetaAdsCampaign.organization_id == org_id)
+    if account_id:
+        campaign_query = campaign_query.filter(MetaAdsCampaign.account_id == account_id)
+    campaigns = campaign_query.all()
+
+    spend_q = db.query(
+        MetaAdsInsightsDaily.campaign_id,
+        func.sum(MetaAdsInsightsDaily.spend).label("today_spend")
+    ).filter(
+        MetaAdsInsightsDaily.organization_id == org_id,
+        MetaAdsInsightsDaily.date >= day_start,
+        MetaAdsInsightsDaily.date < day_end,
+    )
+    if account_id:
+        spend_q = spend_q.filter(MetaAdsInsightsDaily.account_id == account_id)
+    today_spend_by_campaign = {
+        row.campaign_id: float(row.today_spend or 0)
+        for row in spend_q.group_by(MetaAdsInsightsDaily.campaign_id).all()
+    }
+
+    account_name_map = {
+        a.account_id: a.account_name
+        for a in db.query(
+            OrganizationMetaAdsAccount.account_id,
+            OrganizationMetaAdsAccount.account_name,
+        ).filter(OrganizationMetaAdsAccount.organization_id == org_id).all()
+    }
+
+    result = []
+    for c in campaigns:
+        today_spend = today_spend_by_campaign.get(c.campaign_id, 0.0)
+
+        if c.daily_budget:
+            budget_type = "daily"
+            budget_amount = c.daily_budget / 100.0
+        elif c.lifetime_budget:
+            budget_type = "lifetime"
+            budget_amount = c.lifetime_budget / 100.0
         else:
-            end_date = datetime.now().strftime("%Y-%m-%d")
-            start_date = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+            budget_type = "none"
+            budget_amount = 0.0
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            # First, get campaigns
-            campaigns_response = await client.get(
-                f"{META_GRAPH_API_BASE}/{connection.account_id}/campaigns",
-                params={
-                    "access_token": meta_conn.access_token,
-                    "fields": "id,name,status,objective",
-                    "limit": 100
-                }
-            )
+        if c.status not in ("ACTIVE", "active"):
+            pacing_status = "paused"
+            pacing_pct = (today_spend / budget_amount * 100) if budget_amount else 0.0
+            expected_pct = 0.0
+            delivery_rate = 0.0
+        elif budget_type == "none":
+            pacing_status = "no_budget"
+            pacing_pct = expected_pct = delivery_rate = 0.0
+        elif budget_type == "daily":
+            pacing_pct = (today_spend / budget_amount * 100) if budget_amount else 0.0
+            expected_pct = (hours_elapsed / 24.0) * 100.0
+            delivery_rate = (pacing_pct / expected_pct * 100) if expected_pct > 0 else 0.0
+            if delivery_rate >= 110:
+                pacing_status = "overpacing"
+            elif delivery_rate >= 80:
+                pacing_status = "on_track"
+            else:
+                pacing_status = "underpacing"
+        else:
+            pacing_pct = (today_spend / budget_amount * 100) if budget_amount else 0.0
+            expected_pct = delivery_rate = 0.0
+            pacing_status = "on_track"
 
-            if campaigns_response.status_code != 200:
-                logger.error(f"Meta API error getting campaigns: {campaigns_response.text}")
-                return []
+        result.append(CampaignPacingData(
+            campaign_id=c.campaign_id,
+            campaign_name=c.name,
+            status=c.status,
+            account_id=c.account_id,
+            account_name=account_name_map.get(c.account_id),
+            budget_type=budget_type,
+            budget_amount=budget_amount,
+            today_spend=today_spend,
+            pacing_pct=round(pacing_pct, 1),
+            expected_pct=round(expected_pct, 1),
+            delivery_rate=round(delivery_rate, 1),
+            pacing_status=pacing_status,
+            data_date=data_date.isoformat(),
+            data_label=data_label,
+        ))
 
-            campaigns_data = campaigns_response.json().get("data", [])
-
-            if not campaigns_data:
-                return []
-
-            # Build campaign lookup (skip any campaign missing an id)
-            campaign_lookup = {
-                c.get("id"): {
-                    "name": c.get("name", "Unknown"),
-                    "status": c.get("status", "UNKNOWN"),
-                    "objective": c.get("objective")
-                }
-                for c in campaigns_data
-                if c.get("id")
-            }
-
-            # Filter by status if specified
-            if status_filter:
-                campaign_lookup = {
-                    k: v for k, v in campaign_lookup.items()
-                    if v["status"] == (status_filter.upper() if isinstance(status_filter, str) else status_filter)
-                }
-
-            if not campaign_lookup:
-                return []
-
-            # Get insights for campaigns
-            insights_response = await client.get(
-                f"{META_GRAPH_API_BASE}/{connection.account_id}/insights",
-                params={
-                    "access_token": meta_conn.access_token,
-                    "time_range": f'{{"since":"{start_date}","until":"{end_date}"}}',
-                    "fields": "campaign_id,campaign_name,spend,impressions,clicks,actions",
-                    "level": "campaign",
-                    "limit": 100
-                }
-            )
-
-            if insights_response.status_code != 200:
-                logger.warning(f"Meta API error getting insights: {insights_response.text}")
-                # Return campaigns without insights
-                return [
-                    SaaSMetaCampaign(
-                        campaign_id=cid,
-                        campaign_name=info["name"],
-                        status=info["status"],
-                        objective=info["objective"],
-                        spend=0, impressions=0, clicks=0, leads=0, cpl=0, ctr=0
-                    )
-                    for cid, info in campaign_lookup.items()
-                ]
-
-            insights_data = insights_response.json().get("data", [])
-
-            # Aggregate insights by campaign
-            campaign_insights: Dict[str, Dict] = {}
-            for insight in insights_data:
-                cid = insight.get("campaign_id")
-                if cid not in campaign_insights:
-                    campaign_insights[cid] = {
-                        "spend": 0, "impressions": 0, "clicks": 0, "leads": 0
-                    }
-
-                campaign_insights[cid]["spend"] += float(insight.get("spend", 0))
-                campaign_insights[cid]["impressions"] += int(insight.get("impressions", 0))
-                campaign_insights[cid]["clicks"] += int(insight.get("clicks", 0))
-                campaign_insights[cid]["leads"] += extract_leads_from_actions(insight.get("actions", []))
-
-            # Build response
-            result = []
-            for cid, info in campaign_lookup.items():
-                ins = campaign_insights.get(cid, {"spend": 0, "impressions": 0, "clicks": 0, "leads": 0})
-
-                spend = ins["spend"]
-                impressions = ins["impressions"]
-                clicks = ins["clicks"]
-                leads = ins["leads"]
-
-                cpl = spend / leads if leads > 0 else 0
-                ctr = (clicks / impressions * 100) if impressions > 0 else 0
-
-                result.append(SaaSMetaCampaign(
-                    campaign_id=cid,
-                    campaign_name=info["name"],
-                    status=info["status"],
-                    objective=info["objective"],
-                    spend=round(spend, 2),
-                    impressions=impressions,
-                    clicks=clicks,
-                    leads=leads,
-                    cpl=round(cpl, 2),
-                    ctr=round(ctr, 2)
-                ))
-
-            # Sort by spend descending
-            result.sort(key=lambda x: x.spend, reverse=True)
-
-            return result
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error fetching Meta campaigns: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Error fetching campaigns"
-        )
+    status_order = {"overpacing": 0, "underpacing": 1, "on_track": 2, "no_budget": 3, "paused": 4}
+    result.sort(key=lambda x: (status_order.get(x.pacing_status, 5), -x.today_spend))
+    return result
 
 
 @router.get("/daily-breakdown")
@@ -726,75 +683,14 @@ async def get_daily_breakdown(
     days: int = Query(30, ge=1, le=365),
     start_date: Optional[str] = Query(None, description="Start date YYYY-MM-DD (overrides days)"),
     end_date: Optional[str] = Query(None, description="End date YYYY-MM-DD (overrides days)"),
-    meta_conn: MetaConnectionWithToken = Depends(require_meta_connection),
     current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
-    """Get daily performance breakdown for the selected Meta ad account"""
-    if meta_conn.is_demo:
-        org_id = _get_user_org_id(current_user.id, db)
-        return _demo_daily_breakdown(db, org_id, days, start_date, end_date)
-
-    connection = meta_conn.connection
-    try:
-        if start_date and end_date:
-            pass  # Use provided dates as-is
-        else:
-            end_date = datetime.now().strftime("%Y-%m-%d")
-            start_date = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
-
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            response = await client.get(
-                f"{META_GRAPH_API_BASE}/{connection.account_id}/insights",
-                params={
-                    "access_token": meta_conn.access_token,
-                    "time_range": f'{{"since":"{start_date}","until":"{end_date}"}}',
-                    "fields": "spend,impressions,clicks,reach,actions",
-                    "level": "account",
-                    "time_increment": 1,  # Daily breakdown
-                    "limit": 400
-                }
-            )
-
-            if response.status_code != 200:
-                logger.error(f"Meta API error: {response.text}")
-                return {"data": []}
-
-            data = response.json().get("data", [])
-
-            result = []
-            for day in data:
-                date_start = day.get("date_start", "")
-                spend = float(day.get("spend", 0))
-                impressions = int(day.get("impressions", 0))
-                clicks = int(day.get("clicks", 0))
-                reach = int(day.get("reach", 0))
-                leads = extract_leads_from_actions(day.get("actions", []))
-
-                cpl = spend / leads if leads > 0 else 0
-                ctr = (clicks / impressions * 100) if impressions > 0 else 0
-
-                result.append({
-                    "date": date_start,
-                    "spend": round(spend, 2),
-                    "impressions": impressions,
-                    "clicks": clicks,
-                    "reach": reach,
-                    "leads": leads,
-                    "cpl": round(cpl, 2),
-                    "ctr": round(ctr, 2)
-                })
-
-            return {"data": result}
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error fetching daily breakdown: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Error fetching daily data"
-        )
+    """Get daily performance breakdown from synced Meta Ads data."""
+    ctx = _get_org_meta_context(current_user.id, db)
+    if not ctx:
+        return {"data": []}
+    return _db_daily_breakdown(db, ctx["org_id"], days, start_date, end_date, last_synced_at=ctx["last_synced_at"])
 
 
 # =============================================================================
@@ -1051,6 +947,252 @@ async def get_age_gender_heatmap(
 
 
 # =============================================================================
+# Geographic Demographics Endpoints (DB-backed — from adset targeting)
+# =============================================================================
+
+@router.get("/demographics/states")
+async def get_demographics_states(
+    days: int = Query(30, ge=1, le=365),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """Get performance by US state from adset targeting data."""
+    import types
+    org_id = _get_user_org_id(current_user.id, db)
+    if not org_id:
+        return []
+    dt_start, dt_end = _get_date_range(days, start_date, end_date)
+    ctx = types.SimpleNamespace(org_id=org_id)
+
+    adsets = db.query(MetaAdsAdSet.adset_id, MetaAdsAdSet.targeting).filter(
+        MetaAdsAdSet.organization_id == org_id,
+        MetaAdsAdSet.targeting.isnot(None)
+    ).all()
+
+    adset_states = {}
+    for adset in adsets:
+        targeting = adset.targeting or {}
+        geo = targeting.get('geo_locations', {})
+        state_codes_for_adset = set()
+        for region in geo.get('regions', []):
+            state_name = region.get('name', '')
+            if state_name in STATE_CODES:
+                state_codes_for_adset.add(STATE_CODES[state_name])
+        for city in geo.get('cities', []):
+            region_name = city.get('region', '')
+            if region_name and region_name in STATE_CODES:
+                state_codes_for_adset.add(STATE_CODES[region_name])
+        if state_codes_for_adset:
+            adset_states[adset.adset_id] = list(state_codes_for_adset)
+
+    def _query_insights(use_date_filter: bool = True):
+        base_filter = [MetaAdsInsightsDaily.organization_id == org_id]
+        if use_date_filter:
+            base_filter.append(MetaAdsInsightsDaily.date.between(dt_start, dt_end))
+        return db.query(
+            MetaAdsInsightsDaily.adset_id,
+            MetaAdsInsightsDaily.spend,
+            MetaAdsInsightsDaily.impressions,
+            MetaAdsInsightsDaily.actions
+        ).filter(
+            *base_filter,
+            MetaAdsInsightsDaily.adset_id.in_(adset_states.keys())
+        ).all()
+
+    insights = _query_insights(use_date_filter=True)
+    if not insights:
+        insights = _query_insights(use_date_filter=False)
+
+    state_data = {}
+    for insight in insights:
+        states = adset_states.get(insight.adset_id, [])
+        if not states:
+            continue
+        num_states = len(states)
+        spend_per_state = float(insight.spend or 0) / num_states
+        impressions_per_state = int(insight.impressions or 0) / num_states
+        leads = extract_leads_from_actions(insight.actions)
+        leads_per_state = leads / num_states
+        for state_code in states:
+            if state_code not in state_data:
+                state_data[state_code] = {'spend': 0, 'impressions': 0, 'leads': 0}
+            state_data[state_code]['spend'] += spend_per_state
+            state_data[state_code]['impressions'] += impressions_per_state
+            state_data[state_code]['leads'] += leads_per_state
+
+    code_to_name = {v: k for k, v in STATE_CODES.items()}
+    total_leads = sum(d['leads'] for d in state_data.values())
+
+    results = []
+    for state_code, data in state_data.items():
+        if data['spend'] > 0 or data['leads'] > 0:
+            raw_leads = data['leads']
+            results.append(StatePerformance(
+                state_code=state_code,
+                state_name=code_to_name.get(state_code, state_code),
+                leads=round(raw_leads),
+                spend=round(data['spend'], 2),
+                cpl=round(data['spend'] / max(raw_leads, 0.1), 2),
+                impressions=round(data['impressions']),
+                percentage=round((raw_leads / max(total_leads, 1)) * 100, 1)
+            ))
+
+    return sorted(results, key=lambda x: x.leads, reverse=True)
+
+
+@router.get("/demographics/cities")
+async def get_demographics_cities(
+    days: int = Query(30, ge=1, le=365),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """Get performance by city for map markers."""
+    import types
+    org_id = _get_user_org_id(current_user.id, db)
+    if not org_id:
+        return []
+    dt_start, dt_end = _get_date_range(days, start_date, end_date)
+    ctx = types.SimpleNamespace(org_id=org_id)
+
+    city_data = _get_city_targeting_with_insights(db, ctx, dt_start, dt_end, None, require_coords=True)
+
+    results = []
+    for data in city_data.values():
+        if data['spend'] > 0 or data['leads'] > 0:
+            results.append(CityPerformance(
+                city_name=data['city_name'],
+                state=data['state'],
+                state_code=data['state_code'],
+                lat=data['lat'],
+                lng=data['lng'],
+                radius=data['radius'],
+                leads=int(round(data['leads'])),
+                spend=round(data['spend'], 2),
+                cpl=data['spend'] / max(data['leads'], 1),
+                impressions=int(round(data['impressions']))
+            ))
+
+    return sorted(results, key=lambda x: x.leads, reverse=True)
+
+
+@router.get("/demographics/cities-by-radius")
+async def get_demographics_cities_by_radius(
+    days: int = Query(30, ge=1, le=365),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """Get performance grouped by targeting radius band."""
+    import types
+    org_id = _get_user_org_id(current_user.id, db)
+    if not org_id:
+        return []
+    dt_start, dt_end = _get_date_range(days, start_date, end_date)
+    ctx = types.SimpleNamespace(org_id=org_id)
+
+    city_data = _get_city_targeting_with_insights(db, ctx, dt_start, dt_end, None, require_coords=False)
+    if not city_data:
+        return []
+
+    band_data = {}
+    for band_min, band_max, band_label in RADIUS_BANDS:
+        band_data[band_label] = {'band': band_label, 'band_min': band_min, 'cities': set(), 'leads': 0, 'spend': 0.0, 'impressions': 0}
+
+    for data in city_data.values():
+        if data['spend'] <= 0 and data['leads'] <= 0:
+            continue
+        radius = data['radius']
+        r = radius if radius and radius > 0 else 0
+        matched_band = "Exact (0 mi)"
+        for band_min, band_max, band_label in RADIUS_BANDS:
+            if band_min <= r <= band_max:
+                matched_band = band_label
+                break
+        band_data[matched_band]['cities'].add(data['city_name'])
+        band_data[matched_band]['leads'] += data['leads']
+        band_data[matched_band]['spend'] += data['spend']
+        band_data[matched_band]['impressions'] += data['impressions']
+
+    total_leads = sum(b['leads'] for b in band_data.values())
+
+    results = []
+    for bd in band_data.values():
+        if bd['leads'] > 0 or bd['spend'] > 0:
+            leads = int(round(bd['leads']))
+            results.append(RadiusBandPerformance(
+                band=bd['band'],
+                band_min=bd['band_min'],
+                city_count=len(bd['cities']),
+                leads=leads,
+                spend=round(bd['spend'], 2),
+                cpl=round(bd['spend'] / max(leads, 1), 2),
+                impressions=int(round(bd['impressions'])),
+                percentage=round(bd['leads'] / max(total_leads, 1) * 100, 1)
+            ))
+
+    return sorted(results, key=lambda x: x.band_min)
+
+
+@router.get("/demographics/dma")
+async def get_demographics_dma(
+    days: int = Query(30, ge=1, le=365),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """Get estimated performance by Designated Market Area (DMA)."""
+    import types
+    org_id = _get_user_org_id(current_user.id, db)
+    if not org_id:
+        return []
+    dt_start, dt_end = _get_date_range(days, start_date, end_date)
+    ctx = types.SimpleNamespace(org_id=org_id)
+
+    city_data = _get_city_targeting_with_insights(db, ctx, dt_start, dt_end, None, require_coords=False)
+    if not city_data:
+        return []
+
+    dma_data = {}
+    for data in city_data.values():
+        if data['spend'] <= 0 and data['leads'] <= 0:
+            continue
+        lookup_key = f"{data['city_name']}|{data['state_code']}"
+        dma_code, dma_name = CITY_STATE_TO_DMA.get(lookup_key, (0, 'Other / Unmapped'))
+        if dma_code not in dma_data:
+            dma_data[dma_code] = {'dma_name': dma_name, 'dma_code': dma_code, 'cities': set(), 'leads': 0, 'spend': 0.0, 'impressions': 0}
+        dma_data[dma_code]['cities'].add(data['city_name'])
+        dma_data[dma_code]['leads'] += data['leads']
+        dma_data[dma_code]['spend'] += data['spend']
+        dma_data[dma_code]['impressions'] += data['impressions']
+
+    total_leads = sum(d['leads'] for d in dma_data.values())
+
+    results = []
+    for dd in dma_data.values():
+        leads = int(round(dd['leads']))
+        results.append(DMAPerformance(
+            dma_name=dd['dma_name'],
+            dma_code=dd['dma_code'],
+            city_count=len(dd['cities']),
+            leads=leads,
+            spend=round(dd['spend'], 2),
+            cpl=round(dd['spend'] / max(leads, 1), 2),
+            impressions=int(round(dd['impressions'])),
+            percentage=round(dd['leads'] / max(total_leads, 1) * 100, 1),
+            is_estimated=True
+        ))
+
+    results.sort(key=lambda x: (x.dma_code == 0, -x.leads))
+    return results[:20]
+
+
+# =============================================================================
 # Creative Gallery Endpoint (DB-backed — from meta_ads_images)
 # =============================================================================
 
@@ -1058,10 +1200,11 @@ async def get_age_gender_heatmap(
 async def get_media_gallery(
     account_id: str,
     limit: int = Query(50, ge=1, le=200),
+    include_videos: bool = Query(True, description="Include video creatives in gallery"),
     current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
-    """Ad creative image gallery from S3-backed meta_ads_images."""
+    """Ad creative gallery from S3-backed meta_ads_images and meta_ads_videos."""
     org_id = _get_user_org_id(current_user.id, db)
     if not org_id:
         return {"account_id": account_id, "total_images": 0, "images": []}
@@ -1083,21 +1226,20 @@ async def get_media_gallery(
             return s3_client.generate_presigned_url(
                 "get_object",
                 Params={"Bucket": "clarion-meta-ads-media", "Key": key},
-                ExpiresIn=3600,  # 1 hour
+                ExpiresIn=3600,
             )
         except (BotoCoreError, ClientError) as e:
             logger.warning(f"Failed to generate presigned URL for {s3_path}: {e}")
             return ""
 
-    image_list = []
+    media_list = []
+
     for img in images:
-        # Use presigned S3 URL (browser-accessible); fall back to original Meta CDN URL
-        if img.s3_path:
-            url = _presign(img.s3_path)
-        else:
-            url = img.original_url or ""
-        image_list.append({
+        url = _presign(img.s3_path) if img.s3_path else (img.original_url or "")
+        media_list.append({
             "image_hash": img.image_hash,
+            "video_id": None,
+            "media_type": "image",
             "account_id": img.account_id,
             "url": url,
             "name": img.name or "Untitled",
@@ -1106,8 +1248,34 @@ async def get_media_gallery(
             "created_time": img.meta_created_time.isoformat() if img.meta_created_time else None,
         })
 
+    if include_videos:
+        videos = db.query(MetaAdsVideo).filter(
+            MetaAdsVideo.organization_id == org_id,
+            MetaAdsVideo.account_id == normalized_account_id,
+            MetaAdsVideo.download_status == "success",
+        ).order_by(MetaAdsVideo.meta_created_time.desc()).limit(limit).all()
+
+        for vid in videos:
+            thumb_url = get_thumbnail_url_cached(normalized_account_id, vid.video_id) or ""
+            if not thumb_url:
+                continue  # Skip videos whose thumbnails haven't been downloaded yet
+            media_list.append({
+                "image_hash": None,
+                "video_id": vid.video_id,
+                "media_type": "video",
+                "account_id": vid.account_id,
+                "url": thumb_url,
+                "name": vid.title or "Untitled Video",
+                "width": vid.width,
+                "height": vid.height,
+                "created_time": vid.meta_created_time.isoformat() if vid.meta_created_time else None,
+            })
+
+    # Sort merged list by created_time descending (most recent first)
+    media_list.sort(key=lambda x: x["created_time"] or "", reverse=True)
+
     return {
         "account_id": account_id,
-        "total_images": len(image_list),
-        "images": image_list,
+        "total_images": len(media_list),
+        "images": media_list,
     }

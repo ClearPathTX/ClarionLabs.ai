@@ -63,7 +63,7 @@ class TestTrackUsageOrganizationId:
             TokenUsageTracker.track_usage(
                 input_tokens=200,
                 output_tokens=100,
-                model="claude-sonnet-4-5-20250929",
+                model="claude-sonnet-4-6",
                 endpoint="/llm/insights/smart",
                 call_type="non_streaming",
                 user_id=42,
@@ -81,7 +81,7 @@ class TestTrackUsageOrganizationId:
             TokenUsageTracker.track_usage(
                 input_tokens=10,
                 output_tokens=5,
-                model="claude-sonnet-4-5-20250929",
+                model="claude-sonnet-4-6",
                 endpoint="/llm/unknown",
                 call_type="non_streaming",
             )
@@ -95,7 +95,7 @@ class TestTrackUsageOrganizationId:
             TokenUsageTracker.track_usage(
                 input_tokens=50,
                 output_tokens=25,
-                model="claude-sonnet-4-5-20250929",
+                model="claude-sonnet-4-6",
                 endpoint="/meta-analyst/insights",
                 call_type="non_streaming",
                 organization_id=ORG_B,
@@ -114,13 +114,13 @@ class TestTrackUsageOrganizationId:
         with patch("app.workers.token_tasks.queue_token_usage_for_insert", side_effect=capture):
             TokenUsageTracker.track_usage(
                 input_tokens=100, output_tokens=50,
-                model="claude-sonnet-4-5-20250929",
+                model="claude-sonnet-4-6",
                 endpoint="/llm/insights", call_type="non_streaming",
                 organization_id=ORG_A,
             )
             TokenUsageTracker.track_usage(
                 input_tokens=200, output_tokens=80,
-                model="claude-sonnet-4-5-20250929",
+                model="claude-sonnet-4-6",
                 endpoint="/llm/insights", call_type="non_streaming",
                 organization_id=ORG_B,
             )
@@ -143,7 +143,7 @@ class TestTrackUsageFromResponse:
                 response=response,
                 endpoint="/meta-analyst/insights/smart",
                 call_type="non_streaming",
-                model="claude-sonnet-4-5-20250929",
+                model="claude-sonnet-4-6",
                 user_id=7,
                 organization_id=ORG_A,
                 request_type="meta_insight_smart",
@@ -164,7 +164,7 @@ class TestTrackUsageFromResponse:
             response=bad_response,
             endpoint="/llm/insights",
             call_type="non_streaming",
-            model="claude-sonnet-4-5-20250929",
+            model="claude-sonnet-4-6",
             organization_id=ORG_A,
         )
 
@@ -190,7 +190,7 @@ class TestQueueFlushWithOrgId:
             "user_id": 5,
             "organization_id": ORG_A,
             "endpoint": "/llm/insights/smart",
-            "model": "claude-sonnet-4-5-20250929",
+            "model": "claude-sonnet-4-6",
             "call_type": "non_streaming",
             "input_tokens": 400,
             "output_tokens": 200,
@@ -225,7 +225,7 @@ class TestQueueFlushWithOrgId:
         usage_data = {
             "organization_id": ORG_A,
             "endpoint": "/llm/insights",
-            "model": "claude-sonnet-4-5-20250929",
+            "model": "claude-sonnet-4-6",
             "call_type": "non_streaming",
             "input_tokens": 10,
             "output_tokens": 5,
@@ -298,7 +298,7 @@ class TestNoDuplicateTracking:
         # Bypass singleton __new__ kwargs restriction by constructing and wiring manually
         service = object.__new__(ClaudeService)
         service.client = mock_client
-        service.model = "claude-sonnet-4-5-20250929"
+        service.model = "claude-sonnet-4-6"
         service.max_tokens = 4096
         service.api_key = "test"
         ClaudeService._instance = service
@@ -345,7 +345,7 @@ class TestCostCalculation:
             TokenUsageTracker.track_usage(
                 input_tokens=10_000,
                 output_tokens=5_000,
-                model="claude-sonnet-4-5-20250929",
+                model="claude-sonnet-4-6",
                 endpoint="/llm/insights",
                 call_type="non_streaming",
                 organization_id=ORG_A,

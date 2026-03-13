@@ -18,13 +18,13 @@ class TokenPricingService:
         Get pricing in cents per million tokens for a model.
 
         Args:
-            model: Model identifier (e.g., "claude-sonnet-4-5-20250929")
+            model: Model identifier (e.g., "claude-sonnet-4-6")
 
         Returns:
             Tuple of (input_price_per_mtok_cents, output_price_per_mtok_cents)
 
         Example:
-            >>> TokenPricingService.get_model_pricing("claude-sonnet-4-5-20250929")
+            >>> TokenPricingService.get_model_pricing("claude-sonnet-4-6")
             (300000, 1500000)  # $3.00 input, $15.00 output per 1M tokens
         """
         pricing = settings.ANTHROPIC_PRICING.get(
@@ -54,7 +54,7 @@ class TokenPricingService:
             Tuple of (input_cost_cents, output_cost_cents, total_cost_cents)
 
         Example:
-            >>> TokenPricingService.calculate_cost_cents(500, 200, "claude-sonnet-4-5-20250929")
+            >>> TokenPricingService.calculate_cost_cents(500, 200, "claude-sonnet-4-6")
             (150, 300, 450)  # $0.015 input + $0.030 output = $0.045 total
 
         Formula:

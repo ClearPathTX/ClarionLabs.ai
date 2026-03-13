@@ -246,7 +246,7 @@ class TestServiceHealth:
         instance.validate_connection = AsyncMock(
             return_value={"status": "healthy", "error_category": None}
         )
-        instance.model = "claude-sonnet-4-5-20250929"
+        instance.model = "claude-sonnet-4-6"
         resp = admin_client.get("/api/v1/llm/health")
         assert resp.status_code == 200
         data = resp.json()
@@ -260,10 +260,10 @@ class TestServiceHealth:
         instance.validate_connection = AsyncMock(
             return_value={"status": "healthy", "error_category": None}
         )
-        instance.model = "claude-sonnet-4-5-20250929"
+        instance.model = "claude-sonnet-4-6"
         resp = admin_client.get("/api/v1/llm/health")
         data = resp.json()
-        assert data["model"] == "claude-sonnet-4-5-20250929"
+        assert data["model"] == "claude-sonnet-4-6"
 
     @patch("app.routes.llm_api.ClaudeService")
     def test_1_3_unhealthy_on_bad_connection(self, MockClaude, admin_client):
@@ -2768,7 +2768,7 @@ class TestCreativeAnalysisGap:
         instance.analyze_creative.return_value = {
             "analysis": "Bright colors, person in foreground, text overlay visible.",
             "image_size_kb": 245,
-            "model": "claude-sonnet-4-5-20250929",
+            "model": "claude-sonnet-4-6",
         }
         resp = admin_client.post("/api/v1/meta-analyst/creatives/analyze", json={
             "account_id": META_ACCOUNT_A, "image_hash": "abc123"
@@ -2784,7 +2784,7 @@ class TestCreativeAnalysisGap:
         instance.analyze_creative.return_value = {
             "analysis": "Professional photo with warm tones.",
             "s3_path": "s3://bucket/path/image.jpg",
-            "model": "claude-sonnet-4-5-20250929",
+            "model": "claude-sonnet-4-6",
         }
         resp = admin_client.post("/api/v1/meta-analyst/creatives/analyze", json={
             "s3_path": "s3://clarion-meta-ads-media/creative.jpg"
@@ -2830,7 +2830,7 @@ class TestCreativeAnalysisGap:
         instance.compare_creatives.return_value = {
             "comparison": "Creative A outperforms B with 2x CTR.",
             "creatives_analyzed": 2,
-            "model": "claude-sonnet-4-5-20250929",
+            "model": "claude-sonnet-4-6",
         }
         resp = admin_client.post("/api/v1/meta-analyst/creatives/compare", json={
             "creatives": [
