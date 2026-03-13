@@ -1,9 +1,71 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
+// Backend API target for dev proxy (avoids CORS issues with AWS backend)
+const API_TARGET = 'http://localhost:8000'
+
+const proxyConfig = {
+  target: API_TARGET,
+  changeOrigin: true,
+  secure: true,
+}
+
+// Routes that share a prefix with SPA pages need a bypass so browser
+// navigation (Accept: text/html) still serves the React app.
+const spaProxyConfig = {
+  ...proxyConfig,
+  bypass(req: { headers: { accept?: string } }) {
+    if (req.headers.accept?.includes('text/html')) {
+      return '/index.html'
+    }
+  },
+}
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],
+  server: {
+    proxy: {
+      // --- Routes that DON'T conflict with SPA pages ---
+      '/auth': proxyConfig,
+      '/analytics': proxyConfig,
+      '/llm': proxyConfig,
+      '/conversations': proxyConfig,
+      '/notifications': proxyConfig,
+      '/call-analysis': proxyConfig,
+      '/messaging': proxyConfig,
+      '/manual-actions': proxyConfig,
+      '/change-history': proxyConfig,
+      '/websites': proxyConfig,
+      '/visual-patterns': proxyConfig,
+      '/outbound-calling': proxyConfig,
+      '/power-dialer-leads': proxyConfig,
+      '/media': proxyConfig,
+      '/health': proxyConfig,
+      '/legal': proxyConfig,
+      '/message-templates': proxyConfig,
+      '/fb-messenger': proxyConfig,
+      '/device': proxyConfig,
+      '/activity': spaProxyConfig,
+      '/token-usage': proxyConfig,
+      '/job-status': proxyConfig,
+
+      // --- Routes that share a prefix with SPA pages ---
+      // Bypass returns index.html for browser navigation (text/html)
+      '/messenger': spaProxyConfig,
+      '/database': spaProxyConfig,
+      '/blogpost': spaProxyConfig,
+      '/googleads': spaProxyConfig,
+      '/tasks': spaProxyConfig,
+      '/prospector': spaProxyConfig,
+      '/recommendations': spaProxyConfig,
+      '/ben': spaProxyConfig,
+      '/auto-dialer': spaProxyConfig,
+      '/crm': spaProxyConfig,
+      '/meta': spaProxyConfig,
+      '/saas': spaProxyConfig,
+    },
+  },
   build: {
     rollupOptions: {
       output: {

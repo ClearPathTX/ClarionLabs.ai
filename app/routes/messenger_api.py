@@ -26,14 +26,13 @@ from app.models.messenger_schemas import (
     ConversationListResponse,
     MessengerStats,
     SendMessageResponse,
-    SalesforceTriggerRequest,
 )
 from app.core.config import settings
 from app.services.message_provider_exceptions import (
     MacMiniAllDevicesFailedError,
 )
 from app.services.mac_mini_fleet_service import get_mac_mini_fleet_manager
-from app.core.security import get_current_user, verify_salesforce_webhook
+from app.core.security import get_current_user
 from app.models.sqlalchemy_models import User
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
@@ -433,36 +432,35 @@ async def list_leads_for_messaging(
     lead_ids_to_exclude = None
 
     if filter_type in ("replied", "no_reply", "new"):
-        # Get all message stats
-        all_msg_stats = (
-            db.query(
-                LeadMessage.lead_id,
-                func.count(LeadMessage.id).label('total'),
-                func.sum(cast(LeadMessage.direction == 'inbound', Integer)).label('inbound_count'),
-            )
-            .filter(LeadMessage.organization_id == org_id)
-            .group_by(LeadMessage.lead_id)
-            .all()
-        )
+        # Get last message direction per lead (single source of truth for status)
+        last_msg_stats = db.execute(text("""
+            SELECT lm.lead_id, lm.direction AS last_direction
+            FROM lead_messages lm
+            INNER JOIN (
+                SELECT lead_id, MAX(id) AS max_id
+                FROM lead_messages
+                WHERE organization_id = :filter_org_id
+                GROUP BY lead_id
+            ) latest ON lm.id = latest.max_id
+        """), {"filter_org_id": org_id}).fetchall()
 
-        # Build sets based on filter type
         leads_with_messages = set()
-        leads_with_replies = set()
-        leads_with_no_reply = set()
+        leads_last_inbound = set()   # last msg is inbound = "replied"
+        leads_last_outbound = set()  # last msg is outbound = "no_reply"
 
-        for stat in all_msg_stats:
-            leads_with_messages.add(stat.lead_id)
-            if stat.inbound_count and stat.inbound_count > 0:
-                leads_with_replies.add(stat.lead_id)
+        for row in last_msg_stats:
+            leads_with_messages.add(row.lead_id)
+            if row.last_direction == "inbound":
+                leads_last_inbound.add(row.lead_id)
             else:
-                leads_with_no_reply.add(stat.lead_id)
+                leads_last_outbound.add(row.lead_id)
 
         if filter_type == "new":
             lead_ids_to_exclude = leads_with_messages
         elif filter_type == "replied":
-            lead_ids_to_include = leads_with_replies
+            lead_ids_to_include = leads_last_inbound
         elif filter_type == "no_reply":
-            lead_ids_to_include = leads_with_no_reply
+            lead_ids_to_include = leads_last_outbound
 
     # Build the final query with ID filtering
     if lead_ids_to_include is not None:
@@ -487,20 +485,37 @@ async def list_leads_for_messaging(
     # Get leads with pagination — sort by unread replies first, then latest activity
     params["skip"] = skip
     params["limit"] = limit
+    # Sort contextually based on active filter
+    if filter_type == "replied":
+        # Most recent inbound reply on top, always
+        order_sql = "ORDER BY COALESCE(m.last_inbound_at, m.last_msg_at) DESC"
+    elif filter_type == "no_reply":
+        # Leads we're waiting on: most recently messaged first
+        order_sql = "ORDER BY COALESCE(m.last_msg_at, p.created_time, p.created_at) DESC"
+    elif filter_type == "new":
+        # Uncontacted leads: newest first
+        order_sql = "ORDER BY COALESCE(p.created_time, p.created_at) DESC"
+    else:
+        # "all": unread replies first, then most recent activity
+        order_sql = "ORDER BY COALESCE(m.unread, 0) DESC, COALESCE(m.last_msg_at, p.created_time, p.created_at) DESC"
+
     leads_sql = f"""
         SELECT p.id, p.full_name, p.phone_number, p.facility_name, p.dialer_status, p.created_at,
                p.state, p.sheet_name, p.platform, p.campaign_name, p.adset_name, p.ad_name,
-               p.form_name, p.form_responses, p.attempts, p.max_attempts, p.last_outcome, p.last_call_at
+               p.form_name, p.form_responses, p.attempts, p.max_attempts, p.last_outcome, p.last_call_at,
+               p.created_time
         FROM power_dialer_leads p
         LEFT JOIN (
             SELECT lead_id,
                    MAX(created_at) AS last_msg_at,
+                   MAX(CASE WHEN direction = 'inbound' THEN created_at END) AS last_inbound_at,
                    SUM(CASE WHEN direction = 'inbound' AND is_read = false THEN 1 ELSE 0 END) AS unread
             FROM lead_messages
+            WHERE organization_id = :org_id
             GROUP BY lead_id
         ) m ON m.lead_id = p.id
         WHERE {where_sql_p}
-        ORDER BY COALESCE(m.unread, 0) DESC, COALESCE(m.last_msg_at, p.created_at) DESC
+        {order_sql}
         OFFSET :skip LIMIT :limit
     """
     leads_result = db.execute(text(leads_sql), params).fetchall()
@@ -562,6 +577,14 @@ async def list_leads_for_messaging(
         stats = msg_stats_map.get(lead_id, {'total': 0, 'unread': 0, 'inbound_count': 0, 'last_msg_at': None})
         last_msg = last_messages_map.get(lead_id)
 
+        # Compute conversation status (single source of truth)
+        if stats['total'] == 0:
+            conv_status = "new"
+        elif last_msg and last_msg.direction == "inbound":
+            conv_status = "replied"
+        else:
+            conv_status = "no_reply"
+
         conv = ConversationSummary(
             lead=ConversationLead(
                 id=row[0],
@@ -582,11 +605,13 @@ async def list_leads_for_messaging(
                 max_attempts=row[15] or 6,
                 last_outcome=row[16],
                 last_call_at=row[17],
+                created_time=row[18],
             ),
             last_message=MessageResponse.model_validate(last_msg) if last_msg else None,
             last_message_at=stats['last_msg_at'],
             unread_count=stats['unread'],
             total_messages=stats['total'],
+            conversation_status=conv_status,
         )
         conversations.append(conv)
 
@@ -711,129 +736,3 @@ async def send_direct_message(
         raise HTTPException(status_code=500, detail=f"Error: {str(e)}")
 
 
-@router.post("/salesforce-trigger")
-async def salesforce_trigger_message(
-    request: SalesforceTriggerRequest,
-    _auth: str = Depends(verify_salesforce_webhook),
-    db: Session = Depends(get_db),
-):
-    """
-    Salesforce button webhook — sends Template 4 (rep outreach) to a lead.
-
-    Called when a Salesforce rep presses the "Send Welcome SMS" button.
-    Auth: ?secret=SALESFORCE_WEBHOOK_SECRET, X-Webhook-Secret header, or X-API-Key header.
-    """
-    import re
-
-    # Normalize phone
-    phone_clean = re.sub(r'[^\d+]', '', request.lead_phone)
-    if not phone_clean.startswith('+'):
-        if len(phone_clean) == 10:
-            phone_clean = '+1' + phone_clean
-        elif len(phone_clean) == 11 and phone_clean.startswith('1'):
-            phone_clean = '+' + phone_clean
-
-    # Resolve organization_id
-    org_id = request.organization_id or '00000000-0000-4000-a000-000000000001'
-
-    # Find lead by phone number
-    lead = (
-        db.query(PowerDialerLead)
-        .filter(
-            PowerDialerLead.phone_number == phone_clean,
-            PowerDialerLead.organization_id == org_id,
-        )
-        .first()
-    )
-    if not lead:
-        raise HTTPException(status_code=404, detail=f"No lead found with phone {phone_clean}")
-
-    # Prevent duplicate — check if a salesforce_button message was already sent
-    existing = (
-        db.query(LeadMessage)
-        .filter(
-            LeadMessage.lead_id == lead.id,
-            LeadMessage.direction == 'outbound',
-            LeadMessage.status.in_(['queued', 'sent', 'delivered']),
-        )
-        .first()
-    )
-    if existing:
-        return {
-            "success": False,
-            "reason": "duplicate",
-            "detail": f"Lead {lead.id} already has an outbound message (id={existing.id}, status={existing.status})",
-        }
-
-    # Build Salesforce button message (Template 4)
-    from app.workers.mac_mini_polling_tasks import get_welcome_message
-    first_name = (lead.full_name or "").split()[0] if lead.full_name else ""
-    facility = request.facility_name or lead.facility_name or "our facility"
-
-    message_content, template_type = get_welcome_message(
-        facility_name=facility,
-        first_name=first_name,
-        template_type="salesforce_button",
-        organization_id=org_id,
-        db=db,
-    )
-
-    # Select device (conversation pinning + geographic routing)
-    from app.services.location_service import LocationService
-
-    lead_location = LocationService.detect_lead_location(
-        lead_phone=lead.phone_number,
-        lead_address=getattr(lead, 'address', None),
-        form_responses=getattr(lead, 'form_responses', None),
-        lead_city=getattr(lead, 'city', None),
-    )
-
-    prior_msg = (
-        db.query(LeadMessage)
-        .filter(
-            LeadMessage.lead_id == lead.id,
-            LeadMessage.direction == 'outbound',
-            LeadMessage.mac_mini_device_id.isnot(None),
-        )
-        .order_by(LeadMessage.created_at.desc())
-        .first()
-    )
-    pinned_device_id = prior_msg.mac_mini_device_id if prior_msg else None
-
-    fleet = get_mac_mini_fleet_manager()
-    selected = fleet.select_device(
-        lead_location=lead_location,
-        pinned_device_id=pinned_device_id,
-    )
-
-    # Queue message
-    db_message = LeadMessage(
-        lead_id=lead.id,
-        organization_id=org_id,
-        direction='outbound',
-        content=message_content,
-        message_provider='mac_mini',
-        mac_mini_device_id=selected['device_id'],
-        mac_mini_phone_number=selected['from_phone'],
-        status='queued',
-        to_phone=lead.phone_number,
-        routing_type=selected.get('routing_type'),
-        routing_state=selected.get('device_state'),
-        created_at=datetime.utcnow(),
-    )
-    db.add(db_message)
-    db.commit()
-
-    logger.info(
-        f"Salesforce trigger: queued Template 4 for lead {lead.id} ({lead.full_name}) "
-        f"→ Device {selected['device_id']}"
-    )
-
-    return {
-        "success": True,
-        "lead_id": lead.id,
-        "message_id": db_message.id,
-        "device_id": selected['device_id'],
-        "template_type": template_type,
-        "status": "queued",
-    }

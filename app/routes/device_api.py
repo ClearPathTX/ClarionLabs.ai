@@ -224,6 +224,10 @@ def receive_inbound_messages(
 
         apple_epoch = datetime(2001, 1, 1)
 
+        # Deduplicate within the batch itself (same phone + timestamp within 5s)
+        # This prevents duplicates when the agent sends the same message in consecutive cycles
+        seen_in_batch: set[tuple] = set()
+
         for msg in payload.messages:
             phone_clean = _normalize_phone(msg.phone_number)
             content = msg.text
@@ -234,6 +238,13 @@ def receive_inbound_messages(
             message_date = apple_epoch + timedelta(
                 seconds=msg.apple_timestamp / 1_000_000_000
             )
+
+            # Deduplicate within this batch (catches same message sent in consecutive agent cycles)
+            batch_key = (phone_clean, round(msg.apple_timestamp / 1_000_000_000))
+            if batch_key in seen_in_batch:
+                duplicates += 1
+                continue
+            seen_in_batch.add(batch_key)
 
             # Find lead by phone number
             lead = (

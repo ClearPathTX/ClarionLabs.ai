@@ -20,8 +20,8 @@ from app.core.config import settings
 # ============================================================================
 POOL_SETTINGS = {
     "poolclass": QueuePool,
-    "pool_size": int(os.environ.get("DB_POOL_SIZE", "20")),
-    "max_overflow": int(os.environ.get("DB_MAX_OVERFLOW", "30")),
+    "pool_size": int(os.environ.get("DB_POOL_SIZE", "40")),
+    "max_overflow": int(os.environ.get("DB_MAX_OVERFLOW", "60")),
     "pool_timeout": 10,        # Fail fast (10s) instead of blocking 30s — prevents cascading
     "pool_recycle": 1800,      # Recycle connections every 30 minutes
     "pool_pre_ping": True,     # Verify connection is alive
@@ -35,12 +35,26 @@ POOL_SETTINGS = {
 # - statement_timeout: Kill queries running longer than 2 minutes (120000ms)
 # ============================================================================
 def set_pg_session_options(dbapi_conn, connection_record):
-    """Set PostgreSQL session options on each connection checkout."""
+    """Set PostgreSQL session options on each new connection."""
     cursor = dbapi_conn.cursor()
     # Terminate idle in transaction sessions after 5 minutes
     cursor.execute("SET idle_in_transaction_session_timeout = '300000'")
     # Terminate long-running statements after 2 minutes
     cursor.execute("SET statement_timeout = '120000'")
+    cursor.close()
+
+
+def reset_role_on_checkout(dbapi_conn, connection_record, connection_proxy):
+    """
+    Reset PostgreSQL ROLE on every connection checkout from the pool.
+
+    Prevents stale SET ROLE app_user from leaking between sessions.
+    Without this, get_unscoped_session() can receive a connection that
+    still has RLS active from a previous request, causing queries to
+    return 0 rows instead of the full dataset.
+    """
+    cursor = dbapi_conn.cursor()
+    cursor.execute("RESET ROLE")
     cursor.close()
 
 # ============================================================================
@@ -49,6 +63,7 @@ def set_pg_session_options(dbapi_conn, connection_record):
 # ============================================================================
 engine = create_engine(settings.DATABASE_URI, **POOL_SETTINGS)
 event.listen(engine, "connect", set_pg_session_options)
+event.listen(engine, "checkout", reset_role_on_checkout)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
@@ -171,6 +186,34 @@ def get_org_scoped_session(org_id: str):
     except Exception as e:
         logger.warning(f"Failed to set RLS for org {org_id}: {e}")
     return db
+
+
+def get_app_db():
+    """
+    Dedicated session for conversation/message persistence.
+
+    Same database (clarion_postgres) as get_db(), but a separate session object
+    so that conversation CRUD transactions are isolated from the InsightsGenerator's
+    session. This prevents mid-flight commits/rollbacks on the marketing_db session
+    from corrupting or losing conversation saves.
+
+    Does NOT activate RLS — Conversation and Message rows are already filtered by
+    user_id in the query layer. No org-scoped SET ROLE needed here.
+
+    Example:
+        @router.post("/chat")
+        async def chat(
+            marketing_db: Session = Depends(get_db),
+            app_db: Session = Depends(get_app_db),
+        ):
+            ...
+    """
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.rollback()
+        db.close()
 
 
 def get_unscoped_session():

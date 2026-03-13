@@ -220,7 +220,7 @@
   - `keyword_performance` — loads with `date`, `keyword_text`, `quality_score` columns
   - `call_level_data` — loads with `call_id`, `caller_phone`, `transcript` columns
   - `crm_enhancement` — loads with `lead_id`, `gclid`, `campaign_name` columns
-  - `google_ads_data` — loads with `ad_group_id`, `clicks`, `impressions` columns
+  - `ad_group_performance` — loads with `ad_group_id`, `clicks`, `impressions` columns
   - `campaign_performance` — loads with `campaign_id`, `campaign_name`, `budget_amount` columns
   - `search_term_performance` — loads with `search_term`, `keyword_text`, `clicks` columns
   - `ad_group_performance` — loads with `ad_group_id`, `roas`, `clicks` columns

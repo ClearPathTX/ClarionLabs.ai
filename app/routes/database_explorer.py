@@ -16,7 +16,6 @@ from app.core.security import get_api_key, get_current_user
 from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     CRMEnhancement,
-    GoogleAdsData,
     CallLevelData,
     KeywordPerformance,
     CampaignPerformance,
@@ -338,7 +337,6 @@ TABLE_MODELS = {
     "keyword_performance": KeywordPerformance,
     "call_level_data": CallLevelData,
     "crm_enhancement": CRMEnhancement,
-    "google_ads_data": GoogleAdsData,
     "campaign_performance": CampaignPerformance,
     "search_term_performance": SearchTermPerformance,
     "ad_group_performance": AdGroupPerformance,
@@ -366,12 +364,6 @@ TABLE_METADATA = {
         "description": "Lead data with VOB verification and admission status",
         "date_column": "lead_created_at",
         "date_type": "datetime"
-    },
-    "google_ads_data": {
-        "display_name": "Ad Group Data",
-        "description": "Ad group level performance metrics",
-        "date_column": "date",
-        "date_type": "date"
     },
     "campaign_performance": {
         "display_name": "Campaign Performance",

@@ -5,16 +5,173 @@ import { Input } from '../../components/ui/Input'
 import { Card } from '../../components/ui/Card'
 import {
   Sparkles, Building2, User, Mail, Lock, ArrowRight, ArrowLeft,
-  Check, CreditCard, Brain, BarChart3, Megaphone
+  Check, CreditCard
 } from 'lucide-react'
 import { saasApi } from '../../services/saasApi'
+import { loadStripe } from '@stripe/stripe-js'
+import {
+  Elements,
+  CardNumberElement,
+  CardExpiryElement,
+  CardCvcElement,
+  useStripe,
+  useElements
+} from '@stripe/react-stripe-js'
+
+const stripePromise = loadStripe(import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY || '')
+
+const CARD_ELEMENT_OPTIONS = {
+  style: {
+    base: {
+      color: '#e2e8f0',
+      fontFamily: 'ui-sans-serif, system-ui, sans-serif',
+      fontSize: '15px',
+      fontSmoothing: 'antialiased',
+      '::placeholder': { color: '#4a5568' },
+    },
+    invalid: { color: '#fc8181' },
+  },
+}
 
 type Step = 'account' | 'pricing'
+
+// Inner component — must be rendered inside <Elements> to use useStripe/useElements
+interface PaymentFormProps {
+  clientSecret: string
+  onSuccess: () => void
+  onBack: () => void
+}
+
+const PaymentForm = ({ onSuccess, onBack }: PaymentFormProps) => {
+  const stripe = useStripe()
+  const elements = useElements()
+  const [isLoading, setIsLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [cardholderName, setCardholderName] = useState('')
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!stripe || !elements) return
+
+    setIsLoading(true)
+    setError('')
+
+    const cardNumber = elements.getElement(CardNumberElement)
+    if (!cardNumber) { setIsLoading(false); return }
+
+    const { error: stripeError, paymentIntent } = await stripe.confirmCardPayment(
+      // clientSecret is baked into the Elements provider above us
+      (elements as any)._commonOptions?.clientSecret || '',
+      {
+        payment_method: {
+          card: cardNumber,
+          billing_details: { name: cardholderName },
+        },
+      }
+    )
+
+    if (stripeError) {
+      setError(stripeError.message || 'Payment failed')
+      setIsLoading(false)
+      return
+    }
+
+    if (paymentIntent?.status === 'succeeded') {
+      onSuccess()
+    } else {
+      setError('Payment could not be confirmed. Please try again.')
+      setIsLoading(false)
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-5">
+      {/* Plan summary */}
+      <div className="flex justify-between items-center p-4 bg-navy-800/60 border border-navy-600 rounded-xl">
+        <div>
+          <p className="text-white font-semibold">ClarionLabs Pro</p>
+          <p className="text-xs text-gray-400">Billed monthly · cancel anytime</p>
+        </div>
+        <div className="text-right">
+          <p className="text-2xl font-bold text-white">$500</p>
+          <p className="text-xs text-gray-400">/month</p>
+        </div>
+      </div>
+
+      {/* Cardholder name */}
+      <div>
+        <label className="block text-sm text-gray-300 mb-1.5">Cardholder name</label>
+        <input
+          type="text"
+          value={cardholderName}
+          onChange={e => setCardholderName(e.target.value)}
+          placeholder="John Smith"
+          required
+          className="w-full bg-navy-800 border border-navy-600 rounded-lg px-4 py-3 text-white placeholder-gray-500 text-sm focus:outline-none focus:border-cyan-500 transition-colors"
+        />
+      </div>
+
+      {/* Card number */}
+      <div>
+        <label className="block text-sm text-gray-300 mb-1.5">Card number</label>
+        <div className="bg-navy-800 border border-navy-600 rounded-lg px-4 py-3.5 focus-within:border-cyan-500 transition-colors">
+          <CardNumberElement options={CARD_ELEMENT_OPTIONS} />
+        </div>
+      </div>
+
+      {/* Expiry + CVC */}
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label className="block text-sm text-gray-300 mb-1.5">Expiry date</label>
+          <div className="bg-navy-800 border border-navy-600 rounded-lg px-4 py-3.5 focus-within:border-cyan-500 transition-colors">
+            <CardExpiryElement options={CARD_ELEMENT_OPTIONS} />
+          </div>
+        </div>
+        <div>
+          <label className="block text-sm text-gray-300 mb-1.5">CVC</label>
+          <div className="bg-navy-800 border border-navy-600 rounded-lg px-4 py-3.5 focus-within:border-cyan-500 transition-colors">
+            <CardCvcElement options={CARD_ELEMENT_OPTIONS} />
+          </div>
+        </div>
+      </div>
+
+      {error && (
+        <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-lg text-red-400 text-sm text-center">
+          {error}
+        </div>
+      )}
+
+      <Button type="submit" variant="glow" className="w-full !mt-2" isLoading={isLoading} disabled={!stripe}>
+        {isLoading ? 'Processing...' : (
+          <span className="flex items-center justify-center gap-2">
+            <CreditCard className="w-4 h-4" />
+            Subscribe — $500/month
+          </span>
+        )}
+      </Button>
+
+      <p className="text-xs text-gray-500 text-center flex items-center justify-center gap-1">
+        <Check className="w-3 h-3 text-green-400" />
+        Secured by Stripe · 256-bit encryption
+      </p>
+
+      <button
+        type="button"
+        onClick={onBack}
+        className="flex items-center justify-center gap-2 w-full text-gray-400 hover:text-white transition-colors text-sm"
+      >
+        <ArrowLeft className="w-4 h-4" />
+        Back to account details
+      </button>
+    </form>
+  )
+}
 
 export const SaaSRegister = () => {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const canceled = searchParams.get('canceled') === 'true'
+  const invitationToken = searchParams.get('invitation_token')
 
   const [step, setStep] = useState<Step>('account')
 
@@ -35,6 +192,7 @@ export const SaaSRegister = () => {
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [isLoading, setIsLoading] = useState(false)
   const [showSplash, setShowSplash] = useState(false)
+  const [clientSecret, setClientSecret] = useState('')
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target
@@ -63,7 +221,7 @@ export const SaaSRegister = () => {
       newErrors.confirmPassword = 'Passwords do not match'
     }
 
-    if (!formData.companyName) {
+    if (!invitationToken && !formData.companyName) {
       newErrors.companyName = 'Company name is required'
     }
 
@@ -91,31 +249,25 @@ export const SaaSRegister = () => {
         password: formData.password,
         company_name: formData.companyName,
         first_name: formData.firstName,
-        last_name: formData.lastName
+        last_name: formData.lastName,
+        ...(invitationToken ? { invitation_token: invitationToken } : {})
       })
 
+      if (invitationToken) {
+        // Invitation users skip pricing — they join an existing org
+        setShowSplash(true)
+        setTimeout(() => navigate('/saas/dashboard'), 2500)
+        return
+      }
+
+      // Create subscription and get client_secret for embedded payment
+      const { client_secret } = await saasApi.createSubscription()
+      setClientSecret(client_secret)
       setStep('pricing')
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Registration failed'
       setErrors({ email: errorMessage })
     } finally {
-      setIsLoading(false)
-    }
-  }
-
-  const handleCheckout = async () => {
-    setIsLoading(true)
-    setErrors({})
-    try {
-      // Create Stripe customer first (only when subscribing)
-      await saasApi.createStripeCustomer()
-
-      const { checkout_url } = await saasApi.createCheckoutSession()
-      // Redirect to Stripe Checkout
-      window.location.href = checkout_url
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Failed to start checkout'
-      setErrors({ checkout: errorMessage })
       setIsLoading(false)
     }
   }
@@ -127,12 +279,6 @@ export const SaaSRegister = () => {
       navigate('/saas/dashboard')
     }, 2500)
   }
-
-  const features = [
-    { icon: Brain, label: 'AI Analyst', description: 'Ask questions about your marketing data' },
-    { icon: BarChart3, label: 'Dashboard', description: 'Campaign performance and analytics' },
-    { icon: Megaphone, label: 'Meta Dashboard', description: 'Facebook & Instagram ad management' }
-  ]
 
   return (
     <>
@@ -190,7 +336,7 @@ export const SaaSRegister = () => {
               />
             </div>
             <h1 className="text-3xl font-bold mb-2 gradient-text">
-              {step === 'account' && 'Create Your Account'}
+              {step === 'account' && (invitationToken ? 'Join Your Team' : 'Create Your Account')}
               {step === 'pricing' && 'Choose Your Plan'}
             </h1>
             <p className="text-gray-400 text-sm flex items-center justify-center gap-2">
@@ -200,8 +346,8 @@ export const SaaSRegister = () => {
             </p>
           </div>
 
-          {/* Step Indicator */}
-          <div className="flex justify-center mb-8">
+          {/* Step Indicator — hidden for invitation flow */}
+          {!invitationToken && <div className="flex justify-center mb-8">
             <div className="flex items-center gap-2">
               <div className={`flex items-center justify-center w-10 h-10 rounded-full border-2 transition-all ${
                 step === 'account'
@@ -219,7 +365,7 @@ export const SaaSRegister = () => {
                 <CreditCard className="w-5 h-5" />
               </div>
             </div>
-          </div>
+          </div>}
 
           {/* Canceled notification */}
           {canceled && step === 'account' && (
@@ -259,20 +405,22 @@ export const SaaSRegister = () => {
                   />
                 </div>
 
-                {/* Company */}
-                <div className="relative">
-                  <Building2 className="absolute left-3 top-9 h-4 w-4 text-gray-500" />
-                  <Input
-                    label="Company Name"
-                    type="text"
-                    name="companyName"
-                    placeholder="Acme Marketing Inc"
-                    value={formData.companyName}
-                    onChange={handleChange}
-                    error={errors.companyName}
-                    className="pl-9"
-                  />
-                </div>
+                {/* Company — hidden when joining via invitation */}
+                {!invitationToken && (
+                  <div className="relative">
+                    <Building2 className="absolute left-3 top-9 h-4 w-4 text-gray-500" />
+                    <Input
+                      label="Company Name"
+                      type="text"
+                      name="companyName"
+                      placeholder="Acme Marketing Inc"
+                      value={formData.companyName}
+                      onChange={handleChange}
+                      error={errors.companyName}
+                      className="pl-9"
+                    />
+                  </div>
+                )}
 
                 {/* Email */}
                 <div className="relative">
@@ -325,7 +473,7 @@ export const SaaSRegister = () => {
                 <Button type="submit" variant="glow" className="w-full !mt-6" isLoading={isLoading}>
                   {isLoading ? 'Creating Account...' : (
                     <span className="flex items-center justify-center gap-2">
-                      Continue <ArrowRight className="w-4 h-4" />
+                      {invitationToken ? 'Join Team' : 'Continue'} <ArrowRight className="w-4 h-4" />
                     </span>
                   )}
                 </Button>
@@ -340,98 +488,27 @@ export const SaaSRegister = () => {
               </form>
             )}
 
-            {/* STEP 2: Pricing */}
-            {step === 'pricing' && (
-              <div className="space-y-6">
-                {/* Plan Card */}
-                <div className="border-2 border-cyan-500 rounded-xl p-6 bg-gradient-to-br from-cyan-500/10 to-blue-500/10 relative">
-                  <div className="absolute -top-3 left-4 bg-cyan-500 text-white text-xs font-bold px-3 py-1 rounded-full">
-                    PROFESSIONAL
-                  </div>
+            {/* STEP 2: Embedded Payment */}
+            {step === 'pricing' && clientSecret && (
+              <Elements stripe={stripePromise} options={{ clientSecret }}>
+                <PaymentForm
+                  clientSecret={clientSecret}
+                  onSuccess={() => {
+                    setShowSplash(true)
+                    setTimeout(() => navigate('/saas/dashboard'), 2500)
+                  }}
+                  onBack={() => setStep('account')}
+                />
+              </Elements>
+            )}
 
-                  <div className="flex justify-between items-start mb-4 mt-2">
-                    <div>
-                      <h3 className="text-2xl font-bold text-white">ClarionLabs Pro</h3>
-                      <p className="text-gray-400">Everything you need for marketing success</p>
-                    </div>
-                    <div className="text-right">
-                      <div className="text-4xl font-bold text-white">$500</div>
-                      <div className="text-gray-400">/month</div>
-                    </div>
-                  </div>
-
-                  {/* Features */}
-                  <div className="space-y-3 mb-6">
-                    {features.map((feature) => (
-                      <div key={feature.label} className="flex items-center gap-3">
-                        <div className="p-2 bg-cyan-500/20 rounded-lg">
-                          <feature.icon className="w-5 h-5 text-cyan-400" />
-                        </div>
-                        <div>
-                          <div className="text-white font-medium">{feature.label}</div>
-                          <div className="text-sm text-gray-400">{feature.description}</div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* Additional benefits */}
-                  <div className="border-t border-navy-600 pt-4 space-y-2">
-                    {[
-                      'Unlimited queries to AI Analyst',
-                      'Real-time campaign analytics',
-                      'Multi-channel attribution',
-                      'Priority support'
-                    ].map((benefit) => (
-                      <div key={benefit} className="flex items-center gap-2 text-sm text-gray-300">
-                        <Check className="w-4 h-4 text-green-400" />
-                        {benefit}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {errors.checkout && (
-                  <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-lg text-red-400 text-sm text-center">
-                    {errors.checkout}
-                  </div>
-                )}
-
-                {/* Action Buttons */}
-                <div className="space-y-3">
-                  <Button
-                    onClick={handleCheckout}
-                    variant="glow"
-                    className="w-full"
-                    isLoading={isLoading}
-                  >
-                    {isLoading ? 'Redirecting to checkout...' : (
-                      <span className="flex items-center justify-center gap-2">
-                        <CreditCard className="w-4 h-4" />
-                        Subscribe Now - $500/month
-                      </span>
-                    )}
-                  </Button>
-
-                  <Button
-                    onClick={handleSkipToDashboard}
-                    variant="tertiary"
-                    className="w-full"
-                  >
-                    <span className="flex items-center justify-center gap-2">
-                      Start 14-day Free Trial
-                    </span>
-                  </Button>
-                </div>
-
-                {/* Back button */}
-                <button
-                  onClick={() => setStep('account')}
-                  className="flex items-center justify-center gap-2 w-full text-gray-400 hover:text-white transition-colors text-sm"
-                >
-                  <ArrowLeft className="w-4 h-4" />
-                  Back to account details
-                </button>
+            {/* Free trial fallback while client secret loads */}
+            {step === 'pricing' && !clientSecret && (
+              <div className="space-y-4 text-center py-4">
+                <div className="text-gray-400 text-sm">Setting up payment...</div>
+                <Button onClick={handleSkipToDashboard} variant="tertiary" className="w-full">
+                  Start 14-day Free Trial instead
+                </Button>
               </div>
             )}
           </Card>

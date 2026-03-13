@@ -12,7 +12,7 @@ from loguru import logger
 from app.core.config import settings
 from app.db.session import get_db
 from app.models.sqlalchemy_models import (
-    CampaignAlert, Notification, GoogleAdsData, UserEmailPreference
+    CampaignAlert, Notification, AdGroupPerformance, UserEmailPreference
 )
 from app.services.email_service import email_service
 
@@ -38,6 +38,15 @@ celery_app = Celery(
         'app.workers.call_notes_embedding_tasks',
         'app.workers.mac_mini_polling_tasks',
         'app.workers.meta_leads_sync_tasks',
+        'app.workers.queue_depth_tasks',
+        'app.workers.connection_health_tasks',
+        'app.workers.meta_sync_health_tasks',
+        'app.workers.learning_quality_tasks',
+        'app.workers.insight_digest_tasks',
+        'app.workers.trial_tasks',
+        'app.workers.org_data_backfill_tasks',
+        'app.workers.onboarding_email_tasks',
+        'app.workers.demo_tasks',
     ]
 )
 
@@ -151,16 +160,16 @@ def check_campaign_alerts(self) -> Dict[str, Any]:
 
         for alert in active_alerts:
             try:
-                # Get latest Google Ads data for campaign
-                query = marketing_db.query(GoogleAdsData)
+                # Get latest ad group performance data for campaign
+                query = marketing_db.query(AdGroupPerformance)
 
                 if alert.campaign_id:
                     # Specific campaign
-                    query = query.filter(GoogleAdsData.campaign_id == alert.campaign_id)
+                    query = query.filter(AdGroupPerformance.campaign_id == alert.campaign_id)
 
                 # Get most recent data (last 7 days for aggregation)
                 cutoff_time = datetime.utcnow() - timedelta(days=7)
-                query = query.filter(GoogleAdsData.date >= cutoff_time)
+                query = query.filter(AdGroupPerformance.date >= cutoff_time)
 
                 campaigns = query.all()
 
@@ -173,11 +182,12 @@ def check_campaign_alerts(self) -> Dict[str, Any]:
                 total_impressions = sum(c.impressions or 0 for c in campaigns)
                 total_conversions = sum(c.conversions or 0 for c in campaigns)
                 avg_ctr = sum(c.click_through_rate or 0 for c in campaigns) / len(campaigns) if campaigns else 0
-                avg_cpc = sum(c.average_cost_per_click or 0 for c in campaigns) / len(campaigns) if campaigns else 0
-                avg_roas = sum(c.return_on_ad_spend or 0 for c in campaigns) / len(campaigns) if campaigns else 0
+                avg_cpc = sum(c.average_cpc or 0 for c in campaigns) / len(campaigns) if campaigns else 0
+                avg_roas = sum(c.roas or 0 for c in campaigns) / len(campaigns) if campaigns else 0
 
-                # Calculate estimated cost from clicks * average CPC
-                estimated_cost = total_clicks * avg_cpc if total_clicks and avg_cpc else 0
+                # Calculate estimated cost from cost_micros
+                total_cost_micros = sum(c.cost_micros or 0 for c in campaigns)
+                estimated_cost = total_cost_micros / 1_000_000
 
                 # Get metric value based on alert type
                 metric_value = None
@@ -333,20 +343,20 @@ def send_weekly_digests() -> Dict[str, Any]:
 
         for email_pref in email_prefs:
             try:
-                # Get Google Ads data for last 7 days
-                campaigns = marketing_db.query(GoogleAdsData).filter(
+                # Get ad group performance data for last 7 days
+                campaigns = marketing_db.query(AdGroupPerformance).filter(
                     and_(
-                        GoogleAdsData.date >= start_date,
-                        GoogleAdsData.date <= end_date
+                        AdGroupPerformance.date >= start_date,
+                        AdGroupPerformance.date <= end_date
                     )
                 ).all()
 
                 # Calculate summary metrics
                 total_clicks = sum(c.clicks or 0 for c in campaigns)
-                avg_cpc = sum(c.average_cost_per_click or 0 for c in campaigns) / len(campaigns) if campaigns else 0
-                total_spend = total_clicks * avg_cpc  # Estimated from clicks * CPC
+                total_cost_micros = sum(c.cost_micros or 0 for c in campaigns)
+                total_spend = total_cost_micros / 1_000_000
                 total_conversions = sum(c.conversions or 0 for c in campaigns)
-                avg_roas = sum(c.return_on_ad_spend or 0 for c in campaigns) / len(campaigns) if campaigns else 0
+                avg_roas = sum(c.roas or 0 for c in campaigns) / len(campaigns) if campaigns else 0
 
                 summary_data = {
                     'total_spend': total_spend,
@@ -579,11 +589,93 @@ celery_app.conf.beat_schedule = {
     # =========================================================================
     # META LEAD ADS SYNC (replaces EC2 cron job)
     # =========================================================================
-    # Sync leads from Meta Lead Ads every 15 minutes (last 3 days window)
+    # Sync leads from Meta Lead Ads every 3 minutes (page/form discovery cached 30 min)
     'meta-leads-sync': {
         'task': 'app.workers.meta_leads_sync_tasks.sync_meta_leads',
-        'schedule': 60.0,  # Every 1 minute
+        'schedule': 180.0,  # Every 3 minutes
         'kwargs': {'days_back': 3},
-        'options': {'expires': 50}  # Expire before next run
+        'options': {'expires': 160}  # Expire before next run
+    },
+    # =========================================================================
+    # QUEUE DEPTH MONITORING (CloudWatch custom metric for auto-scaling)
+    # =========================================================================
+    'publish-queue-depth': {
+        'task': 'app.workers.queue_depth_tasks.publish_queue_depth',
+        'schedule': 60.0,  # Every 60 seconds
+        'options': {'expires': 55}
+    },
+    # =========================================================================
+    # AI ANALYST INSIGHT DIGESTS
+    # =========================================================================
+    'weekly-insight-digest': {
+        'task': 'app.workers.insight_digest_tasks.generate_weekly_digests',
+        'schedule': crontab(day_of_week=1, hour=7, minute=0),  # Monday 7 AM UTC
+        'options': {'expires': 7200}
+    },
+    # =========================================================================
+    # ML LEARNING QUALITY EVALUATION
+    # =========================================================================
+    'evaluate-learning-quality': {
+        'task': 'app.workers.learning_quality_tasks.evaluate_learning_quality',
+        'schedule': crontab(day_of_week=0, hour=6, minute=15),  # Weekly Sunday 6:15 AM
+        'options': {'expires': 3600}
+    },
+    # =========================================================================
+    # CONNECTION HEALTH MONITORING
+    # =========================================================================
+    'check-connection-health': {
+        'task': 'app.workers.connection_health_tasks.check_all_connections',
+        'schedule': crontab(hour='*/6', minute=15),  # Every 6 hours at :15
+        'options': {'expires': 3600}
+    },
+    'notify-failing-connections': {
+        'task': 'app.workers.connection_health_tasks.notify_failing_connections',
+        'schedule': crontab(hour=9, minute=0),  # Daily at 9 AM UTC
+        'options': {'expires': 3600}
+    },
+    # =========================================================================
+    # META LEADS SYNC HEALTH MONITORING
+    # =========================================================================
+    'check-meta-sync-health': {
+        'task': 'app.workers.meta_sync_health_tasks.check_meta_sync_health',
+        'schedule': crontab(minute='*/15'),
+        'options': {'expires': 600}
+    },
+    # =========================================================================
+    # TRIAL ENFORCEMENT
+    # =========================================================================
+    'check-trial-expirations': {
+        'task': 'check_trial_expirations',
+        'schedule': crontab(hour=8, minute=0),  # Daily at 8 AM UTC
+        'options': {'expires': 3600}
+    },
+    'send-trial-reminders': {
+        'task': 'send_trial_reminders',
+        'schedule': crontab(hour=8, minute=30),  # Daily at 8:30 AM UTC
+        'options': {'expires': 3600}
+    },
+    # =========================================================================
+    # ONBOARDING EMAIL DRIP SEQUENCE
+    # =========================================================================
+    'process-onboarding-drip-emails': {
+        'task': 'process_onboarding_drip_emails',
+        'schedule': crontab(hour=9, minute=0),  # Daily at 9 AM UTC
+        'options': {'expires': 3600}
+    },
+    # =========================================================================
+    # DEMO DATA RESET
+    # =========================================================================
+    'reset-demo-data-daily': {
+        'task': 'app.workers.demo_tasks.reset_demo_data_task',
+        'schedule': crontab(hour=3, minute=30),
+        'options': {'expires': 3600}
+    },
+    # =========================================================================
+    # ORG DATA BACKFILL
+    # =========================================================================
+    'retag-sentinel-campaign-performance': {
+        'task': 'app.workers.org_data_backfill_tasks.retag_sentinel_campaign_performance',
+        'schedule': crontab(hour='*/6', minute=45),
+        'options': {'expires': 3600}
     },
 }

@@ -39,7 +39,7 @@ from app.db.session import Base, get_db
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember,
     KeywordPerformance, CallLevelData, CRMEnhancement,
-    GoogleAdsData, CampaignPerformance, SearchTermPerformance,
+    CampaignPerformance, SearchTermPerformance,
     AdGroupPerformance, AdsPerformance, ConversionAction,
     GoogleAdsChangeEvent,
 )
@@ -51,7 +51,6 @@ _TEST_TABLES = [
     Organization.__table__,
     User.__table__,
     OrganizationMember.__table__,
-    GoogleAdsData.__table__,
     CampaignPerformance.__table__,
     KeywordPerformance.__table__,
     CallLevelData.__table__,
@@ -207,7 +206,7 @@ def make_crm_enhancement(db: Session, org_id: str = ORG_ID, **kwargs):
     return row
 
 
-def make_google_ads_data(db: Session, org_id: str = ORG_ID, **kwargs):
+def make_ad_group_performance_row(db: Session, org_id: str = ORG_ID, **kwargs):
     defaults = dict(
         organization_id=org_id,
         campaign_name="Forward Recovery",
@@ -217,7 +216,7 @@ def make_google_ads_data(db: Session, org_id: str = ORG_ID, **kwargs):
         date=datetime(2025, 9, 15),
     )
     defaults.update(kwargs)
-    row = GoogleAdsData(**defaults)
+    row = AdGroupPerformance(**defaults)
     db.add(row)
     db.commit()
     db.refresh(row)
@@ -283,8 +282,8 @@ def seed(db):
             lead_created_at=datetime(2025, 9, 5) + timedelta(days=i),
         )
 
-    # Seed google_ads_data
-    make_google_ads_data(db)
+    # Seed ad_group_performance
+    make_ad_group_performance_row(db)
 
     # Seed campaign_performance
     make_campaign_performance(db)
@@ -414,7 +413,7 @@ class TestListTables:
 
         expected_names = {
             "keyword_performance", "call_level_data", "crm_enhancement",
-            "google_ads_data", "campaign_performance", "search_term_performance",
+            "campaign_performance", "search_term_performance",
             "ad_group_performance", "ads_performance", "conversion_actions",
             "google_ads_change_events",
         }
@@ -923,7 +922,6 @@ class TestAllTablesLoadData:
         "keyword_performance",
         "call_level_data",
         "crm_enhancement",
-        "google_ads_data",
         "campaign_performance",
         "search_term_performance",
         "ad_group_performance",
@@ -944,7 +942,6 @@ class TestAllTablesLoadData:
         "keyword_performance",
         "call_level_data",
         "crm_enhancement",
-        "google_ads_data",
         "campaign_performance",
         "search_term_performance",
         "ad_group_performance",
@@ -964,7 +961,6 @@ class TestAllTablesLoadData:
         "keyword_performance",
         "call_level_data",
         "crm_enhancement",
-        "google_ads_data",
         "campaign_performance",
         "search_term_performance",
         "ad_group_performance",

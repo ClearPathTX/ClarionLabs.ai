@@ -6,6 +6,10 @@ import ssl
 from celery import Celery
 from celery.schedules import crontab
 from app.core.config import settings
+from app.core.sentry_config import init_sentry
+
+# Initialize Sentry for worker processes
+init_sentry()
 
 # Create Celery app
 celery_app = Celery(
@@ -29,8 +33,17 @@ celery_app = Celery(
         'app.workers.mac_mini_polling_tasks',
         'app.workers.meta_leads_sync_tasks',
         'app.workers.connection_health_tasks',
+        'app.workers.meta_sync_health_tasks',
         'app.workers.learning_quality_tasks',
         'app.workers.insight_digest_tasks',
+        'app.workers.queue_depth_tasks',
+        'app.workers.trial_tasks',
+        'app.workers.org_data_backfill_tasks',
+        'app.workers.onboarding_email_tasks',
+        'app.workers.data_validation_tasks',
+        'app.workers.http_metrics_tasks',
+        'app.workers.task_failure_tasks',
+        'app.workers.db_pool_metrics_tasks',
     ]
 )
 
@@ -193,6 +206,13 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(hour=10, minute=0),  # Daily at 10 AM
         'options': {'expires': 3600}  # 1 hour expiry
     },
+    # Back-fill actual lead outcomes into ml_predictions_log for A/B test significance
+    'backfill-ml-prediction-actuals': {
+        'task': 'backfill_ml_prediction_actuals',
+        'schedule': crontab(hour=5, minute=30),  # Daily at 5:30 AM (after data sync)
+        'kwargs': {'observation_days': 7, 'batch_size': 500},
+        'options': {'expires': 3600}
+    },
     # =========================================================================
     # CALL NOTES RAG/EMBEDDING TASKS
     # =========================================================================
@@ -227,12 +247,12 @@ celery_app.conf.beat_schedule = {
     # =========================================================================
     # META LEAD ADS SYNC (replaces EC2 cron job)
     # =========================================================================
-    # Sync leads from Meta Lead Ads every 15 minutes (last 3 days window)
+    # Sync leads from Meta Lead Ads every 3 minutes (page/form discovery cached 30 min)
     'meta-leads-sync': {
         'task': 'app.workers.meta_leads_sync_tasks.sync_meta_leads',
-        'schedule': 60.0,  # Every 1 minute
+        'schedule': 180.0,  # Every 3 minutes
         'kwargs': {'days_back': 3},
-        'options': {'expires': 50}  # Expire before next run
+        'options': {'expires': 160}  # Expire before next run
     },
     # =========================================================================
     # AI ANALYST INSIGHT DIGESTS
@@ -268,4 +288,96 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(hour=9, minute=0),  # Daily at 9 AM UTC
         'options': {'expires': 3600}
     },
+    # =========================================================================
+    # META LEADS SYNC HEALTH MONITORING
+    # =========================================================================
+    # Check that the meta leads sync cron is running (every 15 minutes)
+    'check-meta-sync-health': {
+        'task': 'app.workers.meta_sync_health_tasks.check_meta_sync_health',
+        'schedule': crontab(minute='*/15'),
+        'options': {'expires': 600}
+    },
+    # =========================================================================
+    # QUEUE DEPTH MONITORING (CloudWatch custom metric for auto-scaling)
+    # =========================================================================
+    'publish-queue-depth': {
+        'task': 'app.workers.queue_depth_tasks.publish_queue_depth',
+        'schedule': 60.0,  # Every 60 seconds
+        'options': {'expires': 55}
+    },
+    # =========================================================================
+    # TRIAL ENFORCEMENT
+    # =========================================================================
+    # Daily check for expired trials — marks them as trial_expired and sends email
+    'check-trial-expirations': {
+        'task': 'check_trial_expirations',
+        'schedule': crontab(hour=8, minute=0),  # Daily at 8 AM UTC
+        'options': {'expires': 3600}
+    },
+    # Daily trial reminder emails (3 days left, 1 day left)
+    'send-trial-reminders': {
+        'task': 'send_trial_reminders',
+        'schedule': crontab(hour=8, minute=30),  # Daily at 8:30 AM UTC
+        'options': {'expires': 3600}
+    },
+    # =========================================================================
+    # ONBOARDING EMAIL DRIP SEQUENCE
+    # =========================================================================
+    # Daily onboarding emails for new orgs (Days 1, 3, 5, 7, 10)
+    'process-onboarding-drip-emails': {
+        'task': 'process_onboarding_drip_emails',
+        'schedule': crontab(hour=9, minute=0),  # Daily at 9 AM UTC
+        'options': {'expires': 3600}
+    },
+    # Demo data auto-reset (daily at 3:30 AM UTC)
+    'reset-demo-data-daily': {
+        'task': 'app.workers.demo_tasks.reset_demo_data_task',
+        'schedule': crontab(hour=3, minute=30),
+        'options': {'expires': 3600}
+    },
+    # Re-tag campaign_performance rows written by CPTS under the internal sentinel
+    # org_id so SaaS users can see them through RLS. Runs every 6 hours.
+    'retag-sentinel-campaign-performance': {
+        'task': 'app.workers.org_data_backfill_tasks.retag_sentinel_campaign_performance',
+        'schedule': crontab(hour='*/6', minute=45),
+        'options': {'expires': 3600}
+    },
+    # =========================================================================
+    # DATA QUALITY VALIDATION
+    # =========================================================================
+    # Daily check for duplicate (campaign_id, ad_group_id, date) rows in
+    # ad_group_performance — alerts via email if any are found. Runs at 6 AM UTC,
+    # before the AI Analyst peak usage window.
+    'check-google-ads-data-duplicates': {
+        'task': 'app.workers.data_validation_tasks.check_google_ads_data_duplicates',
+        'schedule': crontab(hour=6, minute=0),
+        'options': {'expires': 3600}
+    },
+    # =========================================================================
+    # HTTP LATENCY + ERROR RATE METRICS (CloudWatch)
+    # =========================================================================
+    'publish-http-metrics': {
+        'task': 'app.workers.http_metrics_tasks.publish_http_metrics',
+        'schedule': 60.0,
+        'options': {'expires': 55}
+    },
+    # =========================================================================
+    # CELERY TASK FAILURE METRICS (CloudWatch)
+    # =========================================================================
+    'publish-task-failure-metrics': {
+        'task': 'app.workers.task_failure_tasks.publish_task_failure_metrics',
+        'schedule': 60.0,
+        'options': {'expires': 55}
+    },
+    # =========================================================================
+    # DB POOL METRICS (CloudWatch)
+    # =========================================================================
+    'publish-db-pool-metrics': {
+        'task': 'app.workers.db_pool_metrics_tasks.publish_db_pool_metrics',
+        'schedule': 60.0,
+        'options': {'expires': 55}
+    },
 }
+
+# Import task_failure signal handler so it registers at worker boot
+import app.workers.task_failure_tasks  # noqa: F401, E402

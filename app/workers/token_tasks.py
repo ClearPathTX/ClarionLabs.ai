@@ -6,7 +6,7 @@ with periodic batch insertion to the database.
 """
 
 import threading
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List, Dict, Any
 from loguru import logger
 
@@ -41,7 +41,7 @@ def queue_token_usage_for_insert(usage_data: Dict[str, Any]) -> None:
         ...     "user_id": 123,
         ...     "input_tokens": 500,
         ...     "output_tokens": 200,
-        ...     "model": "claude-sonnet-4-5-20250929",
+        ...     "model": "claude-sonnet-4-6",
         ...     ...
         ... })
     """
@@ -90,9 +90,9 @@ def _flush_token_usage_queue_unsafe() -> int:
                 try:
                     data["created_at"] = datetime.fromisoformat(data["created_at"])
                 except (ValueError, TypeError):
-                    data["created_at"] = datetime.utcnow()
+                    data["created_at"] = datetime.now(timezone.utc)
             else:
-                data["created_at"] = datetime.utcnow()
+                data["created_at"] = datetime.now(timezone.utc)
 
             # Create model instance
             record = LLMTokenUsage(**data)

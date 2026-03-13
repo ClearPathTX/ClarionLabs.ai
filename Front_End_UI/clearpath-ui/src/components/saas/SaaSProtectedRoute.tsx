@@ -1,6 +1,10 @@
-import { useEffect } from 'react'
+import { useEffect, Suspense, lazy } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
+import { Eye } from 'lucide-react'
 import { saasApi } from '../../services/saasApi'
+import { DemoModeBanner } from './DemoModeBanner'
+
+const HelpWidget = lazy(() => import('./HelpWidget').then(m => ({ default: m.HelpWidget })))
 
 interface SaaSProtectedRouteProps {
   children: React.ReactNode
@@ -40,7 +44,7 @@ export const SaaSProtectedRoute = ({ children }: SaaSProtectedRouteProps) => {
             email: user.email,
             full_name: `${user.first_name || ''} ${user.last_name || ''}`.trim(),
             is_active: true,
-            role: 'admin' // SaaS users get admin-level access to their data
+            role: user.role || 'member'
           }
           localStorage.setItem('auth_user', JSON.stringify(authUser))
         } catch (e) {
@@ -55,5 +59,22 @@ export const SaaSProtectedRoute = ({ children }: SaaSProtectedRouteProps) => {
     return <Navigate to="/saas/login" state={{ from: location.pathname }} replace />
   }
 
-  return <>{children}</>
+  const user = saasApi.getUser()
+  const isViewer = user?.role === 'viewer'
+
+  return (
+    <>
+      <DemoModeBanner />
+      {isViewer && (
+        <div className="sticky top-0 z-40 flex items-center justify-center gap-2 bg-amber-500/10 border-b border-amber-500/30 px-4 py-1.5 text-amber-400 text-xs font-medium">
+          <Eye className="w-3.5 h-3.5" />
+          View-only mode — contact your admin for write access
+        </div>
+      )}
+      {children}
+      <Suspense fallback={null}>
+        <HelpWidget />
+      </Suspense>
+    </>
+  )
 }

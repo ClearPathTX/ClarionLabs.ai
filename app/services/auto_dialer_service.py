@@ -462,8 +462,9 @@ class AutoDialerService:
                     session.is_available = self._state.rep_available
                     session.started_at = self._state.started_at
                     session.paused_at = self._state.paused_at
-                    session.active_calls = len(self._active_calls)
-                    session.last_call_at = datetime.utcnow() if self._active_calls else session.last_call_at
+                    active_count = self._store.get_active_calls_count(self._rep_id) if self._rep_id else 0
+                    session.active_calls = active_count
+                    session.last_call_at = datetime.utcnow() if active_count > 0 else session.last_call_at
                     session.transfer_phone = self._config.rep_phone_number
                     session.ctm_queue_number = self._ctm_queue_number
                     session.rep_name = self._rep_name
@@ -473,21 +474,9 @@ class AutoDialerService:
             logger.error(f"Failed to sync session to DB: {e}")
 
     def _sync_to_redis(self):
-        """Sync current session state to Redis for cross-instance visibility."""
-        if not self._rep_id:
-            return
-        try:
-            self._store.set_state(self._rep_id, self._state)
-            self._store.set_meta(
-                self._rep_id,
-                selected_age_group=self._selected_age_group,
-                ctm_queue_number=self._ctm_queue_number or "",
-                consecutive_failures=self._consecutive_failures,
-                awaiting_decision=self._awaiting_decision,
-                pending_decision_lead_id=self._pending_decision_lead_id or "",
-            )
-        except Exception as e:
-            logger.warning(f"[REDIS] Failed to sync state for rep {self._rep_id}: {e}")
+        """DEPRECATED: State is now written directly to Redis at each mutation point.
+        This method is kept as a no-op for any remaining call sites."""
+        pass
 
     async def _broadcast_status_update(self, event_type: str = "rep_status_update"):
         """Broadcast status update to admin WebSocket clients."""
@@ -505,21 +494,32 @@ class AutoDialerService:
                 logger.warning(f"[REDIS] Failed to publish event: {e}")
 
     def get_status_snapshot(self) -> dict:
-        """Get current status snapshot for dashboard."""
+        """Get current status snapshot for dashboard (reads from Redis)."""
+        if self._rep_id:
+            try:
+                snap = self._store.get_session_snapshot(self._rep_id)
+                if snap:
+                    snap["queued_leads"] = len(self._lead_queue)
+                    snap["transfer_phone"] = getattr(self._config, 'transfer_number', None)
+                    return snap
+            except Exception as e:
+                logger.warning(f"[REDIS] Failed to get snapshot for rep {self._rep_id}: {e}")
+        # Fallback to in-memory
+        state = self.get_state()
         return {
             "rep_id": self._rep_id,
             "rep_name": self._rep_name,
-            "status": self._state.status.value,
-            "is_available": self._state.rep_available,
-            "is_paused": self._state.is_paused,
-            "active_calls": len(self._active_calls),
-            "completed_today": self._state.completed_today,
-            "transferred_today": self._state.transferred_today,
-            "no_answers_today": self._state.no_answers_today,
+            "status": state.status.value if hasattr(state.status, 'value') else str(state.status),
+            "is_available": state.rep_available,
+            "is_paused": state.is_paused,
+            "active_calls": self._store.get_active_calls_count(self._rep_id) if self._rep_id else 0,
+            "completed_today": state.completed_today,
+            "transferred_today": state.transferred_today,
+            "no_answers_today": state.no_answers_today,
             "queued_leads": len(self._lead_queue),
-            "started_at": self._state.started_at.isoformat() if self._state.started_at else None,
-            "paused_at": self._state.paused_at.isoformat() if self._state.paused_at else None,
-            "last_call_at": self._state.last_call_at.isoformat() if self._state.last_call_at else None,
+            "started_at": state.started_at.isoformat() if state.started_at else None,
+            "paused_at": state.paused_at.isoformat() if state.paused_at else None,
+            "last_call_at": state.last_call_at.isoformat() if state.last_call_at else None,
             "transfer_phone": getattr(self._config, 'transfer_number', None),
             "selected_age_group": getattr(self, '_selected_age_group', 'all'),
         }
@@ -540,17 +540,27 @@ class AutoDialerService:
         return self._selected_age_group
 
     def is_awaiting_decision(self) -> bool:
-        """Check if waiting for claim/keep decision."""
-        return self._awaiting_decision
+        """Check if waiting for claim/keep decision (reads from Redis)."""
+        if self._rep_id:
+            try:
+                val = self._store.get_meta_field(self._rep_id, "awaiting_decision")
+                return val == "1" or val == "True"
+            except Exception:
+                pass
+        return False
 
     def get_pending_decision_lead_id(self) -> Optional[str]:
-        """Get the lead ID pending decision."""
-        return self._pending_decision_lead_id
+        """Get the lead ID pending decision (reads from Redis)."""
+        if self._rep_id:
+            try:
+                val = self._store.get_meta_field(self._rep_id, "pending_decision_lead_id")
+                return val if val else None
+            except Exception:
+                pass
+        return None
 
     def set_awaiting_decision(self, lead_id: str) -> None:
-        """Set that we're awaiting a decision for a lead."""
-        self._pending_decision_lead_id = lead_id
-        self._awaiting_decision = True
+        """Set that we're awaiting a decision for a lead (writes to Redis)."""
         logger.info(f"Rep {self._rep_id} awaiting decision for lead {lead_id}")
         try:
             self._store.set_meta(
@@ -562,9 +572,7 @@ class AutoDialerService:
             logger.warning(f"[REDIS] Failed to set awaiting decision for rep {self._rep_id}: {e}")
 
     def clear_pending_decision(self) -> None:
-        """Clear the pending decision state and resume dialing."""
-        self._pending_decision_lead_id = None
-        self._awaiting_decision = False
+        """Clear the pending decision state and resume dialing (writes to Redis)."""
         logger.info(f"Rep {self._rep_id} decision cleared, dialer can resume")
         try:
             self._store.set_meta(
@@ -659,9 +667,19 @@ class AutoDialerService:
     # =========================================================================
 
     def get_state(self) -> DialerState:
-        """Get current dialer state."""
+        """Get current dialer state from Redis (single source of truth)."""
+        if self._rep_id:
+            try:
+                redis_state = self._store.get_state(self._rep_id)
+                if redis_state:
+                    # Augment with live counts
+                    redis_state.queued_leads = len(self._lead_queue)
+                    redis_state.active_calls = self._store.get_active_calls_count(self._rep_id)
+                    return redis_state
+            except Exception as e:
+                logger.warning(f"[REDIS] Failed to get state for rep {self._rep_id}: {e}")
+        # Fallback to in-memory (startup / Redis unavailable)
         self._state.queued_leads = len(self._lead_queue)
-        self._state.active_calls = len(self._active_calls)
         return self._state
 
     def get_config(self) -> DialerConfig:
@@ -678,18 +696,7 @@ class AutoDialerService:
         return self._config
 
     def _append_to_call_history(self, call: DialerCall):
-        """
-        Append a call to history with size limiting to prevent memory leaks.
-        Thread-safe operation using lock.
-        """
-        self._call_history.append(call)
-        # Trim history if it exceeds max size
-        if len(self._call_history) > MAX_CALL_HISTORY_SIZE:
-            # Remove oldest entries (first 10% when limit exceeded)
-            trim_count = MAX_CALL_HISTORY_SIZE // 10
-            self._call_history = self._call_history[trim_count:]
-            logger.info(f"Trimmed call history by {trim_count} entries to prevent memory leak")
-        # Also push to Redis for cross-instance visibility
+        """Push a completed call to Redis history (single source of truth)."""
         if self._rep_id:
             try:
                 self._store.push_call_history(self._rep_id, call)
@@ -1439,7 +1446,6 @@ class AutoDialerService:
                     lead.area_code = digits[0:3]
 
             self._lead_queue.append(lead)
-            self._lead_lookup[lead.id] = lead
             added += 1
 
         logger.info(f"Added {added} leads to queue. Total: {len(self._lead_queue)}")
@@ -1468,8 +1474,6 @@ class AutoDialerService:
         # PRIORITY 1: Try database first
         db_lead = self.get_next_lead_from_db()
         if db_lead:
-            # Store in lookup for status updates
-            self._lead_lookup[db_lead.id] = db_lead
             return db_lead
 
         # PRIORITY 2: Fall back to in-memory queue (legacy mode)
@@ -1596,9 +1600,15 @@ class AutoDialerService:
         if stuck_count > 0:
             logger.info(f"[STARTUP] Recovered {stuck_count} stuck leads")
 
-        if self._state.status == DialerStatus.RUNNING:
+        # Only skip if dialer is truly running (status + live loop task)
+        loop_alive = self._dialing_task is not None and not self._dialing_task.done()
+        if self._state.status == DialerStatus.RUNNING and loop_alive:
             logger.warning("Dialer already running")
             return self._state
+        # If status says RUNNING but loop is dead, reset and allow restart
+        if self._state.status == DialerStatus.RUNNING and not loop_alive:
+            logger.warning(f"Dialer status was RUNNING but loop is dead — allowing restart")
+            self._state.status = DialerStatus.STOPPED
 
         # Reload facility assignments from database to get latest changes
         # This ensures that facilities assigned after the service was created are visible
@@ -1628,9 +1638,10 @@ class AutoDialerService:
                 raise ValueError(error_msg)
             logger.info(f"Rep {self._rep_id} starting dialer with facilities: {assigned_facilities}")
 
+        now = datetime.utcnow()
         self._state.status = DialerStatus.RUNNING
         self._state.is_paused = False
-        self._state.started_at = datetime.utcnow()
+        self._state.started_at = now
         self._state.paused_at = None
 
         # Register session in Redis and claim ownership
@@ -1639,17 +1650,31 @@ class AutoDialerService:
                 self._rep_id, self._rep_name,
                 self._organization_id, self._session_db_id,
             )
-            self._store.try_claim_session(self._rep_id, self._instance_id)
+            # Force-release any stale lease from a previous instance before claiming
+            self._store.force_release_session(self._rep_id)
+            if not self._store.try_claim_session(self._rep_id, self._instance_id):
+                logger.error(f"[REDIS] Failed to claim session for rep {self._rep_id} even after force-release")
             self._store.set_config(self._rep_id, self._config)
+            # Write initial state to Redis (source of truth)
+            self._store.update_state_fields(
+                self._rep_id,
+                status=DialerStatus.RUNNING,
+                is_paused=False,
+                rep_available=True,
+                started_at=now,
+                paused_at="",
+                completed_today=0,
+                transferred_today=0,
+                no_answers_today=0,
+            )
 
         # Start the dialing loop - add to _background_tasks to keep it alive
         self._dialing_task = asyncio.create_task(self._dialing_loop())
         self._background_tasks.add(self._dialing_task)
         self._dialing_task.add_done_callback(self._background_tasks.discard)
 
-        # Sync to database, Redis, and broadcast status
+        # Sync to database and broadcast status
         self._sync_session_to_db()
-        self._sync_to_redis()
         await self._broadcast_status_update("rep_dialer_started")
 
         logger.info(f"Auto-dialer started{f' for rep {self._rep_id}' if self._rep_id else ''}")
@@ -1659,6 +1684,7 @@ class AutoDialerService:
         """Stop the auto-dialer completely."""
         self._state.status = DialerStatus.STOPPED
         self._state.is_paused = False
+        self._state.rep_available = True
 
         # Cancel dialing task
         if self._dialing_task:
@@ -1669,13 +1695,17 @@ class AutoDialerService:
         self._last_called_lead_id = None
         self._last_call_time = None
 
-        # Sync to database, Redis, and broadcast status
-        self._sync_session_to_db()
-        self._sync_to_redis()
-        # Release ownership and clean up Redis session
+        # Write stopped state to Redis (keep state hash so polls see STOPPED)
         if self._rep_id:
-            self._store.release_session(self._rep_id, self._instance_id)
-            self._store.cleanup_session(self._rep_id)
+            self._store.update_state_fields(
+                self._rep_id,
+                status=DialerStatus.STOPPED,
+                is_paused=False,
+                rep_available=True,
+            )
+            self._store.force_release_session(self._rep_id)
+        # Sync to database and broadcast status
+        self._sync_session_to_db()
         await self._broadcast_status_update("rep_dialer_stopped")
 
         logger.info(f"Auto-dialer stopped{f' for rep {self._rep_id}' if self._rep_id else ''}")
@@ -1683,27 +1713,47 @@ class AutoDialerService:
 
     async def pause(self) -> DialerState:
         """Pause the dialer (stop making new calls)."""
+        now = datetime.utcnow()
         self._state.is_paused = True
         self._state.status = DialerStatus.PAUSED
-        self._state.paused_at = datetime.utcnow()
+        self._state.paused_at = now
 
-        # Sync to database, Redis, and broadcast status
+        # Write to Redis (source of truth)
+        if self._rep_id:
+            self._store.update_state_fields(
+                self._rep_id,
+                status=DialerStatus.PAUSED,
+                is_paused=True,
+                paused_at=now,
+            )
+        # Sync to database and broadcast status
         self._sync_session_to_db()
-        self._sync_to_redis()
         await self._broadcast_status_update("rep_dialer_paused")
 
         logger.info(f"Auto-dialer paused{f' for rep {self._rep_id}' if self._rep_id else ''}")
         return self._state
 
     async def resume(self) -> DialerState:
-        """Resume the dialer."""
+        """Resume the dialer from PAUSED state. If stopped, use start() instead."""
+        # If dialer is stopped (no active dialing loop), reject resume
+        if self._state.status == DialerStatus.STOPPED or not self._dialing_task:
+            logger.warning(f"Cannot resume: dialer is stopped (use start instead)")
+            return self._state
+
         self._state.is_paused = False
         self._state.status = DialerStatus.RUNNING
         self._state.paused_at = None
 
-        # Sync to database, Redis, and broadcast status
+        # Write to Redis (source of truth)
+        if self._rep_id:
+            self._store.update_state_fields(
+                self._rep_id,
+                status=DialerStatus.RUNNING,
+                is_paused=False,
+                paused_at="",
+            )
+        # Sync to database and broadcast status
         self._sync_session_to_db()
-        self._sync_to_redis()
         await self._broadcast_status_update("rep_dialer_resumed")
 
         logger.info(f"Auto-dialer resumed{f' for rep {self._rep_id}' if self._rep_id else ''}")
@@ -1721,6 +1771,9 @@ class AutoDialerService:
         """
         self._state.rep_available = available
 
+        # Write to Redis (source of truth)
+        if self._rep_id:
+            self._store.update_state_fields(self._rep_id, rep_available=available)
         # Sync to database and broadcast status (per-rep sessions)
         self._sync_session_to_db()
         await self._broadcast_status_update("rep_availability_changed")
@@ -1740,13 +1793,6 @@ class AutoDialerService:
         if self._current_call_sid == call_sid:
             self._current_call_sid = None
             logger.debug(f"Cleared current call tracking for {call_sid}")
-        # Remove from Redis active calls and sync state
-        if self._rep_id:
-            try:
-                self._store.remove_active_call(self._rep_id, call_sid)
-                self._sync_to_redis()
-            except Exception as e:
-                logger.warning(f"[REDIS] Failed to clear call tracking for {call_sid}: {e}")
 
     # =========================================================================
     # Dialing Logic
@@ -1780,35 +1826,56 @@ class AutoDialerService:
                     try:
                         if not self._store.refresh_lease(self._rep_id, self._instance_id):
                             logger.warning(f"[REDIS] Lost session lease for rep {self._rep_id} - another instance may have taken over")
-                        self._sync_to_redis()
                     except Exception as e:
                         logger.warning(f"[REDIS] Lease refresh failed for rep {self._rep_id}: {e}")
 
+                # Read all loop state from Redis in one pipelined call
+                loop_data = self._store.get_loop_state(self._rep_id)
+                if loop_data:
+                    r_state = loop_data["state"]
+                    r_meta = loop_data["meta"]
+                    active_count = loop_data["active_count"]
+                    # Check if another task set status to STOPPED via Redis
+                    redis_status = r_state.get("status", "")
+                    if redis_status.lower() == "stopped":
+                        logger.info(f"[DIALER] Redis status is STOPPED for rep {self._rep_id} — exiting loop")
+                        self._state.status = DialerStatus.STOPPED
+                        break
+                    is_paused = r_state.get("is_paused") == "1"
+                    rep_available = r_state.get("rep_available", "1") == "1"
+                    awaiting = r_meta.get("awaiting_decision") in ("1", "True")
+                    pending_lead = r_meta.get("pending_decision_lead_id", "")
+                else:
+                    # Fallback if Redis unavailable
+                    is_paused = self._state.is_paused
+                    rep_available = self._state.rep_available
+                    awaiting = False
+                    pending_lead = ""
+                    active_count = 0
+
                 # Check if paused
-                if self._state.is_paused:
+                if is_paused:
                     print("[DIALER] Paused - waiting...", flush=True)
                     await asyncio.sleep(1)
                     continue
 
                 # Check if rep is available
-                if not self._state.rep_available:
+                if not rep_available:
                     print("[DIALER] Rep not available - waiting...", flush=True)
                     await asyncio.sleep(2)
                     continue
 
                 # Check if awaiting claim/keep decision from rep
-                if self._awaiting_decision:
-                    print(f"[DIALER] Awaiting decision for lead {self._pending_decision_lead_id} - waiting...", flush=True)
+                if awaiting:
+                    print(f"[DIALER] Awaiting decision for lead {pending_lead} - waiting...", flush=True)
                     await asyncio.sleep(1)
                     continue
 
                 # Check if there's already an active call (single call per rep)
-                async with self._active_calls_lock:
-                    if len(self._active_calls) > 0:
-                        call_sids = list(self._active_calls.keys())
-                        print(f"[DIALER] Active call in progress: {call_sids} - waiting...", flush=True)
-                        await asyncio.sleep(2)
-                        continue
+                if active_count > 0:
+                    print(f"[DIALER] Active call in progress ({active_count} calls) - waiting...", flush=True)
+                    await asyncio.sleep(2)
+                    continue
 
                 # Get the next lead to call based on rep's selected age group
                 print(f"[DIALER] Fetching next lead (age group: {self._selected_age_group})...", flush=True)
@@ -1821,8 +1888,7 @@ class AutoDialerService:
                     continue
 
                 lead = leads[0]
-                # Store in lookup so webhook handlers can find the lead object
-                self._lead_lookup[lead.id] = lead
+                # Lead will be stored in Redis by _place_call -> add_active_call
                 # Log lead selection details for debugging
                 if self._last_called_lead_id:
                     logger.debug(
@@ -2061,30 +2127,30 @@ class AutoDialerService:
                 # answered webhook fires after AMD completes (with short 2.5s timeout)
                 "url": f"{webhook_base}/auto-dialer/webhook/answered",
                 "method": "POST",
-                # Timeout: Twilio fallback at 20 seconds (our app cancels at 15s for retry logic)
+                # Timeout: Twilio fallback at 20 seconds (our app also cancels at 20s for retry logic)
                 "timeout": 20,
                 # Status callback so we know when call is answered/completed/no-answer
                 "status_callback": f"{webhook_base}/auto-dialer/webhook/status",
                 "status_callback_event": ["initiated", "ringing", "answered", "completed", "no-answer", "busy", "failed"],
                 "status_callback_method": "POST",
-                # SYNC AMD with SHORT timeout - detects machines quickly, transfers humans fast
+                # SYNC AMD - balanced timeout for accurate voicemail detection without losing humans
                 "machine_detection": "Enable",
-                "machine_detection_timeout": 2500,  # 2.5 seconds max (default is 5s)
-                "machine_detection_speech_threshold": 1500,  # 1.5s of speech = human
-                "machine_detection_speech_end_threshold": 500,  # 0.5s silence after speech = done
-                "machine_detection_silence_timeout": 2500,  # 2.5s silence = machine/voicemail
+                "machine_detection_timeout": 3500,  # 3.5 seconds (was 2.5s - too aggressive, voicemails slipping through as 'unknown')
+                "machine_detection_speech_threshold": 2200,  # 2.2s of speech = voicemail greeting (was 1.5s)
+                "machine_detection_speech_end_threshold": 800,  # 0.8s silence after speech = determination done (was 0.5s)
+                "machine_detection_silence_timeout": 3500,  # 3.5s silence = machine/voicemail (was 2.5s)
             }
 
             import sys
-            sys.stderr.write(f"[PLACE_CALL] Webhook URLs configured (SYNC AMD 2.5s):\n")
+            sys.stderr.write(f"[PLACE_CALL] Webhook URLs configured (SYNC AMD 3.5s):\n")
             sys.stderr.write(f"  - answered: {webhook_base}/auto-dialer/webhook/answered (after AMD)\n")
             sys.stderr.write(f"  - status: {webhook_base}/auto-dialer/webhook/status\n")
             sys.stderr.flush()
-            logger.info(f"[PLACE_CALL] Webhook URLs configured (SYNC AMD 2.5s):")
+            logger.info(f"[PLACE_CALL] Webhook URLs configured (SYNC AMD 3.5s):")
             logger.info(f"  - answered: {webhook_base}/auto-dialer/webhook/answered (after AMD)")
             logger.info(f"  - status: {webhook_base}/auto-dialer/webhook/status")
-            logger.info(f"  - AMD timeout: 2.5 seconds (fast detection)")
-            logger.info(f"  - call timeout: 20 seconds (app cancels at 15s for retry)")
+            logger.info(f"  - AMD timeout: 3.5 seconds (balanced detection)")
+            logger.info(f"  - call timeout: 20 seconds (app cancels at 20s for retry)")
 
             sys.stderr.write(f"[PLACE_CALL] Creating Twilio call with params: {call_params}\n")
             sys.stderr.flush()
@@ -2094,21 +2160,15 @@ class AutoDialerService:
             sys.stderr.write(f"[PLACE_CALL] Twilio call created: {call.sid}\n")
             sys.stderr.flush()
 
-            # CRITICAL: Add to _active_calls IMMEDIATELY after getting SID (before any webhooks arrive)
-            # This prevents race condition where webhook fires before call is in _active_calls
-            # Use lock to prevent race condition with agent loop checking _active_calls
+            # Write call to Redis IMMEDIATELY (single source of truth for active calls)
             call_record.call_sid = call.sid
             call_record.started_at = datetime.utcnow()
-            async with self._active_calls_lock:
-                self._active_calls[call.sid] = call_record
-                sys.stderr.write(f"[PLACE_CALL] ✅ Added {call.sid} to _active_calls (count: {len(self._active_calls)})\n")
-                sys.stderr.flush()
-
-            # Write to Redis for cross-instance webhook routing (O(1) lookup by call_sid)
             try:
                 self._store.add_active_call(self._rep_id, call.sid, call_record, lead)
+                sys.stderr.write(f"[PLACE_CALL] ✅ Added {call.sid} to Redis active calls\n")
+                sys.stderr.flush()
             except Exception as e:
-                logger.warning(f"[REDIS] Failed to add active call {call.sid}: {e}")
+                logger.error(f"[REDIS] Failed to add active call {call.sid}: {e}")
 
             # Track call attempt for analytics (Phase 1 Integration Point 1: Call Initiation)
             try:
@@ -2116,8 +2176,8 @@ class AutoDialerService:
                     RepAnalyticsService.create_call_attempt(
                         call_sid=call.sid,
                         lead_id=int(lead.id) if str(lead.id).isdigit() else None,
-                        rep_id=self.rep_id,
-                        session_id=self.session_id,
+                        rep_id=self._rep_id,
+                        session_id=self._session_db_id,
                         from_number=from_number,
                         to_number=lead.phone_number,
                         lead_name=lead.name if hasattr(lead, 'name') else None,
@@ -2145,21 +2205,24 @@ class AutoDialerService:
                 increment_attempts=True
             )
 
-            self._state.last_call_at = datetime.utcnow()
+            now = datetime.utcnow()
+            self._state.last_call_at = now
+            if self._rep_id:
+                self._store.update_state_fields(self._rep_id, last_call_at=now)
 
-            # Schedule automatic cancellation after 15 seconds if not answered
-            # (15 seconds to allow ringing, then hang up before voicemail)
+            # Schedule automatic cancellation after 20 seconds if not answered
+            # (20 seconds to allow ringing - matches Twilio timeout; was 15s which canceled 49+ calls/session)
             import sys
             sys.stderr.write(f"[TIMEOUT-SCHEDULE] Creating timeout task for {call.sid} to {lead.phone_number}\n")
             sys.stderr.flush()
             # Pass the ENTIRE lead object so retry can reuse it (fixes tracking issues)
-            task = asyncio.create_task(self._cancel_call_if_not_answered(call.sid, 15, lead))
+            task = asyncio.create_task(self._cancel_call_if_not_answered(call.sid, 20, lead))
             # IMPORTANT: Store reference to prevent garbage collection and ensure proper cleanup
             self._background_tasks.add(task)
             task.add_done_callback(self._background_tasks.discard)
             sys.stderr.write(f"[TIMEOUT-SCHEDULE] Task created and tracked: {task}\n")
             sys.stderr.flush()
-            logger.info(f"[TIMEOUT] Scheduled 15-second timeout for call {call.sid}")
+            logger.info(f"[TIMEOUT] Scheduled 20-second timeout for call {call.sid}")
 
             logger.info(f"Placed call {call.sid} to {lead.phone_number} (attempt #{lead.attempts})")
             return call_record
@@ -2187,6 +2250,13 @@ class AutoDialerService:
                 )
                 # Add to blocked numbers to prevent re-selection this session
                 self._blocked_numbers[lead.phone_number] = 'invalid_number'
+
+                # Sync to all duplicates — no point calling an invalid number from other facilities
+                from app.services.lead_duplicate_sync import sync_lead_status_to_duplicates_standalone
+                sync_lead_status_to_duplicates_standalone(
+                    lead_id=int(lead.id), phone_number=lead.phone_number,
+                    new_status='invalid', reason='invalid_number',
+                )
             else:
                 # Transient failure: mark as failed, can retry later
                 self._update_lead_in_db(
@@ -2201,7 +2271,7 @@ class AutoDialerService:
         """
         Cancel a call after timeout_seconds if it's still ringing (not answered).
 
-        This prevents calls from going to voicemail. If the call rings for 15+ seconds,
+        This prevents calls from going to voicemail. If the call rings for 20+ seconds,
         we cancel it and trigger retry logic for immediate callback.
 
         Args:
@@ -2222,8 +2292,14 @@ class AutoDialerService:
             sys.stderr.flush()
             logger.info(f"[TIMEOUT] {timeout_seconds}s elapsed for call {call_sid} - checking status")
 
-            # Check if call is still in our active calls
-            call_record = self._active_calls.get(call_sid)
+            # Check if call is still in Redis active calls
+            call_record = None
+            try:
+                redis_result = self._store.get_active_call(call_sid)
+                if redis_result:
+                    _rep_id, call_record = redis_result
+            except Exception as e:
+                logger.warning(f"[REDIS] Failed to get active call {call_sid}: {e}")
             if not call_record:
                 sys.stderr.write(f"[TIMEOUT-HANDLER] Call {call_sid} already removed from active calls\n")
                 sys.stderr.flush()
@@ -2260,28 +2336,21 @@ class AutoDialerService:
                 sys.stderr.flush()
 
                 # Mark this call as handled by timeout to prevent double processing
-                # when the Twilio "canceled" webhook arrives
-                self._timeout_handled_calls.add(call_sid)
                 try:
                     self._store.mark_timeout_handled(call_sid)
                 except Exception as e:
                     logger.warning(f"[REDIS] Failed to mark timeout handled for {call_sid}: {e}")
-                sys.stderr.write(f"[TIMEOUT-HANDLER] Added {call_sid} to timeout_handled_calls\n")
+                sys.stderr.write(f"[TIMEOUT-HANDLER] Marked {call_sid} as timeout handled in Redis\n")
                 sys.stderr.flush()
 
-                # Clean up state manually (don't call handle_call_status - it schedules delayed retry)
-                # FIX: Use lock to prevent race conditions
-                async with self._active_calls_lock:
-                    if call_sid in self._active_calls:
-                        # Update call status and move to history so UI reflects the change
-                        call_record = self._active_calls[call_sid]
-                        call_record.status = 'no_answer'
-                        call_record.ended_at = datetime.utcnow()
-                        if call_record.created_at:
-                            call_record.duration_seconds = int((call_record.ended_at - call_record.created_at).total_seconds())
-                        self._append_to_call_history(call_record)
-                        del self._active_calls[call_sid]
-                        logger.info(f"Removed call {call_sid} from _active_calls (timeout) and added to history")
+                # Clean up state: remove from Redis active calls, move to history
+                call_record.status = 'no_answer'
+                call_record.ended_at = datetime.utcnow()
+                if call_record.created_at:
+                    call_record.duration_seconds = int((call_record.ended_at - call_record.created_at).total_seconds())
+                self._append_to_call_history(call_record)
+                if self._rep_id:
+                    self._store.remove_active_call(self._rep_id, call_sid)
                 self._clear_current_call_tracking(call_sid)
 
                 sys.stderr.write(f"[TIMEOUT-HANDLER] Cleaned up call state and moved to history\n")
@@ -2289,7 +2358,8 @@ class AutoDialerService:
 
                 # Update lead state for retry scheduling
                 lead.last_outcome = CallOutcome.NO_ANSWER
-                self._state.no_answers_today += 1
+                if self._rep_id:
+                    self._store.increment_counter(self._rep_id, "no_answers_today")
 
                 # Use _schedule_retry to apply proper retry cadence
                 # This ensures delays are applied correctly based on attempt count:
@@ -2337,21 +2407,17 @@ class AutoDialerService:
                     sys.stderr.flush()
 
                     # Prevent double processing when webhook arrives later
-                    self._timeout_handled_calls.add(call_sid)
                     try:
                         self._store.mark_timeout_handled(call_sid)
                     except Exception as e:
                         logger.warning(f"[REDIS] Failed to mark timeout handled for {call_sid}: {e}")
 
-                    # Clean up active call state
-                    async with self._active_calls_lock:
-                        if call_sid in self._active_calls:
-                            call_record = self._active_calls[call_sid]
-                            call_record.status = twilio_call.status
-                            call_record.ended_at = datetime.utcnow()
-                            self._append_to_call_history(call_record)
-                            del self._active_calls[call_sid]
-                            logger.info(f"Removed call {call_sid} from _active_calls ({twilio_call.status})")
+                    # Clean up active call state via Redis
+                    call_record.status = twilio_call.status
+                    call_record.ended_at = datetime.utcnow()
+                    self._append_to_call_history(call_record)
+                    if self._rep_id:
+                        self._store.remove_active_call(self._rep_id, call_sid)
                     self._clear_current_call_tracking(call_sid)
 
                     # Schedule retry for the lead (unless it's already been handled)
@@ -2384,14 +2450,15 @@ class AutoDialerService:
                         logger.error(f"[TIMEOUT] Failed to create SF logging task: {e}")
 
                     # Make rep available
-                    self._state.rep_available = True
+                    if self._rep_id:
+                        self._store.update_state_fields(self._rep_id, rep_available=True)
                     self.clear_pending_decision()
 
                 # Handle case where call is in-progress but webhooks never arrived (local testing without ngrok)
-                # Check if call is still in our active_calls but we never processed the webhook
-                elif twilio_call.status == 'in-progress' and call_sid in self._active_calls:
-                    call_record = self._active_calls.get(call_sid)
-                    # If call_record status is still DIALING, webhooks never arrived
+                elif twilio_call.status == 'in-progress':
+                    # Re-check from Redis
+                    redis_result2 = self._store.get_active_call(call_sid)
+                    call_record = redis_result2[1] if redis_result2 else None
                     if call_record and call_record.status == CallOutcome.DIALING:
                         sys.stderr.write(f"[TIMEOUT-HANDLER] Call {call_sid} in-progress on Twilio but webhooks never arrived (local testing?)\n")
                         sys.stderr.flush()
@@ -2442,11 +2509,14 @@ class AutoDialerService:
             await asyncio.sleep(poll_interval)
             elapsed += poll_interval
 
-            # Check if call was already handled by webhook
-            if call_sid not in self._active_calls:
-                sys.stderr.write(f"[WAIT-COMPLETION] Call {call_sid} already handled by webhook\n")
-                sys.stderr.flush()
-                return
+            # Check if call was already handled by webhook (check Redis)
+            try:
+                if not self._store.get_active_call(call_sid):
+                    sys.stderr.write(f"[WAIT-COMPLETION] Call {call_sid} already handled by webhook\n")
+                    sys.stderr.flush()
+                    return
+            except Exception:
+                pass
 
             # Check Twilio status
             try:
@@ -2462,23 +2532,23 @@ class AutoDialerService:
                     sys.stderr.flush()
 
                     # Add to timeout handled to prevent double processing if webhook arrives late
-                    self._timeout_handled_calls.add(call_sid)
                     try:
                         self._store.mark_timeout_handled(call_sid)
                     except Exception as e:
                         logger.warning(f"[REDIS] Failed to mark timeout handled for {call_sid}: {e}")
 
-                    # Clean up active call state
-                    async with self._active_calls_lock:
-                        if call_sid in self._active_calls:
-                            call_record = self._active_calls[call_sid]
-                            call_record.status = twilio_call.status
-                            call_record.ended_at = datetime.utcnow()
-                            if twilio_call.duration:
-                                call_record.duration_seconds = int(twilio_call.duration)
-                            self._append_to_call_history(call_record)
-                            del self._active_calls[call_sid]
-                            logger.info(f"Removed call {call_sid} from _active_calls ({twilio_call.status}) via poll")
+                    # Clean up active call state via Redis
+                    redis_result = self._store.get_active_call(call_sid)
+                    if redis_result:
+                        _rep_id, call_record = redis_result
+                        call_record.status = twilio_call.status
+                        call_record.ended_at = datetime.utcnow()
+                        if twilio_call.duration:
+                            call_record.duration_seconds = int(twilio_call.duration)
+                        self._append_to_call_history(call_record)
+                        if self._rep_id:
+                            self._store.remove_active_call(self._rep_id, call_sid)
+                        logger.info(f"Removed call {call_sid} from Redis active calls ({twilio_call.status}) via poll")
                     self._clear_current_call_tracking(call_sid)
 
                     # Determine outcome and schedule retry
@@ -2541,19 +2611,24 @@ class AutoDialerService:
         sys.stderr.write(f"[WAIT-COMPLETION] Max wait exceeded for {call_sid} - forcing cleanup\n")
         sys.stderr.flush()
 
-        async with self._active_calls_lock:
-            if call_sid in self._active_calls:
-                call_record = self._active_calls[call_sid]
+        try:
+            redis_result = self._store.get_active_call(call_sid)
+            if redis_result:
+                _rep_id, call_record = redis_result
                 call_record.status = 'timeout'
                 call_record.ended_at = datetime.utcnow()
                 self._append_to_call_history(call_record)
-                del self._active_calls[call_sid]
+                if self._rep_id:
+                    self._store.remove_active_call(self._rep_id, call_sid)
+        except Exception as e:
+            logger.warning(f"[REDIS] Force cleanup failed for {call_sid}: {e}")
         self._clear_current_call_tracking(call_sid)
 
         lead.last_outcome = CallOutcome.NO_ANSWER
         self._schedule_retry(lead)
 
-        self._state.rep_available = True
+        if self._rep_id:
+            self._store.update_state_fields(self._rep_id, rep_available=True)
         self.clear_pending_decision()
         logger.warning(f"Call {call_sid} forced cleanup after {max_wait_seconds}s - scheduled retry")
 
@@ -2706,27 +2781,31 @@ class AutoDialerService:
         sys.stderr.flush()
         response = VoiceResponse()
 
-        # Get the call record to find which rep to transfer to
-        call_record = self._active_calls.get(call_sid)
+        # Get the call record from Redis (single source of truth)
+        call_record = None
+        try:
+            redis_result = self._store.get_active_call(call_sid)
+            if redis_result:
+                _rep_id, call_record = redis_result
+                sys.stderr.write(f"[ANSWERED] Found call {call_sid} in Redis (rep {_rep_id})\n")
+                sys.stderr.flush()
+        except Exception as e:
+            logger.warning(f"[REDIS] Failed to get active call {call_sid}: {e}")
+
         if not call_record:
-            sys.stderr.write(f"[ANSWERED] Call {call_sid} NOT in active calls - checking call_history\n")
+            # Fallback: check Redis call history
+            sys.stderr.write(f"[ANSWERED] Call {call_sid} NOT in Redis active calls\n")
             sys.stderr.flush()
-
-            # RACE CONDITION FIX: Check if call was moved to history (status webhook arrived first)
-            for hist_call in reversed(self._call_history[-20:]):  # Check recent history
-                if hist_call.call_sid == call_sid:
-                    call_record = hist_call
-                    sys.stderr.write(f"[ANSWERED] Found call {call_sid} in call_history!\n")
-                    sys.stderr.flush()
-                    break
-
-            if not call_record:
-                logger.warning(f"Call {call_sid} not found in active calls or history")
-                response.say("We're sorry, there was an error connecting your call.")
-                return response
+            logger.warning(f"Call {call_sid} not found in Redis active calls")
+            response.say("We're sorry, there was an error connecting your call.")
+            return response
 
         # Mark as answered so handle_call_status doesn't remove it prematurely
         call_record.status = CallOutcome.ANSWERED
+        try:
+            self._store.update_active_call(call_sid, call_record)
+        except Exception as e:
+            logger.warning(f"[REDIS] Failed to update call {call_sid} status: {e}")
 
         sys.stderr.write(f"[ANSWERED] Call {call_sid} found, transfer_to: {call_record.transfer_to_number}\n")
         sys.stderr.flush()
@@ -2734,8 +2813,13 @@ class AutoDialerService:
         # Get rep number from call record
         rep_number = call_record.transfer_to_number or self._config.rep_phone_number
 
-        # Get from_number for caller ID
-        lead = self._lead_lookup.get(call_record.lead_id)
+        # Get lead from Redis for caller ID
+        lead = None
+        if self._rep_id and call_record.lead_id:
+            try:
+                lead = self._store.get_lead_for_call(self._rep_id, str(call_record.lead_id))
+            except Exception as e:
+                logger.warning(f"[REDIS] Failed to get lead for call {call_sid}: {e}")
         from_number = self._select_from_number(lead) if lead else self._config.default_from_number
 
         # Get facility name for logging
@@ -2790,7 +2874,7 @@ class AutoDialerService:
             logger.error(f"[CTM] Failed to store pending transfer: {e}")
 
         # Say transfer message to lead, then dial CTM directly
-        response.say("Hello, transferring.", voice="Polly.Joanna")
+        response.say("This is a substance abuse and Mental health program connecting you to an agent now.", voice="Polly.Joanna")
 
         # Dial CTM with the lead's phone number as caller ID
         from twilio.twiml.voice_response import Dial
@@ -2808,12 +2892,14 @@ class AutoDialerService:
 
         # Update call record - mark as transferred
         call_record.status = CallOutcome.ANSWERED
-        call_record.was_transferred = True  # NEW: Track that transfer happened
-        self._state.transferred_today += 1
+        call_record.was_transferred = True  # Track that transfer happened
+        if self._rep_id:
+            self._store.increment_counter(self._rep_id, "transferred_today")
 
         # CRITICAL: Now that we've confirmed human answered, mark rep as unavailable
         # This prevents the dialer from placing new calls while rep is on this call
-        self._state.rep_available = False
+        if self._rep_id:
+            self._store.update_state_fields(self._rep_id, rep_available=False)
         sys.stderr.write(f"[ANSWERED] Human confirmed - REP NOW UNAVAILABLE\n")
         sys.stderr.flush()
 
@@ -2959,41 +3045,32 @@ class AutoDialerService:
         sys.stderr.flush()
         logger.info(f"Call status update: {call_sid} -> {status}")
 
-        # Check if this call was already handled by the timeout handler
-        # This prevents double processing when Twilio sends "canceled" webhook
-        # after we already canceled it via the timeout handler
-        redis_handled = False
+        # Check if this call was already handled by the timeout handler (Redis only)
         try:
-            redis_handled = self._store.is_timeout_handled(call_sid)
+            if self._store.is_timeout_handled(call_sid):
+                sys.stderr.write(f"[STATUS] Call {call_sid} already handled by timeout - skipping\n")
+                sys.stderr.flush()
+                logger.info(f"Call {call_sid} already handled by timeout handler - skipping webhook")
+                return
         except Exception as e:
             logger.warning(f"[REDIS] Failed to check timeout handled for {call_sid}: {e}")
-        if call_sid in self._timeout_handled_calls or redis_handled:
-            sys.stderr.write(f"[STATUS] Call {call_sid} already handled by timeout - skipping\n")
-            sys.stderr.flush()
-            logger.info(f"Call {call_sid} already handled by timeout handler - skipping webhook")
-            # Remove from set to prevent memory leak (call won't be processed again)
-            self._timeout_handled_calls.discard(call_sid)
-            return
 
-        # Try to get call from memory first
-        call = self._active_calls.get(call_sid)
+        # Get call from Redis (single source of truth)
+        call = None
         lead = None
+        try:
+            redis_result = self._store.get_active_call(call_sid)
+            if redis_result:
+                _rep_id, call = redis_result
+                sys.stderr.write(f"[STATUS] Call found in Redis. lead_id={call.lead_id}\n")
+                sys.stderr.flush()
+                # Get lead from Redis
+                if call.lead_id and self._rep_id:
+                    lead = self._store.get_lead_for_call(self._rep_id, str(call.lead_id))
+        except Exception as e:
+            logger.warning(f"[REDIS] Failed to get active call {call_sid}: {e}")
 
-        if call:
-            sys.stderr.write(f"[STATUS] Call found in active_calls. lead_id={call.lead_id} (type={type(call.lead_id).__name__})\n")
-            sys.stderr.write(f"[STATUS] _lead_lookup keys: {list(self._lead_lookup.keys())[:10]} (types: {[type(k).__name__ for k in list(self._lead_lookup.keys())[:5]]})\n")
-            sys.stderr.flush()
-            lead = self._lead_lookup.get(call.lead_id)
-            if not lead:
-                # Try with string/int conversion
-                try:
-                    lead = self._lead_lookup.get(int(call.lead_id)) or self._lead_lookup.get(str(call.lead_id))
-                    if lead:
-                        sys.stderr.write(f"[STATUS] Lead found after type conversion!\n")
-                        sys.stderr.flush()
-                except (ValueError, TypeError):
-                    pass
-        else:
+        if not call:
             # FALLBACK: Call not in memory (restart/timing issue)
             # Try to find the lead in database by looking up the call via Twilio API
             logger.warning(f"Call {call_sid} not found in active calls - attempting database fallback")
@@ -3118,12 +3195,16 @@ class AutoDialerService:
                     lead.status = LeadStatus.CONTACTED
                     lead.blocked_at = datetime.utcnow()
                     lead.blocked_reason = "contacted"
-                    # Note: Do NOT add to _blocked_numbers by phone - other lead records
-                    # with the same phone number should still be callable. The SQL query
-                    # filters by dialer_status per-lead, so this lead won't be returned again.
 
                     # Update database: contacted
                     self._update_lead_status_in_db(lead.id, 'contacted')
+
+                    # Sync to all duplicates of this phone across all facilities
+                    from app.services.lead_duplicate_sync import sync_lead_status_to_duplicates_standalone
+                    sync_lead_status_to_duplicates_standalone(
+                        lead_id=int(lead.id), phone_number=lead.phone_number,
+                        new_status='contacted', reason='contacted',
+                    )
 
                     logger.info(
                         f"DNC: Lead {lead.phone_number} marked as CONTACTED after {duration}s transferred call "
@@ -3164,24 +3245,23 @@ class AutoDialerService:
                     lead.status = 'new'
                     self._schedule_retry(lead)
 
-            # Move to history
+            # Move to history and remove from active calls
             self._append_to_call_history(call)
-            # FIX: Use lock to prevent race conditions
-            async with self._active_calls_lock:
-                if call_sid in self._active_calls:
-                    del self._active_calls[call_sid]
-                    logger.info(f"Removed call {call_sid} from _active_calls (completed)")
+            if self._rep_id:
+                self._store.remove_active_call(self._rep_id, call_sid)
             self._clear_current_call_tracking(call_sid)
-            self._state.completed_today += 1
+            if self._rep_id:
+                self._store.increment_counter(self._rep_id, "completed_today")
 
             # Rep is now available for next call
-            self._state.rep_available = True
+            if self._rep_id:
+                self._store.update_state_fields(self._rep_id, rep_available=True)
             self.clear_pending_decision()  # Clear any pending decision state
             sys.stderr.write(f"[STATUS] Call {call_sid} completed - REP NOW AVAILABLE\n")
             sys.stderr.flush()
 
         elif status in ["no-answer", "canceled"]:
-            # Treat canceled (timeout after 15s app cancel or 20s Twilio fallback) same as no-answer
+            # Treat canceled (timeout after 20s app cancel or Twilio fallback) same as no-answer
             # This also handles iPhone spam screening rejections
 
             # LAYER 3: Detect iPhone screening (call answered but hung up quickly)
@@ -3196,7 +3276,8 @@ class AutoDialerService:
                 )
 
             call.status = CallOutcome.SCREENING if screening_detected else CallOutcome.NO_ANSWER
-            self._state.no_answers_today += 1
+            if self._rep_id:
+                self._store.increment_counter(self._rep_id, "no_answers_today")
 
             # Track no-answer/canceled/screening outcome (Phase 1 Integration Point 4: No-Answer)
             try:
@@ -3222,17 +3303,13 @@ class AutoDialerService:
                 # Status already updated by _schedule_retry(), no need to overwrite
 
             self._append_to_call_history(call)
-            # FIX: Use lock to prevent race conditions
-            async with self._active_calls_lock:
-                if call_sid in self._active_calls:
-                    del self._active_calls[call_sid]
-                    logger.info(f"Removed call {call_sid} from _active_calls (no-answer/canceled)")
+            if self._rep_id:
+                self._store.remove_active_call(self._rep_id, call_sid)
             self._clear_current_call_tracking(call_sid)
 
             # CRITICAL: Always clear decision flags and make rep available
-            # This is especially important for iPhone spam screening rejections
-            # where the answered webhook may have fired before the rejection
-            self._state.rep_available = True
+            if self._rep_id:
+                self._store.update_state_fields(self._rep_id, rep_available=True)
             self.clear_pending_decision()  # Clear any pending decision state
             sys.stderr.write(f"[STATUS] Call {call_sid} no-answer/canceled - REP NOW AVAILABLE, DECISION CLEARED\n")
             sys.stderr.flush()
@@ -3264,15 +3341,13 @@ class AutoDialerService:
                 # Status already updated by _schedule_retry(), no need to overwrite
 
             self._append_to_call_history(call)
-            # FIX: Use lock to prevent race conditions
-            async with self._active_calls_lock:
-                if call_sid in self._active_calls:
-                    del self._active_calls[call_sid]
-                    logger.info(f"Removed call {call_sid} from _active_calls (busy)")
+            if self._rep_id:
+                self._store.remove_active_call(self._rep_id, call_sid)
             self._clear_current_call_tracking(call_sid)
 
             # Rep is available for next call (call wasn't answered)
-            self._state.rep_available = True
+            if self._rep_id:
+                self._store.update_state_fields(self._rep_id, rep_available=True)
             self.clear_pending_decision()  # Clear any pending decision state
             sys.stderr.write(f"[STATUS] Call {call_sid} busy - REP NOW AVAILABLE\n")
             sys.stderr.flush()
@@ -3282,7 +3357,8 @@ class AutoDialerService:
         elif status == "voicemail":
             # AMD detected voicemail/machine - we've already hung up both calls
             call.status = CallOutcome.VOICEMAIL
-            self._state.no_answers_today += 1
+            if self._rep_id:
+                self._store.increment_counter(self._rep_id, "no_answers_today")
 
             # Track voicemail outcome
             try:
@@ -3316,22 +3392,18 @@ class AutoDialerService:
                 logger.warning(f"[VOICEMAIL] No lead found for call {call_sid} - retry NOT scheduled")
 
             self._append_to_call_history(call)
-            # Remove from active calls
-            async with self._active_calls_lock:
-                if call_sid in self._active_calls:
-                    del self._active_calls[call_sid]
-                    logger.info(f"Removed call {call_sid} from _active_calls (voicemail)")
+            if self._rep_id:
+                self._store.remove_active_call(self._rep_id, call_sid)
             self._clear_current_call_tracking(call_sid)
 
             # Rep is available for next call
-            self._state.rep_available = True
+            if self._rep_id:
+                self._store.update_state_fields(self._rep_id, rep_available=True)
             self.clear_pending_decision()
             sys.stderr.write(f"[STATUS] Call {call_sid} voicemail - REP NOW AVAILABLE\n")
             sys.stderr.flush()
 
             # Mark as handled so the subsequent Twilio "completed" callback is skipped
-            # (Twilio sends completed after AMD voicemail detection, causing duplicate SF logs)
-            self._timeout_handled_calls.add(call_sid)
             try:
                 self._store.mark_timeout_handled(call_sid)
             except Exception:
@@ -3349,15 +3421,13 @@ class AutoDialerService:
                 self._update_lead_status_in_db(lead.id, 'invalid')
 
             self._append_to_call_history(call)
-            # FIX: Use lock to prevent race conditions
-            async with self._active_calls_lock:
-                if call_sid in self._active_calls:
-                    del self._active_calls[call_sid]
-                    logger.info(f"Removed call {call_sid} from _active_calls (failed)")
+            if self._rep_id:
+                self._store.remove_active_call(self._rep_id, call_sid)
             self._clear_current_call_tracking(call_sid)
 
             # Rep is available for next call (call failed)
-            self._state.rep_available = True
+            if self._rep_id:
+                self._store.update_state_fields(self._rep_id, rep_available=True)
             self.clear_pending_decision()  # Clear any pending decision state
             sys.stderr.write(f"[STATUS] Call {call_sid} failed - REP NOW AVAILABLE\n")
             sys.stderr.flush()
@@ -3489,35 +3559,49 @@ class AutoDialerService:
     # =========================================================================
 
     def get_recent_calls(self, limit: int = 50) -> List[DialerCall]:
-        """Get recent call history, including active calls."""
-        # Combine active calls and call history
-        # Active calls are shown first (most recent), then completed calls
-        active = list(self._active_calls.values())
-        history = list(reversed(self._call_history[-limit:]))
-
-        # Combine and limit
-        all_calls = active + history
-        return all_calls[:limit]
+        """Get active calls + recent call history from Redis."""
+        if not self._rep_id:
+            return []
+        try:
+            # Active calls first (dialing/in-progress), then completed history
+            active = self._store.get_all_active_calls(self._rep_id)
+            history = self._store.get_call_history(self._rep_id, limit=limit)
+            # Deduplicate by call_sid (active calls take precedence)
+            seen = {c.call_sid for c in active}
+            combined = list(active)
+            for c in history:
+                if c.call_sid not in seen:
+                    combined.append(c)
+                    seen.add(c.call_sid)
+            return combined[:limit]
+        except Exception as e:
+            logger.warning(f"[REDIS] Failed to get calls for rep {self._rep_id}: {e}")
+        return []
 
     def get_stats(self) -> Dict[str, Any]:
-        """Get dialer statistics."""
+        """Get dialer statistics from Redis."""
+        state = self.get_state()
         return {
-            "status": self._state.status.value,
-            "is_paused": self._state.is_paused,
-            "active_calls": len(self._active_calls),
+            "status": state.status.value if hasattr(state.status, 'value') else str(state.status),
+            "is_paused": state.is_paused,
+            "active_calls": self._store.get_active_calls_count(self._rep_id) if self._rep_id else 0,
             "queued_leads": len(self._lead_queue),
-            "completed_today": self._state.completed_today,
-            "transferred_today": self._state.transferred_today,
-            "no_answers_today": self._state.no_answers_today,
-            "started_at": self._state.started_at.isoformat() if self._state.started_at else None,
-            "last_call_at": self._state.last_call_at.isoformat() if self._state.last_call_at else None,
+            "completed_today": state.completed_today,
+            "transferred_today": state.transferred_today,
+            "no_answers_today": state.no_answers_today,
+            "started_at": state.started_at.isoformat() if state.started_at else None,
+            "last_call_at": state.last_call_at.isoformat() if state.last_call_at else None,
         }
 
     def reset_daily_stats(self):
         """Reset daily statistics (call at midnight)."""
-        self._state.completed_today = 0
-        self._state.transferred_today = 0
-        self._state.no_answers_today = 0
+        if self._rep_id:
+            self._store.update_state_fields(
+                self._rep_id,
+                completed_today=0,
+                transferred_today=0,
+                no_answers_today=0,
+            )
         logger.info("Daily stats reset")
 
     # =========================================================================
@@ -3662,8 +3746,15 @@ class AutoDialerService:
 
         Reasons: "contacted", "manual", "opt-out"
         """
-        lead = self._lead_lookup.get(lead_id)
+        lead = None
         phone_number = None
+
+        # Try Redis lead lookup first
+        if self._rep_id:
+            try:
+                lead = self._store.get_lead_for_call(self._rep_id, str(lead_id))
+            except Exception:
+                pass
 
         if not lead:
             # Try to find in queue
@@ -3708,12 +3799,15 @@ class AutoDialerService:
             # Remove from scheduled retries
             self._scheduled_leads = [l for l in self._scheduled_leads if l.id != lead_id]
 
-        # Note: Do NOT add to _blocked_numbers by phone - blocking is per-lead, not per-phone.
-        # Other lead records with the same phone number should still be callable.
-        # The SQL query filters by dialer_status per-lead, so this lead won't be returned again.
-
         # Update database status to 'do_not_call'
         self._update_lead_status_in_db(lead_id, 'do_not_call')
+
+        # Sync to all duplicates of this phone across all facilities
+        from app.services.lead_duplicate_sync import sync_lead_status_to_duplicates_standalone
+        sync_lead_status_to_duplicates_standalone(
+            lead_id=int(lead_id), phone_number=phone_number,
+            new_status='do_not_call', reason=reason,
+        )
 
         logger.info(f"Blocked lead {phone_number} (ID: {lead_id}, reason: {reason})")
         return True
@@ -4099,22 +4193,16 @@ class RepDialerSessionManager:
         """
         Get or create a dialer session for a specific rep.
 
-        Args:
-            rep_id: The rep's user ID
-            rep_name: The rep's display name (optional, for new sessions)
-            organization_id: The rep's organization ID for tenant isolation
-
-        Returns:
-            AutoDialerService instance scoped to this rep
+        With Redis as source of truth, any instance can read state for any rep.
+        The dialing loop is still pinned to one instance via the Redis lease,
+        but get_state()/get_status_snapshot() work from any instance.
         """
         async with self._sessions_lock:
             if rep_id not in self._sessions:
-                # Create new session for this rep
                 service = AutoDialerService(rep_id=rep_id, rep_name=rep_name, organization_id=organization_id)
                 self._sessions[rep_id] = service
-                logger.info(f"Created new dialer session for rep {rep_id} ({rep_name})")
+                logger.info(f"Created dialer session for rep {rep_id} ({rep_name})")
             else:
-                # Update org_id on existing session if provided
                 if organization_id and not self._sessions[rep_id]._organization_id:
                     self._sessions[rep_id]._organization_id = organization_id
             return self._sessions[rep_id]
@@ -4123,14 +4211,14 @@ class RepDialerSessionManager:
         """
         Get or create a dialer session for a specific rep (synchronous version).
 
-        For use in non-async contexts like dependency injection.
+        With Redis as source of truth, no remote proxy needed — state reads
+        go through Redis from any instance.
         """
         if rep_id not in self._sessions:
             service = AutoDialerService(rep_id=rep_id, rep_name=rep_name, organization_id=organization_id)
             self._sessions[rep_id] = service
-            logger.info(f"Created new dialer session for rep {rep_id} ({rep_name})")
+            logger.info(f"Created dialer session for rep {rep_id} ({rep_name})")
         else:
-            # Update org_id on existing session if provided
             if organization_id and not self._sessions[rep_id]._organization_id:
                 self._sessions[rep_id]._organization_id = organization_id
         return self._sessions[rep_id]
@@ -4141,18 +4229,12 @@ class RepDialerSessionManager:
 
     def find_session_by_call_sid(self, call_sid: str) -> Optional[AutoDialerService]:
         """
-        Find the session that owns a specific call.
+        Find the session that owns a specific call via Redis O(1) lookup.
 
-        Used by webhooks to route call events to the correct rep's session.
-        First tries O(1) Redis lookup, then falls back to local memory scan.
-
-        Args:
-            call_sid: Twilio call SID
-
-        Returns:
-            The AutoDialerService that owns the call, or None if not found
+        Returns the local AutoDialerService if the rep has a session on this instance,
+        or None if the call belongs to another instance (webhook handlers use
+        Redis fallback paths for cross-instance calls).
         """
-        # Try Redis O(1) lookup first — works across all instances
         try:
             store = get_dialer_store()
             result = store.get_active_call(call_sid)
@@ -4163,24 +4245,11 @@ class RepDialerSessionManager:
                     return self._sessions[rep_id]
                 else:
                     logger.info(f"Call {call_sid} belongs to rep {rep_id} on another instance (Redis)")
-                    return None  # Call is on another instance
+                    return None
         except Exception as e:
             logger.warning(f"[REDIS] Failed to lookup call {call_sid}: {e}")
 
-        # Fallback: Search per-rep sessions - active calls first
-        for rep_id, session in self._sessions.items():
-            if call_sid in session._active_calls:
-                logger.debug(f"Found call {call_sid} in rep {rep_id}'s active_calls")
-                return session
-
-        # Also check call_history (call might have been moved there by race condition)
-        for rep_id, session in self._sessions.items():
-            for hist_call in session._call_history[-50:]:  # Check recent history
-                if hist_call.call_sid == call_sid:
-                    logger.debug(f"Found call {call_sid} in rep {rep_id}'s call_history")
-                    return session
-
-        logger.warning(f"Call {call_sid} not found in any session (active or history)")
+        logger.warning(f"Call {call_sid} not found in Redis")
         return None
 
     def get_all_sessions_status(self) -> List[dict]:

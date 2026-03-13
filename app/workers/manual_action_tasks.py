@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.db.session import get_unscoped_session, get_org_scoped_session
 from app.models.manual_action import ManualAction
-from app.models.sqlalchemy_models import GoogleAdsData, CampaignPerformance
+from app.models.sqlalchemy_models import AdGroupPerformance, CampaignPerformance
 import logging
 
 logger = logging.getLogger(__name__)
@@ -190,18 +190,18 @@ def get_campaign_metrics(db: Session, campaign_id: int, start_date: datetime, en
                 'roas': float(metrics.conversion_value) / float(metrics.cost) if metrics.cost else 0
             }
 
-        # Fallback to GoogleAdsData table if no data in CampaignPerformance
+        # Fallback to AdGroupPerformance table if no data in CampaignPerformance
         metrics = db.query(
-            func.sum(GoogleAdsData.clicks).label('clicks'),
-            func.sum(GoogleAdsData.conversions).label('conversions'),
-            func.sum(GoogleAdsData.average_cost_per_click * GoogleAdsData.clicks).label('cost'),
-            func.sum(GoogleAdsData.impressions).label('impressions'),
-            func.sum(GoogleAdsData.conversion_value).label('conversion_value')
+            func.sum(AdGroupPerformance.clicks).label('clicks'),
+            func.sum(AdGroupPerformance.conversions).label('conversions'),
+            (func.sum(AdGroupPerformance.cost_micros) / 1000000.0).label('cost'),
+            func.sum(AdGroupPerformance.impressions).label('impressions'),
+            func.sum(AdGroupPerformance.conversion_value).label('conversion_value')
         ).filter(
             and_(
-                GoogleAdsData.campaign_id == campaign_id,
-                GoogleAdsData.date >= start_date,
-                GoogleAdsData.date <= end_date
+                AdGroupPerformance.campaign_id == campaign_id,
+                AdGroupPerformance.date >= start_date,
+                AdGroupPerformance.date <= end_date
             )
         ).first()
 

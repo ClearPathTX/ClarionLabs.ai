@@ -12,6 +12,7 @@ from sqlalchemy import text
 
 from app.workers.celery_app import celery_app
 from app.db.session import get_unscoped_session, get_org_scoped_session
+from app.core.config import settings
 
 
 DIGEST_PROMPT = """You are generating a weekly performance digest for a behavioral health marketing team.
@@ -111,6 +112,20 @@ def _generate_digest_for_org(
     """Generate and store a digest for a single organization."""
     db = get_org_scoped_session(org_id)
     try:
+        # Check opt-out: skip if org has disabled email digests
+        org_row = db.execute(text("""
+            SELECT settings, subscription_status FROM organizations WHERE id = :org_id
+        """), {"org_id": org_id}).fetchone()
+
+        if org_row:
+            org_settings = json.loads(org_row[0]) if isinstance(org_row[0], str) else (org_row[0] or {})
+            if not org_settings.get("notifications", {}).get("email_digest", True):
+                logger.info(f"Skipping {org_name}: digest disabled in settings")
+                return
+            if org_row[1] in ("trial_expired", "cancelled"):
+                logger.info(f"Skipping {org_name}: subscription status is {org_row[1]}")
+                return
+
         logger.info(f"Generating digest for {org_name} ({org_id})")
 
         # Get connected account IDs
@@ -164,10 +179,12 @@ def _generate_digest_for_org(
 def _fetch_digest_data(
     db, google_ids, meta_ids, start_date, end_date
 ) -> dict:
-    """Fetch lightweight summary data for the digest (no full context needed)."""
+    """Fetch summary data for the digest including WoW comparison and top campaigns."""
     data = {}
+    prior_start = start_date - timedelta(days=7)
+    prior_end = start_date
 
-    # Google Ads summary
+    # Google Ads — current period
     if google_ids:
         google_row = db.execute(text("""
             SELECT
@@ -175,12 +192,14 @@ def _fetch_digest_data(
                 SUM(clicks) AS total_clicks,
                 SUM(impressions) AS total_impressions,
                 SUM(conversions) AS total_conversions,
-                CASE WHEN SUM(conversions) > 0
-                     THEN SUM(cost_micros) / 1000000.0 / SUM(conversions)
-                     ELSE 0 END AS avg_cpa
+                SUM(conversion_value) AS total_conversion_value,
+                CASE WHEN SUM(cost_micros) > 0
+                     THEN SUM(conversion_value) / (SUM(cost_micros) / 1000000.0)
+                     ELSE 0 END AS roas
             FROM campaign_performance
             WHERE date >= :start_date AND date <= :end_date
-        """), {"start_date": start_date, "end_date": end_date}).fetchone()
+              AND customer_id = ANY(:google_ids)
+        """), {"start_date": start_date, "end_date": end_date, "google_ids": google_ids}).fetchone()
 
         if google_row and google_row[0]:
             data["google"] = {
@@ -188,10 +207,58 @@ def _fetch_digest_data(
                 "clicks": int(google_row[1] or 0),
                 "impressions": int(google_row[2] or 0),
                 "conversions": round(float(google_row[3] or 0), 1),
-                "avg_cpa": round(float(google_row[4] or 0), 2),
+                "conversion_value": round(float(google_row[4] or 0), 2),
+                "roas": round(float(google_row[5] or 0), 2),
             }
 
-    # Meta Ads summary
+        # Google Ads — prior period for WoW comparison
+        google_prior = db.execute(text("""
+            SELECT
+                SUM(cost_micros) / 1000000.0,
+                SUM(clicks),
+                SUM(conversions),
+                SUM(conversion_value)
+            FROM campaign_performance
+            WHERE date >= :prior_start AND date < :prior_end
+              AND customer_id = ANY(:google_ids)
+        """), {"prior_start": prior_start, "prior_end": prior_end, "google_ids": google_ids}).fetchone()
+
+        if google_prior and google_prior[0]:
+            data["google_prior"] = {
+                "spend": round(float(google_prior[0] or 0), 2),
+                "clicks": int(google_prior[1] or 0),
+                "conversions": round(float(google_prior[2] or 0), 1),
+                "conversion_value": round(float(google_prior[3] or 0), 2),
+            }
+
+        # Google Ads — top 3 campaigns by conversions
+        top_campaigns = db.execute(text("""
+            SELECT
+                campaign_name,
+                SUM(conversions) AS total_conv,
+                SUM(cost_micros) / 1000000.0 AS total_spend,
+                SUM(clicks) AS total_clicks
+            FROM campaign_performance
+            WHERE date >= :start_date AND date <= :end_date
+              AND customer_id = ANY(:google_ids)
+              AND campaign_name IS NOT NULL
+            GROUP BY campaign_name
+            ORDER BY SUM(conversions) DESC NULLS LAST
+            LIMIT 3
+        """), {"start_date": start_date, "end_date": end_date, "google_ids": google_ids}).fetchall()
+
+        if top_campaigns:
+            data["top_campaigns"] = [
+                {
+                    "name": row[0],
+                    "conversions": round(float(row[1] or 0), 1),
+                    "spend": round(float(row[2] or 0), 2),
+                    "clicks": int(row[3] or 0),
+                }
+                for row in top_campaigns
+            ]
+
+    # Meta Ads — current period
     if meta_ids:
         meta_row = db.execute(text("""
             SELECT
@@ -208,6 +275,20 @@ def _fetch_digest_data(
                 "spend": round(float(meta_row[0] or 0), 2),
                 "clicks": int(meta_row[1] or 0),
                 "impressions": int(meta_row[2] or 0),
+            }
+
+        # Meta Ads — prior period
+        meta_prior = db.execute(text("""
+            SELECT SUM(spend), SUM(clicks)
+            FROM meta_ads_insights_daily
+            WHERE date >= :prior_start AND date < :prior_end
+              AND account_id = ANY(:meta_ids)
+        """), {"prior_start": prior_start, "prior_end": prior_end, "meta_ids": meta_ids}).fetchone()
+
+        if meta_prior and meta_prior[0]:
+            data["meta_prior"] = {
+                "spend": round(float(meta_prior[0] or 0), 2),
+                "clicks": int(meta_prior[1] or 0),
             }
 
     # CRM leads summary
@@ -260,19 +341,39 @@ def _call_claude_for_digest(digest_data: dict, org_name: str) -> str:
 
         if "google" in digest_data:
             g = digest_data["google"]
-            data_text += "GOOGLE ADS:\n"
+            data_text += "GOOGLE ADS (This Week):\n"
             data_text += f"  Spend: ${g['spend']:,.2f}\n"
             data_text += f"  Clicks: {g['clicks']:,}\n"
             data_text += f"  Impressions: {g['impressions']:,}\n"
             data_text += f"  Conversions: {g['conversions']:.1f}\n"
-            data_text += f"  Avg CPA: ${g['avg_cpa']:,.2f}\n\n"
+            data_text += f"  Conversion Value: ${g.get('conversion_value', 0):,.2f}\n"
+            data_text += f"  ROAS: {g.get('roas', 0):.2f}x\n\n"
+
+        if "google_prior" in digest_data:
+            gp = digest_data["google_prior"]
+            data_text += "GOOGLE ADS (Prior Week):\n"
+            data_text += f"  Spend: ${gp['spend']:,.2f}\n"
+            data_text += f"  Clicks: {gp['clicks']:,}\n"
+            data_text += f"  Conversions: {gp['conversions']:.1f}\n\n"
+
+        if "top_campaigns" in digest_data:
+            data_text += "TOP CAMPAIGNS (by conversions):\n"
+            for i, tc in enumerate(digest_data["top_campaigns"], 1):
+                data_text += f"  {i}. {tc['name']}: {tc['conversions']:.1f} conv, ${tc['spend']:,.2f} spend\n"
+            data_text += "\n"
 
         if "meta" in digest_data:
             m = digest_data["meta"]
-            data_text += "META ADS:\n"
+            data_text += "META ADS (This Week):\n"
             data_text += f"  Spend: ${m['spend']:,.2f}\n"
             data_text += f"  Clicks: {m['clicks']:,}\n"
             data_text += f"  Impressions: {m['impressions']:,}\n\n"
+
+        if "meta_prior" in digest_data:
+            mp = digest_data["meta_prior"]
+            data_text += "META ADS (Prior Week):\n"
+            data_text += f"  Spend: ${mp['spend']:,.2f}\n"
+            data_text += f"  Clicks: {mp['clicks']:,}\n\n"
 
         if "crm" in digest_data:
             c = digest_data["crm"]
@@ -289,7 +390,7 @@ def _call_claude_for_digest(digest_data: dict, org_name: str) -> str:
             data_text += f"  Admitted: {ml['admitted']}\n\n"
 
         response = client.messages.create(
-            model="claude-sonnet-4-5-20250929",
+            model=settings.ANTHROPIC_MODEL,
             max_tokens=800,
             system=DIGEST_PROMPT,
             messages=[{"role": "user", "content": data_text}],
@@ -356,15 +457,30 @@ def _email_digest_to_admins(db, org_id, org_name, digest_text, digest_data):
 
         # Build summary_data for the email template
         total_spend = 0
+        total_clicks = 0
         total_conversions = 0
+        total_conversion_value = 0
         total_leads = 0
         total_admits = 0
+        prior_spend = 0
+        prior_clicks = 0
+        prior_conversions = 0
 
         if "google" in digest_data:
             total_spend += digest_data["google"].get("spend", 0)
+            total_clicks += digest_data["google"].get("clicks", 0)
             total_conversions += digest_data["google"].get("conversions", 0)
+            total_conversion_value += digest_data["google"].get("conversion_value", 0)
         if "meta" in digest_data:
             total_spend += digest_data["meta"].get("spend", 0)
+            total_clicks += digest_data["meta"].get("clicks", 0)
+        if "google_prior" in digest_data:
+            prior_spend += digest_data["google_prior"].get("spend", 0)
+            prior_clicks += digest_data["google_prior"].get("clicks", 0)
+            prior_conversions += digest_data["google_prior"].get("conversions", 0)
+        if "meta_prior" in digest_data:
+            prior_spend += digest_data["meta_prior"].get("spend", 0)
+            prior_clicks += digest_data["meta_prior"].get("clicks", 0)
         if "crm" in digest_data:
             total_leads += digest_data["crm"].get("total_leads", 0)
             total_admits += digest_data["crm"].get("admitted", 0)
@@ -372,12 +488,25 @@ def _email_digest_to_admins(db, org_id, org_name, digest_text, digest_data):
             total_leads += digest_data["meta_leads"].get("total_leads", 0)
             total_admits += digest_data["meta_leads"].get("admitted", 0)
 
+        avg_roas = round(total_conversion_value / total_spend, 2) if total_spend > 0 else 0
+
+        def _wow_pct(current, prior):
+            if prior > 0:
+                return round(((current - prior) / prior) * 100, 1)
+            return None
+
         summary_for_email = {
             "total_spend": total_spend,
+            "total_clicks": total_clicks,
             "total_conversions": total_conversions,
+            "avg_roas": avg_roas,
             "total_leads": total_leads,
             "total_admits": total_admits,
             "digest_text": digest_text,
+            "top_campaigns": digest_data.get("top_campaigns", []),
+            "wow_spend": _wow_pct(total_spend, prior_spend),
+            "wow_clicks": _wow_pct(total_clicks, prior_clicks),
+            "wow_conversions": _wow_pct(total_conversions, prior_conversions),
         }
 
         for email, name in admin_rows:

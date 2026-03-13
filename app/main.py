@@ -1,5 +1,5 @@
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 
 import uvicorn
 from fastapi import FastAPI, Depends, HTTPException, Request
@@ -11,9 +11,13 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.sentry_config import init_sentry
 from app.core.security import get_api_key
 from app.db.session import Base, engine, get_db, SessionLocal
-from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, auth_api, notification_api, data_validation, blogpost_api, googleads_api, call_analysis_api, crm_lead_response_metrics, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, change_history_api, tasks_api, media_api, job_status_api, meta_api, meta_analyst_api, meta_ml_api, ai_analytics_api, visual_patterns_api, power_dialer_leads_api, admin_ws_api, activity_api, saas_api, saas_billing_api, saas_meta_api, saas_sync_api, sync_monitor_api, meta_leads_api, message_templates_api, messenger_api, salesforce_webhook_api, legal_api, token_usage_api, call_notes_analytics, fb_messenger_api
+
+# Initialize Sentry before FastAPI app creation
+init_sentry()
+from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, auth_api, notification_api, data_validation, blogpost_api, googleads_api, call_analysis_api, crm_lead_response_metrics, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, change_history_api, tasks_api, media_api, job_status_api, meta_api, meta_analyst_api, meta_ml_api, ai_analytics_api, visual_patterns_api, power_dialer_leads_api, admin_ws_api, activity_api, saas_api, saas_billing_api, saas_meta_api, saas_sync_api, sync_monitor_api, meta_leads_api, message_templates_api, messenger_api, salesforce_webhook_api, legal_api, token_usage_api, call_notes_analytics, fb_messenger_api, saas_invitation_api, saas_usage_api, saas_admin_api, saas_support_api
 from app.routes.website_builder import router as website_builder_router
 from app.routes.ben import router as ben_router
 from app.routes.prospector import router as prospector_router
@@ -22,6 +26,7 @@ from app.routes.crm import router as crm_router
 from app.routes.auto_dialer import router as auto_dialer_router
 from app.middleware.activity_tracking import ActivityTrackingMiddleware
 from app.middleware.auth_state import AuthStateMiddleware
+from app.middleware.sticky_session import StickySessionMiddleware
 
 # Create tables
 # TEMPORARILY DISABLED - Enable when database connection is fixed
@@ -49,6 +54,10 @@ app.add_middleware(ActivityTrackingMiddleware)
 # Add Auth State Middleware (runs BEFORE activity tracking due to LIFO order)
 # This extracts user_id from JWT token and sets it in request.state
 app.add_middleware(AuthStateMiddleware)
+
+# Add Sticky Session Middleware (runs BEFORE auth — sets CLEARPATH_STICKY cookie
+# so ALB routes subsequent requests to the same ECS task)
+app.add_middleware(StickySessionMiddleware)
 
 logger.info(f"CORS configured with allowed origins: {settings.get_allowed_origins}")
 logger.info("Activity tracking middleware enabled with auth state extraction")
@@ -123,6 +132,21 @@ app.include_router(meta_leads_api.router)  # Meta Lead Ads - Direct webhook from
 app.include_router(salesforce_webhook_api.router)  # Salesforce DNC Webhook - Block leads from SF status changes
 app.include_router(legal_api.router)  # Legal Documents - Terms of Service, Privacy Policy
 app.include_router(call_notes_analytics.router)  # Call Notes Analytics - Barriers and patterns from Salesforce data
+app.include_router(saas_invitation_api.router)  # SaaS Team - Invitations and member management
+app.include_router(saas_usage_api.router)  # SaaS Usage - Usage metering dashboard
+app.include_router(saas_admin_api.router)  # SaaS Admin - Org admin console endpoints
+app.include_router(saas_support_api.router)  # SaaS Support - Contact form and feature requests
+
+# Prometheus middleware — always active so histogram data is collected for
+# CloudWatch latency metrics. Scrape endpoints remain gated behind the flag.
+from app.middleware.prometheus_metrics import PrometheusMiddleware
+app.add_middleware(PrometheusMiddleware)
+
+if os.getenv("ENABLE_INTERNAL_METRICS", "false").lower() in ("true", "1"):
+    from app.routes import internal_metrics_api
+    app.include_router(internal_metrics_api.router)
+    from app.routes import prometheus_metrics_api
+    app.include_router(prometheus_metrics_api.router)
 
 
 @app.on_event("startup")
@@ -177,6 +201,17 @@ async def startup_dialer_recovery():
         logger.warning(f"[STARTUP] Redis pub/sub listener failed to start (non-fatal): {e}")
 
 
+@app.on_event("shutdown")
+async def shutdown_integrations():
+    """Close shared HTTP clients gracefully on app shutdown."""
+    try:
+        from app.integrations.clickup_client import clickup_client
+        await clickup_client.close()
+        logger.info("[SHUTDOWN] ClickUp HTTP client closed")
+    except Exception as e:
+        logger.warning(f"[SHUTDOWN] ClickUp client close failed (non-fatal): {e}")
+
+
 @app.get("/")
 async def root():
     return {
@@ -186,6 +221,20 @@ async def root():
         "docs": "/docs",
         "health": "/health"
     }
+
+
+_redis_health_client = None
+
+
+def _health_redis_client():
+    """Return a cached Redis client for health checks (avoids per-request connection churn)."""
+    global _redis_health_client
+    if _redis_health_client is None:
+        import redis as _redis
+        _redis_health_client = _redis.from_url(
+            settings.REDIS_URL, socket_connect_timeout=2, socket_timeout=2
+        )
+    return _redis_health_client
 
 
 @app.get("/health")
@@ -200,12 +249,13 @@ async def health_check():
     """
     health_status = {
         "status": "healthy",
-        "timestamp": datetime.now().isoformat(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
         "service": "ml-analytics-api",
-        "version": "0.1.0",
+        "version": settings.APP_VERSION,
         "checks": {"application": "ready"}
     }
 
+    # Database check
     try:
         db = SessionLocal()
         try:
@@ -215,8 +265,18 @@ async def health_check():
         finally:
             db.close()
     except Exception:
-        # Pool exhausted or DB unreachable — report degraded but don't fail the health check
         health_status["checks"]["database"] = "degraded"
+
+    # Redis check (reuses cached client to avoid connection churn from ALB)
+    try:
+        _health_redis_client().ping()
+        health_status["checks"]["redis"] = "healthy"
+    except Exception:
+        health_status["checks"]["redis"] = "degraded"
+
+    # Overall status: degraded if any check is degraded
+    if any(v == "degraded" for v in health_status["checks"].values()):
+        health_status["status"] = "degraded"
 
     return health_status
 

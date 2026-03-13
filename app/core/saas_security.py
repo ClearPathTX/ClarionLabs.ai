@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 import bcrypt
-from fastapi import HTTPException, Security, Depends
+from fastapi import HTTPException, Security, Depends, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from jose import JWTError, jwt
 from loguru import logger
@@ -31,7 +31,7 @@ saas_security_optional = HTTPBearer(auto_error=False)
 # JWT Configuration (SaaS-specific)
 SECRET_KEY = settings.SECRET_KEY
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 30  # 30 minutes per spec
+ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days (refresh token handles rotation)
 REFRESH_TOKEN_EXPIRE_DAYS = 30    # 30 days
 
 
@@ -39,20 +39,61 @@ REFRESH_TOKEN_EXPIRE_DAYS = 30    # 30 days
 # Password Utilities (same as main app)
 # =============================================================================
 
+def _prehash_password(password: str) -> bytes:
+    """SHA-256 pre-hash before bcrypt to preserve full password uniqueness.
+
+    bcrypt silently truncates at 72 bytes. Pre-hashing with SHA-256 produces
+    a fixed 64-char hex digest (always under 72 bytes), so passwords differing
+    only after byte 72 still produce different bcrypt hashes.
+
+    This is the same approach used by Dropbox and Django.
+    """
+    return hashlib.sha256(password.encode('utf-8')).hexdigest().encode('utf-8')
+
+
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """Verify a password against a hash using bcrypt"""
+    """Verify a password against a hash using bcrypt with SHA-256 pre-hash.
+
+    Falls back to legacy raw bcrypt verification for passwords hashed before
+    the pre-hash migration. Use ``password_needs_rehash()`` after a successful
+    verify to check if the stored hash should be upgraded.
+    """
+    hash_bytes = hashed_password.encode('utf-8')
     try:
-        password_bytes = plain_password.encode('utf-8')[:72]  # bcrypt 72 byte limit
-        hash_bytes = hashed_password.encode('utf-8')
-        return bcrypt.checkpw(password_bytes, hash_bytes)
+        # Try new pre-hashed method first
+        if bcrypt.checkpw(_prehash_password(plain_password), hash_bytes):
+            return True
     except Exception as e:
-        logger.error(f"SaaS password verification error: {e}")
+        logger.error(f"SaaS password verification error (pre-hash): {e}")
+
+    try:
+        # Fall back to legacy raw bcrypt for pre-migration hashes
+        if bcrypt.checkpw(plain_password.encode('utf-8'), hash_bytes):
+            return True
+    except Exception as e:
+        logger.error(f"SaaS password verification error (legacy): {e}")
+
+    return False
+
+
+def password_needs_rehash(plain_password: str, hashed_password: str) -> bool:
+    """Check if a verified password was matched via legacy raw bcrypt.
+
+    Call this after ``verify_password()`` returns True. Returns True when the
+    stored hash is a legacy (non-pre-hashed) hash that should be upgraded.
+    """
+    try:
+        return not bcrypt.checkpw(
+            _prehash_password(plain_password),
+            hashed_password.encode('utf-8'),
+        )
+    except Exception:
         return False
 
 
 def get_password_hash(password: str) -> str:
-    """Hash a password using bcrypt"""
-    password_bytes = password.encode('utf-8')[:72]
+    """Hash a password using bcrypt with SHA-256 pre-hash"""
+    password_bytes = _prehash_password(password)
     hashed = bcrypt.hashpw(password_bytes, bcrypt.gensalt())
     return hashed.decode('utf-8')
 
@@ -64,13 +105,15 @@ def get_password_hash(password: str) -> str:
 def create_saas_access_token(
     user_id,
     email: str,
-    expires_delta: Optional[timedelta] = None
+    expires_delta: Optional[timedelta] = None,
+    extra_claims: Optional[dict] = None,
 ) -> str:
     """
     Create a JWT access token for SaaS user.
     Default expiry: 30 minutes.
 
-    user_id: Integer ID from unified users table (or legacy UUID string during transition).
+    user_id: Integer ID from the unified users table.
+    extra_claims: Optional dict merged into the JWT payload (e.g. {"is_demo": True}).
     """
     if expires_delta is None:
         expires_delta = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
@@ -84,6 +127,9 @@ def create_saas_access_token(
         "exp": expire,
         "iat": datetime.utcnow()
     }
+
+    if extra_claims:
+        to_encode.update(extra_claims)
 
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
@@ -132,12 +178,13 @@ def hash_refresh_token(token: str) -> str:
 
 def create_saas_refresh_token(
     db: Session,
-    user_id: str,
+    user_id: int,
     user_agent: Optional[str] = None,
     ip_address: Optional[str] = None
 ) -> str:
     """
     Create and store a refresh token for SaaS user.
+    user_id is the Integer PK from the unified users table.
     Returns the raw token (to send to client).
     """
     raw_token = generate_refresh_token()
@@ -190,7 +237,7 @@ def revoke_refresh_token(db: Session, raw_token: str) -> bool:
     return result > 0
 
 
-def revoke_all_user_tokens(db: Session, user_id: str) -> int:
+def revoke_all_user_tokens(db: Session, user_id: int) -> int:
     """Revoke all refresh tokens for a user (logout from all devices)"""
     result = db.query(SaaSRefreshToken).filter(
         SaaSRefreshToken.user_id == user_id,
@@ -210,6 +257,7 @@ def revoke_all_user_tokens(db: Session, user_id: str) -> int:
 # =============================================================================
 
 async def get_current_saas_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials = Security(saas_security),
     db: Session = Depends(get_db)
 ) -> "User":
@@ -221,7 +269,7 @@ async def get_current_saas_user(
     """
     from app.core.security import get_current_user as _get_unified_user
 
-    user = await _get_unified_user(credentials=credentials, db=db)
+    user = await _get_unified_user(request=request, credentials=credentials, db=db)
 
     if getattr(user, 'user_type', 'internal') != 'saas':
         logger.warning(f"Non-SaaS user {user.id} attempted SaaS-only endpoint")
@@ -234,6 +282,7 @@ async def get_current_saas_user(
 
 
 async def get_current_saas_user_optional(
+    request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(saas_security_optional),
     db: Session = Depends(get_db)
 ) -> Optional["User"]:
@@ -246,7 +295,7 @@ async def get_current_saas_user_optional(
 
     try:
         from app.core.security import get_current_user as _get_unified_user
-        user = await _get_unified_user(credentials=credentials, db=db)
+        user = await _get_unified_user(request=request, credentials=credentials, db=db)
         if getattr(user, 'user_type', 'internal') != 'saas':
             return None
         return user

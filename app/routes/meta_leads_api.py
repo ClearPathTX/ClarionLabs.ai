@@ -1,31 +1,21 @@
 """
-Meta (Facebook/Instagram) Lead Ads Webhook API.
+Meta (Facebook/Instagram) Lead Ads API.
 
-Provides endpoints for receiving leads directly from Meta Lead Ads,
-eliminating the need for Google Sheets + Zapier automation.
+Provides endpoints for syncing leads from Meta Lead Ads via polling.
 
-Flow: Meta Lead Form → Facebook Webhook → power_dialer_leads → Auto-Dialer
+Flow: Celery Beat (every 3 min) → POST /sync-all → Meta Graph API → power_dialer_leads → Auto-Dialer
 
-Setup Requirements:
-1. Create a Facebook App at developers.facebook.com
-2. Add "Webhooks" product to your app
-3. Subscribe to "leadgen" webhook for your Page(s)
-4. Configure webhook URL: https://api.clarionlabs.ai/api/v1/meta-leads/webhook
-5. Set verify token in .env: META_WEBHOOK_VERIFY_TOKEN
-
-The webhook receives lead notifications in real-time and inserts them
-directly into the power_dialer_leads table for immediate dialing.
+Lead delivery is handled entirely by the polling sync task (meta_leads_sync_tasks.py).
+The Meta app webhook was never verified/activated — polling is the sole ingestion path.
 """
 
-import hashlib
-import hmac
 import os
 import re
 import httpx
 from datetime import datetime, timedelta
 from typing import List, Optional, Dict, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, BackgroundTasks
 from loguru import logger
 from pydantic import BaseModel, Field
 from sqlalchemy import func, desc, and_, or_
@@ -33,10 +23,11 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
 from app.db.session import get_db, SessionLocal
-from app.models.sqlalchemy_models import PowerDialerLead, MetaAdsCampaign, MetaAdsAccount, Facility
+from app.models.sqlalchemy_models import PowerDialerLead, MetaAdsCampaign, Facility
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from app.services.org_resolver import resolve_organization_id
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE
+from app.services.cache_service import cache_get, cache_set
 
 
 router = APIRouter(prefix="/meta-leads", tags=["Meta Lead Ads Webhook"])
@@ -47,10 +38,17 @@ router = APIRouter(prefix="/meta-leads", tags=["Meta Lead Ads Webhook"])
 # =============================================================================
 
 META_ACCESS_TOKEN = os.getenv("META_ACCESS_TOKEN", "")
-META_APP_SECRET = os.getenv("META_APP_SECRET", "")
-META_WEBHOOK_VERIFY_TOKEN = os.getenv("META_WEBHOOK_VERIFY_TOKEN", "clearpath_meta_leads_webhook_2024")
 META_GRAPH_API_VERSION = "v21.0"
 META_GRAPH_API_BASE = f"https://graph.facebook.com/{META_GRAPH_API_VERSION}"
+
+# Redis cache for page/form discovery (avoids re-discovering every sync cycle)
+_CACHE_KEY_PAGES_FORMS = "meta_sync:pages_forms_cache"
+_CACHE_TTL_SECONDS = 1800  # 30 minutes
+
+
+class MetaRateLimitError(Exception):
+    """Raised when Meta Graph API rate limit is hit (error code 4)."""
+    pass
 
 
 # =============================================================================
@@ -86,6 +84,14 @@ FACILITY_NAME_NORMALIZATION = {
     "quest2": "Quest 2 Recovery",
     "q2r": "Quest 2 Recovery",
 
+    # Quadrant-branded facilities
+    "fort worth wellness": "Quadrant - Fort Worth Wellness",
+    "forth worth wellness": "Quadrant - Fort Worth Wellness",  # common typo in form names
+    "fort worth": "Quadrant - Fort Worth Wellness",
+    "seaside wellness": "Quadrant - Seaside Wellness",
+    "laguna view": "Quadrant - Laguna View",
+    "wellness recovery": "Quadrant - Wellness Recovery Center",
+
     # Others (single canonical name)
     "bright mission": "Bright Mission",
     "cliffside": "Cliffside",
@@ -97,8 +103,6 @@ FACILITY_NAME_NORMALIZATION = {
     "peak of possibility": "Peak Path Health",
     "stone river": "Stone River",
     "willow ridge": "Willow Ridge Recovery",
-    "seaside wellness": "Seaside Wellness",
-    "laguna view": "Laguna View",
 }
 
 # Page ID to canonical facility mapping
@@ -119,7 +123,7 @@ PAGE_FACILITY_MAP = {
     "110072224455805": "Spark To Recovery",
     "304108763852140": "Golden Road Recovery",
     "1714446985239159": "Quest 2 Recovery",
-    "847177095137081": "Seaside Wellness",
+    "847177095137081": "Quadrant - Seaside Wellness",
 }
 
 
@@ -149,15 +153,6 @@ def has_auto_queue_insurance(form_responses: Optional[dict]) -> bool:
 # Pydantic Models
 # =============================================================================
 
-class WebhookStatusResponse(BaseModel):
-    """Response for webhook status check"""
-    status: str
-    webhook_url: str
-    verify_token_configured: bool
-    app_secret_configured: bool
-    access_token_configured: bool
-
-
 class SyncLeadsRequest(BaseModel):
     """Request to sync leads from Meta API"""
     form_id: Optional[str] = None  # Specific form, or all if None
@@ -171,6 +166,13 @@ class SyncLeadsResponse(BaseModel):
     duplicates_skipped: int
     errors: int
     forms_processed: List[str]
+
+
+class SyncLeadsAcceptedResponse(BaseModel):
+    """Response from async leads sync (202 Accepted)"""
+    task_id: str
+    status: str = "accepted"
+    message: str = "Sync task has been queued"
 
 
 class BulkSyncRequest(BaseModel):
@@ -221,289 +223,6 @@ class LeadFormsResponse(BaseModel):
     total: int
 
 
-# =============================================================================
-# Webhook Endpoints
-# =============================================================================
-
-@router.get("/webhook")
-async def verify_webhook(request: Request):
-    """
-    Facebook Webhook Verification Endpoint.
-
-    Facebook sends a GET request to verify our webhook URL with these params:
-    - hub.mode: Should be "subscribe"
-    - hub.verify_token: Token we set when configuring the webhook
-    - hub.challenge: Random string Facebook expects us to echo back
-
-    This endpoint must be publicly accessible (no auth).
-    """
-    params = request.query_params
-    mode = params.get("hub.mode")
-    token = params.get("hub.verify_token")
-    challenge = params.get("hub.challenge")
-
-    logger.info(f"Webhook verification request: mode={mode}, token={token[:10] if token else 'None'}...")
-
-    if mode == "subscribe" and token == META_WEBHOOK_VERIFY_TOKEN:
-        logger.info("Webhook verified successfully")
-        return Response(content=challenge, media_type="text/plain")
-
-    logger.warning(f"Webhook verification failed: mode={mode}, token mismatch")
-    raise HTTPException(status_code=403, detail="Verification failed")
-
-
-@router.post("/webhook")
-async def receive_webhook(
-    request: Request,
-    background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db)
-):
-    """
-    Facebook Webhook Receiver for Lead Notifications.
-
-    When a user submits a lead form on Facebook/Instagram, Meta sends
-    a POST request here with the lead notification. We then fetch the
-    full lead data from the Meta API and insert it into power_dialer_leads.
-
-    Webhook payload structure:
-    {
-        "object": "page",
-        "entry": [{
-            "id": "<PAGE_ID>",
-            "time": 1234567890,
-            "changes": [{
-                "field": "leadgen",
-                "value": {
-                    "leadgen_id": "<LEAD_ID>",
-                    "page_id": "<PAGE_ID>",
-                    "form_id": "<FORM_ID>",
-                    "ad_id": "<AD_ID>",
-                    "adgroup_id": "<ADSET_ID>",
-                    "created_time": 1234567890
-                }
-            }]
-        }]
-    }
-    """
-    # ==========================================================================
-    # MANDATORY Signature Verification - Fail Closed
-    # ==========================================================================
-    body = await request.body()
-
-    # 1. Ensure META_APP_SECRET is configured (server misconfiguration if not)
-    if not META_APP_SECRET:
-        logger.error("META_APP_SECRET not configured - rejecting webhook for security")
-        raise HTTPException(
-            status_code=500,
-            detail="Webhook signature verification not configured"
-        )
-
-    # 2. Require signature header (attacker could omit it to bypass)
-    signature = request.headers.get("X-Hub-Signature-256")
-    if not signature:
-        logger.warning("Meta webhook missing X-Hub-Signature-256 header - rejecting")
-        raise HTTPException(status_code=403, detail="Missing signature header")
-
-    # 3. Validate signature matches
-    expected_sig = "sha256=" + hmac.new(
-        META_APP_SECRET.encode(),
-        body,
-        hashlib.sha256
-    ).hexdigest()
-
-    if not hmac.compare_digest(signature, expected_sig):
-        logger.warning("Invalid Meta webhook signature - rejecting")
-        raise HTTPException(status_code=403, detail="Invalid signature")
-
-    logger.debug("Meta webhook signature verified successfully")
-
-    try:
-        payload = await request.json()
-        logger.info(f"Received Meta Lead webhook: {payload}")
-
-        if payload.get("object") != "page":
-            logger.warning(f"Unexpected webhook object type: {payload.get('object')}")
-            return {"status": "ignored", "reason": "not a page event"}
-
-        leads_processed = 0
-        errors = []
-
-        for entry in payload.get("entry", []):
-            page_id = entry.get("id")
-
-            for change in entry.get("changes", []):
-                if change.get("field") != "leadgen":
-                    continue
-
-                value = change.get("value", {})
-                leadgen_id = value.get("leadgen_id")
-
-                if not leadgen_id:
-                    continue
-
-                # Check if we already have this lead (by meta_lead_id)
-                existing = db.query(PowerDialerLead).filter(
-                    PowerDialerLead.meta_lead_id == leadgen_id
-                ).first()
-
-                if existing:
-                    logger.info(f"Lead {leadgen_id} already exists (id={existing.id}), skipping")
-                    continue
-
-                try:
-                    # Fetch full lead data from Meta API
-                    lead_data = await fetch_lead_details(leadgen_id)
-
-                    if not lead_data:
-                        logger.warning(f"Could not fetch lead details for {leadgen_id}")
-                        errors.append({"lead_id": leadgen_id, "error": "Failed to fetch lead details"})
-                        continue
-
-                    # Parse form fields
-                    field_data = parse_lead_fields(lead_data.get("field_data", []))
-
-                    # Normalize phone number
-                    phone = normalize_phone(field_data.get("phone_number") or field_data.get("phone"))
-                    if not phone:
-                        logger.warning(f"Lead {leadgen_id} has no valid phone number")
-                        errors.append({"lead_id": leadgen_id, "error": "No valid phone number"})
-                        continue
-
-                    # Determine facility name from form name or page
-                    # This maps the Meta form to a facility in the system
-                    form_name = lead_data.get("form_name", "")
-                    facility_name = determine_facility_from_form(form_name, page_id)
-                    org_id = resolve_organization_id(db, facility_name)
-
-                    # Look up transfer number from Facility table
-                    transfer_number = get_facility_transfer_number(facility_name)
-
-                    # Extract standard fields
-                    full_name = field_data.get("full_name") or ""
-                    if not full_name:
-                        first = field_data.get("first_name", "")
-                        last = field_data.get("last_name", "")
-                        full_name = f"{first} {last}".strip()
-
-                    # Build form_responses from non-standard fields
-                    standard_fields = {"full_name", "first_name", "last_name", "email",
-                                      "phone_number", "phone", "city", "state", "zip",
-                                      "zip_code", "country", "street_address"}
-                    form_responses = {k: v for k, v in field_data.items() if k not in standard_fields}
-
-                    # Create lead record
-                    new_lead = PowerDialerLead(
-                        organization_id=org_id,
-                        meta_lead_id=leadgen_id,
-                        form_id=value.get("form_id") or lead_data.get("form_id"),
-                        ad_id=value.get("ad_id") or lead_data.get("ad_id"),
-                        adset_id=value.get("adgroup_id") or lead_data.get("adset_id"),
-                        campaign_id=lead_data.get("campaign_id"),
-                        ad_name=lead_data.get("ad_name"),
-                        adset_name=lead_data.get("adset_name"),
-                        campaign_name=lead_data.get("campaign_name"),
-                        form_name=form_name,
-                        full_name=full_name or None,
-                        phone_number=phone,
-                        phone_raw=field_data.get("phone_number") or field_data.get("phone"),
-                        state=normalize_state(field_data.get("state")),
-                        created_time=datetime.fromtimestamp(value.get("created_time", 0))
-                                    if value.get("created_time")
-                                    else parse_iso_datetime(lead_data.get("created_time")),
-                        platform=lead_data.get("platform", "fb"),
-                        is_organic=lead_data.get("is_organic", False),
-                        sheet_name=f"meta_webhook_{form_name[:50]}" if form_name else "meta_webhook",
-                        facility_name=facility_name,
-                        facility_transfer_number=transfer_number,
-                        meta_lead_status="CREATED",
-                        dialer_status="new",
-                        max_attempts=5,
-                        form_responses=form_responses if form_responses else None,
-                        is_duplicate=False,
-                    )
-
-                    db.add(new_lead)
-                    log_audit(db, org_id, None, ACTION_CREATE, "PowerDialerLead",
-                              resource_id=leadgen_id, ip_address=get_client_ip(request))
-                    try:
-                        db.commit()
-                        db.refresh(new_lead)
-
-                        # Ensure facility exists
-                        background_tasks.add_task(ensure_facility_exists, facility_name, org_id)
-
-                        # Sync Meta Lead ID + Insurance to Salesforce (non-blocking)
-                        background_tasks.add_task(
-                            _sync_lead_to_salesforce_background,
-                            lead_id=new_lead.id,
-                        )
-
-                        # Queue welcome message via Mac Mini fleet (iMessage)
-                        from app.workers.mac_mini_polling_tasks import send_welcome_message
-                        try:
-                            send_welcome_message.delay(
-                                lead_id=new_lead.id,
-                                phone_number=new_lead.phone_number,
-                                full_name=new_lead.full_name,
-                                facility_name=new_lead.facility_name,
-                                organization_id=org_id,
-                            )
-                        except Exception as e:
-                            logger.warning(f"Failed to queue iMessage welcome for lead {new_lead.id}: {e}")
-
-                        # Queue welcome message via Facebook Messenger
-                        from app.workers.mac_mini_polling_tasks import send_messenger_welcome
-                        try:
-                            send_messenger_welcome.delay(
-                                lead_id=new_lead.id,
-                                phone_number=new_lead.phone_number,
-                                full_name=new_lead.full_name,
-                                facility_name=new_lead.facility_name,
-                                organization_id=org_id,
-                            )
-                        except Exception as e:
-                            logger.warning(f"Failed to queue Messenger welcome for lead {new_lead.id}: {e}")
-
-                        leads_processed += 1
-                        logger.info(f"Created lead {new_lead.id} from Meta webhook: {phone}, facility={facility_name}")
-                    except IntegrityError:
-                        # Race condition: another request inserted this lead first
-                        db.rollback()
-                        logger.info(f"Lead {leadgen_id} already exists (race condition), skipping")
-                        continue
-
-                except Exception as e:
-                    logger.error(f"Error processing lead {leadgen_id}: {e}")
-                    errors.append({"lead_id": leadgen_id, "error": str(e)})
-                    db.rollback()
-
-        return {
-            "status": "ok",
-            "leads_processed": leads_processed,
-            "errors": errors
-        }
-
-    except Exception as e:
-        logger.error(f"Error processing webhook: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-# =============================================================================
-# Status & Configuration Endpoints
-# =============================================================================
-
-@router.get("/webhook-status", response_model=WebhookStatusResponse)
-async def check_webhook_status(request: Request):
-    """Check webhook configuration status"""
-    base_url = str(request.base_url).rstrip("/")
-
-    return WebhookStatusResponse(
-        status="configured" if META_WEBHOOK_VERIFY_TOKEN else "not_configured",
-        webhook_url=f"{base_url}/api/v1/meta-leads/webhook",
-        verify_token_configured=bool(META_WEBHOOK_VERIFY_TOKEN),
-        app_secret_configured=bool(META_APP_SECRET),
-        access_token_configured=bool(META_ACCESS_TOKEN)
-    )
 
 
 @router.get("/forms", response_model=LeadFormsResponse)
@@ -558,7 +277,7 @@ async def get_lead_forms(
 # Manual Sync Endpoint (Backup for missed webhooks)
 # =============================================================================
 
-@router.post("/sync", response_model=SyncLeadsResponse)
+@router.post("/sync", response_model=SyncLeadsAcceptedResponse, status_code=202)
 async def sync_leads_from_form(
     request: SyncLeadsRequest,
     http_request: Request,
@@ -567,135 +286,66 @@ async def sync_leads_from_form(
     ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
-    Manually sync leads from a Meta lead form.
+    Queue a Celery task to sync leads from a Meta lead form.
 
-    Use this to catch up on leads that may have been missed by webhooks,
-    or to import historical leads from a form.
+    Returns 202 Accepted immediately with a task_id.
+    Use GET /meta-leads/sync-status/{task_id} to poll for results.
 
     Requires form_id and facility_name to properly route the leads.
     """
-    if not META_ACCESS_TOKEN:
+    if not os.getenv("META_ACCESS_TOKEN"):
         raise HTTPException(status_code=500, detail="META_ACCESS_TOKEN not configured")
 
     if not request.form_id:
         raise HTTPException(status_code=400, detail="form_id is required for manual sync")
 
-    try:
-        synced = 0
-        duplicates = 0
-        errors = 0
-        forms_processed = []
+    # Platform admins have ctx.org_id=None — use internal org for lead sync
+    from app.services.org_resolver import CLEARPATH_ORG_ID
+    sync_org_id = ctx.org_id or CLEARPATH_ORG_ID
 
-        # Fetch leads from the form
-        leads = await fetch_form_leads(request.form_id, request.days_back)
-        forms_processed.append(request.form_id)
+    from app.workers.meta_leads_sync_tasks import sync_single_form_task
+    task = sync_single_form_task.delay(
+        form_id=request.form_id,
+        facility_name=request.facility_name,
+        days_back=request.days_back,
+        org_id=sync_org_id,
+    )
 
-        for lead_data in leads:
-            lead_id = lead_data.get("id")
+    log_audit(db, sync_org_id, ctx.user.id, ACTION_CREATE, "meta_leads_sync",
+              resource_id=request.form_id, ip_address=get_client_ip(http_request),
+              changes={"task_id": task.id, "days_back": request.days_back})
+    db.commit()
 
-            # Check for duplicate (scoped to org)
-            existing = db.query(PowerDialerLead).filter(
-                PowerDialerLead.meta_lead_id == lead_id,
-                PowerDialerLead.organization_id == ctx.org_id
-            ).first()
+    # Ensure facility exists in background
+    background_tasks.add_task(ensure_facility_exists, request.facility_name, sync_org_id)
 
-            if existing:
-                duplicates += 1
-                continue
+    return SyncLeadsAcceptedResponse(task_id=task.id)
 
-            try:
-                # Parse form fields
-                field_data = parse_lead_fields(lead_data.get("field_data", []))
 
-                # Normalize phone
-                phone = normalize_phone(field_data.get("phone_number") or field_data.get("phone"))
-                if not phone:
-                    errors += 1
-                    continue
+@router.get("/sync-status/{task_id}")
+async def get_sync_status(
+    task_id: str,
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """
+    Poll for the result of a sync task dispatched by POST /meta-leads/sync.
 
-                # Build full name
-                full_name = field_data.get("full_name") or ""
-                if not full_name:
-                    first = field_data.get("first_name", "")
-                    last = field_data.get("last_name", "")
-                    full_name = f"{first} {last}".strip()
+    Returns:
+    - pending: Task is queued or running
+    - success: Task completed with result data
+    - failure: Task failed with error message
+    """
+    from celery.result import AsyncResult
+    result = AsyncResult(task_id)
 
-                # Build form_responses
-                standard_fields = {"full_name", "first_name", "last_name", "email",
-                                  "phone_number", "phone", "city", "state", "zip",
-                                  "zip_code", "country", "street_address"}
-                form_responses = {k: v for k, v in field_data.items() if k not in standard_fields}
-
-                # Create lead
-                new_lead = PowerDialerLead(
-                    organization_id=ctx.org_id,
-                    meta_lead_id=lead_id,
-                    form_id=request.form_id,
-                    ad_id=lead_data.get("ad_id"),
-                    campaign_id=lead_data.get("campaign_id"),
-                    ad_name=lead_data.get("ad_name"),
-                    campaign_name=lead_data.get("campaign_name"),
-                    form_name=lead_data.get("form_name", ""),
-                    full_name=full_name or None,
-                    phone_number=phone,
-                    phone_raw=field_data.get("phone_number") or field_data.get("phone"),
-                    state=normalize_state(field_data.get("state")),
-                    created_time=parse_iso_datetime(lead_data.get("created_time")),
-                    platform=lead_data.get("platform", "fb"),
-                    is_organic=lead_data.get("is_organic", False),
-                    sheet_name=f"meta_sync_{request.facility_name[:30]}",
-                    facility_name=request.facility_name,
-                    meta_lead_status="CREATED",
-                    dialer_status="new",
-                    max_attempts=5,
-                    form_responses=form_responses if form_responses else None,
-                    is_duplicate=False,
-                )
-
-                db.add(new_lead)
-                synced += 1
-
-            except Exception as e:
-                logger.error(f"Error creating lead {lead_id}: {e}")
-                errors += 1
-
-        log_audit(db, ctx.org_id, ctx.user.id, ACTION_CREATE, "meta_leads_sync",
-                  resource_id=request.form_id, ip_address=get_client_ip(http_request),
-                  changes={"synced": synced, "duplicates_skipped": duplicates, "errors": errors})
-        db.commit()
-
-        # Queue welcome messages for all newly created leads
-        for lead_data in leads:
-            lead_id = lead_data.get("id")
-            existing = db.query(PowerDialerLead).filter(
-                PowerDialerLead.meta_lead_id == lead_id,
-                PowerDialerLead.organization_id == ctx.org_id
-            ).first()
-
-            if existing and not existing.welcome_message_sent_at:
-                # Queue welcome message for new lead
-                from app.workers.mac_mini_polling_tasks import send_welcome_message
-                send_welcome_message.delay(
-                    lead_id=existing.id,
-                    phone_number=existing.phone_number,
-                    full_name=existing.full_name,
-                    facility_name=existing.facility_name,
-                    organization_id=ctx.org_id,
-                )
-
-        # Ensure facility exists
-        background_tasks.add_task(ensure_facility_exists, request.facility_name, ctx.org_id)
-
-        return SyncLeadsResponse(
-            synced=synced,
-            duplicates_skipped=duplicates,
-            errors=errors,
-            forms_processed=forms_processed
-        )
-
-    except Exception as e:
-        logger.error(f"Error syncing leads: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+    if result.state == "PENDING":
+        return {"task_id": task_id, "status": "pending"}
+    elif result.state == "SUCCESS":
+        return {"task_id": task_id, "status": "success", "result": result.result}
+    elif result.state == "FAILURE":
+        return {"task_id": task_id, "status": "failure", "error": str(result.result)}
+    else:
+        return {"task_id": task_id, "status": result.state.lower()}
 
 
 @router.post("/sync-all", response_model=BulkSyncResponse)
@@ -722,7 +372,12 @@ async def bulk_sync_all_leads(
     if not META_ACCESS_TOKEN:
         raise HTTPException(status_code=500, detail="META_ACCESS_TOKEN not configured")
 
-    logger.info(f"Starting bulk sync: days_back={request.days_back}, dry_run={request.dry_run}")
+    # Platform admins have ctx.org_id=None (cross-tenant access). For lead sync,
+    # always use the internal ClearPath org since the dialer is internal-only.
+    from app.services.org_resolver import CLEARPATH_ORG_ID
+    sync_org_id = ctx.org_id or CLEARPATH_ORG_ID
+
+    logger.info(f"Starting bulk sync: days_back={request.days_back}, dry_run={request.dry_run}, org={sync_org_id}")
 
     # Track results
     form_results: List[FormSyncResult] = []
@@ -733,32 +388,32 @@ async def bulk_sync_all_leads(
     facilities_to_create = set()
 
     try:
-        # Step 1: Get all accessible pages
-        pages = await fetch_accessible_pages()
+        # Step 1+2: Get pages and forms (cached — refreshes every 30 min)
+        try:
+            cached_pages = await get_cached_pages_and_forms()
+        except MetaRateLimitError as e:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Meta API rate limit reached: {e}. Will retry on next cycle."
+            )
 
-        if not pages:
+        if not cached_pages:
             raise HTTPException(status_code=400, detail="No accessible Facebook Pages found. Check your access token permissions.")
 
         # Filter to specific pages if requested
         if request.page_ids:
-            pages = [p for p in pages if p.get("id") in request.page_ids]
-            if not pages:
+            cached_pages = [p for p in cached_pages if p.get("page_id") in request.page_ids]
+            if not cached_pages:
                 raise HTTPException(status_code=400, detail=f"None of the specified page_ids are accessible")
 
-        logger.info(f"Processing {len(pages)} Facebook Pages")
-
-        # Step 2: Get all forms from all pages
+        # Flatten forms from cached pages
         all_forms = []
-        for page in pages:
-            page_id = page.get("id")
-            page_name = page.get("name", f"Page {page_id}")
-            page_token = page.get("access_token")
+        pages = cached_pages
+        for page_data in cached_pages:
+            for form in page_data.get("forms", []):
+                all_forms.append(form)
 
-            forms = await fetch_page_lead_forms(page_id, page_token, page_name)
-            all_forms.extend(forms)
-            logger.info(f"Found {len(forms)} forms for page '{page_name}'")
-
-        logger.info(f"Total forms to process: {len(all_forms)}")
+        logger.info(f"Processing {len(pages)} pages, {len(all_forms)} forms (from cache or fresh discovery)")
 
         # Step 3: Process each form
         for form in all_forms:
@@ -792,7 +447,7 @@ async def bulk_sync_all_leads(
                 # Check for duplicate (scoped to org)
                 existing = db.query(PowerDialerLead).filter(
                     PowerDialerLead.meta_lead_id == lead_id,
-                    PowerDialerLead.organization_id == ctx.org_id
+                    PowerDialerLead.organization_id == sync_org_id
                 ).first()
 
                 if existing:
@@ -838,7 +493,7 @@ async def bulk_sync_all_leads(
 
                     # Create lead
                     new_lead = PowerDialerLead(
-                        organization_id=ctx.org_id,
+                        organization_id=sync_org_id,
                         meta_lead_id=lead_id,
                         form_id=form_id,
                         ad_id=lead_data.get("ad_id"),
@@ -864,7 +519,17 @@ async def bulk_sync_all_leads(
                         keep_in_dialer=auto_queue,
                     )
 
-                    db.add(new_lead)
+                    # Use savepoint so a duplicate doesn't roll back the entire batch
+                    try:
+                        nested = db.begin_nested()
+                        db.add(new_lead)
+                        db.flush()
+                    except IntegrityError:
+                        nested.rollback()
+                        logger.debug(f"Duplicate lead {lead_id} caught by DB constraint, skipping")
+                        form_duplicates += 1
+                        continue
+
                     form_synced += 1
                     facilities_to_create.add(facility_name)
                     newly_created_lead_ids.append(new_lead)
@@ -875,7 +540,14 @@ async def bulk_sync_all_leads(
 
             # Commit after each form to avoid huge transactions
             if not request.dry_run and form_synced > 0:
-                db.commit()
+                try:
+                    db.commit()
+                except Exception as commit_err:
+                    db.rollback()
+                    logger.error(f"Commit failed for form '{form_name}': {commit_err}")
+                    form_errors += form_synced
+                    form_synced = 0
+                    newly_created_lead_ids = []
 
                 # Sync newly created leads to Salesforce and queue welcome messages (non-blocking)
                 from app.workers.mac_mini_polling_tasks import send_welcome_message
@@ -892,7 +564,7 @@ async def bulk_sync_all_leads(
                             phone_number=new_lead.phone_number,
                             full_name=new_lead.full_name,
                             facility_name=new_lead.facility_name,
-                            organization_id=ctx.org_id,
+                            organization_id=sync_org_id,
                         )
                     except Exception as e:
                         logger.warning(f"Failed to queue welcome message for lead {new_lead.id}: {e}")
@@ -917,7 +589,7 @@ async def bulk_sync_all_leads(
         # Ensure facilities exist (background task)
         if not request.dry_run:
             for facility_name in facilities_to_create:
-                background_tasks.add_task(ensure_facility_exists, facility_name, ctx.org_id)
+                background_tasks.add_task(ensure_facility_exists, facility_name, sync_org_id)
 
         # Retry SF sync for leads that weren't found on previous attempts (within 24h window)
         # This handles the race condition where we receive a lead before SF has processed it
@@ -933,7 +605,7 @@ async def bulk_sync_all_leads(
                 # - salesforce_sync_attempted_at is within last 24 hours (still in retry window)
                 # - Are not duplicates
                 unmatched_leads = db.query(PowerDialerLead).filter(
-                    PowerDialerLead.organization_id == ctx.org_id,
+                    PowerDialerLead.organization_id == sync_org_id,
                     PowerDialerLead.meta_lead_id.isnot(None),
                     PowerDialerLead.salesforce_lead_id.is_(None),
                     PowerDialerLead.salesforce_sync_attempted_at.isnot(None),
@@ -954,7 +626,7 @@ async def bulk_sync_all_leads(
         logger.info(f"Bulk sync complete: synced={total_synced}, duplicates={total_duplicates}, errors={total_errors}")
 
         if not request.dry_run and total_synced > 0:
-            log_audit(db, ctx.org_id, ctx.user.id, ACTION_CREATE, "meta_leads_bulk_sync",
+            log_audit(db, sync_org_id, ctx.user.id, ACTION_CREATE, "meta_leads_bulk_sync",
                       ip_address=get_client_ip(http_request),
                       changes={"total_synced": total_synced, "total_duplicates": total_duplicates,
                                "total_errors": total_errors, "forms_processed": len(form_results)})
@@ -980,17 +652,108 @@ async def bulk_sync_all_leads(
 
 
 # =============================================================================
+# Backfill Endpoint (manual recovery for extended outages)
+# =============================================================================
+
+class BackfillRequest(BaseModel):
+    """Request to backfill leads after an extended sync outage"""
+    days_back: int = Field(default=30, ge=1, le=90, description="How many days back to recover (max 90, Meta API limit)")
+    page_ids: Optional[List[str]] = Field(None, description="Specific page IDs to backfill (default: all)")
+
+
+class BackfillResponse(BaseModel):
+    """Response from backfill operation"""
+    total_synced: int
+    total_duplicates_skipped: int
+    total_errors: int
+    total_leads_found: int
+    days_back: int
+    coverage_gap_days: Optional[float] = None
+    forms_processed: int
+
+
+@router.post("/backfill", response_model=BackfillResponse)
+async def backfill_leads(
+    request: BackfillRequest,
+    http_request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """
+    Manually backfill leads after an extended sync outage.
+
+    Use this when the periodic sync has been down and you need to recover
+    leads older than the normal 3-day window (up to 90 days, Meta's limit).
+
+    Deduplication ensures already-synced leads are safely skipped.
+    """
+    import redis as redis_lib
+
+    # Check coverage gap from Redis
+    coverage_gap_days = None
+    try:
+        redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+        r = redis_lib.from_url(redis_url, decode_responses=True)
+        coverage_to = r.get("meta_sync:coverage_to")
+        if coverage_to:
+            import time
+            gap_seconds = time.time() - int(coverage_to)
+            coverage_gap_days = round(gap_seconds / 86400, 1)
+    except Exception:
+        pass
+
+    logger.info(
+        f"Manual backfill requested: days_back={request.days_back}, "
+        f"coverage_gap={coverage_gap_days}d, user={ctx.user.id}"
+    )
+
+    # Delegate to the existing bulk sync endpoint logic
+    bulk_request = BulkSyncRequest(
+        days_back=request.days_back,
+        page_ids=request.page_ids,
+        dry_run=False,
+    )
+    result = await bulk_sync_all_leads(bulk_request, http_request, background_tasks, db, ctx)
+
+    # Log as backfill in audit trail
+    from app.services.org_resolver import CLEARPATH_ORG_ID
+    sync_org_id = ctx.org_id or CLEARPATH_ORG_ID
+    log_audit(
+        db, sync_org_id, ctx.user.id, ACTION_UPDATE, "meta_leads_backfill",
+        ip_address=get_client_ip(http_request),
+        changes={
+            "days_back": request.days_back,
+            "coverage_gap_days": coverage_gap_days,
+            "total_synced": result.total_synced,
+            "total_duplicates": result.total_duplicates_skipped,
+        }
+    )
+    db.commit()
+
+    return BackfillResponse(
+        total_synced=result.total_synced,
+        total_duplicates_skipped=result.total_duplicates_skipped,
+        total_errors=result.total_errors,
+        total_leads_found=result.total_leads_found,
+        days_back=request.days_back,
+        coverage_gap_days=coverage_gap_days,
+        forms_processed=len(result.forms),
+    )
+
+
+# =============================================================================
 # Stats Endpoint
 # =============================================================================
 
 @router.get("/stats")
-async def get_webhook_stats(
+async def get_meta_leads_stats(
     days: int = Query(30, ge=1, le=365),
     facility_name: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context)
 ):
-    """Get statistics for leads received via Meta webhook"""
+    """Get statistics for Meta leads synced via polling"""
     try:
         start_date = datetime.utcnow() - timedelta(days=days)
 
@@ -1043,7 +806,7 @@ async def get_webhook_stats(
         daily = daily.group_by(func.date(PowerDialerLead.created_at)).order_by('date').all()
 
         return {
-            "source": "meta_webhook",
+            "source": "meta_sync",
             "total_leads": total,
             "date_range": {"start": start_date.isoformat(), "days": days},
             "by_facility": {f or "Unknown": c for f, c in by_facility},
@@ -1124,12 +887,24 @@ async def fetch_accessible_pages() -> List[Dict[str, Any]]:
                     url = paging.get("next")
                     params = None  # Don't pass params for pagination requests
                 else:
+                    # Detect Meta rate limit (error code 4)
+                    try:
+                        error_data = response.json().get("error", {})
+                        if error_data.get("code") == 4:
+                            logger.warning(f"Meta API rate limit hit while fetching pages: {error_data.get('message')}")
+                            raise MetaRateLimitError(error_data.get("message", "Application request limit reached"))
+                    except MetaRateLimitError:
+                        raise
+                    except Exception:
+                        pass
                     logger.error(f"Failed to fetch pages: {response.status_code} - {response.text}")
                     break
 
         logger.info(f"Found {len(all_pages)} accessible Facebook Pages")
         return all_pages
 
+    except MetaRateLimitError:
+        raise
     except Exception as e:
         logger.error(f"Error fetching pages: {e}")
         return []
@@ -1238,6 +1013,54 @@ async def fetch_form_leads(form_id: str, days_back: int = 7, page_token: Optiona
     except Exception as e:
         logger.error(f"Error fetching leads from form {form_id}: {e}")
         return []
+
+
+async def get_cached_pages_and_forms() -> List[Dict[str, Any]]:
+    """
+    Get pages and their forms, using Redis cache to avoid re-discovering every cycle.
+
+    Returns list of dicts: [{page_id, page_name, page_token, forms: [{id, name, page_id, page_name, page_token}]}]
+
+    Cache is stored for 30 minutes. On cache miss or expiry, calls Meta API to
+    discover pages and forms, then caches the result.
+
+    Raises:
+        MetaRateLimitError: If Meta API rate limit is hit during discovery.
+    """
+    # Try cache first
+    cached = cache_get(_CACHE_KEY_PAGES_FORMS)
+    if cached:
+        total_forms = sum(len(p.get("forms", [])) for p in cached)
+        logger.info(f"Using cached page/form discovery: {len(cached)} pages, {total_forms} forms")
+        return cached
+
+    # Cache miss — fetch from Meta API
+    logger.info("Page/form cache miss — discovering pages and forms from Meta API")
+    pages = await fetch_accessible_pages()  # May raise MetaRateLimitError
+
+    if not pages:
+        return []
+
+    result = []
+    for page in pages:
+        page_id = page.get("id")
+        page_name = page.get("name", f"Page {page_id}")
+        page_token = page.get("access_token")
+
+        forms = await fetch_page_lead_forms(page_id, page_token, page_name)
+
+        result.append({
+            "page_id": page_id,
+            "page_name": page_name,
+            "page_token": page_token,
+            "forms": forms,
+        })
+
+    total_forms = sum(len(p.get("forms", [])) for p in result)
+    logger.info(f"Caching page/form discovery: {len(result)} pages, {total_forms} forms (TTL={_CACHE_TTL_SECONDS}s)")
+    cache_set(_CACHE_KEY_PAGES_FORMS, result, ttl_seconds=_CACHE_TTL_SECONDS)
+
+    return result
 
 
 def parse_lead_fields(field_data: List[Dict[str, str]]) -> Dict[str, str]:

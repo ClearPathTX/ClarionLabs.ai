@@ -116,13 +116,24 @@ class Settings(BaseSettings):
 
     # Anthropic API settings
     ANTHROPIC_API_KEY: Optional[str] = os.getenv("ANTHROPIC_API_KEY")
-    ANTHROPIC_MODEL: str = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-5-20250929")
+    ANTHROPIC_MODEL: str = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-6")
     ANTHROPIC_MAX_TOKENS: int = int(os.getenv("ANTHROPIC_MAX_TOKENS", "4096"))
+
+    # LLM Timeout & Circuit Breaker settings
+    LLM_TIMEOUT_SECONDS: float = float(os.getenv("LLM_TIMEOUT_SECONDS", "90.0"))
+    LLM_CONNECT_TIMEOUT_SECONDS: float = float(os.getenv("LLM_CONNECT_TIMEOUT_SECONDS", "5.0"))
+    LLM_CB_FAILURE_THRESHOLD: int = int(os.getenv("LLM_CB_FAILURE_THRESHOLD", "5"))
+    LLM_CB_FAILURE_WINDOW: int = int(os.getenv("LLM_CB_FAILURE_WINDOW", "60"))
+    LLM_CB_RECOVERY_TIMEOUT: int = int(os.getenv("LLM_CB_RECOVERY_TIMEOUT", "30"))
 
     # Anthropic API Pricing (cents per million tokens)
     # Updated: 2026-02-03
     # Source: https://www.anthropic.com/pricing
     ANTHROPIC_PRICING: Dict[str, Dict[str, int]] = {
+        "claude-sonnet-4-6": {
+            "input_per_mtok_cents": 300,   # $3.00 per 1M tokens = 300 cents
+            "output_per_mtok_cents": 1500  # $15.00 per 1M tokens = 1500 cents
+        },
         "claude-sonnet-4-5-20250929": {
             "input_per_mtok_cents": 300,   # $3.00 per 1M tokens = 300 cents
             "output_per_mtok_cents": 1500  # $15.00 per 1M tokens = 1500 cents
@@ -137,11 +148,61 @@ class Settings(BaseSettings):
         }
     }
 
+    # Per-user LLM query quota limits by subscription tier
+    # None = unlimited. daily_queries = max API calls per day, monthly_tokens = max tokens per month.
+    LLM_QUOTA_LIMITS: Dict[str, Dict] = {
+        "internal":     {"daily_queries": None,      "monthly_tokens": None},
+        "standard":     {"daily_queries": 1000,      "monthly_tokens": 5_000_000},
+        "free":         {"daily_queries": 100,        "monthly_tokens": 500_000},
+    }
+
+    # BAA (Business Associate Agreement) version
+    BAA_CURRENT_VERSION: str = "1.0"
+
+    # Subscription tiers — Free Trial → Standard ($500/mo). Internal = unlimited.
+    SUBSCRIPTION_TIERS: Dict[str, Dict] = {
+        "free": {
+            "display_name": "Free Trial",
+            "price_monthly_cents": 0,
+            "features": ["dashboard", "connections", "analyst", "crm", "auto_dialer",
+                          "meta_dashboard", "google_ads_dashboard"],
+        },
+        "standard": {
+            "display_name": "Standard",
+            "price_monthly_cents": 50000,
+            "stripe_price_id_env": "STRIPE_PRICE_ID_STANDARD",
+            "features": ["dashboard", "connections", "analyst", "crm", "auto_dialer",
+                          "meta_dashboard", "google_ads_dashboard"],
+        },
+        "internal": {
+            "display_name": "Internal",
+            "price_monthly_cents": 0,
+            "features": ["all"],
+        },
+    }
+
+    # Add-on modules — flat monthly fee on top of Standard subscription
+    ADD_ON_MODULES: Dict[str, Dict] = {
+        "ben": {
+            "display_name": "B.E.N. (Benefits Eligibility Navigator)",
+            "feature": "ben",
+            "stripe_price_id_env": "STRIPE_PRICE_ID_BEN",
+        },
+        "media_generator": {
+            "display_name": "Media Generator",
+            "feature": "media_generator",
+            "stripe_price_id_env": "STRIPE_PRICE_ID_MEDIA_GENERATOR",
+        },
+    }
+
     # Google Places API settings (for Lead Prospector)
     GOOGLE_PLACES_API_KEY: Optional[str] = os.getenv("GOOGLE_PLACES_API_KEY")
 
     # Fireflies.ai API settings (for Task Management)
     FIREFLIES_API_KEY: Optional[str] = os.getenv("FIREFLIES_API_KEY")
+
+    # ClickUp API settings (for Project Management)
+    CLICKUP_API_TOKEN: Optional[str] = os.getenv("CLICKUP_API_TOKEN")
 
     # Website Builder - External API settings
     GITHUB_TOKEN: Optional[str] = os.getenv("GITHUB_TOKEN")  # GitHub personal access token with 'repo' scope
@@ -175,8 +236,13 @@ class Settings(BaseSettings):
     APP_VERSION: str = os.getenv("APP_VERSION", "0.1.0")
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
 
+    # Sentry error tracking (no-ops when DSN is not set)
+    SENTRY_DSN: Optional[str] = os.getenv("SENTRY_DSN")
+    SENTRY_TRACES_SAMPLE_RATE: float = float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0.1"))
+    SENTRY_PROFILES_SAMPLE_RATE: float = float(os.getenv("SENTRY_PROFILES_SAMPLE_RATE", "0.1"))
+
     # CORS settings - include all common local dev ports
-    ALLOWED_ORIGINS: str = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:5173,http://localhost:5174,http://localhost:5175")
+    ALLOWED_ORIGINS: str = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:5173,http://localhost:5174,http://localhost:5175,http://127.0.0.1:5173,http://127.0.0.1:5174,http://127.0.0.1:5175,http://127.0.0.1:8000")
 
     # ==========================================================================
     # META (FACEBOOK) ADS OAUTH - For SaaS Client Onboarding
@@ -188,7 +254,7 @@ class Settings(BaseSettings):
     META_APP_SECRET: Optional[str] = os.getenv("META_APP_SECRET")
     META_OAUTH_REDIRECT_URI: str = os.getenv(
         "META_OAUTH_REDIRECT_URI",
-        "https://api.clarionlabs.ai/saas/oauth/meta-ads/callback"
+        "https://api.clarionlabs.ai/api/saas/oauth/meta-ads/callback"
     )
     # Scopes for Meta Ads API access
     META_OAUTH_SCOPES: str = os.getenv(
@@ -216,8 +282,8 @@ class Settings(BaseSettings):
     # Uses the same Google OAuth Client for both Google Ads and GA4
     # Authorized Redirect URIs must be added in Google Cloud Console
     # ==========================================================================
-    GOOGLE_SAAS_CLIENT_ID: Optional[str] = None
-    GOOGLE_SAAS_CLIENT_SECRET: Optional[str] = None
+    GOOGLE_SAAS_CLIENT_ID: Optional[str] = os.getenv("GOOGLE_SAAS_CLIENT_ID")
+    GOOGLE_SAAS_CLIENT_SECRET: Optional[str] = os.getenv("GOOGLE_SAAS_CLIENT_SECRET")
     GOOGLE_ADS_DEVELOPER_TOKEN: Optional[str] = os.getenv("GOOGLE_ADS_DEVELOPER_TOKEN")
     GOOGLE_ADS_LOGIN_CUSTOMER_ID: Optional[str] = os.getenv("GOOGLE_ADS_LOGIN_CUSTOMER_ID")
     GOOGLE_ADS_OAUTH_REDIRECT_URI: str = os.getenv(

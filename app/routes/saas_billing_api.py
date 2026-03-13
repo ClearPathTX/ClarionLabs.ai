@@ -21,7 +21,7 @@ from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember, OrganizationBillingEvent
 )
-from app.models.saas_models import SaaSBillingEvent
+
 from app.core.saas_security import get_current_saas_user
 from app.services.stripe_service import (
     StripeService,
@@ -31,6 +31,7 @@ from app.services.stripe_service import (
     handle_invoice_paid,
     handle_invoice_payment_failed
 )
+from app.core.config import settings
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(prefix="/saas/billing", tags=["SaaS Billing"])
@@ -46,6 +47,7 @@ class CheckoutSessionRequest(BaseModel):
     """Request to create a checkout session"""
     success_url: Optional[str] = None
     cancel_url: Optional[str] = None
+    add_on: Optional[str] = None  # "ben" or "media_generator" for add-on checkout
 
 
 class CheckoutSessionResponse(BaseModel):
@@ -88,6 +90,12 @@ class BillingEventResponse(BaseModel):
     currency: Optional[str] = None
     status: Optional[str] = None
     created_at: datetime
+
+
+class CreateSubscriptionResponse(BaseModel):
+    """Response with Stripe client secret for embedded payment"""
+    subscription_id: str
+    client_secret: str
 
 
 # =============================================================================
@@ -145,6 +153,61 @@ async def create_stripe_customer(
         )
 
 
+@router.post("/create-subscription", response_model=CreateSubscriptionResponse)
+async def create_subscription(
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Create a Stripe subscription with an incomplete payment intent.
+
+    Returns a client_secret the frontend uses with Stripe Elements to
+    collect and confirm card details without leaving the page.
+    """
+    import stripe as stripe_module
+    from app.services.stripe_service import STRIPE_PRICE_ID_STANDARD
+
+    org = _get_user_org(current_user.id, db)
+
+    if org.subscription_status == "active":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Organization already has an active subscription"
+        )
+
+    if not STRIPE_PRICE_ID_STANDARD:
+        raise HTTPException(status_code=500, detail="Stripe price not configured")
+
+    # Create customer if needed
+    if not org.stripe_customer_id:
+        customer = StripeService.create_customer(current_user, org)
+        org.stripe_customer_id = customer.id
+        db.commit()
+
+    try:
+        subscription = stripe_module.Subscription.create(
+            customer=org.stripe_customer_id,
+            items=[{"price": STRIPE_PRICE_ID_STANDARD}],
+            payment_behavior="default_incomplete",
+            payment_settings={"save_default_payment_method": "on_subscription"},
+            metadata={"organization_id": org.id},
+            expand=["latest_invoice.payment_intent"],
+        )
+
+        payment_intent = subscription.latest_invoice.payment_intent
+        if not payment_intent:
+            raise ValueError("No payment intent found on subscription invoice")
+        client_secret = payment_intent.client_secret
+
+        return CreateSubscriptionResponse(
+            subscription_id=subscription.id,
+            client_secret=client_secret,
+        )
+    except Exception as e:
+        logger.error(f"Failed to create subscription: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to create subscription: {str(e)}")
+
+
 @router.post("/create-checkout-session", response_model=CheckoutSessionResponse)
 async def create_checkout_session(
     request: CheckoutSessionRequest,
@@ -175,7 +238,8 @@ async def create_checkout_session(
             user=current_user,
             org=org,
             success_url=request.success_url,
-            cancel_url=request.cancel_url
+            cancel_url=request.cancel_url,
+            add_on=request.add_on,
         )
 
         return CheckoutSessionResponse(
@@ -227,14 +291,10 @@ async def stripe_webhook(
 
     logger.info(f"Processing Stripe webhook: {event.type}")
 
-    # Check for duplicate event (check both old and new tables)
+    # Check for duplicate event
     existing = db.query(OrganizationBillingEvent).filter(
         OrganizationBillingEvent.stripe_event_id == event.id
     ).first()
-    if not existing:
-        existing = db.query(SaaSBillingEvent).filter(
-            SaaSBillingEvent.stripe_event_id == event.id
-        ).first()
     if existing:
         logger.info(f"Duplicate webhook event ignored: {event.id}")
         return {"status": "already_processed"}
@@ -343,3 +403,41 @@ async def get_billing_history(
         )
         for event in events
     ]
+
+
+@router.get("/plans")
+async def get_billing_plans(
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Return subscription plan info and available add-on modules.
+
+    Used by the frontend billing page and upgrade prompts.
+    """
+    org = _get_user_org(current_user.id, db)
+    org_add_ons = org.add_ons or {}
+
+    add_ons = []
+    for key, module in settings.ADD_ON_MODULES.items():
+        add_ons.append({
+            "key": key,
+            "display_name": module["display_name"],
+            "feature": module["feature"],
+            "active": org_add_ons.get(key, False),
+        })
+
+    return {
+        "current_tier": org.subscription_tier,
+        "current_status": org.subscription_status,
+        "plan": {
+            "name": "Standard",
+            "price_monthly_cents": 50000,
+            "features": settings.SUBSCRIPTION_TIERS["standard"]["features"],
+        },
+        "trial": {
+            "duration_days": 14,
+            "ends_at": org.trial_ends_at.isoformat() if org.trial_ends_at else None,
+        },
+        "add_ons": add_ons,
+    }

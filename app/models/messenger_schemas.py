@@ -59,6 +59,7 @@ class ConversationLead(BaseModel):
     facility_name: Optional[str] = None
     dialer_status: Optional[str] = None
     created_at: datetime
+    created_time: Optional[datetime] = None  # Meta Ads submission time (more accurate than created_at)
     # Additional fields for Lead Information modal (matches Power Dialer)
     state: Optional[str] = None
     sheet_name: Optional[str] = None
@@ -83,6 +84,7 @@ class ConversationSummary(BaseModel):
     last_message_at: Optional[datetime] = None
     unread_count: int = 0
     total_messages: int = 0
+    conversation_status: str = "new"  # "new" | "replied" | "no_reply"
 
 
 class ConversationListResponse(BaseModel):
@@ -106,13 +108,3 @@ class SendMessageResponse(BaseModel):
     success: bool
     message: Optional[MessageResponse] = None
     error: Optional[str] = None
-
-
-# Salesforce trigger
-class SalesforceTriggerRequest(BaseModel):
-    """Request from Salesforce button to send a welcome message to a lead"""
-    lead_phone: str
-    lead_name: Optional[str] = None
-    facility_name: Optional[str] = None
-    salesforce_lead_id: Optional[str] = None
-    organization_id: Optional[str] = None

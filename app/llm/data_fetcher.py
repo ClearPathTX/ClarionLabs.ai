@@ -1,13 +1,17 @@
 """
 Enhanced Data Fetcher - Active Tables Only
 
-Intelligently fetches data from 4 active database tables based on query context:
-1. GoogleAdsData - Campaign & ad group metrics, ROAS, conversions
-2. KeywordPerformance - Keyword quality scores, bids, performance
-3. CallLevelData - Call tracking, transcripts, demographics
-4. CRMEnhancement - Lead status, admissions, VOB verification
+Intelligently fetches data from active database tables based on query context:
+1. CampaignPerformance - Authoritative campaign-level spend, conversions, impression share (cost_micros)
+2. AdGroupPerformance - Ad group drill-downs with exact cost_micros, status, device, day-of-week
+3. KeywordPerformance - Keyword quality scores, bids, performance
+4. CallLevelData - Call tracking, transcripts, demographics
+5. CRMEnhancement - Lead status, admissions, VOB verification
 
-Note: campaign_performance and conversion_actions tables are not used (empty/no data).
+Note: campaign_performance is the authoritative spend source (uses cost_micros).
+ad_group_performance is used for ad-group drill-downs (also uses cost_micros — no approximation).
+campaign_performance and conversion_actions are used for KPI calculations
+(CPA, conversion tracking) outside this fetcher.
 
 Architecture: Domain-specific fetch methods are implemented as mixins in
 app/llm/fetchers/. This facade class inherits from all mixins and provides
@@ -153,44 +157,42 @@ class EnhancedDataFetcher(
                 campaign_ids, start_date, end_date, customer_ids=customer_ids
             )
 
-            # FALLBACK: If campaign_performance is empty, try google_ads_data
+            # FALLBACK: If campaign_performance is empty, try ad_group_performance
             if not result['campaign_performance'] and campaign_ids:
                 logger.warning(
                     f"campaign_performance returned no data for campaign_ids={campaign_ids}, "
-                    f"falling back to google_ads_data"
+                    f"falling back to ad_group_performance"
                 )
-                # Always fetch google_ads_data as fallback when campaign_performance is empty
-                return_ad_groups = 'ad_groups' in (metrics_focus or [])
-                google_ads_result = await self.fetch_google_ads_data(
-                    campaign_ids, start_date, end_date, return_ad_groups=return_ad_groups
+                ag_limit = data_budget.get_row_limit('ad_group_performance')
+                ag_result = await self.fetch_ad_group_performance(
+                    campaign_ids, start_date, end_date, limit=ag_limit
                 )
-                if google_ads_result:
-                    logger.info(f"✅ Fallback successful: retrieved {len(google_ads_result)} records from google_ads_data")
-                    result['google_ads_data'] = google_ads_result
-
-        if 'google_ads_data' in tables_needed:
-            # Check if ad_groups metric is requested
-            return_ad_groups = 'ad_groups' in (metrics_focus or [])
-            result['google_ads_data'] = await self.fetch_google_ads_data(
-                campaign_ids, start_date, end_date, return_ad_groups=return_ad_groups
-            )
+                if ag_result:
+                    logger.info(f"✅ Fallback successful: retrieved {len(ag_result)} records from ad_group_performance")
+                    result['ad_group_performance'] = ag_result
 
         if 'keyword_performance' in tables_needed:
             kw_limit = data_budget.get_row_limit('keyword_performance')
-            result['keyword_performance'] = await self.fetch_keyword_performance(
+            kw_result = await self.fetch_keyword_performance(
                 campaign_ids, start_date, end_date, limit=kw_limit
             )
+            kw_data, kw_total = kw_result if isinstance(kw_result, tuple) else (kw_result, len(kw_result))
+            result['keyword_performance'] = kw_data
+            # Record now with true total so truncation message says "150 of 4,988" not "row limit reached"
+            data_budget.record_actual('keyword_performance', len(kw_data), kw_total if kw_total > len(kw_data) else 0)
 
         if 'search_term_performance' in tables_needed:
             st_limit = data_budget.get_row_limit('search_term_performance')
-            raw_search_terms = await self.fetch_search_term_performance(
+            st_result = await self.fetch_search_term_performance(
                 campaign_ids, start_date, end_date, limit=10000  # fetch full set for pre-aggregation
             )
+            raw_search_terms, st_true_total = st_result if isinstance(st_result, tuple) else (st_result, len(st_result))
             aggregated, original_count, _ = pre_aggregate_search_terms(
                 raw_search_terms, budget_rows=st_limit
             )
             result['search_term_performance'] = aggregated
-            data_budget.record_actual('search_term_performance', len(aggregated), original_count)
+            # Use st_true_total (true DB unique count) rather than original_count (capped at 10k)
+            data_budget.record_actual('search_term_performance', len(aggregated), st_true_total or original_count)
 
         if 'ad_group_performance' in tables_needed:
             ag_limit = data_budget.get_row_limit('ad_group_performance')
@@ -206,7 +208,7 @@ class EnhancedDataFetcher(
 
         if 'conversion_actions' in tables_needed:
             result['conversion_actions'] = await self.fetch_conversion_actions(
-                campaign_ids, start_date, end_date
+                campaign_ids, start_date, end_date, customer_ids=customer_ids
             )
 
         if 'change_events' in tables_needed:
@@ -280,12 +282,24 @@ class EnhancedDataFetcher(
                 limit=50
             )
 
-        # Record actual data sizes for budget tracking
+        # Record actual data sizes for budget tracking.
+        # search_term_performance and keyword_performance are already recorded above with
+        # true total counts — skip them here so the generic loop doesn't overwrite with sentinel -1.
+        _already_recorded = {'search_term_performance', 'keyword_performance'}
         for source_name, source_data in result.items():
-            if source_name == 'summary':
+            if source_name in ('summary', *_already_recorded):
                 continue
             if isinstance(source_data, list):
-                data_budget.record_actual(source_name, len(source_data))
+                row_count = len(source_data)
+                # If this source was explicitly budgeted and we hit the row limit exactly,
+                # it's almost certainly truncated — flag it so Claude gets a scope warning.
+                # Use sentinel -1 (exact total unknown) rather than row_count+1, which
+                # would generate a misleading "Showing X of X+1" message.
+                sb = data_budget.sources.get(source_name)
+                if sb and row_count >= sb.row_limit:
+                    data_budget.record_actual(source_name, row_count, -1)
+                else:
+                    data_budget.record_actual(source_name, row_count)
             elif isinstance(source_data, dict):
                 # call_data, crm_data return dicts — estimate row count from inner lists
                 inner_rows = source_data.get('total_calls', len(source_data))
@@ -317,28 +331,36 @@ class EnhancedDataFetcher(
         Returns list of table names to query.
         """
         if not metrics_focus:
-            # Default: query all active tables
-            return ['campaign_performance', 'google_ads_data', 'keyword_performance', 'call_data', 'crm_data']
+            # Default: query all active tables.
+            # campaign_performance is the authoritative source for spend/performance metrics.
+            # ad_group_performance is queried on-demand for ad-group drill-downs.
+            return ['campaign_performance', 'keyword_performance', 'call_data', 'crm_data']
 
         tables = set()
 
-        # Map metrics to tables
+        # Map metrics to tables.
+        # campaign_performance is the authoritative source for all spend/performance metrics:
+        #   - Uses cost_micros (exact)
+        #   - Has campaign_status, budget_amount, bid_strategy_type, impression_share
+        # ad_group_performance is used for ad-group drill-downs (also uses cost_micros).
+        # The fallback in fetch_comprehensive_data handles the rare case where
+        # campaign_performance returns empty for a specific campaign_id filter.
         metric_table_map = {
-            'performance': ['campaign_performance', 'google_ads_data', 'call_data', 'crm_data'],
+            'performance': ['campaign_performance', 'call_data', 'crm_data'],
             'conversions': ['campaign_performance', 'conversion_actions', 'crm_data'],
-            'cost': ['campaign_performance', 'google_ads_data'],
+            'cost': ['campaign_performance'],
             'budget': ['campaign_performance'],
-            'roas': ['campaign_performance', 'google_ads_data'],
-            'clicks': ['campaign_performance', 'google_ads_data', 'keyword_performance'],
-            'impressions': ['campaign_performance', 'google_ads_data'],
+            'roas': ['campaign_performance'],
+            'clicks': ['campaign_performance', 'keyword_performance'],
+            'impressions': ['campaign_performance'],
             'impression_share': ['campaign_performance'],
-            'ctr': ['campaign_performance', 'google_ads_data'],
+            'ctr': ['campaign_performance'],
             'quality': ['keyword_performance'],
             'keywords': ['keyword_performance'],
             'search_terms': ['search_term_performance'],
             'negative_keywords': ['search_term_performance'],  # Negative keyword analysis needs search terms
             'keyword_recommendations': ['search_term_performance'],  # Finding new keywords from search terms
-            'ad_groups': ['ad_group_performance', 'google_ads_data'],
+            'ad_groups': ['ad_group_performance'],  # Ad group drill-down — uses cost_micros (exact)
             'ad_copy': ['ads_performance'],
             'ads': ['ads_performance'],
             'calls': ['call_data'],
@@ -350,8 +372,10 @@ class EnhancedDataFetcher(
             'admission': ['admit_attribution', 'crm_data'],
             'admission_rate': ['admit_attribution', 'crm_data'],
             'cost_per_admit': ['admit_attribution', 'crm_data'],
-            'cpa': ['admit_attribution', 'crm_data'],
+            'cpa': ['campaign_performance', 'admit_attribution', 'crm_data'],
             'funnel': ['admit_attribution', 'crm_data', 'call_data'],
+            'pipeline': ['admit_attribution', 'crm_data', 'call_data'],
+            'spend_to_admit': ['admit_attribution', 'crm_data', 'call_data'],
             'roi': ['admit_attribution', 'crm_data', 'campaign_performance'],
             'attribution': ['admit_attribution', 'crm_data', 'call_data'],
             'insurance': ['crm_data'],
@@ -401,12 +425,12 @@ class EnhancedDataFetcher(
         """Calculate summary metrics across all tables."""
         summary = {}
 
-        # Campaign metrics (from campaign_performance OR google_ads_data)
+        # Campaign metrics (from campaign_performance OR ad_group_performance fallback)
         campaigns = None
         if 'campaign_performance' in data and data['campaign_performance']:
             campaigns = data['campaign_performance']
-        elif 'google_ads_data' in data and data['google_ads_data']:
-            campaigns = data['google_ads_data']
+        elif 'ad_group_performance' in data and data['ad_group_performance']:
+            campaigns = data['ad_group_performance']
 
         if campaigns:
             summary['total_impressions'] = sum(c.get('impressions', 0) for c in campaigns)

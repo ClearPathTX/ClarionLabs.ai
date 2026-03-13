@@ -1,4 +1,5 @@
 import { useEffect, useState, useMemo } from 'react'
+import { Clock, MessageSquare } from 'lucide-react'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, BarChart, Bar } from 'recharts'
 import axios from 'axios'
 import { API_URL } from '../../config'
@@ -125,7 +126,7 @@ export const HistoryTab = ({ rep }: HistoryTabProps) => {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {/* Ring Time */}
           <div className="bg-navy-800/30 rounded p-4 border border-navy-600/20">
-            <p className="text-gray-500 text-sm mb-2">⏱️ Ring Time</p>
+            <p className="text-gray-500 text-sm mb-2 flex items-center gap-1.5"><Clock className="w-3.5 h-3.5" /> Ring Time</p>
             <div className="flex items-end justify-between">
               <div>
                 <p className="text-2xl font-bold text-amber-400">{historyData.this_week_average.avg_ring_time}s</p>
@@ -143,7 +144,7 @@ export const HistoryTab = ({ rep }: HistoryTabProps) => {
 
           {/* Wait Time */}
           <div className="bg-navy-800/30 rounded p-4 border border-navy-600/20">
-            <p className="text-gray-500 text-sm mb-2">⏳ Wait Time</p>
+            <p className="text-gray-500 text-sm mb-2 flex items-center gap-1.5"><Clock className="w-3.5 h-3.5" /> Wait Time</p>
             <div className="flex items-end justify-between">
               <div>
                 <p className="text-2xl font-bold text-blue-400">{historyData.this_week_average.avg_wait_time}s</p>
@@ -161,7 +162,7 @@ export const HistoryTab = ({ rep }: HistoryTabProps) => {
 
           {/* Talk Time */}
           <div className="bg-navy-800/30 rounded p-4 border border-navy-600/20">
-            <p className="text-gray-500 text-sm mb-2">💬 Talk Time</p>
+            <p className="text-gray-500 text-sm mb-2 flex items-center gap-1.5"><MessageSquare className="w-3.5 h-3.5" /> Talk Time</p>
             <div className="flex items-end justify-between">
               <div>
                 <p className="text-2xl font-bold text-green-400">{historyData.this_week_average.avg_talk_time}s</p>

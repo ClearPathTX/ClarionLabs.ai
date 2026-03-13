@@ -81,23 +81,30 @@ class ChangeFetcherMixin:
         self,
         campaign_ids: Optional[List[int]],
         start_date: date_type,
-        end_date: date_type
+        end_date: date_type,
+        customer_ids: Optional[List[int]] = None,
     ) -> List[Dict]:
-        """Fetch conversion actions data."""
+        """Fetch conversion actions data.
+
+        NOTE: conversion_actions is an account-level table — there is no campaign_id column.
+        Rows represent conversion action totals for the entire Google Ads account, not
+        individual campaigns. We scope by customer_id to at least restrict to the right
+        account. The campaign_ids param is accepted for interface consistency but unused.
+        """
         try:
             logger.info("=" * 80)
             logger.info("FETCHING CONVERSION_ACTIONS")
+            logger.info(f"  Customer IDs: {customer_ids}")
             logger.info(f"  Date Range: {start_date} to {end_date}")
+            logger.info("  NOTE: conversion_actions is account-level — no campaign_id filter possible")
 
             query = self.db.query(ConversionAction).filter(
                 ConversionAction.date >= start_date,
                 ConversionAction.date <= end_date
             )
 
-            # Note: conversion_actions doesn't have campaign_id filter in some schemas
-            # Remove this filter if it causes issues
-            if campaign_ids and hasattr(ConversionAction, 'campaign_id'):
-                query = query.filter(ConversionAction.campaign_id.in_(campaign_ids))
+            if customer_ids:
+                query = query.filter(ConversionAction.customer_id.in_(customer_ids))
 
             conversions = query.all()
 

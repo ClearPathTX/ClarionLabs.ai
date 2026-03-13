@@ -232,7 +232,7 @@ Add `organization_id UUID REFERENCES organizations(id)` to:
 - `ads_performance`
 - `call_level_data`
 - `crm_enhancement`
-- `google_ads_data`
+- `ad_group_performance`
 - `conversion_actions`
 
 ### 2.2 Meta Ads Tables

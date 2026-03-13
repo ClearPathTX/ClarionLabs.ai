@@ -165,7 +165,7 @@ async def verify_aggregation(
     Use this to double-check specific metrics reported by AI or dashboards.
 
     Example:
-    - Table: google_ads_data
+    - Table: ad_group_performance
     - Metric: clicks
     - Expected Value: 422
     - Tolerance: 0.01 (1%)

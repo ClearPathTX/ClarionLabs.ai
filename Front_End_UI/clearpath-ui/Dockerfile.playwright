@@ -1,0 +1,32 @@
+# Playwright test runner for cross-platform visual regression baselines.
+# Uses the official Playwright image so snapshots are always Linux-based,
+# regardless of the developer's local OS.
+#
+# Usage:
+#   docker build -f Dockerfile.playwright -t clearpath-playwright .
+#   docker run --rm -v ./e2e:/app/e2e clearpath-playwright npm run test:e2e:update-snapshots
+#
+# Or use the helper script: scripts/e2e-docker.sh
+
+FROM mcr.microsoft.com/playwright:v1.58.2-noble
+
+WORKDIR /app
+
+# Copy dependency manifests first for layer caching
+COPY package.json package-lock.json ./
+
+# Install all dependencies (dev included — needed for build + test)
+RUN npm ci
+
+# Copy the rest of the source
+COPY . .
+
+# Build the frontend (Vite preview server needs the dist/ folder)
+ARG VITE_API_URL=http://localhost:8000
+ARG VITE_API_KEY=clearpath-ml-dev-key-2024
+ENV VITE_API_URL=${VITE_API_URL}
+ENV VITE_API_KEY=${VITE_API_KEY}
+RUN npm run build
+
+# Default: run all E2E tests
+CMD ["npx", "playwright", "test"]

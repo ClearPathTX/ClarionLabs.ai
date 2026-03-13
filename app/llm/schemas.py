@@ -92,100 +92,16 @@ class InsightResponse(BaseModel):
         }
 
 
-class StreamInsightRequest(BaseModel):
-    """Request model for streaming insights."""
-    message: str = Field(..., description="User's question or request", min_length=1)
-    conversation_history: Optional[List[Message]] = Field(
-        default=None,
-        description="Previous conversation messages"
-    )
-    days: Optional[int] = Field(
-        default=30,
-        description="Number of days of data to analyze",
-        ge=1,
-        le=365
-    )
-
-
-class CampaignAnalysisRequest(BaseModel):
-    """Request model for campaign-specific analysis."""
-    campaign_id: int = Field(..., description="Campaign ID to analyze")
-    question: Optional[str] = Field(
-        default="Analyze this campaign's performance",
-        description="Specific question about the campaign"
-    )
-    days: int = Field(
-        default=30,
-        description="Days of historical data",
-        ge=1,
-        le=365
-    )
-    compare_to_previous_period: Optional[bool] = Field(
-        default=False,
-        description="Compare to previous period"
-    )
-
-
-class KeywordAnalysisRequest(BaseModel):
-    """Request model for keyword analysis."""
-    campaign_id: Optional[int] = Field(
-        default=None,
-        description="Campaign ID to filter keywords"
-    )
-    keyword_ids: Optional[List[int]] = Field(
-        default=None,
-        description="Specific keyword IDs to analyze"
-    )
-    question: Optional[str] = Field(
-        default="Analyze keyword performance",
-        description="Specific question about keywords"
-    )
-    days: int = Field(
-        default=30,
-        description="Days of historical data",
-        ge=1,
-        le=365
-    )
-    limit: int = Field(
-        default=100,
-        description="Maximum keywords to analyze",
-        ge=1,
-        le=1000
-    )
-
-
-class ComparisonRequest(BaseModel):
-    """Request model for comparing performance across periods or campaigns."""
-    comparison_type: str = Field(
-        ...,
-        description="Type of comparison: 'time_period' or 'campaigns'"
-    )
-    campaign_ids: Optional[List[int]] = Field(
-        default=None,
-        description="Campaign IDs to compare"
-    )
-    period_1_days: Optional[int] = Field(
-        default=30,
-        description="Days for first period",
-        ge=1
-    )
-    period_2_days: Optional[int] = Field(
-        default=30,
-        description="Days for second period",
-        ge=1
-    )
-    question: Optional[str] = Field(
-        default="Compare the performance",
-        description="Specific comparison question"
-    )
-
-
 class HealthCheckResponse(BaseModel):
     """Response model for LLM service health check."""
-    status: str = Field(..., description="Service status")
+    status: str = Field(..., description="Service status: healthy | degraded | unhealthy")
     claude_api_connected: bool = Field(..., description="Claude API connection status")
     model: str = Field(..., description="Claude model being used")
     timestamp: datetime = Field(default_factory=datetime.utcnow)
+    error_category: Optional[str] = Field(
+        default=None,
+        description="Failure category when not healthy: timeout | rate_limited | auth_error | connection_error | unknown"
+    )
 
 
 # =============================================================================

@@ -17,7 +17,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Path, Request
 from loguru import logger
-from sqlalchemy import or_
+from sqlalchemy import or_, func
 from sqlalchemy.orm import Session
 
 from .schemas import (
@@ -106,13 +106,13 @@ async def get_leads(
             query = query.filter(CRMEnhancement.assigned_to_user_id == assigned_to)
 
         if search:
-            # Enhanced search includes contact info (Feature 1.7)
+            search_term = search.strip()
             search_filter = or_(
-                CRMEnhancement.lead_id.ilike(f"%{search}%"),
-                CRMEnhancement.gclid.ilike(f"%{search}%"),
-                CRMEnhancement.contact_name.ilike(f"%{search}%"),
-                CRMEnhancement.contact_phone.ilike(f"%{search}%"),
-                CRMEnhancement.contact_email.ilike(f"%{search}%")
+                CRMEnhancement.lead_id.ilike(f"{search_term}%"),        # prefix match (uses index)
+                CRMEnhancement.gclid.ilike(f"{search_term}%"),          # prefix match (uses index)
+                CRMEnhancement.contact_name.ilike(f"%{search_term}%"),  # wildcard for names
+                CRMEnhancement.contact_phone.ilike(f"%{search_term}%"),
+                CRMEnhancement.contact_email.ilike(f"%{search_term}%"),
             )
             query = query.filter(search_filter)
 
@@ -122,18 +122,37 @@ async def get_leads(
         if date_to:
             query = query.filter(CRMEnhancement.lead_created_at <= date_to)
 
-        # Get total count
-        total = query.count()
+        # Validate sort column against whitelist
+        SORTABLE_COLUMNS = {
+            "lead_created_at", "created_at", "updated_at", "status",
+            "contact_name", "lead_score", "last_activity_at", "facility_name",
+            "id",
+        }
+        if sort_by not in SORTABLE_COLUMNS:
+            sort_by = "lead_created_at"
 
         # Apply sorting
+        sort_col = getattr(CRMEnhancement, sort_by, CRMEnhancement.lead_created_at)
         if sort_order.lower() == "desc":
-            query = query.order_by(getattr(CRMEnhancement, sort_by).desc())
+            query = query.order_by(sort_col.desc())
         else:
-            query = query.order_by(getattr(CRMEnhancement, sort_by).asc())
+            query = query.order_by(sort_col.asc())
+
+        # Single query with window function for total count (avoids separate COUNT query)
+        count_col = func.count().over().label("total_count")
+        query_with_count = query.add_columns(count_col)
 
         # Apply pagination
         offset = (page - 1) * page_size
-        leads = query.offset(offset).limit(page_size).all()
+        results = query_with_count.offset(offset).limit(page_size).all()
+
+        # Extract leads and total from results
+        if results:
+            leads = [row[0] for row in results]
+            total = results[0][1]
+        else:
+            leads = []
+            total = 0
 
         # Calculate total pages
         total_pages = (total + page_size - 1) // page_size
@@ -170,12 +189,21 @@ async def get_deleted_leads(
         if org_id:
             query = query.filter(CRMEnhancement.organization_id == org_id)
 
-        total = query.count()
-
         query = query.order_by(CRMEnhancement.deleted_at.desc())
 
+        # Single query with window function for total count (avoids separate COUNT query)
+        count_col = func.count().over().label("total_count")
+        query_with_count = query.add_columns(count_col)
+
         offset = (page - 1) * page_size
-        leads = query.offset(offset).limit(page_size).all()
+        results = query_with_count.offset(offset).limit(page_size).all()
+
+        if results:
+            leads = [row[0] for row in results]
+            total = results[0][1]
+        else:
+            leads = []
+            total = 0
 
         total_pages = (total + page_size - 1) // page_size
 

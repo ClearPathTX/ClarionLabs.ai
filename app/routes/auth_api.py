@@ -10,7 +10,7 @@ from loguru import logger
 
 from app.db.session import get_db
 from app.models.sqlalchemy_models import User, FacilityService
-from app.models.saas_models import SaaSUser
+
 from app.core.saas_security import (
     verify_password as verify_saas_password,
     create_saas_access_token,
@@ -28,12 +28,7 @@ from app.core.security import (
     revoke_token
 )
 from app.services.email_service import email_service
-from app.services.security_service import (
-    SecurityService,
-    clear_failed_logins,
-    clear_user_failed_logins,
-    is_account_locked,
-)
+from app.services.security_service import SecurityService, clear_failed_logins, is_ip_blocked
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -295,42 +290,18 @@ async def login(
             logger.info(f"User found: {user.email} (ID: {user.id}, type: {user_type})")
             user_name = user.full_name or user.email
 
-            # --- ACCOUNT LOCKOUT CHECK ---
-            locked, lock_info = is_account_locked(user.id)
-            if locked:
-                seconds_remaining = lock_info.get("seconds_remaining", 0)
+            # Check if account is locked (progressive lockout)
+            is_locked, seconds_remaining = SecurityService.is_account_locked(user.id)
+            if is_locked:
+                minutes = max(1, seconds_remaining // 60)
+                logger.warning(f"Login attempt for locked account: {credentials.email} ({seconds_remaining}s remaining)")
                 raise HTTPException(
                     status_code=status.HTTP_423_LOCKED,
-                    detail={
-                        "message": "Account is temporarily locked due to too many failed login attempts.",
-                        "seconds_remaining": seconds_remaining,
-                        "lockout_number": lock_info.get("lockout_number", 1),
-                    },
+                    detail=f"Account temporarily locked. Try again in {minutes} minute{'s' if minutes != 1 else ''}.",
+                    headers={"Retry-After": str(seconds_remaining)},
                 )
 
-            # --- CAPTCHA CHECK ---
-            if SecurityService.requires_captcha(user.id):
-                if not credentials.captcha_token:
-                    raise HTTPException(
-                        status_code=status.HTTP_401_UNAUTHORIZED,
-                        detail={
-                            "message": "CAPTCHA verification required.",
-                            "captcha_required": True,
-                            "failed_attempts": SecurityService.get_user_failed_login_count(user.id),
-                        },
-                        headers={"WWW-Authenticate": "Bearer"},
-                    )
-                if not await _verify_captcha(credentials.captcha_token):
-                    raise HTTPException(
-                        status_code=status.HTTP_401_UNAUTHORIZED,
-                        detail={
-                            "message": "CAPTCHA verification failed. Please try again.",
-                            "captcha_required": True,
-                        },
-                        headers={"WWW-Authenticate": "Bearer"},
-                    )
-
-            # --- VERIFY PASSWORD ---
+            # Verify password
             if not verify_password(credentials.password, user.hashed_password):
                 logger.warning(f"Password verification failed for user: {credentials.email}")
                 detail = _handle_failed_login(
@@ -338,6 +309,28 @@ async def login(
                     user_id=user.id, user_name=user_name,
                     organization_id=getattr(user, 'organization_id', None),
                 )
+
+                # Check if this failure triggered a lockout
+                is_locked, seconds_remaining = SecurityService.is_account_locked(user.id)
+                if is_locked:
+                    # Send lockout notification email
+                    try:
+                        email_service.send_account_lockout_email(
+                            to_email=user.email,
+                            user_name=user.full_name or user.email,
+                            lockout_minutes=max(1, seconds_remaining // 60),
+                            ip_address=ip_address,
+                        )
+                    except Exception as email_err:
+                        logger.warning(f"Failed to send lockout email: {email_err}")
+
+                    minutes = max(1, seconds_remaining // 60)
+                    raise HTTPException(
+                        status_code=status.HTTP_423_LOCKED,
+                        detail=f"Account temporarily locked after too many failed attempts. Try again in {minutes} minute{'s' if minutes != 1 else ''}.",
+                        headers={"Retry-After": str(seconds_remaining)},
+                    )
+
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail=detail,
@@ -351,9 +344,8 @@ async def login(
                     detail="Inactive user account"
                 )
 
-            # --- SUCCESS: clear all failed login state ---
-            clear_failed_logins(ip_address)
-            clear_user_failed_logins(user.id)
+            # Clear failed login attempts on successful login (IP + account)
+            clear_failed_logins(ip_address, user.id)
 
             # Update last login
             user.last_login = datetime.utcnow()
@@ -408,59 +400,7 @@ async def login(
                     user_type="internal"
                 )
 
-        # Fallback: check legacy saas_users table (transition safety net)
-        saas_user = db.query(SaaSUser).filter(SaaSUser.email == credentials.email).first()
-
-        if saas_user:
-            logger.info(f"Legacy SaaS user found: {saas_user.email} (ID: {saas_user.id})")
-
-            if not verify_saas_password(credentials.password, saas_user.hashed_password):
-                logger.warning(f"Password verification failed for legacy SaaS user: {credentials.email}")
-                SecurityService.log_failed_login_event(
-                    db, ip_address, credentials.email, user_agent
-                )
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Incorrect email or password",
-                    headers={"WWW-Authenticate": "Bearer"},
-                )
-
-            if not saas_user.is_active:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Inactive user account"
-                )
-
-            clear_failed_logins(ip_address)
-            saas_user.last_login = datetime.utcnow()
-            db.commit()
-
-            logger.warning(
-                f"SaaS user {saas_user.email} logged in via legacy table. "
-                f"Run migration 041 to migrate to unified users table."
-            )
-
-            access_token = create_saas_access_token(
-                user_id=str(saas_user.id),
-                email=saas_user.email
-            )
-
-            return Token(
-                access_token=access_token,
-                token_type="bearer",
-                expires_in=SAAS_TOKEN_EXPIRE_MINUTES * 60,
-                user={
-                    "id": str(saas_user.id),
-                    "email": saas_user.email,
-                    "full_name": f"{saas_user.first_name or ''} {saas_user.last_name or ''}".strip(),
-                    "is_active": saas_user.is_active,
-                    "role": "saas_user",
-                    "company_name": saas_user.company_name,
-                },
-                user_type="saas"
-            )
-
-        # User not found in either table
+        # User not found
         logger.warning(f"User not found in any table: {credentials.email}")
         SecurityService.log_failed_login_event(
             db, ip_address, credentials.email, user_agent

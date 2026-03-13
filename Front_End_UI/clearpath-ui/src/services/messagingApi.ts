@@ -8,6 +8,7 @@
 
 import { authApi } from './authApi'
 import { API_URL } from '../config'
+import { apiFetch } from './apiFetch'
 
 const API_BASE_URL = API_URL
 
@@ -150,7 +151,7 @@ class MessagingApiService {
       ...options.headers,
     }
 
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       ...options,
       headers,
     })

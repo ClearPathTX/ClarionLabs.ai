@@ -38,6 +38,7 @@ from app.services.copy_learning_service import copy_learning_service
 from app.services.google_veo_service import google_veo_service
 from app.db.session import SessionLocal, get_db
 from app.core.security import get_current_user
+from app.core.config import settings
 from app.models.sqlalchemy_models import User
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from sqlalchemy.orm import Session
@@ -538,7 +539,7 @@ Return ONLY the optimized prompt, nothing else."""
 
     try:
         response = anthropic_client.messages.create(
-            model=os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-5-20250929"),
+            model=settings.ANTHROPIC_MODEL,
             max_tokens=1024,
             messages=[{"role": "user", "content": enhancement_prompt}]
         )
@@ -1413,7 +1414,7 @@ async def chat_with_assistant(
     try:
         # Get response from Claude with learned patterns
         response = anthropic_client.messages.create(
-            model=os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-5-20250929"),
+            model=settings.ANTHROPIC_MODEL,
             max_tokens=2048,
             system=system_prompt,
             messages=messages

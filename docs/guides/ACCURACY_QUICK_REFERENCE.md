@@ -75,7 +75,7 @@ curl "http://localhost:8000/api/v1/validation/validate-campaign/Wellness%20Haven
 
 ### Verify Specific Number
 ```bash
-curl -X POST "http://localhost:8000/api/v1/validation/verify-aggregation?table_name=google_ads_data&metric=clicks&expected_value=422&tolerance=0.01" -H "X-API-Key: $API_KEY"
+curl -X POST "http://localhost:8000/api/v1/validation/verify-aggregation?table_name=ad_group_performance&metric=clicks&expected_value=422&tolerance=0.01" -H "X-API-Key: $API_KEY"
 ```
 
 ### Get Quality Score

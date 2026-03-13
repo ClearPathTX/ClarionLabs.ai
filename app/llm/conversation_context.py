@@ -5,6 +5,7 @@ Extracts implicit context from conversation history to support follow-up queries
 like "what about last month?" or "how about Flagler?"
 """
 
+import functools
 import re
 from typing import Dict, List, Optional, Any, TYPE_CHECKING, Pattern
 from dataclasses import dataclass, field
@@ -21,8 +22,12 @@ if TYPE_CHECKING:
 # These functions prevent false positives from substring matching.
 # E.g., "it" should not match "Twitter", "high" should not match "highlight"
 
-# Cache for compiled regex patterns (performance optimization)
-_WORD_BOUNDARY_CACHE: Dict[str, Pattern] = {}
+@functools.lru_cache(maxsize=512)
+def _compile_word_boundary_pattern(keyword: str) -> Pattern:
+    """Compile and cache a word-boundary regex for the given keyword (LRU, max 512 entries)."""
+    if ' ' in keyword:
+        return re.compile(re.escape(keyword), re.IGNORECASE)
+    return re.compile(r'\b' + re.escape(keyword) + r'\b', re.IGNORECASE)
 
 
 def _word_boundary_match(keyword: str, text: str) -> bool:
@@ -31,23 +36,8 @@ def _word_boundary_match(keyword: str, text: str) -> bool:
 
     Uses word boundaries (\\b) to avoid substring false positives.
     E.g., "it" won't match "Twitter", "high" won't match "highlight"
-
-    Args:
-        keyword: The keyword to search for
-        text: The text to search in
-
-    Returns:
-        True if keyword found as whole word, False otherwise
     """
-    if keyword not in _WORD_BOUNDARY_CACHE:
-        # Multi-word phrases can use exact match, single words need boundaries
-        if ' ' in keyword:
-            pattern = re.compile(re.escape(keyword), re.IGNORECASE)
-        else:
-            pattern = re.compile(r'\b' + re.escape(keyword) + r'\b', re.IGNORECASE)
-        _WORD_BOUNDARY_CACHE[keyword] = pattern
-
-    return bool(_WORD_BOUNDARY_CACHE[keyword].search(text))
+    return bool(_compile_word_boundary_pattern(keyword).search(text))
 
 
 def _any_word_boundary_match(keywords: List[str], text: str) -> bool:
@@ -559,7 +549,7 @@ class ConversationContextExtractor:
         summary: Dict[str, Any] = {}
 
         # Campaign names shown
-        for key in ("campaign_performance", "google_ads_data"):
+        for key in ("campaign_performance", "ad_group_performance"):
             if key in comprehensive_data and comprehensive_data[key]:
                 campaigns = comprehensive_data[key]
                 if isinstance(campaigns, list):
@@ -720,3 +710,112 @@ class ConversationContextExtractor:
         parts.append("")
 
         return "\n".join(parts)
+
+
+# =============================================================================
+# CONVERSATIONAL QUERY HELPERS
+# =============================================================================
+
+import re as _re
+
+# Patterns that strongly indicate a conversational follow-up (no new data needed)
+_CONVERSATIONAL_SIGNALS = _re.compile(
+    r'\b('
+    r'shorter|briefer|brief|briefly'
+    r'|tldr|tl;?dr'
+    r'|summarize (that|it|your|the (response|answer|report|analysis|output))'
+    r'|summarise (that|it)'
+    r'|reword (that|it)|rephrase (that|it)|reformat (that|it)'
+    r'|bullet points?|put (that|it) in (a )?list'
+    r'|simpler|simplify|plain english|eli5|laymans? terms?'
+    r'|what (is|are|does) [A-Z]{2,6}'
+    r'|what did you mean'
+    r'|explain (that|it|what you (just |)?said|what you meant)'
+    r'|can you expand on that'
+    r'|more detail(s?) (on|about) (that|this)'
+    r'|in other words'
+    r'|say that again'
+    r'|repeat that'
+    r')\b',
+    _re.IGNORECASE,
+)
+
+# Patterns that indicate a NEW data query — always skip conversational path
+_DATA_SIGNALS = _re.compile(
+    r'\b('
+    r'last|this week|this month|past|yesterday|today'
+    r'|january|february|march|april|may|june|july|august|september|october|november|december'
+    r'|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec'
+    r'|q1|q2|q3|q4|quarter'
+    r'|spend|spending|cost|budget|paid'
+    r'|conversions?|ctr|cpa|roas|cpl'
+    r'|campaign|keyword|search term|impression|click'
+    r'|show me|give me|what (is|are|was|were) (my|the)'
+    r'|how (is|are|did|does|was|were)'
+    r'|compare|vs\.?|versus'
+    r')\b',
+    _re.IGNORECASE,
+)
+
+
+def detect_response_style(message: str) -> dict:
+    """
+    Detect if the user is requesting a specific response style (brevity, format, tone).
+
+    Returns a dict with hints to inject into the system prompt:
+        length: "brief" | "normal"
+        format: "bullets" | "auto"
+        tone: "simple" | "normal"
+    """
+    msg = message.lower()
+    style = {"length": "normal", "format": "auto", "tone": "normal"}
+
+    if _re.search(r'\b(shorter|brief(ly)?|tldr|tl;?dr|quick|concise|in short|summary)\b', msg):
+        style["length"] = "brief"
+
+    if _re.search(r'\b(bullet points?|bullets?|put (that |it )?in (a )?list|list (it|that|them) out)\b', msg):
+        style["format"] = "bullets"
+
+    if _re.search(r'\b(simpl(y|er|ify)|plain english|eli5|laymans? terms?|easy to understand)\b', msg):
+        style["tone"] = "simple"
+
+    return style
+
+
+def is_conversational_query(message: str, parsed, conv_context: "ConversationContext") -> bool:
+    """
+    Returns True if the query can be answered from conversation history alone,
+    without fetching new data from the database.
+
+    Criteria:
+    - Strong conversational signal present (brevity request, follow-up refinement, etc.)
+    - Prior conversation context exists (there's something to reference)
+    - No new data signals (no date references, no explicit facility names, no metric queries)
+    """
+    # Must have a prior turn to reference — cold start always needs data
+    if not conv_context.has_context():
+        return False
+
+    # Must have a conversational signal
+    if not _CONVERSATIONAL_SIGNALS.search(message):
+        return False
+
+    # If message also contains strong data signals, it's a new data query
+    # (e.g., "give me a shorter summary of last week's spend" — needs data)
+    if _DATA_SIGNALS.search(message):
+        return False
+
+    # If the parser detected an explicit facility, it's a targeted data query
+    if parsed is not None and getattr(parsed, 'facilities', None):
+        return False
+
+    # If the parser is highly confident this is a data intent, trust it
+    data_intents = {'performance', 'recommendation', 'troubleshooting', 'comparison'}
+    if (
+        parsed is not None
+        and getattr(parsed, 'intent', None) in data_intents
+        and getattr(parsed, 'confidence', 0) >= 0.75
+    ):
+        return False
+
+    return True

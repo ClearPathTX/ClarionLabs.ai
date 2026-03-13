@@ -6,12 +6,12 @@ and full attribution chains (keyword -> click -> call -> lead -> admit).
 """
 
 from typing import Dict, List, Optional
-from datetime import date as date_type
+from datetime import date as date_type, timedelta
 
 from sqlalchemy import func
 from loguru import logger
 
-from app.models.sqlalchemy_models import CallLevelData, CRMEnhancement
+from app.models.sqlalchemy_models import CallLevelData
 
 
 class CallFetcherMixin:
@@ -32,9 +32,24 @@ class CallFetcherMixin:
         Fetch call tracking data with enhanced filtering, aggregations, and grouping.
         """
         try:
-            query = self.db.query(CallLevelData).filter(
+            base_date_filter = [
                 CallLevelData.call_datetime >= start_date,
-                CallLevelData.call_datetime <= end_date
+                CallLevelData.call_datetime < end_date + timedelta(days=1)
+            ]
+
+            # Compute raw total (all event types) before applying qualified filter
+            raw_query = self.db.query(func.count(CallLevelData.call_id)).filter(*base_date_filter)
+            if campaign_ids:
+                raw_query = raw_query.filter(CallLevelData.campaign_id.in_(campaign_ids))
+            raw_total_calls = raw_query.scalar() or 0
+
+            # Qualified call definition: inbound phone call with meaningful duration
+            # Excludes outbound dials, form submissions, SMS threads, voicemails, etc.
+            QUALIFIED_DURATION_THRESHOLD = 30
+            query = self.db.query(CallLevelData).filter(
+                *base_date_filter,
+                CallLevelData.direction == 'inbound',
+                CallLevelData.call_duration_seconds > QUALIFIED_DURATION_THRESHOLD
             )
             if campaign_ids:
                 query = query.filter(CallLevelData.campaign_id.in_(campaign_ids))
@@ -72,13 +87,15 @@ class CallFetcherMixin:
                     query, dimensions, aggregation, top_n_limit or limit, start_date, end_date
                 )
 
+            # Totals query mirrors the qualified filter already applied to `query`
             total_calls_query = self.db.query(
                 func.count(CallLevelData.call_id).label('total_calls'),
                 func.sum(CallLevelData.call_duration_seconds).label('total_duration'),
                 func.avg(CallLevelData.call_duration_seconds).label('avg_duration')
             ).filter(
-                CallLevelData.call_datetime >= start_date,
-                CallLevelData.call_datetime <= end_date
+                *base_date_filter,
+                CallLevelData.direction == 'inbound',
+                CallLevelData.call_duration_seconds > QUALIFIED_DURATION_THRESHOLD
             )
             if campaign_ids:
                 total_calls_query = total_calls_query.filter(CallLevelData.campaign_id.in_(campaign_ids))
@@ -110,8 +127,9 @@ class CallFetcherMixin:
                 CallLevelData.call_outcome,
                 func.count(CallLevelData.call_id).label('count')
             ).filter(
-                CallLevelData.call_datetime >= start_date,
-                CallLevelData.call_datetime <= end_date
+                *base_date_filter,
+                CallLevelData.direction == 'inbound',
+                CallLevelData.call_duration_seconds > QUALIFIED_DURATION_THRESHOLD
             )
             if campaign_ids:
                 outcome_query = outcome_query.filter(CallLevelData.campaign_id.in_(campaign_ids))
@@ -144,8 +162,9 @@ class CallFetcherMixin:
                 func.avg(CallLevelData.call_duration_seconds).label('avg_duration_seconds'),
                 func.sum(CallLevelData.call_duration_seconds).label('total_duration_seconds')
             ).filter(
-                CallLevelData.call_datetime >= start_date,
-                CallLevelData.call_datetime <= end_date,
+                *base_date_filter,
+                CallLevelData.direction == 'inbound',
+                CallLevelData.call_duration_seconds > QUALIFIED_DURATION_THRESHOLD,
                 CallLevelData.state.isnot(None)
             )
             if campaign_ids:
@@ -168,8 +187,9 @@ class CallFetcherMixin:
                 func.count(CallLevelData.call_id).label('call_count'),
                 func.avg(CallLevelData.call_duration_seconds).label('avg_duration_seconds')
             ).filter(
-                CallLevelData.call_datetime >= start_date,
-                CallLevelData.call_datetime <= end_date,
+                *base_date_filter,
+                CallLevelData.direction == 'inbound',
+                CallLevelData.call_duration_seconds > QUALIFIED_DURATION_THRESHOLD,
                 CallLevelData.city.isnot(None),
                 CallLevelData.state.isnot(None)
             )
@@ -192,6 +212,8 @@ class CallFetcherMixin:
 
             return {
                 'total_calls': total_calls,
+                'raw_total_calls': raw_total_calls,
+                'qualified_call_threshold_seconds': QUALIFIED_DURATION_THRESHOLD,
                 'total_duration_seconds': total_duration,
                 'average_duration_seconds': round(avg_duration, 2),
                 'call_outcomes': outcomes,
@@ -295,7 +317,7 @@ class CallFetcherMixin:
         else:
             agg_query = agg_query.filter(
                 CallLevelData.call_datetime >= start_date,
-                CallLevelData.call_datetime <= end_date
+                CallLevelData.call_datetime < end_date + timedelta(days=1)
             )
 
         agg_query = agg_query.group_by(*group_columns)
@@ -343,7 +365,7 @@ class CallFetcherMixin:
             rows = self.db.execute(sa_text("""
                 SELECT
                     cld.keyword,
-                    cld.search_term,
+                    cld.searchterm,
                     cld.landing_page_url,
                     cld.campaign_id,
                     COUNT(DISTINCT cld.call_id) AS total_calls,
@@ -354,17 +376,17 @@ class CallFetcherMixin:
                 FROM call_level_data cld
                 LEFT JOIN crm_enhancement crm ON cld.gclid = crm.gclid AND crm.gclid IS NOT NULL
                 WHERE cld.call_datetime >= :start_date
-                  AND cld.call_datetime <= :end_date
+                  AND cld.call_datetime < :end_date_exclusive
                   AND cld.gclid IS NOT NULL
                   {campaign_filter}
-                GROUP BY cld.keyword, cld.search_term, cld.landing_page_url, cld.campaign_id
+                GROUP BY cld.keyword, cld.searchterm, cld.landing_page_url, cld.campaign_id
                 ORDER BY admitted DESC, leads_from_calls DESC, total_calls DESC
                 LIMIT 50
             """.format(
                 campaign_filter="AND cld.campaign_id = ANY(:campaign_ids)" if campaign_ids else ""
             )), {
                 "start_date": start_date,
-                "end_date": end_date,
+                "end_date_exclusive": end_date + timedelta(days=1),
                 **({"campaign_ids": campaign_ids} if campaign_ids else {}),
             }).fetchall()
 

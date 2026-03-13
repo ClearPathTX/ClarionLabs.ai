@@ -8,11 +8,11 @@ engine = create_engine(settings.DATABASE_URI)
 with engine.connect() as conn:
     print("\n=== LATEST DATA SUMMARY ===\n")
 
-    # Get latest 10 dates from google_ads_data for Wellness Haven
+    # Get latest 10 dates from ad_group_performance for Wellness Haven
     print("Latest Google Ads Data (Wellness Haven):")
     result = conn.execute(text("""
         SELECT date, campaign_name, clicks, impressions, conversions
-        FROM google_ads_data
+        FROM ad_group_performance
         WHERE campaign_name LIKE '%Wellness Haven%'
         ORDER BY date DESC
         LIMIT 10

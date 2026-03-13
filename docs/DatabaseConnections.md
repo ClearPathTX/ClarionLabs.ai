@@ -213,7 +213,7 @@ Google Ads data flows in a strict hierarchy. Tables share `customer_id` and `cam
     │
     ├── geographic_performance ──── campaign_id, ad_group_id
     │
-    ├── google_ads_data ──── campaign_id (simplified daily aggregates)
+    ├── ad_group_performance ──── campaign_id (simplified daily aggregates)
     │
     ├── google_ads_change_events ──── tracks all account changes
     │     └── recommendation_feedback_id → recommendation_feedback.id (ML FEEDBACK LOOP)
@@ -731,7 +731,7 @@ There is **no automated conversion event fired back** to Google Ads or Meta when
 crm_enhancement (admitted = true)
     │
     ├── campaign_id (BigInteger) ════════► campaign_performance.campaign_id
-    │                            ════════► google_ads_data.campaign_id
+    │                            ════════► ad_group_performance.campaign_id
     │
     ├── ad_group_id (BigInteger) ════════► ad_group_performance.ad_group_id
     │                            ════════► ads_performance.ad_group_id
@@ -918,7 +918,7 @@ ORDER BY admits DESC;
 | Source Table | Target Table | Join Column(s) | Type Match | Works? |
 |---|---|---|---|---|
 | `crm_enhancement` | `campaign_performance` | `campaign_id` | BigInteger = BigInteger | **Yes** |
-| `crm_enhancement` | `google_ads_data` | `campaign_id` | BigInteger = BigInteger | **Yes** |
+| `crm_enhancement` | `ad_group_performance` | `campaign_id` | BigInteger = BigInteger | **Yes** |
 | `crm_enhancement` | `ad_group_performance` | `ad_group_id` | BigInteger = BigInteger | **Yes** |
 | `crm_enhancement` | `keyword_performance` | `keyword` = `keyword_text` | String = String | **Yes** |
 | `crm_enhancement` | `search_term_performance` | `searchterm` = `search_term` | String = String | **Yes** |

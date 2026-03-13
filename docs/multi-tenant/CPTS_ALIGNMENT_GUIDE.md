@@ -265,7 +265,7 @@ ClarionLabs.ai now handles all OAuth flows. CPTS OAuth routes are dead code that
 
 ### What to Keep
 
-- **All data pull services** — `SaaSGoogleAdsDataPullService`, `SaaSGA4DataPullService`, `SaasSalesforceDataPullService`, `SaasCTMDataPullService`
+- **All data pull services** — `SaaSAdGroupPerformancePullService`, `SaaSGA4DataPullService`, `SaasSalesforceDataPullService`, `SaasCTMDataPullService`
 - **All Celery tasks** — `process_pending_backfills`, fan-out dispatchers, data pull tasks
 - **Organization models** — needed by workers to read tokens and accounts
 - **Token decryption** — `encryption_service.py` (after fix from Section 1)

@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Column, Integer, String, Float, DateTime, Date, ForeignKey, Text, Boolean, BigInteger, Double, \
+from sqlalchemy import Column, Integer, String, Float, DateTime, Date, ForeignKey, ForeignKeyConstraint, Text, Boolean, BigInteger, Double, \
     Index, UniqueConstraint, Numeric, func, JSON
 from sqlalchemy.dialects.postgresql import JSONB, ARRAY
 
@@ -47,7 +47,8 @@ class User(Base):
     is_email_verified = Column(Boolean, default=True)  # True for internal users by default
     email_verification_token = Column(String(64), nullable=True, index=True)
     email_verification_token_expires = Column(DateTime, nullable=True)
-    legacy_saas_user_id = Column(String(36), nullable=True, unique=True, index=True)  # Migration tracking
+    # Timezone preference for date range calculations in AI Analyst
+    timezone = Column(String(50), default="America/New_York", nullable=False)
 
     # Facility/Provider info for insurance eligibility checks (B.E.N.)
     facility_name = Column(String(255), nullable=True)  # Legal business name
@@ -142,6 +143,9 @@ class CRMEnhancement(Base):
     Links to calls via GCLID for attribution tracking.
     """
     __tablename__ = "crm_enhancement"
+    __table_args__ = (
+        UniqueConstraint('lead_id', 'organization_id', name='uq_crm_enhancement_lead_org'),
+    )
 
     # Primary identification
     id = Column(Integer, primary_key=True, index=True)
@@ -181,10 +185,17 @@ class CRMEnhancement(Base):
     ben_is_active = Column(Boolean)  # Is coverage currently active
     ben_deductible_remaining = Column(Numeric(12, 2))  # Individual deductible remaining
     ben_oop_remaining = Column(Numeric(12, 2))  # Individual OOP remaining
+
+    # Attribution tracking
+    match_method = Column(String(50), index=True)  # gclid, phone, none
+    attribution_channel = Column(String(50), index=True)  # google_ads, meta, microsoft_ads, organic, direct, paid_other, referral, email, other
     ben_copay_amount = Column(Numeric(12, 2))  # Copay amount
     ben_coinsurance_percent = Column(Numeric(5, 2))  # Coinsurance percentage
     ben_prior_auth_required = Column(Boolean)  # Is prior auth required
     ben_last_sync_at = Column(DateTime, default=datetime.now)  # Last B.E.N. sync timestamp
+
+    # Custom fields (org-specific SF fields carried from organization_salesforce_leads)
+    custom_fields = Column(JSONB, default=dict)
 
     # Contact Information (Feature 1.7)
     contact_name = Column(String(255))
@@ -410,40 +421,6 @@ class CRMEnhancement(Base):
     )
 
 
-class GoogleAdsData(Base):
-    __tablename__ = "google_ads_data"
-
-    id = Column(Integer, primary_key=True, index=True)
-    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
-    campaign_id = Column(BigInteger, index=True)
-    campaign_name = Column(String)
-    ad_group_id = Column(BigInteger, index=True)
-    ad_group_name = Column(String)
-    clicks = Column(Integer)
-    impressions = Column(Integer)
-    click_through_rate = Column(Double)
-    average_cost_per_click = Column(Double)
-    conversions = Column(Double)
-    conversions_from_interactions_rate = Column(Double)
-    cost_per_conversion = Column(Double)
-    conversion_value = Column(Double)
-    return_on_ad_spend = Column(Double)
-    engagement_rate = Column(Double)
-    engagements = Column(Integer)
-    search_impression_share = Column(Double)
-    search_top_impression_share = Column(Double)
-    search_absolute_top_impression_share = Column(Double)
-    lost_impression_share_rank = Column(Double)
-    top_impression_percentage = Column(Double)
-    absolute_top_impression_percentage = Column(Double)
-    date = Column(DateTime)
-
-    __table_args__ = (
-        Index('ix_gads_org_date', 'organization_id', 'date'),  # Time series trends
-        Index('ix_gads_org_campaign_date', 'organization_id', 'campaign_id', 'date'),  # Campaign-filtered trends
-    )
-
-
 class CallLevelData(Base):
     __tablename__ = "call_level_data"
 
@@ -466,8 +443,8 @@ class CallLevelData(Base):
     landing_page_url = Column(String)
     # DB column is 'searchterm' (no underscore) - map explicitly
     search_term = Column('searchterm', String, index=True)
-    referring_url = Column(String)
     ctm_call_id = Column(String, index=True)
+    direction = Column(String)  # 'inbound', 'outbound', 'msg_inbound', 'msg_outbound', 'form', etc.
     utm_source = Column(String)
     utm_medium = Column(String)
     utm_campaign = Column(String)
@@ -553,6 +530,7 @@ class CampaignPerformance(Base):
         Index('ix_campaign_perf_customer_date', 'customer_id', 'date'),
         Index('ix_campaign_perf_campaign_date', 'campaign_id', 'date'),
         Index('ix_campaign_perf_type_date', 'campaign_type', 'date'),
+        Index('ix_camp_perf_org_date', 'organization_id', 'date'),
     )
 
 
@@ -599,6 +577,7 @@ class KeywordPerformance(Base):
         Index('ix_keyword_perf_campaign_date', 'campaign_id', 'date'),
         Index('ix_keyword_perf_quality', 'quality_score', 'date'),
         Index('ix_keyword_perf_text_customer', 'keyword_text', 'customer_id'),
+        Index('ix_keyword_perf_org_date', 'organization_id', 'date'),
     )
 
 
@@ -669,7 +648,7 @@ class LLMTokenUsage(Base):
 
     # API call details
     endpoint = Column(String(255), nullable=False, index=True)  # e.g., "/meta-analyst/insights"
-    model = Column(String(100), nullable=False)  # e.g., "claude-sonnet-4-5-20250929"
+    model = Column(String(100), nullable=False)  # e.g., "claude-sonnet-4-6"
     call_type = Column(String(20), nullable=False)  # 'streaming' or 'non_streaming'
 
     # Token usage (from Anthropic response.usage)
@@ -707,6 +686,60 @@ class LLMTokenUsage(Base):
         Index('ix_llm_token_usage_model_created', 'model', 'created_at'),
         Index('ix_llm_token_usage_conversation', 'conversation_id', 'created_at'),
         Index('ix_llm_token_usage_request_type', 'request_type', 'created_at'),
+    )
+
+
+class ParserAccuracyLog(Base):
+    """
+    Tracks SmartQueryParser parse events for accuracy measurement over time.
+
+    Every call to SmartQueryParser.parse() logs a row here. When a user sends
+    a clarification response to a previous ambiguous parse, correction_received
+    is updated to True on the original row, enabling true accuracy calculation.
+
+    Accuracy formula:
+        accurate = parse_method='claude' AND confidence >= 0.75 AND NOT correction_received
+        accuracy_rate = accurate / total (rolling window)
+    """
+    __tablename__ = "parser_accuracy_logs"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+
+    # Unique ID returned to the frontend so clarification responses can link back
+    parse_log_id = Column(String(36), nullable=False, unique=True, index=True)
+
+    # Who made the request
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=True, index=True)
+
+    # What was parsed
+    raw_query = Column(Text, nullable=False)
+    platform = Column(String(20), nullable=False)  # 'meta' or 'google'
+
+    # Parse outcome
+    parse_method = Column(String(20), nullable=False)  # 'claude', 'timeout', 'error', 'parse_error'
+    confidence = Column(Float, nullable=False)
+    ambiguity = Column(String(30), nullable=True)   # 'facility', 'date', 'metric', 'intent', etc.
+    intent = Column(String(30), nullable=True)       # 'performance', 'comparison', etc.
+
+    # Resolution quality
+    facilities_count = Column(Integer, nullable=False, default=0)   # facilities Claude identified
+    accounts_matched = Column(Integer, nullable=False, default=0)   # accounts successfully resolved
+    needs_clarification = Column(Boolean, nullable=False, default=False)
+
+    # Performance
+    response_time_ms = Column(Integer, nullable=True)
+
+    # Correction signal — set True when user sends clarification_response referencing this parse
+    correction_received = Column(Boolean, nullable=False, default=False)
+
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False, index=True)
+
+    __table_args__ = (
+        Index('ix_parser_accuracy_user_created', 'user_id', 'created_at'),
+        Index('ix_parser_accuracy_org_created', 'organization_id', 'created_at'),
+        Index('ix_parser_accuracy_method_created', 'parse_method', 'created_at'),
+        Index('ix_parser_accuracy_platform_created', 'platform', 'created_at'),
     )
 
 
@@ -1659,22 +1692,6 @@ class GeneratedMedia(Base):
 # Matches existing tables: meta_ads_campaigns, meta_ads_ads, meta_ads_insights_daily, etc.
 # =============================================================================
 
-class MetaAdsAccount(Base):
-    """Meta Ads accounts"""
-    __tablename__ = "meta_ads_accounts"
-
-    account_id = Column(String(50), primary_key=True, index=True)
-    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
-    name = Column(String(500), nullable=True)
-    currency = Column(String(10), nullable=True)
-    timezone_name = Column(String(100), nullable=True)
-    timezone_offset_hours = Column(Integer, nullable=True)
-    account_status = Column(Integer, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-    last_synced_at = Column(DateTime, nullable=True)
-
-
 class MetaAdsCampaign(Base):
     """Meta Ads campaigns from Facebook/Instagram"""
     __tablename__ = "meta_ads_campaigns"
@@ -1738,13 +1755,26 @@ class MetaAdsCreative(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ['organization_id', 'image_hash'],
+            ['meta_ads_images.organization_id', 'meta_ads_images.image_hash'],
+            name='meta_ads_creatives_image_hash_fkey',
+        ),
+        ForeignKeyConstraint(
+            ['organization_id', 'video_id'],
+            ['meta_ads_videos.organization_id', 'meta_ads_videos.video_id'],
+            name='meta_ads_creatives_video_id_fkey',
+        ),
+    )
+
 
 class MetaAdsImage(Base):
     """Meta Ads - images downloaded from Meta and stored in S3"""
     __tablename__ = "meta_ads_images"
 
+    organization_id = Column(String(36), ForeignKey('organizations.id'), primary_key=True, nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     image_hash = Column(String(64), primary_key=True, index=True)
-    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     account_id = Column(String(50), nullable=False, index=True)
     s3_path = Column(Text, nullable=True)
     original_url = Column(Text, nullable=True)
@@ -2140,7 +2170,7 @@ class MessageTemplate(Base):
 
     # Template identification
     name = Column(String(100), nullable=False)  # e.g., "Forward Recovery Welcome"
-    template_type = Column(String(50), nullable=True, index=True)  # business_hours, after_hours_weekday, friday_weekend, salesforce_button
+    template_type = Column(String(50), nullable=True, index=True)  # business_hours, after_hours_weekday, friday_weekend
 
     # Matching criteria (NULL = match any)
     facility_name = Column(String(255), nullable=True, index=True)  # Match leads by facility
@@ -3299,6 +3329,9 @@ class Organization(Base):
     # Settings
     settings = Column(JSONB, default=dict)
 
+    # Add-on modules (e.g. {"ben": True, "media_generator": True})
+    add_ons = Column(JSONB, default=dict)
+
     # Stripe billing (for SaaS customers)
     stripe_customer_id = Column(String(255), nullable=True, unique=True, index=True)
     stripe_subscription_id = Column(String(255), nullable=True, unique=True, index=True)
@@ -3323,6 +3356,7 @@ class Organization(Base):
     oauth_connections = relationship("OrganizationOAuthConnection", back_populates="organization", cascade="all, delete-orphan")
     billing_events = relationship("OrganizationBillingEvent", back_populates="organization", cascade="all, delete-orphan")
     data_sync_jobs = relationship("DataSyncJob", back_populates="organization", cascade="all, delete-orphan")
+    invitations = relationship("OrganizationInvitation", back_populates="organization", cascade="all, delete-orphan")
 
     __table_args__ = (
         Index('ix_organization_status', 'status'),
@@ -3751,3 +3785,738 @@ class DataSyncJob(Base):
 
     def __repr__(self):
         return f"<DataSyncJob(id={self.id}, platform={self.platform}, status={self.status})>"
+
+
+# ============================================================================
+# SALESFORCE MULTI-TENANT DATA TABLES
+# ============================================================================
+
+class OrganizationSalesforceLead(Base):
+    """Salesforce Lead records for SaaS tenants."""
+    __tablename__ = "organization_salesforce_leads"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    salesforce_id = Column(String(18), nullable=False)
+    is_deleted = Column(Boolean, default=False)
+
+    # Name fields
+    salutation = Column(String(50))
+    first_name = Column(String(100))
+    last_name = Column(String(100))
+    name = Column(String(255))
+    title = Column(String(255))
+
+    # Company info
+    company = Column(String(255))
+    industry = Column(String(255))
+    annual_revenue = Column(Float)
+    number_of_employees = Column(Integer)
+
+    # Contact info
+    email = Column(String(255))
+    phone = Column(String(50))
+    mobile_phone = Column(String(50))
+    fax = Column(String(50))
+    website = Column(String(255))
+
+    # Address
+    street = Column(Text)
+    city = Column(String(100))
+    state = Column(String(100))
+    postal_code = Column(String(50))
+    country = Column(String(100))
+
+    # Lead status and source
+    status = Column(String(100))
+    stage_status = Column(String(100))
+    lead_source = Column(String(255))
+    rating = Column(String(50))
+
+    # Ownership
+    owner_id = Column(String(18))
+    owner_name = Column(String(255))
+
+    # Conversion
+    is_converted = Column(Boolean, default=False)
+    converted_date = Column(DateTime(timezone=True))
+    converted_account_id = Column(String(18))
+    converted_contact_id = Column(String(18))
+    converted_opportunity_id = Column(String(18))
+
+    # Description
+    description = Column(Text)
+
+    # Salesforce timestamps
+    created_date = Column(DateTime(timezone=True))
+    created_by_id = Column(String(18))
+    last_modified_date = Column(DateTime(timezone=True))
+    last_modified_by_id = Column(String(18))
+    last_activity_date = Column(DateTime(timezone=True))
+    last_viewed_date = Column(DateTime(timezone=True))
+
+    # Marketing attribution
+    gclid = Column(String(255))
+    fbclid = Column(String(255))
+    utm_source = Column(String(255))
+    utm_medium = Column(String(255))
+    utm_campaign = Column(String(255))
+    utm_term = Column(String(255))
+    utm_content = Column(String(255))
+
+    # Custom fields
+    custom_fields = Column(JSONB, default=dict)
+
+    # Sync metadata
+    synced_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    sync_hash = Column(String(64))
+    raw_data = Column(JSONB)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'salesforce_id', name='uq_user_sf_lead'),
+        Index('ix_user_sf_leads_user', 'organization_id'),
+        Index('ix_user_sf_leads_email', 'organization_id', 'email'),
+        Index('ix_user_sf_leads_gclid', 'organization_id', 'gclid'),
+        Index('ix_user_sf_leads_fbclid', 'organization_id', 'fbclid'),
+        Index('ix_user_sf_leads_created', 'organization_id', 'created_date'),
+        Index('ix_user_sf_leads_status', 'organization_id', 'status'),
+        Index('ix_user_sf_leads_source', 'organization_id', 'lead_source'),
+        Index('ix_user_sf_leads_stage_status', 'organization_id', 'stage_status'),
+    )
+
+
+class OrganizationSalesforceContact(Base):
+    """Salesforce Contact records for SaaS tenants."""
+    __tablename__ = "organization_salesforce_contacts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    salesforce_id = Column(String(18), nullable=False)
+    is_deleted = Column(Boolean, default=False)
+
+    # Name fields
+    salutation = Column(String(50))
+    first_name = Column(String(100))
+    last_name = Column(String(100))
+    name = Column(String(255))
+    title = Column(String(255))
+    department = Column(String(255))
+
+    # Account relationship
+    account_id = Column(String(18))
+    account_name = Column(String(255))
+
+    # Contact info
+    email = Column(String(255))
+    phone = Column(String(50))
+    mobile_phone = Column(String(50))
+    home_phone = Column(String(50))
+    other_phone = Column(String(50))
+    fax = Column(String(50))
+    assistant_name = Column(String(100))
+    assistant_phone = Column(String(50))
+
+    # Mailing address
+    mailing_street = Column(Text)
+    mailing_city = Column(String(100))
+    mailing_state = Column(String(100))
+    mailing_postal_code = Column(String(50))
+    mailing_country = Column(String(100))
+
+    # Other address
+    other_street = Column(Text)
+    other_city = Column(String(100))
+    other_state = Column(String(100))
+    other_postal_code = Column(String(50))
+    other_country = Column(String(100))
+
+    # Additional
+    birthdate = Column(DateTime(timezone=True))
+    description = Column(Text)
+    lead_source = Column(String(255))
+    reports_to_id = Column(String(18))
+
+    # Ownership
+    owner_id = Column(String(18))
+    owner_name = Column(String(255))
+
+    # Salesforce timestamps
+    created_date = Column(DateTime(timezone=True))
+    created_by_id = Column(String(18))
+    last_modified_date = Column(DateTime(timezone=True))
+    last_modified_by_id = Column(String(18))
+    last_activity_date = Column(DateTime(timezone=True))
+    last_viewed_date = Column(DateTime(timezone=True))
+
+    # Marketing attribution
+    gclid = Column(String(255))
+    fbclid = Column(String(255))
+    utm_source = Column(String(255))
+    utm_medium = Column(String(255))
+    utm_campaign = Column(String(255))
+    utm_term = Column(String(255))
+    utm_content = Column(String(255))
+
+    # Custom fields
+    custom_fields = Column(JSONB, default=dict)
+
+    # Sync metadata
+    synced_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    sync_hash = Column(String(64))
+    raw_data = Column(JSONB)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'salesforce_id', name='uq_user_sf_contact'),
+        Index('ix_user_sf_contacts_user', 'organization_id'),
+        Index('ix_user_sf_contacts_email', 'organization_id', 'email'),
+        Index('ix_user_sf_contacts_account', 'organization_id', 'account_id'),
+        Index('ix_user_sf_contacts_gclid', 'organization_id', 'gclid'),
+        Index('ix_user_sf_contacts_fbclid', 'organization_id', 'fbclid'),
+        Index('ix_user_sf_contacts_created', 'organization_id', 'created_date'),
+        Index('ix_user_sf_contacts_source', 'organization_id', 'lead_source'),
+    )
+
+
+class OrganizationSalesforceAccount(Base):
+    """Salesforce Account records for SaaS tenants."""
+    __tablename__ = "organization_salesforce_accounts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    salesforce_id = Column(String(18), nullable=False)
+    is_deleted = Column(Boolean, default=False)
+
+    # Account fields
+    name = Column(String(255), nullable=False)
+    account_number = Column(String(50))
+    account_type = Column(String(100))
+    industry = Column(String(255))
+    annual_revenue = Column(Float)
+    number_of_employees = Column(Integer)
+
+    # Contact info
+    phone = Column(String(50))
+    fax = Column(String(50))
+    website = Column(String(255))
+
+    # Billing address
+    billing_street = Column(Text)
+    billing_city = Column(String(100))
+    billing_state = Column(String(100))
+    billing_postal_code = Column(String(50))
+    billing_country = Column(String(100))
+
+    # Shipping address
+    shipping_street = Column(Text)
+    shipping_city = Column(String(100))
+    shipping_state = Column(String(100))
+    shipping_postal_code = Column(String(50))
+    shipping_country = Column(String(100))
+
+    # Hierarchy
+    parent_id = Column(String(18))
+    parent_name = Column(String(255))
+
+    # Additional
+    description = Column(Text)
+    rating = Column(String(50))
+    site = Column(String(100))
+    account_source = Column(String(255))
+    sic_code = Column(String(20))
+    ticker_symbol = Column(String(20))
+    ownership = Column(String(100))
+
+    # Ownership
+    owner_id = Column(String(18))
+    owner_name = Column(String(255))
+
+    # Salesforce timestamps
+    created_date = Column(DateTime(timezone=True))
+    created_by_id = Column(String(18))
+    last_modified_date = Column(DateTime(timezone=True))
+    last_modified_by_id = Column(String(18))
+    last_activity_date = Column(DateTime(timezone=True))
+    last_viewed_date = Column(DateTime(timezone=True))
+
+    # Marketing attribution
+    gclid = Column(String(255))
+    fbclid = Column(String(255))
+    utm_source = Column(String(255))
+    utm_medium = Column(String(255))
+    utm_campaign = Column(String(255))
+
+    # Custom fields
+    custom_fields = Column(JSONB, default=dict)
+
+    # Sync metadata
+    synced_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    sync_hash = Column(String(64))
+    raw_data = Column(JSONB)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'salesforce_id', name='uq_user_sf_account'),
+        Index('ix_user_sf_accounts_user', 'organization_id'),
+        Index('ix_user_sf_accounts_name', 'organization_id', 'name'),
+        Index('ix_user_sf_accounts_type', 'organization_id', 'account_type'),
+        Index('ix_user_sf_accounts_created', 'organization_id', 'created_date'),
+        Index('ix_user_sf_accounts_gclid', 'organization_id', 'gclid'),
+        Index('ix_user_sf_accounts_fbclid', 'organization_id', 'fbclid'),
+    )
+
+
+class OrganizationSalesforceOpportunity(Base):
+    """Salesforce Opportunity records for SaaS tenants."""
+    __tablename__ = "organization_salesforce_opportunities"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    salesforce_id = Column(String(18), nullable=False)
+    is_deleted = Column(Boolean, default=False)
+
+    # Opportunity fields
+    name = Column(String(255), nullable=False)
+
+    # Account relationship
+    account_id = Column(String(18))
+    account_name = Column(String(255))
+
+    # Stage and status
+    stage_name = Column(String(100))
+    probability = Column(Float)
+    forecast_category = Column(String(100))
+    forecast_category_name = Column(String(100))
+    is_closed = Column(Boolean, default=False)
+    is_won = Column(Boolean, default=False)
+
+    # Financials
+    amount = Column(Float)
+    expected_revenue = Column(Float)
+
+    # Dates
+    close_date = Column(DateTime(timezone=True))
+
+    # Type and source
+    opportunity_type = Column(String(100))
+    lead_source = Column(String(255))
+    next_step = Column(String(255))
+
+    # Campaign
+    campaign_id = Column(String(18))
+    campaign_name = Column(String(255))
+
+    # Primary contact
+    primary_contact_id = Column(String(18))
+    primary_contact_name = Column(String(255))
+
+    # Description
+    description = Column(Text)
+
+    # Ownership
+    owner_id = Column(String(18))
+    owner_name = Column(String(255))
+
+    # Salesforce timestamps
+    created_date = Column(DateTime(timezone=True))
+    created_by_id = Column(String(18))
+    last_modified_date = Column(DateTime(timezone=True))
+    last_modified_by_id = Column(String(18))
+    last_activity_date = Column(DateTime(timezone=True))
+    last_viewed_date = Column(DateTime(timezone=True))
+    last_stage_change_date = Column(DateTime(timezone=True))
+
+    # Marketing attribution
+    gclid = Column(String(255))
+    fbclid = Column(String(255))
+    utm_source = Column(String(255))
+    utm_medium = Column(String(255))
+    utm_campaign = Column(String(255))
+
+    # Custom fields
+    custom_fields = Column(JSONB, default=dict)
+
+    # Sync metadata
+    synced_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    sync_hash = Column(String(64))
+    raw_data = Column(JSONB)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'salesforce_id', name='uq_user_sf_opportunity'),
+        Index('ix_user_sf_opps_user', 'organization_id'),
+        Index('ix_user_sf_opps_account', 'organization_id', 'account_id'),
+        Index('ix_user_sf_opps_stage', 'organization_id', 'stage_name'),
+        Index('ix_user_sf_opps_close', 'organization_id', 'close_date'),
+        Index('ix_user_sf_opps_amount', 'organization_id', 'amount'),
+        Index('ix_user_sf_opps_won', 'organization_id', 'is_won'),
+        Index('ix_user_sf_opps_gclid', 'organization_id', 'gclid'),
+        Index('ix_user_sf_opps_fbclid', 'organization_id', 'fbclid'),
+    )
+
+
+class OrganizationSalesforceCampaign(Base):
+    """Salesforce Campaign records for SaaS tenants."""
+    __tablename__ = "organization_salesforce_campaigns"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    salesforce_id = Column(String(18), nullable=False)
+    is_deleted = Column(Boolean, default=False)
+
+    # Campaign fields
+    name = Column(String(255), nullable=False)
+    is_active = Column(Boolean, default=True)
+    campaign_type = Column(String(100))
+    status = Column(String(100))
+
+    # Dates
+    start_date = Column(DateTime(timezone=True))
+    end_date = Column(DateTime(timezone=True))
+
+    # Financials
+    budgeted_cost = Column(Float)
+    actual_cost = Column(Float)
+    expected_revenue = Column(Float)
+
+    # Response metrics
+    expected_response = Column(Float)
+    number_sent = Column(Integer)
+
+    # Hierarchy
+    parent_id = Column(String(18))
+    parent_name = Column(String(255))
+
+    # Description
+    description = Column(Text)
+
+    # Ownership
+    owner_id = Column(String(18))
+    owner_name = Column(String(255))
+
+    # Campaign statistics
+    number_of_leads = Column(Integer)
+    number_of_converted_leads = Column(Integer)
+    number_of_contacts = Column(Integer)
+    number_of_responses = Column(Integer)
+    number_of_opportunities = Column(Integer)
+    number_of_won_opportunities = Column(Integer)
+    amount_all_opportunities = Column(Float)
+    amount_won_opportunities = Column(Float)
+
+    # Salesforce timestamps
+    created_date = Column(DateTime(timezone=True))
+    created_by_id = Column(String(18))
+    last_modified_date = Column(DateTime(timezone=True))
+    last_modified_by_id = Column(String(18))
+    last_activity_date = Column(DateTime(timezone=True))
+    last_viewed_date = Column(DateTime(timezone=True))
+
+    # Marketing attribution
+    google_ads_campaign_id = Column(String(50))
+    utm_source = Column(String(255))
+    utm_medium = Column(String(255))
+    utm_campaign = Column(String(255))
+
+    # Custom fields
+    custom_fields = Column(JSONB, default=dict)
+
+    # Sync metadata
+    synced_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    sync_hash = Column(String(64))
+    raw_data = Column(JSONB)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'salesforce_id', name='uq_user_sf_campaign'),
+        Index('ix_user_sf_campaigns_user', 'organization_id'),
+        Index('ix_user_sf_campaigns_name', 'organization_id', 'name'),
+        Index('ix_user_sf_campaigns_active', 'organization_id', 'is_active'),
+        Index('ix_user_sf_campaigns_status', 'organization_id', 'status'),
+        Index('ix_user_sf_campaigns_type', 'organization_id', 'campaign_type'),
+        Index('ix_user_sf_campaigns_dates', 'organization_id', 'start_date', 'end_date'),
+    )
+
+
+class OrganizationSalesforceCampaignMember(Base):
+    """Salesforce CampaignMember records — links Leads/Contacts to Campaigns."""
+    __tablename__ = "organization_salesforce_campaign_members"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    salesforce_id = Column(String(18), nullable=False)
+    is_deleted = Column(Boolean, default=False)
+
+    # Relationships
+    campaign_id = Column(String(18), nullable=False)
+    campaign_name = Column(String(255))
+    lead_id = Column(String(18))
+    contact_id = Column(String(18))
+    lead_or_contact_id = Column(String(18))
+    lead_or_contact_owner_id = Column(String(18))
+
+    # Status
+    status = Column(String(100))
+    has_responded = Column(Boolean, default=False)
+
+    # Dates
+    first_responded_date = Column(DateTime(timezone=True))
+    created_date = Column(DateTime(timezone=True))
+    last_modified_date = Column(DateTime(timezone=True))
+
+    # Sync metadata
+    synced_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    raw_data = Column(JSONB)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'salesforce_id', name='uq_user_sf_campaign_member'),
+        Index('ix_user_sf_cm_campaign', 'organization_id', 'campaign_id'),
+        Index('ix_user_sf_cm_lead', 'organization_id', 'lead_id'),
+        Index('ix_user_sf_cm_contact', 'organization_id', 'contact_id'),
+    )
+
+
+# =============================================================================
+# SaaS Onboarding Models
+# =============================================================================
+
+class BAAAcceptance(Base):
+    """
+    HIPAA Business Associate Agreement acceptance records.
+
+    Tracks when an organization accepted each version of the BAA,
+    including IP address and user agent for audit purposes.
+    """
+    __tablename__ = "baa_acceptances"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    accepted_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    baa_version = Column(String(20), nullable=False)
+    accepted_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    ip_address = Column(String(45), nullable=True)
+    user_agent = Column(String(500), nullable=True)
+
+    # Relationships
+    organization = relationship("Organization")
+    accepted_by = relationship("User")
+
+    __table_args__ = (
+        Index('ix_baa_org_version', 'organization_id', 'baa_version'),
+    )
+
+    def __repr__(self):
+        return f"<BAAAcceptance(org={self.organization_id}, version='{self.baa_version}')>"
+
+
+class OrganizationInvitation(Base):
+    """
+    Team member invitations for organizations.
+
+    Tracks pending, accepted, expired, and revoked invitations.
+    Tokens are secure random strings used in invitation links.
+    """
+    __tablename__ = "organization_invitations"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    invited_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    email = Column(String(255), nullable=False)
+    role = Column(String(50), nullable=False, default='member')  # admin, member, viewer
+    token = Column(String(64), nullable=False, unique=True, index=True)
+    status = Column(String(20), nullable=False, default='pending')  # pending, accepted, expired, revoked
+    expires_at = Column(DateTime, nullable=False)
+    accepted_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    # Relationships
+    organization = relationship("Organization", back_populates="invitations")
+    invited_by = relationship("User")
+
+    __table_args__ = (
+        Index('ix_invitation_org_status', 'organization_id', 'status'),
+    )
+
+    def __repr__(self):
+        return f"<OrganizationInvitation(org={self.organization_id}, email='{self.email}', status='{self.status}')>"
+
+
+class OrganizationUsageMetric(Base):
+    """
+    Usage metering for organizations.
+
+    Tracks daily/monthly counts of various metrics (AI queries, leads created, etc.)
+    for billing visibility and analytics. Uses PostgreSQL upsert for efficient counting.
+    """
+    __tablename__ = "organization_usage_metrics"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    metric_type = Column(String(50), nullable=False)  # ai_queries, leads_created, api_calls
+    period = Column(String(10), nullable=False)  # daily, monthly
+    period_start = Column(Date, nullable=False)
+    count = Column(Integer, default=0, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'metric_type', 'period', 'period_start',
+                         name='uq_usage_metric_org_type_period'),
+        Index('ix_usage_org_type_period', 'organization_id', 'metric_type', 'period_start'),
+    )
+
+
+# =============================================================================
+# ML Model Versioning & A/B Testing
+# =============================================================================
+
+class MLModelVersion(Base):
+    """
+    DB-backed registry of every trained ML model version.
+
+    Replaces the filesystem-only ACTIVE_VERSION + metadata.json approach.
+    Every save/train operation writes a row here so versions are queryable,
+    auditable, and linkable to A/B tests.
+    """
+    __tablename__ = "ml_model_versions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    model_type = Column(String(50), nullable=False, index=True)
+    # e.g. lead, creative, fatigue, demographic, anomaly, call_prediction, lead_prediction
+    version_string = Column(String(30), nullable=False)
+    # e.g. 1.0.0, 1.1.0_learned
+    status = Column(String(20), nullable=False, default='registered')
+    # training | registered | active | archived | deprecated
+    is_active = Column(Boolean, default=False, nullable=False)
+
+    training_started_at = Column(DateTime, nullable=True)
+    training_completed_at = Column(DateTime, nullable=True)
+    training_duration_seconds = Column(Integer, nullable=True)
+
+    training_params = Column(JSONB, nullable=True)       # hyperparameters used
+    training_data_info = Column(JSONB, nullable=True)    # start_date, end_date, row_count, features
+    metrics = Column(JSONB, nullable=True)               # mae, rmse, r2, auc, f1, precision, recall
+    feature_columns = Column(JSONB, nullable=True)       # ordered list of feature names
+
+    parent_version_id = Column(Integer, ForeignKey("ml_model_versions.id"), nullable=True)
+    feedback_source = Column(String(100), nullable=True)  # ml_change_learnings | manual | scheduled
+
+    model_file_path = Column(String(500), nullable=True)  # ./models/<type>/<version>/ or s3://...
+    model_file_hash = Column(String(64), nullable=True)   # SHA-256 of primary pkl file
+
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="SET NULL"), nullable=True)
+
+    # Self-referential lineage
+    parent_version = relationship("MLModelVersion", remote_side="MLModelVersion.id", foreign_keys="MLModelVersion.parent_version_id")
+
+    # Back-refs from A/B tests
+    ab_tests_as_control = relationship("MLABTest", foreign_keys="MLABTest.control_version_id", back_populates="control_version")
+    ab_tests_as_treatment = relationship("MLABTest", foreign_keys="MLABTest.treatment_version_id", back_populates="treatment_version")
+
+    __table_args__ = (
+        UniqueConstraint('model_type', 'version_string', name='uq_ml_model_type_version'),
+        Index('ix_ml_model_version_type_active', 'model_type', 'is_active'),
+        Index('ix_ml_model_version_status', 'status'),
+        Index('ix_ml_model_version_created_at', 'created_at'),
+    )
+
+    def __repr__(self):
+        return f"<MLModelVersion(type='{self.model_type}', version='{self.version_string}', active={self.is_active})>"
+
+
+class MLABTest(Base):
+    """
+    A/B test configuration and results between two model versions.
+
+    Routes a configurable percentage of prediction traffic to a 'treatment'
+    version while keeping the rest on the 'control' version.  After enough
+    samples are collected, compute_test_results() runs a Welch t-test and
+    records whether the treatment is significantly better.
+    """
+    __tablename__ = "ml_ab_tests"
+
+    id = Column(Integer, primary_key=True, index=True)
+    model_type = Column(String(50), nullable=False, index=True)
+    test_name = Column(String(200), nullable=False)
+    description = Column(Text, nullable=True)
+    status = Column(String(20), nullable=False, default='draft')
+    # draft | running | paused | completed | cancelled
+
+    control_version_id = Column(Integer, ForeignKey("ml_model_versions.id"), nullable=False)
+    treatment_version_id = Column(Integer, ForeignKey("ml_model_versions.id"), nullable=False)
+
+    control_split_pct = Column(Integer, default=50, nullable=False)    # % routed to control
+    treatment_split_pct = Column(Integer, default=50, nullable=False)  # % routed to treatment
+    split_rule = Column(String(30), default='random', nullable=False)
+    # random | by_user_id | by_account_id | canary_percentage
+
+    started_at = Column(DateTime, nullable=True)
+    ended_at = Column(DateTime, nullable=True)
+    min_sample_size = Column(Integer, default=100, nullable=True)
+    primary_metric = Column(String(20), default='mae', nullable=False)
+    # mae | rmse | r2 | auc | f1
+    success_criteria = Column(Text, nullable=True)
+
+    # Results (populated by get_test_results())
+    is_statistically_significant = Column(Boolean, nullable=True)
+    p_value = Column(Float, nullable=True)
+    control_mean = Column(Float, nullable=True)
+    treatment_mean = Column(Float, nullable=True)
+    winner_version_id = Column(Integer, ForeignKey("ml_model_versions.id"), nullable=True)
+
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="SET NULL"), nullable=True)
+
+    control_version = relationship("MLModelVersion", foreign_keys=[control_version_id], back_populates="ab_tests_as_control")
+    treatment_version = relationship("MLModelVersion", foreign_keys=[treatment_version_id], back_populates="ab_tests_as_treatment")
+    winner_version = relationship("MLModelVersion", foreign_keys=[winner_version_id])
+    predictions = relationship("MLPredictionLog", back_populates="ab_test")
+
+    __table_args__ = (
+        Index('ix_ml_ab_test_type_status', 'model_type', 'status'),
+        Index('ix_ml_ab_test_started_at', 'started_at'),
+    )
+
+    def __repr__(self):
+        return f"<MLABTest(id={self.id}, name='{self.test_name}', status='{self.status}')>"
+
+
+class MLPredictionLog(Base):
+    """
+    Per-prediction log used to compute A/B test results post-hoc.
+
+    Predictions are logged at request time with prediction_value only.
+    actual_value is back-filled by the ML feedback loop once the real
+    outcome is known, enabling MAE/RMSE computation per arm.
+    """
+    __tablename__ = "ml_predictions_log"
+
+    id = Column(Integer, primary_key=True, index=True)
+    ab_test_id = Column(Integer, ForeignKey("ml_ab_tests.id"), nullable=True, index=True)
+    model_type = Column(String(50), nullable=False, index=True)
+    model_version_id = Column(Integer, ForeignKey("ml_model_versions.id"), nullable=False, index=True)
+    prediction_timestamp = Column(DateTime, default=datetime.utcnow, index=True)
+
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    account_id = Column(String(50), nullable=True)
+    campaign_id = Column(String(50), nullable=True)
+    ad_id = Column(String(50), nullable=True)
+
+    prediction_value = Column(Float, nullable=False)
+    actual_value = Column(Float, nullable=True)    # back-filled by feedback loop
+    residual = Column(Float, nullable=True)         # actual - predicted
+
+    prediction_input = Column(JSONB, nullable=True)  # input features snapshot (optional)
+
+    ab_test = relationship("MLABTest", back_populates="predictions")
+    model_version = relationship("MLModelVersion")
+
+    __table_args__ = (
+        Index('ix_ml_pred_log_abtest_type_ts', 'ab_test_id', 'model_type', 'prediction_timestamp'),
+        Index('ix_ml_pred_log_version_ts', 'model_version_id', 'prediction_timestamp'),
+    )
+
+    def __repr__(self):
+        return f"<MLPredictionLog(id={self.id}, version_id={self.model_version_id}, pred={self.prediction_value})>"

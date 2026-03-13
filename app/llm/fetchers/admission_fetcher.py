@@ -97,7 +97,7 @@ class AdmissionFetcherMixin:
             for row in crm_rows:
                 cid, cname, leads_count, vob, admits = row
                 spend_row = spend_rows.get(cid)
-                spend_dollars = (spend_row[1] / 1_000_000) if spend_row and spend_row[1] else 0.0
+                spend_dollars = float(spend_row[1]) / 1_000_000 if spend_row and spend_row[1] else 0.0
 
                 cost_per_admit = round(spend_dollars / admits, 2) if admits else None
                 lead_to_admit = round(admits / leads_count * 100, 2) if leads_count else 0

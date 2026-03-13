@@ -4,11 +4,16 @@ Keyword performance data fetcher mixin.
 Handles: fetch_keyword_performance.
 """
 
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 from datetime import date as date_type
 from loguru import logger
 
 from app.models.sqlalchemy_models import KeywordPerformance
+from app.llm.fetchers._outlier_thresholds import (
+    CPA_OUTLIER_THRESHOLD as _CPA_OUTLIER_THRESHOLD,
+    CPC_OUTLIER_THRESHOLD as _CPC_OUTLIER_THRESHOLD,
+    CTR_MAX_VALID as _CTR_MAX_VALID,
+)
 
 
 class KeywordFetcherMixin:
@@ -20,7 +25,7 @@ class KeywordFetcherMixin:
         start_date: date_type,
         end_date: date_type,
         limit: int = 10000
-    ) -> List[Dict]:
+    ) -> Tuple[List[Dict], int]:
         """Fetch keyword performance data aggregated by keyword text.
 
         IMPORTANT: This now aggregates metrics across all dates for each keyword,
@@ -92,6 +97,28 @@ class KeywordFetcherMixin:
                 cpa = cost / conversions if conversions > 0 else None
                 conversion_rate = (conversions / clicks * 100) if clicks > 0 else 0
 
+                # Outlier detection
+                ctr_is_outlier = ctr > _CTR_MAX_VALID
+                cpa_is_outlier = cpa is not None and cpa > _CPA_OUTLIER_THRESHOLD
+                cpc_is_outlier = avg_cpc > _CPC_OUTLIER_THRESHOLD
+
+                if ctr_is_outlier:
+                    logger.warning(
+                        f"[DATA QUALITY] Impossible CTR for keyword '{data['keyword_text']}' "
+                        f"({data['match_type']}): {ctr:.2f}% (clicks={clicks}, impressions={impressions}). Capping at 100%."
+                    )
+                    ctr = 100.0
+                if cpa_is_outlier:
+                    logger.warning(
+                        f"[DATA QUALITY] CPA outlier for keyword '{data['keyword_text']}' "
+                        f"({data['match_type']}): ${cpa:,.2f}. Flagging."
+                    )
+                if cpc_is_outlier:
+                    logger.warning(
+                        f"[DATA QUALITY] CPC outlier for keyword '{data['keyword_text']}' "
+                        f"({data['match_type']}): ${avg_cpc:.2f}. Flagging."
+                    )
+
                 results.append({
                     'campaign_id': data['campaign_id'],
                     'campaign_name': data['campaign_name'],
@@ -108,10 +135,16 @@ class KeywordFetcherMixin:
                     'ctr': round(ctr, 2),
                     'conversion_rate': round(conversion_rate, 2),
                     'average_cpc': round(avg_cpc, 2),
+                    'cpa_is_outlier': cpa_is_outlier,
+                    'ctr_is_outlier': ctr_is_outlier,
+                    'cpc_is_outlier': cpc_is_outlier,
                 })
 
             # Sort by cost DESC to show highest spend keywords first
             results.sort(key=lambda x: x['cost'], reverse=True)
+
+            # Capture true unique count BEFORE applying the row limit
+            total_unique = len(results)
 
             # Apply limit
             results = results[:limit]
@@ -119,15 +152,15 @@ class KeywordFetcherMixin:
             # Log top keywords for debugging
             if results:
                 total_cost = sum(r['cost'] for r in results)
-                logger.info(f"  📊 Aggregated to {len(results)} unique keywords")
+                logger.info(f"  📊 Aggregated to {total_unique} unique keywords (showing top {len(results)})")
                 logger.info(f"  💰 Total keyword cost: ${total_cost:,.2f}")
                 for kw in results[:5]:
                     logger.info(f"    - {kw['keyword_text']}: ${kw['cost']:,.2f} ({kw['conversions']} conv)")
 
             logger.info("=" * 80)
-            return results
+            return results, total_unique
 
         except Exception as e:
             logger.error(f"Error fetching keyword performance: {str(e)}")
             self.db.rollback()
-            return []
+            return [], 0

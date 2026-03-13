@@ -506,7 +506,10 @@ export const Dashboard = () => {
                       <tr
                         key={campaign.campaign_id}
                         className="group hover:bg-cyan-500/5 cursor-pointer transition-all duration-200"
-                        onClick={() => navigate(`/dashboard/campaign/${campaign.campaign_id}`)}
+                        onClick={() => {
+                          const isSaaS = localStorage.getItem('is_saas_user') === 'true'
+                          navigate(isSaaS ? `/saas/campaign/${campaign.campaign_id}` : `/dashboard/campaign/${campaign.campaign_id}`)
+                        }}
                       >
                         <td className="px-6 py-5">
                           <div className="flex items-center gap-3">

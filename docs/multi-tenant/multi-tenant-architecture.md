@@ -203,7 +203,7 @@ organization_id VARCHAR(36) NOT NULL DEFAULT '00000000-0000-4000-a000-0000000000
 ### Complete list of tables with organization_id:
 
 **Google Ads (10):**
-`campaign_performance`, `keyword_performance`, `search_term_performance`, `ad_group_performance`, `ads_performance`, `google_ads_data`, `google_ads_change_events`, `call_level_data`, `conversion_actions`, `change_events`
+`campaign_performance`, `keyword_performance`, `search_term_performance`, `ad_group_performance`, `ads_performance`, `ad_group_performance`, `google_ads_change_events`, `call_level_data`, `conversion_actions`, `change_events`
 
 **CRM (1):**
 `crm_enhancement`

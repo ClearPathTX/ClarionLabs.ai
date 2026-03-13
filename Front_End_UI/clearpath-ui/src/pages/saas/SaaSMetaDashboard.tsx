@@ -165,6 +165,7 @@ export const SaaSMetaDashboard = () => {
       showHomeNav={true}
       homeUrl="/saas/dashboard"
       headerRight={<SaaSProfileButton />}
+      hiddenSections={['interest', 'location', 'cta', 'quality']}
     />
   )
 }

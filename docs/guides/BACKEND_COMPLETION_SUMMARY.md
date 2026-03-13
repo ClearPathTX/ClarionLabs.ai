@@ -32,7 +32,7 @@ Your ClearPath backend is now fully configured with a dual database architecture
 AWS RDS Server: clarion-postgres.cnqa0yi2ao9u.us-east-2.rds.amazonaws.com
 
 ├── clarion_postgres (Marketing Data)
-│   ├── google_ads_data
+│   ├── ad_group_performance
 │   ├── keyword_performance
 │   ├── call_level_data
 │   └── crm_enhancement

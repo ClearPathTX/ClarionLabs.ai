@@ -51,6 +51,7 @@ from app.db.session import get_db
 from app.models.sqlalchemy_models import PowerDialerLead, LeadMessage
 from app.services.salesforce_service import meta_lead_id_variants
 from app.services.org_resolver import CLEARPATH_ORG_ID
+from app.services.lead_duplicate_sync import sync_lead_status_to_duplicates
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 logger = logging.getLogger(__name__)
@@ -354,6 +355,12 @@ async def salesforce_dnc_webhook(
                     )
                     if lead.phone_number:
                         all_blocked_phones.append(lead.phone_number)
+                    # Sync to all duplicates across facilities
+                    sync_lead_status_to_duplicates(
+                        db=db, lead_id=lead.id, phone_number=lead.phone_number,
+                        new_status='do_not_call', reason=reason,
+                        source_facility=lead.facility_name,
+                    )
 
                 continue
 
@@ -385,6 +392,12 @@ async def salesforce_dnc_webhook(
                 )
                 if lead.phone_number:
                     all_blocked_phones.append(lead.phone_number)
+                # Sync to all duplicates across facilities
+                sync_lead_status_to_duplicates(
+                    db=db, lead_id=lead.id, phone_number=lead.phone_number,
+                    new_status='contacted', reason=reason,
+                    source_facility=lead.facility_name,
+                )
 
         db.commit()
 
@@ -601,190 +614,3 @@ async def salesforce_keep_in_dialer_simple(
         )
 
 
-# =============================================================================
-# Salesforce Button → Send Welcome SMS (SOAP XML Endpoint)
-# =============================================================================
-
-@router.post("/send-welcome-sms")
-async def salesforce_send_welcome_sms(
-    request: Request,
-    _auth: str = Depends(verify_salesforce_webhook),
-    db: Session = Depends(get_db),
-):
-    """
-    Salesforce Outbound Message webhook — sends Template 4 (rep outreach SMS) to a lead.
-
-    Triggered when a rep checks a "Send Welcome SMS" checkbox in Salesforce.
-    Parses the SOAP XML, finds the lead by phone, and queues Template 4
-    via the Mac Mini fleet with geographic routing + conversation pinning.
-
-    Always returns 200 with SOAP ACK to prevent Salesforce retries.
-
-    Salesforce Outbound Message setup:
-      - Endpoint URL: https://api.clarionlabs.ai/salesforce/send-welcome-sms?secret=YOUR_SECRET
-      - Fields to send: Id, FirstName, LastName, Phone, MobilePhone, Status
-      - Send Session ID: unchecked
-    """
-    try:
-        body = await request.body()
-        logger.info(f"[SF-SMS-TRIGGER] Received Salesforce Outbound Message ({len(body)} bytes)")
-        logger.debug(f"[SF-SMS-TRIGGER] Raw XML: {body[:2000]}")
-
-        records = parse_salesforce_outbound_message(body)
-        logger.info(f"[SF-SMS-TRIGGER] Parsed {len(records)} notification(s)")
-
-        from app.workers.mac_mini_polling_tasks import get_welcome_message
-        from app.services.location_service import LocationService, LeadLocation
-        from app.services.mac_mini_fleet_service import get_mac_mini_fleet_manager
-
-        queued_count = 0
-        skipped_count = 0
-
-        for record in records:
-            sf_id = record.get('Id', 'unknown')
-            first_name = (record.get('FirstName') or '').strip()
-            last_name = (record.get('LastName') or '').strip()
-            name = f"{first_name} {last_name}".strip()
-
-            # Normalize phone (try Phone first, then MobilePhone)
-            phone_clean = None
-            for field in ['Phone', 'MobilePhone']:
-                raw_phone = record.get(field)
-                if raw_phone:
-                    phone_clean = normalize_phone_to_e164(raw_phone)
-                    if phone_clean:
-                        break
-
-            if not phone_clean:
-                logger.warning(f"[SF-SMS-TRIGGER] No valid phone for SF Lead {sf_id} ({name}), skipping")
-                skipped_count += 1
-                continue
-
-            logger.info(f"[SF-SMS-TRIGGER] Processing SF Lead {sf_id} ({name}): phone={phone_clean}")
-
-            # Find lead in DB
-            lead = (
-                db.query(PowerDialerLead)
-                .filter(PowerDialerLead.phone_number == phone_clean)
-                .order_by(PowerDialerLead.created_at.desc())
-                .first()
-            )
-
-            # Also try 10-digit match if E.164 didn't find it
-            if not lead:
-                ten_digit = phone_clean.replace('+1', '')
-                lead = (
-                    db.query(PowerDialerLead)
-                    .filter(PowerDialerLead.phone_number == ten_digit)
-                    .order_by(PowerDialerLead.created_at.desc())
-                    .first()
-                )
-
-            if not lead:
-                logger.warning(f"[SF-SMS-TRIGGER] No lead found for phone {phone_clean}, SF Lead {sf_id}")
-                skipped_count += 1
-                continue
-
-            org_id = lead.organization_id or CLEARPATH_ORG_ID
-
-            # Duplicate check — skip if any outbound message already exists for this lead
-            existing_msg = (
-                db.query(LeadMessage)
-                .filter(
-                    LeadMessage.lead_id == lead.id,
-                    LeadMessage.direction == 'outbound',
-                    LeadMessage.status.in_(['queued', 'sent', 'delivered']),
-                )
-                .first()
-            )
-            if existing_msg:
-                logger.info(
-                    f"[SF-SMS-TRIGGER] Lead {lead.id} ({name}) already has outbound message "
-                    f"(id={existing_msg.id}, status={existing_msg.status}), skipping duplicate"
-                )
-                skipped_count += 1
-                continue
-
-            # Get Template 4 (Salesforce button message)
-            facility = lead.facility_name or "our facility"
-            lead_first_name = first_name or ((lead.full_name or "").split()[0] if lead.full_name else "")
-
-            message_content, template_type = get_welcome_message(
-                facility_name=facility,
-                first_name=lead_first_name,
-                template_type="salesforce_button",
-                organization_id=org_id,
-                db=db,
-            )
-
-            # Location detection for geographic routing
-            lead_location = LocationService.detect_lead_location(
-                lead_phone=lead.phone_number,
-                lead_address=getattr(lead, 'address', None),
-                form_responses=getattr(lead, 'form_responses', None),
-                lead_city=getattr(lead, 'city', None),
-            )
-
-            # Conversation pinning — use same device if lead has prior messages
-            prior_msg = (
-                db.query(LeadMessage)
-                .filter(
-                    LeadMessage.lead_id == lead.id,
-                    LeadMessage.direction == 'outbound',
-                    LeadMessage.mac_mini_device_id.isnot(None),
-                )
-                .order_by(LeadMessage.created_at.desc())
-                .first()
-            )
-            pinned_device_id = prior_msg.mac_mini_device_id if prior_msg else None
-
-            # Select device
-            fleet = get_mac_mini_fleet_manager()
-            selected = fleet.select_device(
-                lead_location=lead_location,
-                pinned_device_id=pinned_device_id,
-            )
-
-            # Queue message
-            db_message = LeadMessage(
-                lead_id=lead.id,
-                organization_id=org_id,
-                direction='outbound',
-                content=message_content,
-                message_provider='mac_mini',
-                mac_mini_device_id=selected['device_id'],
-                mac_mini_phone_number=selected['from_phone'],
-                status='queued',
-                to_phone=lead.phone_number,
-                routing_type=selected.get('routing_type'),
-                routing_state=selected.get('device_state'),
-                routing_distance_miles=selected.get('distance_miles'),
-                created_at=datetime.utcnow(),
-            )
-            db.add(db_message)
-            queued_count += 1
-
-            logger.info(
-                f"[SF-SMS-TRIGGER] Queued Template 4 for lead {lead.id} ({name}) "
-                f"→ Device {selected['device_id']} ({selected.get('routing_type')})"
-            )
-
-        db.commit()
-
-        logger.info(
-            f"[SF-SMS-TRIGGER] Completed: queued={queued_count}, skipped={skipped_count}"
-        )
-
-    except Exception as e:
-        logger.error(f"[SF-SMS-TRIGGER] Error processing webhook: {e}", exc_info=True)
-        try:
-            db.rollback()
-        except Exception:
-            pass
-
-    # ALWAYS return 200 with SOAP ACK to prevent Salesforce retries
-    return Response(
-        content=SALESFORCE_ACK_RESPONSE,
-        media_type="text/xml",
-        status_code=200,
-    )

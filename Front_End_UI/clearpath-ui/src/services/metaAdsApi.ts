@@ -1,5 +1,6 @@
 import { authApi } from './authApi'
 import { API_URL } from '../config'
+import { apiFetch } from './apiFetch'
 
 // API key must be provided via environment variable - no fallback to prevent accidental exposure
 const API_KEY = import.meta.env.VITE_API_KEY
@@ -264,6 +265,29 @@ export interface CityPerformance {
   impressions: number
 }
 
+export interface RadiusBandPerformance {
+  band: string
+  band_min: number
+  city_count: number
+  leads: number
+  spend: number
+  cpl: number
+  impressions: number
+  percentage: number
+}
+
+export interface DMAPerformance {
+  dma_name: string
+  dma_code: number
+  city_count: number
+  leads: number
+  spend: number
+  cpl: number
+  impressions: number
+  percentage: number
+  is_estimated: boolean
+}
+
 export interface MetaAccount {
   account_id: string
   name: string
@@ -335,7 +359,7 @@ class MetaAdsApiService {
       }
     }
 
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       method: 'GET',
       headers: {
         'Authorization': this.getAuthHeader(),
@@ -388,7 +412,7 @@ class MetaAdsApiService {
     params.append('sort_by', 'leads')
     const url = `${this.baseUrl}/meta/campaigns?${params.toString()}`
 
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       method: 'GET',
       headers: {
         'Authorization': this.getAuthHeader(),
@@ -416,7 +440,7 @@ class MetaAdsApiService {
     params.append('limit', limit.toString())
     const url = `${this.baseUrl}/meta/ads/top/leads?${params.toString()}`
 
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       method: 'GET',
       headers: {
         'Authorization': this.getAuthHeader(),
@@ -436,7 +460,7 @@ class MetaAdsApiService {
     params.append('limit', limit.toString())
     const url = `${this.baseUrl}/meta/ads/top/efficiency?${params.toString()}`
 
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       method: 'GET',
       headers: {
         'Authorization': this.getAuthHeader(),
@@ -488,6 +512,14 @@ class MetaAdsApiService {
     return this.fetch<CityPerformance[]>('/demographics/cities', options)
   }
 
+  async getRadiusBandPerformance(options: MetaApiOptions = {}): Promise<RadiusBandPerformance[]> {
+    return this.fetch<RadiusBandPerformance[]>('/demographics/cities-by-radius', options)
+  }
+
+  async getDMAPerformance(options: MetaApiOptions = {}): Promise<DMAPerformance[]> {
+    return this.fetch<DMAPerformance[]>('/demographics/dma', options)
+  }
+
   async getPerformanceByAudienceType(_options: MetaApiOptions = {}): Promise<DemographicPerformance[]> {
     // Audience type data not available in current schema
     return []
@@ -526,7 +558,7 @@ class MetaAdsApiService {
     params.append('include_visuals', 'true')
     const url = `${this.baseUrl}/meta/ads?${params.toString()}`
 
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       method: 'GET',
       headers: {
         'Authorization': this.getAuthHeader(),
@@ -545,7 +577,7 @@ class MetaAdsApiService {
   async getMediaGallery(accountId: string, limit: number = 50): Promise<MediaGalleryResponse> {
     const url = `${this.baseUrl}/meta/media/gallery/${accountId}?limit=${limit}`
 
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       method: 'GET',
       headers: {
         'Authorization': this.getAuthHeader(),
@@ -564,7 +596,7 @@ class MetaAdsApiService {
   async getS3Status(): Promise<S3StatusResponse> {
     const url = `${this.baseUrl}/meta/media/status`
 
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       method: 'GET',
       headers: {
         'Authorization': this.getAuthHeader(),
@@ -583,7 +615,7 @@ class MetaAdsApiService {
   async getImagePerformance(accountId: string, imageHash: string, days: number = 30): Promise<ImagePerformance> {
     const url = `${this.baseUrl}/meta/image/performance/${accountId}/${imageHash}?days=${days}`
 
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       method: 'GET',
       headers: {
         'Authorization': this.getAuthHeader(),

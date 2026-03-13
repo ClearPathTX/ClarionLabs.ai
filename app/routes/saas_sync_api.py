@@ -19,6 +19,7 @@ from sqlalchemy import and_, func, case, extract
 
 from app.db.session import get_db, activate_rls
 from app.models.sqlalchemy_models import (
+    User,
     OrganizationMember,
     OrganizationMetaAdsAccount,
     OrganizationGoogleAdsAccount,
@@ -27,7 +28,6 @@ from app.models.sqlalchemy_models import (
     DataSyncJob,
 )
 from app.core.saas_security import get_current_saas_user
-from app.models.saas_models import SaaSUser
 
 
 def _get_user_org_id(user_id: int, db: Session) -> str:
@@ -154,7 +154,7 @@ class ConnectionHealthResponse(BaseModel):
 
 @router.get("/status", response_model=SyncStatusResponse)
 async def get_sync_status(
-    current_user: SaaSUser = Depends(get_current_saas_user),
+    current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
     """Get full sync overview: connected accounts with health + recent jobs."""
@@ -186,7 +186,7 @@ async def list_sync_jobs(
     platform: Optional[str] = None,
     status_filter: Optional[str] = None,
     limit: int = 20,
-    current_user: SaaSUser = Depends(get_current_saas_user),
+    current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
     """List sync jobs with optional platform/status filters."""
@@ -206,7 +206,7 @@ async def list_sync_jobs(
 @router.get("/jobs/{job_id}", response_model=SyncJobSummary)
 async def get_sync_job(
     job_id: str,
-    current_user: SaaSUser = Depends(get_current_saas_user),
+    current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
     """Get detailed status of a single sync job."""
@@ -226,7 +226,7 @@ async def get_sync_job(
 @router.post("/trigger", response_model=SyncJobSummary, status_code=201)
 async def trigger_sync(
     request: TriggerSyncRequest,
-    current_user: SaaSUser = Depends(get_current_saas_user),
+    current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
     """
@@ -321,12 +321,21 @@ async def trigger_sync(
 
     logger.info(f"Sync job created: {job.id} ({request.platform}/{request.job_type}) for org {org_id}")
 
+    # Clear this process's AI Analyst cache so the next query fetches fresh
+    # data once the sync pipeline completes. The Redis notify_data_written
+    # signal will handle other FastAPI workers when the pipeline finishes.
+    try:
+        from app.llm.fetch_cache import clear_cache
+        clear_cache()
+    except Exception as exc:
+        logger.debug(f"[FetchCache] clear_cache on trigger_sync failed (non-fatal): {exc}")
+
     return SyncJobSummary.model_validate(job)
 
 
 @router.get("/accounts", response_model=List[ConnectedAccountStatus])
 async def list_connected_accounts(
-    current_user: SaaSUser = Depends(get_current_saas_user),
+    current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
     """List connected ad accounts across all platforms with sync health."""
@@ -336,7 +345,7 @@ async def list_connected_accounts(
 
 @router.get("/metrics", response_model=SyncMetricsResponse)
 async def get_sync_metrics(
-    current_user: SaaSUser = Depends(get_current_saas_user),
+    current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
     """Get aggregated sync metrics for the organization."""
@@ -346,7 +355,7 @@ async def get_sync_metrics(
 
 @router.get("/health", response_model=ConnectionHealthResponse)
 async def get_connection_health(
-    current_user: SaaSUser = Depends(get_current_saas_user),
+    current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
     """Get connection health summary for the tenant's organization."""
@@ -438,7 +447,7 @@ async def get_connection_health(
 async def get_account_sync_history(
     account_id: str,
     limit: int = 20,
-    current_user: SaaSUser = Depends(get_current_saas_user),
+    current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
     """Get sync job history for a specific account."""
@@ -700,3 +709,41 @@ def _evaluate_account_health_tenant(
         last_sync_error=last_sync_error,
         hours_since_sync=hours_since,
     )
+
+
+# =============================================================================
+# Discovery Status Polling
+# =============================================================================
+
+@router.get("/discovery-status")
+async def get_discovery_status(
+    platform: Optional[str] = None,
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Poll discovery status for background account discovery tasks.
+
+    After OAuth callback, Google Ads and GA4 run background discovery.
+    Frontend polls this endpoint to show progress.
+
+    Args:
+        platform: Optional filter — "google_ads", "ga4", or omit for all.
+
+    Returns:
+        Dict with per-platform discovery status (discovering/completed/failed).
+    """
+    org_id = _get_user_org_id(current_user.id, db)
+
+    from app.routes.saas_api import _get_discovery_status
+
+    platforms = [platform] if platform else ["google_ads", "ga4"]
+    result = {}
+    for p in platforms:
+        status_data = _get_discovery_status(org_id, p)
+        if status_data:
+            result[p] = status_data
+        else:
+            result[p] = {"status": "idle", "platform": p}
+
+    return {"discovery": result}

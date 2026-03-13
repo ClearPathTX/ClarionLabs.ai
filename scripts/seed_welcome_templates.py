@@ -55,20 +55,6 @@ TEMPLATES = [
         "is_active": True,
         "priority": 10,
     },
-    {
-        "name": "Salesforce Rep Outreach",
-        "template_type": "salesforce_button",
-        "content": (
-            "Hey, thank you for reaching out to {facility_name} and taking the first step "
-            "toward your recovery. That takes real courage, and we're honored you contacted us.\n\n"
-            "Our team is available Monday\u2013Friday, 10 AM\u20136 PM EST. One of our admissions "
-            "specialists will try calling soon. Is there a best time to reach you?\n\n"
-            "You can reply to this message anytime, and someone will follow up shortly. "
-            "We're here to help."
-        ),
-        "is_active": True,
-        "priority": 20,
-    },
 ]
 
 

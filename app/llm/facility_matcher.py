@@ -15,7 +15,7 @@ from difflib import SequenceMatcher
 from sqlalchemy.orm import Session
 from loguru import logger
 
-from app.models.sqlalchemy_models import GoogleAdsData, CampaignPerformance, MetaAdsAccount
+from app.models.sqlalchemy_models import AdGroupPerformance, CampaignPerformance, OrganizationMetaAdsAccount, OrganizationGoogleAdsAccount
 
 
 def _get_legacy_meta_mappings() -> Dict:
@@ -78,89 +78,38 @@ class FacilityMatcher:
     of truth. Legacy methods are kept for backward compatibility.
     """
 
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, organization_id: Optional[str] = None):
         """
         Initialize the facility matcher.
 
         Args:
             db: SQLAlchemy database session
+            organization_id: SaaS org UUID for per-org registry scoping.
+                             Pass None for the global/internal registry.
         """
         self.db = db
+        self.organization_id = organization_id
         self._campaign_cache = None
-        self._meta_account_cache = None
         self._registry = None  # Lazy-loaded FacilityRegistry
-        logger.info("FacilityMatcher initialized")
+        logger.info(f"FacilityMatcher initialized (org={organization_id or 'global'})")
 
     @property
     def registry(self):
-        """Get or create FacilityRegistry instance."""
+        """Get or create org-scoped FacilityRegistry instance."""
         if self._registry is None:
             from app.llm.facility_registry import FacilityRegistry
-            self._registry = FacilityRegistry.get_instance(self.db)
+            self._registry = FacilityRegistry.get_instance(self.db, organization_id=self.organization_id)
         return self._registry
-
-    def _get_meta_accounts_from_db(self) -> Dict[str, Dict]:
-        """
-        Load Meta accounts from database with caching.
-
-        Returns:
-            Dict mapping lowercase name variations to account info.
-            Falls back to hardcoded META_ACCOUNT_MAPPINGS on error.
-        """
-        if self._meta_account_cache is not None:
-            return self._meta_account_cache
-
-        try:
-            accounts = self.db.query(MetaAdsAccount).all()
-
-            if not accounts:
-                logger.warning("No Meta accounts found in database, using hardcoded fallback")
-                self._meta_account_cache = META_ACCOUNT_MAPPINGS
-                return self._meta_account_cache
-
-            # Build mapping with multiple name variations for fuzzy matching
-            mapping = {}
-            for acc in accounts:
-                account_data = {
-                    "account_id": acc.account_id,
-                    "name": acc.name
-                }
-
-                # Add exact name (lowercase)
-                name_lower = acc.name.lower()
-                mapping[name_lower] = account_data
-
-                # Add normalized version (no spaces/special chars)
-                normalized = name_lower.replace(" ", "").replace("-", "").replace("_", "")
-                mapping[normalized] = account_data
-
-                # Add common short versions (first two words)
-                words = name_lower.split()
-                if len(words) >= 2:
-                    mapping[" ".join(words[:2])] = account_data
-                if len(words) >= 1:
-                    mapping[words[0]] = account_data
-
-            # Merge with hardcoded for any manual aliases not in DB
-            for key, value in META_ACCOUNT_MAPPINGS.items():
-                if key not in mapping:
-                    mapping[key] = value
-
-            self._meta_account_cache = mapping
-            logger.info(f"Loaded {len(accounts)} Meta accounts from database ({len(mapping)} name variations)")
-            return self._meta_account_cache
-
-        except Exception as e:
-            logger.error(f"Error loading Meta accounts from DB: {e}, using hardcoded fallback")
-            self._meta_account_cache = META_ACCOUNT_MAPPINGS
-            return self._meta_account_cache
 
     def match_facilities(self, facility_names: List[str]) -> List[Dict]:
         """
         Match facility names to campaign IDs and names.
 
         Returns ALL matching campaigns above the confidence threshold,
-        not just the best match.
+        not just the best match.  Also expands results to include every
+        campaign that shares the same Google Ads customer_id as a matched
+        campaign, so generically-named campaigns like "Competitor Campaign"
+        are correctly attributed to the right facility.
 
         Args:
             facility_names: List of facility names from query
@@ -174,18 +123,62 @@ class FacilityMatcher:
         # Get all unique campaigns from database
         campaigns = self._get_all_campaigns()
 
+        # Build customer_id → [all campaigns] index for fast expansion
+        customer_campaigns: Dict[int, List[Dict]] = {}
+        for c in campaigns:
+            cid = c.get('customer_id')
+            if cid:
+                customer_campaigns.setdefault(cid, []).append(c)
+
+        # Also check OrganizationGoogleAdsAccount so facility names that
+        # don't appear in any campaign name can still be resolved via
+        # the account's customer_name field.
+        try:
+            gads_accounts = self.db.query(
+                OrganizationGoogleAdsAccount.customer_id,
+                OrganizationGoogleAdsAccount.customer_name,
+            ).filter(OrganizationGoogleAdsAccount.is_active == True).all()
+            account_name_to_customer: Dict[str, int] = {
+                a.customer_name.lower(): a.customer_id
+                for a in gads_accounts if a.customer_name
+            }
+        except Exception:
+            account_name_to_customer = {}
+
         matched_campaigns = []
         seen_campaign_ids = set()
 
         for facility_name in facility_names:
-            # Find ALL matches, not just the best one
+            # 1. Name-based fuzzy match against campaign names
             all_matches = self._find_all_matches(facility_name, campaigns)
 
+            # 2. If no name match, try matching against Google Ads account names
+            if not all_matches:
+                fname_lower = facility_name.lower()
+                for acct_name, cust_id in account_name_to_customer.items():
+                    if fname_lower in acct_name or acct_name in fname_lower:
+                        for c in customer_campaigns.get(cust_id, []):
+                            all_matches.append({**c, 'confidence': 0.85, 'match_type': 'customer_name'})
+                        break
+
             for match in all_matches:
-                # Avoid duplicate campaign IDs
                 if match['campaign_id'] not in seen_campaign_ids:
                     matched_campaigns.append(match)
                     seen_campaign_ids.add(match['campaign_id'])
+
+            # 3. Expand: add all other campaigns sharing the same customer_id
+            matched_customer_ids = {
+                m.get('customer_id') for m in all_matches if m.get('customer_id')
+            }
+            for cust_id in matched_customer_ids:
+                for sibling in customer_campaigns.get(cust_id, []):
+                    if sibling['campaign_id'] not in seen_campaign_ids:
+                        matched_campaigns.append({
+                            **sibling,
+                            'confidence': 0.85,
+                            'match_type': 'same_account',
+                        })
+                        seen_campaign_ids.add(sibling['campaign_id'])
 
         return matched_campaigns
 
@@ -215,23 +208,30 @@ class FacilityMatcher:
         ]
 
         try:
-            # Try campaign_performance first (has more data), fallback to google_ads_data
+            # Fetch from ad_group_performance to capture customer_id per campaign
+            campaigns = self.db.query(
+                AdGroupPerformance.campaign_id,
+                AdGroupPerformance.campaign_name,
+                AdGroupPerformance.customer_id,
+            ).distinct().all()
+
+            # Also try campaign_performance for any campaigns not in ad_group_performance
             try:
-                campaigns = self.db.query(
+                cp_campaigns = self.db.query(
                     CampaignPerformance.campaign_id,
-                    CampaignPerformance.campaign_name
+                    CampaignPerformance.campaign_name,
                 ).distinct().all()
-            except:
-                # Fallback to google_ads_data if campaign_performance doesn't exist
-                campaigns = self.db.query(
-                    GoogleAdsData.campaign_id,
-                    GoogleAdsData.campaign_name
-                ).distinct().all()
+                cp_ids = {c.campaign_id for c in campaigns}
+                extra = [c for c in cp_campaigns if c.campaign_id not in cp_ids]
+                campaigns = list(campaigns) + extra
+            except Exception:
+                pass
 
             db_campaigns = [
                 {
                     'campaign_id': c.campaign_id,
-                    'campaign_name': c.campaign_name
+                    'campaign_name': c.campaign_name,
+                    'customer_id': getattr(c, 'customer_id', None),
                 }
                 for c in campaigns if c.campaign_name
             ]
@@ -567,7 +567,10 @@ class FacilityMatcher:
         """
         Match facility names to Meta ad account IDs.
 
-        Now uses database-driven mappings with hardcoded fallback.
+        Uses the org-scoped FacilityRegistry for all matching — no cross-tenant
+        account leakage. Resolves via smart lookup (abbreviation priority →
+        exact variation → fuzzy). Handles multi-account facilities correctly
+        (e.g. a facility with 2 Meta accounts returns 2 entries).
 
         Args:
             facility_names: List of facility names from query
@@ -578,49 +581,34 @@ class FacilityMatcher:
         if not facility_names:
             return []
 
-        # Get accounts from database (with caching)
-        account_mappings = self._get_meta_accounts_from_db()
+        from app.llm.facility_registry import Platform
 
         matched_accounts = []
+        seen_account_ids: set = set()
 
         for name in facility_names:
-            name_lower = name.lower().strip()
-
-            # Direct match in account mappings
-            if name_lower in account_mappings:
-                matched_accounts.append({
-                    **account_mappings[name_lower],
-                    "matched_name": name,
-                    "confidence": 1.0,
-                    "match_type": "exact"
-                })
-                logger.info(f"Exact Meta match for '{name}': {account_mappings[name_lower]['name']}")
+            result = self.registry.find_facility_smart(name, platform=Platform.META)
+            if not result:
+                logger.warning(f"No Meta account match found for '{name}'")
                 continue
 
-            # Fuzzy match against all known Meta account names
-            best_match = None
-            best_score = 0.0
+            facility_mapping, confidence = result
+            match_type = self._determine_match_type(confidence)
 
-            for key, value in account_mappings.items():
-                score = self._calculate_similarity(name_lower, key)
-                if score > best_score:
-                    best_score = score
-                    best_match = {
-                        **value,
+            for account_id in facility_mapping.meta_account_ids:
+                if account_id not in seen_account_ids:
+                    seen_account_ids.add(account_id)
+                    matched_accounts.append({
+                        "account_id": account_id,
+                        "name": facility_mapping.canonical_name,
                         "matched_name": name,
-                        "confidence": round(score, 2),
-                        "match_type": self._determine_match_type(score)
-                    }
-
-            # Only add if confidence is above threshold
-            if best_match and best_score >= 0.6:
-                matched_accounts.append(best_match)
-                logger.info(
-                    f"Fuzzy Meta match for '{name}': {best_match['name']} "
-                    f"(confidence: {best_score:.2f})"
-                )
-            else:
-                logger.warning(f"No Meta account match found for '{name}'")
+                        "confidence": round(confidence, 2),
+                        "match_type": match_type,
+                    })
+                    logger.info(
+                        f"Meta match: '{name}' → '{facility_mapping.canonical_name}' "
+                        f"(account={account_id}, confidence={confidence:.2f})"
+                    )
 
         return matched_accounts
 
@@ -642,12 +630,14 @@ class FacilityMatcher:
 
         # Fallback: Try database
         try:
-            accounts = self.db.query(MetaAdsAccount).all()
+            accounts = self.db.query(OrganizationMetaAdsAccount).filter(
+                OrganizationMetaAdsAccount.is_active == True
+            ).all()
             if accounts:
                 return [
                     {
                         "account_id": acc.account_id,
-                        "name": acc.name
+                        "name": acc.account_name
                     }
                     for acc in accounts
                 ]
