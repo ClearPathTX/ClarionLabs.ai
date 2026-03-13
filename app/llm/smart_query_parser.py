@@ -379,6 +379,7 @@ JSON SCHEMA:
    - "what campaigns are active" / "what's currently running" / "what's live"
    - "give me an overview" / "show me everything" / "what's my setup"
    - "how many campaigns" / "how many ads"
+   - "how many leads" / "how many leads from meta" / "how many meta leads" / "total leads" / "lead count"
    → facilities: [], ambiguity: null, confidence: 0.85
 
    KNOWN ABBREVIATIONS (match these to full names):
@@ -454,7 +455,11 @@ EXAMPLES:
 - "Show me performance" → facilities: [], ambiguity: "facility", confidence: 0.5
 - "which account has a creative named Image Ad 5" → intent: "search", search_type: "creative", search_term: "Image Ad 5", facilities: [], ambiguity: null
 - "find the campaign called Summer Promo" → intent: "search", search_type: "campaign", search_term: "Summer Promo"
-- "where is the ad named Lead Gen V2" → intent: "search", search_type: "ad", search_term: "Lead Gen V2\""""
+- "where is the ad named Lead Gen V2" → intent: "search", search_type: "ad", search_term: "Lead Gen V2"
+- "how many leads from meta" → facilities: [], ambiguity: null, confidence: 0.85, date_range.value: "last_30_days", metrics: ["leads"]
+- "how many meta leads from yesterday" → facilities: [], ambiguity: null, confidence: 0.9, date_range.value: "yesterday", metrics: ["leads"]
+- "total leads this month" → facilities: [], ambiguity: null, confidence: 0.85, date_range.value: "this_month", metrics: ["leads"]
+- "how many leads did we get last week" → facilities: [], ambiguity: null, confidence: 0.85, date_range.value: "last_7_days", metrics: ["leads"]\""""
 
 # Platform-specific metric configurations
 PLATFORM_METRICS = {

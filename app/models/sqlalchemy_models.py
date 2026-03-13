@@ -1826,6 +1826,40 @@ class MetaAdsImage(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class MetaAdsVideo(Base):
+    """Meta Ads - videos downloaded from Meta and stored in S3.
+
+    Table is owned/populated by the Meta Ads Pipeline codebase.
+    ORM model here for read-only queries from this repo.
+    Thumbnails stored at: thumbnails/{account_id}/{video_id}_thumb.jpg
+    """
+    __tablename__ = "meta_ads_videos"
+
+    organization_id = Column(
+        String(36),
+        ForeignKey('organizations.id'),
+        primary_key=True,
+        nullable=False,
+        server_default='00000000-0000-4000-a000-000000000001',
+        index=True,
+    )
+    video_id = Column(String(50), primary_key=True, index=True)
+    account_id = Column(String(50), nullable=False, index=True)
+    title = Column(String(500), nullable=True)
+    description = Column(Text, nullable=True)
+    length_seconds = Column(Float, nullable=True)
+    format = Column(String(50), nullable=True)
+    width = Column(Integer, nullable=True)
+    height = Column(Integer, nullable=True)
+    s3_thumbnail_path = Column(Text, nullable=True)
+    s3_video_path = Column(Text, nullable=True)
+    thumbnail_url = Column(Text, nullable=True)
+    download_status = Column(String(20), nullable=True, index=True)  # 'success', 'failed', 'pending'
+    meta_created_time = Column(DateTime, nullable=True)
+    downloaded_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
 class MetaAdsAd(Base):
     """Meta Ads - individual ads"""
     __tablename__ = "meta_ads_ads"
@@ -4398,3 +4432,164 @@ class OrganizationUsageMetric(Base):
                          name='uq_usage_metric_org_type_period'),
         Index('ix_usage_org_type_period', 'organization_id', 'metric_type', 'period_start'),
     )
+
+
+# =============================================================================
+# ML Model Versioning & A/B Testing
+# =============================================================================
+
+class MLModelVersion(Base):
+    """
+    DB-backed registry of every trained ML model version.
+
+    Replaces the filesystem-only ACTIVE_VERSION + metadata.json approach.
+    Every save/train operation writes a row here so versions are queryable,
+    auditable, and linkable to A/B tests.
+    """
+    __tablename__ = "ml_model_versions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    model_type = Column(String(50), nullable=False, index=True)
+    # e.g. lead, creative, fatigue, demographic, anomaly, call_prediction, lead_prediction
+    version_string = Column(String(30), nullable=False)
+    # e.g. 1.0.0, 1.1.0_learned
+    status = Column(String(20), nullable=False, default='registered')
+    # training | registered | active | archived | deprecated
+    is_active = Column(Boolean, default=False, nullable=False)
+
+    training_started_at = Column(DateTime, nullable=True)
+    training_completed_at = Column(DateTime, nullable=True)
+    training_duration_seconds = Column(Integer, nullable=True)
+
+    training_params = Column(JSONB, nullable=True)       # hyperparameters used
+    training_data_info = Column(JSONB, nullable=True)    # start_date, end_date, row_count, features
+    metrics = Column(JSONB, nullable=True)               # mae, rmse, r2, auc, f1, precision, recall
+    feature_columns = Column(JSONB, nullable=True)       # ordered list of feature names
+
+    parent_version_id = Column(Integer, ForeignKey("ml_model_versions.id"), nullable=True)
+    feedback_source = Column(String(100), nullable=True)  # ml_change_learnings | manual | scheduled
+
+    model_file_path = Column(String(500), nullable=True)  # ./models/<type>/<version>/ or s3://...
+    model_file_hash = Column(String(64), nullable=True)   # SHA-256 of primary pkl file
+
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="SET NULL"), nullable=True)
+
+    # Self-referential lineage
+    parent_version = relationship("MLModelVersion", remote_side="MLModelVersion.id", foreign_keys="MLModelVersion.parent_version_id")
+
+    # Back-refs from A/B tests
+    ab_tests_as_control = relationship("MLABTest", foreign_keys="MLABTest.control_version_id", back_populates="control_version")
+    ab_tests_as_treatment = relationship("MLABTest", foreign_keys="MLABTest.treatment_version_id", back_populates="treatment_version")
+
+    __table_args__ = (
+        UniqueConstraint('model_type', 'version_string', name='uq_ml_model_type_version'),
+        Index('ix_ml_model_version_type_active', 'model_type', 'is_active'),
+        Index('ix_ml_model_version_status', 'status'),
+        Index('ix_ml_model_version_created_at', 'created_at'),
+    )
+
+    def __repr__(self):
+        return f"<MLModelVersion(type='{self.model_type}', version='{self.version_string}', active={self.is_active})>"
+
+
+class MLABTest(Base):
+    """
+    A/B test configuration and results between two model versions.
+
+    Routes a configurable percentage of prediction traffic to a 'treatment'
+    version while keeping the rest on the 'control' version.  After enough
+    samples are collected, compute_test_results() runs a Welch t-test and
+    records whether the treatment is significantly better.
+    """
+    __tablename__ = "ml_ab_tests"
+
+    id = Column(Integer, primary_key=True, index=True)
+    model_type = Column(String(50), nullable=False, index=True)
+    test_name = Column(String(200), nullable=False)
+    description = Column(Text, nullable=True)
+    status = Column(String(20), nullable=False, default='draft')
+    # draft | running | paused | completed | cancelled
+
+    control_version_id = Column(Integer, ForeignKey("ml_model_versions.id"), nullable=False)
+    treatment_version_id = Column(Integer, ForeignKey("ml_model_versions.id"), nullable=False)
+
+    control_split_pct = Column(Integer, default=50, nullable=False)    # % routed to control
+    treatment_split_pct = Column(Integer, default=50, nullable=False)  # % routed to treatment
+    split_rule = Column(String(30), default='random', nullable=False)
+    # random | by_user_id | by_account_id | canary_percentage
+
+    started_at = Column(DateTime, nullable=True)
+    ended_at = Column(DateTime, nullable=True)
+    min_sample_size = Column(Integer, default=100, nullable=True)
+    primary_metric = Column(String(20), default='mae', nullable=False)
+    # mae | rmse | r2 | auc | f1
+    success_criteria = Column(Text, nullable=True)
+
+    # Results (populated by get_test_results())
+    is_statistically_significant = Column(Boolean, nullable=True)
+    p_value = Column(Float, nullable=True)
+    control_mean = Column(Float, nullable=True)
+    treatment_mean = Column(Float, nullable=True)
+    winner_version_id = Column(Integer, ForeignKey("ml_model_versions.id"), nullable=True)
+
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="SET NULL"), nullable=True)
+
+    control_version = relationship("MLModelVersion", foreign_keys=[control_version_id], back_populates="ab_tests_as_control")
+    treatment_version = relationship("MLModelVersion", foreign_keys=[treatment_version_id], back_populates="ab_tests_as_treatment")
+    winner_version = relationship("MLModelVersion", foreign_keys=[winner_version_id])
+    predictions = relationship("MLPredictionLog", back_populates="ab_test")
+
+    __table_args__ = (
+        Index('ix_ml_ab_test_type_status', 'model_type', 'status'),
+        Index('ix_ml_ab_test_started_at', 'started_at'),
+    )
+
+    def __repr__(self):
+        return f"<MLABTest(id={self.id}, name='{self.test_name}', status='{self.status}')>"
+
+
+class MLPredictionLog(Base):
+    """
+    Per-prediction log used to compute A/B test results post-hoc.
+
+    Predictions are logged at request time with prediction_value only.
+    actual_value is back-filled by the ML feedback loop once the real
+    outcome is known, enabling MAE/RMSE computation per arm.
+    """
+    __tablename__ = "ml_predictions_log"
+
+    id = Column(Integer, primary_key=True, index=True)
+    ab_test_id = Column(Integer, ForeignKey("ml_ab_tests.id"), nullable=True, index=True)
+    model_type = Column(String(50), nullable=False, index=True)
+    model_version_id = Column(Integer, ForeignKey("ml_model_versions.id"), nullable=False, index=True)
+    prediction_timestamp = Column(DateTime, default=datetime.utcnow, index=True)
+
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    account_id = Column(String(50), nullable=True)
+    campaign_id = Column(String(50), nullable=True)
+    ad_id = Column(String(50), nullable=True)
+
+    prediction_value = Column(Float, nullable=False)
+    actual_value = Column(Float, nullable=True)    # back-filled by feedback loop
+    residual = Column(Float, nullable=True)         # actual - predicted
+
+    prediction_input = Column(JSONB, nullable=True)  # input features snapshot (optional)
+
+    ab_test = relationship("MLABTest", back_populates="predictions")
+    model_version = relationship("MLModelVersion")
+
+    __table_args__ = (
+        Index('ix_ml_pred_log_abtest_type_ts', 'ab_test_id', 'model_type', 'prediction_timestamp'),
+        Index('ix_ml_pred_log_version_ts', 'model_version_id', 'prediction_timestamp'),
+    )
+
+    def __repr__(self):
+        return f"<MLPredictionLog(id={self.id}, version_id={self.model_version_id}, pred={self.prediction_value})>"

@@ -44,6 +44,7 @@ import type {
   MetaAd,
   DemographicPerformance,
   AgeGenderHeatmap,
+  DayOfWeekHeatmapRow,
   CTAPerformance,
   QualityRanking,
   ProblemAd,
@@ -55,8 +56,10 @@ import type {
   RadiusBandPerformance,
   DMAPerformance,
   MetaAccount,
-  MetaApiOptions
+  MetaApiOptions,
+  CampaignPacingData
 } from '../services/metaAdsApi'
+import type { VideoPerformance } from '../services/saasMetaAdsApi'
 import { USMapChart } from '../components/USMapChart'
 
 type TabType = 'summary' | 'campaigns' | 'audience' | 'creative'
@@ -79,13 +82,16 @@ export interface MetaAdsApiService {
   getPerformanceByLocation(options?: MetaApiOptions): Promise<DemographicPerformance[]>
   getStatePerformance(options?: MetaApiOptions): Promise<StatePerformance[]>
   getCityPerformance(options?: MetaApiOptions): Promise<CityPerformance[]>
+  getDayOfWeekHeatmap(options?: MetaApiOptions): Promise<DayOfWeekHeatmapRow[]>
   getPerformanceByCTA(options?: MetaApiOptions): Promise<CTAPerformance[]>
   getQualityRankings(options?: MetaApiOptions): Promise<QualityRanking[]>
   getMediaGallery(accountId: string, limit?: number): Promise<{ account_id: string; total_images: number; images: MediaGalleryImage[] }>
   getImagePerformance(accountId: string, imageHash: string, days?: number): Promise<ImagePerformance>
+  getVideoCreativeAnalysis?(accountId: string, videoId: string, days?: number): Promise<VideoPerformance>
   getRadiusBandPerformance(options?: MetaApiOptions): Promise<RadiusBandPerformance[]>
   getDMAPerformance(options?: MetaApiOptions): Promise<DMAPerformance[]>
   exportCampaignsToCSV(campaigns: MetaCampaign[], filename?: string): void
+  getPacingData(accountId?: string): Promise<CampaignPacingData[]>
 }
 
 export interface MetaDashboardProps {
@@ -143,6 +149,7 @@ export const MetaDashboard = ({
 
   // Data state - Campaigns & Ads
   const [campaigns, setCampaigns] = useState<MetaCampaign[]>([])
+  const [pacingData, setPacingData] = useState<CampaignPacingData[]>([])
   const [topAdsByLeads, setTopAdsByLeads] = useState<MetaAd[]>([])
   const [topAdsByEfficiency, setTopAdsByEfficiency] = useState<MetaAd[]>([])
   const [problemAds, setProblemAds] = useState<ProblemAd[]>([])
@@ -162,6 +169,7 @@ export const MetaDashboard = ({
   // Data state - Creative
   const [ctaPerformance, setCtaPerformance] = useState<CTAPerformance[]>([])
   const [qualityRankings, setQualityRankings] = useState<QualityRanking[]>([])
+  const [dowHeatmap, setDowHeatmap] = useState<DayOfWeekHeatmapRow[]>([])
 
   // Load accounts on mount
   useEffect(() => {
@@ -261,16 +269,18 @@ export const MetaDashboard = ({
         setTimeSeries(timeSeriesData)
         setTopCampaigns(topCampaignsData)
       } else if (activeTab === 'campaigns') {
-        const [campaignsData, topLeads, topEfficiency, problems] = await Promise.all([
+        const [campaignsData, topLeads, topEfficiency, problems, pacing] = await Promise.all([
           api.getCampaigns(options),
           api.getTopAdsByLeads(options),
           api.getTopAdsByEfficiency(options),
-          api.getProblemAds(options)
+          api.getProblemAds(options),
+          api.getPacingData(selectedAccountId ?? undefined).catch(() => [] as CampaignPacingData[])
         ])
         setCampaigns(campaignsData)
         setTopAdsByLeads(topLeads)
         setTopAdsByEfficiency(topEfficiency)
         setProblemAds(problems)
+        setPacingData(pacing)
       } else if (activeTab === 'audience') {
         const [age, gender, heatmap, interests, locations, states, cities] = await Promise.all([
           api.getPerformanceByAge(options),
@@ -297,12 +307,14 @@ export const MetaDashboard = ({
         setRadiusBandPerformance(radiusBands)
         setDmaPerformance(dmas)
       } else if (activeTab === 'creative') {
-        const [cta, quality] = await Promise.all([
+        const [cta, quality, dow] = await Promise.all([
           api.getPerformanceByCTA(options),
-          api.getQualityRankings(options)
+          api.getQualityRankings(options),
+          api.getDayOfWeekHeatmap(options),
         ])
         setCtaPerformance(cta)
         setQualityRankings(quality)
+        setDowHeatmap(dow)
       }
     } catch (err: any) {
       console.error('Error loading Meta dashboard data:', err)
@@ -610,6 +622,7 @@ export const MetaDashboard = ({
             {activeTab === 'campaigns' && (
               <CampaignsTab
                 campaigns={campaigns}
+                pacingData={pacingData}
                 topAdsByLeads={topAdsByLeads}
                 topAdsByEfficiency={topAdsByEfficiency}
                 problemAds={problemAds}
@@ -638,6 +651,7 @@ export const MetaDashboard = ({
               <CreativeTab
                 ctaPerformance={ctaPerformance}
                 qualityRankings={qualityRankings}
+                dowHeatmap={dowHeatmap}
                 selectedAccountId={selectedAccountId}
                 accounts={accounts}
                 apiService={api}
@@ -862,15 +876,116 @@ const ExecutiveSummaryTab = ({ kpis, funnel, timeSeries, topCampaigns }: Executi
 
 interface CampaignsTabProps {
   campaigns: MetaCampaign[]
+  pacingData: CampaignPacingData[]
   topAdsByLeads: MetaAd[]
   topAdsByEfficiency: MetaAd[]
   problemAds: ProblemAd[]
   apiService: MetaAdsApiService
 }
 
-const CampaignsTab = ({ campaigns, topAdsByLeads, topAdsByEfficiency, problemAds, apiService }: CampaignsTabProps) => {
+const PACING_STATUS_CONFIG: Record<string, { label: string; barColor: string; badgeClass: string }> = {
+  on_track:    { label: 'On Track',    barColor: '#10b981', badgeClass: 'bg-green-500/20 text-green-400 border-green-500/30' },
+  underpacing: { label: 'Underpacing', barColor: '#f59e0b', badgeClass: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30' },
+  overpacing:  { label: 'Overpacing',  barColor: '#ef4444', badgeClass: 'bg-red-500/20 text-red-400 border-red-500/30' },
+  no_budget:   { label: 'No Budget',   barColor: '#6b7280', badgeClass: 'bg-gray-500/20 text-gray-400 border-gray-500/30' },
+  paused:      { label: 'Paused',      barColor: '#6b7280', badgeClass: 'bg-gray-500/20 text-gray-400 border-gray-500/30' },
+}
+
+const CampaignsTab = ({ campaigns, pacingData, topAdsByLeads, topAdsByEfficiency, problemAds, apiService }: CampaignsTabProps) => {
+  // Active campaigns shown in main list; paused collapsed below
+  const activePacing = pacingData.filter(c => c.pacing_status !== 'paused')
+  const pausedPacing = pacingData.filter(c => c.pacing_status === 'paused')
+  const dataLabel = pacingData[0]?.data_label ?? 'Latest'
+  const multipleAccounts = new Set(pacingData.map(c => c.account_id)).size > 1
+
   return (
     <div className="space-y-6">
+      {/* Budget Pacing */}
+      {pacingData.length > 0 && (
+        <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-purple-500/30 shadow-lg shadow-purple-500/5">
+          <div className="px-6 py-4 border-b border-purple-500/20 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-purple-500/20 to-pink-500/20 flex items-center justify-center border border-purple-500/30">
+              <DollarSign className="w-5 h-5 text-purple-400" />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-white">Budget Pacing — {dataLabel}</h3>
+              <p className="text-xs text-gray-400">Spend per campaign vs daily budget · Budget data synced from Meta</p>
+            </div>
+          </div>
+          <div className="p-6 space-y-3">
+            {activePacing.map((c) => {
+              const cfg = PACING_STATUS_CONFIG[c.pacing_status] ?? PACING_STATUS_CONFIG.no_budget
+              const hasBudget = c.budget_type !== 'none' && c.budget_amount > 0
+              const barPct = hasBudget ? Math.min(c.pacing_pct, 120) : 100 // solid bar when no budget
+              return (
+                <div key={c.campaign_id} className="bg-navy-700/40 rounded-xl p-4 border border-navy-500/20 hover:border-purple-500/30 transition-colors">
+                  <div className="flex items-center justify-between mb-2 gap-4">
+                    <div className="flex flex-col min-w-0 flex-1">
+                      <span className="text-white text-sm font-medium truncate">{c.campaign_name}</span>
+                      {multipleAccounts && c.account_name && (
+                        <span className="text-xs text-gray-500 truncate">{c.account_name}</span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="text-gray-400 text-xs">
+                        {formatCurrency(c.today_spend)}{hasBudget ? ` / ${formatCurrency(c.budget_amount)}` : ''}
+                      </span>
+                      <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${cfg.badgeClass}`}>
+                        {cfg.label}
+                      </span>
+                    </div>
+                  </div>
+                  {/* Progress bar */}
+                  <div className="relative h-2.5 bg-navy-600/60 rounded-full overflow-hidden">
+                    {/* Expected spend marker (time-of-day line) */}
+                    {c.budget_type === 'daily' && c.expected_pct > 0 && (
+                      <div
+                        className="absolute top-0 bottom-0 w-0.5 bg-white/40 z-10"
+                        style={{ left: `${Math.min(c.expected_pct, 100)}%` }}
+                      />
+                    )}
+                    {/* Actual spend bar */}
+                    <div
+                      className="h-full rounded-full transition-all duration-500"
+                      style={{ width: `${barPct}%`, backgroundColor: cfg.barColor }}
+                    />
+                  </div>
+                  <div className="flex justify-between mt-1.5 text-xs text-gray-500">
+                    <span>{c.pacing_pct.toFixed(1)}% spent</span>
+                    {c.budget_type === 'daily' && c.expected_pct > 0 && (
+                      <span>{c.expected_pct.toFixed(1)}% expected at this hour</span>
+                    )}
+                    <span className="uppercase tracking-wide text-gray-600">{c.budget_type}</span>
+                  </div>
+                </div>
+              )
+            })}
+
+            {/* Collapsed paused section */}
+            {pausedPacing.length > 0 && (
+              <details className="mt-2">
+                <summary className="text-xs text-gray-500 cursor-pointer hover:text-gray-300 transition-colors select-none">
+                  {pausedPacing.length} paused campaign{pausedPacing.length !== 1 ? 's' : ''}
+                </summary>
+                <div className="mt-2 space-y-2">
+                  {pausedPacing.map((c: CampaignPacingData) => {
+                    const cfg = PACING_STATUS_CONFIG[c.pacing_status] ?? PACING_STATUS_CONFIG.paused
+                    return (
+                      <div key={c.campaign_id} className="flex items-center justify-between px-4 py-2 bg-navy-700/20 rounded-lg border border-navy-500/10">
+                        <span className="text-gray-400 text-sm truncate flex-1">{c.campaign_name}</span>
+                        <span className={`ml-4 px-2.5 py-0.5 rounded-full text-xs font-semibold border shrink-0 ${cfg.badgeClass}`}>
+                          {cfg.label}
+                        </span>
+                      </div>
+                    )
+                  })}
+                </div>
+              </details>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Campaign Comparison */}
       <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-cyan-500/30 shadow-lg shadow-cyan-500/5">
         <div className="px-6 py-4 border-b border-cyan-500/20 flex items-center justify-between">
@@ -1532,6 +1647,7 @@ const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, inte
 interface CreativeTabProps {
   ctaPerformance: CTAPerformance[]
   qualityRankings: QualityRanking[]
+  dowHeatmap: DayOfWeekHeatmapRow[]
   selectedAccountId: string | null
   accounts: MetaAccount[]
   apiService: MetaAdsApiService
@@ -1543,12 +1659,13 @@ interface GalleryImage extends MediaGalleryImage {
   account_id: string
 }
 
-const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accounts, apiService, hiddenSections = [] }: CreativeTabProps) => {
+const CreativeTab = ({ ctaPerformance, qualityRankings, dowHeatmap, selectedAccountId, accounts, apiService, hiddenSections = [] }: CreativeTabProps) => {
   const hide = (section: string) => hiddenSections.includes(section)
   const [gallery, setGallery] = useState<GalleryImage[]>([])
   const [galleryLoading, setGalleryLoading] = useState(false)
   const [selectedImage, setSelectedImage] = useState<GalleryImage | null>(null)
   const [imagePerformance, setImagePerformance] = useState<ImagePerformance | null>(null)
+  const [videoPerformance, setVideoPerformance] = useState<import('../services/saasMetaAdsApi').VideoPerformance | null>(null)
   const [performanceLoading, setPerformanceLoading] = useState(false)
 
   // Load gallery when selected account changes
@@ -1556,12 +1673,17 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
     loadGallery()
   }, [selectedAccountId])
 
-  // Load performance when image is selected
+  // Load performance when image/video is selected
   useEffect(() => {
-    if (selectedImage) {
-      loadImagePerformance(selectedImage.image_hash, selectedImage.account_id)
-    } else {
+    if (!selectedImage) {
       setImagePerformance(null)
+      setVideoPerformance(null)
+      return
+    }
+    if (selectedImage.media_type === 'video' && selectedImage.video_id) {
+      loadVideoPerformance(selectedImage.video_id, selectedImage.account_id)
+    } else {
+      loadImagePerformance(selectedImage.image_hash, selectedImage.account_id)
     }
   }, [selectedImage])
 
@@ -1570,21 +1692,17 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
     setGallery([])
     try {
       if (selectedAccountId) {
-        // Load images for selected account
         const response = await apiService.getMediaGallery(selectedAccountId, 100)
-        // Add account_id to each image
         const imagesWithAccount = response.images.map(img => ({
           ...img,
           account_id: selectedAccountId
         }))
         setGallery(imagesWithAccount)
       } else {
-        // Load images from all accounts
         const allImages: GalleryImage[] = []
         for (const acc of accounts) {
           try {
             const response = await apiService.getMediaGallery(acc.account_id, 20)
-            // Add account_id to each image
             const imagesWithAccount = response.images.map(img => ({
               ...img,
               account_id: acc.account_id
@@ -1605,6 +1723,7 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
 
   const loadImagePerformance = async (imageHash: string, accountId: string) => {
     setPerformanceLoading(true)
+    setVideoPerformance(null)
     try {
       const response = await apiService.getImagePerformance(accountId, imageHash, 90)
       setImagePerformance(response)
@@ -1616,13 +1735,96 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
     }
   }
 
+  const loadVideoPerformance = async (videoId: string, accountId: string) => {
+    setPerformanceLoading(true)
+    setImagePerformance(null)
+    try {
+      if (!apiService.getVideoCreativeAnalysis) return
+      const response = await apiService.getVideoCreativeAnalysis(accountId, videoId, 90)
+      setVideoPerformance(response)
+    } catch (err) {
+      console.error('Error loading video performance:', err)
+      setVideoPerformance(null)
+    } finally {
+      setPerformanceLoading(false)
+    }
+  }
+
   // Get current account name for display
   const currentAccountName = selectedAccountId
     ? accounts.find(a => a.account_id === selectedAccountId)?.name
     : 'All Accounts'
 
+  // Build heatmap grid: creative_types as rows, days as columns
+  const DOW_ORDER = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+  const creativeTypes = Array.from(new Set(dowHeatmap.map(r => r.creative_type))).sort()
+  const dowCell = (ctype: string, day: string) =>
+    dowHeatmap.find(r => r.creative_type === ctype && r.day === day)
+  const allCpls = dowHeatmap.filter(r => r.cpl > 0).map(r => r.cpl)
+  const minCpl = allCpls.length ? Math.min(...allCpls) : 0
+  const maxCpl = allCpls.length ? Math.max(...allCpls) : 1
+  const getCplColor = (cpl: number) => {
+    if (cpl === 0) return 'bg-navy-700/40 text-gray-600'
+    const ratio = (cpl - minCpl) / (maxCpl - minCpl + 0.01)
+    if (ratio < 0.33) return 'bg-green-500/30 text-green-300 border border-green-500/30'
+    if (ratio < 0.66) return 'bg-yellow-500/30 text-yellow-300 border border-yellow-500/30'
+    return 'bg-red-500/30 text-red-300 border border-red-500/30'
+  }
+
   return (
     <div className="space-y-6">
+
+      {/* Day-of-Week x Creative Type Heatmap */}
+      {dowHeatmap.length > 0 && (
+        <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-cyan-500/30 shadow-lg shadow-cyan-500/5">
+          <div className="px-6 py-4 border-b border-cyan-500/20 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500/20 to-blue-500/20 flex items-center justify-center border border-cyan-500/30">
+              <BarChart3 className="w-5 h-5 text-cyan-400" />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-white">Creative Performance by Day of Week</h3>
+              <p className="text-xs text-gray-400 mt-0.5">CPL heatmap — green = efficient, red = expensive</p>
+            </div>
+          </div>
+          <div className="p-6 overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr>
+                  <th className="text-left text-gray-400 font-medium pb-3 pr-4">Creative Type</th>
+                  {DOW_ORDER.map(day => (
+                    <th key={day} className="text-center text-gray-400 font-medium pb-3 px-2 min-w-[80px]">{day}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="space-y-1">
+                {creativeTypes.map(ctype => (
+                  <tr key={ctype}>
+                    <td className="text-gray-300 font-medium py-2 pr-4 capitalize whitespace-nowrap">
+                      {ctype.replace(/_/g, ' ')}
+                    </td>
+                    {DOW_ORDER.map(day => {
+                      const cell = dowCell(ctype, day)
+                      return (
+                        <td key={day} className="px-2 py-1 text-center">
+                          {cell ? (
+                            <div className={`rounded-lg px-2 py-2 text-xs font-semibold ${getCplColor(cell.cpl)}`}>
+                              <div>${cell.cpl > 0 ? cell.cpl.toFixed(0) : '—'}</div>
+                              <div className="text-gray-400 font-normal">{cell.leads} leads</div>
+                            </div>
+                          ) : (
+                            <div className="rounded-lg px-2 py-2 bg-navy-700/40 text-gray-600 text-xs">—</div>
+                          )}
+                        </td>
+                      )
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* Creative Gallery */}
       <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-pink-500/30 shadow-lg shadow-pink-500/5">
         <div className="px-6 py-4 border-b border-pink-500/20 flex items-center justify-between">
@@ -1636,8 +1838,13 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
             <span className="text-sm text-gray-400">{currentAccountName}</span>
             <span className="text-sm text-gray-500">•</span>
             <span className="px-3 py-1 rounded-full text-xs font-semibold bg-pink-500/20 text-pink-400 border border-pink-500/30">
-              {gallery.length} images
+              {gallery.filter(i => i.media_type !== 'video').length} images
             </span>
+            {gallery.some(i => i.media_type === 'video') && (
+              <span className="px-3 py-1 rounded-full text-xs font-semibold bg-purple-500/20 text-purple-400 border border-purple-500/30">
+                {gallery.filter(i => i.media_type === 'video').length} videos
+              </span>
+            )}
           </div>
         </div>
         <div className="p-6">
@@ -1649,18 +1856,29 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
               {gallery.map((img) => (
                 <div
-                  key={img.image_hash}
-                  className="relative aspect-square bg-navy-700/50 rounded-xl overflow-hidden cursor-pointer hover:ring-2 hover:ring-pink-500 transition-all group border border-pink-500/10"
+                  key={img.video_id ?? img.image_hash}
+                  className={`relative aspect-square bg-navy-700/50 rounded-xl overflow-hidden cursor-pointer hover:ring-2 transition-all group border ${img.media_type === 'video' ? 'hover:ring-purple-500 border-purple-500/10' : 'hover:ring-pink-500 border-pink-500/10'}`}
                   onClick={() => setSelectedImage(img)}
                 >
                   <img
                     src={img.url}
-                    alt={`Ad creative ${img.image_hash.slice(0, 8)}`}
+                    alt={img.media_type === 'video' ? `Video thumbnail ${img.video_id}` : `Ad creative ${img.image_hash.slice(0, 8)}`}
                     className="w-full h-full object-cover"
                     loading="lazy"
                   />
+                  {img.media_type === 'video' && (
+                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                      <div className="w-10 h-10 rounded-full bg-black/60 flex items-center justify-center">
+                        <svg className="w-5 h-5 text-white ml-0.5" fill="currentColor" viewBox="0 0 24 24">
+                          <path d="M8 5v14l11-7z" />
+                        </svg>
+                      </div>
+                    </div>
+                  )}
                   <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-end p-2">
-                    <span className="text-white text-xs truncate">{img.image_hash.slice(0, 12)}...</span>
+                    <span className="text-white text-xs truncate">
+                      {img.media_type === 'video' ? (img.video_id ?? '').slice(0, 12) : img.image_hash.slice(0, 12)}...
+                    </span>
                   </div>
                 </div>
               ))}
@@ -1689,32 +1907,123 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
             </button>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Image Preview */}
+              {/* Preview */}
               <div className="flex flex-col items-center">
-                <img
-                  src={selectedImage.url}
-                  alt="Ad creative preview"
-                  className="max-w-full max-h-[60vh] object-contain rounded-lg"
-                />
+                <div className="relative">
+                  <img
+                    src={selectedImage.url}
+                    alt="Ad creative preview"
+                    className="max-w-full max-h-[60vh] object-contain rounded-lg"
+                  />
+                  {selectedImage.media_type === 'video' && (
+                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                      <div className="w-16 h-16 rounded-full bg-black/50 flex items-center justify-center">
+                        <svg className="w-8 h-8 text-white ml-1" fill="currentColor" viewBox="0 0 24 24">
+                          <path d="M8 5v14l11-7z" />
+                        </svg>
+                      </div>
+                    </div>
+                  )}
+                </div>
                 <div className="mt-3 text-center text-gray-400 text-sm">
-                  {imagePerformance?.image_name && (
-                    <p className="text-white font-medium mb-1">{imagePerformance.image_name}</p>
+                  {selectedImage.media_type === 'video' ? (
+                    <>
+                      <p className="text-xs mt-1 text-gray-500">Video ID: {selectedImage.video_id}</p>
+                    </>
+                  ) : (
+                    <>
+                      {imagePerformance?.image_name && (
+                        <p className="text-white font-medium mb-1">{imagePerformance.image_name}</p>
+                      )}
+                      {imagePerformance?.width && imagePerformance?.height && (
+                        <p>{imagePerformance.width} x {imagePerformance.height}px</p>
+                      )}
+                      <p className="text-xs mt-1 text-gray-500">Hash: {selectedImage.image_hash}</p>
+                    </>
                   )}
-                  {imagePerformance?.width && imagePerformance?.height && (
-                    <p>{imagePerformance.width} x {imagePerformance.height}px</p>
-                  )}
-                  <p className="text-xs mt-1 text-gray-500">Hash: {selectedImage.image_hash}</p>
                 </div>
               </div>
 
               {/* Performance Data */}
               <div className="bg-navy-800/50 rounded-lg p-6">
-                <h3 className="text-xl font-semibold text-white mb-4">Aggregated Asset Performance</h3>
+                <h3 className="text-xl font-semibold text-white mb-4">
+                  {selectedImage.media_type === 'video' ? 'Video Performance' : 'Aggregated Asset Performance'}
+                </h3>
 
                 {performanceLoading ? (
                   <div className="flex items-center justify-center py-12">
                     <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-cyan-400"></div>
                   </div>
+                ) : selectedImage.media_type === 'video' ? (
+                  videoPerformance ? (
+                    <>
+                      <div className="grid grid-cols-2 gap-4 mb-6">
+                        <div className="bg-navy-700/50 rounded-lg p-4">
+                          <div className="text-gray-400 text-sm">Spend</div>
+                          <div className="text-2xl font-bold text-white">{formatCurrency(videoPerformance.performance.total_spend ?? 0)}</div>
+                        </div>
+                        <div className="bg-navy-700/50 rounded-lg p-4">
+                          <div className="text-gray-400 text-sm">Leads</div>
+                          <div className="text-2xl font-bold text-green-400">{videoPerformance.performance.total_leads ?? 0}</div>
+                        </div>
+                        <div className="bg-navy-700/50 rounded-lg p-4">
+                          <div className="text-gray-400 text-sm">Cost per Lead</div>
+                          <div className="text-2xl font-bold text-blue-400">{formatCurrency(videoPerformance.performance.avg_cpl ?? 0)}</div>
+                        </div>
+                        <div className="bg-navy-700/50 rounded-lg p-4">
+                          <div className="text-gray-400 text-sm">CTR</div>
+                          <div className="text-2xl font-bold text-cyan-400">{(videoPerformance.performance.avg_ctr ?? 0).toFixed(2)}%</div>
+                        </div>
+                      </div>
+                      <div className="border-t border-gray-700 pt-4 mb-4">
+                        <h4 className="text-sm font-medium text-gray-400 mb-3">Video Engagement</h4>
+                        <div className="grid grid-cols-2 gap-3">
+                          <div className="bg-navy-700/30 rounded-lg p-3 text-center">
+                            <div className="text-gray-400 text-xs mb-1">Hook Rate (25%)</div>
+                            <div className="text-lg font-bold text-purple-400">
+                              {videoPerformance.video_engagement.hook_rate != null ? `${(videoPerformance.video_engagement.hook_rate * 100).toFixed(1)}%` : '—'}
+                            </div>
+                          </div>
+                          <div className="bg-navy-700/30 rounded-lg p-3 text-center">
+                            <div className="text-gray-400 text-xs mb-1">Midpoint (50%)</div>
+                            <div className="text-lg font-bold text-purple-400">
+                              {videoPerformance.video_engagement.midpoint_rate != null ? `${(videoPerformance.video_engagement.midpoint_rate * 100).toFixed(1)}%` : '—'}
+                            </div>
+                          </div>
+                          <div className="bg-navy-700/30 rounded-lg p-3 text-center">
+                            <div className="text-gray-400 text-xs mb-1">Completion (100%)</div>
+                            <div className="text-lg font-bold text-green-400">
+                              {videoPerformance.video_engagement.completion_rate != null ? `${(videoPerformance.video_engagement.completion_rate * 100).toFixed(1)}%` : '—'}
+                            </div>
+                          </div>
+                          <div className="bg-navy-700/30 rounded-lg p-3 text-center">
+                            <div className="text-gray-400 text-xs mb-1">ThruPlay Rate</div>
+                            <div className="text-lg font-bold text-green-400">
+                              {videoPerformance.video_engagement.thruplay_rate != null ? `${(videoPerformance.video_engagement.thruplay_rate * 100).toFixed(1)}%` : '—'}
+                            </div>
+                          </div>
+                        </div>
+                        {videoPerformance.video_engagement.avg_watch_seconds != null && (
+                          <div className="mt-3 text-center">
+                            <span className="text-gray-400 text-sm">Avg Watch Time: </span>
+                            <span className="text-white font-semibold">{videoPerformance.video_engagement.avg_watch_seconds.toFixed(1)}s</span>
+                          </div>
+                        )}
+                      </div>
+                      <div className="border-t border-gray-700 pt-4">
+                        <div className="flex items-center justify-between">
+                          <span className="text-gray-400 text-sm">Ads using this video</span>
+                          <span className="text-cyan-400 font-semibold">{videoPerformance.performance.ads_using_video ?? 0}</span>
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="text-center py-8">
+                      <AlertCircle className="w-12 h-12 mx-auto mb-3 text-yellow-500 opacity-70" />
+                      <p className="text-yellow-400 font-semibold mb-2">No Video Data</p>
+                      <p className="text-gray-400 text-sm">Performance data for this video hasn't been analyzed yet.</p>
+                    </div>
+                  )
                 ) : imagePerformance?.has_direct_performance ? (
                   <>
                     {/* Main Metrics */}
