@@ -80,8 +80,8 @@ def backfill_google_ads_for_org(self, saas_org_id: str, customer_id: str, custom
             # Idempotency: if any rows already exist for this org+customer, skip the table.
             existing = db.execute(
                 text(
-                    f"SELECT COUNT(*) FROM {table} "
-                    f"WHERE organization_id = :org_id AND customer_id::text = :cid"
+                    "SELECT COUNT(*) FROM " + table +
+                    " WHERE organization_id = :org_id AND customer_id::text = :cid"
                 ),
                 {"org_id": saas_org_id, "cid": customer_id},
             ).scalar()
@@ -117,12 +117,12 @@ def backfill_google_ads_for_org(self, saas_org_id: str, customer_id: str, custom
 
             result = db.execute(
                 text(
-                    f"INSERT INTO {table} ({insert_cols}) "
-                    f"SELECT {select_cols} "
-                    f"FROM {table} "
-                    f"WHERE organization_id = :internal_org_id "
-                    f"  AND customer_id::text = :cid "
-                    f"ON CONFLICT DO NOTHING"
+                    "INSERT INTO " + table + " (" + insert_cols + ")"
+                    " SELECT " + select_cols +
+                    " FROM " + table +
+                    " WHERE organization_id = :internal_org_id"
+                    " AND customer_id::text = :cid"
+                    " ON CONFLICT DO NOTHING"
                 ),
                 {"internal_org_id": INTERNAL_ORG_ID, "cid": customer_id},
             )
@@ -239,11 +239,11 @@ def backfill_crm_for_org(self, saas_org_id: str, facility_name: str):
 
             result = db.execute(
                 text(
-                    f"INSERT INTO power_dialer_leads ({insert_cols}) "
-                    f"SELECT {select_cols} FROM power_dialer_leads "
-                    f"WHERE organization_id = :internal_org_id "
-                    f"  AND facility_name = :fname "
-                    f"ON CONFLICT DO NOTHING"
+                    "INSERT INTO power_dialer_leads (" + insert_cols + ")"
+                    " SELECT " + select_cols + " FROM power_dialer_leads"
+                    " WHERE organization_id = :internal_org_id"
+                    " AND facility_name = :fname"
+                    " ON CONFLICT DO NOTHING"
                 ),
                 {"internal_org_id": INTERNAL_ORG_ID, "fname": facility_name},
             )
@@ -301,22 +301,22 @@ def backfill_crm_for_org(self, saas_org_id: str, facility_name: str):
             if org_campaign_ids:
                 result = db.execute(
                     text(
-                        f"INSERT INTO crm_enhancement ({insert_cols}) "
-                        f"SELECT {select_cols} FROM crm_enhancement "
-                        f"WHERE organization_id = :internal_org_id "
-                        f"  AND (facility_name = :fname OR campaign_id = ANY(:cids)) "
-                        f"ON CONFLICT DO NOTHING"
+                        "INSERT INTO crm_enhancement (" + insert_cols + ")"
+                        " SELECT " + select_cols + " FROM crm_enhancement"
+                        " WHERE organization_id = :internal_org_id"
+                        " AND (facility_name = :fname OR campaign_id = ANY(:cids))"
+                        " ON CONFLICT DO NOTHING"
                     ),
                     {"internal_org_id": INTERNAL_ORG_ID, "fname": facility_name, "cids": org_campaign_ids},
                 )
             else:
                 result = db.execute(
                     text(
-                        f"INSERT INTO crm_enhancement ({insert_cols}) "
-                        f"SELECT {select_cols} FROM crm_enhancement "
-                        f"WHERE organization_id = :internal_org_id "
-                        f"  AND facility_name = :fname "
-                        f"ON CONFLICT DO NOTHING"
+                        "INSERT INTO crm_enhancement (" + insert_cols + ")"
+                        " SELECT " + select_cols + " FROM crm_enhancement"
+                        " WHERE organization_id = :internal_org_id"
+                        " AND facility_name = :fname"
+                        " ON CONFLICT DO NOTHING"
                     ),
                     {"internal_org_id": INTERNAL_ORG_ID, "fname": facility_name},
                 )
@@ -419,20 +419,20 @@ def retag_sentinel_campaign_performance(self):
             )
 
             # Copy sentinel rows that don't already exist under the SaaS org.
-            result = db.execute(text(f"""
-                INSERT INTO campaign_performance ({insert_cols})
-                SELECT {select_cols}
-                FROM campaign_performance src
-                WHERE src.customer_id = :cid
-                  AND src.organization_id = :sentinel
-                  AND NOT EXISTS (
-                      SELECT 1 FROM campaign_performance dst
-                      WHERE dst.customer_id = src.customer_id
-                        AND dst.campaign_id = src.campaign_id
-                        AND dst.date = src.date
-                        AND dst.organization_id = :org_id
-                  )
-            """), {"cid": customer_id, "sentinel": INTERNAL_ORG_ID, "org_id": org_id})
+            result = db.execute(text(
+                "INSERT INTO campaign_performance (" + insert_cols + ")"
+                " SELECT " + select_cols +
+                " FROM campaign_performance src"
+                " WHERE src.customer_id = :cid"
+                " AND src.organization_id = :sentinel"
+                " AND NOT EXISTS ("
+                " SELECT 1 FROM campaign_performance dst"
+                " WHERE dst.customer_id = src.customer_id"
+                " AND dst.campaign_id = src.campaign_id"
+                " AND dst.date = src.date"
+                " AND dst.organization_id = :org_id"
+                ")"
+            ), {"cid": customer_id, "sentinel": INTERNAL_ORG_ID, "org_id": org_id})
             total_copied += result.rowcount
 
             # Count how many sentinel rows were already duplicated (for logging)

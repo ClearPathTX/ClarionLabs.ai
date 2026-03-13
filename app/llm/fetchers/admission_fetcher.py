@@ -172,40 +172,41 @@ class AdmissionFetcherMixin:
             # Best path: CRM.gclid -> CallLevelData.gclid -> CallLevelData.keyword
             from sqlalchemy import text as sa_text
 
+            campaign_clause = " AND crm.campaign_id = ANY(:campaign_ids)" if campaign_ids else ""
+            org_filter_crm = ""
+            org_filter_cld = ""
             params = {
                 "start_date": start_date,
                 "end_date": end_date,
             }
-            campaign_filter = ""
-            org_filter_crm = ""
-            org_filter_cld = ""
             if campaign_ids:
-                campaign_filter = "AND crm.campaign_id = ANY(:campaign_ids)"
                 params["campaign_ids"] = campaign_ids
             if getattr(self, 'organization_id', None):
-                org_filter_crm = "AND crm.organization_id = :org_id"
-                org_filter_cld = "AND cld.organization_id = :org_id"
+                org_filter_crm = " AND crm.organization_id = :org_id"
+                org_filter_cld = " AND cld.organization_id = :org_id"
                 params["org_id"] = self.organization_id
 
-            rows = self.db.execute(sa_text(f"""
-                SELECT
-                    cld.keyword,
-                    COUNT(DISTINCT crm.id) AS total_leads,
-                    COUNT(DISTINCT CASE WHEN crm.admitted = true THEN crm.id END) AS admitted,
-                    COUNT(DISTINCT CASE WHEN crm.vob_verified = true THEN crm.id END) AS vob_verified
-                FROM crm_enhancement crm
-                JOIN call_level_data cld ON crm.gclid = cld.gclid {org_filter_cld}
-                WHERE crm.lead_created_at >= :start_date
-                  AND crm.lead_created_at <= :end_date
-                  AND cld.keyword IS NOT NULL
-                  AND cld.keyword != ''
-                  AND crm.gclid IS NOT NULL
-                  {campaign_filter}
-                  {org_filter_crm}
-                GROUP BY cld.keyword
-                ORDER BY admitted DESC, total_leads DESC
-                LIMIT 50
-            """), params).fetchall()
+            query_str = (
+                "SELECT"
+                " cld.keyword,"
+                " COUNT(DISTINCT crm.id) AS total_leads,"
+                " COUNT(DISTINCT CASE WHEN crm.admitted = true THEN crm.id END) AS admitted,"
+                " COUNT(DISTINCT CASE WHEN crm.vob_verified = true THEN crm.id END) AS vob_verified"
+                " FROM crm_enhancement crm"
+                " JOIN call_level_data cld ON crm.gclid = cld.gclid"
+                + org_filter_cld +
+                " WHERE crm.lead_created_at >= :start_date"
+                " AND crm.lead_created_at <= :end_date"
+                " AND cld.keyword IS NOT NULL"
+                " AND cld.keyword != ''"
+                " AND crm.gclid IS NOT NULL"
+                + campaign_clause
+                + org_filter_crm +
+                " GROUP BY cld.keyword"
+                " ORDER BY admitted DESC, total_leads DESC"
+                " LIMIT 50"
+            )
+            rows = self.db.execute(sa_text(query_str), params).fetchall()
 
             results = []
             for row in rows:

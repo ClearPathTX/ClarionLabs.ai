@@ -36,13 +36,13 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 # Pydantic models for request/response
 class UserRegister(BaseModel):
-    email: EmailStr
+    email: EmailStr = Field(..., max_length=254)
     password: str = Field(..., min_length=8, max_length=100)
     full_name: Optional[str] = None
 
 
 class UserLogin(BaseModel):
-    email: EmailStr
+    email: EmailStr = Field(..., max_length=254)
     password: str
     captcha_token: Optional[str] = None
 
@@ -77,7 +77,7 @@ class PasswordChange(BaseModel):
 
 # Password Reset Models
 class ForgotPasswordRequest(BaseModel):
-    email: EmailStr
+    email: EmailStr = Field(..., max_length=254)
 
 
 class ForgotPasswordResponse(BaseModel):
@@ -1039,7 +1039,7 @@ async def initialize_default_services(
 
 class CreateRepAccount(BaseModel):
     """Request to create a rep account (dialer-only access)"""
-    email: EmailStr
+    email: EmailStr = Field(..., max_length=254)
     password: str = Field(..., min_length=8, max_length=100)
     full_name: str
 

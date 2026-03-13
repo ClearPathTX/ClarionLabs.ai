@@ -377,6 +377,7 @@ class CallFetcherMixin:
 
             logger.info("Fetching call attribution chains")
 
+            campaign_clause = " AND cld.campaign_id = ANY(:campaign_ids)" if campaign_ids else ""
             org_filter_cld = ""
             org_filter_crm = ""
             params = {
@@ -386,32 +387,34 @@ class CallFetcherMixin:
             if campaign_ids:
                 params["campaign_ids"] = campaign_ids
             if getattr(self, 'organization_id', None):
-                org_filter_cld = "AND cld.organization_id = :org_id"
-                org_filter_crm = "AND crm.organization_id = :org_id"
+                org_filter_cld = " AND cld.organization_id = :org_id"
+                org_filter_crm = " AND crm.organization_id = :org_id"
                 params["org_id"] = self.organization_id
 
-            rows = self.db.execute(sa_text(f"""
-                SELECT
-                    cld.keyword,
-                    cld.searchterm,
-                    cld.landing_page_url,
-                    cld.campaign_id,
-                    COUNT(DISTINCT cld.call_id) AS total_calls,
-                    COUNT(DISTINCT crm.id) AS leads_from_calls,
-                    COUNT(DISTINCT CASE WHEN crm.vob_verified = true THEN crm.id END) AS vob_verified,
-                    COUNT(DISTINCT CASE WHEN crm.admitted = true THEN crm.id END) AS admitted,
-                    AVG(cld.call_duration_seconds) AS avg_call_duration
-                FROM call_level_data cld
-                LEFT JOIN crm_enhancement crm ON cld.gclid = crm.gclid AND crm.gclid IS NOT NULL {org_filter_crm}
-                WHERE cld.call_datetime >= :start_date
-                  AND cld.call_datetime < :end_date_exclusive
-                  AND cld.gclid IS NOT NULL
-                  {"AND cld.campaign_id = ANY(:campaign_ids)" if campaign_ids else ""}
-                  {org_filter_cld}
-                GROUP BY cld.keyword, cld.searchterm, cld.landing_page_url, cld.campaign_id
-                ORDER BY admitted DESC, leads_from_calls DESC, total_calls DESC
-                LIMIT 50
-            """), params).fetchall()
+            query_str = (
+                "SELECT"
+                " cld.keyword,"
+                " cld.searchterm,"
+                " cld.landing_page_url,"
+                " cld.campaign_id,"
+                " COUNT(DISTINCT cld.call_id) AS total_calls,"
+                " COUNT(DISTINCT crm.id) AS leads_from_calls,"
+                " COUNT(DISTINCT CASE WHEN crm.vob_verified = true THEN crm.id END) AS vob_verified,"
+                " COUNT(DISTINCT CASE WHEN crm.admitted = true THEN crm.id END) AS admitted,"
+                " AVG(cld.call_duration_seconds) AS avg_call_duration"
+                " FROM call_level_data cld"
+                " LEFT JOIN crm_enhancement crm ON cld.gclid = crm.gclid AND crm.gclid IS NOT NULL"
+                + org_filter_crm +
+                " WHERE cld.call_datetime >= :start_date"
+                " AND cld.call_datetime < :end_date_exclusive"
+                " AND cld.gclid IS NOT NULL"
+                + campaign_clause
+                + org_filter_cld +
+                " GROUP BY cld.keyword, cld.searchterm, cld.landing_page_url, cld.campaign_id"
+                " ORDER BY admitted DESC, leads_from_calls DESC, total_calls DESC"
+                " LIMIT 50"
+            )
+            rows = self.db.execute(sa_text(query_str), params).fetchall()
 
             results = []
             for row in rows:

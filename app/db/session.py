@@ -136,7 +136,7 @@ def activate_rls(db, org_id: str) -> bool:
     """
     if _check_rls_available(db):
         db.execute(text("SET ROLE app_user"))
-        db.execute(text(f"SET app.current_org_id = '{org_id}'"))
+        db.execute(text("SELECT set_config('app.current_org_id', :org_id, true)"), {"org_id": str(org_id)})
         return True
     return False
 
@@ -182,7 +182,7 @@ def get_org_scoped_session(org_id: str):
     try:
         if _check_rls_available(db):
             db.execute(text("SET ROLE app_user"))
-            db.execute(text(f"SET app.current_org_id = '{org_id}'"))
+            db.execute(text("SELECT set_config('app.current_org_id', :org_id, true)"), {"org_id": str(org_id)})
     except Exception as e:
         logger.warning(f"Failed to set RLS for org {org_id}: {e}")
     return db

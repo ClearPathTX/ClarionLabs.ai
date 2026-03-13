@@ -128,7 +128,7 @@ router = APIRouter(prefix="/saas", tags=["SaaS Platform"])
 
 class SaaSRegisterRequest(BaseModel):
     """Registration request schema"""
-    email: EmailStr
+    email: EmailStr = Field(..., max_length=254)
     password: str = Field(..., min_length=8, max_length=128, description="8-128 characters")
     company_name: str = Field(default="", max_length=255)
     first_name: str = Field(..., min_length=1, max_length=100)
@@ -162,7 +162,7 @@ class SaaSRegisterRequest(BaseModel):
 
 class SaaSLoginRequest(BaseModel):
     """Login request schema"""
-    email: EmailStr
+    email: EmailStr = Field(..., max_length=254)
     password: str = Field(..., max_length=128)
 
 
@@ -558,7 +558,7 @@ class VerifyEmailRequest(BaseModel):
 
 class ResendVerificationRequest(BaseModel):
     """Resend verification email request"""
-    email: EmailStr
+    email: EmailStr = Field(..., max_length=254)
 
 
 @router.post("/verify-email")

@@ -1789,25 +1789,6 @@ class MetaAdsCreative(Base):
     )
 
 
-class MetaAdsVideo(Base):
-    """Meta Ads - videos downloaded from Meta and stored in S3"""
-    __tablename__ = "meta_ads_videos"
-
-    organization_id = Column(String(36), ForeignKey('organizations.id'), primary_key=True, nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
-    video_id = Column(String(50), primary_key=True, index=True)
-    account_id = Column(String(50), nullable=False, index=True)
-    title = Column(String(255), nullable=True)
-    s3_path = Column(String(500), nullable=True)
-    thumbnail_s3_path = Column(String(500), nullable=True)
-    original_url = Column(Text, nullable=True)
-    thumbnail_original_url = Column(Text, nullable=True)
-    duration_seconds = Column(Numeric, nullable=True)
-    meta_created_time = Column(DateTime, nullable=True)
-    downloaded_at = Column(DateTime, nullable=True)
-    download_status = Column(String(20), nullable=False, index=True)  # 'success', 'failed', 'pending'
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
-
-
 class MetaAdsImage(Base):
     """Meta Ads - images downloaded from Meta and stored in S3"""
     __tablename__ = "meta_ads_images"

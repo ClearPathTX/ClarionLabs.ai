@@ -43,21 +43,21 @@ class GeographicFetcherMixin:
 
             where_clause = " AND ".join(filters)
 
-            rows = self.db.execute(sa_text(f"""
-                SELECT
-                    g.target_state_name,
-                    g.target_city_name,
-                    SUM(g.impressions) AS impressions,
-                    SUM(g.clicks) AS clicks,
-                    SUM(g.cost_micros) / 1000000.0 AS cost,
-                    SUM(g.conversions) AS conversions,
-                    AVG(g.click_through_rate) AS avg_ctr
-                FROM geographic_performance g
-                WHERE {where_clause}
-                GROUP BY g.target_state_name, g.target_city_name
-                ORDER BY SUM(g.cost_micros) DESC
-                LIMIT 50
-            """), params).fetchall()
+            rows = self.db.execute(sa_text(
+                "SELECT"
+                " g.target_state_name,"
+                " g.target_city_name,"
+                " SUM(g.impressions) AS impressions,"
+                " SUM(g.clicks) AS clicks,"
+                " SUM(g.cost_micros) / 1000000.0 AS cost,"
+                " SUM(g.conversions) AS conversions,"
+                " AVG(g.click_through_rate) AS avg_ctr"
+                " FROM geographic_performance g"
+                " WHERE " + where_clause +
+                " GROUP BY g.target_state_name, g.target_city_name"
+                " ORDER BY SUM(g.cost_micros) DESC"
+                " LIMIT 50"
+            ), params).fetchall()
 
             results = []
             for row in rows:

@@ -94,20 +94,20 @@ def _fetch_change_learnings(
 
         where_tiers = " OR ".join(clauses)
 
-        rows = db.execute(text(f"""
-            SELECT pattern, success_count, avg_impact_score, confidence, learning_tier
-            FROM ml_change_learnings
-            WHERE confidence >= :min_confidence
-              AND ({where_tiers})
-            ORDER BY
-                CASE learning_tier
-                    WHEN 'account' THEN 0
-                    WHEN 'industry' THEN 1
-                    ELSE 2
-                END,
-                avg_impact_score DESC
-            LIMIT :limit
-        """), params).fetchall()
+        rows = db.execute(text(
+            "SELECT pattern, success_count, avg_impact_score, confidence, learning_tier"
+            " FROM ml_change_learnings"
+            " WHERE confidence >= :min_confidence"
+            " AND (" + where_tiers + ")"
+            " ORDER BY"
+            " CASE learning_tier"
+            " WHEN 'account' THEN 0"
+            " WHEN 'industry' THEN 1"
+            " ELSE 2"
+            " END,"
+            " avg_impact_score DESC"
+            " LIMIT :limit"
+        ), params).fetchall()
     else:
         # Fallback: no tier columns (pre-migration 044)
         params = {"min_confidence": min_confidence, "limit": limit}
@@ -162,20 +162,20 @@ def _fetch_search_term_learnings(
 
         where_tiers = " OR ".join(clauses)
 
-        rows = db.execute(text(f"""
-            SELECT pattern, measured_count, avg_impact, confidence, learning_tier
-            FROM search_term_learnings
-            WHERE confidence >= :min_confidence
-              AND ({where_tiers})
-            ORDER BY
-                CASE learning_tier
-                    WHEN 'account' THEN 0
-                    WHEN 'industry' THEN 1
-                    ELSE 2
-                END,
-                avg_impact DESC
-            LIMIT :limit
-        """), params).fetchall()
+        rows = db.execute(text(
+            "SELECT pattern, measured_count, avg_impact, confidence, learning_tier"
+            " FROM search_term_learnings"
+            " WHERE confidence >= :min_confidence"
+            " AND (" + where_tiers + ")"
+            " ORDER BY"
+            " CASE learning_tier"
+            " WHEN 'account' THEN 0"
+            " WHEN 'industry' THEN 1"
+            " ELSE 2"
+            " END,"
+            " avg_impact DESC"
+            " LIMIT :limit"
+        ), params).fetchall()
     else:
         # Fallback: no tier columns
         params = {"min_confidence": min_confidence, "limit": limit}

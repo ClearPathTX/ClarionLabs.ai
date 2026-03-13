@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from loguru import logger
 import json
 
-from app.db.session import get_db
+from app.db.session import get_db, SessionLocal, activate_rls
 from app.core.security import get_current_user
 from app.models.sqlalchemy_models import User
 from app.services.rate_limit_service import rate_limit, RateLimitConfig
@@ -804,33 +804,286 @@ async def analyze_account_images(
             "account_id": account_id,
         }
 
+    # Capture org_id before the request scope closes
+    org_id = ctx.org_id
+
     # Queue background task
     async def analyze_batch():
-        for image_hash in pending_images:
-            try:
-                image_url = None
-                for ext in ['jpg', 'png', 'gif']:
-                    url = get_image_url(account_id, image_hash, ext)
-                    if url:
-                        image_url = url
-                        break
-                if image_url:
-                    result = await analyze_image_from_url(image_url)
-                    if result.get("success"):
-                        flatten_analysis_to_features(result)
-                        logger.info(f"Analyzed image {image_hash}")
-            except Exception as e:
-                logger.error(f"Error analyzing image {image_hash}: {e}")
+        bg_db = SessionLocal()
+        try:
+            activate_rls(bg_db, org_id)
 
-        for video_id in pending_videos:
-            try:
-                thumb_url = get_thumbnail_url_cached(account_id, video_id)
-                if thumb_url:
-                    result = await analyze_video_creative(thumb_url, {})
-                    if result.get("success"):
-                        logger.info(f"Analyzed video thumbnail {video_id}")
-            except Exception as e:
-                logger.error(f"Error analyzing video {video_id}: {e}")
+            for image_hash in pending_images:
+                try:
+                    image_url = None
+                    for ext in ['jpg', 'png', 'gif']:
+                        url = get_image_url(account_id, image_hash, ext)
+                        if url:
+                            image_url = url
+                            break
+                    if not image_url:
+                        continue
+
+                    result = await analyze_image_from_url(image_url)
+                    if not result.get("success"):
+                        continue
+
+                    features = flatten_analysis_to_features(result)
+
+                    perf = bg_db.execute(text("""
+                        SELECT
+                            AVG(i.cpl) as avg_cpl,
+                            AVG(i.ctr) as avg_ctr,
+                            SUM(i.spend) as total_spend,
+                            SUM(i.impressions) as total_impressions,
+                            SUM(i.clicks) as total_clicks,
+                            SUM(i.leads) as total_leads,
+                            COUNT(DISTINCT a.ad_id) as ads_using_image
+                        FROM meta_ads_insights i
+                        JOIN meta_ads_ads a ON i.ad_id = a.ad_id
+                        JOIN meta_ads_creatives c ON a.creative_id = c.creative_id
+                        WHERE c.image_hash = :image_hash
+                        AND c.account_id = :account_id
+                        AND c.organization_id = :org_id
+                    """), {"image_hash": image_hash, "account_id": account_id, "org_id": org_id}).fetchone()
+
+                    if perf:
+                        features["avg_cpl"] = float(perf.avg_cpl) if perf.avg_cpl else None
+                        features["avg_ctr"] = float(perf.avg_ctr) if perf.avg_ctr else None
+                        features["total_spend"] = float(perf.total_spend) if perf.total_spend else None
+                        features["total_impressions"] = int(perf.total_impressions) if perf.total_impressions else None
+                        features["total_clicks"] = int(perf.total_clicks) if perf.total_clicks else None
+                        features["total_leads"] = int(perf.total_leads) if perf.total_leads else None
+                        features["ads_using_image"] = int(perf.ads_using_image) if perf.ads_using_image else None
+
+                    bg_db.execute(text("""
+                        INSERT INTO ml_image_features (
+                            organization_id, account_id, image_hash,
+                            dominant_colors, color_temperature, contrast_level, brightness,
+                            has_people, people_count, has_faces, face_count, emotions, demographics,
+                            has_text_overlay, text_amount, text_readability, text_content,
+                            main_subject, objects_detected, scene_type,
+                            image_style, image_quality, mood, visual_complexity,
+                            layout_type, focal_point, whitespace_amount,
+                            has_logo, logo_position, brand_colors_present,
+                            raw_analysis, analysis_model, analysis_confidence,
+                            avg_cpl, avg_ctr, total_spend, total_impressions, total_clicks, total_leads, ads_using_image,
+                            analyzed_at, updated_at
+                        ) VALUES (
+                            :org_id, :account_id, :image_hash,
+                            :dominant_colors, :color_temperature, :contrast_level, :brightness,
+                            :has_people, :people_count, :has_faces, :face_count, :emotions, :demographics,
+                            :has_text_overlay, :text_amount, :text_readability, :text_content,
+                            :main_subject, :objects_detected, :scene_type,
+                            :image_style, :image_quality, :mood, :visual_complexity,
+                            :layout_type, :focal_point, :whitespace_amount,
+                            :has_logo, :logo_position, :brand_colors_present,
+                            :raw_analysis, :analysis_model, :analysis_confidence,
+                            :avg_cpl, :avg_ctr, :total_spend, :total_impressions, :total_clicks, :total_leads, :ads_using_image,
+                            NOW(), NOW()
+                        )
+                        ON CONFLICT (account_id, image_hash) DO UPDATE SET
+                            dominant_colors = EXCLUDED.dominant_colors,
+                            color_temperature = EXCLUDED.color_temperature,
+                            contrast_level = EXCLUDED.contrast_level,
+                            brightness = EXCLUDED.brightness,
+                            has_people = EXCLUDED.has_people,
+                            people_count = EXCLUDED.people_count,
+                            has_faces = EXCLUDED.has_faces,
+                            face_count = EXCLUDED.face_count,
+                            emotions = EXCLUDED.emotions,
+                            demographics = EXCLUDED.demographics,
+                            has_text_overlay = EXCLUDED.has_text_overlay,
+                            text_amount = EXCLUDED.text_amount,
+                            text_readability = EXCLUDED.text_readability,
+                            text_content = EXCLUDED.text_content,
+                            main_subject = EXCLUDED.main_subject,
+                            objects_detected = EXCLUDED.objects_detected,
+                            scene_type = EXCLUDED.scene_type,
+                            image_style = EXCLUDED.image_style,
+                            image_quality = EXCLUDED.image_quality,
+                            mood = EXCLUDED.mood,
+                            visual_complexity = EXCLUDED.visual_complexity,
+                            layout_type = EXCLUDED.layout_type,
+                            focal_point = EXCLUDED.focal_point,
+                            whitespace_amount = EXCLUDED.whitespace_amount,
+                            has_logo = EXCLUDED.has_logo,
+                            logo_position = EXCLUDED.logo_position,
+                            brand_colors_present = EXCLUDED.brand_colors_present,
+                            raw_analysis = EXCLUDED.raw_analysis,
+                            analysis_model = EXCLUDED.analysis_model,
+                            avg_cpl = EXCLUDED.avg_cpl,
+                            avg_ctr = EXCLUDED.avg_ctr,
+                            total_spend = EXCLUDED.total_spend,
+                            total_impressions = EXCLUDED.total_impressions,
+                            total_clicks = EXCLUDED.total_clicks,
+                            total_leads = EXCLUDED.total_leads,
+                            ads_using_image = EXCLUDED.ads_using_image,
+                            analyzed_at = NOW(),
+                            updated_at = NOW()
+                    """), {"org_id": org_id, "account_id": account_id, "image_hash": image_hash, **features})
+                    bg_db.commit()
+                    logger.info(f"Analyzed and saved image {image_hash}")
+                except Exception as e:
+                    logger.error(f"Error analyzing image {image_hash}: {e}")
+                    bg_db.rollback()
+
+            for video_id in pending_videos:
+                try:
+                    thumb_url = get_thumbnail_url_cached(account_id, video_id)
+                    if not thumb_url:
+                        continue
+
+                    # Aggregate engagement metrics from daily insights (last 90 days)
+                    eng_rows = bg_db.execute(text("""
+                        SELECT
+                            d.impressions, d.spend, d.clicks, d.actions,
+                            d.video_p25_watched, d.video_p50_watched,
+                            d.video_p100_watched, d.video_thruplay,
+                            d.video_avg_time_watched
+                        FROM meta_ads_insights_daily d
+                        WHERE d.ad_id IN (
+                            SELECT a.ad_id FROM meta_ads_ads a
+                            WHERE a.video_id = :video_id AND a.account_id = :account_id
+                            AND a.organization_id = :org_id
+                        )
+                        AND d.organization_id = :org_id
+                        AND d.date >= NOW() - INTERVAL '90 days'
+                    """), {"video_id": video_id, "account_id": account_id, "org_id": org_id}).fetchall()
+
+                    total_impressions = 0
+                    total_spend = 0.0
+                    total_clicks = 0
+                    total_leads = 0
+                    total_p25 = 0.0
+                    total_p50 = 0.0
+                    total_p100 = 0.0
+                    total_thruplay = 0.0
+                    total_avg_watch_sum = 0.0
+                    row_count = 0
+
+                    for row in eng_rows:
+                        total_impressions += int(row.impressions or 0)
+                        total_spend += float(row.spend or 0)
+                        total_clicks += int(row.clicks or 0)
+                        total_leads += extract_leads_from_actions(row.actions)
+                        total_p25 += extract_video_metric_value(row.video_p25_watched)
+                        total_p50 += extract_video_metric_value(row.video_p50_watched)
+                        total_p100 += extract_video_metric_value(row.video_p100_watched)
+                        total_thruplay += extract_video_metric_value(row.video_thruplay)
+                        total_avg_watch_sum += extract_video_metric_value(row.video_avg_time_watched)
+                        row_count += 1
+
+                    ads_count = bg_db.execute(text("""
+                        SELECT COUNT(DISTINCT a.ad_id) AS cnt
+                        FROM meta_ads_ads a
+                        WHERE a.video_id = :video_id AND a.account_id = :account_id
+                        AND a.organization_id = :org_id
+                    """), {"video_id": video_id, "account_id": account_id, "org_id": org_id}).fetchone()
+                    ads_using_video = int(ads_count.cnt or 0) if ads_count else 0
+
+                    video_engagement = {
+                        "hook_rate": total_p25 / total_impressions if total_impressions > 0 else 0.0,
+                        "midpoint_rate": total_p50 / total_impressions if total_impressions > 0 else 0.0,
+                        "completion_rate": total_p100 / total_impressions if total_impressions > 0 else 0.0,
+                        "thruplay_rate": total_thruplay / total_impressions if total_impressions > 0 else 0.0,
+                        "avg_watch_seconds": total_avg_watch_sum / row_count if row_count > 0 else 0.0,
+                        "total_impressions": total_impressions,
+                    }
+
+                    result = await analyze_video_creative(thumb_url, video_engagement)
+                    if not result.get("success"):
+                        continue
+
+                    features = flatten_video_analysis_to_features(result, video_engagement)
+                    features["total_spend"] = total_spend
+                    features["total_impressions"] = total_impressions
+                    features["total_clicks"] = total_clicks
+                    features["total_leads"] = total_leads
+                    features["ads_using_video"] = ads_using_video
+                    features["avg_ctr"] = total_clicks / total_impressions * 100 if total_impressions > 0 else None
+                    features["avg_cpl"] = total_spend / total_leads if total_leads > 0 else None
+
+                    bg_db.execute(text("""
+                        INSERT INTO ml_video_features (
+                            organization_id, account_id, video_id,
+                            dominant_colors, color_temperature, contrast_level, brightness,
+                            has_people, people_count, has_faces, face_count, emotions, demographics,
+                            has_text_overlay, text_amount, text_readability, text_content,
+                            main_subject, objects_detected, scene_type,
+                            thumbnail_style, thumbnail_quality, mood, visual_complexity,
+                            layout_type, focal_point, whitespace_amount,
+                            has_logo, logo_position, brand_colors_present,
+                            hook_rate, midpoint_rate, completion_rate, thruplay_rate, avg_watch_seconds,
+                            raw_analysis, analysis_model, analysis_confidence,
+                            total_spend, total_impressions, total_clicks, total_leads, avg_cpl, avg_ctr, ads_using_video,
+                            analyzed_at, updated_at
+                        ) VALUES (
+                            :org_id, :account_id, :video_id,
+                            :dominant_colors, :color_temperature, :contrast_level, :brightness,
+                            :has_people, :people_count, :has_faces, :face_count, :emotions, :demographics,
+                            :has_text_overlay, :text_amount, :text_readability, :text_content,
+                            :main_subject, :objects_detected, :scene_type,
+                            :thumbnail_style, :thumbnail_quality, :mood, :visual_complexity,
+                            :layout_type, :focal_point, :whitespace_amount,
+                            :has_logo, :logo_position, :brand_colors_present,
+                            :hook_rate, :midpoint_rate, :completion_rate, :thruplay_rate, :avg_watch_seconds,
+                            :raw_analysis, :analysis_model, :analysis_confidence,
+                            :total_spend, :total_impressions, :total_clicks, :total_leads, :avg_cpl, :avg_ctr, :ads_using_video,
+                            NOW(), NOW()
+                        )
+                        ON CONFLICT (account_id, video_id) DO UPDATE SET
+                            dominant_colors = EXCLUDED.dominant_colors,
+                            color_temperature = EXCLUDED.color_temperature,
+                            contrast_level = EXCLUDED.contrast_level,
+                            brightness = EXCLUDED.brightness,
+                            has_people = EXCLUDED.has_people,
+                            people_count = EXCLUDED.people_count,
+                            has_faces = EXCLUDED.has_faces,
+                            face_count = EXCLUDED.face_count,
+                            emotions = EXCLUDED.emotions,
+                            demographics = EXCLUDED.demographics,
+                            has_text_overlay = EXCLUDED.has_text_overlay,
+                            text_amount = EXCLUDED.text_amount,
+                            text_readability = EXCLUDED.text_readability,
+                            text_content = EXCLUDED.text_content,
+                            main_subject = EXCLUDED.main_subject,
+                            objects_detected = EXCLUDED.objects_detected,
+                            scene_type = EXCLUDED.scene_type,
+                            thumbnail_style = EXCLUDED.thumbnail_style,
+                            thumbnail_quality = EXCLUDED.thumbnail_quality,
+                            mood = EXCLUDED.mood,
+                            visual_complexity = EXCLUDED.visual_complexity,
+                            layout_type = EXCLUDED.layout_type,
+                            focal_point = EXCLUDED.focal_point,
+                            whitespace_amount = EXCLUDED.whitespace_amount,
+                            has_logo = EXCLUDED.has_logo,
+                            logo_position = EXCLUDED.logo_position,
+                            brand_colors_present = EXCLUDED.brand_colors_present,
+                            hook_rate = EXCLUDED.hook_rate,
+                            midpoint_rate = EXCLUDED.midpoint_rate,
+                            completion_rate = EXCLUDED.completion_rate,
+                            thruplay_rate = EXCLUDED.thruplay_rate,
+                            avg_watch_seconds = EXCLUDED.avg_watch_seconds,
+                            raw_analysis = EXCLUDED.raw_analysis,
+                            analysis_model = EXCLUDED.analysis_model,
+                            total_spend = EXCLUDED.total_spend,
+                            total_impressions = EXCLUDED.total_impressions,
+                            total_clicks = EXCLUDED.total_clicks,
+                            total_leads = EXCLUDED.total_leads,
+                            avg_cpl = EXCLUDED.avg_cpl,
+                            avg_ctr = EXCLUDED.avg_ctr,
+                            ads_using_video = EXCLUDED.ads_using_video,
+                            analyzed_at = NOW(),
+                            updated_at = NOW()
+                    """), {"org_id": org_id, "account_id": account_id, "video_id": video_id, **features})
+                    bg_db.commit()
+                    logger.info(f"Analyzed and saved video thumbnail {video_id}")
+                except Exception as e:
+                    logger.error(f"Error analyzing video {video_id}: {e}")
+                    bg_db.rollback()
+        finally:
+            bg_db.close()
 
     background_tasks.add_task(analyze_batch)
 
@@ -890,6 +1143,32 @@ async def get_visual_insights(
 
         patterns = patterns_result.fetchall()
 
+        # Video engagement insights from ml_video_features
+        video_result = db.execute(text("""
+            SELECT
+                mood,
+                has_faces,
+                has_text_overlay,
+                thumbnail_style,
+                COUNT(*) as video_count,
+                AVG(hook_rate) as avg_hook_rate,
+                AVG(midpoint_rate) as avg_midpoint_rate,
+                AVG(completion_rate) as avg_completion_rate,
+                AVG(thruplay_rate) as avg_thruplay_rate,
+                AVG(avg_watch_seconds) as avg_watch_seconds,
+                AVG(avg_cpl) as avg_cpl,
+                SUM(total_leads) as total_leads
+            FROM ml_video_features
+            WHERE account_id = :account_id
+            AND organization_id = :org_id
+            AND hook_rate IS NOT NULL
+            GROUP BY mood, has_faces, has_text_overlay, thumbnail_style
+            HAVING COUNT(*) >= 1
+            ORDER BY avg_thruplay_rate DESC NULLS LAST
+        """), {"account_id": account_id, "org_id": ctx.org_id})
+
+        video_feature_rows = video_result.fetchall()
+
         # Aggregate insights
         mood_performance = {}
         face_performance = {"with_faces": [], "without_faces": []}
@@ -917,13 +1196,44 @@ async def get_visual_insights(
                     style_performance[row.image_style] = []
                 style_performance[row.image_style].append(row.avg_cpl)
 
+        # Aggregate video engagement by mood and face presence
+        video_mood_engagement = {}
+        video_face_engagement = {"with_faces": [], "without_faces": []}
+        video_text_engagement = {}
+
+        for row in video_feature_rows:
+            thruplay = float(row.avg_thruplay_rate) if row.avg_thruplay_rate else 0.0
+            hook = float(row.avg_hook_rate) if row.avg_hook_rate else 0.0
+            completion = float(row.avg_completion_rate) if row.avg_completion_rate else 0.0
+
+            if row.mood:
+                if row.mood not in video_mood_engagement:
+                    video_mood_engagement[row.mood] = []
+                video_mood_engagement[row.mood].append({"thruplay": thruplay, "hook": hook, "completion": completion})
+
+            if row.has_faces:
+                video_face_engagement["with_faces"].append(thruplay)
+            else:
+                video_face_engagement["without_faces"].append(thruplay)
+
+            if row.has_text_overlay is not None:
+                key = "with_text" if row.has_text_overlay else "no_text"
+                if key not in video_text_engagement:
+                    video_text_engagement[key] = []
+                video_text_engagement[key].append(thruplay)
+
         # Calculate averages
         def avg(lst):
             return sum(lst) / len(lst) if lst else None
 
+        def avg_dict_key(lst, key):
+            vals = [x[key] for x in lst if x.get(key) is not None]
+            return sum(vals) / len(vals) if vals else None
+
         return {
             "account_id": account_id,
             "images_analyzed": len(feature_performance),
+            "videos_analyzed": len(video_feature_rows),
             "insights": {
                 "mood_impact": {
                     mood: {"avg_cpl": avg(cpls), "count": len(cpls)}
@@ -941,6 +1251,25 @@ async def get_visual_insights(
                     style: {"avg_cpl": avg(cpls), "count": len(cpls)}
                     for style, cpls in style_performance.items()
                 }
+            },
+            "video_insights": {
+                "mood_engagement": {
+                    mood: {
+                        "avg_thruplay_rate": avg_dict_key(rows, "thruplay"),
+                        "avg_hook_rate": avg_dict_key(rows, "hook"),
+                        "avg_completion_rate": avg_dict_key(rows, "completion"),
+                        "count": len(rows),
+                    }
+                    for mood, rows in video_mood_engagement.items()
+                },
+                "face_engagement": {
+                    "with_faces": {"avg_thruplay_rate": avg(video_face_engagement["with_faces"]), "count": len(video_face_engagement["with_faces"])},
+                    "without_faces": {"avg_thruplay_rate": avg(video_face_engagement["without_faces"]), "count": len(video_face_engagement["without_faces"])},
+                },
+                "text_overlay_engagement": {
+                    key: {"avg_thruplay_rate": avg(vals), "count": len(vals)}
+                    for key, vals in video_text_engagement.items()
+                },
             },
             "patterns": [
                 {

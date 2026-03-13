@@ -472,8 +472,8 @@ class TestEmailValidation:
     def test_email_over_254_chars(self, client):
         """RFC 5321 limits emails to 254 chars. Longer must be rejected."""
         # Build an email just over 254 chars
-        long_local = "a" * 245
-        long_email = f"{long_local}@test.com"  # 254 chars
+        long_local = "a" * 246
+        long_email = f"{long_local}@test.com"  # 255 chars
         assert len(long_email) > 254
         payload = _register_payload(email=long_email)
         resp = client.post("/saas/register", json=payload)

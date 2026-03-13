@@ -177,14 +177,14 @@ async def _get_analytics_data(db: Session, days: int, include_trends: bool = Fal
         logger.info(f"⏳ Fetching call notes analytics for {days} days (include_trends={include_trends})")
 
         # Get call notes from database
-        result = db.execute(text(f"""
-            SELECT call_note, admitted
-            FROM crm_enhancement
-            WHERE call_note IS NOT NULL
-                AND call_note != ''
-                AND lead_created_at >= NOW() - INTERVAL '{days} days'
-                AND organization_id = :org_id
-        """), {"org_id": str(org_id) if org_id else None})
+        result = db.execute(text(
+            "SELECT call_note, admitted"
+            " FROM crm_enhancement"
+            " WHERE call_note IS NOT NULL"
+            " AND call_note != ''"
+            " AND lead_created_at >= NOW() - :days_interval * INTERVAL '1 day'"
+            " AND organization_id = :org_id"
+        ), {"org_id": str(org_id) if org_id else None, "days_interval": days})
 
         notes = result.fetchall()
 
@@ -262,15 +262,15 @@ async def _compare_periods(db: Session, days: int, current_barriers: List[Dict],
     Returns trends with improving/worsening/new/resolved barriers.
     """
     # Get previous period data (same duration, shifted back)
-    result = db.execute(text(f"""
-        SELECT call_note, admitted
-        FROM crm_enhancement
-        WHERE call_note IS NOT NULL
-            AND call_note != ''
-            AND lead_created_at >= NOW() - INTERVAL '{days * 2} days'
-            AND lead_created_at < NOW() - INTERVAL '{days} days'
-            AND organization_id = :org_id
-    """), {"org_id": str(org_id) if org_id else None})
+    result = db.execute(text(
+        "SELECT call_note, admitted"
+        " FROM crm_enhancement"
+        " WHERE call_note IS NOT NULL"
+        " AND call_note != ''"
+        " AND lead_created_at >= NOW() - :days_double * INTERVAL '1 day'"
+        " AND lead_created_at < NOW() - :days_interval * INTERVAL '1 day'"
+        " AND organization_id = :org_id"
+    ), {"org_id": str(org_id) if org_id else None, "days_double": days * 2, "days_interval": days})
 
     prev_notes = result.fetchall()
 
@@ -358,18 +358,18 @@ async def _get_timeseries_data(db: Session, days: int, interval: str = "week", o
         date_trunc = "week" if interval == "week" else "month"
 
         # Get time-series data grouped by interval
-        result = db.execute(text(f"""
-            SELECT
-                date_trunc('{date_trunc}', lead_created_at) as period_start,
-                call_note,
-                admitted
-            FROM crm_enhancement
-            WHERE call_note IS NOT NULL
-                AND call_note != ''
-                AND lead_created_at >= NOW() - INTERVAL '{days} days'
-                AND organization_id = :org_id
-            ORDER BY period_start
-        """), {"org_id": str(org_id) if org_id else None})
+        result = db.execute(text(
+            "SELECT"
+            " date_trunc('" + date_trunc + "', lead_created_at) as period_start,"
+            " call_note,"
+            " admitted"
+            " FROM crm_enhancement"
+            " WHERE call_note IS NOT NULL"
+            " AND call_note != ''"
+            " AND lead_created_at >= NOW() - :days_interval * INTERVAL '1 day'"
+            " AND organization_id = :org_id"
+            " ORDER BY period_start"
+        ), {"org_id": str(org_id) if org_id else None, "days_interval": days})
 
         rows = result.fetchall()
 
