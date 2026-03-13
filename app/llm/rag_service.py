@@ -32,6 +32,7 @@ class RAGService:
         similarity_threshold: float = 0.65,
         days: int = 180,
         admitted_filter: Optional[bool] = None,
+        organization_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
         Search for semantically similar call notes to a query.
@@ -76,6 +77,10 @@ class RAGService:
                 AND lead_created_at >= NOW() - INTERVAL '{days} days'
             """
 
+            # Tenant isolation — defense-in-depth alongside RLS
+            if organization_id:
+                sql += f"\n                AND organization_id = '{organization_id}'"
+
             # Add admission filter if specified
             if admitted_filter is not None:
                 sql += f"\n                AND admitted = {str(admitted_filter).lower()}"
@@ -119,6 +124,7 @@ class RAGService:
         similarity_threshold: float = 0.75,
         min_cluster_size: int = 10,
         admitted_filter: Optional[bool] = None,
+        organization_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
         Find semantic clusters of call notes using database-driven greedy clustering.
@@ -148,6 +154,8 @@ class RAGService:
                 AND call_note_embedding IS NOT NULL
                 AND lead_created_at >= NOW() - INTERVAL '{days} days'
             """
+            if organization_id:
+                seed_query += f"\n                AND organization_id = '{organization_id}'"
             if admitted_filter is not None:
                 seed_query += f"\n                AND admitted = {str(admitted_filter).lower()}"
 
@@ -175,11 +183,14 @@ class RAGService:
                     continue
 
                 # Get seed note embedding
-                seed_result = db.execute(text(f"""
+                seed_sql = f"""
                     SELECT id, call_note, admitted, campaign_name, contact_name, call_note_embedding
                     FROM crm_enhancement
                     WHERE id = {seed_id}
-                """))
+                """
+                if organization_id:
+                    seed_sql += f"\n                    AND organization_id = '{organization_id}'"
+                seed_result = db.execute(text(seed_sql))
                 seed_note = seed_result.fetchone()
                 if not seed_note or not seed_note.call_note_embedding:
                     continue
@@ -203,6 +214,8 @@ class RAGService:
                     AND lead_created_at >= NOW() - INTERVAL '{days} days'
                     AND 1 - (call_note_embedding <=> '{embedding_str}'::vector) >= {similarity_threshold}
                 """
+                if organization_id:
+                    similarity_query += f"\n                    AND organization_id = '{organization_id}'"
                 if admitted_filter is not None:
                     similarity_query += f"\n                    AND admitted = {str(admitted_filter).lower()}"
 

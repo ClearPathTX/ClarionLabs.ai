@@ -20,8 +20,9 @@ class GA4DataFetcher:
     Links GA4 data to Google Ads accounts via ga4_property_mapping.google_ads_customer_id.
     """
 
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, organization_id: Optional[str] = None):
         self.db = db
+        self.organization_id = organization_id
 
     def fetch_landing_page_performance(
         self,
@@ -46,7 +47,12 @@ class GA4DataFetcher:
 
             # Build property filter from customer IDs
             property_filter = ""
+            org_filter = ""
             params: dict = {"start_date": start_date, "end_date": end_date, "limit": limit}
+
+            if self.organization_id:
+                org_filter = "AND lp.organization_id = :org_id"
+                params["org_id"] = self.organization_id
 
             if customer_ids:
                 property_filter = """
@@ -71,6 +77,7 @@ class GA4DataFetcher:
                 FROM ga4_landing_pages_extended_daily lp
                 WHERE lp.date >= :start_date
                   AND lp.date <= :end_date
+                  {org_filter}
                   {property_filter}
                 GROUP BY lp.landing_page
                 ORDER BY SUM(lp.sessions) DESC
@@ -121,7 +128,12 @@ class GA4DataFetcher:
             logger.info(f"Fetching GA4 traffic sources ({start_date.date()} to {end_date.date()})")
 
             property_filter = ""
+            org_filter = ""
             params: dict = {"start_date": start_date, "end_date": end_date, "limit": limit}
+
+            if self.organization_id:
+                org_filter = "AND t.organization_id = :org_id"
+                params["org_id"] = self.organization_id
 
             if customer_ids:
                 property_filter = """
@@ -146,6 +158,7 @@ class GA4DataFetcher:
                 FROM ga4_traffic_daily t
                 WHERE t.date >= :start_date
                   AND t.date <= :end_date
+                  {org_filter}
                   {property_filter}
                 GROUP BY t.session_source, t.session_medium, t.session_default_channel
                 ORDER BY SUM(t.sessions) DESC
@@ -195,7 +208,12 @@ class GA4DataFetcher:
             logger.info(f"Fetching GA4 device performance ({start_date.date()} to {end_date.date()})")
 
             property_filter = ""
+            org_filter = ""
             params: dict = {"start_date": start_date, "end_date": end_date}
+
+            if self.organization_id:
+                org_filter = "AND d.organization_id = :org_id"
+                params["org_id"] = self.organization_id
 
             if customer_ids:
                 property_filter = """
@@ -219,6 +237,7 @@ class GA4DataFetcher:
                 FROM ga4_devices_daily d
                 WHERE d.date >= :start_date
                   AND d.date <= :end_date
+                  {org_filter}
                   {property_filter}
                 GROUP BY d.device_category
                 ORDER BY SUM(d.sessions) DESC
@@ -267,7 +286,12 @@ class GA4DataFetcher:
             logger.info(f"Fetching GA4 site search terms ({start_date.date()} to {end_date.date()})")
 
             property_filter = ""
+            org_filter = ""
             params: dict = {"start_date": start_date, "end_date": end_date, "limit": limit}
+
+            if self.organization_id:
+                org_filter = "AND s.organization_id = :org_id"
+                params["org_id"] = self.organization_id
 
             if customer_ids:
                 property_filter = """
@@ -288,6 +312,7 @@ class GA4DataFetcher:
                   AND s.date <= :end_date
                   AND s.search_term IS NOT NULL
                   AND s.search_term != ''
+                  {org_filter}
                   {property_filter}
                 GROUP BY s.search_term
                 ORDER BY SUM(s.event_count) DESC
@@ -333,7 +358,16 @@ class GA4DataFetcher:
             logger.info(f"Fetching landing page attribution ({start_date.date()} to {end_date.date()})")
 
             property_filter = ""
+            org_filter_ga4 = ""
+            org_filter_cld = ""
+            org_filter_crm = ""
             params: dict = {"start_date": start_date, "end_date": end_date, "limit": limit}
+
+            if self.organization_id:
+                org_filter_ga4 = "AND lp.organization_id = :org_id"
+                org_filter_cld = "AND cld.organization_id = :org_id"
+                org_filter_crm = "AND ce.organization_id = :org_id"
+                params["org_id"] = self.organization_id
 
             if customer_ids:
                 property_filter = """
@@ -356,6 +390,7 @@ class GA4DataFetcher:
                     FROM ga4_landing_pages_extended_daily lp
                     WHERE lp.date >= :start_date
                       AND lp.date <= :end_date
+                      {org_filter_ga4}
                       {property_filter}
                     GROUP BY lp.landing_page
                     HAVING SUM(lp.sessions) >= 5
@@ -372,6 +407,8 @@ class GA4DataFetcher:
                       AND cld.call_datetime <= :end_date
                       AND cld.landing_page_url IS NOT NULL
                       AND cld.gclid IS NOT NULL
+                      {org_filter_cld}
+                      {org_filter_crm}
                     GROUP BY cld.landing_page_url
                 )
                 SELECT

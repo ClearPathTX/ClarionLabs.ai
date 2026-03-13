@@ -41,8 +41,9 @@ class MetaDataFetcher(
     orchestration and summary logic in this facade.
     """
 
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, organization_id: Optional[str] = None):
         self.db = db
+        self.organization_id = organization_id
 
     def fetch_comprehensive_data(
         self,
@@ -84,6 +85,7 @@ class MetaDataFetcher(
             campaign_ids=campaign_ids,
             start_date=start_date.date(),
             end_date=end_date.date(),
+            organization_id=self.organization_id,
             demographics=include_demographics,
             creatives=include_creatives,
         )

@@ -39,6 +39,9 @@ class ChangeFetcherMixin:
                 GoogleAdsChangeEvent.change_date_time <= end_date
             )
 
+            if getattr(self, 'organization_id', None):
+                query = query.filter(GoogleAdsChangeEvent.organization_id == self.organization_id)
+
             if campaign_ids:
                 query = query.filter(GoogleAdsChangeEvent.campaign_id.in_(campaign_ids))
 
@@ -102,6 +105,9 @@ class ChangeFetcherMixin:
                 ConversionAction.date >= start_date,
                 ConversionAction.date <= end_date
             )
+
+            if getattr(self, 'organization_id', None):
+                query = query.filter(ConversionAction.organization_id == self.organization_id)
 
             if customer_ids:
                 query = query.filter(ConversionAction.customer_id.in_(customer_ids))

@@ -40,6 +40,8 @@ class MetaCampaignFetcherMixin:
             query = self.db.query(OrganizationMetaAdsAccount).filter(
                 OrganizationMetaAdsAccount.is_active == True
             )
+            if getattr(self, 'organization_id', None):
+                query = query.filter(OrganizationMetaAdsAccount.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(OrganizationMetaAdsAccount.account_id.in_(account_ids))
 
@@ -82,6 +84,8 @@ class MetaCampaignFetcherMixin:
                     MetaAdsInsightsDaily.date <= end_date.date()
                 )
             )
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsAd.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsAd.account_id.in_(account_ids))
             if campaign_ids:
@@ -141,6 +145,8 @@ class MetaCampaignFetcherMixin:
                 MetaAdsCampaign.lifetime_budget
             ).order_by(desc(func.sum(MetaAdsInsightsDaily.spend)))
 
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsCampaign.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsCampaign.account_id.in_(account_ids))
             if campaign_ids:
@@ -252,6 +258,8 @@ class MetaCampaignFetcherMixin:
             )
 
             # Apply filters before order_by and limit
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsAdSet.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsAdSet.account_id.in_(account_ids))
             if campaign_ids:
@@ -310,6 +318,8 @@ class MetaCampaignFetcherMixin:
                 )
             ).group_by(MetaAdsInsightsDaily.date).order_by(MetaAdsInsightsDaily.date)
 
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsAd.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsAd.account_id.in_(account_ids))
             if campaign_ids:
@@ -361,6 +371,8 @@ class MetaCampaignFetcherMixin:
                 MetaAdsCampaign.name.ilike(f"%{campaign_name}%")
             )
 
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsCampaign.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsCampaign.account_id.in_(account_ids))
 
@@ -410,6 +422,8 @@ class MetaCampaignFetcherMixin:
                 MetaAdsAdSet.name.ilike(f"%{adset_name}%")
             )
 
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsAdSet.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsAdSet.account_id.in_(account_ids))
 

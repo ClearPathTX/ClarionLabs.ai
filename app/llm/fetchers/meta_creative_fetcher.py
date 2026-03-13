@@ -75,6 +75,8 @@ class MetaCreativeFetcherMixin:
                 MetaAdsVideo.thumbnail_s3_path,
             ).order_by(desc(func.sum(MetaAdsInsightsDaily.spend))).limit(limit)
 
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsCreative.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsCreative.account_id.in_(account_ids))
             if campaign_ids:
@@ -228,6 +230,8 @@ class MetaCreativeFetcherMixin:
             )
 
             # Apply filters before order_by and limit
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsAd.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsAd.account_id.in_(account_ids))
             if campaign_ids:
@@ -320,6 +324,8 @@ class MetaCreativeFetcherMixin:
                     MetaAdsInsightsDaily.date <= end_date.date()
                 )
             )
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsAd.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsAd.account_id.in_(account_ids))
             if campaign_ids:
@@ -359,6 +365,8 @@ class MetaCreativeFetcherMixin:
                 MetaAdsAd, MetaAdsAd.ad_id == MetaAdsInsightsDaily.ad_id
             ).filter(MetaAdsInsightsDaily.actions.isnot(None))
 
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsAd.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsAd.account_id.in_(account_ids))
 
@@ -408,6 +416,8 @@ class MetaCreativeFetcherMixin:
                 MetaAdsCreative.name.ilike(f"%{creative_name}%")
             )
 
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsCreative.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsCreative.account_id.in_(account_ids))
 
@@ -457,6 +467,8 @@ class MetaCreativeFetcherMixin:
                 MetaAdsAd.name.ilike(f"%{ad_name}%")
             )
 
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsAd.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsAd.account_id.in_(account_ids))
 

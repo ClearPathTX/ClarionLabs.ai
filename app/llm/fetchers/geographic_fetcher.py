@@ -83,14 +83,20 @@ class GeographicFetcherMixin:
             if results:
                 call_states = {}
                 try:
-                    call_rows = self.db.execute(sa_text("""
+                    call_params = {"start_date": start_date, "end_date": end_date}
+                    org_filter = ""
+                    if getattr(self, 'organization_id', None):
+                        org_filter = "AND organization_id = :org_id"
+                        call_params["org_id"] = self.organization_id
+                    call_rows = self.db.execute(sa_text(f"""
                         SELECT state, COUNT(*) as call_count
                         FROM call_level_data
                         WHERE call_datetime >= :start_date
                           AND call_datetime <= :end_date
                           AND state IS NOT NULL
+                          {org_filter}
                         GROUP BY state
-                    """), {"start_date": start_date, "end_date": end_date}).fetchall()
+                    """), call_params).fetchall()
                     # Build lookup keyed by both raw value and upper-cased for case-insensitive matching
                     for r in call_rows:
                         call_states[r[0]] = r[1]

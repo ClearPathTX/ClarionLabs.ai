@@ -71,6 +71,10 @@ class CampaignFetcherMixin:
                 CampaignPerformance.date <= end_date
             )
 
+            # Tenant isolation — defense-in-depth alongside RLS
+            if getattr(self, 'organization_id', None):
+                query = query.filter(CampaignPerformance.organization_id == self.organization_id)
+
             # Filter by customer_id (account) if specified
             if customer_ids:
                 query = query.filter(CampaignPerformance.customer_id.in_(customer_ids))
@@ -196,6 +200,9 @@ class CampaignFetcherMixin:
                 CampaignPerformance.date >= start_date,
                 CampaignPerformance.date <= end_date
             )
+
+            if getattr(self, 'organization_id', None):
+                query = query.filter(CampaignPerformance.organization_id == self.organization_id)
 
             if campaign_ids:
                 query = query.filter(CampaignPerformance.campaign_id.in_(campaign_ids))

@@ -199,12 +199,14 @@ def make_cache_key(
     account_ids=None,
     start_date=None,
     end_date=None,
+    organization_id=None,
     **extra,
 ) -> tuple:
     """
     Build a hashable cache key from fetch parameters.
 
     All arguments are normalised to tuples/frozensets so the key is hashable.
+    organization_id ensures tenant-isolated cache entries.
     """
     def _norm(val):
         if val is None:
@@ -217,6 +219,7 @@ def make_cache_key(
 
     return (
         method_name,
+        organization_id,
         _norm(campaign_ids),
         _norm(customer_ids),
         _norm(account_ids),

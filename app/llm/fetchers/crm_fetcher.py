@@ -29,6 +29,9 @@ class CrmFetcherMixin:
                 CRMEnhancement.lead_created_at < end_date + timedelta(days=1)
             )
 
+            if getattr(self, 'organization_id', None):
+                query = query.filter(CRMEnhancement.organization_id == self.organization_id)
+
             if campaign_ids:
                 query = query.filter(CRMEnhancement.campaign_id.in_(campaign_ids))
 
@@ -190,6 +193,9 @@ class CrmFetcherMixin:
                 CRMEnhancement.lead_created_at < end_date + timedelta(days=1),
                 CRMEnhancement.campaign_id.isnot(None),
             )
+
+            if getattr(self, 'organization_id', None):
+                query = query.filter(CRMEnhancement.organization_id == self.organization_id)
 
             if campaign_ids:
                 query = query.filter(CRMEnhancement.campaign_id.in_(campaign_ids))

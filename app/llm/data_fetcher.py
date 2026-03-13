@@ -72,9 +72,10 @@ class EnhancedDataFetcher(
     - ChangeFetcherMixin: change events, conversion actions
     """
 
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, organization_id: Optional[str] = None):
         """Initialize the data fetcher."""
         self.db = db
+        self.organization_id = organization_id
         logger.info("EnhancedDataFetcher initialized")
 
     async def fetch_comprehensive_data(
@@ -115,6 +116,7 @@ class EnhancedDataFetcher(
             customer_ids=customer_ids,
             start_date=start_date,
             end_date=end_date,
+            organization_id=self.organization_id,
             metrics_focus=tuple(metrics_focus) if metrics_focus else None,
         )
         cached = cache_get(cache_key)
