@@ -587,6 +587,7 @@ async def semantic_search_call_notes(
             similarity_threshold=similarity_threshold,
             days=days,
             admitted_filter=admitted_filter,
+            organization_id=ctx.org_id,
         )
 
         return {
@@ -640,6 +641,7 @@ async def get_semantic_clusters(
             similarity_threshold=similarity_threshold,
             min_cluster_size=min_cluster_size,
             admitted_filter=admitted_filter,
+            organization_id=ctx.org_id,
         )
 
         # Calculate aggregate statistics

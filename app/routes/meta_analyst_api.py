@@ -317,7 +317,8 @@ async def generate_smart_meta_insights(
             return await _fetch_call_notes_insights(
                 user_message=request.message,
                 marketing_db=marketing_db,
-                days=request.days
+                days=request.days,
+                organization_id=ctx.org_id,
             )
 
         # Validate and get accessible account IDs

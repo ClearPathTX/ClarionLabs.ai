@@ -368,8 +368,7 @@ class RepDataFetcher:
                   AND rds.stat_date <= :end_date
                   AND rds.calls_by_facility IS NOT NULL
                   {org_filter}
-            """), params
-            }).fetchall()
+            """), params).fetchall()
 
             # Aggregate: facility → {calls, transfers} across all days/reps
             facility_stats: Dict[str, Dict[str, int]] = {}
