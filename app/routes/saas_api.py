@@ -2576,6 +2576,11 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
 
         from google.ads.googleads.client import GoogleAdsClient
 
+        # IMPORTANT: Do NOT set login_customer_id here. Using the internal ClearPath
+        # MCC (GOOGLE_ADS_LOGIN_CUSTOMER_ID) would cause list_accessible_customers()
+        # to return ALL portfolio accounts across every client, and Step 3 would then
+        # store all of them under this org's ID — leaking other tenants' accounts.
+        # Each SaaS client's OAuth token scopes discovery to their own accounts only.
         client_config = {
             "client_id": settings.GOOGLE_SAAS_CLIENT_ID,
             "client_secret": settings.GOOGLE_SAAS_CLIENT_SECRET,
@@ -2583,8 +2588,6 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
             "developer_token": settings.GOOGLE_ADS_DEVELOPER_TOKEN,
             "use_proto_plus": True,
         }
-        if settings.GOOGLE_ADS_LOGIN_CUSTOMER_ID:
-            client_config["login_customer_id"] = settings.GOOGLE_ADS_LOGIN_CUSTOMER_ID
 
         gads_client = GoogleAdsClient.load_from_dict(client_config, version="v22")
 

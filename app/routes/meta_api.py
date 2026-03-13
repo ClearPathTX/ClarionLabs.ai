@@ -1258,6 +1258,75 @@ async def get_age_gender_heatmap(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.get("/demographics/platform", response_model=List[DemographicPerformance])
+async def get_performance_by_platform(
+    days: int = Query(30, ge=1, le=365),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    account_id: Optional[str] = Query(None),
+    campaign_id: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """Get performance breakdown by publisher platform (Facebook vs Instagram) derived from adset targeting config"""
+    try:
+        start, end = get_date_range(days, start_date, end_date)
+
+        base_filter = [MetaAdsInsightsDemographics.organization_id == ctx.org_id, MetaAdsInsightsDemographics.date.between(start, end)]
+        if campaign_id:
+            base_filter.append(MetaAdsInsightsDemographics.campaign_id == campaign_id)
+
+        all_data = db.query(
+            MetaAdsInsightsDemographics.spend,
+            MetaAdsInsightsDemographics.clicks,
+            MetaAdsInsightsDemographics.actions,
+            MetaAdsAdSet.targeting
+        ).outerjoin(
+            MetaAdsAdSet,
+            MetaAdsInsightsDemographics.adset_id == MetaAdsAdSet.adset_id
+        ).filter(*base_filter).all()
+
+        def _platform_label(targeting) -> str:
+            if not targeting:
+                return "All Platforms (Auto)"
+            platforms = targeting.get("publisher_platforms", []) if isinstance(targeting, dict) else []
+            if not platforms:
+                return "All Platforms (Auto)"
+            s = set(p.lower() for p in platforms)
+            if s == {"facebook"}:
+                return "Facebook"
+            if s == {"instagram"}:
+                return "Instagram"
+            if "facebook" in s and "instagram" in s:
+                return "Facebook + Instagram"
+            return " + ".join(p.capitalize() for p in sorted(s))
+
+        platform_data: dict = {}
+        for row in all_data:
+            label = _platform_label(row.targeting)
+            if label not in platform_data:
+                platform_data[label] = {"spend": 0.0, "clicks": 0, "leads": 0}
+            platform_data[label]["spend"] += float(row.spend or 0)
+            platform_data[label]["clicks"] += int(row.clicks or 0)
+            platform_data[label]["leads"] += extract_leads_from_actions(row.actions)
+
+        total_leads = sum(d["leads"] for d in platform_data.values())
+
+        return [
+            DemographicPerformance(
+                segment=platform,
+                leads=data["leads"],
+                spend=round(data["spend"], 2),
+                cpl=round(data["spend"] / max(data["leads"], 1), 2),
+                percentage=round((data["leads"] / max(total_leads, 1)) * 100, 1)
+            )
+            for platform, data in sorted(platform_data.items(), key=lambda x: -x[1]["spend"])
+        ]
+    except Exception as e:
+        logger.error(f"Error getting platform demographics: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.get("/creative/day-of-week-heatmap", response_model=List[DayOfWeekHeatmapRow])
 async def get_day_of_week_heatmap(
     days: int = Query(30, ge=1, le=365),

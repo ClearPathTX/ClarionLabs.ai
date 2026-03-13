@@ -553,6 +553,13 @@ class SaaSMetaAdsApiService {
     return this.fetch<DMAPerformance[]>('/demographics/dma', options)
   }
 
+  async getPerformanceByPlatform(options: MetaApiOptions = {}): Promise<DemographicPerformance[]> {
+    const data = await this.fetch<Array<{
+      platform: string; spend: number; leads: number; cpl: number; pct_total: number
+    }>>('/demographics/platform', options)
+    return data.map(d => ({ segment: d.platform, leads: d.leads, cpl: d.cpl, spend: d.spend, percentage: d.pct_total }))
+  }
+
   // ============================================================================
   // Export Functions
   // ============================================================================

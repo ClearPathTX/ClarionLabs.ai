@@ -1099,7 +1099,7 @@ search_term_analysis
         if not effective_customer_ids and not effective_campaign_ids:
             org_allowed = self._get_org_allowed_customer_ids(organization_id)
             if org_allowed:
-                effective_customer_ids = list(org_allowed)
+                effective_customer_ids = [int(c) for c in org_allowed]
                 logger.info(f"[org-scope] Applied org-level customer_id constraint: {effective_customer_ids}")
 
         # 8. Calculate date range from parsed query

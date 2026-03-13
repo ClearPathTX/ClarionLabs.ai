@@ -43,8 +43,8 @@ class MetaCreativeFetcherMixin:
                 MetaAdsCreative.video_id,
                 MetaAdsImage.s3_path.label("image_s3_path"),
                 MetaAdsVideo.title.label("video_title"),
-                MetaAdsVideo.duration_seconds.label("video_duration"),
-                MetaAdsVideo.thumbnail_s3_path.label("video_thumbnail"),
+                MetaAdsVideo.length_seconds.label("video_duration"),
+                MetaAdsVideo.s3_thumbnail_path.label("video_thumbnail"),
                 func.sum(MetaAdsInsightsDaily.spend).label("spend"),
                 func.sum(MetaAdsInsightsDaily.impressions).label("impressions"),
                 func.sum(MetaAdsInsightsDaily.clicks).label("clicks")
@@ -71,8 +71,8 @@ class MetaCreativeFetcherMixin:
                 MetaAdsCreative.video_id,
                 MetaAdsImage.s3_path,
                 MetaAdsVideo.title,
-                MetaAdsVideo.duration_seconds,
-                MetaAdsVideo.thumbnail_s3_path,
+                MetaAdsVideo.length_seconds,
+                MetaAdsVideo.s3_thumbnail_path,
             ).order_by(desc(func.sum(MetaAdsInsightsDaily.spend))).limit(limit)
 
             if getattr(self, 'organization_id', None):
@@ -84,14 +84,19 @@ class MetaCreativeFetcherMixin:
 
             rows = query.all()
 
+            # OPTIMIZATION: Batch fetch all leads in ONE query (fixes N+1)
+            creative_leads_map = self._batch_fetch_leads_by_creative(
+                account_ids, campaign_ids, start_date, end_date
+            )
+
             creatives = []
             for row in rows:
                 spend = float(row.spend or 0)
                 impressions = int(row.impressions or 0)
                 clicks = int(row.clicks or 0)
 
-                # Get leads for this creative
-                leads = self._get_creative_leads(row.creative_id, start_date, end_date)
+                # Use pre-fetched leads map (O(1) lookup instead of N+1 queries)
+                leads = creative_leads_map.get(row.creative_id, 0)
 
                 creatives.append({
                     "creative_id": row.creative_id,
@@ -128,8 +133,8 @@ class MetaCreativeFetcherMixin:
             query = self.db.query(
                 MetaAdsVideo.video_id,
                 MetaAdsVideo.title,
-                MetaAdsVideo.duration_seconds,
-                MetaAdsVideo.thumbnail_s3_path,
+                MetaAdsVideo.length_seconds,
+                MetaAdsVideo.s3_thumbnail_path,
                 MetaAdsVideo.download_status,
                 MetaAdsVideo.account_id,
             )
@@ -146,8 +151,8 @@ class MetaCreativeFetcherMixin:
                 {
                     "video_id": row.video_id,
                     "title": row.title,
-                    "duration_seconds": float(row.duration_seconds) if row.duration_seconds else None,
-                    "thumbnail_s3_path": row.thumbnail_s3_path,
+                    "duration_seconds": float(row.length_seconds) if row.length_seconds else None,
+                    "thumbnail_s3_path": row.s3_thumbnail_path,
                     "account_id": row.account_id,
                 }
                 for row in rows
@@ -338,6 +343,47 @@ class MetaCreativeFetcherMixin:
             return ad_leads
         except Exception as e:
             logger.error(f"Error batch fetching ad leads: {e}")
+            return {}
+
+    def _batch_fetch_leads_by_creative(
+        self,
+        account_ids: Optional[List[str]],
+        campaign_ids: Optional[List[str]],
+        start_date: datetime,
+        end_date: datetime,
+    ) -> Dict[str, int]:
+        """
+        Batch fetch leads for all creatives in ONE query (fixes N+1 problem).
+        Performance: O(N) queries -> O(1) query
+        """
+        try:
+            # FROM meta_ads_ads JOIN meta_ads_insights_daily — same direction as _fetch_ad_performance
+            query = self.db.query(
+                MetaAdsAd.creative_id,
+                MetaAdsInsightsDaily.actions
+            ).join(
+                MetaAdsInsightsDaily, MetaAdsInsightsDaily.ad_id == MetaAdsAd.ad_id
+            ).filter(
+                and_(
+                    MetaAdsInsightsDaily.date >= start_date.date(),
+                    MetaAdsInsightsDaily.date <= end_date.date(),
+                    MetaAdsAd.creative_id.isnot(None),
+                )
+            )
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsAd.organization_id == self.organization_id)
+            if account_ids:
+                query = query.filter(MetaAdsAd.account_id.in_(account_ids))
+            if campaign_ids:
+                query = query.filter(MetaAdsAd.campaign_id.in_(campaign_ids))
+
+            creative_leads: Dict[str, int] = {}
+            for row in query.all():
+                leads = self._extract_leads_from_actions(row.actions)
+                creative_leads[row.creative_id] = creative_leads.get(row.creative_id, 0) + leads
+            return creative_leads
+        except Exception as e:
+            logger.error(f"Error batch fetching creative leads: {e}")
             return {}
 
     def _extract_leads_from_actions(self, actions_json: Optional[Any]) -> int:
