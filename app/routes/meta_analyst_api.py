@@ -467,11 +467,11 @@ def _is_call_notes_query(message: str) -> bool:
         # Admits alone → Meta ads analyzer (fetches admit attribution by default)
         return False
 
-    # 3. Meta-specific keywords → Meta ads (unless also has secondary treatment keywords without ad context)
+    # 3. Meta-specific keywords → always Meta ads
+    # A query mentioning Meta/Facebook/Instagram is never a call notes query,
+    # regardless of secondary keywords like "lead", "treatment", or "facility".
     if has_meta:
-        if has_ad_performance:
-            return False  # "cost per lead on Meta", "Meta spend", etc. → Meta ads
-        return has_secondary
+        return False
 
     # 4. Secondary keywords without meta → call notes
     if has_secondary:

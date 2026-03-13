@@ -274,6 +274,71 @@ class TestAdmissionDisambiguation:
         )
 
 
+class TestMetaLeadsRoutingRegression:
+    """
+    Regression tests for bug 86e03knj8:
+    _is_call_notes_query was returning True (call notes) for queries that
+    combined a Meta keyword with a secondary keyword ("lead", "treatment",
+    "facility"), because the has_meta branch returned has_secondary instead
+    of False.
+
+    All queries below contain an explicit Meta keyword and must route to the
+    Meta ads analyzer (return False), never to call notes.
+    """
+
+    @pytest.mark.parametrize("query", [
+        # Exact patterns from the bug report
+        "How are my Meta leads performing?",
+        "Show me Meta lead volume by campaign",
+        "Which Meta facility has best leads?",
+        # Additional "meta + lead" combinations
+        "What's my Meta lead count this month?",
+        "Meta lead cost by campaign",
+        "Facebook leads last 30 days",
+        "Instagram lead performance",
+        "How many leads did my Facebook ads generate?",
+        # "meta + treatment"
+        "Meta treatment campaign performance",
+        "Facebook treatment ads spend",
+        "Which Meta treatment campaign has the best CPL?",
+        # "meta + facility"
+        "Meta facility ad performance",
+        "Facebook facility targeting results",
+        "Which facility performs best on Meta?",
+        # Combinations of all three secondary keywords
+        "Meta leads for treatment facility",
+        "Facebook treatment facility lead volume",
+    ])
+    def test_meta_plus_secondary_keyword_routes_to_meta_ads(self, query):
+        """
+        Meta keyword + secondary keyword (lead/treatment/facility) must route
+        to Meta ads, not call notes.
+        """
+        result = _is_call_notes_query(query)
+        assert result is False, (
+            f"BUG 86e03knj8 regression: '{query}' routed to call notes "
+            f"instead of Meta ads analyzer"
+        )
+
+    def test_meta_leads_without_ad_performance_keyword(self):
+        """
+        The original bug only triggered when has_ad_performance was False.
+        Confirm the fix works even without any ad-performance signal words.
+        """
+        # No campaign/spend/cpl/ctr — just "Meta" + "leads"
+        assert _is_call_notes_query("How are my Meta leads doing?") is False
+        assert _is_call_notes_query("Show Meta lead data") is False
+
+    def test_primary_call_notes_still_wins_over_meta(self):
+        """
+        A query that has BOTH a Meta keyword and a primary call-notes keyword
+        (barriers, voicemail, substances, etc.) must still route to call notes,
+        because has_primary is evaluated before has_meta.
+        """
+        assert _is_call_notes_query("Show me Meta performance AND call notes barriers") is True
+        assert _is_call_notes_query("Meta campaign results and admission barriers") is True
+
+
 if __name__ == "__main__":
     # Run with: pytest tests/test_call_notes_routing.py -v
     pytest.main([__file__, "-v", "--tb=short"])
