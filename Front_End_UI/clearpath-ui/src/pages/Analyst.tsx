@@ -732,6 +732,10 @@ export const Analyst = () => {
       const daysMatch = dateSourceText.match(/(?:last|past)\s+(\d+)\s+days?/i)
       if (daysMatch) {
         lookbackDays = parseInt(daysMatch[1])
+      } else if (dateSourceText.match(/\byesterday\b/i)) {
+        lookbackDays = 1
+      } else if (dateSourceText.match(/\btoday\b|\bright now\b/i)) {
+        lookbackDays = 1
       } else if (dateSourceText.match(/last\s+week/i)) {
         lookbackDays = 7
       } else if (dateSourceText.match(/last\s+month/i)) {

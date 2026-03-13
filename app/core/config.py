@@ -73,6 +73,9 @@ class Settings(BaseSettings):
     # API settings
     API_KEY: Optional[str] = os.getenv("API_KEY")
 
+    # reCAPTCHA (for brute-force protection — optional, CAPTCHA skipped if unset)
+    RECAPTCHA_SECRET_KEY: Optional[str] = os.getenv("RECAPTCHA_SECRET_KEY")
+
     # Zapier Webhook Authentication (for Power Dialer lead ingestion)
     ZAPIER_WEBHOOK_SECRET: Optional[str] = os.getenv("ZAPIER_WEBHOOK_SECRET")
 

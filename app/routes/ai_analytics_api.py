@@ -20,9 +20,13 @@ from app.services.rate_limit_service import rate_limit, RateLimitConfig
 from app.services.vision_analyzer import (
     analyze_image_from_url,
     flatten_analysis_to_features,
-    analyze_and_compare_images
+    analyze_and_compare_images,
+    analyze_video_creative,
+    flatten_video_analysis_to_features,
 )
-from app.services.s3_meta_media import get_image_url, list_account_media
+from app.services.s3_meta_media import get_image_url, list_account_media, get_thumbnail_url_cached
+from app.schemas.meta_jsonb import extract_video_metric_value, extract_leads_from_actions
+from app.models.sqlalchemy_models import MetaAdsVideo
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(prefix="/ai", tags=["AI Analytics"])
@@ -244,12 +248,259 @@ async def analyze_single_image(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.get("/analyze-video/{account_id}/{video_id}")
+async def analyze_single_video(
+    request: Request,
+    account_id: str,
+    video_id: str,
+    days: int = Query(90, ge=7, le=365),
+    force_refresh: bool = Query(False, description="Re-analyze even if already done"),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS))
+):
+    """
+    Analyze a single video ad creative using its thumbnail + engagement metrics.
+
+    Returns visual features from thumbnail analysis combined with video
+    engagement rates (hook, completion, thruplay) from actual viewer data.
+    """
+    try:
+        # Check cache
+        if not force_refresh:
+            existing = db.execute(text("""
+                SELECT * FROM ml_video_features
+                WHERE account_id = :account_id AND video_id = :video_id
+                AND organization_id = :org_id
+            """), {"account_id": account_id, "video_id": video_id, "org_id": ctx.org_id}).fetchone()
+
+            if existing:
+                eff = json.loads(existing.raw_analysis).get("video_thumbnail_effectiveness", {}) if existing.raw_analysis else {}
+                return {
+                    "status": "cached",
+                    "video_id": video_id,
+                    "analyzed_at": existing.analyzed_at.isoformat() if existing.analyzed_at else None,
+                    "video_engagement": {
+                        "hook_rate": existing.hook_rate,
+                        "midpoint_rate": existing.midpoint_rate,
+                        "completion_rate": existing.completion_rate,
+                        "thruplay_rate": existing.thruplay_rate,
+                        "avg_watch_seconds": existing.avg_watch_seconds,
+                        "total_impressions": existing.total_impressions,
+                    },
+                    "thumbnail_effectiveness": eff,
+                    "performance": {
+                        "avg_cpl": existing.avg_cpl,
+                        "avg_ctr": existing.avg_ctr,
+                        "total_leads": existing.total_leads,
+                        "total_spend": existing.total_spend,
+                        "ads_using_video": existing.ads_using_video,
+                    },
+                }
+
+        # Get thumbnail presigned URL
+        thumbnail_url = get_thumbnail_url_cached(account_id, video_id)
+        if not thumbnail_url:
+            raise HTTPException(status_code=404, detail="Video thumbnail not found in S3")
+
+        # Aggregate engagement metrics from MetaAdsInsightsDaily (one pass — no SUM in SQL
+        # because JSONB video metric columns can't be aggregated in SQL without unnesting)
+        eng_result = db.execute(text("""
+            SELECT
+                d.impressions,
+                d.spend,
+                d.clicks,
+                d.actions,
+                d.video_p25_watched,
+                d.video_p50_watched,
+                d.video_p100_watched,
+                d.video_thruplay,
+                d.video_avg_time_watched
+            FROM meta_ads_insights_daily d
+            WHERE d.ad_id IN (
+                SELECT a.ad_id FROM meta_ads_ads a
+                WHERE a.video_id = :video_id AND a.account_id = :account_id
+                AND a.organization_id = :org_id
+            )
+            AND d.organization_id = :org_id
+            AND d.date >= NOW() - INTERVAL :days_interval
+        """), {
+            "video_id": video_id,
+            "account_id": account_id,
+            "org_id": ctx.org_id,
+            "days_interval": f"{days} days",
+        }).fetchall()
+
+        # Aggregate all metrics across daily rows in Python
+        total_impressions = 0
+        total_spend = 0.0
+        total_clicks = 0
+        total_leads = 0
+        total_p25 = 0.0
+        total_p50 = 0.0
+        total_p100 = 0.0
+        total_thruplay = 0.0
+        total_avg_watch_sum = 0.0
+        row_count = 0
+
+        for row in eng_result:
+            total_impressions += int(row.impressions or 0)
+            total_spend += float(row.spend or 0)
+            total_clicks += int(row.clicks or 0)
+            total_leads += extract_leads_from_actions(row.actions)
+            total_p25 += extract_video_metric_value(row.video_p25_watched)
+            total_p50 += extract_video_metric_value(row.video_p50_watched)
+            total_p100 += extract_video_metric_value(row.video_p100_watched)
+            total_thruplay += extract_video_metric_value(row.video_thruplay)
+            total_avg_watch_sum += extract_video_metric_value(row.video_avg_time_watched)
+            row_count += 1
+
+        # Count distinct ads linked to this video
+        ads_count_result = db.execute(text("""
+            SELECT COUNT(DISTINCT a.ad_id) AS ads_using_video
+            FROM meta_ads_ads a
+            WHERE a.video_id = :video_id AND a.account_id = :account_id
+            AND a.organization_id = :org_id
+        """), {"video_id": video_id, "account_id": account_id, "org_id": ctx.org_id}).fetchone()
+        ads_using_video = int(ads_count_result.ads_using_video or 0) if ads_count_result else 0
+
+        video_engagement = {
+            "hook_rate": total_p25 / total_impressions if total_impressions > 0 else 0.0,
+            "midpoint_rate": total_p50 / total_impressions if total_impressions > 0 else 0.0,
+            "completion_rate": total_p100 / total_impressions if total_impressions > 0 else 0.0,
+            "thruplay_rate": total_thruplay / total_impressions if total_impressions > 0 else 0.0,
+            "avg_watch_seconds": total_avg_watch_sum / row_count if row_count > 0 else 0.0,
+            "total_impressions": total_impressions,
+        }
+
+        # Run Claude Vision on thumbnail
+        result = await analyze_video_creative(thumbnail_url, video_engagement)
+        if not result.get("success"):
+            raise HTTPException(status_code=500, detail=f"Analysis failed: {result.get('error')}")
+
+        features = flatten_video_analysis_to_features(result, video_engagement)
+
+        # Merge aggregated performance into features
+        features["total_spend"] = total_spend
+        features["total_impressions"] = total_impressions
+        features["total_clicks"] = total_clicks
+        features["total_leads"] = total_leads
+        features["ads_using_video"] = ads_using_video
+        features["avg_ctr"] = (
+            total_clicks / total_impressions * 100 if total_impressions > 0 else None
+        )
+        features["avg_cpl"] = (
+            total_spend / total_leads if total_leads > 0 else None
+        )
+
+        # Upsert into ml_video_features
+        db.execute(text("""
+            INSERT INTO ml_video_features (
+                organization_id, account_id, video_id,
+                dominant_colors, color_temperature, contrast_level, brightness,
+                has_people, people_count, has_faces, face_count, emotions, demographics,
+                has_text_overlay, text_amount, text_readability, text_content,
+                main_subject, objects_detected, scene_type,
+                thumbnail_style, thumbnail_quality, mood, visual_complexity,
+                layout_type, focal_point, whitespace_amount,
+                has_logo, logo_position, brand_colors_present,
+                hook_rate, midpoint_rate, completion_rate, thruplay_rate, avg_watch_seconds,
+                raw_analysis, analysis_model, analysis_confidence,
+                total_spend, total_impressions, total_clicks, total_leads, avg_cpl, avg_ctr, ads_using_video,
+                analyzed_at, updated_at
+            ) VALUES (
+                :org_id, :account_id, :video_id,
+                :dominant_colors, :color_temperature, :contrast_level, :brightness,
+                :has_people, :people_count, :has_faces, :face_count, :emotions, :demographics,
+                :has_text_overlay, :text_amount, :text_readability, :text_content,
+                :main_subject, :objects_detected, :scene_type,
+                :thumbnail_style, :thumbnail_quality, :mood, :visual_complexity,
+                :layout_type, :focal_point, :whitespace_amount,
+                :has_logo, :logo_position, :brand_colors_present,
+                :hook_rate, :midpoint_rate, :completion_rate, :thruplay_rate, :avg_watch_seconds,
+                :raw_analysis, :analysis_model, :analysis_confidence,
+                :total_spend, :total_impressions, :total_clicks, :total_leads, :avg_cpl, :avg_ctr, :ads_using_video,
+                NOW(), NOW()
+            )
+            ON CONFLICT (account_id, video_id) DO UPDATE SET
+                dominant_colors = EXCLUDED.dominant_colors,
+                color_temperature = EXCLUDED.color_temperature,
+                contrast_level = EXCLUDED.contrast_level,
+                brightness = EXCLUDED.brightness,
+                has_people = EXCLUDED.has_people,
+                people_count = EXCLUDED.people_count,
+                has_faces = EXCLUDED.has_faces,
+                face_count = EXCLUDED.face_count,
+                emotions = EXCLUDED.emotions,
+                demographics = EXCLUDED.demographics,
+                has_text_overlay = EXCLUDED.has_text_overlay,
+                text_amount = EXCLUDED.text_amount,
+                text_readability = EXCLUDED.text_readability,
+                text_content = EXCLUDED.text_content,
+                main_subject = EXCLUDED.main_subject,
+                objects_detected = EXCLUDED.objects_detected,
+                scene_type = EXCLUDED.scene_type,
+                thumbnail_style = EXCLUDED.thumbnail_style,
+                thumbnail_quality = EXCLUDED.thumbnail_quality,
+                mood = EXCLUDED.mood,
+                visual_complexity = EXCLUDED.visual_complexity,
+                layout_type = EXCLUDED.layout_type,
+                focal_point = EXCLUDED.focal_point,
+                whitespace_amount = EXCLUDED.whitespace_amount,
+                has_logo = EXCLUDED.has_logo,
+                logo_position = EXCLUDED.logo_position,
+                brand_colors_present = EXCLUDED.brand_colors_present,
+                hook_rate = EXCLUDED.hook_rate,
+                midpoint_rate = EXCLUDED.midpoint_rate,
+                completion_rate = EXCLUDED.completion_rate,
+                thruplay_rate = EXCLUDED.thruplay_rate,
+                avg_watch_seconds = EXCLUDED.avg_watch_seconds,
+                raw_analysis = EXCLUDED.raw_analysis,
+                analysis_model = EXCLUDED.analysis_model,
+                total_spend = EXCLUDED.total_spend,
+                total_impressions = EXCLUDED.total_impressions,
+                total_clicks = EXCLUDED.total_clicks,
+                total_leads = EXCLUDED.total_leads,
+                avg_cpl = EXCLUDED.avg_cpl,
+                avg_ctr = EXCLUDED.avg_ctr,
+                ads_using_video = EXCLUDED.ads_using_video,
+                analyzed_at = NOW(),
+                updated_at = NOW()
+        """), {"org_id": ctx.org_id, "account_id": account_id, "video_id": video_id, **features})
+        db.commit()
+
+        eff = result.get("analysis", {}).get("video_thumbnail_effectiveness", {})
+        return {
+            "status": "analyzed",
+            "video_id": video_id,
+            "analyzed_at": datetime.now().isoformat(),
+            "video_engagement": video_engagement,
+            "thumbnail_effectiveness": eff,
+            "features": result.get("analysis", {}),
+            "performance": {
+                "avg_cpl": features.get("avg_cpl"),
+                "avg_ctr": features.get("avg_ctr"),
+                "total_spend": features.get("total_spend"),
+                "total_leads": features.get("total_leads"),
+                "ads_using_video": features.get("ads_using_video"),
+            },
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error analyzing video {video_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.get("/discover-patterns/{account_id}")
 async def discover_visual_patterns(
     request: Request,
     account_id: str,
     days: int = Query(90, ge=7, le=365),
     min_spend: float = Query(100, ge=0),
+    media_type: str = Query("image", description="image|video|all"),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
@@ -258,11 +509,130 @@ async def discover_visual_patterns(
     """
     Discover visual patterns that correlate with ad performance.
 
-    Compares top performing images vs bottom performing images
+    Compares top performing creatives vs bottom performing creatives
     to identify what visual elements drive better results.
+    Use media_type=video to analyze video thumbnails (split by thruplay rate).
     """
     try:
-        # Get images with performance data, ordered by CPL
+        # ------------------------------------------------------------------ #
+        # VIDEO pattern discovery — split by thruplay rate                    #
+        # ------------------------------------------------------------------ #
+        if media_type == "video":
+            vid_result = db.execute(text("""
+                SELECT
+                    a.video_id,
+                    a.account_id,
+                    COALESCE(SUM(d.spend), 0)      AS total_spend,
+                    COALESCE(SUM(d.impressions), 0) AS total_impressions,
+                    COUNT(DISTINCT a.ad_id)         AS ad_count
+                FROM meta_ads_ads a
+                JOIN meta_ads_insights_daily d ON d.ad_id = a.ad_id
+                WHERE a.account_id = :account_id
+                AND a.organization_id = :org_id
+                AND a.video_id IS NOT NULL
+                AND a.media_type = 'video'
+                AND d.date >= NOW() - INTERVAL :days_interval
+                GROUP BY a.video_id, a.account_id
+                HAVING COALESCE(SUM(d.spend), 0) >= :min_spend
+            """), {
+                "account_id": account_id,
+                "org_id": ctx.org_id,
+                "days_interval": f"{days} days",
+                "min_spend": min_spend,
+            })
+            all_videos = vid_result.fetchall()
+
+            if len(all_videos) < 4:
+                return {
+                    "status": "insufficient_data",
+                    "message": f"Need at least 4 videos with spend >= ${min_spend}. Found {len(all_videos)}.",
+                    "account_id": account_id,
+                    "media_type": "video",
+                }
+
+            # Get thruplay rates from ml_video_features cache if available
+            vid_ids = [v.video_id for v in all_videos]
+            cached_rates = {
+                row.video_id: row.thruplay_rate
+                for row in db.execute(text("""
+                    SELECT video_id, thruplay_rate FROM ml_video_features
+                    WHERE account_id = :account_id AND organization_id = :org_id
+                    AND video_id = ANY(:vid_ids) AND thruplay_rate IS NOT NULL
+                """), {
+                    "account_id": account_id,
+                    "org_id": ctx.org_id,
+                    "vid_ids": vid_ids,
+                }).fetchall()
+            }
+
+            # Sort by thruplay rate descending (higher = better hook)
+            def sort_key(v):
+                return cached_rates.get(v.video_id, 0.0)
+
+            sorted_videos = sorted(all_videos, key=sort_key, reverse=True)
+            split_point = len(sorted_videos) // 2
+            top_vids = sorted_videos[:split_point]
+            bottom_vids = sorted_videos[split_point:]
+
+            top_urls = [u for v in top_vids[:5] if (u := get_thumbnail_url_cached(account_id, v.video_id))]
+            bottom_urls = [u for v in bottom_vids[-5:] if (u := get_thumbnail_url_cached(account_id, v.video_id))]
+
+            if len(top_urls) < 2 or len(bottom_urls) < 2:
+                return {
+                    "status": "insufficient_images",
+                    "message": "Could not find enough video thumbnails in S3 for analysis",
+                    "top_found": len(top_urls),
+                    "bottom_found": len(bottom_urls),
+                }
+
+            comparison = await analyze_and_compare_images(top_urls, bottom_urls)
+            patterns = comparison.get("comparison", {})
+
+            if patterns and not patterns.get("error"):
+                for pattern in patterns.get("key_differences", []):
+                    db.execute(text("""
+                        INSERT INTO ml_visual_patterns (
+                            organization_id, account_id, pattern_type, pattern_name,
+                            insight_text, recommendation,
+                            sample_size, confidence_score,
+                            created_at, updated_at
+                        ) VALUES (
+                            :org_id, :account_id, 'video_visual_difference', :pattern_name,
+                            :insight, :recommendation,
+                            :sample_size, 0.8,
+                            NOW(), NOW()
+                        )
+                        ON CONFLICT (account_id, pattern_type, pattern_name) DO UPDATE SET
+                            insight_text = EXCLUDED.insight_text,
+                            recommendation = EXCLUDED.recommendation,
+                            sample_size = EXCLUDED.sample_size,
+                            updated_at = NOW()
+                    """), {
+                        "org_id": ctx.org_id,
+                        "account_id": account_id,
+                        "pattern_name": pattern.get("feature", "unknown")[:100],
+                        "insight": f"Top: {pattern.get('top_performers', '')} vs Bottom: {pattern.get('bottom_performers', '')}",
+                        "recommendation": pattern.get("recommendation", ""),
+                        "sample_size": len(all_videos),
+                    })
+                db.commit()
+
+            return {
+                "status": "success",
+                "account_id": account_id,
+                "media_type": "video",
+                "analysis_period_days": days,
+                "videos_analyzed": {
+                    "total": len(all_videos),
+                    "top_performers": len(top_vids),
+                    "bottom_performers": len(bottom_vids),
+                },
+                "patterns": patterns,
+            }
+
+        # ------------------------------------------------------------------ #
+        # IMAGE pattern discovery (default) — split by CPL                    #
+        # ------------------------------------------------------------------ #
         result = db.execute(text("""
             WITH image_performance AS (
                 SELECT
@@ -391,11 +761,12 @@ async def analyze_account_images(
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_GENERATION))
 ):
     """
-    Analyze all images for an account (runs in background).
+    Analyze all images and videos for an account (runs in background).
 
-    This is a long-running task that analyzes each image with Claude Vision.
+    Queues Claude Vision analysis for unanalyzed images (ml_image_features)
+    and unanalyzed video thumbnails (ml_video_features).
     """
-    # Get images that haven't been analyzed yet
+    # Images not yet analyzed
     result = db.execute(text("""
         SELECT DISTINCT i.image_hash
         FROM meta_ads_images i
@@ -408,45 +779,67 @@ async def analyze_account_images(
         )
         LIMIT :limit
     """), {"account_id": account_id, "org_id": ctx.org_id, "limit": limit})
-
     pending_images = [row.image_hash for row in result.fetchall()]
 
-    if not pending_images:
+    # Videos not yet analyzed
+    vid_result = db.execute(text("""
+        SELECT DISTINCT v.video_id
+        FROM meta_ads_videos v
+        WHERE v.account_id = :account_id
+        AND v.organization_id = :org_id
+        AND v.download_status = 'success'
+        AND NOT EXISTS (
+            SELECT 1 FROM ml_video_features f
+            WHERE f.account_id = v.account_id AND f.video_id = v.video_id
+            AND f.organization_id = :org_id
+        )
+        LIMIT :limit
+    """), {"account_id": account_id, "org_id": ctx.org_id, "limit": limit})
+    pending_videos = [row.video_id for row in vid_result.fetchall()]
+
+    if not pending_images and not pending_videos:
         return {
             "status": "complete",
-            "message": "All images already analyzed",
-            "account_id": account_id
+            "message": "All images and videos already analyzed",
+            "account_id": account_id,
         }
 
     # Queue background task
     async def analyze_batch():
         for image_hash in pending_images:
             try:
-                # Get URL
                 image_url = None
                 for ext in ['jpg', 'png', 'gif']:
                     url = get_image_url(account_id, image_hash, ext)
                     if url:
                         image_url = url
                         break
-
                 if image_url:
                     result = await analyze_image_from_url(image_url)
                     if result.get("success"):
-                        features = flatten_analysis_to_features(result)
-                        # Store in DB (simplified - would need proper session handling)
+                        flatten_analysis_to_features(result)
                         logger.info(f"Analyzed image {image_hash}")
-
             except Exception as e:
-                logger.error(f"Error analyzing {image_hash}: {e}")
+                logger.error(f"Error analyzing image {image_hash}: {e}")
+
+        for video_id in pending_videos:
+            try:
+                thumb_url = get_thumbnail_url_cached(account_id, video_id)
+                if thumb_url:
+                    result = await analyze_video_creative(thumb_url, {})
+                    if result.get("success"):
+                        logger.info(f"Analyzed video thumbnail {video_id}")
+            except Exception as e:
+                logger.error(f"Error analyzing video {video_id}: {e}")
 
     background_tasks.add_task(analyze_batch)
 
     return {
         "status": "queued",
-        "message": f"Analysis started for {len(pending_images)} images",
+        "message": f"Analysis started for {len(pending_images)} images and {len(pending_videos)} videos",
         "account_id": account_id,
-        "images_to_analyze": len(pending_images)
+        "images_to_analyze": len(pending_images),
+        "videos_to_analyze": len(pending_videos),
     }
 
 

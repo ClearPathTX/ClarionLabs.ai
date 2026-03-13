@@ -95,6 +95,23 @@ export interface MetaCampaign {
   clicks: number
 }
 
+export interface CampaignPacingData {
+  campaign_id: string
+  campaign_name: string
+  status: string
+  account_id: string
+  account_name?: string
+  budget_type: 'daily' | 'lifetime' | 'none'
+  budget_amount: number
+  today_spend: number
+  pacing_pct: number
+  expected_pct: number
+  delivery_rate: number
+  pacing_status: 'on_track' | 'underpacing' | 'overpacing' | 'no_budget' | 'paused'
+  data_date: string
+  data_label: string
+}
+
 export interface MetaAd {
   ad_id: string
   ad_name: string
@@ -188,6 +205,8 @@ export interface TimeSeriesPoint {
 
 export interface MediaGalleryImage {
   image_hash: string
+  video_id?: string
+  media_type?: 'image' | 'video'
   url: string
   size: number
   last_modified: string
@@ -442,6 +461,18 @@ class MetaAdsApiService {
 
   async getCampaigns(options: MetaApiOptions = {}): Promise<MetaCampaign[]> {
     return this.fetch<MetaCampaign[]>('/campaigns', options)
+  }
+
+  async getPacingData(accountId?: string): Promise<CampaignPacingData[]> {
+    const params = new URLSearchParams()
+    if (accountId) params.append('account_id', accountId)
+    const url = `${this.baseUrl}/meta/campaigns/pacing?${params.toString()}`
+    const response = await apiFetch(url, {
+      method: 'GET',
+      headers: { 'Authorization': this.getAuthHeader(), 'Content-Type': 'application/json' },
+    })
+    if (!response.ok) throw new Error(`Failed to fetch pacing data: ${response.statusText}`)
+    return await response.json()
   }
 
   async getTopAdsByLeads(options: MetaApiOptions = {}, limit: number = 10): Promise<MetaAd[]> {

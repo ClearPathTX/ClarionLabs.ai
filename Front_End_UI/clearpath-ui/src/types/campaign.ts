@@ -59,6 +59,25 @@ export interface KeywordAnalysis {
   match_type_breakdown: Record<string, MatchTypeMetrics>
 }
 
+export interface AdGroupPerformanceDetail {
+  ad_group_id: number
+  ad_group_name: string
+  status: string
+  impressions: number
+  clicks: number
+  ctr: number
+  conversions: number
+  cost: number
+  cost_per_conversion: number
+  roas: number
+}
+
+export interface AdGroupAnalysis {
+  total_ad_groups: number
+  top_performers: AdGroupPerformanceDetail[]
+  low_performers: AdGroupPerformanceDetail[]
+}
+
 export interface LocationMetric {
   city: string
   state: string
@@ -134,6 +153,7 @@ export interface CampaignDetailResponse {
   campaign_info: CampaignInfo
   kpis: CampaignKPIs
   keywords: KeywordAnalysis
+  ad_groups: AdGroupAnalysis
   calls: CallAnalysis
   lead_funnel: LeadFunnelMetrics
   time_series: CampaignTimeSeriesPoint[]
