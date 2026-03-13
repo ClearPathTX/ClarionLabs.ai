@@ -15,6 +15,7 @@ import type {
   MetaAd,
   DemographicPerformance,
   AgeGenderHeatmap,
+  DayOfWeekHeatmapRow,
   CTAPerformance,
   QualityRanking,
   ProblemAd,
@@ -39,6 +40,7 @@ export type {
   MetaAd,
   DemographicPerformance,
   AgeGenderHeatmap,
+  DayOfWeekHeatmapRow,
   CTAPerformance,
   QualityRanking,
   ProblemAd,
@@ -395,6 +397,10 @@ class SaaSMetaAdsApiService {
       male_cpl: v.male_cpl,
       female_cpl: v.female_cpl,
     }))
+  }
+
+  async getDayOfWeekHeatmap(options: MetaApiOptions = {}): Promise<DayOfWeekHeatmapRow[]> {
+    return this.fetch<DayOfWeekHeatmapRow[]>('/creative/day-of-week-heatmap', options)
   }
 
   async getPerformanceByInterest(_options: MetaApiOptions = {}): Promise<DemographicPerformance[]> {

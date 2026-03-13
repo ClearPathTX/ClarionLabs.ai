@@ -20,10 +20,11 @@ from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     User, OrganizationOAuthConnection, OrganizationMember,
     MetaAdsInsightsDaily, MetaAdsInsightsDemographics, MetaAdsImage, MetaAdsAd,
-    MetaAdsCampaign, MetaAdsAdSet, OrganizationMetaAdsAccount,
+    MetaAdsCampaign, MetaAdsAdSet, OrganizationMetaAdsAccount, MetaAdsCreative,
 )
 from app.routes.meta_api import (
     StatePerformance, CityPerformance, RadiusBandPerformance, DMAPerformance,
+    DayOfWeekHeatmapRow,
     STATE_CODES, CITY_COORDS, CITY_STATE_TO_DMA, RADIUS_BANDS,
     _get_city_targeting_with_insights,
 )
@@ -1103,3 +1104,64 @@ async def get_media_gallery(
         "total_images": len(image_list),
         "images": image_list,
     }
+
+
+@router.get("/creative/day-of-week-heatmap", response_model=List[DayOfWeekHeatmapRow])
+async def get_day_of_week_heatmap(
+    days: int = Query(30, ge=1, le=365),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """Day-of-week x creative type CPL heatmap. DOW derived from existing date column — no schema changes."""
+    org_id = _get_user_org_id(current_user.id, db)
+    if not org_id:
+        return []
+    dt_start, dt_end = _get_date_range(days, start_date, end_date)
+
+    rows = (
+        db.query(
+            MetaAdsInsightsDaily.date,
+            MetaAdsInsightsDaily.spend,
+            MetaAdsInsightsDaily.actions,
+            MetaAdsAd.media_type,
+            MetaAdsCreative.creative_type,
+        )
+        .outerjoin(MetaAdsAd, MetaAdsInsightsDaily.ad_id == MetaAdsAd.ad_id)
+        .outerjoin(MetaAdsCreative, MetaAdsAd.creative_id == MetaAdsCreative.creative_id)
+        .filter(
+            MetaAdsInsightsDaily.organization_id == org_id,
+            MetaAdsInsightsDaily.date >= dt_start,
+            MetaAdsInsightsDaily.date <= dt_end,
+            MetaAdsInsightsDaily.spend > 0,
+        )
+        .all()
+    )
+
+    DOW_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    agg: Dict[tuple, Dict] = {}
+    for row in rows:
+        dow = row.date.weekday()          # Mon=0…Sun=6
+        dow_sun_first = (dow + 1) % 7    # Sun=0…Sat=6
+        label = DOW_LABELS[dow_sun_first]
+        ctype = row.creative_type or row.media_type or "unknown"
+        key = (dow_sun_first, label, ctype)
+        if key not in agg:
+            agg[key] = {"spend": 0.0, "leads": 0}
+        agg[key]["spend"] += float(row.spend or 0)
+        agg[key]["leads"] += extract_leads_from_actions(row.actions)
+
+    result = []
+    for (dow_val, day_label, ctype), v in sorted(agg.items(), key=lambda x: (x[0][0], x[0][2])):
+        leads = v["leads"]
+        spend = v["spend"]
+        result.append(DayOfWeekHeatmapRow(
+            day=day_label,
+            dow=dow_val,
+            creative_type=ctype,
+            spend=round(spend, 2),
+            leads=leads,
+            cpl=round(spend / leads, 2) if leads > 0 else 0.0,
+        ))
+    return result
