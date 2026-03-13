@@ -1483,6 +1483,11 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
             # Inject freshness into context so Claude has it as structured data
             context["data_freshness"] = data_freshness
 
+            # Inject GA4 freshness so Claude can warn about stale website analytics
+            ga4_freshness = self._get_ga4_data_freshness(organization_id=organization_id)
+            if ga4_freshness:
+                context["ga4_data_freshness"] = ga4_freshness
+
             # 12d. GA4 system prompt instructions (when GA4 data is present)
             if ga4_data:
                 ga4_keys = [k for k in ga4_data.keys() if not k.startswith("_")]

@@ -140,6 +140,20 @@ class CrossPlatformInsightsMixin:
 
             meta_data, google_data = await asyncio.gather(_fetch_meta(), _fetch_google())
 
+            # 4a. Fetch GA4 website analytics for cross-platform context
+            ga4_data = None
+            try:
+                ga4_data = self.ga4_fetcher.fetch_comprehensive_ga4_data(
+                    customer_ids=final_google_ids if final_google_ids else None,
+                    start_date=start_date.date() if hasattr(start_date, 'date') else start_date,
+                    end_date=end_date.date() if hasattr(end_date, 'date') else end_date,
+                    tables_needed=["summary", "landing_pages", "traffic_sources"],
+                )
+                if ga4_data:
+                    logger.info(f"GA4 data fetched for cross-platform: {list(ga4_data.keys())}")
+            except Exception as e:
+                logger.warning(f"GA4 fetch failed for cross-platform (non-fatal): {e}")
+
             # 4b. Fetch full funnels for both platforms if query mentions funnel terms
             query_lower = user_message.lower()
             context_full_funnel = None
@@ -221,7 +235,8 @@ class CrossPlatformInsightsMixin:
             comparison_summary = self._build_cross_platform_comparison(
                 meta_data=meta_data,
                 google_data=google_data,
-                days=days
+                days=days,
+                ga4_data=ga4_data,
             )
 
             context = {
@@ -249,6 +264,10 @@ class CrossPlatformInsightsMixin:
                 }
             }
 
+            # Merge GA4 data into context so _format_message_with_context renders it
+            if ga4_data:
+                context.update(ga4_data)
+
             if context_full_funnel:
                 context["full_funnel"] = context_full_funnel
             if context_budget_optimization:
@@ -266,6 +285,7 @@ class CrossPlatformInsightsMixin:
 ## Data Available:
 - Meta Ads: {'✅ Available' if meta_data else '❌ Not available'}
 - Google Ads: {'✅ Available' if google_data else '❌ Not available'}
+- GA4 Website Analytics: {'✅ Available (sessions, bounce rate, engagement)' if ga4_data else '❌ Not available'}
 
 ## CRITICAL COMPARISON RULES:
 1. ALWAYS mention attribution window differences when comparing CPL/CPA
@@ -273,6 +293,7 @@ class CrossPlatformInsightsMixin:
 3. Google's intent-based model typically has HIGHER conversion intent
 4. Compare cost efficiency within context of lead quality
 5. Include a unified metrics table with side-by-side comparison
+6. When GA4 data is available, correlate ad spend with website engagement (bounce rate, session duration, engagement rate)
 """
 
             # 7. Generate insight using Claude
@@ -333,7 +354,8 @@ class CrossPlatformInsightsMixin:
         self,
         meta_data: Optional[Dict],
         google_data: Optional[Dict],
-        days: int
+        days: int,
+        ga4_data: Optional[Dict] = None,
     ) -> Dict[str, Any]:
         """
         Build a unified comparison summary between platforms.
@@ -419,5 +441,27 @@ class CrossPlatformInsightsMixin:
                 "google_ctr": google.get("ctr", 0),
                 "note": "CTR comparison is more directly comparable between platforms"
             }
+
+        # GA4 website metrics (correlate ad spend with website behavior)
+        if ga4_data:
+            comparison["platforms_available"].append("GA4 Website Analytics")
+            ga4_summary_rows = ga4_data.get("ga4_summary", [])
+            if ga4_summary_rows and isinstance(ga4_summary_rows, list):
+                total_sessions = sum(r.get("total_sessions", 0) for r in ga4_summary_rows)
+                total_users = sum(r.get("active_users", 0) for r in ga4_summary_rows)
+                total_conversions = sum(r.get("total_conversions", 0) for r in ga4_summary_rows)
+                avg_engagement = sum(r.get("engagement_rate", 0) for r in ga4_summary_rows) / len(ga4_summary_rows)
+                avg_bounce = sum(r.get("bounce_rate", 0) for r in ga4_summary_rows) / len(ga4_summary_rows)
+                avg_duration = sum(r.get("avg_session_duration", 0) for r in ga4_summary_rows) / len(ga4_summary_rows)
+
+                comparison["ga4_website_metrics"] = {
+                    "total_sessions": total_sessions,
+                    "active_users": total_users,
+                    "engagement_rate": round(avg_engagement, 1),
+                    "bounce_rate": round(avg_bounce, 1),
+                    "avg_session_duration": round(avg_duration, 1),
+                    "total_conversions": total_conversions,
+                    "note": "Website-level metrics from GA4 — use to evaluate landing page quality across platforms"
+                }
 
         return comparison
