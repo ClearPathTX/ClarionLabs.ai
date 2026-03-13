@@ -217,6 +217,44 @@ def validate_insights_jsonb(data: Dict[str, Any]) -> Dict[str, Any]:
     return validated
 
 
+def extract_video_metric_value(jsonb_field: Any) -> float:
+    """Extract the numeric value from a video metric JSONB field.
+
+    Meta stores video metrics as action-type arrays:
+        [{"action_type": "video_view", "value": "450"}]
+
+    Sums all numeric values (some accounts report multiple entries).
+
+    Args:
+        jsonb_field: Raw JSONB value (list of dicts, or None).
+
+    Returns:
+        Float total (0.0 if field is None or malformed).
+    """
+    if not jsonb_field:
+        return 0.0
+
+    total = 0.0
+    try:
+        if isinstance(jsonb_field, list):
+            for item in jsonb_field:
+                if isinstance(item, dict):
+                    try:
+                        total += float(item.get("value", 0) or 0)
+                    except (TypeError, ValueError):
+                        pass
+        elif isinstance(jsonb_field, dict):
+            for v in jsonb_field.values():
+                try:
+                    total += float(v or 0)
+                except (TypeError, ValueError):
+                    pass
+    except Exception as e:
+        logger.warning(f"Error extracting video metric value: {e}")
+
+    return total
+
+
 def extract_leads_from_actions(actions: Any) -> int:
     """Extract lead count from a JSONB actions field.
 

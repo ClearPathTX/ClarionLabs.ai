@@ -108,6 +108,24 @@ class MetaAccountResponse(BaseModel):
     total_leads: int = 0
 
 
+class CampaignPacingData(BaseModel):
+    """Budget pacing for a single campaign"""
+    campaign_id: str
+    campaign_name: str
+    status: str
+    account_id: str
+    account_name: Optional[str] = None
+    budget_type: str            # 'daily' | 'lifetime' | 'none'
+    budget_amount: float        # USD (converted from cents)
+    today_spend: float          # actual spend on data_date
+    pacing_pct: float           # today_spend / budget * 100
+    expected_pct: float         # hours_elapsed / 24 * 100 (daily only)
+    delivery_rate: float        # pacing_pct / expected_pct * 100 (daily only, else 0)
+    pacing_status: str          # 'on_track' | 'underpacing' | 'overpacing' | 'no_budget' | 'paused'
+    data_date: str              # ISO date of the spend data (may be yesterday if pipeline lags)
+    data_label: str             # 'Today' | 'Yesterday' | 'Mar 12' etc.
+
+
 class DemographicPerformance(BaseModel):
     """Performance by demographic segment"""
     segment: str
@@ -122,6 +140,16 @@ class AgeGenderHeatmap(BaseModel):
     age_group: str
     male_cpl: float
     female_cpl: float
+
+
+class DayOfWeekHeatmapRow(BaseModel):
+    """Day-of-week x creative type CPL heatmap row"""
+    day: str          # Mon, Tue, Wed, Thu, Fri, Sat, Sun
+    dow: int          # 0=Sun … 6=Sat
+    creative_type: str
+    spend: float
+    leads: int
+    cpl: float
 
 
 class TimeSeriesPoint(BaseModel):
@@ -641,6 +669,157 @@ async def get_campaigns(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.get("/campaigns/pacing", response_model=List[CampaignPacingData])
+async def get_campaign_pacing(
+    account_id: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """
+    Budget pacing for all campaigns — shows most recent day's spend vs daily/lifetime budget.
+    Falls back to latest available date if today's data hasn't synced yet (pipeline lag).
+    """
+    try:
+        now = datetime.utcnow()
+
+        # Strip act_ prefix — DB stores bare numeric account IDs
+        if account_id and account_id.startswith("act_"):
+            account_id = account_id[4:]
+
+        # Find most recent date with data for this org/account
+        latest_date_q = db.query(func.max(MetaAdsInsightsDaily.date)).filter(
+            MetaAdsInsightsDaily.organization_id == ctx.org_id
+        )
+        if account_id:
+            latest_date_q = latest_date_q.filter(MetaAdsInsightsDaily.account_id == account_id)
+        latest_date = latest_date_q.scalar()
+
+        if not latest_date:
+            return []
+
+        data_date = latest_date.date() if hasattr(latest_date, 'date') else latest_date
+        today = now.date()
+        yesterday = today - timedelta(days=1)
+        if data_date == today:
+            data_label = "Today"
+            hours_elapsed = now.hour + now.minute / 60.0
+        elif data_date == yesterday:
+            data_label = "Yesterday"
+            hours_elapsed = 24.0  # full day
+        else:
+            data_label = data_date.strftime("%b %-d")
+            hours_elapsed = 24.0
+
+        day_start = datetime(data_date.year, data_date.month, data_date.day)
+        day_end = day_start + timedelta(days=1)
+
+        # Build account name lookup
+        account_name_map = {
+            a.account_id: a.account_name
+            for a in db.query(
+                OrganizationMetaAdsAccount.account_id,
+                OrganizationMetaAdsAccount.account_name,
+            ).filter(OrganizationMetaAdsAccount.organization_id == ctx.org_id).all()
+        }
+
+        # Fetch all campaigns with budget fields
+        campaign_query = db.query(
+            MetaAdsCampaign.campaign_id,
+            MetaAdsCampaign.name,
+            MetaAdsCampaign.status,
+            MetaAdsCampaign.account_id,
+            MetaAdsCampaign.daily_budget,
+            MetaAdsCampaign.lifetime_budget,
+        ).filter(MetaAdsCampaign.organization_id == ctx.org_id)
+        if account_id:
+            campaign_query = campaign_query.filter(MetaAdsCampaign.account_id == account_id)
+        campaigns = campaign_query.all()
+
+        # Fetch spend for the most recent available date
+        spend_q = db.query(
+            MetaAdsInsightsDaily.campaign_id,
+            func.sum(MetaAdsInsightsDaily.spend).label("today_spend")
+        ).filter(
+            MetaAdsInsightsDaily.organization_id == ctx.org_id,
+            MetaAdsInsightsDaily.date >= day_start,
+            MetaAdsInsightsDaily.date < day_end,
+        )
+        if account_id:
+            spend_q = spend_q.filter(MetaAdsInsightsDaily.account_id == account_id)
+        today_spend_by_campaign = {
+            row.campaign_id: float(row.today_spend or 0)
+            for row in spend_q.group_by(MetaAdsInsightsDaily.campaign_id).all()
+        }
+
+        result = []
+        for c in campaigns:
+            today_spend = today_spend_by_campaign.get(c.campaign_id, 0.0)
+
+            # Determine budget type and amount (Meta stores in cents)
+            if c.daily_budget:
+                budget_type = "daily"
+                budget_amount = c.daily_budget / 100.0
+            elif c.lifetime_budget:
+                budget_type = "lifetime"
+                budget_amount = c.lifetime_budget / 100.0
+            else:
+                budget_type = "none"
+                budget_amount = 0.0
+
+            # Compute pacing metrics
+            if c.status not in ("ACTIVE", "active"):
+                pacing_status = "paused"
+                pacing_pct = (today_spend / budget_amount * 100) if budget_amount else 0.0
+                expected_pct = 0.0
+                delivery_rate = 0.0
+            elif budget_type == "none":
+                pacing_status = "no_budget"
+                pacing_pct = 0.0
+                expected_pct = 0.0
+                delivery_rate = 0.0
+            elif budget_type == "daily":
+                pacing_pct = (today_spend / budget_amount * 100) if budget_amount else 0.0
+                expected_pct = (hours_elapsed / 24.0) * 100.0
+                delivery_rate = (pacing_pct / expected_pct * 100) if expected_pct > 0 else 0.0
+                if delivery_rate >= 110:
+                    pacing_status = "overpacing"
+                elif delivery_rate >= 80:
+                    pacing_status = "on_track"
+                else:
+                    pacing_status = "underpacing"
+            else:
+                # Lifetime: show raw burn % — no time-of-day expected
+                pacing_pct = (today_spend / budget_amount * 100) if budget_amount else 0.0
+                expected_pct = 0.0
+                delivery_rate = 0.0
+                pacing_status = "on_track"  # can't determine without start/end dates
+
+            result.append(CampaignPacingData(
+                campaign_id=c.campaign_id,
+                campaign_name=c.name,
+                status=c.status,
+                account_id=c.account_id,
+                account_name=account_name_map.get(c.account_id),
+                budget_type=budget_type,
+                budget_amount=budget_amount,
+                today_spend=today_spend,
+                pacing_pct=round(pacing_pct, 1),
+                expected_pct=round(expected_pct, 1),
+                delivery_rate=round(delivery_rate, 1),
+                pacing_status=pacing_status,
+                data_date=data_date.isoformat(),
+                data_label=data_label,
+            ))
+
+        # Sort: active with spend first, then by pacing status severity
+        status_order = {"overpacing": 0, "underpacing": 1, "on_track": 2, "no_budget": 3, "paused": 4}
+        result.sort(key=lambda x: (status_order.get(x.pacing_status, 5), -x.today_spend))
+        return result
+    except Exception as e:
+        logger.error(f"Error getting campaign pacing: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.get("/campaigns/top", response_model=List[MetaCampaignSummary])
 async def get_top_campaigns(
     days: int = Query(30, ge=1, le=365),
@@ -1076,6 +1255,79 @@ async def get_age_gender_heatmap(
         ]
     except Exception as e:
         logger.error(f"Error getting age-gender heatmap: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/creative/day-of-week-heatmap", response_model=List[DayOfWeekHeatmapRow])
+async def get_day_of_week_heatmap(
+    days: int = Query(30, ge=1, le=365),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    account_id: Optional[str] = Query(None),
+    campaign_id: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """Day-of-week x creative type CPL heatmap derived from daily insights + ad creative join.
+    No schema changes required — DOW is extracted from existing date column.
+    """
+    try:
+        start, end = get_date_range(days, start_date, end_date)
+
+        base_filter = [
+            MetaAdsInsightsDaily.organization_id == ctx.org_id,
+            MetaAdsInsightsDaily.date.between(start, end),
+            MetaAdsInsightsDaily.spend > 0,
+        ]
+        if account_id:
+            base_filter.append(MetaAdsInsightsDaily.account_id == account_id)
+        if campaign_id:
+            base_filter.append(MetaAdsInsightsDaily.campaign_id == campaign_id)
+
+        rows = (
+            db.query(
+                MetaAdsInsightsDaily.date,
+                MetaAdsInsightsDaily.spend,
+                MetaAdsInsightsDaily.actions,
+                MetaAdsAd.media_type,
+                MetaAdsCreative.creative_type,
+            )
+            .outerjoin(MetaAdsAd, MetaAdsInsightsDaily.ad_id == MetaAdsAd.ad_id)
+            .outerjoin(MetaAdsCreative, MetaAdsAd.creative_id == MetaAdsCreative.creative_id)
+            .filter(*base_filter)
+            .all()
+        )
+
+        # Aggregate in Python: (dow, creative_type) → {spend, leads}
+        DOW_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        agg: dict = {}
+        for row in rows:
+            dow = row.date.weekday()  # Python: Mon=0…Sun=6
+            # Remap to Sun=0…Sat=6 to match JS/Postgres convention
+            dow_sun_first = (dow + 1) % 7
+            label = DOW_LABELS[dow_sun_first]
+            ctype = row.creative_type or row.media_type or "unknown"
+            key = (dow_sun_first, label, ctype)
+            if key not in agg:
+                agg[key] = {"spend": 0.0, "leads": 0}
+            agg[key]["spend"] += float(row.spend or 0)
+            agg[key]["leads"] += extract_leads_from_actions(row.actions)
+
+        result = []
+        for (dow_val, day_label, ctype), v in sorted(agg.items(), key=lambda x: (x[0][0], x[0][2])):
+            leads = v["leads"]
+            spend = v["spend"]
+            result.append(DayOfWeekHeatmapRow(
+                day=day_label,
+                dow=dow_val,
+                creative_type=ctype,
+                spend=round(spend, 2),
+                leads=leads,
+                cpl=round(spend / leads, 2) if leads > 0 else 0.0,
+            ))
+        return result
+    except Exception as e:
+        logger.error(f"Error getting day-of-week heatmap: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 

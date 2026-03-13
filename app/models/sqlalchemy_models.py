@@ -1787,6 +1787,40 @@ class MetaAdsImage(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class MetaAdsVideo(Base):
+    """Meta Ads - videos downloaded from Meta and stored in S3.
+
+    Table is owned/populated by the Meta Ads Pipeline codebase.
+    ORM model here for read-only queries from this repo.
+    Thumbnails stored at: thumbnails/{account_id}/{video_id}_thumb.jpg
+    """
+    __tablename__ = "meta_ads_videos"
+
+    organization_id = Column(
+        String(36),
+        ForeignKey('organizations.id'),
+        primary_key=True,
+        nullable=False,
+        server_default='00000000-0000-4000-a000-000000000001',
+        index=True,
+    )
+    video_id = Column(String(50), primary_key=True, index=True)
+    account_id = Column(String(50), nullable=False, index=True)
+    title = Column(String(500), nullable=True)
+    description = Column(Text, nullable=True)
+    length_seconds = Column(Float, nullable=True)
+    format = Column(String(50), nullable=True)
+    width = Column(Integer, nullable=True)
+    height = Column(Integer, nullable=True)
+    s3_thumbnail_path = Column(Text, nullable=True)
+    s3_video_path = Column(Text, nullable=True)
+    thumbnail_url = Column(Text, nullable=True)
+    download_status = Column(String(20), nullable=True, index=True)  # 'success', 'failed', 'pending'
+    meta_created_time = Column(DateTime, nullable=True)
+    downloaded_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
 class MetaAdsAd(Base):
     """Meta Ads - individual ads"""
     __tablename__ = "meta_ads_ads"
