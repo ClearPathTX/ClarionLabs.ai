@@ -702,9 +702,12 @@ class TestIDOR:
         resp = client.get("/saas/settings", headers=headers)
         # Should either return user_a's org settings or reject with 403
         if resp.status_code == 200:
-            # The settings returned should belong to org A, not org B
-            # (TenantContext resolves org from user membership, not header)
-            pass
+            # Verify returned data belongs to org A, not org B
+            data = resp.json()
+            returned_org = data.get("organization_id") or data.get("org_id") or ""
+            assert returned_org != ORG_B_ID, (
+                f"X-Organization-Id header allowed switching to org B — returned org_id={returned_org}"
+            )
         else:
             assert resp.status_code in (400, 403, 404), (
                 f"X-Organization-Id header switching returned {resp.status_code}"
@@ -768,9 +771,10 @@ class TestRateLimiting:
             "email": "admin-a@alpha.com",
             "password": "SecurePass123!",
         })
-        # Should either succeed (200) or be locked out (429/423)
-        assert resp.status_code in (200, 401, 423, 429), (
-            f"Login after failed attempts returned unexpected {resp.status_code}"
+        # Should either succeed (200) or be locked out (423/429) — NOT 401 (wrong password)
+        assert resp.status_code in (200, 423, 429), (
+            f"Login after failed attempts returned {resp.status_code} — "
+            f"expected 200 (success), 423 (locked), or 429 (rate limited)"
         )
 
 
@@ -831,9 +835,10 @@ class TestSSRF:
                 "account_id": "act_123",
             },
         )
-        # Should validate token format, not fetch the URL
-        assert resp.status_code in (200, 400, 422), (
-            f"Meta ads token with URL returned {resp.status_code}"
+        # Should reject the URL-shaped token, not fetch it
+        assert resp.status_code != 200, (
+            "Meta ads token endpoint accepted an internal URL as access_token — "
+            "possible SSRF or missing token format validation"
         )
 
 
@@ -1919,28 +1924,21 @@ class TestWebhookAuth:
             "TWILIO_AUTH_TOKEN not found in settings — needed for RequestValidator"
         )
 
-    def test_webhook_endpoints_are_publicly_accessible(self, webhook_client, seed_orgs):
-        """
-        Document that all webhook endpoints accept requests without any authentication.
-
-        This is the core finding: every webhook endpoint returns a non-401/403 response
-        when called with no credentials at all. This proves there is no auth layer.
-        """
-        publicly_accessible = []
+    @pytest.mark.xfail(
+        reason="KNOWN FINDING: All webhook endpoints currently accept unauthenticated requests. "
+               "Will pass once Twilio RequestValidator / CTM auth is implemented.",
+        strict=False,
+    )
+    def test_webhook_endpoints_require_authentication(self, webhook_client, seed_orgs):
+        """Webhook endpoints should reject unauthenticated requests with 401/403."""
+        unprotected = []
         for path, form_data in self.TWILIO_WEBHOOK_ENDPOINTS:
             resp = webhook_client.post(path, data=form_data)
             if resp.status_code not in (401, 403):
-                publicly_accessible.append((path, resp.status_code))
+                unprotected.append((path, resp.status_code))
 
-        # This SHOULD be 0 (all should require auth). Currently ALL are public.
-        assert len(publicly_accessible) == len(self.TWILIO_WEBHOOK_ENDPOINTS), (
-            f"Expected all {len(self.TWILIO_WEBHOOK_ENDPOINTS)} endpoints to be publicly accessible "
-            f"(documenting current state). Found {len(publicly_accessible)} public. "
-            f"If this fails, some endpoints now have auth — update the xfail tests above."
+        assert len(unprotected) == 0, (
+            f"{len(unprotected)}/{len(self.TWILIO_WEBHOOK_ENDPOINTS)} webhook endpoints "
+            f"accept unauthenticated requests: "
+            + ", ".join(f"{p} ({s})" for p, s in unprotected)
         )
-        # Document the finding with the actual status codes
-        for path, status in publicly_accessible:
-            # None should return 401/403 — they all process the request
-            assert status not in (401, 403), (
-                f"{path} returned {status} — this endpoint has auth (update tests)"
-            )
