@@ -372,6 +372,87 @@ async def generate_smart_meta_insights(
         raise HTTPException(status_code=500, detail=f"Error generating insight: {str(e)}")
 
 
+@router.post("/insights/smart/stream")
+async def stream_smart_meta_insights(
+    request: SmartMetaInsightRequest,
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """
+    Streaming version of /insights/smart.
+
+    The parse + data-fetch phase is identical to the non-streaming endpoint.
+    Once data is ready, Claude's response is streamed back as SSE-compatible JSON lines:
+
+      {"type": "data_summary", "data": {...}}   — first event (metadata)
+      {"type": "content",      "text": "..."}   — Claude text chunks
+      {"type": "done"}                          — stream complete
+      {"type": "early_return", "data": {...}}   — clarification / cross-org block / search
+      {"type": "error",        "message": "..."} — unexpected failure
+
+    Data Isolation:
+    - Internal users: Full access to all Meta accounts
+    - SaaS users: Only see data from their connected Meta accounts
+    """
+    # Internal users bypass RLS to see all Meta data across organizations
+    _bypass_rls_for_internal_user(marketing_db, current_user)
+
+    # Extract plain values from ORM objects NOW, before the async generator closure.
+    # current_user / ctx may become detached instances once the generator runs.
+    _user_id = current_user.id
+    _org_id = ctx.org_id
+    _user_tz = getattr(current_user, "timezone", "America/New_York") or "America/New_York"
+
+    # Validate and get accessible account IDs
+    accessible_account_ids = validate_saas_data_access(
+        current_user, app_db, request.account_ids
+    )
+
+    # Convert conversation history to expected format
+    conversation_history = None
+    if request.conversation_history:
+        conversation_history = [
+            {"role": msg.get("role", "user"), "content": msg.get("content", "")}
+            for msg in request.conversation_history
+        ]
+
+    generator = InsightsGenerator(marketing_db, organization_id=_org_id)
+
+    async def event_stream():
+        try:
+            async for line in generator.stream_meta_insight_smart(
+                user_message=request.message,
+                account_ids=accessible_account_ids,
+                campaign_ids=request.campaign_ids,
+                days=request.days,
+                include_creatives=request.include_creatives,
+                include_demographics=request.include_demographics,
+                compare_with_google=request.compare_with_google,
+                conversation_history=conversation_history,
+                clarification_response=request.clarification_response,
+                user_id=_user_id,
+                organization_id=_org_id,
+                user_tz=_user_tz,
+            ):
+                yield f"data: {line}\n\n"
+        except Exception as e:
+            logger.error(f"Error in Meta smart stream: {e}")
+            yield f"data: {json.dumps({'type': 'error', 'message': 'Stream failed. Please try again.'})}\n\n"
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no"
+        }
+    )
+
+
 # =============================================================================
 # CALL NOTES ANALYTICS INTEGRATION
 # =============================================================================
@@ -476,13 +557,11 @@ def _is_call_notes_query(message: str) -> bool:
         # Admits alone → Meta ads analyzer (fetches admit attribution by default)
         return False
 
-    # 3. Meta-specific keywords → Meta ads.
-    # "lead/leads" is a core Meta Ads metric — never route to call notes when Meta is present.
-    # Only non-metric secondary keywords (treatment, facility) can still flip to call notes.
+    # 3. Meta-specific keywords → always Meta ads
+    # A query mentioning Meta/Facebook/Instagram is never a call notes query,
+    # regardless of secondary keywords like "lead", "treatment", or "facility".
     if has_meta:
-        if has_ad_performance:
-            return False  # "cost per lead on Meta", "Meta spend", etc. → Meta ads
-        return has_meta_safe_secondary  # treatment/facility without ad context → call notes
+        return False
 
     # 4. Secondary keywords without meta → call notes
     if has_secondary:
