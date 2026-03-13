@@ -96,12 +96,14 @@ class EmbeddingService:
 
         # Clean texts: remove None, empty strings, and limit length
         cleaned_texts = []
-        for text in texts:
+        original_indices = []
+        for idx, text in enumerate(texts):
             if text and isinstance(text, str):
                 # Truncate to 8000 characters to stay well under token limits
                 cleaned_text = text.strip()[:8000]
                 if cleaned_text:
                     cleaned_texts.append(cleaned_text)
+                    original_indices.append(idx)
 
         if not cleaned_texts:
             logger.warning(f"All texts were empty or invalid")
@@ -114,10 +116,10 @@ class EmbeddingService:
                 model=self.model,
             )
 
-            # Map back to original order, handling any that were skipped
+            # Map back to original order using tracked indices
             embeddings = [None] * len(texts)
             for i, embedding_obj in enumerate(response.data):
-                embeddings[i] = embedding_obj.embedding
+                embeddings[original_indices[i]] = embedding_obj.embedding
 
             logger.info(f"✓ Successfully embedded {len(cleaned_texts)} texts")
             return embeddings
