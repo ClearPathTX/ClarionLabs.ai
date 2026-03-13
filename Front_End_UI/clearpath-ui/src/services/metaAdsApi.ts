@@ -179,6 +179,8 @@ export interface TimeSeriesPoint {
 
 export interface MediaGalleryImage {
   image_hash: string
+  video_id?: string
+  media_type?: 'image' | 'video'
   url: string
   size: number
   last_modified: string

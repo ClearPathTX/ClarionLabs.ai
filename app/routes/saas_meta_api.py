@@ -20,8 +20,9 @@ from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     User, OrganizationOAuthConnection, OrganizationMember,
     MetaAdsInsightsDaily, MetaAdsInsightsDemographics, MetaAdsImage, MetaAdsAd,
-    MetaAdsCampaign, MetaAdsAdSet, OrganizationMetaAdsAccount,
+    MetaAdsCampaign, MetaAdsAdSet, OrganizationMetaAdsAccount, MetaAdsVideo,
 )
+from app.services.s3_meta_media import get_thumbnail_url_cached
 from app.routes.meta_api import (
     StatePerformance, CityPerformance, RadiusBandPerformance, DMAPerformance,
     STATE_CODES, CITY_COORDS, CITY_STATE_TO_DMA, RADIUS_BANDS,
@@ -1050,10 +1051,11 @@ async def get_demographics_dma(
 async def get_media_gallery(
     account_id: str,
     limit: int = Query(50, ge=1, le=200),
+    include_videos: bool = Query(True, description="Include video creatives in gallery"),
     current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
-    """Ad creative image gallery from S3-backed meta_ads_images."""
+    """Ad creative gallery from S3-backed meta_ads_images and meta_ads_videos."""
     org_id = _get_user_org_id(current_user.id, db)
     if not org_id:
         return {"account_id": account_id, "total_images": 0, "images": []}
@@ -1075,21 +1077,20 @@ async def get_media_gallery(
             return s3_client.generate_presigned_url(
                 "get_object",
                 Params={"Bucket": "clarion-meta-ads-media", "Key": key},
-                ExpiresIn=3600,  # 1 hour
+                ExpiresIn=3600,
             )
         except (BotoCoreError, ClientError) as e:
             logger.warning(f"Failed to generate presigned URL for {s3_path}: {e}")
             return ""
 
-    image_list = []
+    media_list = []
+
     for img in images:
-        # Use presigned S3 URL (browser-accessible); fall back to original Meta CDN URL
-        if img.s3_path:
-            url = _presign(img.s3_path)
-        else:
-            url = img.original_url or ""
-        image_list.append({
+        url = _presign(img.s3_path) if img.s3_path else (img.original_url or "")
+        media_list.append({
             "image_hash": img.image_hash,
+            "video_id": None,
+            "media_type": "image",
             "account_id": img.account_id,
             "url": url,
             "name": img.name or "Untitled",
@@ -1098,8 +1099,34 @@ async def get_media_gallery(
             "created_time": img.meta_created_time.isoformat() if img.meta_created_time else None,
         })
 
+    if include_videos:
+        videos = db.query(MetaAdsVideo).filter(
+            MetaAdsVideo.organization_id == org_id,
+            MetaAdsVideo.account_id == normalized_account_id,
+            MetaAdsVideo.download_status == "success",
+        ).order_by(MetaAdsVideo.meta_created_time.desc()).limit(limit).all()
+
+        for vid in videos:
+            thumb_url = get_thumbnail_url_cached(normalized_account_id, vid.video_id) or ""
+            if not thumb_url:
+                continue  # Skip videos whose thumbnails haven't been downloaded yet
+            media_list.append({
+                "image_hash": None,
+                "video_id": vid.video_id,
+                "media_type": "video",
+                "account_id": vid.account_id,
+                "url": thumb_url,
+                "name": vid.title or "Untitled Video",
+                "width": vid.width,
+                "height": vid.height,
+                "created_time": vid.meta_created_time.isoformat() if vid.meta_created_time else None,
+            })
+
+    # Sort merged list by created_time descending (most recent first)
+    media_list.sort(key=lambda x: x["created_time"] or "", reverse=True)
+
     return {
         "account_id": account_id,
-        "total_images": len(image_list),
-        "images": image_list,
+        "total_images": len(media_list),
+        "images": media_list,
     }
