@@ -101,6 +101,29 @@ class CrossPlatformInsightsMixin:
             final_meta_ids = meta_account_ids or ([m["account_id"] for m in matched_meta] if matched_meta else None)
             final_google_ids = google_campaign_ids or ([c["campaign_id"] for c in matched_google] if matched_google else None)
 
+            # Early return: cross-platform comparison requires both platforms to be connected.
+            # Check using the org-scoped accounts known to the facility matcher.
+            # Skip this check if explicit IDs were passed in — caller already knows what they want.
+            if not meta_account_ids and not google_campaign_ids:
+                all_meta = self.facility_matcher.get_all_meta_accounts()
+                all_google = self.facility_matcher.get_available_google_accounts()
+                has_meta = bool(all_meta)
+                has_google = bool(all_google)
+                if not has_meta or not has_google:
+                    missing = "Meta Ads" if not has_meta else "Google Ads"
+                    present = "Google Ads" if not has_meta else "Meta Ads"
+                    logger.info(f"[cross-platform] Single-platform org: has {present}, missing {missing}")
+                    return {
+                        "response": (
+                            f"Cross-platform comparison requires both Google Ads and Meta Ads to be connected. "
+                            f"Your organization currently only has {present} configured. "
+                            f"Would you like a {present}-only analysis instead?"
+                        ),
+                        "needs_clarification": False,
+                        "data_summary": None,
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                    }
+
             # Log whether we're fetching all data or filtered data
             if final_google_ids is None:
                 logger.info("No specific campaigns requested - will fetch ALL Google Ads campaigns")

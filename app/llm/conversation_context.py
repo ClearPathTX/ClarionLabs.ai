@@ -59,6 +59,9 @@ class ConversationContext:
     """Extracted context from conversation history."""
     last_facilities: List[str] = field(default_factory=list)
     last_account_ids: List[str] = field(default_factory=list)
+    # Google Ads-specific context for follow-up queries
+    last_customer_ids: List[str] = field(default_factory=list)
+    last_campaign_ids: List[int] = field(default_factory=list)
     last_date_range: Optional[Dict] = None  # {type, value, start_date, end_date}
     last_metrics: List[str] = field(default_factory=list)
     last_intent: Optional[str] = None
@@ -72,6 +75,8 @@ class ConversationContext:
         return {
             "last_facilities": self.last_facilities,
             "last_account_ids": self.last_account_ids,
+            "last_customer_ids": self.last_customer_ids,
+            "last_campaign_ids": self.last_campaign_ids,
             "last_date_range": self.last_date_range,
             "last_metrics": self.last_metrics,
             "last_intent": self.last_intent,
@@ -86,6 +91,8 @@ class ConversationContext:
         return (
             bool(self.last_facilities) or
             bool(self.last_account_ids) or
+            bool(self.last_customer_ids) or
+            bool(self.last_campaign_ids) or
             self.last_date_range is not None or
             self.last_intent is not None
         )
@@ -548,7 +555,7 @@ class ConversationContextExtractor:
         """
         summary: Dict[str, Any] = {}
 
-        # Campaign names shown
+        # Campaign names, IDs, and customer IDs shown (Google Ads context for follow-up queries)
         for key in ("campaign_performance", "ad_group_performance"):
             if key in comprehensive_data and comprehensive_data[key]:
                 campaigns = comprehensive_data[key]
@@ -556,6 +563,17 @@ class ConversationContextExtractor:
                     names = list({c.get("campaign_name", "Unknown") for c in campaigns if c.get("campaign_name")})
                     summary["campaigns_shown"] = names[:20]
                     summary["campaign_count"] = len(campaigns)
+                    # Capture Google Ads IDs for follow-up query scoping.
+                    # Only set if not already populated — campaign_performance is the
+                    # authoritative source; ad_group_performance must not overwrite it.
+                    if "campaign_ids" not in summary:
+                        cids = list({c["campaign_id"] for c in campaigns if c.get("campaign_id")})
+                        if cids:
+                            summary["campaign_ids"] = cids
+                    if "customer_ids" not in summary:
+                        cuids = list({str(c["customer_id"]) for c in campaigns if c.get("customer_id")})
+                        if cuids:
+                            summary["customer_ids"] = cuids
 
         # Keywords shown
         if "keyword_performance" in comprehensive_data and comprehensive_data["keyword_performance"]:
