@@ -291,3 +291,69 @@ class ContextBuilderMixin:
                 "freshness_status": "unknown",
                 "freshness_warning": "Unable to determine data freshness",
             }
+
+    def _get_ga4_data_freshness(
+        self,
+        organization_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Query the most recent date from ga4_summary_daily for an organization
+        and return a freshness descriptor using the same shape as
+        _get_google_data_freshness().
+
+        Uses raw SQL since ga4_summary_daily has no SQLAlchemy model.
+        """
+        from sqlalchemy import text
+
+        try:
+            sql = text(
+                "SELECT MAX(date) AS latest FROM ga4_summary_daily "
+                "WHERE organization_id = :org_id"
+            )
+            row = self.db.execute(sql, {"org_id": organization_id}).first()
+
+            if not row or not row.latest:
+                return {
+                    "latest_data_date": None,
+                    "last_synced_at": None,
+                    "data_age_hours": None,
+                    "freshness_status": "unknown",
+                    "freshness_warning": "No GA4 data available",
+                }
+
+            latest = row.latest
+            sync_time = (
+                latest if isinstance(latest, datetime)
+                else datetime.combine(latest, datetime.min.time())
+            )
+            if sync_time.tzinfo is None:
+                sync_time = sync_time.replace(tzinfo=timezone.utc)
+
+            now = datetime.now(timezone.utc)
+            hours_old = (now - sync_time).total_seconds() / 3600
+            latest_date = latest.date() if isinstance(latest, datetime) else latest
+
+            return {
+                "latest_data_date": latest_date.isoformat(),
+                "last_synced_at": sync_time.isoformat(),
+                "data_age_hours": round(hours_old, 1),
+                "freshness_status": (
+                    "fresh" if hours_old < 24
+                    else "stale" if hours_old < 72
+                    else "very_stale"
+                ),
+                "freshness_warning": (
+                    None if hours_old < 24
+                    else f"GA4 data is {round(hours_old / 24, 1)} days old"
+                ),
+            }
+
+        except Exception as e:
+            logger.warning(f"Error getting GA4 data freshness: {e}")
+            return {
+                "latest_data_date": None,
+                "last_synced_at": None,
+                "data_age_hours": None,
+                "freshness_status": "unknown",
+                "freshness_warning": "Unable to determine GA4 data freshness",
+            }

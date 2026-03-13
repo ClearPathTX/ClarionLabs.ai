@@ -1,12 +1,13 @@
 """
 Change Fetcher Mixin.
 
-Provides methods for fetching Google Ads change history events
-and conversion action configurations.
+Provides methods for fetching Google Ads change history events,
+change status records, and conversion action configurations.
 """
 
 from typing import Dict, List, Optional
 from datetime import date as date_type
+from sqlalchemy import text
 from loguru import logger
 
 from app.models.sqlalchemy_models import (
@@ -137,4 +138,92 @@ class ChangeFetcherMixin:
         except Exception as e:
             logger.error(f"Error fetching conversion actions: {str(e)}")
             self.db.rollback()  # Rollback failed transaction
+            return []
+
+    async def fetch_change_status(
+        self,
+        campaign_ids: Optional[List[int]],
+        start_date: date_type,
+        end_date: date_type,
+        customer_ids: Optional[List[int]] = None,
+        limit: int = 200,
+    ) -> List[Dict]:
+        """Fetch Google Ads change status records.
+
+        Tracks resource status changes (campaign enabled/paused, ad group changes, etc.)
+        from the google_ads_change_status table. No ORM model — uses raw SQL.
+        """
+        try:
+            logger.info("=" * 80)
+            logger.info("FETCHING GOOGLE_ADS_CHANGE_STATUS")
+            logger.info(f"  Campaign IDs: {campaign_ids}")
+            logger.info(f"  Customer IDs: {customer_ids}")
+            logger.info(f"  Date Range: {start_date} to {end_date}")
+
+            params: Dict = {
+                "start_date": start_date,
+                "end_date": end_date,
+                "limit": limit,
+            }
+
+            sql = """
+                SELECT
+                    customer_id,
+                    resource_name,
+                    resource_type,
+                    resource_status,
+                    last_change_date_time,
+                    campaign_id,
+                    campaign_name,
+                    campaign_resource,
+                    ad_group_id,
+                    ad_group_name,
+                    ad_group_resource
+                FROM google_ads_change_status
+                WHERE last_change_date_time >= :start_date
+                  AND last_change_date_time <= :end_date
+            """
+
+            if getattr(self, 'organization_id', None):
+                sql += "\n                  AND organization_id = :org_id"
+                params["org_id"] = self.organization_id
+
+            if campaign_ids:
+                sql += "\n                  AND campaign_id = ANY(:campaign_ids)"
+                params["campaign_ids"] = campaign_ids
+
+            if customer_ids:
+                sql += "\n                  AND customer_id = ANY(:customer_ids)"
+                params["customer_ids"] = customer_ids
+
+            sql += """
+                ORDER BY last_change_date_time DESC
+                LIMIT :limit
+            """
+
+            rows = self.db.execute(text(sql), params).fetchall()
+
+            logger.info(f"  Retrieved {len(rows)} change status records")
+            logger.info("=" * 80)
+
+            return [
+                {
+                    'customer_id': row[0],
+                    'resource_name': row[1],
+                    'resource_type': row[2],
+                    'resource_status': row[3],
+                    'last_change_date_time': row[4].isoformat() if row[4] else None,
+                    'campaign_id': row[5],
+                    'campaign_name': row[6],
+                    'campaign_resource': row[7],
+                    'ad_group_id': row[8],
+                    'ad_group_name': row[9],
+                    'ad_group_resource': row[10],
+                }
+                for row in rows
+            ]
+
+        except Exception as e:
+            logger.error(f"Error fetching change status: {str(e)}")
+            self.db.rollback()
             return []

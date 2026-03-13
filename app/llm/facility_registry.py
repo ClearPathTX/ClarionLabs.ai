@@ -44,6 +44,9 @@ class FacilityMapping:
     # Meta Ads identifiers
     meta_account_ids: List[str] = field(default_factory=list)  # e.g., ["1364220978822205"]
 
+    # GA4 identifiers
+    ga4_property_ids: List[str] = field(default_factory=list)  # GA4 property IDs from organization_ga4_accounts
+
     # Optional metadata
     is_active: bool = True
     notes: Optional[str] = None
@@ -55,6 +58,10 @@ class FacilityMapping:
     def has_meta_data(self) -> bool:
         """Check if this facility has Meta Ads data."""
         return bool(self.meta_account_ids)
+
+    def has_ga4_data(self) -> bool:
+        """Check if this facility has GA4 property connections."""
+        return bool(self.ga4_property_ids)
 
 
 # =============================================================================
@@ -402,6 +409,7 @@ class FacilityRegistry:
                 Organization,
                 OrganizationGoogleAdsAccount,
                 OrganizationMetaAdsAccount,
+                OrganizationGA4Account,
             )
 
             # SaaS org path: build registry from org's linked accounts only
@@ -411,7 +419,7 @@ class FacilityRegistry:
             )
             if _is_saas_org:
                 return self._load_saas_org_from_database(
-                    OrganizationGoogleAdsAccount, OrganizationMetaAdsAccount
+                    OrganizationGoogleAdsAccount, OrganizationMetaAdsAccount, OrganizationGA4Account
                 )
 
             # Global/internal org path: load all organizations + map to ad accounts.
@@ -449,17 +457,28 @@ class FacilityRegistry:
                 if row.account_name:
                     self._account_display_names[str(row.account_id)] = row.account_name
 
+            # Build org_id → GA4 property IDs map
+            ga4_rows = self.db.query(OrganizationGA4Account).filter(
+                OrganizationGA4Account.is_active == True,
+                OrganizationGA4Account.organization_id != self._INTERNAL_ORG,
+            ).all()
+            org_ga4: Dict[str, List[str]] = {}
+            for row in ga4_rows:
+                org_ga4.setdefault(str(row.organization_id), []).append(str(row.property_id))
+
             # Create FacilityMapping for each organization (keyed by org name)
             for org in db_orgs:
                 canonical_lower = org.name.lower().strip()
                 google_ids = org_google.get(str(org.id), [])
                 meta_ids = org_meta.get(str(org.id), [])
+                ga4_ids = org_ga4.get(str(org.id), [])
 
                 mapping = FacilityMapping(
                     canonical_name=org.name,
                     variations=[canonical_lower],  # minimal — hardcoded merge adds full list
                     google_customer_ids=google_ids,
                     meta_account_ids=meta_ids,
+                    ga4_property_ids=ga4_ids,
                     is_active=True,
                 )
                 self._facilities[canonical_lower] = mapping
@@ -467,7 +486,7 @@ class FacilityRegistry:
 
             logger.info(
                 f"[FacilityRegistry] Loaded {len(db_orgs)} organizations from DB "
-                f"({len(google_rows)} Google accounts, {len(meta_rows)} Meta accounts)"
+                f"({len(google_rows)} Google accounts, {len(meta_rows)} Meta accounts, {len(ga4_rows)} GA4 properties)"
             )
             return True
 
@@ -479,6 +498,7 @@ class FacilityRegistry:
         self,
         GoogleAdsAccount,
         MetaAdsAccountModel,
+        GA4AccountModel=None,
     ) -> bool:
         """
         Build per-org registry using organizations.name as the canonical
@@ -514,7 +534,14 @@ class FacilityRegistry:
             MetaAdsAccountModel.is_active == True,
         ).all()
 
-        if not google_rows and not meta_rows:
+        ga4_rows = []
+        if GA4AccountModel:
+            ga4_rows = self.db.query(GA4AccountModel).filter(
+                GA4AccountModel.organization_id == self.organization_id,
+                GA4AccountModel.is_active == True,
+            ).all()
+
+        if not google_rows and not meta_rows and not ga4_rows:
             logger.info(
                 f"[FacilityRegistry] No active accounts for org {self.organization_id} ({org.name})"
             )
@@ -524,6 +551,7 @@ class FacilityRegistry:
         canonical_lower = canonical_name.lower().strip()
         google_ids = [str(row.customer_id) for row in google_rows]
         meta_ids = [str(row.account_id) for row in meta_rows]
+        ga4_ids = [str(row.property_id) for row in ga4_rows]
 
         # Store platform-specific display names for each ad account
         for row in google_rows:
@@ -541,6 +569,7 @@ class FacilityRegistry:
             google_customer_ids=google_ids,
             google_campaign_ids=[],  # campaign IDs resolved at query time from campaign_performance
             meta_account_ids=meta_ids,
+            ga4_property_ids=ga4_ids,
         )
 
         self._facilities[canonical_lower] = mapping

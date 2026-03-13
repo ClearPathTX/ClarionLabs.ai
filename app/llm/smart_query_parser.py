@@ -229,6 +229,7 @@ class ParsedQuery:
     include_demographics: bool = False
     include_creatives: bool = False
     include_ads: bool = False
+    include_ga4: bool = False
     confidence: float = 1.0
     ambiguity: Optional[str] = None
     suggested_clarification: Optional[str] = None
@@ -251,6 +252,7 @@ class ParsedQuery:
             "include_demographics": self.include_demographics,
             "include_creatives": self.include_creatives,
             "include_ads": self.include_ads,
+            "include_ga4": self.include_ga4,
             "confidence": self.confidence,
             "ambiguity": self.ambiguity,
             "suggested_clarification": self.suggested_clarification,
@@ -325,6 +327,7 @@ JSON SCHEMA:
   "include_ads": true/false,
   "include_keywords": true/false,
   "include_search_terms": true/false,
+  "include_ga4": true/false,
   "confidence": 0.0-1.0,
   "ambiguity": "facility|date|metric|intent|null",
   "suggested_clarification": "question if ambiguous, else null",
@@ -455,7 +458,7 @@ PLATFORM_METRICS = {
    - "admission rate", "admit rate", "conversion to admit" → admission_rate"""
     },
     "google": {
-        "list": '["cost", "conversions", "cpa", "roas", "clicks", "impressions", "ctr", "quality_score", "keywords", "search_terms", "admits", "admissions", "cost_per_admit", "admission_rate"]',
+        "list": '["cost", "conversions", "cpa", "roas", "clicks", "impressions", "ctr", "quality_score", "keywords", "search_terms", "admits", "admissions", "cost_per_admit", "admission_rate", "website", "landing_pages", "traffic_sources", "bounce_rate", "sessions", "page_views", "referrers", "scroll_depth", "events", "user_types", "hourly_patterns", "site_search", "engagement", "acquisition"]',
         "rules": """   - "CPA", "cost per conversion", "cost per acquisition" → cpa
    - "ROAS", "return on ad spend", "return" → roas
    - "CTR", "click rate", "click through" → ctr
@@ -466,7 +469,21 @@ PLATFORM_METRICS = {
    - "search terms", "search queries", "what people searched" → search_terms
    - "admits", "admissions", "admitted", "admission count" → admits
    - "cost per admit", "cost per admission" → cost_per_admit
-   - "admission rate", "admit rate", "conversion to admit" → admission_rate"""
+   - "admission rate", "admit rate", "conversion to admit" → admission_rate
+   - "website", "site performance", "web analytics", "GA4" → website
+   - "landing pages", "landing page performance" → landing_pages
+   - "traffic sources", "where traffic comes from", "channels" → traffic_sources
+   - "bounce rate", "bounces" → bounce_rate
+   - "sessions", "visits", "website visits" → sessions
+   - "page views", "pageviews", "pages viewed" → page_views
+   - "referrers", "referral sources", "referring sites" → referrers
+   - "scroll depth", "how far people scroll" → scroll_depth
+   - "events", "site events", "key events" → events
+   - "user types", "new vs returning", "returning users" → user_types
+   - "hourly patterns", "time of day", "peak hours" → hourly_patterns
+   - "site search", "on-site search", "what people search on site" → site_search
+   - "engagement", "engagement rate", "user engagement" → engagement
+   - "acquisition", "user acquisition", "new user sources" → acquisition"""
     }
 }
 
@@ -919,6 +936,7 @@ Parse this query and return ONLY the JSON:"""
             include_demographics=parsed.get("include_demographics", False),
             include_creatives=parsed.get("include_creatives", False),
             include_ads=parsed.get("include_ads", False),
+            include_ga4=parsed.get("include_ga4", False),
             confidence=confidence,
             ambiguity=parsed.get("ambiguity"),
             suggested_clarification=parsed.get("suggested_clarification"),
