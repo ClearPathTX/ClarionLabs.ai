@@ -445,10 +445,19 @@ def _is_call_notes_query(message: str) -> bool:
 
     # SECONDARY keywords (lower confidence - need context)
     secondary_keywords = [
-        r'\btreatment\b', r'\blead\b', r'\bfacility\b'
+        r'\btreatment\b', r'\bleads?\b', r'\bfacility\b'
     ]
 
     has_secondary = any(re.search(pattern, message_lower) for pattern in secondary_keywords)
+
+    # Meta-safe secondary keywords: "lead/leads" combined with Meta context = Meta Ads metric,
+    # NOT a call notes signal. Only treatment/facility remain as call notes indicators when
+    # Meta keywords are present.
+    meta_safe_secondary_keywords = [
+        r'\btreatment\b', r'\bfacility\b'
+    ]
+
+    has_meta_safe_secondary = any(re.search(pattern, message_lower) for pattern in meta_safe_secondary_keywords)
 
     # Decision logic:
 
@@ -467,11 +476,13 @@ def _is_call_notes_query(message: str) -> bool:
         # Admits alone → Meta ads analyzer (fetches admit attribution by default)
         return False
 
-    # 3. Meta-specific keywords → Meta ads (unless also has secondary treatment keywords without ad context)
+    # 3. Meta-specific keywords → Meta ads.
+    # "lead/leads" is a core Meta Ads metric — never route to call notes when Meta is present.
+    # Only non-metric secondary keywords (treatment, facility) can still flip to call notes.
     if has_meta:
         if has_ad_performance:
             return False  # "cost per lead on Meta", "Meta spend", etc. → Meta ads
-        return has_secondary
+        return has_meta_safe_secondary  # treatment/facility without ad context → call notes
 
     # 4. Secondary keywords without meta → call notes
     if has_secondary:
