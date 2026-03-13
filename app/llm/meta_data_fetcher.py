@@ -8,6 +8,7 @@ Thin facade that inherits domain-specific methods from mixins:
 - MetaAttributionFetcherMixin: admit attribution, ad-level attribution, full funnel
 """
 
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Any
 from sqlalchemy import select, func, and_, or_, desc, Integer
@@ -198,77 +199,26 @@ class MetaDataFetcher(
         start_date: datetime,
         end_date: datetime
     ) -> List[Dict]:
-        """Fetch demographic breakdown."""
+        """Fetch demographic breakdown (age × gender) with lead counts and CPL.
+
+        Single query pulls all raw rows including the actions JSONB column, then
+        aggregates spend/impressions/clicks/leads in Python. This avoids the
+        previous N+1 pattern (1 aggregate query + 1 extra query per age/gender
+        segment) and correctly handles the LEAD_ACTION_TYPES priority chain via
+        the shared _extract_leads_from_actions helper.
+        """
         try:
             query = self.db.query(
                 MetaAdsInsightsDemographics.age,
                 MetaAdsInsightsDemographics.gender,
-                func.sum(MetaAdsInsightsDemographics.spend).label("spend"),
-                func.sum(MetaAdsInsightsDemographics.impressions).label("impressions"),
-                func.sum(MetaAdsInsightsDemographics.clicks).label("clicks")
+                MetaAdsInsightsDemographics.spend,
+                MetaAdsInsightsDemographics.impressions,
+                MetaAdsInsightsDemographics.clicks,
+                MetaAdsInsightsDemographics.actions,
             ).join(
                 MetaAdsAd, MetaAdsAd.ad_id == MetaAdsInsightsDemographics.ad_id
             ).filter(
                 and_(
-                    MetaAdsInsightsDemographics.date >= start_date.date(),
-                    MetaAdsInsightsDemographics.date <= end_date.date()
-                )
-            ).group_by(
-                MetaAdsInsightsDemographics.age,
-                MetaAdsInsightsDemographics.gender
-            ).order_by(desc(func.sum(MetaAdsInsightsDemographics.spend)))
-
-            if account_ids:
-                query = query.filter(MetaAdsAd.account_id.in_(account_ids))
-            if campaign_ids:
-                query = query.filter(MetaAdsAd.campaign_id.in_(campaign_ids))
-
-            rows = query.all()
-
-            demographics = []
-            for row in rows:
-                spend = float(row.spend or 0)
-                impressions = int(row.impressions or 0)
-                clicks = int(row.clicks or 0)
-
-                # Get leads for this demographic segment
-                leads = self._get_demographic_leads(
-                    row.age, row.gender, account_ids, campaign_ids, start_date, end_date
-                )
-
-                demographics.append({
-                    "age": row.age,
-                    "gender": row.gender,
-                    "spend": round(spend, 2),
-                    "impressions": impressions,
-                    "clicks": clicks,
-                    "leads": leads,
-                    "ctr": round((clicks / impressions * 100), 2) if impressions > 0 else 0,
-                    "cpl": round(spend / leads, 2) if leads > 0 else None
-                })
-
-            return demographics
-        except Exception as e:
-            logger.error(f"Error fetching demographics: {e}")
-            return []
-
-    def _get_demographic_leads(
-        self,
-        age: str,
-        gender: str,
-        account_ids: Optional[List[str]],
-        campaign_ids: Optional[List[str]],
-        start_date: datetime,
-        end_date: datetime
-    ) -> int:
-        """Get lead count for a specific demographic segment."""
-        try:
-            query = self.db.query(MetaAdsInsightsDemographics).join(
-                MetaAdsAd, MetaAdsAd.ad_id == MetaAdsInsightsDemographics.ad_id
-            ).filter(
-                and_(
-                    MetaAdsInsightsDemographics.age == age,
-                    MetaAdsInsightsDemographics.gender == gender,
                     MetaAdsInsightsDemographics.date >= start_date.date(),
                     MetaAdsInsightsDemographics.date <= end_date.date()
                 )
@@ -279,16 +229,44 @@ class MetaDataFetcher(
             if campaign_ids:
                 query = query.filter(MetaAdsAd.campaign_id.in_(campaign_ids))
 
-            insights = query.all()
+            raw_rows = query.all()
 
-            total_leads = 0
-            for insight in insights:
-                total_leads += self._extract_leads_from_actions(insight.actions)
+            # Aggregate per (age, gender) segment in Python — preserves
+            # LEAD_ACTION_TYPES priority order so leads are never double-counted.
+            segments: Dict[tuple, Dict] = defaultdict(
+                lambda: {"spend": 0.0, "impressions": 0, "clicks": 0, "leads": 0}
+            )
+            for row in raw_rows:
+                key = (row.age, row.gender)
+                segments[key]["spend"] += float(row.spend or 0)
+                segments[key]["impressions"] += int(row.impressions or 0)
+                segments[key]["clicks"] += int(row.clicks or 0)
+                segments[key]["leads"] += self._extract_leads_from_actions(row.actions)
 
-            return total_leads
+            # Build output sorted by spend descending (mirrors old ORDER BY)
+            demographics = []
+            for (age, gender), m in sorted(
+                segments.items(), key=lambda x: x[1]["spend"], reverse=True
+            ):
+                spend = round(m["spend"], 2)
+                impressions = m["impressions"]
+                clicks = m["clicks"]
+                leads = m["leads"]
+                demographics.append({
+                    "age": age,
+                    "gender": gender,
+                    "spend": spend,
+                    "impressions": impressions,
+                    "clicks": clicks,
+                    "leads": leads,
+                    "ctr": round((clicks / impressions * 100), 2) if impressions > 0 else 0,
+                    "cpl": round(spend / leads, 2) if leads > 0 else None,
+                })
+
+            return demographics
         except Exception as e:
-            logger.error(f"Error getting demographic leads: {e}")
-            return 0
+            logger.error(f"Error fetching demographics: {e}")
+            return []
 
     def _summarize_targeting(self, targeting: Optional[Dict]) -> str:
         """Create human-readable targeting summary from JSONB."""

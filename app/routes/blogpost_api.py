@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.core.security import get_current_user
+from app.core.config import settings
 from app.models.sqlalchemy_models import User
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from loguru import logger
@@ -311,7 +312,7 @@ IMPORTANT:
 
         # Call Claude for analysis
         message = client.messages.create(
-            model="claude-sonnet-4-5-20250929",
+            model=settings.ANTHROPIC_MODEL,
             max_tokens=8000,  # Increased for larger CSVs
             temperature=0.3,  # Lower temperature for more consistent analysis
             messages=[
@@ -412,7 +413,7 @@ async def generate_blogpost(
 
         # Generate blog post using Claude
         message = client.messages.create(
-            model="claude-sonnet-4-5-20250929",
+            model=settings.ANTHROPIC_MODEL,
             max_tokens=16000,  # Increased to allow complete output with all sections
             temperature=0.7,
             system=_get_system_prompt(),
@@ -456,7 +457,7 @@ async def generate_blogpost(
                 "focusKeyword": request.focusKeyword,
                 "title": request.title,
                 "targetWordCount": f"{request.wordCountMin}-{request.wordCountMax}",
-                "model": "claude-sonnet-4-5-20250929"
+                "model": settings.ANTHROPIC_MODEL
             }
         )
 
@@ -528,7 +529,7 @@ async def generate_blogpost_stream(
             full_content = ""
 
             with client.messages.stream(
-                model="claude-sonnet-4-5-20250929",
+                model=settings.ANTHROPIC_MODEL,
                 max_tokens=16000,
                 temperature=0.7,
                 system=_get_system_prompt(),

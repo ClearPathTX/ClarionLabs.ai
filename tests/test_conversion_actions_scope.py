@@ -266,7 +266,7 @@ class TestClaudeServiceConversionActionsFormatter:
         with patch("app.llm.llm_service.anthropic.Anthropic"):
             svc = ClaudeService.__new__(ClaudeService)
             svc.client = MagicMock()
-            svc.model = "claude-sonnet-4-5-20250929"
+            svc.model = "claude-sonnet-4-6"
             svc.max_tokens = 4096
             return svc
 

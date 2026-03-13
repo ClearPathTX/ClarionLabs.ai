@@ -197,7 +197,7 @@ async def generate_insight(
         )
 
 
-@router.post("/insights/smart")
+@router.post("/insights/smart", response_model=GoogleSmartInsightResponse)
 async def generate_smart_google_insights(
     request: GoogleSmartInsightRequest,
     db: Session = Depends(get_db),

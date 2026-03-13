@@ -36,6 +36,7 @@ import { RepMonitor } from './pages/RepMonitor'
 import { SMSInbox } from './pages/SMSInbox'
 import { AdminSyncDashboard } from './pages/AdminSyncDashboard'
 import { MessengerInbox } from './pages/MessengerInbox'
+import { MLVersioning } from './pages/MLVersioning'
 import { authApi } from './services/authApi'
 
 // SaaS Platform imports
@@ -153,6 +154,9 @@ function App() {
 
         {/* Sync Monitor - admin only (unified sync dashboard) */}
         <Route path="/sync-monitor" element={<ProtectedRoute><AdminOnlyGuard><AdminSyncDashboard /></AdminOnlyGuard></ProtectedRoute>} />
+
+        {/* ML Model Versioning - admin only */}
+        <Route path="/ml-versioning" element={<ProtectedRoute><AdminOnlyGuard><MLVersioning /></AdminOnlyGuard></ProtectedRoute>} />
 
         {/* SaaS Platform routes */}
         <Route path="/saas/register" element={<SaaSRegister />} />
