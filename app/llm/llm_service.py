@@ -572,7 +572,6 @@ class ClaudeService:
 
                 context_parts.append("⚠️ IMPORTANT: Use these EXACT metrics when analyzing call notes. These are real data from Salesforce.\n")
                 context_parts.append("=" * 80 + "\n\n")
-                return "".join(context_parts)  # Return early for call notes
 
         # Check for Google Ads data in cross-platform context (google_data key)
         if "google_data" in context_data and context_data["google_data"]:
@@ -623,7 +622,8 @@ class ClaudeService:
             context_parts.append("=" * 80 + "\n\n")
 
         # Check for Google Ads summary (existing behavior - for non-cross-platform queries)
-        elif "summary" in context_data and "meta_data" not in context_data:
+        # Exclude call notes data which also has "summary" but with different keys
+        elif "summary" in context_data and "meta_data" not in context_data and "total_notes" not in context_data.get("summary", {}) and "total_admitted" not in context_data.get("summary", {}):
             summary = context_data["summary"]
             campaign_perf = context_data.get("campaign_performance") or context_data.get("ad_group_performance") or []
 
