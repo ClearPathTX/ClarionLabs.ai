@@ -57,6 +57,7 @@ import type {
   MetaAccount,
   MetaApiOptions
 } from '../services/metaAdsApi'
+import type { VideoPerformance } from '../services/saasMetaAdsApi'
 import { USMapChart } from '../components/USMapChart'
 
 type TabType = 'summary' | 'campaigns' | 'audience' | 'creative'
@@ -83,6 +84,7 @@ export interface MetaAdsApiService {
   getQualityRankings(options?: MetaApiOptions): Promise<QualityRanking[]>
   getMediaGallery(accountId: string, limit?: number): Promise<{ account_id: string; total_images: number; images: MediaGalleryImage[] }>
   getImagePerformance(accountId: string, imageHash: string, days?: number): Promise<ImagePerformance>
+  getVideoCreativeAnalysis?(accountId: string, videoId: string, days?: number): Promise<VideoPerformance>
   getRadiusBandPerformance(options?: MetaApiOptions): Promise<RadiusBandPerformance[]>
   getDMAPerformance(options?: MetaApiOptions): Promise<DMAPerformance[]>
   exportCampaignsToCSV(campaigns: MetaCampaign[], filename?: string): void
@@ -1549,6 +1551,7 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
   const [galleryLoading, setGalleryLoading] = useState(false)
   const [selectedImage, setSelectedImage] = useState<GalleryImage | null>(null)
   const [imagePerformance, setImagePerformance] = useState<ImagePerformance | null>(null)
+  const [videoPerformance, setVideoPerformance] = useState<import('../services/saasMetaAdsApi').VideoPerformance | null>(null)
   const [performanceLoading, setPerformanceLoading] = useState(false)
 
   // Load gallery when selected account changes
@@ -1556,12 +1559,17 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
     loadGallery()
   }, [selectedAccountId])
 
-  // Load performance when image is selected
+  // Load performance when image/video is selected
   useEffect(() => {
-    if (selectedImage) {
-      loadImagePerformance(selectedImage.image_hash, selectedImage.account_id)
-    } else {
+    if (!selectedImage) {
       setImagePerformance(null)
+      setVideoPerformance(null)
+      return
+    }
+    if (selectedImage.media_type === 'video' && selectedImage.video_id) {
+      loadVideoPerformance(selectedImage.video_id, selectedImage.account_id)
+    } else {
+      loadImagePerformance(selectedImage.image_hash, selectedImage.account_id)
     }
   }, [selectedImage])
 
@@ -1570,21 +1578,17 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
     setGallery([])
     try {
       if (selectedAccountId) {
-        // Load images for selected account
         const response = await apiService.getMediaGallery(selectedAccountId, 100)
-        // Add account_id to each image
         const imagesWithAccount = response.images.map(img => ({
           ...img,
           account_id: selectedAccountId
         }))
         setGallery(imagesWithAccount)
       } else {
-        // Load images from all accounts
         const allImages: GalleryImage[] = []
         for (const acc of accounts) {
           try {
             const response = await apiService.getMediaGallery(acc.account_id, 20)
-            // Add account_id to each image
             const imagesWithAccount = response.images.map(img => ({
               ...img,
               account_id: acc.account_id
@@ -1605,12 +1609,28 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
 
   const loadImagePerformance = async (imageHash: string, accountId: string) => {
     setPerformanceLoading(true)
+    setVideoPerformance(null)
     try {
       const response = await apiService.getImagePerformance(accountId, imageHash, 90)
       setImagePerformance(response)
     } catch (err) {
       console.error('Error loading image performance:', err)
       setImagePerformance(null)
+    } finally {
+      setPerformanceLoading(false)
+    }
+  }
+
+  const loadVideoPerformance = async (videoId: string, accountId: string) => {
+    setPerformanceLoading(true)
+    setImagePerformance(null)
+    try {
+      if (!apiService.getVideoCreativeAnalysis) return
+      const response = await apiService.getVideoCreativeAnalysis(accountId, videoId, 90)
+      setVideoPerformance(response)
+    } catch (err) {
+      console.error('Error loading video performance:', err)
+      setVideoPerformance(null)
     } finally {
       setPerformanceLoading(false)
     }
@@ -1636,8 +1656,13 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
             <span className="text-sm text-gray-400">{currentAccountName}</span>
             <span className="text-sm text-gray-500">•</span>
             <span className="px-3 py-1 rounded-full text-xs font-semibold bg-pink-500/20 text-pink-400 border border-pink-500/30">
-              {gallery.length} images
+              {gallery.filter(i => i.media_type !== 'video').length} images
             </span>
+            {gallery.some(i => i.media_type === 'video') && (
+              <span className="px-3 py-1 rounded-full text-xs font-semibold bg-purple-500/20 text-purple-400 border border-purple-500/30">
+                {gallery.filter(i => i.media_type === 'video').length} videos
+              </span>
+            )}
           </div>
         </div>
         <div className="p-6">
@@ -1649,18 +1674,29 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
               {gallery.map((img) => (
                 <div
-                  key={img.image_hash}
-                  className="relative aspect-square bg-navy-700/50 rounded-xl overflow-hidden cursor-pointer hover:ring-2 hover:ring-pink-500 transition-all group border border-pink-500/10"
+                  key={img.video_id ?? img.image_hash}
+                  className={`relative aspect-square bg-navy-700/50 rounded-xl overflow-hidden cursor-pointer hover:ring-2 transition-all group border ${img.media_type === 'video' ? 'hover:ring-purple-500 border-purple-500/10' : 'hover:ring-pink-500 border-pink-500/10'}`}
                   onClick={() => setSelectedImage(img)}
                 >
                   <img
                     src={img.url}
-                    alt={`Ad creative ${img.image_hash.slice(0, 8)}`}
+                    alt={img.media_type === 'video' ? `Video thumbnail ${img.video_id}` : `Ad creative ${img.image_hash.slice(0, 8)}`}
                     className="w-full h-full object-cover"
                     loading="lazy"
                   />
+                  {img.media_type === 'video' && (
+                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                      <div className="w-10 h-10 rounded-full bg-black/60 flex items-center justify-center">
+                        <svg className="w-5 h-5 text-white ml-0.5" fill="currentColor" viewBox="0 0 24 24">
+                          <path d="M8 5v14l11-7z" />
+                        </svg>
+                      </div>
+                    </div>
+                  )}
                   <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-end p-2">
-                    <span className="text-white text-xs truncate">{img.image_hash.slice(0, 12)}...</span>
+                    <span className="text-white text-xs truncate">
+                      {img.media_type === 'video' ? (img.video_id ?? '').slice(0, 12) : img.image_hash.slice(0, 12)}...
+                    </span>
                   </div>
                 </div>
               ))}
@@ -1689,32 +1725,123 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
             </button>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Image Preview */}
+              {/* Preview */}
               <div className="flex flex-col items-center">
-                <img
-                  src={selectedImage.url}
-                  alt="Ad creative preview"
-                  className="max-w-full max-h-[60vh] object-contain rounded-lg"
-                />
+                <div className="relative">
+                  <img
+                    src={selectedImage.url}
+                    alt="Ad creative preview"
+                    className="max-w-full max-h-[60vh] object-contain rounded-lg"
+                  />
+                  {selectedImage.media_type === 'video' && (
+                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                      <div className="w-16 h-16 rounded-full bg-black/50 flex items-center justify-center">
+                        <svg className="w-8 h-8 text-white ml-1" fill="currentColor" viewBox="0 0 24 24">
+                          <path d="M8 5v14l11-7z" />
+                        </svg>
+                      </div>
+                    </div>
+                  )}
+                </div>
                 <div className="mt-3 text-center text-gray-400 text-sm">
-                  {imagePerformance?.image_name && (
-                    <p className="text-white font-medium mb-1">{imagePerformance.image_name}</p>
+                  {selectedImage.media_type === 'video' ? (
+                    <>
+                      <p className="text-xs mt-1 text-gray-500">Video ID: {selectedImage.video_id}</p>
+                    </>
+                  ) : (
+                    <>
+                      {imagePerformance?.image_name && (
+                        <p className="text-white font-medium mb-1">{imagePerformance.image_name}</p>
+                      )}
+                      {imagePerformance?.width && imagePerformance?.height && (
+                        <p>{imagePerformance.width} x {imagePerformance.height}px</p>
+                      )}
+                      <p className="text-xs mt-1 text-gray-500">Hash: {selectedImage.image_hash}</p>
+                    </>
                   )}
-                  {imagePerformance?.width && imagePerformance?.height && (
-                    <p>{imagePerformance.width} x {imagePerformance.height}px</p>
-                  )}
-                  <p className="text-xs mt-1 text-gray-500">Hash: {selectedImage.image_hash}</p>
                 </div>
               </div>
 
               {/* Performance Data */}
               <div className="bg-navy-800/50 rounded-lg p-6">
-                <h3 className="text-xl font-semibold text-white mb-4">Aggregated Asset Performance</h3>
+                <h3 className="text-xl font-semibold text-white mb-4">
+                  {selectedImage.media_type === 'video' ? 'Video Performance' : 'Aggregated Asset Performance'}
+                </h3>
 
                 {performanceLoading ? (
                   <div className="flex items-center justify-center py-12">
                     <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-cyan-400"></div>
                   </div>
+                ) : selectedImage.media_type === 'video' ? (
+                  videoPerformance ? (
+                    <>
+                      <div className="grid grid-cols-2 gap-4 mb-6">
+                        <div className="bg-navy-700/50 rounded-lg p-4">
+                          <div className="text-gray-400 text-sm">Spend</div>
+                          <div className="text-2xl font-bold text-white">{formatCurrency(videoPerformance.performance.total_spend ?? 0)}</div>
+                        </div>
+                        <div className="bg-navy-700/50 rounded-lg p-4">
+                          <div className="text-gray-400 text-sm">Leads</div>
+                          <div className="text-2xl font-bold text-green-400">{videoPerformance.performance.total_leads ?? 0}</div>
+                        </div>
+                        <div className="bg-navy-700/50 rounded-lg p-4">
+                          <div className="text-gray-400 text-sm">Cost per Lead</div>
+                          <div className="text-2xl font-bold text-blue-400">{formatCurrency(videoPerformance.performance.avg_cpl ?? 0)}</div>
+                        </div>
+                        <div className="bg-navy-700/50 rounded-lg p-4">
+                          <div className="text-gray-400 text-sm">CTR</div>
+                          <div className="text-2xl font-bold text-cyan-400">{(videoPerformance.performance.avg_ctr ?? 0).toFixed(2)}%</div>
+                        </div>
+                      </div>
+                      <div className="border-t border-gray-700 pt-4 mb-4">
+                        <h4 className="text-sm font-medium text-gray-400 mb-3">Video Engagement</h4>
+                        <div className="grid grid-cols-2 gap-3">
+                          <div className="bg-navy-700/30 rounded-lg p-3 text-center">
+                            <div className="text-gray-400 text-xs mb-1">Hook Rate (25%)</div>
+                            <div className="text-lg font-bold text-purple-400">
+                              {videoPerformance.video_engagement.hook_rate != null ? `${(videoPerformance.video_engagement.hook_rate * 100).toFixed(1)}%` : '—'}
+                            </div>
+                          </div>
+                          <div className="bg-navy-700/30 rounded-lg p-3 text-center">
+                            <div className="text-gray-400 text-xs mb-1">Midpoint (50%)</div>
+                            <div className="text-lg font-bold text-purple-400">
+                              {videoPerformance.video_engagement.midpoint_rate != null ? `${(videoPerformance.video_engagement.midpoint_rate * 100).toFixed(1)}%` : '—'}
+                            </div>
+                          </div>
+                          <div className="bg-navy-700/30 rounded-lg p-3 text-center">
+                            <div className="text-gray-400 text-xs mb-1">Completion (100%)</div>
+                            <div className="text-lg font-bold text-green-400">
+                              {videoPerformance.video_engagement.completion_rate != null ? `${(videoPerformance.video_engagement.completion_rate * 100).toFixed(1)}%` : '—'}
+                            </div>
+                          </div>
+                          <div className="bg-navy-700/30 rounded-lg p-3 text-center">
+                            <div className="text-gray-400 text-xs mb-1">ThruPlay Rate</div>
+                            <div className="text-lg font-bold text-green-400">
+                              {videoPerformance.video_engagement.thruplay_rate != null ? `${(videoPerformance.video_engagement.thruplay_rate * 100).toFixed(1)}%` : '—'}
+                            </div>
+                          </div>
+                        </div>
+                        {videoPerformance.video_engagement.avg_watch_seconds != null && (
+                          <div className="mt-3 text-center">
+                            <span className="text-gray-400 text-sm">Avg Watch Time: </span>
+                            <span className="text-white font-semibold">{videoPerformance.video_engagement.avg_watch_seconds.toFixed(1)}s</span>
+                          </div>
+                        )}
+                      </div>
+                      <div className="border-t border-gray-700 pt-4">
+                        <div className="flex items-center justify-between">
+                          <span className="text-gray-400 text-sm">Ads using this video</span>
+                          <span className="text-cyan-400 font-semibold">{videoPerformance.performance.ads_using_video ?? 0}</span>
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="text-center py-8">
+                      <AlertCircle className="w-12 h-12 mx-auto mb-3 text-yellow-500 opacity-70" />
+                      <p className="text-yellow-400 font-semibold mb-2">No Video Data</p>
+                      <p className="text-gray-400 text-sm">Performance data for this video hasn't been analyzed yet.</p>
+                    </div>
+                  )
                 ) : imagePerformance?.has_direct_performance ? (
                   <>
                     {/* Main Metrics */}

@@ -54,6 +54,39 @@ export type {
   DMAPerformance
 } from './metaAdsApi'
 
+// Video creative analysis response from /ai/analyze-video/{account_id}/{video_id}
+export interface VideoPerformance {
+  status: string
+  video_id: string
+  analyzed_at: string | null
+  video_engagement: {
+    hook_rate: number
+    midpoint_rate: number
+    completion_rate: number
+    thruplay_rate: number
+    avg_watch_seconds: number
+    total_impressions: number
+  }
+  thumbnail_effectiveness: {
+    stop_scroll_power: number
+    curiosity_gap: number
+    emotional_resonance: number
+    clarity_of_promise: number
+    overall_hook_score: number
+    thumbnail_strengths: string[]
+    thumbnail_weaknesses: string[]
+    hook_rate_assessment: string
+    recommendations: string[]
+  }
+  performance: {
+    avg_cpl: number | null
+    avg_ctr: number | null
+    total_spend: number | null
+    total_leads: number | null
+    ads_using_video: number | null
+  }
+}
+
 const SAAS_BASE_URL = `${API_URL}/saas/meta`
 
 // ============================================================================
@@ -434,7 +467,9 @@ class SaaSMetaAdsApiService {
       account_id: string
       total_images: number
       images: Array<{
-        image_hash: string
+        image_hash: string | null
+        video_id: string | null
+        media_type: 'image' | 'video'
         account_id: string
         url: string
         name: string
@@ -447,7 +482,9 @@ class SaaSMetaAdsApiService {
       account_id: data.account_id,
       total_images: data.total_images,
       images: data.images.map(img => ({
-        image_hash: img.image_hash,
+        image_hash: img.image_hash ?? '',
+        video_id: img.video_id ?? undefined,
+        media_type: img.media_type ?? 'image',
         url: img.url,
         size: 0,
         last_modified: img.created_time ?? '',
@@ -467,6 +504,22 @@ class SaaSMetaAdsApiService {
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: `Failed to fetch image performance` }))
       throw new Error(error.detail || `Failed to fetch image performance: ${response.statusText}`)
+    }
+    return response.json()
+  }
+
+  async getVideoCreativeAnalysis(accountId: string, videoId: string, days: number = 90): Promise<VideoPerformance> {
+    const url = `${API_URL}/ai/analyze-video/${accountId}/${videoId}?days=${days}`
+    const response = await apiFetch(url, {
+      method: 'GET',
+      headers: {
+        'Authorization': this.getAuthHeader(),
+        'Content-Type': 'application/json',
+      },
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: `Failed to fetch video analysis` }))
+      throw new Error(error.detail || `Failed to fetch video analysis: ${response.statusText}`)
     }
     return response.json()
   }
