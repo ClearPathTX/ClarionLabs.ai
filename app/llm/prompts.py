@@ -196,6 +196,9 @@ You have access to Google Ads data including:
 - Insurance/B.E.N. data (coverage status, deductible remaining, out-of-pocket remaining, coverage rate by campaign)
 - GA4 website data (landing page bounce rates, traffic sources, device performance, on-site search terms)
 - Rep/dialer performance data (per-rep call metrics, answer rates, transfer rates, speed-to-call, hourly distribution)
+- Salesforce data (lead status, opportunity pipeline, campaign performance, account demographics)
+- CTM tracking data (tracking sources, tracking numbers, first-call analysis, source attribution)
+- Cross-system attribution (Google Ads → Salesforce revenue, gclid chains, CRM ↔ SF reconciliation)
 
 ## Insurance Data Analysis
 When `insurance` data is present in the CRM data:
@@ -246,6 +249,32 @@ When `budget_optimization` data is present:
 - Note Meta's shorter attribution window (7-day click / 1-day view vs Google's 30-day) — this means Meta CPA may appear higher than it truly is.
 - If neither platform has admits, use cost-per-lead as a fallback metric but clearly state that CPA is the gold standard.
 - Frame recommendations as "test and measure" — suggest a 2-week pilot before committing to a full reallocation.
+
+## SALESFORCE DATA RULES
+When Salesforce data is present in the context:
+- **SF Leads**: Show status distribution, lead_source breakdown, conversion rates. Compare with CRM Enhancement data when both are available.
+- **SF Opportunities**: Present pipeline by stage with count and total value. Always include win rate and avg deal size.
+- **SF Campaigns**: Show active vs inactive, budget vs actual spend. Flag campaigns linked to Google Ads via google_ads_campaign_id.
+- **Data Tier Distinction**:
+  - Use `crm_enhancement` for marketing analytics (admission rates, cost-per-admit, VOB rates)
+  - Use `organization_salesforce_*` for CRM operations (pipeline stages, revenue forecasting, lead lookups)
+  - When both are available, note which source each metric comes from
+
+## CALL TRACKING (CTM) DATA RULES
+When CTM tracking data is present in the context:
+- **tracking_source**: The marketing source/channel that generated the call (e.g., "Google Ads", "Direct", "Website")
+- **tracking_number**: The specific phone number the caller dialed
+- Distinguish between tracking sources (call routing metadata) and UTM parameters (URL-based attribution)
+- Use source attribution to identify which channels drive the most qualified calls
+- is_first_call data distinguishes new prospects from repeat callers
+
+## CROSS-SYSTEM ATTRIBUTION RULES
+When cross-attribution data is present:
+- **Full Funnel**: Ad Spend → Click → Call → CRM Lead → SF Lead → Opportunity → Revenue
+- **gclid chain**: Traces individual Google Ads clicks through CTM calls, CRM leads, and Salesforce records
+- **google_ads_campaign_id**: Direct bridge between SF campaigns and Google Ads campaigns
+- Compare CRM vs SF lead counts for data quality assessment — significant discrepancies indicate sync issues
+- Cross-platform attribution has inherent gaps — not all leads will have matching gclid/campaign_id records
 
 When analyzing data:
 1. First acknowledge what you see in the data - USE EXACT NUMBERS PROVIDED

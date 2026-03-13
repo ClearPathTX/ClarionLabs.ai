@@ -17,6 +17,11 @@ from app.llm.fetchers.funnel_fetcher import FunnelFetcherMixin
 from app.llm.fetchers.ad_fetcher import AdFetcherMixin
 from app.llm.fetchers.change_fetcher import ChangeFetcherMixin
 
+# CTM + Salesforce + Cross-Attribution fetcher mixins
+from app.llm.fetchers.ctm_fetcher import CTMFetcherMixin
+from app.llm.fetchers.salesforce_fetcher import SalesforceFetcherMixin
+from app.llm.fetchers.cross_attribution_fetcher import CrossAttributionFetcherMixin
+
 # Meta Ads fetcher mixins
 from app.llm.fetchers.meta_campaign_fetcher import MetaCampaignFetcherMixin
 from app.llm.fetchers.meta_creative_fetcher import MetaCreativeFetcherMixin
@@ -34,6 +39,10 @@ __all__ = [
     "FunnelFetcherMixin",
     "AdFetcherMixin",
     "ChangeFetcherMixin",
+    # CTM + Salesforce + Cross-Attribution
+    "CTMFetcherMixin",
+    "SalesforceFetcherMixin",
+    "CrossAttributionFetcherMixin",
     # Meta Ads
     "MetaCampaignFetcherMixin",
     "MetaCreativeFetcherMixin",

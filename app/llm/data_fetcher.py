@@ -37,6 +37,9 @@ from app.llm.fetchers import (
     FunnelFetcherMixin,
     AdFetcherMixin,
     ChangeFetcherMixin,
+    CTMFetcherMixin,
+    SalesforceFetcherMixin,
+    CrossAttributionFetcherMixin,
 )
 
 
@@ -51,6 +54,9 @@ class EnhancedDataFetcher(
     FunnelFetcherMixin,
     AdFetcherMixin,
     ChangeFetcherMixin,
+    CTMFetcherMixin,
+    SalesforceFetcherMixin,
+    CrossAttributionFetcherMixin,
 ):
     """
     Fetches data from all database tables based on query requirements.
@@ -255,6 +261,46 @@ class EnhancedDataFetcher(
                 campaign_ids, start_date, end_date, customer_ids=customer_ids
             )
 
+        # Salesforce data
+        if 'salesforce_data' in tables_needed:
+            result['salesforce_leads'] = await self.fetch_salesforce_leads(
+                start_date, end_date
+            )
+            result['salesforce_opportunities'] = await self.fetch_salesforce_opportunities(
+                start_date, end_date
+            )
+            result['salesforce_campaigns'] = await self.fetch_salesforce_campaigns(
+                start_date, end_date
+            )
+            result['salesforce_pipeline'] = await self.fetch_salesforce_pipeline_summary()
+
+        # CTM tracking data
+        if 'ctm_data' in tables_needed:
+            result['tracking_source_performance'] = await self.fetch_tracking_source_performance(
+                start_date, end_date
+            )
+            result['tracking_number_performance'] = await self.fetch_tracking_number_performance(
+                start_date, end_date
+            )
+            result['first_call_analysis'] = await self.fetch_first_call_analysis(
+                start_date, end_date
+            )
+
+        # Cross-system attribution
+        if 'cross_attribution' in tables_needed:
+            result['google_ads_sf_attribution'] = await self.fetch_google_ads_to_salesforce_attribution(
+                start_date, end_date
+            )
+            result['gclid_attribution_chain'] = await self.fetch_gclid_attribution_chain(
+                start_date, end_date
+            )
+            result['full_funnel_attribution'] = await self.fetch_full_funnel_attribution(
+                start_date, end_date
+            )
+            result['crm_sf_reconciliation'] = await self.fetch_crm_salesforce_reconciliation(
+                start_date, end_date
+            )
+
         # Fetch day-of-week aggregated data if dimension is requested
         if dimensions and 'day_of_week' in dimensions:
             logger.info("Fetching day-of-week aggregated data from ad_group_performance")
@@ -399,6 +445,28 @@ class EnhancedDataFetcher(
             'location': ['geographic_performance', 'call_data'],
             'region': ['geographic_performance', 'call_data'],
             'where': ['geographic_performance', 'call_data'],
+            # Salesforce
+            'salesforce': ['salesforce_data'],
+            'salesforce_leads': ['salesforce_data'],
+            'salesforce_pipeline': ['salesforce_data'],
+            'salesforce_campaigns': ['salesforce_data'],
+            'sf_status': ['salesforce_data'],
+            'sf_leads': ['salesforce_data'],
+            'sf_campaigns': ['salesforce_data'],
+            'opportunities': ['salesforce_data'],
+            'win_rate': ['salesforce_data'],
+            'revenue': ['salesforce_data', 'campaign_performance'],
+            'forecast': ['salesforce_data'],
+            'deals': ['salesforce_data'],
+            # CTM tracking
+            'tracking_sources': ['ctm_data'],
+            'tracking_numbers': ['ctm_data'],
+            'call_sources': ['ctm_data'],
+            # Cross-attribution
+            'cross_attribution': ['cross_attribution', 'salesforce_data', 'call_data', 'crm_data'],
+            'full_funnel': ['cross_attribution', 'salesforce_data', 'call_data', 'crm_data', 'campaign_performance'],
+            'gclid_chain': ['cross_attribution', 'call_data', 'crm_data'],
+            'ad_to_revenue': ['cross_attribution', 'salesforce_data', 'campaign_performance'],
         }
 
         for metric in metrics_focus:
@@ -410,6 +478,12 @@ class EnhancedDataFetcher(
             'search_terms', 'negative_keywords', 'keyword_recommendations',
             'changes', 'insurance', 'coverage', 'eligibility', 'deductible',
             'vob', 'verification',
+            # Salesforce-only queries don't need Google Ads base tables
+            'salesforce', 'salesforce_leads', 'salesforce_pipeline',
+            'salesforce_campaigns', 'sf_status', 'sf_leads', 'sf_campaigns',
+            'opportunities', 'win_rate', 'forecast', 'deals',
+            # CTM-only queries
+            'tracking_sources', 'tracking_numbers', 'call_sources',
         }
         is_narrow = all(m in narrow_intents for m in metrics_focus)
 
@@ -465,5 +539,14 @@ class EnhancedDataFetcher(
             quality_scores = [k['quality_score'] for k in keywords if k['quality_score']]
             if quality_scores:
                 summary['avg_quality_score'] = round(sum(quality_scores) / len(quality_scores), 1)
+
+        # Salesforce metrics
+        if 'salesforce_leads' in data and data['salesforce_leads']:
+            summary['sf_total_leads'] = data['salesforce_leads'].get('total', 0)
+        if 'salesforce_opportunities' in data and data['salesforce_opportunities']:
+            summary['sf_pipeline_value'] = data['salesforce_opportunities'].get('total_pipeline_value', 0)
+            summary['sf_win_rate'] = data['salesforce_opportunities'].get('win_rate', 0)
+        if 'salesforce_pipeline' in data and data['salesforce_pipeline']:
+            summary['sf_forecast'] = data['salesforce_pipeline'].get('weighted_forecast', 0)
 
         return summary

@@ -167,3 +167,99 @@ class AccountResolver:
         fragment = f"AND {alias}.property_mapping_id = ANY(:_resolver_mapping_ids)"
 
         return fragment, params
+
+    # ------------------------------------------------------------------
+    # CTM account resolution
+    # ------------------------------------------------------------------
+
+    def get_ctm_account_ids(self) -> List[str]:
+        """Return distinct ctm_account_id values from call_level_data for this org."""
+        if not self.organization_id:
+            return []
+        try:
+            rows = self.db.execute(
+                text("""
+                    SELECT DISTINCT ctm_account_id
+                    FROM call_level_data
+                    WHERE organization_id = :org_id
+                      AND ctm_account_id IS NOT NULL
+                """),
+                {"org_id": self.organization_id},
+            ).fetchall()
+            ids = [row[0] for row in rows]
+            if ids:
+                logger.debug(
+                    f"[AccountResolver] Resolved org {self.organization_id} "
+                    f"→ {len(ids)} CTM account(s)"
+                )
+            return ids
+        except Exception as exc:
+            logger.warning(f"[AccountResolver] get_ctm_account_ids failed: {exc}")
+            return []
+
+    # ------------------------------------------------------------------
+    # Salesforce campaign links (bridge to Google Ads)
+    # ------------------------------------------------------------------
+
+    def get_salesforce_campaign_links(self) -> List[Dict]:
+        """Return SF campaigns that have a google_ads_campaign_id set for this org."""
+        if not self.organization_id:
+            return []
+        try:
+            rows = self.db.execute(
+                text("""
+                    SELECT
+                        salesforce_campaign_id,
+                        name,
+                        google_ads_campaign_id,
+                        status,
+                        type
+                    FROM organization_salesforce_campaigns
+                    WHERE organization_id = :org_id
+                      AND google_ads_campaign_id IS NOT NULL
+                """),
+                {"org_id": self.organization_id},
+            ).fetchall()
+            links = []
+            for row in rows:
+                links.append({
+                    "salesforce_campaign_id": row[0],
+                    "name": row[1],
+                    "google_ads_campaign_id": row[2],
+                    "status": row[3],
+                    "type": row[4],
+                })
+            if links:
+                logger.debug(
+                    f"[AccountResolver] Found {len(links)} SF campaigns linked to Google Ads"
+                )
+            return links
+        except Exception as exc:
+            logger.warning(f"[AccountResolver] get_salesforce_campaign_links failed: {exc}")
+            return []
+
+    # ------------------------------------------------------------------
+    # Full account map (all connected data sources)
+    # ------------------------------------------------------------------
+
+    def get_full_account_map(self) -> Dict:
+        """Build a unified map of all connected data sources for this org."""
+        connections = self.get_account_connections()
+        ctm_ids = self.get_ctm_account_ids()
+        sf_links = self.get_salesforce_campaign_links()
+
+        return {
+            "google_ads_ga4": [
+                {
+                    "google_ads_customer_id": c.get("google_ads_customer_id"),
+                    "ga4_property_id": c.get("ga4_property_id"),
+                    "property_name": c.get("property_name"),
+                }
+                for c in connections
+            ],
+            "ctm_accounts": ctm_ids,
+            "salesforce_campaign_links": sf_links,
+            "has_google_ads": bool(connections),
+            "has_ctm": bool(ctm_ids),
+            "has_salesforce": bool(sf_links),
+        }

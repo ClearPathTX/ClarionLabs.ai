@@ -1198,6 +1198,60 @@ search_term_analysis
                 re.search(r'\b(change status|status change|paused|enabled|campaign changes)\b', user_message.lower()) is not None
             )
 
+            # 10c. Determine if Salesforce data should be included
+            _SF_METRICS = {
+                'salesforce', 'salesforce_leads', 'salesforce_pipeline',
+                'salesforce_campaigns', 'sf_status', 'sf_leads', 'sf_campaigns',
+                'opportunities', 'win_rate', 'revenue', 'forecast', 'deals',
+            }
+            should_include_salesforce = (
+                getattr(parsed, 'include_salesforce', False) or
+                bool(_SF_METRICS & set(metrics_focus))
+            )
+            if not should_include_salesforce and re.search(
+                r'\b(salesforce|sf leads?|pipeline|opportunities?|win rate|'
+                r'deal size|revenue forecast|closed.?won|sf status)\b',
+                user_message.lower()
+            ):
+                should_include_salesforce = True
+                logger.info("  Salesforce data enabled (detected SF-related terms in query)")
+
+            # 10d. Determine if CTM tracking data should be included
+            _CTM_METRICS = {'tracking_sources', 'tracking_numbers', 'call_sources'}
+            should_include_ctm = (
+                getattr(parsed, 'include_ctm', False) or
+                bool(_CTM_METRICS & set(metrics_focus))
+            )
+            if not should_include_ctm and re.search(
+                r'\b(tracking source|tracking number|ctm|call source|'
+                r'first.?call|call attribution)\b',
+                user_message.lower()
+            ):
+                should_include_ctm = True
+                logger.info("  CTM data enabled (detected CTM-related terms in query)")
+
+            # 10e. Determine if cross-system attribution should be included
+            _XATTR_METRICS = {'cross_attribution', 'full_funnel', 'gclid_chain', 'ad_to_revenue'}
+            should_include_cross_attribution = (
+                getattr(parsed, 'include_cross_attribution', False) or
+                bool(_XATTR_METRICS & set(metrics_focus))
+            )
+            if not should_include_cross_attribution and re.search(
+                r'\b(attribution chain|gclid|end.?to.?end|ad.?to.?revenue|'
+                r'cross.?system|full funnel attribution)\b',
+                user_message.lower()
+            ):
+                should_include_cross_attribution = True
+                logger.info("  Cross-attribution data enabled (detected attribution terms in query)")
+
+            # Inject SF/CTM/attribution metrics into metrics_focus so data_fetcher routes correctly
+            if should_include_salesforce and 'salesforce' not in metrics_focus:
+                metrics_focus.append('salesforce')
+            if should_include_ctm and 'tracking_sources' not in metrics_focus:
+                metrics_focus.append('tracking_sources')
+            if should_include_cross_attribution and 'cross_attribution' not in metrics_focus:
+                metrics_focus.append('cross_attribution')
+
             # --- CONVERSATIONAL GATE ---
             # Detect response style for ALL queries (brief/bullets/simple hints)
             response_style = detect_response_style(user_message)
@@ -1467,6 +1521,108 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                         )
                 except Exception as e:
                     logger.debug(f"Could not fetch account connections for prompt: {e}")
+
+            # 12e. Salesforce system prompt instructions (when SF data is present)
+            sf_leads = comprehensive_data.get('salesforce_leads', {})
+            sf_opps = comprehensive_data.get('salesforce_opportunities', {})
+            sf_pipeline = comprehensive_data.get('salesforce_pipeline', {})
+            if sf_leads or sf_opps or sf_pipeline:
+                sf_sections = []
+                if sf_leads:
+                    sf_sections.append(f"leads ({sf_leads.get('total_leads', 0)} total)")
+                if sf_opps:
+                    sf_sections.append(f"opportunities ({sf_opps.get('total_opportunities', 0)} total)")
+                if sf_pipeline:
+                    sf_sections.append("pipeline summary")
+                smart_system_prompt += (
+                    "\n\n## SALESFORCE CRM DATA\n"
+                    "The following Salesforce data is available for this organization. "
+                    "This is OPERATIONAL CRM data, distinct from the marketing CRM (crm_enhancement).\n"
+                    f"Sections included: {', '.join(sf_sections)}\n\n"
+                    "**Rules:**\n"
+                    "- Pipeline values and win rates come from Salesforce opportunities\n"
+                    "- Lead status distribution shows the current SF lead funnel\n"
+                    "- When the user asks about 'pipeline', 'deals', or 'revenue forecast', "
+                    "use Salesforce data (not Google Ads conversions)\n"
+                    "- Do NOT expose PII (emails, phone numbers, full names) from SF records\n"
+                    "- Revenue figures are from SF opportunity amounts — these are actual/projected revenue, "
+                    "not ad spend\n"
+                )
+                # Add SF campaign ↔ Google Ads bridge context
+                try:
+                    from app.llm.account_resolver import AccountResolver
+                    resolver = AccountResolver(self.db, organization_id)
+                    sf_links = resolver.get_salesforce_campaign_links()
+                    if sf_links:
+                        link_lines = "\n".join(
+                            f"- SF Campaign '{l['name']}' → Google Ads Campaign {l['google_ads_campaign_id']}"
+                            for l in sf_links[:10]
+                        )
+                        smart_system_prompt += (
+                            f"\nSalesforce ↔ Google Ads Campaign Mapping:\n{link_lines}\n"
+                            "Use this mapping to correlate ad spend with SF pipeline/revenue.\n"
+                        )
+                except Exception as e:
+                    logger.debug(f"Could not fetch SF campaign links for prompt: {e}")
+
+            # 12f. CTM tracking data system prompt (when CTM data is present)
+            tracking_sources = comprehensive_data.get('tracking_source_performance', [])
+            tracking_numbers = comprehensive_data.get('tracking_number_performance', [])
+            first_call = comprehensive_data.get('first_call_analysis', {})
+            if tracking_sources or tracking_numbers or first_call:
+                ctm_sections = []
+                if tracking_sources:
+                    ctm_sections.append(f"tracking sources ({len(tracking_sources)} sources)")
+                if tracking_numbers:
+                    ctm_sections.append(f"tracking numbers ({len(tracking_numbers)} numbers)")
+                if first_call and first_call.get('total_calls', 0) > 0:
+                    ctm_sections.append("first-call analysis")
+                smart_system_prompt += (
+                    "\n\n## CALL TRACKING (CTM) DATA\n"
+                    "CTM (Call Tracking Metrics) data shows which marketing sources drive phone calls.\n"
+                    f"Sections included: {', '.join(ctm_sections)}\n\n"
+                    "**Rules:**\n"
+                    "- tracking_source = the marketing channel that drove the call (e.g. Google Ads, Direct)\n"
+                    "- tracking_number = the phone number the caller dialed (used for source attribution)\n"
+                    "- first_call_rate = percentage of calls from new callers (higher = more new leads)\n"
+                    "- These metrics complement Google Ads conversion data — calls are a separate signal\n"
+                )
+
+            # 12g. Cross-attribution system prompt (when attribution data is present)
+            xattr_data = comprehensive_data.get('google_ads_sf_attribution', [])
+            gclid_chain = comprehensive_data.get('gclid_attribution_chain', [])
+            funnel_data = comprehensive_data.get('full_funnel_attribution', {})
+            if xattr_data or gclid_chain or funnel_data:
+                smart_system_prompt += (
+                    "\n\n## CROSS-SYSTEM ATTRIBUTION DATA\n"
+                    "This data bridges Google Ads spend → CTM calls → CRM leads → Salesforce pipeline.\n\n"
+                    "**Rules:**\n"
+                    "- google_ads_sf_attribution: per-campaign ad spend matched to SF lead/opportunity counts\n"
+                    "- gclid_attribution_chain: individual click-to-lead-to-opportunity chains via gclid\n"
+                    "- full_funnel_attribution: end-to-end metrics from ad spend to closed-won revenue\n"
+                    "- Use this data to answer ROI, ROAS, and 'ad to revenue' questions\n"
+                    "- Attribution is based on gclid matching — not all conversions have gclids\n"
+                )
+
+            # 12h. Connected data sources summary
+            try:
+                from app.llm.account_resolver import AccountResolver
+                resolver = AccountResolver(self.db, organization_id)
+                account_map = resolver.get_full_account_map()
+                source_lines = []
+                if account_map.get('has_google_ads'):
+                    source_lines.append(f"Google Ads + GA4: {len(account_map['google_ads_ga4'])} connected properties")
+                if account_map.get('has_ctm'):
+                    source_lines.append(f"CTM: {len(account_map['ctm_accounts'])} account(s)")
+                if account_map.get('has_salesforce'):
+                    source_lines.append(f"Salesforce: {len(account_map['salesforce_campaign_links'])} linked campaigns")
+                if source_lines:
+                    smart_system_prompt += (
+                        "\n\n## CONNECTED DATA SOURCES\n"
+                        + "\n".join(f"- {s}" for s in source_lines) + "\n"
+                    )
+            except Exception as e:
+                logger.debug(f"Could not build connected sources summary: {e}")
 
             # 13. Generate insight using Claude
             # For account-info queries, inject account details so Claude can answer directly
@@ -1802,6 +1958,43 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
             if re.search(r'\bkeywords?\b', user_message.lower()) and 'keywords' not in metrics_focus:
                 metrics_focus.append('keywords')
 
+            # SF/CTM/attribution gates (streaming — mirrors non-streaming logic)
+            should_include_salesforce = (
+                getattr(parsed, 'include_salesforce', False) or
+                bool({'salesforce', 'salesforce_leads', 'salesforce_pipeline', 'salesforce_campaigns',
+                      'sf_status', 'sf_leads', 'sf_campaigns', 'opportunities', 'win_rate',
+                      'revenue', 'forecast', 'deals'} & set(metrics_focus))
+            )
+            if not should_include_salesforce and re.search(
+                r'\b(salesforce|sf leads?|pipeline|opportunities?|win rate|'
+                r'deal size|revenue forecast|closed.?won|sf status)\b', user_message.lower()
+            ):
+                should_include_salesforce = True
+            should_include_ctm = (
+                getattr(parsed, 'include_ctm', False) or
+                bool({'tracking_sources', 'tracking_numbers', 'call_sources'} & set(metrics_focus))
+            )
+            if not should_include_ctm and re.search(
+                r'\b(tracking source|tracking number|ctm|call source|'
+                r'first.?call|call attribution)\b', user_message.lower()
+            ):
+                should_include_ctm = True
+            should_include_cross_attribution = (
+                getattr(parsed, 'include_cross_attribution', False) or
+                bool({'cross_attribution', 'full_funnel', 'gclid_chain', 'ad_to_revenue'} & set(metrics_focus))
+            )
+            if not should_include_cross_attribution and re.search(
+                r'\b(attribution chain|gclid|end.?to.?end|ad.?to.?revenue|'
+                r'cross.?system|full funnel attribution)\b', user_message.lower()
+            ):
+                should_include_cross_attribution = True
+            if should_include_salesforce and 'salesforce' not in metrics_focus:
+                metrics_focus.append('salesforce')
+            if should_include_ctm and 'tracking_sources' not in metrics_focus:
+                metrics_focus.append('tracking_sources')
+            if should_include_cross_attribution and 'cross_attribution' not in metrics_focus:
+                metrics_focus.append('cross_attribution')
+
             # --- CONVERSATIONAL GATE (streaming) ---
             response_style = detect_response_style(user_message)
             if is_conversational_query(user_message, parsed, conv_context):
@@ -1947,6 +2140,67 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                     f"so the user knows their data is outdated before reading your analysis.\n"
                 )
             context["data_freshness"] = data_freshness
+
+            # SF/CTM/attribution system prompt sections (streaming)
+            sf_leads = comprehensive_data.get('salesforce_leads', {})
+            sf_opps = comprehensive_data.get('salesforce_opportunities', {})
+            sf_pipeline = comprehensive_data.get('salesforce_pipeline', {})
+            if sf_leads or sf_opps or sf_pipeline:
+                sf_sections = []
+                if sf_leads:
+                    sf_sections.append(f"leads ({sf_leads.get('total_leads', 0)} total)")
+                if sf_opps:
+                    sf_sections.append(f"opportunities ({sf_opps.get('total_opportunities', 0)} total)")
+                if sf_pipeline:
+                    sf_sections.append("pipeline summary")
+                smart_system_prompt += (
+                    "\n\n## SALESFORCE CRM DATA\n"
+                    "The following Salesforce data is available for this organization. "
+                    "This is OPERATIONAL CRM data, distinct from the marketing CRM (crm_enhancement).\n"
+                    f"Sections included: {', '.join(sf_sections)}\n\n"
+                    "**Rules:**\n"
+                    "- Pipeline values and win rates come from Salesforce opportunities\n"
+                    "- Lead status distribution shows the current SF lead funnel\n"
+                    "- When the user asks about 'pipeline', 'deals', or 'revenue forecast', "
+                    "use Salesforce data (not Google Ads conversions)\n"
+                    "- Do NOT expose PII (emails, phone numbers, full names) from SF records\n"
+                    "- Revenue figures are from SF opportunity amounts — these are actual/projected revenue, "
+                    "not ad spend\n"
+                )
+            tracking_sources = comprehensive_data.get('tracking_source_performance', [])
+            tracking_numbers = comprehensive_data.get('tracking_number_performance', [])
+            first_call = comprehensive_data.get('first_call_analysis', {})
+            if tracking_sources or tracking_numbers or first_call:
+                ctm_sections = []
+                if tracking_sources:
+                    ctm_sections.append(f"tracking sources ({len(tracking_sources)} sources)")
+                if tracking_numbers:
+                    ctm_sections.append(f"tracking numbers ({len(tracking_numbers)} numbers)")
+                if first_call and first_call.get('total_calls', 0) > 0:
+                    ctm_sections.append("first-call analysis")
+                smart_system_prompt += (
+                    "\n\n## CALL TRACKING (CTM) DATA\n"
+                    "CTM (Call Tracking Metrics) data shows which marketing sources drive phone calls.\n"
+                    f"Sections included: {', '.join(ctm_sections)}\n\n"
+                    "**Rules:**\n"
+                    "- tracking_source = the marketing channel that drove the call\n"
+                    "- tracking_number = the phone number the caller dialed\n"
+                    "- first_call_rate = percentage of calls from new callers\n"
+                    "- These metrics complement Google Ads conversion data\n"
+                )
+            xattr_data = comprehensive_data.get('google_ads_sf_attribution', [])
+            gclid_chain = comprehensive_data.get('gclid_attribution_chain', [])
+            funnel_data = comprehensive_data.get('full_funnel_attribution', {})
+            if xattr_data or gclid_chain or funnel_data:
+                smart_system_prompt += (
+                    "\n\n## CROSS-SYSTEM ATTRIBUTION DATA\n"
+                    "This data bridges Google Ads spend → CTM calls → CRM leads → Salesforce pipeline.\n\n"
+                    "**Rules:**\n"
+                    "- google_ads_sf_attribution: per-campaign ad spend matched to SF lead/opportunity counts\n"
+                    "- gclid_attribution_chain: individual click-to-lead-to-opportunity chains via gclid\n"
+                    "- full_funnel_attribution: end-to-end metrics from ad spend to closed-won revenue\n"
+                    "- Attribution is based on gclid matching — not all conversions have gclids\n"
+                )
 
             if parsed.intent == "account_info":
                 account_info_ids = effective_customer_ids or [

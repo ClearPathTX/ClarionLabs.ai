@@ -230,6 +230,9 @@ class ParsedQuery:
     include_creatives: bool = False
     include_ads: bool = False
     include_ga4: bool = False
+    include_salesforce: bool = False
+    include_ctm: bool = False
+    include_cross_attribution: bool = False
     confidence: float = 1.0
     ambiguity: Optional[str] = None
     suggested_clarification: Optional[str] = None
@@ -253,6 +256,9 @@ class ParsedQuery:
             "include_creatives": self.include_creatives,
             "include_ads": self.include_ads,
             "include_ga4": self.include_ga4,
+            "include_salesforce": self.include_salesforce,
+            "include_ctm": self.include_ctm,
+            "include_cross_attribution": self.include_cross_attribution,
             "confidence": self.confidence,
             "ambiguity": self.ambiguity,
             "suggested_clarification": self.suggested_clarification,
@@ -328,6 +334,9 @@ JSON SCHEMA:
   "include_keywords": true/false,
   "include_search_terms": true/false,
   "include_ga4": true/false,
+  "include_salesforce": true/false,
+  "include_ctm": true/false,
+  "include_cross_attribution": true/false,
   "confidence": 0.0-1.0,
   "ambiguity": "facility|date|metric|intent|null",
   "suggested_clarification": "question if ambiguous, else null",
@@ -415,7 +424,12 @@ JSON SCHEMA:
 5. TYPO TOLERANCE:
    Handle common typos: "performnce" → performance, "lst" → last, "wek" → week
 
-6. CONFIDENCE SCORING:
+6. DATA SOURCE FLAGS:
+   - include_salesforce: Set true when query mentions salesforce, sf leads, sf status, pipeline (in Salesforce context), opportunities, deals, win rate, revenue forecast, sf campaigns
+   - include_ctm: Set true when query mentions tracking sources, tracking numbers, call sources, CTM, phone routing
+   - include_cross_attribution: Set true when query mentions attribution chain, gclid, end to end, ad to revenue, full funnel (cross-system), google to salesforce
+
+7. CONFIDENCE SCORING:
    - 0.95-1.0: Account explicitly named, date clear, intent obvious
    - 0.85-0.94: Minor typos but account identifiable, OR inventory/overview query (all accounts intent)
    - 0.70-0.84: Account mentioned but slightly ambiguous
@@ -426,7 +440,7 @@ JSON SCHEMA:
    - "What do I have running?" = inventory query → confidence: 0.85, no ambiguity (wants all)
    - "How is performance?" = performance query for unknown account → confidence: 0.55, ambiguity: "facility"
 
-7. METRICS ({platform}-specific):
+8. METRICS ({platform}-specific):
 {metrics_rules}
 
 EXAMPLES:
@@ -458,7 +472,7 @@ PLATFORM_METRICS = {
    - "admission rate", "admit rate", "conversion to admit" → admission_rate"""
     },
     "google": {
-        "list": '["cost", "conversions", "cpa", "roas", "clicks", "impressions", "ctr", "quality_score", "keywords", "search_terms", "admits", "admissions", "cost_per_admit", "admission_rate", "website", "landing_pages", "traffic_sources", "bounce_rate", "sessions", "page_views", "referrers", "scroll_depth", "events", "user_types", "hourly_patterns", "site_search", "engagement", "acquisition"]',
+        "list": '["cost", "conversions", "cpa", "roas", "clicks", "impressions", "ctr", "quality_score", "keywords", "search_terms", "admits", "admissions", "cost_per_admit", "admission_rate", "website", "landing_pages", "traffic_sources", "bounce_rate", "sessions", "page_views", "referrers", "scroll_depth", "events", "user_types", "hourly_patterns", "site_search", "engagement", "acquisition", "salesforce_leads", "salesforce_pipeline", "salesforce_campaigns", "sf_status", "tracking_sources", "tracking_numbers", "call_sources", "cross_attribution", "full_funnel", "gclid_chain", "ad_to_revenue", "opportunities", "win_rate", "revenue", "forecast"]',
         "rules": """   - "CPA", "cost per conversion", "cost per acquisition" → cpa
    - "ROAS", "return on ad spend", "return" → roas
    - "CTR", "click rate", "click through" → ctr
@@ -483,7 +497,22 @@ PLATFORM_METRICS = {
    - "hourly patterns", "time of day", "peak hours" → hourly_patterns
    - "site search", "on-site search", "what people search on site" → site_search
    - "engagement", "engagement rate", "user engagement" → engagement
-   - "acquisition", "user acquisition", "new user sources" → acquisition"""
+   - "acquisition", "user acquisition", "new user sources" → acquisition
+   - "salesforce leads", "sf leads", "sf lead status" → salesforce_leads
+   - "salesforce pipeline", "sf pipeline", "pipeline stages" → salesforce_pipeline
+   - "salesforce campaigns", "sf campaigns" → salesforce_campaigns
+   - "sf status", "salesforce status" → sf_status
+   - "tracking sources", "call tracking sources", "CTM sources" → tracking_sources
+   - "tracking numbers", "call tracking numbers" → tracking_numbers
+   - "call sources", "where calls come from" → call_sources
+   - "cross attribution", "attribution chain" → cross_attribution
+   - "full funnel", "end to end", "ad to revenue" → full_funnel
+   - "gclid", "gclid chain", "click chain" → gclid_chain
+   - "ad to revenue", "spend to revenue" → ad_to_revenue
+   - "opportunities", "deals", "open deals" → opportunities
+   - "win rate", "close rate" → win_rate
+   - "revenue", "total revenue", "deal value" → revenue
+   - "forecast", "revenue forecast", "pipeline forecast" → forecast"""
     }
 }
 
@@ -925,7 +954,7 @@ Parse this query and return ONLY the JSON:"""
         # Ensure intent has a valid value (Claude might return null for unrelated queries)
         intent = parsed.get("intent") or "performance"
 
-        return ParsedQuery(
+        result = ParsedQuery(
             raw_query=query,
             facilities=final_facilities,
             account_ids=account_ids,
@@ -937,6 +966,9 @@ Parse this query and return ONLY the JSON:"""
             include_creatives=parsed.get("include_creatives", False),
             include_ads=parsed.get("include_ads", False),
             include_ga4=parsed.get("include_ga4", False),
+            include_salesforce=parsed.get("include_salesforce", False),
+            include_ctm=parsed.get("include_ctm", False),
+            include_cross_attribution=parsed.get("include_cross_attribution", False),
             confidence=confidence,
             ambiguity=parsed.get("ambiguity"),
             suggested_clarification=parsed.get("suggested_clarification"),
@@ -945,6 +977,38 @@ Parse this query and return ONLY the JSON:"""
             search_term=parsed.get("search_term"),
             search_type=parsed.get("search_type"),
         )
+
+        # Post-parse detection: ensure data source flags are set even if Claude missed them
+        query_lower = query.lower()
+        metrics_lower = {m.lower() for m in (result.metrics or [])}
+
+        # Salesforce detection
+        sf_keywords = {'salesforce', 'sf_leads', 'sf_status', 'salesforce_leads', 'salesforce_pipeline',
+                       'salesforce_campaigns', 'opportunities', 'win_rate', 'revenue', 'forecast',
+                       'pipeline', 'deals', 'sf_campaigns'}
+        if any(m in sf_keywords for m in metrics_lower) or _re.search(
+            r'\b(salesforce|sf leads?|sf status|opportunit|pipeline|win rate|deal|forecast|sf campaign)\b',
+            query_lower
+        ):
+            result.include_salesforce = True
+
+        # CTM detection
+        ctm_keywords = {'tracking_sources', 'tracking_numbers', 'call_sources'}
+        if any(m in ctm_keywords for m in metrics_lower) or _re.search(
+            r'\b(tracking source|tracking number|ctm|call source|phone rout)\b',
+            query_lower
+        ):
+            result.include_ctm = True
+
+        # Cross-attribution detection
+        attr_keywords = {'cross_attribution', 'full_funnel', 'gclid_chain', 'ad_to_revenue'}
+        if any(m in attr_keywords for m in metrics_lower) or _re.search(
+            r'\b(attribution chain|gclid|end.to.end|ad.to.revenue|google.to.salesforce|full funnel)\b',
+            query_lower
+        ):
+            result.include_cross_attribution = True
+
+        return result
 
     def _calibrate_confidence(
         self,

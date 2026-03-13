@@ -238,7 +238,14 @@ class CallFetcherMixin:
                         'keyword': c.keyword,
                         'search_term': c.search_term,
                         'landing_page_url': c.landing_page_url,
-                        'tracking_number': getattr(c, 'tracking_number', None),
+                        'tracking_number': c.tracking_number,
+                        'tracking_source': c.tracking_source,
+                        'source': c.source,
+                        'ctm_account_id': c.ctm_account_id,
+                        'ring_time': c.ring_time,
+                        'talk_time': c.talk_time,
+                        'is_first_call': c.is_first_call,
+                        'agent_name': c.agent_name,
                         'city': c.city,
                         'state': c.state,
                     }
@@ -270,6 +277,10 @@ class CallFetcherMixin:
             'city': CallLevelData.city,
             'zip_code': CallLevelData.zip_code,
             'campaign': CallLevelData.campaign_id,
+            'tracking_source': CallLevelData.tracking_source,
+            'tracking_number': CallLevelData.tracking_number,
+            'source': CallLevelData.source,
+            'agent_name': CallLevelData.agent_name,
         }
 
         group_columns = []
