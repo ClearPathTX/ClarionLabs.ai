@@ -84,33 +84,34 @@ def _bypass_rls_for_internal_user(db: Session, current_user: User):
 
 
 @router.get("/health", response_model=HealthCheckResponse)
-async def health_check():
+async def health_check(
+    request: Request,
+    _: None = Depends(rate_limit(10, 60)),  # 10 req/min — prevents budget drain from unauthenticated callers
+):
     """
     Check the health status of the LLM service.
 
-    Returns connection status, model information, and — on failure — a
-    machine-readable error_category so monitoring can distinguish a transient
-    slowdown (timeout/rate_limited → degraded) from a real outage
-    (auth_error/connection_error → unhealthy).
+    Returns configuration readiness without making a billable Anthropic API call.
+    Rate-limited to prevent abuse.
     """
-    try:
-        claude_service = ClaudeService()
-        result = await claude_service.validate_connection()
+    from app.core.config import settings as _settings
+    api_key = _settings.ANTHROPIC_API_KEY
+    model = _settings.ANTHROPIC_MODEL or "unknown"
 
-        return HealthCheckResponse(
-            status=result["status"],
-            claude_api_connected=result["status"] == "healthy",
-            model=claude_service.model,
-            error_category=result["error_category"],
-        )
-    except Exception as e:
-        logger.error(f"Health check failed during service init: {str(e)}")
+    if not api_key:
         return HealthCheckResponse(
             status="unhealthy",
             claude_api_connected=False,
-            model="unknown",
-            error_category="unknown",
+            model=model,
+            error_category="auth_error",
         )
+
+    return HealthCheckResponse(
+        status="healthy",
+        claude_api_connected=True,
+        model=model,
+        error_category=None,
+    )
 
 
 @router.post("/insights", response_model=InsightResponse)

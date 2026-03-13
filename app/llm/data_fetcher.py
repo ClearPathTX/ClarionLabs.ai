@@ -184,6 +184,7 @@ class EnhancedDataFetcher(
             kw_result = await self.fetch_keyword_performance(
                 campaign_ids, start_date, end_date, limit=kw_limit
             )
+            kw_result = kw_result or []
             kw_data, kw_total = kw_result if isinstance(kw_result, tuple) else (kw_result, len(kw_result))
             result['keyword_performance'] = kw_data
             # Record now with true total so truncation message says "150 of 4,988" not "row limit reached"
@@ -194,6 +195,7 @@ class EnhancedDataFetcher(
             st_result = await self.fetch_search_term_performance(
                 campaign_ids, start_date, end_date, limit=10000  # fetch full set for pre-aggregation
             )
+            st_result = st_result or []
             raw_search_terms, st_true_total = st_result if isinstance(st_result, tuple) else (st_result, len(st_result))
             aggregated, original_count, _ = pre_aggregate_search_terms(
                 raw_search_terms, budget_rows=st_limit
@@ -536,7 +538,7 @@ class EnhancedDataFetcher(
         # Keyword metrics
         if 'keyword_performance' in data and data['keyword_performance']:
             keywords = data['keyword_performance']
-            quality_scores = [k['quality_score'] for k in keywords if k['quality_score']]
+            quality_scores = [k.get('quality_score') for k in keywords if k.get('quality_score')]
             if quality_scores:
                 summary['avg_quality_score'] = round(sum(quality_scores) / len(quality_scores), 1)
 

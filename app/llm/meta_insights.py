@@ -727,7 +727,7 @@ class MetaInsightsMixin:
                         "needs_clarification": False,
                         "clarification": None,
                         "data_summary": None,
-                        "timestamp": datetime.utcnow().isoformat(),
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
                     }
 
             # 6. Check if clarification is needed
@@ -751,7 +751,7 @@ class MetaInsightsMixin:
                             "needs_clarification": False,
                             "clarification": None,
                             "data_summary": None,
-                            "timestamp": datetime.utcnow().isoformat(),
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
                         }
                     parsed.ambiguity = None
                     parsed.facilities = [own_name]
@@ -832,7 +832,7 @@ class MetaInsightsMixin:
                     "clarification": None,
                     "data_summary": None,
                     "parsed_query": parsed.to_dict(),
-                    "timestamp": datetime.utcnow().isoformat()
+                    "timestamp": datetime.now(timezone.utc).isoformat()
                 }
             # --- END CONVERSATIONAL GATE ---
 
@@ -1206,7 +1206,7 @@ class MetaInsightsMixin:
                         "needs_clarification": False,
                         "clarification": None,
                         "data_summary": None,
-                        "timestamp": datetime.utcnow().isoformat(),
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
                     }})
                     yield json.dumps({"type": "done"})
                     return
@@ -1225,7 +1225,7 @@ class MetaInsightsMixin:
                             "needs_clarification": False,
                             "clarification": None,
                             "data_summary": None,
-                            "timestamp": datetime.utcnow().isoformat(),
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
                         }})
                         yield json.dumps({"type": "done"})
                         return
