@@ -175,11 +175,11 @@ class RAGService:
                     continue
 
                 # Get seed note embedding
-                seed_result = db.execute(text(f"""
-                    SELECT id, call_note, admitted, campaign_name, contact_name, call_note_embedding
-                    FROM crm_enhancement
-                    WHERE id = {seed_id}
-                """))
+                seed_result = db.execute(text(
+                    "SELECT id, call_note, admitted, campaign_name, contact_name, call_note_embedding"
+                    " FROM crm_enhancement"
+                    " WHERE id = :seed_id"
+                ), {"seed_id": seed_id})
                 seed_note = seed_result.fetchone()
                 if not seed_note or not seed_note.call_note_embedding:
                     continue
@@ -188,30 +188,33 @@ class RAGService:
                 embedding_str = str(seed_note.call_note_embedding)
 
                 # Find similar notes using HNSW index (very fast!)
-                similarity_query = f"""
-                SELECT
-                    id,
-                    call_note,
-                    admitted,
-                    campaign_name,
-                    contact_name,
-                    1 - (call_note_embedding <=> '{embedding_str}'::vector) as similarity
-                FROM crm_enhancement
-                WHERE call_note IS NOT NULL
-                    AND call_note != ''
-                    AND call_note_embedding IS NOT NULL
-                    AND lead_created_at >= NOW() - INTERVAL '{days} days'
-                    AND 1 - (call_note_embedding <=> '{embedding_str}'::vector) >= {similarity_threshold}
-                """
+                similarity_params = {
+                    "embedding_str": embedding_str,
+                    "days_interval": days,
+                    "similarity_threshold": similarity_threshold,
+                }
+                similarity_query = (
+                    "SELECT"
+                    " id,"
+                    " call_note,"
+                    " admitted,"
+                    " campaign_name,"
+                    " contact_name,"
+                    " 1 - (call_note_embedding <=> :embedding_str::vector) as similarity"
+                    " FROM crm_enhancement"
+                    " WHERE call_note IS NOT NULL"
+                    " AND call_note != ''"
+                    " AND call_note_embedding IS NOT NULL"
+                    " AND lead_created_at >= NOW() - :days_interval * INTERVAL '1 day'"
+                    " AND 1 - (call_note_embedding <=> :embedding_str::vector) >= :similarity_threshold"
+                )
                 if admitted_filter is not None:
-                    similarity_query += f"\n                    AND admitted = {str(admitted_filter).lower()}"
+                    similarity_query += " AND admitted = :admitted_filter"
+                    similarity_params["admitted_filter"] = admitted_filter
 
-                similarity_query += """
-                ORDER BY similarity DESC
-                LIMIT 200
-                """
+                similarity_query += " ORDER BY similarity DESC LIMIT 200"
 
-                similar_result = db.execute(text(similarity_query))
+                similar_result = db.execute(text(similarity_query), similarity_params)
                 similar_notes = similar_result.fetchall()
 
                 # Filter out already clustered notes

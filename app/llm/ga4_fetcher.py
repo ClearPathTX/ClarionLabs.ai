@@ -57,25 +57,25 @@ class GA4DataFetcher:
                 """
                 params["customer_ids"] = [str(c) for c in customer_ids]
 
-            rows = self.db.execute(text(f"""
-                SELECT
-                    lp.landing_page,
-                    SUM(lp.sessions) AS sessions,
-                    SUM(lp.active_users) AS active_users,
-                    SUM(lp.new_users) AS new_users,
-                    SUM(lp.engaged_sessions) AS engaged_sessions,
-                    AVG(lp.engagement_rate) AS avg_engagement_rate,
-                    AVG(lp.avg_session_duration) AS avg_session_duration,
-                    AVG(lp.bounce_rate) AS avg_bounce_rate,
-                    SUM(lp.conversions) AS conversions
-                FROM ga4_landing_pages_extended_daily lp
-                WHERE lp.date >= :start_date
-                  AND lp.date <= :end_date
-                  {property_filter}
-                GROUP BY lp.landing_page
-                ORDER BY SUM(lp.sessions) DESC
-                LIMIT :limit
-            """), params).fetchall()
+            rows = self.db.execute(text(
+                "SELECT"
+                " lp.landing_page,"
+                " SUM(lp.sessions) AS sessions,"
+                " SUM(lp.active_users) AS active_users,"
+                " SUM(lp.new_users) AS new_users,"
+                " SUM(lp.engaged_sessions) AS engaged_sessions,"
+                " AVG(lp.engagement_rate) AS avg_engagement_rate,"
+                " AVG(lp.avg_session_duration) AS avg_session_duration,"
+                " AVG(lp.bounce_rate) AS avg_bounce_rate,"
+                " SUM(lp.conversions) AS conversions"
+                " FROM ga4_landing_pages_extended_daily lp"
+                " WHERE lp.date >= :start_date"
+                " AND lp.date <= :end_date"
+                " " + property_filter +
+                " GROUP BY lp.landing_page"
+                " ORDER BY SUM(lp.sessions) DESC"
+                " LIMIT :limit"
+            ), params).fetchall()
 
             results = []
             for row in rows:
@@ -132,25 +132,25 @@ class GA4DataFetcher:
                 """
                 params["customer_ids"] = [str(c) for c in customer_ids]
 
-            rows = self.db.execute(text(f"""
-                SELECT
-                    t.session_source,
-                    t.session_medium,
-                    t.session_default_channel,
-                    SUM(t.sessions) AS sessions,
-                    SUM(t.active_users) AS active_users,
-                    SUM(t.engaged_sessions) AS engaged_sessions,
-                    AVG(t.engagement_rate) AS avg_engagement_rate,
-                    AVG(t.bounce_rate) AS avg_bounce_rate,
-                    SUM(t.conversions) AS conversions
-                FROM ga4_traffic_daily t
-                WHERE t.date >= :start_date
-                  AND t.date <= :end_date
-                  {property_filter}
-                GROUP BY t.session_source, t.session_medium, t.session_default_channel
-                ORDER BY SUM(t.sessions) DESC
-                LIMIT :limit
-            """), params).fetchall()
+            rows = self.db.execute(text(
+                "SELECT"
+                " t.session_source,"
+                " t.session_medium,"
+                " t.session_default_channel,"
+                " SUM(t.sessions) AS sessions,"
+                " SUM(t.active_users) AS active_users,"
+                " SUM(t.engaged_sessions) AS engaged_sessions,"
+                " AVG(t.engagement_rate) AS avg_engagement_rate,"
+                " AVG(t.bounce_rate) AS avg_bounce_rate,"
+                " SUM(t.conversions) AS conversions"
+                " FROM ga4_traffic_daily t"
+                " WHERE t.date >= :start_date"
+                " AND t.date <= :end_date"
+                " " + property_filter +
+                " GROUP BY t.session_source, t.session_medium, t.session_default_channel"
+                " ORDER BY SUM(t.sessions) DESC"
+                " LIMIT :limit"
+            ), params).fetchall()
 
             results = []
             for row in rows:
@@ -206,23 +206,23 @@ class GA4DataFetcher:
                 """
                 params["customer_ids"] = [str(c) for c in customer_ids]
 
-            rows = self.db.execute(text(f"""
-                SELECT
-                    d.device_category,
-                    SUM(d.sessions) AS sessions,
-                    SUM(d.active_users) AS active_users,
-                    SUM(d.engaged_sessions) AS engaged_sessions,
-                    AVG(d.engagement_rate) AS avg_engagement_rate,
-                    AVG(d.avg_session_duration) AS avg_session_duration,
-                    AVG(d.bounce_rate) AS avg_bounce_rate,
-                    SUM(d.conversions) AS conversions
-                FROM ga4_devices_daily d
-                WHERE d.date >= :start_date
-                  AND d.date <= :end_date
-                  {property_filter}
-                GROUP BY d.device_category
-                ORDER BY SUM(d.sessions) DESC
-            """), params).fetchall()
+            rows = self.db.execute(text(
+                "SELECT"
+                " d.device_category,"
+                " SUM(d.sessions) AS sessions,"
+                " SUM(d.active_users) AS active_users,"
+                " SUM(d.engaged_sessions) AS engaged_sessions,"
+                " AVG(d.engagement_rate) AS avg_engagement_rate,"
+                " AVG(d.avg_session_duration) AS avg_session_duration,"
+                " AVG(d.bounce_rate) AS avg_bounce_rate,"
+                " SUM(d.conversions) AS conversions"
+                " FROM ga4_devices_daily d"
+                " WHERE d.date >= :start_date"
+                " AND d.date <= :end_date"
+                " " + property_filter +
+                " GROUP BY d.device_category"
+                " ORDER BY SUM(d.sessions) DESC"
+            ), params).fetchall()
 
             results = []
             for row in rows:
@@ -278,21 +278,21 @@ class GA4DataFetcher:
                 """
                 params["customer_ids"] = [str(c) for c in customer_ids]
 
-            rows = self.db.execute(text(f"""
-                SELECT
-                    s.search_term,
-                    SUM(s.event_count) AS total_searches,
-                    SUM(s.total_users) AS total_users
-                FROM ga4_site_search_daily s
-                WHERE s.date >= :start_date
-                  AND s.date <= :end_date
-                  AND s.search_term IS NOT NULL
-                  AND s.search_term != ''
-                  {property_filter}
-                GROUP BY s.search_term
-                ORDER BY SUM(s.event_count) DESC
-                LIMIT :limit
-            """), params).fetchall()
+            rows = self.db.execute(text(
+                "SELECT"
+                " s.search_term,"
+                " SUM(s.event_count) AS total_searches,"
+                " SUM(s.total_users) AS total_users"
+                " FROM ga4_site_search_daily s"
+                " WHERE s.date >= :start_date"
+                " AND s.date <= :end_date"
+                " AND s.search_term IS NOT NULL"
+                " AND s.search_term != ''"
+                " " + property_filter +
+                " GROUP BY s.search_term"
+                " ORDER BY SUM(s.event_count) DESC"
+                " LIMIT :limit"
+            ), params).fetchall()
 
             results = []
             for row in rows:
@@ -344,51 +344,51 @@ class GA4DataFetcher:
                 """
                 params["customer_ids"] = [str(c) for c in customer_ids]
 
-            rows = self.db.execute(text(f"""
-                WITH ga4_pages AS (
-                    SELECT
-                        lp.landing_page,
-                        SUM(lp.sessions) AS sessions,
-                        AVG(lp.bounce_rate) AS avg_bounce_rate,
-                        AVG(lp.engagement_rate) AS avg_engagement_rate,
-                        AVG(lp.avg_session_duration) AS avg_session_duration,
-                        SUM(lp.conversions) AS ga4_conversions
-                    FROM ga4_landing_pages_extended_daily lp
-                    WHERE lp.date >= :start_date
-                      AND lp.date <= :end_date
-                      {property_filter}
-                    GROUP BY lp.landing_page
-                    HAVING SUM(lp.sessions) >= 5
-                ),
-                page_leads AS (
-                    SELECT
-                        cld.landing_page_url,
-                        COUNT(DISTINCT cld.gclid) AS total_leads,
-                        COUNT(DISTINCT CASE WHEN ce.vob_verified = true THEN cld.gclid END) AS vob_leads,
-                        COUNT(DISTINCT CASE WHEN ce.admitted = true THEN cld.gclid END) AS admits
-                    FROM call_level_data cld
-                    INNER JOIN crm_enhancement ce ON ce.gclid = cld.gclid
-                    WHERE cld.call_datetime >= :start_date
-                      AND cld.call_datetime <= :end_date
-                      AND cld.landing_page_url IS NOT NULL
-                      AND cld.gclid IS NOT NULL
-                    GROUP BY cld.landing_page_url
-                )
-                SELECT
-                    gp.landing_page,
-                    gp.sessions,
-                    gp.avg_bounce_rate,
-                    gp.avg_engagement_rate,
-                    gp.avg_session_duration,
-                    gp.ga4_conversions,
-                    COALESCE(pl.total_leads, 0) AS total_leads,
-                    COALESCE(pl.vob_leads, 0) AS vob_leads,
-                    COALESCE(pl.admits, 0) AS admits
-                FROM ga4_pages gp
-                LEFT JOIN page_leads pl ON pl.landing_page_url ILIKE '%%' || gp.landing_page || '%%'
-                ORDER BY gp.sessions DESC
-                LIMIT :limit
-            """), params).fetchall()
+            rows = self.db.execute(text(
+                "WITH ga4_pages AS ("
+                " SELECT"
+                " lp.landing_page,"
+                " SUM(lp.sessions) AS sessions,"
+                " AVG(lp.bounce_rate) AS avg_bounce_rate,"
+                " AVG(lp.engagement_rate) AS avg_engagement_rate,"
+                " AVG(lp.avg_session_duration) AS avg_session_duration,"
+                " SUM(lp.conversions) AS ga4_conversions"
+                " FROM ga4_landing_pages_extended_daily lp"
+                " WHERE lp.date >= :start_date"
+                " AND lp.date <= :end_date"
+                " " + property_filter +
+                " GROUP BY lp.landing_page"
+                " HAVING SUM(lp.sessions) >= 5"
+                " ),"
+                " page_leads AS ("
+                " SELECT"
+                " cld.landing_page_url,"
+                " COUNT(DISTINCT cld.gclid) AS total_leads,"
+                " COUNT(DISTINCT CASE WHEN ce.vob_verified = true THEN cld.gclid END) AS vob_leads,"
+                " COUNT(DISTINCT CASE WHEN ce.admitted = true THEN cld.gclid END) AS admits"
+                " FROM call_level_data cld"
+                " INNER JOIN crm_enhancement ce ON ce.gclid = cld.gclid"
+                " WHERE cld.call_datetime >= :start_date"
+                " AND cld.call_datetime <= :end_date"
+                " AND cld.landing_page_url IS NOT NULL"
+                " AND cld.gclid IS NOT NULL"
+                " GROUP BY cld.landing_page_url"
+                " )"
+                " SELECT"
+                " gp.landing_page,"
+                " gp.sessions,"
+                " gp.avg_bounce_rate,"
+                " gp.avg_engagement_rate,"
+                " gp.avg_session_duration,"
+                " gp.ga4_conversions,"
+                " COALESCE(pl.total_leads, 0) AS total_leads,"
+                " COALESCE(pl.vob_leads, 0) AS vob_leads,"
+                " COALESCE(pl.admits, 0) AS admits"
+                " FROM ga4_pages gp"
+                " LEFT JOIN page_leads pl ON pl.landing_page_url ILIKE '%%' || gp.landing_page || '%%'"
+                " ORDER BY gp.sessions DESC"
+                " LIMIT :limit"
+            ), params).fetchall()
 
             results = []
             for row in rows:

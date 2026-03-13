@@ -88,39 +88,39 @@ class SearchTermKeywordOptimizer:
         if campaign_ids:
             campaign_filter = "AND s.campaign_id = ANY(:campaign_ids)"
 
-        query = text(f"""
-            SELECT
-                s.search_term,
-                s.campaign_id,
-                c.campaign_name,
-                s.keyword_text,
-                s.search_term_match_type,
-                s.keyword_match_type,
-                SUM(s.impressions) as impressions,
-                SUM(s.clicks) as clicks,
-                SUM(s.cost_micros) / 1000000.0 as cost,
-                SUM(s.conversions) as conversions,
-                SUM(s.conversions_value) as conversions_value,
-                COUNT(DISTINCT DATE(s.date)) as days_appeared,
-                AVG(CAST(s.ctr AS FLOAT)) as ctr,
-                AVG(CAST(s.cost_per_click AS FLOAT)) as cost_per_click,
-                COUNT(*) as record_count
-            FROM search_term_performance s
-            LEFT JOIN campaigns c ON s.campaign_id = c.id
-            WHERE
-                s.date >= :start_date
-                AND s.date <= :end_date
-                {campaign_filter}
-            GROUP BY
-                s.search_term,
-                s.campaign_id,
-                c.campaign_name,
-                s.keyword_text,
-                s.search_term_match_type,
-                s.keyword_match_type
-            HAVING SUM(s.clicks) >= :min_clicks
-            ORDER BY SUM(s.conversions) DESC
-        """)
+        query = text(
+            "SELECT"
+            " s.search_term,"
+            " s.campaign_id,"
+            " c.campaign_name,"
+            " s.keyword_text,"
+            " s.search_term_match_type,"
+            " s.keyword_match_type,"
+            " SUM(s.impressions) as impressions,"
+            " SUM(s.clicks) as clicks,"
+            " SUM(s.cost_micros) / 1000000.0 as cost,"
+            " SUM(s.conversions) as conversions,"
+            " SUM(s.conversions_value) as conversions_value,"
+            " COUNT(DISTINCT DATE(s.date)) as days_appeared,"
+            " AVG(CAST(s.ctr AS FLOAT)) as ctr,"
+            " AVG(CAST(s.cost_per_click AS FLOAT)) as cost_per_click,"
+            " COUNT(*) as record_count"
+            " FROM search_term_performance s"
+            " LEFT JOIN campaigns c ON s.campaign_id = c.id"
+            " WHERE"
+            " s.date >= :start_date"
+            " AND s.date <= :end_date"
+            " " + campaign_filter +
+            " GROUP BY"
+            " s.search_term,"
+            " s.campaign_id,"
+            " c.campaign_name,"
+            " s.keyword_text,"
+            " s.search_term_match_type,"
+            " s.keyword_match_type"
+            " HAVING SUM(s.clicks) >= :min_clicks"
+            " ORDER BY SUM(s.conversions) DESC"
+        )
 
         try:
             params = {
@@ -178,19 +178,19 @@ class SearchTermKeywordOptimizer:
         if campaign_ids:
             campaign_filter = "AND campaign_id = ANY(:campaign_ids)"
 
-        query = text(f"""
-            SELECT
-                campaign_id,
-                AVG(CASE WHEN clicks > 0 THEN conversions / clicks ELSE 0 END) as avg_conversion_rate,
-                AVG(CASE WHEN conversions > 0 THEN cost_micros / 1000000.0 / conversions ELSE 0 END) as avg_cpa,
-                AVG(CAST(cost_per_click AS FLOAT)) as avg_cpc,
-                AVG(CAST(ctr AS FLOAT)) as avg_ctr,
-                AVG(CAST(quality_score AS FLOAT)) as avg_quality_score
-            FROM search_term_performance
-            WHERE date >= :start_date AND date <= :end_date
-            {campaign_filter}
-            GROUP BY campaign_id
-        """)
+        query = text(
+            "SELECT"
+            " campaign_id,"
+            " AVG(CASE WHEN clicks > 0 THEN conversions / clicks ELSE 0 END) as avg_conversion_rate,"
+            " AVG(CASE WHEN conversions > 0 THEN cost_micros / 1000000.0 / conversions ELSE 0 END) as avg_cpa,"
+            " AVG(CAST(cost_per_click AS FLOAT)) as avg_cpc,"
+            " AVG(CAST(ctr AS FLOAT)) as avg_ctr,"
+            " AVG(CAST(quality_score AS FLOAT)) as avg_quality_score"
+            " FROM search_term_performance"
+            " WHERE date >= :start_date AND date <= :end_date"
+            " " + campaign_filter +
+            " GROUP BY campaign_id"
+        )
 
         try:
             params = {"start_date": start_date, "end_date": end_date}
@@ -455,13 +455,13 @@ class SearchTermKeywordOptimizer:
 
             where_clause = " OR ".join(conditions)
 
-            result = self.db.execute(text(f"""
-                SELECT pattern, success_rate, avg_accuracy, confidence, learning_tier
-                FROM search_term_learnings
-                WHERE confidence >= 50
-                  AND ({where_clause})
-                ORDER BY learning_tier, confidence DESC
-            """), params)
+            result = self.db.execute(text(
+                "SELECT pattern, success_rate, avg_accuracy, confidence, learning_tier"
+                " FROM search_term_learnings"
+                " WHERE confidence >= 50"
+                " AND (" + where_clause + ")"
+                " ORDER BY learning_tier, confidence DESC"
+            ), params)
 
             # Organize learnings by tier
             learnings_by_tier = {'global': {}, 'industry': {}, 'account': {}}

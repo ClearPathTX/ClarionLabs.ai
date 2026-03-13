@@ -304,26 +304,26 @@ def get_scoring_adjustments(self, search_term: str, confidence: float,
 
         where_clause = " OR ".join(conditions)
 
-        result = db.execute(text(f"""
-            SELECT
-                success_rate,
-                avg_accuracy,
-                confidence,
-                measured_count,
-                learning_tier
-            FROM search_term_learnings
-            WHERE pattern LIKE :pattern
-              AND confidence >= 60
-              AND ({where_clause})
-            ORDER BY
-                CASE learning_tier
-                    WHEN 'account'  THEN 1
-                    WHEN 'industry' THEN 2
-                    WHEN 'global'   THEN 3
-                END,
-                confidence DESC
-            LIMIT 1
-        """), params)
+        result = db.execute(text(
+            "SELECT"
+            " success_rate,"
+            " avg_accuracy,"
+            " confidence,"
+            " measured_count,"
+            " learning_tier"
+            " FROM search_term_learnings"
+            " WHERE pattern LIKE :pattern"
+            " AND confidence >= 60"
+            " AND (" + where_clause + ")"
+            " ORDER BY"
+            " CASE learning_tier"
+            " WHEN 'account'  THEN 1"
+            " WHEN 'industry' THEN 2"
+            " WHEN 'global'   THEN 3"
+            " END,"
+            " confidence DESC"
+            " LIMIT 1"
+        ), params)
 
         learning = result.fetchone()
 

@@ -110,105 +110,104 @@ class MetaLeadFeatureEngineer:
         if account_ids:
             account_filter = "AND i.account_id = ANY(:account_ids)"
 
-        query = text(f"""
-            WITH ad_metrics AS (
-                SELECT
-                    i.ad_id,
-                    i.campaign_id,
-                    i.adset_id,
-                    i.account_id,
-                    SUM(i.spend)::float as spend,
-                    SUM(i.impressions)::float as impressions,
-                    SUM(i.clicks)::float as clicks,
-                    SUM(i.reach)::float as reach,
-                    AVG(i.frequency)::float as frequency,
-                    AVG(i.ctr)::float as ctr,
-                    AVG(i.cpc)::float as cpc,
-                    AVG(i.cpm)::float as cpm,
-                    MAX(i.quality_ranking) as quality_ranking,
-                    MAX(i.engagement_rate_ranking) as engagement_ranking,
-                    MAX(i.conversion_rate_ranking) as conversion_ranking,
-                    COUNT(DISTINCT DATE(i.date))::float as days_active,
-                    -- Extract leads from actions JSONB (handle NULL and non-array values)
-                    SUM(
-                        CASE
-                            WHEN i.actions IS NOT NULL AND jsonb_typeof(i.actions) = 'array' THEN
-                                COALESCE(
-                                    (
-                                        SELECT SUM((elem->>'value')::int)
-                                        FROM jsonb_array_elements(i.actions) AS elem
-                                        WHERE elem->>'action_type' IN ('lead', 'leadgen_grouped', 'onsite_conversion.lead_grouped', 'offsite_conversion.fb_pixel_lead')
-                                    ), 0
-                                )
-                            ELSE 0
-                        END
-                    )::float as total_leads
-                FROM meta_ads_insights_daily i
-                WHERE i.date >= :start_date
-                    AND i.date <= :end_date
-                    AND i.ad_id IS NOT NULL
-                    {account_filter}
-                GROUP BY i.ad_id, i.campaign_id, i.adset_id, i.account_id
-                HAVING SUM(i.impressions) >= :min_impressions
-            ),
-            ad_config AS (
-                SELECT
-                    a.ad_id,
-                    a.creative_id,
-                    a.media_type,
-                    a.name as ad_name,
-                    s.optimization_goal,
-                    s.billing_event,
-                    c.name as campaign_name,
-                    c.objective as campaign_objective
-                FROM meta_ads_ads a
-                LEFT JOIN meta_ads_ad_sets s ON a.adset_id = s.adset_id
-                LEFT JOIN meta_ads_campaigns c ON a.campaign_id = c.campaign_id
-            ),
-            creative_features AS (
-                SELECT
-                    cr.creative_id,
-                    LENGTH(COALESCE(cr.headline, ''))::float as headline_length,
-                    LENGTH(COALESCE(cr.body, ''))::float as body_length,
-                    cr.cta_type,
-                    CASE WHEN cr.video_id IS NOT NULL THEN 1 ELSE 0 END as has_video,
-                    CASE WHEN cr.image_hash IS NOT NULL THEN 1 ELSE 0 END as has_image
-                FROM meta_ads_creatives cr
-            )
-            SELECT
-                am.ad_id,
-                am.campaign_id,
-                am.adset_id,
-                am.account_id,
-                am.spend,
-                am.impressions,
-                am.clicks,
-                am.reach,
-                am.frequency,
-                am.ctr,
-                am.cpc,
-                am.cpm,
-                am.quality_ranking,
-                am.engagement_ranking,
-                am.conversion_ranking,
-                am.days_active,
-                am.total_leads,
-                ac.ad_name,
-                ac.campaign_name,
-                ac.campaign_objective,
-                ac.media_type,
-                ac.optimization_goal,
-                ac.billing_event,
-                cf.headline_length,
-                cf.body_length,
-                cf.cta_type,
-                cf.has_video,
-                cf.has_image
-            FROM ad_metrics am
-            LEFT JOIN ad_config ac ON am.ad_id = ac.ad_id
-            LEFT JOIN creative_features cf ON ac.creative_id = cf.creative_id
-            ORDER BY am.total_leads DESC
-        """)
+        query = text(
+            "WITH ad_metrics AS ("
+            " SELECT"
+            " i.ad_id,"
+            " i.campaign_id,"
+            " i.adset_id,"
+            " i.account_id,"
+            " SUM(i.spend)::float as spend,"
+            " SUM(i.impressions)::float as impressions,"
+            " SUM(i.clicks)::float as clicks,"
+            " SUM(i.reach)::float as reach,"
+            " AVG(i.frequency)::float as frequency,"
+            " AVG(i.ctr)::float as ctr,"
+            " AVG(i.cpc)::float as cpc,"
+            " AVG(i.cpm)::float as cpm,"
+            " MAX(i.quality_ranking) as quality_ranking,"
+            " MAX(i.engagement_rate_ranking) as engagement_ranking,"
+            " MAX(i.conversion_rate_ranking) as conversion_ranking,"
+            " COUNT(DISTINCT DATE(i.date))::float as days_active,"
+            " SUM("
+            " CASE"
+            " WHEN i.actions IS NOT NULL AND jsonb_typeof(i.actions) = 'array' THEN"
+            " COALESCE("
+            " ("
+            " SELECT SUM((elem->>'value')::int)"
+            " FROM jsonb_array_elements(i.actions) AS elem"
+            " WHERE elem->>'action_type' IN ('lead', 'leadgen_grouped', 'onsite_conversion.lead_grouped', 'offsite_conversion.fb_pixel_lead')"
+            " ), 0"
+            " )"
+            " ELSE 0"
+            " END"
+            " )::float as total_leads"
+            " FROM meta_ads_insights_daily i"
+            " WHERE i.date >= :start_date"
+            " AND i.date <= :end_date"
+            " AND i.ad_id IS NOT NULL"
+            " " + account_filter +
+            " GROUP BY i.ad_id, i.campaign_id, i.adset_id, i.account_id"
+            " HAVING SUM(i.impressions) >= :min_impressions"
+            " ),"
+            " ad_config AS ("
+            " SELECT"
+            " a.ad_id,"
+            " a.creative_id,"
+            " a.media_type,"
+            " a.name as ad_name,"
+            " s.optimization_goal,"
+            " s.billing_event,"
+            " c.name as campaign_name,"
+            " c.objective as campaign_objective"
+            " FROM meta_ads_ads a"
+            " LEFT JOIN meta_ads_ad_sets s ON a.adset_id = s.adset_id"
+            " LEFT JOIN meta_ads_campaigns c ON a.campaign_id = c.campaign_id"
+            " ),"
+            " creative_features AS ("
+            " SELECT"
+            " cr.creative_id,"
+            " LENGTH(COALESCE(cr.headline, ''))::float as headline_length,"
+            " LENGTH(COALESCE(cr.body, ''))::float as body_length,"
+            " cr.cta_type,"
+            " CASE WHEN cr.video_id IS NOT NULL THEN 1 ELSE 0 END as has_video,"
+            " CASE WHEN cr.image_hash IS NOT NULL THEN 1 ELSE 0 END as has_image"
+            " FROM meta_ads_creatives cr"
+            " )"
+            " SELECT"
+            " am.ad_id,"
+            " am.campaign_id,"
+            " am.adset_id,"
+            " am.account_id,"
+            " am.spend,"
+            " am.impressions,"
+            " am.clicks,"
+            " am.reach,"
+            " am.frequency,"
+            " am.ctr,"
+            " am.cpc,"
+            " am.cpm,"
+            " am.quality_ranking,"
+            " am.engagement_ranking,"
+            " am.conversion_ranking,"
+            " am.days_active,"
+            " am.total_leads,"
+            " ac.ad_name,"
+            " ac.campaign_name,"
+            " ac.campaign_objective,"
+            " ac.media_type,"
+            " ac.optimization_goal,"
+            " ac.billing_event,"
+            " cf.headline_length,"
+            " cf.body_length,"
+            " cf.cta_type,"
+            " cf.has_video,"
+            " cf.has_image"
+            " FROM ad_metrics am"
+            " LEFT JOIN ad_config ac ON am.ad_id = ac.ad_id"
+            " LEFT JOIN creative_features cf ON ac.creative_id = cf.creative_id"
+            " ORDER BY am.total_leads DESC"
+        )
 
         params = {
             'start_date': start_date,
