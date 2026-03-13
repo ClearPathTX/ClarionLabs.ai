@@ -154,15 +154,36 @@ async def predict_leads(
             MetaLeadOptimizationEngine
         )
 
-        # Load model
+        # Route to correct version (A/B test or active version)
         model = MetaLeadPredictionModel()
+        version_id_used = None
+        ab_test_id_used = None
+        version_loaded = False
         try:
-            model.load()
-        except FileNotFoundError:
-            raise HTTPException(
-                status_code=503,
-                detail="Lead prediction model not trained. Please train the model first."
-            )
+            from app.ml.model_registry import PredictionRouter, UnifiedModelVersionManager
+            routing_key = str(request.account_id or request.campaign_id or current_user.id)
+            router_inst = PredictionRouter(db)
+            version_id_used, ab_test_id_used = router_inst.get_version_for_request("lead", routing_key)
+            if version_id_used:
+                from app.models.sqlalchemy_models import MLModelVersion
+                vrow = db.query(MLModelVersion).filter_by(id=version_id_used).first()
+                if vrow:
+                    mgr = UnifiedModelVersionManager("lead", db)
+                    pkls, _ = mgr.load_version(version_string=vrow.version_string)
+                    model.regressor = pkls.get("regressor")
+                    model.feature_columns = pkls.get("feature_columns", model.FEATURE_COLUMNS)
+                    model.label_encoders = pkls.get("label_encoders", {})
+                    version_loaded = True
+        except Exception as route_err:
+            logger.debug(f"PredictionRouter unavailable, using legacy load: {route_err}")
+        if not version_loaded:
+            try:
+                model.load()
+            except FileNotFoundError:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Lead prediction model not trained. Please train the model first."
+                )
 
         # Create optimization engine
         engine = MetaLeadOptimizationEngine(db, model)
@@ -192,6 +213,27 @@ async def predict_leads(
 
         if result.get('status') == 'no_data':
             raise HTTPException(status_code=404, detail=result.get('message', 'No data found'))
+
+        # Log aggregate prediction for A/B test tracking
+        # Use sum of model's predicted_leads (ML output), not actual historical total.
+        # Back-fill task will populate actual_value 7 days later for MAE comparison.
+        if ab_test_id_used and version_id_used:
+            try:
+                from app.ml.model_registry import ABTestManager
+                predicted_total = sum(
+                    float(ad.get("predicted_leads", 0)) for ad in result.get("ads", [])
+                )
+                ABTestManager(db).log_prediction(
+                    ab_test_id=ab_test_id_used,
+                    model_version_id=version_id_used,
+                    model_type="lead",
+                    prediction_value=predicted_total,
+                    user_id=current_user.id,
+                    account_id=request.account_id,
+                    campaign_id=request.campaign_id,
+                )
+            except Exception as log_err:
+                logger.debug(f"Prediction log failed (non-fatal): {log_err}")
 
         return LeadPredictionResponse(**result)
 
@@ -253,15 +295,35 @@ async def detect_fatigue(
             MetaFatigueAnalyzer
         )
 
-        # Load model
+        # Route to correct version (A/B test or active version)
         detector = MetaFatigueDetector()
+        version_id_used = None
+        ab_test_id_used = None
+        version_loaded = False
         try:
-            detector.load()
-        except FileNotFoundError:
-            raise HTTPException(
-                status_code=503,
-                detail="Fatigue detection model not trained. Please train the model first."
-            )
+            from app.ml.model_registry import PredictionRouter, UnifiedModelVersionManager
+            routing_key = str(request.account_id or request.campaign_id or current_user.id)
+            router_inst = PredictionRouter(db)
+            version_id_used, ab_test_id_used = router_inst.get_version_for_request("fatigue", routing_key)
+            if version_id_used:
+                from app.models.sqlalchemy_models import MLModelVersion
+                vrow = db.query(MLModelVersion).filter_by(id=version_id_used).first()
+                if vrow:
+                    mgr = UnifiedModelVersionManager("fatigue", db)
+                    pkls, _ = mgr.load_version(version_string=vrow.version_string)
+                    detector.classifier = pkls.get("classifier")
+                    detector.feature_columns = pkls.get("feature_columns", detector.feature_columns)
+                    version_loaded = True
+        except Exception as route_err:
+            logger.debug(f"PredictionRouter unavailable, using legacy load: {route_err}")
+        if not version_loaded:
+            try:
+                detector.load()
+            except FileNotFoundError:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Fatigue detection model not trained. Please train the model first."
+                )
 
         analyzer = MetaFatigueAnalyzer(db, detector)
 
@@ -283,6 +345,25 @@ async def detect_fatigue(
 
         if result.get('status') == 'no_data':
             raise HTTPException(status_code=404, detail=result.get('message', 'No data found'))
+
+        # Log aggregate prediction for A/B test tracking
+        if ab_test_id_used and version_id_used:
+            try:
+                from app.ml.model_registry import ABTestManager
+                fatigued = sum(
+                    1 for ad in result.get("ads", []) if ad.get("is_fatigued")
+                )
+                ABTestManager(db).log_prediction(
+                    ab_test_id=ab_test_id_used,
+                    model_version_id=version_id_used,
+                    model_type="fatigue",
+                    prediction_value=float(fatigued),
+                    user_id=current_user.id,
+                    account_id=request.account_id,
+                    campaign_id=request.campaign_id,
+                )
+            except Exception as log_err:
+                logger.debug(f"Prediction log failed (non-fatal): {log_err}")
 
         return FatigueDetectionResponse(**result)
 
@@ -318,7 +399,34 @@ async def optimize_demographics(
             MetaDemographicAnalyzer
         )
 
+        # Route to correct version (A/B test or active version)
         optimizer = MetaDemographicOptimizer()
+        version_id_used = None
+        ab_test_id_used = None
+        version_loaded = False
+        try:
+            from app.ml.model_registry import PredictionRouter, UnifiedModelVersionManager
+            routing_key = str(request.account_id or request.campaign_id or current_user.id)
+            router_inst = PredictionRouter(db)
+            version_id_used, ab_test_id_used = router_inst.get_version_for_request("demographic", routing_key)
+            if version_id_used:
+                from app.models.sqlalchemy_models import MLModelVersion
+                vrow = db.query(MLModelVersion).filter_by(id=version_id_used).first()
+                if vrow:
+                    mgr = UnifiedModelVersionManager("demographic", db)
+                    pkls, _ = mgr.load_version(version_string=vrow.version_string)
+                    optimizer.scaler = pkls.get("scaler", optimizer.scaler)
+                    optimizer.segment_clusters = pkls.get("segment_clusters")
+                    optimizer.cluster_model = pkls.get("cluster_model")
+                    version_loaded = True
+        except Exception as route_err:
+            logger.debug(f"PredictionRouter unavailable, using legacy load: {route_err}")
+        if not version_loaded:
+            try:
+                optimizer.load()
+            except Exception:
+                pass  # Demographic optimizer can function without pre-trained clusters
+
         analyzer = MetaDemographicAnalyzer(db, optimizer)
 
         if request.campaign_id:
@@ -341,6 +449,23 @@ async def optimize_demographics(
 
         if result.get('status') == 'no_data':
             raise HTTPException(status_code=404, detail=result.get('message', 'No data found'))
+
+        # Log aggregate prediction for A/B test tracking
+        if ab_test_id_used and version_id_used:
+            try:
+                from app.ml.model_registry import ABTestManager
+                n_segments = len(result.get("allocation", {}).get("allocations", []))
+                ABTestManager(db).log_prediction(
+                    ab_test_id=ab_test_id_used,
+                    model_version_id=version_id_used,
+                    model_type="demographic",
+                    prediction_value=float(n_segments),
+                    user_id=current_user.id,
+                    account_id=request.account_id,
+                    campaign_id=request.campaign_id,
+                )
+            except Exception as log_err:
+                logger.debug(f"Prediction log failed (non-fatal): {log_err}")
 
         # Format response
         allocation = result.get('allocation', {})
@@ -384,14 +509,37 @@ async def predict_creative_performance(
             MetaCreativeAnalyzer
         )
 
+        # Route to correct version (A/B test or active version)
         model = MetaCreativePerformanceModel()
+        version_id_used = None
+        ab_test_id_used = None
+        version_loaded = False
         try:
-            model.load()
-        except FileNotFoundError:
-            raise HTTPException(
-                status_code=503,
-                detail="Creative performance model not trained. Please train the model first."
-            )
+            from app.ml.model_registry import PredictionRouter, UnifiedModelVersionManager
+            routing_key = str(request.account_id or request.creative_id or current_user.id)
+            router_inst = PredictionRouter(db)
+            version_id_used, ab_test_id_used = router_inst.get_version_for_request("creative", routing_key)
+            if version_id_used:
+                from app.models.sqlalchemy_models import MLModelVersion
+                vrow = db.query(MLModelVersion).filter_by(id=version_id_used).first()
+                if vrow:
+                    mgr = UnifiedModelVersionManager("creative", db)
+                    pkls, _ = mgr.load_version(version_string=vrow.version_string)
+                    model.ctr_model = pkls.get("ctr_model")
+                    model.cpl_model = pkls.get("cpl_model")
+                    model.label_encoders = pkls.get("label_encoders", {})
+                    model.feature_columns = pkls.get("feature_columns")
+                    version_loaded = True
+        except Exception as route_err:
+            logger.debug(f"PredictionRouter unavailable, using legacy load: {route_err}")
+        if not version_loaded:
+            try:
+                model.load()
+            except FileNotFoundError:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Creative performance model not trained. Please train the model first."
+                )
 
         analyzer = MetaCreativeAnalyzer(db, model)
 
@@ -415,6 +563,21 @@ async def predict_creative_performance(
                 account_id=request.account_id,
                 lookback_days=request.lookback_days
             )
+            # Log aggregate prediction for A/B test tracking
+            if ab_test_id_used and version_id_used:
+                try:
+                    from app.ml.model_registry import ABTestManager
+                    avg_ctr = result.get("summary", {}).get("avg_ctr", 0)
+                    ABTestManager(db).log_prediction(
+                        ab_test_id=ab_test_id_used,
+                        model_version_id=version_id_used,
+                        model_type="creative",
+                        prediction_value=float(avg_ctr or 0),
+                        user_id=current_user.id,
+                        account_id=request.account_id,
+                    )
+                except Exception as log_err:
+                    logger.debug(f"Prediction log failed (non-fatal): {log_err}")
             return CreativeAnalysisResponse(
                 status=result['status'],
                 creatives=result.get('creatives', []),
@@ -460,14 +623,37 @@ async def detect_anomalies(
             MetaAnomalyAnalyzer
         )
 
+        # Route to correct version (A/B test or active version)
         detector = MetaAnomalyDetector()
+        version_id_used = None
+        ab_test_id_used = None
+        version_loaded = False
         try:
-            detector.load()
-        except FileNotFoundError:
-            raise HTTPException(
-                status_code=503,
-                detail="Anomaly detection model not trained. Please train the model first."
-            )
+            from app.ml.model_registry import PredictionRouter, UnifiedModelVersionManager
+            routing_key = str(request.account_id or request.campaign_id or current_user.id)
+            router_inst = PredictionRouter(db)
+            version_id_used, ab_test_id_used = router_inst.get_version_for_request("anomaly", routing_key)
+            if version_id_used:
+                from app.models.sqlalchemy_models import MLModelVersion
+                vrow = db.query(MLModelVersion).filter_by(id=version_id_used).first()
+                if vrow:
+                    mgr = UnifiedModelVersionManager("anomaly", db)
+                    pkls, _ = mgr.load_version(version_string=vrow.version_string)
+                    detector.isolation_forest = pkls.get("isolation_forest")
+                    detector.scaler = pkls.get("scaler", detector.scaler)
+                    detector.baseline_stats = pkls.get("baseline_stats")
+                    detector.dbscan_params = pkls.get("dbscan_params", {})
+                    version_loaded = True
+        except Exception as route_err:
+            logger.debug(f"PredictionRouter unavailable, using legacy load: {route_err}")
+        if not version_loaded:
+            try:
+                detector.load()
+            except FileNotFoundError:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Anomaly detection model not trained. Please train the model first."
+                )
 
         analyzer = MetaAnomalyAnalyzer(db, detector)
 
@@ -489,6 +675,23 @@ async def detect_anomalies(
 
         if result.get('status') == 'no_data':
             raise HTTPException(status_code=404, detail=result.get('message', 'No data found'))
+
+        # Log aggregate prediction for A/B test tracking
+        if ab_test_id_used and version_id_used:
+            try:
+                from app.ml.model_registry import ABTestManager
+                anomaly_count = len(result.get("recent_anomalies", result.get("anomalies", [])))
+                ABTestManager(db).log_prediction(
+                    ab_test_id=ab_test_id_used,
+                    model_version_id=version_id_used,
+                    model_type="anomaly",
+                    prediction_value=float(anomaly_count),
+                    user_id=current_user.id,
+                    account_id=request.account_id,
+                    campaign_id=request.campaign_id,
+                )
+            except Exception as log_err:
+                logger.debug(f"Prediction log failed (non-fatal): {log_err}")
 
         return AnomalyDetectionResponse(
             status='success',
@@ -623,6 +826,331 @@ async def get_training_status(
 
     except Exception as e:
         logger.error(f"Error getting task status: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ============================================================
+# Model Versioning Endpoints
+# ============================================================
+
+class CompareVersionsRequest(BaseModel):
+    """Request to compare two model versions."""
+    version_id_a: int = Field(..., description="First version ID")
+    version_id_b: int = Field(..., description="Second version ID")
+
+
+@router.get("/versions/{model_type}")
+async def list_model_versions(
+    model_type: str,
+    status: Optional[str] = None,
+    limit: int = 20,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """
+    List all registered versions of a model type.
+
+    Optional ?status= filter: registered | active | archived | deprecated
+    """
+    try:
+        from app.ml.model_registry import UnifiedModelVersionManager
+        mgr = UnifiedModelVersionManager(model_type, db)
+        versions = mgr.list_versions(status=status, limit=limit)
+        return {
+            "model_type": model_type,
+            "versions": [
+                {
+                    "id": v.id,
+                    "version_string": v.version_string,
+                    "status": v.status,
+                    "is_active": v.is_active,
+                    "metrics": v.metrics,
+                    "training_completed_at": v.training_completed_at.isoformat() if v.training_completed_at else None,
+                    "training_duration_seconds": v.training_duration_seconds,
+                    "feedback_source": v.feedback_source,
+                    "notes": v.notes,
+                    "created_at": v.created_at.isoformat() if v.created_at else None,
+                }
+                for v in versions
+            ],
+            "count": len(versions),
+        }
+    except Exception as e:
+        logger.error(f"Error listing versions for {model_type}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/versions/{model_type}/{version_id}/activate")
+async def activate_model_version(
+    model_type: str,
+    version_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """
+    Promote a specific version to active (production).
+
+    Previous active version is automatically archived.
+    Superuser only.
+    """
+    if not current_user.is_superuser:
+        raise HTTPException(status_code=403, detail="Superuser required to activate model versions")
+    try:
+        from app.ml.model_registry import UnifiedModelVersionManager
+        mgr = UnifiedModelVersionManager(model_type, db)
+        version = mgr.activate_version(version_id)
+        logger.info(f"User {current_user.id} activated {model_type} v{version.version_string}")
+        return {
+            "status": "activated",
+            "model_type": model_type,
+            "version_id": version.id,
+            "version_string": version.version_string,
+        }
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error activating version {version_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/versions/compare")
+async def compare_model_versions(
+    request: CompareVersionsRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """
+    Compare metrics between two model versions.
+
+    Returns side-by-side metrics and improvement percentages
+    (positive = version_b is better than version_a).
+    """
+    try:
+        from app.models.sqlalchemy_models import MLModelVersion
+        from app.ml.model_registry import UnifiedModelVersionManager
+
+        va = db.query(MLModelVersion).filter_by(id=request.version_id_a).first()
+        vb = db.query(MLModelVersion).filter_by(id=request.version_id_b).first()
+
+        if not va:
+            raise HTTPException(status_code=404, detail=f"Version id={request.version_id_a} not found")
+        if not vb:
+            raise HTTPException(status_code=404, detail=f"Version id={request.version_id_b} not found")
+        if va.model_type != vb.model_type:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Cannot compare versions of different model types: "
+                    f"id={va.id} is '{va.model_type}', id={vb.id} is '{vb.model_type}'"
+                )
+            )
+
+        mgr = UnifiedModelVersionManager(va.model_type, db)
+        return mgr.compare_versions(request.version_id_a, request.version_id_b)
+    except HTTPException:
+        raise
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error comparing versions: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ============================================================
+# A/B Testing Endpoints
+# ============================================================
+
+class CreateABTestRequest(BaseModel):
+    """Request to create a new A/B test."""
+    model_type: str = Field(..., description="Model type being tested")
+    test_name: str = Field(..., description="Human-readable test name")
+    control_version_id: int = Field(..., description="ID of the control (current) version")
+    treatment_version_id: int = Field(..., description="ID of the treatment (new) version")
+    split_pct: int = Field(default=50, ge=1, le=99, description="% of traffic sent to treatment")
+    split_rule: str = Field(default="random", description="random | by_user_id | by_account_id")
+    primary_metric: str = Field(default="mae", description="mae | rmse | r2 | auc | f1")
+    min_sample_size: int = Field(default=100, ge=10, description="Min predictions per arm before concluding")
+    description: str = Field(default="")
+    notes: str = Field(default="")
+
+
+@router.post("/ab-tests")
+async def create_ab_test(
+    request: CreateABTestRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """
+    Create a new A/B test between two model versions (in 'draft' status).
+
+    Start it explicitly via POST /ab-tests/{id}/start.
+    """
+    if not current_user.is_superuser:
+        raise HTTPException(status_code=403, detail="Superuser required to create A/B tests")
+    try:
+        from app.ml.model_registry import ABTestManager
+        mgr = ABTestManager(db)
+        test = mgr.create_test(
+            model_type=request.model_type,
+            test_name=request.test_name,
+            control_version_id=request.control_version_id,
+            treatment_version_id=request.treatment_version_id,
+            split_pct=request.split_pct,
+            split_rule=request.split_rule,
+            primary_metric=request.primary_metric,
+            min_sample_size=request.min_sample_size,
+            description=request.description,
+            notes=request.notes,
+            created_by_user_id=current_user.id,
+        )
+        return {
+            "test_id": test.id,
+            "test_name": test.test_name,
+            "status": test.status,
+            "model_type": test.model_type,
+            "control_version_id": test.control_version_id,
+            "treatment_version_id": test.treatment_version_id,
+            "treatment_split_pct": test.treatment_split_pct,
+        }
+    except Exception as e:
+        logger.error(f"Error creating A/B test: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/ab-tests")
+async def list_ab_tests(
+    model_type: Optional[str] = None,
+    status: Optional[str] = None,
+    limit: int = 20,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """
+    List A/B tests, optionally filtered by model_type and/or status.
+    """
+    try:
+        from app.ml.model_registry import ABTestManager
+        mgr = ABTestManager(db)
+        tests = mgr.list_tests(model_type=model_type, status=status, limit=limit)
+        return {
+            "tests": [
+                {
+                    "id": t.id,
+                    "test_name": t.test_name,
+                    "model_type": t.model_type,
+                    "status": t.status,
+                    "control_version_id": t.control_version_id,
+                    "treatment_version_id": t.treatment_version_id,
+                    "treatment_split_pct": t.treatment_split_pct,
+                    "primary_metric": t.primary_metric,
+                    "started_at": t.started_at.isoformat() if t.started_at else None,
+                    "ended_at": t.ended_at.isoformat() if t.ended_at else None,
+                    "p_value": t.p_value,
+                    "is_statistically_significant": t.is_statistically_significant,
+                    "improvement_pct": (
+                        round((t.control_mean - t.treatment_mean) / t.control_mean * 100, 2)
+                        if t.control_mean and t.treatment_mean and t.control_mean > 0
+                        else None
+                    ),
+                    "created_at": t.created_at.isoformat() if t.created_at else None,
+                }
+                for t in tests
+            ],
+            "count": len(tests),
+        }
+    except Exception as e:
+        logger.error(f"Error listing A/B tests: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/ab-tests/{test_id}/start")
+async def start_ab_test(
+    test_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """Start routing traffic through the A/B test. Moves status draft → running."""
+    if not current_user.is_superuser:
+        raise HTTPException(status_code=403, detail="Superuser required")
+    try:
+        from app.ml.model_registry import ABTestManager
+        test = ABTestManager(db).start_test(test_id)
+        return {"test_id": test.id, "status": test.status, "started_at": test.started_at.isoformat()}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error starting A/B test {test_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/ab-tests/{test_id}/stop")
+async def stop_ab_test(
+    test_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """Stop the A/B test. Moves status running → completed."""
+    if not current_user.is_superuser:
+        raise HTTPException(status_code=403, detail="Superuser required")
+    try:
+        from app.ml.model_registry import ABTestManager
+        test = ABTestManager(db).stop_test(test_id)
+        return {"test_id": test.id, "status": test.status, "ended_at": test.ended_at.isoformat()}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error stopping A/B test {test_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/ab-tests/{test_id}/cancel")
+async def cancel_ab_test(
+    test_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """Cancel an A/B test (any status → cancelled)."""
+    if not current_user.is_superuser:
+        raise HTTPException(status_code=403, detail="Superuser required")
+    try:
+        from app.ml.model_registry import ABTestManager
+        test = ABTestManager(db).cancel_test(test_id)
+        return {"test_id": test.id, "status": test.status}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error cancelling A/B test {test_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/ab-tests/{test_id}/results")
+async def get_ab_test_results(
+    test_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """
+    Compute A/B test results including per-arm MAE/RMSE and Welch t-test.
+
+    Requires actual_value to be back-filled on prediction logs (done by
+    the ML feedback loop).  Returns a recommendation string.
+    """
+    try:
+        from app.ml.model_registry import ABTestManager
+        return ABTestManager(db).get_test_results(test_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error computing A/B test results for {test_id}: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
