@@ -564,6 +564,10 @@ class MetaAdsApiService {
     return this.fetch<DMAPerformance[]>('/demographics/dma', options)
   }
 
+  async getPerformanceByPlatform(options: MetaApiOptions = {}): Promise<DemographicPerformance[]> {
+    return this.fetch<DemographicPerformance[]>('/demographics/platform', options)
+  }
+
   async getPerformanceByAudienceType(_options: MetaApiOptions = {}): Promise<DemographicPerformance[]> {
     // Audience type data not available in current schema
     return []
