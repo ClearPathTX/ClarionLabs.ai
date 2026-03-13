@@ -362,29 +362,29 @@ class CallFetcherMixin:
 
             logger.info("Fetching call attribution chains")
 
-            rows = self.db.execute(sa_text("""
-                SELECT
-                    cld.keyword,
-                    cld.searchterm,
-                    cld.landing_page_url,
-                    cld.campaign_id,
-                    COUNT(DISTINCT cld.call_id) AS total_calls,
-                    COUNT(DISTINCT crm.id) AS leads_from_calls,
-                    COUNT(DISTINCT CASE WHEN crm.vob_verified = true THEN crm.id END) AS vob_verified,
-                    COUNT(DISTINCT CASE WHEN crm.admitted = true THEN crm.id END) AS admitted,
-                    AVG(cld.call_duration_seconds) AS avg_call_duration
-                FROM call_level_data cld
-                LEFT JOIN crm_enhancement crm ON cld.gclid = crm.gclid AND crm.gclid IS NOT NULL
-                WHERE cld.call_datetime >= :start_date
-                  AND cld.call_datetime < :end_date_exclusive
-                  AND cld.gclid IS NOT NULL
-                  {campaign_filter}
-                GROUP BY cld.keyword, cld.searchterm, cld.landing_page_url, cld.campaign_id
-                ORDER BY admitted DESC, leads_from_calls DESC, total_calls DESC
-                LIMIT 50
-            """.format(
-                campaign_filter="AND cld.campaign_id = ANY(:campaign_ids)" if campaign_ids else ""
-            )), {
+            campaign_clause = " AND cld.campaign_id = ANY(:campaign_ids)" if campaign_ids else ""
+            query_str = (
+                "SELECT"
+                " cld.keyword,"
+                " cld.searchterm,"
+                " cld.landing_page_url,"
+                " cld.campaign_id,"
+                " COUNT(DISTINCT cld.call_id) AS total_calls,"
+                " COUNT(DISTINCT crm.id) AS leads_from_calls,"
+                " COUNT(DISTINCT CASE WHEN crm.vob_verified = true THEN crm.id END) AS vob_verified,"
+                " COUNT(DISTINCT CASE WHEN crm.admitted = true THEN crm.id END) AS admitted,"
+                " AVG(cld.call_duration_seconds) AS avg_call_duration"
+                " FROM call_level_data cld"
+                " LEFT JOIN crm_enhancement crm ON cld.gclid = crm.gclid AND crm.gclid IS NOT NULL"
+                " WHERE cld.call_datetime >= :start_date"
+                " AND cld.call_datetime < :end_date_exclusive"
+                " AND cld.gclid IS NOT NULL"
+                + campaign_clause +
+                " GROUP BY cld.keyword, cld.searchterm, cld.landing_page_url, cld.campaign_id"
+                " ORDER BY admitted DESC, leads_from_calls DESC, total_calls DESC"
+                " LIMIT 50"
+            )
+            rows = self.db.execute(sa_text(query_str), {
                 "start_date": start_date,
                 "end_date_exclusive": end_date + timedelta(days=1),
                 **({"campaign_ids": campaign_ids} if campaign_ids else {}),

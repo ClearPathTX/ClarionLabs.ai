@@ -66,98 +66,88 @@ class MetaFatigueFeatureEngineer:
         if account_ids:
             account_filter = "AND i.account_id = ANY(:account_ids)"
 
-        query = text(f"""
-            WITH daily_metrics AS (
-                SELECT
-                    i.ad_id,
-                    i.campaign_id,
-                    i.account_id,
-                    i.date,
-                    i.frequency,
-                    i.ctr,
-                    i.cpm,
-                    i.reach,
-                    i.impressions,
-                    i.spend,
-                    -- Calculate CPL if leads exist (handle NULL and non-array values)
-                    CASE
-                        WHEN i.actions IS NOT NULL
-                            AND jsonb_typeof(i.actions) = 'array'
-                            AND (
-                                SELECT SUM((elem->>'value')::int)
-                                FROM jsonb_array_elements(i.actions) AS elem
-                                WHERE elem->>'action_type' IN ('lead', 'leadgen_grouped')
-                            ) > 0 THEN
-                            i.spend / (
-                                SELECT SUM((elem->>'value')::int)
-                                FROM jsonb_array_elements(i.actions) AS elem
-                                WHERE elem->>'action_type' IN ('lead', 'leadgen_grouped')
-                            )
-                        ELSE NULL
-                    END as cpl
-                FROM meta_ads_insights_daily i
-                WHERE i.date >= CURRENT_DATE - :lookback_days
-                    AND i.ad_id IS NOT NULL
-                    {account_filter}
-            ),
-            ad_trends AS (
-                SELECT
-                    ad_id,
-                    campaign_id,
-                    account_id,
-                    -- Current metrics (last 3 days)
-                    AVG(CASE WHEN date >= CURRENT_DATE - 3 THEN frequency END) as current_frequency,
-                    AVG(CASE WHEN date >= CURRENT_DATE - 3 THEN ctr END) as current_ctr,
-                    AVG(CASE WHEN date >= CURRENT_DATE - 3 THEN cpl END) as current_cpl,
-                    AVG(CASE WHEN date >= CURRENT_DATE - 3 THEN cpm END) as current_cpm,
-
-                    -- Previous 7 days (days 4-10)
-                    AVG(CASE WHEN date BETWEEN CURRENT_DATE - 10 AND CURRENT_DATE - 4 THEN ctr END) as prev_7d_ctr,
-                    AVG(CASE WHEN date BETWEEN CURRENT_DATE - 10 AND CURRENT_DATE - 4 THEN cpl END) as prev_7d_cpl,
-                    AVG(CASE WHEN date BETWEEN CURRENT_DATE - 10 AND CURRENT_DATE - 4 THEN frequency END) as prev_7d_frequency,
-
-                    -- Previous 14 days (days 11-24)
-                    AVG(CASE WHEN date BETWEEN CURRENT_DATE - 24 AND CURRENT_DATE - 11 THEN ctr END) as prev_14d_ctr,
-                    AVG(CASE WHEN date BETWEEN CURRENT_DATE - 24 AND CURRENT_DATE - 11 THEN cpl END) as prev_14d_cpl,
-                    AVG(CASE WHEN date BETWEEN CURRENT_DATE - 24 AND CURRENT_DATE - 11 THEN frequency END) as prev_14d_frequency,
-
-                    -- Totals
-                    SUM(reach) as total_reach,
-                    SUM(impressions) as total_impressions,
-                    SUM(spend) as total_spend,
-                    COUNT(DISTINCT date) as days_active,
-
-                    -- Peak CTR (to compare against current)
-                    MAX(ctr) as peak_ctr,
-                    MIN(date) as first_date
-                FROM daily_metrics
-                GROUP BY ad_id, campaign_id, account_id
-                HAVING COUNT(DISTINCT date) >= 7  -- At least 7 days of data
-            )
-            SELECT
-                ad_id,
-                campaign_id,
-                account_id,
-                current_frequency,
-                current_ctr,
-                current_cpl,
-                current_cpm,
-                prev_7d_ctr,
-                prev_7d_cpl,
-                prev_7d_frequency,
-                prev_14d_ctr,
-                prev_14d_cpl,
-                prev_14d_frequency,
-                total_reach,
-                total_impressions,
-                total_spend,
-                days_active,
-                peak_ctr,
-                first_date
-            FROM ad_trends
-            WHERE current_frequency IS NOT NULL
-                AND current_ctr IS NOT NULL
-        """)
+        query = text(
+            "WITH daily_metrics AS ("
+            " SELECT"
+            " i.ad_id,"
+            " i.campaign_id,"
+            " i.account_id,"
+            " i.date,"
+            " i.frequency,"
+            " i.ctr,"
+            " i.cpm,"
+            " i.reach,"
+            " i.impressions,"
+            " i.spend,"
+            " CASE"
+            " WHEN i.actions IS NOT NULL"
+            " AND jsonb_typeof(i.actions) = 'array'"
+            " AND ("
+            " SELECT SUM((elem->>'value')::int)"
+            " FROM jsonb_array_elements(i.actions) AS elem"
+            " WHERE elem->>'action_type' IN ('lead', 'leadgen_grouped')"
+            " ) > 0 THEN"
+            " i.spend / ("
+            " SELECT SUM((elem->>'value')::int)"
+            " FROM jsonb_array_elements(i.actions) AS elem"
+            " WHERE elem->>'action_type' IN ('lead', 'leadgen_grouped')"
+            " )"
+            " ELSE NULL"
+            " END as cpl"
+            " FROM meta_ads_insights_daily i"
+            " WHERE i.date >= CURRENT_DATE - :lookback_days"
+            " AND i.ad_id IS NOT NULL"
+            " " + account_filter +
+            " ),"
+            " ad_trends AS ("
+            " SELECT"
+            " ad_id,"
+            " campaign_id,"
+            " account_id,"
+            " AVG(CASE WHEN date >= CURRENT_DATE - 3 THEN frequency END) as current_frequency,"
+            " AVG(CASE WHEN date >= CURRENT_DATE - 3 THEN ctr END) as current_ctr,"
+            " AVG(CASE WHEN date >= CURRENT_DATE - 3 THEN cpl END) as current_cpl,"
+            " AVG(CASE WHEN date >= CURRENT_DATE - 3 THEN cpm END) as current_cpm,"
+            " AVG(CASE WHEN date BETWEEN CURRENT_DATE - 10 AND CURRENT_DATE - 4 THEN ctr END) as prev_7d_ctr,"
+            " AVG(CASE WHEN date BETWEEN CURRENT_DATE - 10 AND CURRENT_DATE - 4 THEN cpl END) as prev_7d_cpl,"
+            " AVG(CASE WHEN date BETWEEN CURRENT_DATE - 10 AND CURRENT_DATE - 4 THEN frequency END) as prev_7d_frequency,"
+            " AVG(CASE WHEN date BETWEEN CURRENT_DATE - 24 AND CURRENT_DATE - 11 THEN ctr END) as prev_14d_ctr,"
+            " AVG(CASE WHEN date BETWEEN CURRENT_DATE - 24 AND CURRENT_DATE - 11 THEN cpl END) as prev_14d_cpl,"
+            " AVG(CASE WHEN date BETWEEN CURRENT_DATE - 24 AND CURRENT_DATE - 11 THEN frequency END) as prev_14d_frequency,"
+            " SUM(reach) as total_reach,"
+            " SUM(impressions) as total_impressions,"
+            " SUM(spend) as total_spend,"
+            " COUNT(DISTINCT date) as days_active,"
+            " MAX(ctr) as peak_ctr,"
+            " MIN(date) as first_date"
+            " FROM daily_metrics"
+            " GROUP BY ad_id, campaign_id, account_id"
+            " HAVING COUNT(DISTINCT date) >= 7"
+            " )"
+            " SELECT"
+            " ad_id,"
+            " campaign_id,"
+            " account_id,"
+            " current_frequency,"
+            " current_ctr,"
+            " current_cpl,"
+            " current_cpm,"
+            " prev_7d_ctr,"
+            " prev_7d_cpl,"
+            " prev_7d_frequency,"
+            " prev_14d_ctr,"
+            " prev_14d_cpl,"
+            " prev_14d_frequency,"
+            " total_reach,"
+            " total_impressions,"
+            " total_spend,"
+            " days_active,"
+            " peak_ctr,"
+            " first_date"
+            " FROM ad_trends"
+            " WHERE current_frequency IS NOT NULL"
+            " AND current_ctr IS NOT NULL"
+        )
 
         params = {'lookback_days': lookback_days}
         if account_ids:

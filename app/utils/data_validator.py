@@ -133,7 +133,7 @@ class DataValidator:
         primary_keys = pk_constraint.get('constrained_columns', [])
 
         # Get row count
-        result = self.db.execute(text(f"SELECT COUNT(*) FROM {table_name}"))
+        result = self.db.execute(text("SELECT COUNT(*) FROM " + table_name))
         row_count = result.scalar()
 
         # Find date columns
@@ -148,7 +148,7 @@ class DataValidator:
         for date_col in date_columns:
             try:
                 result = self.db.execute(text(
-                    f"SELECT MIN({date_col}), MAX({date_col}) FROM {table_name}"
+                    "SELECT MIN(" + date_col + "), MAX(" + date_col + ") FROM " + table_name
                 ))
                 min_date, max_date = result.fetchone()
                 date_ranges[date_col] = {
@@ -204,7 +204,7 @@ class DataValidator:
 
         # Build query with validated identifiers
         # Note: table_name and metric are now validated, safe to use in query
-        query = f"SELECT SUM({metric}) FROM {table_name}"
+        query = "SELECT SUM(" + metric + ") FROM " + table_name
         params = {}
 
         if filters:

@@ -76,48 +76,47 @@ class MetaCreativeFeatureEngineer:
         if account_ids:
             account_filter = "AND i.account_id = ANY(:account_ids)"
 
-        query = text(f"""
-            SELECT
-                c.creative_id,
-                c.headline,
-                c.body,
-                c.cta_type,
-                c.image_hash,
-                c.video_id,
-                img.s3_path,
-                img.width as image_width,
-                img.height as image_height,
-                SUM(i.spend)::float as spend,
-                SUM(i.impressions)::float as impressions,
-                SUM(i.clicks)::float as clicks,
-                AVG(i.ctr)::float as ctr,
-                AVG(i.cpc)::float as cpc,
-                AVG(i.cpm)::float as cpm,
-                -- Extract leads (handle NULL and non-array values)
-                SUM(
-                    CASE
-                        WHEN i.actions IS NOT NULL AND jsonb_typeof(i.actions) = 'array' THEN
-                            COALESCE(
-                                (
-                                    SELECT SUM((elem->>'value')::int)
-                                    FROM jsonb_array_elements(i.actions) AS elem
-                                    WHERE elem->>'action_type' IN ('lead', 'leadgen_grouped')
-                                ), 0
-                            )
-                        ELSE 0
-                    END
-                )::float as leads
-            FROM meta_ads_creatives c
-            JOIN meta_ads_ads a ON a.creative_id = c.creative_id
-            JOIN meta_ads_insights_daily i ON i.ad_id = a.ad_id
-            LEFT JOIN meta_ads_images img ON img.image_hash = c.image_hash
-            WHERE i.date >= :start_date
-                AND i.date <= :end_date
-                {account_filter}
-            GROUP BY c.creative_id, c.headline, c.body, c.cta_type,
-                     c.image_hash, c.video_id, img.s3_path, img.width, img.height
-            HAVING SUM(i.impressions) >= :min_impressions
-        """)
+        query = text(
+            "SELECT"
+            " c.creative_id,"
+            " c.headline,"
+            " c.body,"
+            " c.cta_type,"
+            " c.image_hash,"
+            " c.video_id,"
+            " img.s3_path,"
+            " img.width as image_width,"
+            " img.height as image_height,"
+            " SUM(i.spend)::float as spend,"
+            " SUM(i.impressions)::float as impressions,"
+            " SUM(i.clicks)::float as clicks,"
+            " AVG(i.ctr)::float as ctr,"
+            " AVG(i.cpc)::float as cpc,"
+            " AVG(i.cpm)::float as cpm,"
+            " SUM("
+            " CASE"
+            " WHEN i.actions IS NOT NULL AND jsonb_typeof(i.actions) = 'array' THEN"
+            " COALESCE("
+            " ("
+            " SELECT SUM((elem->>'value')::int)"
+            " FROM jsonb_array_elements(i.actions) AS elem"
+            " WHERE elem->>'action_type' IN ('lead', 'leadgen_grouped')"
+            " ), 0"
+            " )"
+            " ELSE 0"
+            " END"
+            " )::float as leads"
+            " FROM meta_ads_creatives c"
+            " JOIN meta_ads_ads a ON a.creative_id = c.creative_id"
+            " JOIN meta_ads_insights_daily i ON i.ad_id = a.ad_id"
+            " LEFT JOIN meta_ads_images img ON img.image_hash = c.image_hash"
+            " WHERE i.date >= :start_date"
+            " AND i.date <= :end_date"
+            " " + account_filter +
+            " GROUP BY c.creative_id, c.headline, c.body, c.cta_type,"
+            " c.image_hash, c.video_id, img.s3_path, img.width, img.height"
+            " HAVING SUM(i.impressions) >= :min_impressions"
+        )
 
         params = {
             'start_date': start_date,

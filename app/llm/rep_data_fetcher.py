@@ -55,33 +55,33 @@ class RepDataFetcher:
                 rep_filter = "AND rds.rep_id = ANY(:rep_ids)"
                 params["rep_ids"] = rep_ids
 
-            rows = self.db.execute(text(f"""
-                SELECT
-                    rds.rep_id,
-                    rds.rep_name,
-                    SUM(rds.total_calls) AS total_calls,
-                    SUM(rds.calls_answered) AS calls_answered,
-                    SUM(rds.calls_transferred) AS calls_transferred,
-                    SUM(rds.calls_completed) AS calls_completed,
-                    SUM(rds.no_answers) AS no_answers,
-                    SUM(rds.voicemails) AS voicemails,
-                    AVG(rds.answer_rate) AS avg_answer_rate,
-                    AVG(rds.transfer_rate) AS avg_transfer_rate,
-                    AVG(rds.completion_rate) AS avg_completion_rate,
-                    AVG(rds.avg_ring_time) AS avg_ring_time,
-                    AVG(rds.avg_wait_time) AS avg_wait_time,
-                    AVG(rds.avg_talk_time) AS avg_talk_time,
-                    SUM(rds.total_session_time_seconds) AS total_session_time,
-                    SUM(rds.unique_leads_called) AS unique_leads_called,
-                    COUNT(DISTINCT rds.stat_date) AS days_active
-                FROM rep_daily_stats rds
-                WHERE rds.stat_date >= :start_date
-                  AND rds.stat_date <= :end_date
-                  {rep_filter}
-                GROUP BY rds.rep_id, rds.rep_name
-                ORDER BY SUM(rds.total_calls) DESC
-                LIMIT :limit
-            """), params).fetchall()
+            rows = self.db.execute(text(
+                "SELECT"
+                " rds.rep_id,"
+                " rds.rep_name,"
+                " SUM(rds.total_calls) AS total_calls,"
+                " SUM(rds.calls_answered) AS calls_answered,"
+                " SUM(rds.calls_transferred) AS calls_transferred,"
+                " SUM(rds.calls_completed) AS calls_completed,"
+                " SUM(rds.no_answers) AS no_answers,"
+                " SUM(rds.voicemails) AS voicemails,"
+                " AVG(rds.answer_rate) AS avg_answer_rate,"
+                " AVG(rds.transfer_rate) AS avg_transfer_rate,"
+                " AVG(rds.completion_rate) AS avg_completion_rate,"
+                " AVG(rds.avg_ring_time) AS avg_ring_time,"
+                " AVG(rds.avg_wait_time) AS avg_wait_time,"
+                " AVG(rds.avg_talk_time) AS avg_talk_time,"
+                " SUM(rds.total_session_time_seconds) AS total_session_time,"
+                " SUM(rds.unique_leads_called) AS unique_leads_called,"
+                " COUNT(DISTINCT rds.stat_date) AS days_active"
+                " FROM rep_daily_stats rds"
+                " WHERE rds.stat_date >= :start_date"
+                " AND rds.stat_date <= :end_date"
+                " " + rep_filter +
+                " GROUP BY rds.rep_id, rds.rep_name"
+                " ORDER BY SUM(rds.total_calls) DESC"
+                " LIMIT :limit"
+            ), params).fetchall()
 
             reps = []
             totals = {
@@ -232,39 +232,39 @@ class RepDataFetcher:
                 facility_filter = "AND pdl.facility_name ILIKE :facility_name"
                 params["facility_name"] = f"%{facility_name}%"
 
-            rows = self.db.execute(text(f"""
-                WITH lead_first_call AS (
-                    SELECT
-                        dca.lead_id,
-                        MIN(dca.started_at) AS first_call_at
-                    FROM dialer_call_attempts dca
-                    WHERE dca.started_at >= :start_date
-                      AND dca.started_at <= :end_date
-                      AND dca.lead_id IS NOT NULL
-                    GROUP BY dca.lead_id
-                )
-                SELECT
-                    pdl.facility_name,
-                    COUNT(*) AS leads_with_calls,
-                    AVG(EXTRACT(EPOCH FROM (lfc.first_call_at - pdl.created_at)) / 60.0) AS avg_response_minutes,
-                    PERCENTILE_CONT(0.5) WITHIN GROUP (
-                        ORDER BY EXTRACT(EPOCH FROM (lfc.first_call_at - pdl.created_at)) / 60.0
-                    ) AS median_response_minutes,
-                    PERCENTILE_CONT(0.9) WITHIN GROUP (
-                        ORDER BY EXTRACT(EPOCH FROM (lfc.first_call_at - pdl.created_at)) / 60.0
-                    ) AS p90_response_minutes,
-                    MIN(EXTRACT(EPOCH FROM (lfc.first_call_at - pdl.created_at)) / 60.0) AS fastest_response_minutes,
-                    MAX(EXTRACT(EPOCH FROM (lfc.first_call_at - pdl.created_at)) / 60.0) AS slowest_response_minutes
-                FROM power_dialer_leads pdl
-                INNER JOIN lead_first_call lfc ON lfc.lead_id = pdl.id
-                WHERE pdl.created_at >= :start_date
-                  AND pdl.created_at <= :end_date
-                  AND (lfc.first_call_at - pdl.created_at) > INTERVAL '0 seconds'
-                  AND (lfc.first_call_at - pdl.created_at) < INTERVAL '7 days'
-                  {facility_filter}
-                GROUP BY pdl.facility_name
-                ORDER BY COUNT(*) DESC
-            """), params).fetchall()
+            rows = self.db.execute(text(
+                "WITH lead_first_call AS ("
+                " SELECT"
+                " dca.lead_id,"
+                " MIN(dca.started_at) AS first_call_at"
+                " FROM dialer_call_attempts dca"
+                " WHERE dca.started_at >= :start_date"
+                " AND dca.started_at <= :end_date"
+                " AND dca.lead_id IS NOT NULL"
+                " GROUP BY dca.lead_id"
+                " )"
+                " SELECT"
+                " pdl.facility_name,"
+                " COUNT(*) AS leads_with_calls,"
+                " AVG(EXTRACT(EPOCH FROM (lfc.first_call_at - pdl.created_at)) / 60.0) AS avg_response_minutes,"
+                " PERCENTILE_CONT(0.5) WITHIN GROUP ("
+                " ORDER BY EXTRACT(EPOCH FROM (lfc.first_call_at - pdl.created_at)) / 60.0"
+                " ) AS median_response_minutes,"
+                " PERCENTILE_CONT(0.9) WITHIN GROUP ("
+                " ORDER BY EXTRACT(EPOCH FROM (lfc.first_call_at - pdl.created_at)) / 60.0"
+                " ) AS p90_response_minutes,"
+                " MIN(EXTRACT(EPOCH FROM (lfc.first_call_at - pdl.created_at)) / 60.0) AS fastest_response_minutes,"
+                " MAX(EXTRACT(EPOCH FROM (lfc.first_call_at - pdl.created_at)) / 60.0) AS slowest_response_minutes"
+                " FROM power_dialer_leads pdl"
+                " INNER JOIN lead_first_call lfc ON lfc.lead_id = pdl.id"
+                " WHERE pdl.created_at >= :start_date"
+                " AND pdl.created_at <= :end_date"
+                " AND (lfc.first_call_at - pdl.created_at) > INTERVAL '0 seconds'"
+                " AND (lfc.first_call_at - pdl.created_at) < INTERVAL '7 days'"
+                " " + facility_filter +
+                " GROUP BY pdl.facility_name"
+                " ORDER BY COUNT(*) DESC"
+            ), params).fetchall()
 
             if not rows:
                 return {}

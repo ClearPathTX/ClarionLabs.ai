@@ -72,37 +72,36 @@ class MetaAnomalyFeatureEngineer:
 
         filter_clause = " AND ".join(filters)
 
-        query = text(f"""
-            SELECT
-                i.date,
-                SUM(i.spend)::float as spend,
-                SUM(i.impressions)::float as impressions,
-                SUM(i.clicks)::float as clicks,
-                SUM(i.reach)::float as reach,
-                AVG(i.ctr)::float as ctr,
-                AVG(i.cpc)::float as cpc,
-                AVG(i.cpm)::float as cpm,
-                AVG(i.frequency)::float as frequency,
-                -- Extract leads (handle NULL and non-array values)
-                SUM(
-                    CASE
-                        WHEN i.actions IS NOT NULL AND jsonb_typeof(i.actions) = 'array' THEN
-                            COALESCE(
-                                (
-                                    SELECT SUM((elem->>'value')::int)
-                                    FROM jsonb_array_elements(i.actions) AS elem
-                                    WHERE elem->>'action_type' IN ('lead', 'leadgen_grouped')
-                                ), 0
-                            )
-                        ELSE 0
-                    END
-                )::float as leads,
-                COUNT(DISTINCT i.ad_id)::int as active_ads
-            FROM meta_ads_insights_daily i
-            WHERE {filter_clause}
-            GROUP BY i.date
-            ORDER BY i.date
-        """)
+        query = text(
+            "SELECT"
+            " i.date,"
+            " SUM(i.spend)::float as spend,"
+            " SUM(i.impressions)::float as impressions,"
+            " SUM(i.clicks)::float as clicks,"
+            " SUM(i.reach)::float as reach,"
+            " AVG(i.ctr)::float as ctr,"
+            " AVG(i.cpc)::float as cpc,"
+            " AVG(i.cpm)::float as cpm,"
+            " AVG(i.frequency)::float as frequency,"
+            " SUM("
+            " CASE"
+            " WHEN i.actions IS NOT NULL AND jsonb_typeof(i.actions) = 'array' THEN"
+            " COALESCE("
+            " ("
+            " SELECT SUM((elem->>'value')::int)"
+            " FROM jsonb_array_elements(i.actions) AS elem"
+            " WHERE elem->>'action_type' IN ('lead', 'leadgen_grouped')"
+            " ), 0"
+            " )"
+            " ELSE 0"
+            " END"
+            " )::float as leads,"
+            " COUNT(DISTINCT i.ad_id)::int as active_ads"
+            " FROM meta_ads_insights_daily i"
+            " WHERE " + filter_clause +
+            " GROUP BY i.date"
+            " ORDER BY i.date"
+        )
 
         result = self.db.execute(query, params)
         rows = result.fetchall()

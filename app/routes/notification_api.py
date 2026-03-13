@@ -2,7 +2,7 @@
 from datetime import datetime
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import desc, and_
 from sqlalchemy.orm import Session
 
@@ -19,7 +19,7 @@ router = APIRouter(prefix="/notifications", tags=["notifications"])
 
 # Pydantic schemas
 class EmailPreferenceCreate(BaseModel):
-    email: EmailStr
+    email: EmailStr = Field(..., max_length=254)
     is_primary: bool = False
 
 

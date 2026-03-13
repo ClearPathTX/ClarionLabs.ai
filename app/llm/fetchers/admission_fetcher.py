@@ -166,26 +166,26 @@ class AdmissionFetcherMixin:
             # Best path: CRM.gclid -> CallLevelData.gclid -> CallLevelData.keyword
             from sqlalchemy import text as sa_text
 
-            rows = self.db.execute(sa_text("""
-                SELECT
-                    cld.keyword,
-                    COUNT(DISTINCT crm.id) AS total_leads,
-                    COUNT(DISTINCT CASE WHEN crm.admitted = true THEN crm.id END) AS admitted,
-                    COUNT(DISTINCT CASE WHEN crm.vob_verified = true THEN crm.id END) AS vob_verified
-                FROM crm_enhancement crm
-                JOIN call_level_data cld ON crm.gclid = cld.gclid
-                WHERE crm.lead_created_at >= :start_date
-                  AND crm.lead_created_at <= :end_date
-                  AND cld.keyword IS NOT NULL
-                  AND cld.keyword != ''
-                  AND crm.gclid IS NOT NULL
-                  {campaign_filter}
-                GROUP BY cld.keyword
-                ORDER BY admitted DESC, total_leads DESC
-                LIMIT 50
-            """.format(
-                campaign_filter="AND crm.campaign_id = ANY(:campaign_ids)" if campaign_ids else ""
-            )), {
+            campaign_clause = " AND crm.campaign_id = ANY(:campaign_ids)" if campaign_ids else ""
+            query_str = (
+                "SELECT"
+                " cld.keyword,"
+                " COUNT(DISTINCT crm.id) AS total_leads,"
+                " COUNT(DISTINCT CASE WHEN crm.admitted = true THEN crm.id END) AS admitted,"
+                " COUNT(DISTINCT CASE WHEN crm.vob_verified = true THEN crm.id END) AS vob_verified"
+                " FROM crm_enhancement crm"
+                " JOIN call_level_data cld ON crm.gclid = cld.gclid"
+                " WHERE crm.lead_created_at >= :start_date"
+                " AND crm.lead_created_at <= :end_date"
+                " AND cld.keyword IS NOT NULL"
+                " AND cld.keyword != ''"
+                " AND crm.gclid IS NOT NULL"
+                + campaign_clause +
+                " GROUP BY cld.keyword"
+                " ORDER BY admitted DESC, total_leads DESC"
+                " LIMIT 50"
+            )
+            rows = self.db.execute(sa_text(query_str), {
                 "start_date": start_date,
                 "end_date": end_date,
                 **({"campaign_ids": campaign_ids} if campaign_ids else {}),
