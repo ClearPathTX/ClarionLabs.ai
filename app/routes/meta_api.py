@@ -142,6 +142,16 @@ class AgeGenderHeatmap(BaseModel):
     female_cpl: float
 
 
+class DayOfWeekHeatmapRow(BaseModel):
+    """Day-of-week x creative type CPL heatmap row"""
+    day: str          # Mon, Tue, Wed, Thu, Fri, Sat, Sun
+    dow: int          # 0=Sun … 6=Sat
+    creative_type: str
+    spend: float
+    leads: int
+    cpl: float
+
+
 class TimeSeriesPoint(BaseModel):
     """Time series data point"""
     date: str
@@ -1245,6 +1255,79 @@ async def get_age_gender_heatmap(
         ]
     except Exception as e:
         logger.error(f"Error getting age-gender heatmap: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/creative/day-of-week-heatmap", response_model=List[DayOfWeekHeatmapRow])
+async def get_day_of_week_heatmap(
+    days: int = Query(30, ge=1, le=365),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    account_id: Optional[str] = Query(None),
+    campaign_id: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """Day-of-week x creative type CPL heatmap derived from daily insights + ad creative join.
+    No schema changes required — DOW is extracted from existing date column.
+    """
+    try:
+        start, end = get_date_range(days, start_date, end_date)
+
+        base_filter = [
+            MetaAdsInsightsDaily.organization_id == ctx.org_id,
+            MetaAdsInsightsDaily.date.between(start, end),
+            MetaAdsInsightsDaily.spend > 0,
+        ]
+        if account_id:
+            base_filter.append(MetaAdsInsightsDaily.account_id == account_id)
+        if campaign_id:
+            base_filter.append(MetaAdsInsightsDaily.campaign_id == campaign_id)
+
+        rows = (
+            db.query(
+                MetaAdsInsightsDaily.date,
+                MetaAdsInsightsDaily.spend,
+                MetaAdsInsightsDaily.actions,
+                MetaAdsAd.media_type,
+                MetaAdsCreative.creative_type,
+            )
+            .outerjoin(MetaAdsAd, MetaAdsInsightsDaily.ad_id == MetaAdsAd.ad_id)
+            .outerjoin(MetaAdsCreative, MetaAdsAd.creative_id == MetaAdsCreative.creative_id)
+            .filter(*base_filter)
+            .all()
+        )
+
+        # Aggregate in Python: (dow, creative_type) → {spend, leads}
+        DOW_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        agg: dict = {}
+        for row in rows:
+            dow = row.date.weekday()  # Python: Mon=0…Sun=6
+            # Remap to Sun=0…Sat=6 to match JS/Postgres convention
+            dow_sun_first = (dow + 1) % 7
+            label = DOW_LABELS[dow_sun_first]
+            ctype = row.creative_type or row.media_type or "unknown"
+            key = (dow_sun_first, label, ctype)
+            if key not in agg:
+                agg[key] = {"spend": 0.0, "leads": 0}
+            agg[key]["spend"] += float(row.spend or 0)
+            agg[key]["leads"] += extract_leads_from_actions(row.actions)
+
+        result = []
+        for (dow_val, day_label, ctype), v in sorted(agg.items(), key=lambda x: (x[0][0], x[0][2])):
+            leads = v["leads"]
+            spend = v["spend"]
+            result.append(DayOfWeekHeatmapRow(
+                day=day_label,
+                dow=dow_val,
+                creative_type=ctype,
+                spend=round(spend, 2),
+                leads=leads,
+                cpl=round(spend / leads, 2) if leads > 0 else 0.0,
+            ))
+        return result
+    except Exception as e:
+        logger.error(f"Error getting day-of-week heatmap: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 

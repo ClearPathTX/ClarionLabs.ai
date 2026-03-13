@@ -140,6 +140,15 @@ export interface AgeGenderHeatmap {
   female_cpl: number
 }
 
+export interface DayOfWeekHeatmapRow {
+  day: string        // Sun, Mon, Tue, Wed, Thu, Fri, Sat
+  dow: number        // 0=Sun … 6=Sat
+  creative_type: string
+  spend: number
+  leads: number
+  cpl: number
+}
+
 export interface CTAPerformance {
   cta_type: string
   leads: number
@@ -525,6 +534,10 @@ class MetaAdsApiService {
 
   async getAgeGenderHeatmap(options: MetaApiOptions = {}): Promise<AgeGenderHeatmap[]> {
     return this.fetch<AgeGenderHeatmap[]>('/demographics/age-gender-heatmap', options)
+  }
+
+  async getDayOfWeekHeatmap(options: MetaApiOptions = {}): Promise<DayOfWeekHeatmapRow[]> {
+    return this.fetch<DayOfWeekHeatmapRow[]>('/creative/day-of-week-heatmap', options)
   }
 
   async getPerformanceByInterest(options: MetaApiOptions = {}): Promise<DemographicPerformance[]> {

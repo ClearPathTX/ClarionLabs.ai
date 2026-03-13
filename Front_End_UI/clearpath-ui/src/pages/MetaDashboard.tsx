@@ -44,6 +44,7 @@ import type {
   MetaAd,
   DemographicPerformance,
   AgeGenderHeatmap,
+  DayOfWeekHeatmapRow,
   CTAPerformance,
   QualityRanking,
   ProblemAd,
@@ -81,6 +82,7 @@ export interface MetaAdsApiService {
   getPerformanceByLocation(options?: MetaApiOptions): Promise<DemographicPerformance[]>
   getStatePerformance(options?: MetaApiOptions): Promise<StatePerformance[]>
   getCityPerformance(options?: MetaApiOptions): Promise<CityPerformance[]>
+  getDayOfWeekHeatmap(options?: MetaApiOptions): Promise<DayOfWeekHeatmapRow[]>
   getPerformanceByCTA(options?: MetaApiOptions): Promise<CTAPerformance[]>
   getQualityRankings(options?: MetaApiOptions): Promise<QualityRanking[]>
   getMediaGallery(accountId: string, limit?: number): Promise<{ account_id: string; total_images: number; images: MediaGalleryImage[] }>
@@ -167,6 +169,7 @@ export const MetaDashboard = ({
   // Data state - Creative
   const [ctaPerformance, setCtaPerformance] = useState<CTAPerformance[]>([])
   const [qualityRankings, setQualityRankings] = useState<QualityRanking[]>([])
+  const [dowHeatmap, setDowHeatmap] = useState<DayOfWeekHeatmapRow[]>([])
 
   // Load accounts on mount
   useEffect(() => {
@@ -304,12 +307,14 @@ export const MetaDashboard = ({
         setRadiusBandPerformance(radiusBands)
         setDmaPerformance(dmas)
       } else if (activeTab === 'creative') {
-        const [cta, quality] = await Promise.all([
+        const [cta, quality, dow] = await Promise.all([
           api.getPerformanceByCTA(options),
-          api.getQualityRankings(options)
+          api.getQualityRankings(options),
+          api.getDayOfWeekHeatmap(options),
         ])
         setCtaPerformance(cta)
         setQualityRankings(quality)
+        setDowHeatmap(dow)
       }
     } catch (err: any) {
       console.error('Error loading Meta dashboard data:', err)
@@ -646,6 +651,7 @@ export const MetaDashboard = ({
               <CreativeTab
                 ctaPerformance={ctaPerformance}
                 qualityRankings={qualityRankings}
+                dowHeatmap={dowHeatmap}
                 selectedAccountId={selectedAccountId}
                 accounts={accounts}
                 apiService={api}
@@ -1641,6 +1647,7 @@ const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, inte
 interface CreativeTabProps {
   ctaPerformance: CTAPerformance[]
   qualityRankings: QualityRanking[]
+  dowHeatmap: DayOfWeekHeatmapRow[]
   selectedAccountId: string | null
   accounts: MetaAccount[]
   apiService: MetaAdsApiService
@@ -1652,7 +1659,7 @@ interface GalleryImage extends MediaGalleryImage {
   account_id: string
 }
 
-const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accounts, apiService, hiddenSections = [] }: CreativeTabProps) => {
+const CreativeTab = ({ ctaPerformance, qualityRankings, dowHeatmap, selectedAccountId, accounts, apiService, hiddenSections = [] }: CreativeTabProps) => {
   const hide = (section: string) => hiddenSections.includes(section)
   const [gallery, setGallery] = useState<GalleryImage[]>([])
   const [galleryLoading, setGalleryLoading] = useState(false)
@@ -1748,8 +1755,76 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
     ? accounts.find(a => a.account_id === selectedAccountId)?.name
     : 'All Accounts'
 
+  // Build heatmap grid: creative_types as rows, days as columns
+  const DOW_ORDER = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+  const creativeTypes = Array.from(new Set(dowHeatmap.map(r => r.creative_type))).sort()
+  const dowCell = (ctype: string, day: string) =>
+    dowHeatmap.find(r => r.creative_type === ctype && r.day === day)
+  const allCpls = dowHeatmap.filter(r => r.cpl > 0).map(r => r.cpl)
+  const minCpl = allCpls.length ? Math.min(...allCpls) : 0
+  const maxCpl = allCpls.length ? Math.max(...allCpls) : 1
+  const getCplColor = (cpl: number) => {
+    if (cpl === 0) return 'bg-navy-700/40 text-gray-600'
+    const ratio = (cpl - minCpl) / (maxCpl - minCpl + 0.01)
+    if (ratio < 0.33) return 'bg-green-500/30 text-green-300 border border-green-500/30'
+    if (ratio < 0.66) return 'bg-yellow-500/30 text-yellow-300 border border-yellow-500/30'
+    return 'bg-red-500/30 text-red-300 border border-red-500/30'
+  }
+
   return (
     <div className="space-y-6">
+
+      {/* Day-of-Week x Creative Type Heatmap */}
+      {dowHeatmap.length > 0 && (
+        <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-cyan-500/30 shadow-lg shadow-cyan-500/5">
+          <div className="px-6 py-4 border-b border-cyan-500/20 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500/20 to-blue-500/20 flex items-center justify-center border border-cyan-500/30">
+              <BarChart3 className="w-5 h-5 text-cyan-400" />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-white">Creative Performance by Day of Week</h3>
+              <p className="text-xs text-gray-400 mt-0.5">CPL heatmap — green = efficient, red = expensive</p>
+            </div>
+          </div>
+          <div className="p-6 overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr>
+                  <th className="text-left text-gray-400 font-medium pb-3 pr-4">Creative Type</th>
+                  {DOW_ORDER.map(day => (
+                    <th key={day} className="text-center text-gray-400 font-medium pb-3 px-2 min-w-[80px]">{day}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="space-y-1">
+                {creativeTypes.map(ctype => (
+                  <tr key={ctype}>
+                    <td className="text-gray-300 font-medium py-2 pr-4 capitalize whitespace-nowrap">
+                      {ctype.replace(/_/g, ' ')}
+                    </td>
+                    {DOW_ORDER.map(day => {
+                      const cell = dowCell(ctype, day)
+                      return (
+                        <td key={day} className="px-2 py-1 text-center">
+                          {cell ? (
+                            <div className={`rounded-lg px-2 py-2 text-xs font-semibold ${getCplColor(cell.cpl)}`}>
+                              <div>${cell.cpl > 0 ? cell.cpl.toFixed(0) : '—'}</div>
+                              <div className="text-gray-400 font-normal">{cell.leads} leads</div>
+                            </div>
+                          ) : (
+                            <div className="rounded-lg px-2 py-2 bg-navy-700/40 text-gray-600 text-xs">—</div>
+                          )}
+                        </td>
+                      )
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* Creative Gallery */}
       <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-pink-500/30 shadow-lg shadow-pink-500/5">
         <div className="px-6 py-4 border-b border-pink-500/20 flex items-center justify-between">
