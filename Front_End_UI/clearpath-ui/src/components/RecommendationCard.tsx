@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import axios from 'axios';
+import { DollarSign, Pause, Key, Lightbulb, BarChart3, CheckCircle2, XCircle, Clock } from 'lucide-react';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from './ui/Select';
 import { API_URL } from '../config';
 
@@ -83,15 +84,15 @@ const RecommendationCard: React.FC<RecommendationCardProps> = ({ recommendation,
     return badges[status as keyof typeof badges] || 'bg-gray-500/20 text-gray-300 border border-gray-500/30';
   };
 
-  const getTypeIcon = (type: string) => {
-    const icons = {
-      bid_adjustment: '💰',
-      keyword_pause: '⏸️',
-      budget_shift: '💸',
-      keyword_recommendation: '🔑',
-      general: '💡',
+  const getTypeIcon = (type: string): React.ElementType => {
+    const icons: Record<string, React.ElementType> = {
+      bid_adjustment: DollarSign,
+      keyword_pause: Pause,
+      budget_shift: DollarSign,
+      keyword_recommendation: Key,
+      general: Lightbulb,
     };
-    return icons[type as keyof typeof icons] || '📊';
+    return icons[type] || BarChart3;
   };
 
   const handleMarkImplemented = async () => {
@@ -184,7 +185,9 @@ const RecommendationCard: React.FC<RecommendationCardProps> = ({ recommendation,
       {/* Header */}
       <div className="flex items-start justify-between mb-4">
         <div className="flex items-start gap-3 flex-1">
-          <div className="text-3xl">{getTypeIcon(recommendation.recommendation_type)}</div>
+          <div className="p-2 rounded-lg bg-cyan-500/10 text-cyan-400">
+            {React.createElement(getTypeIcon(recommendation.recommendation_type), { className: 'w-5 h-5' })}
+          </div>
           <div className="flex-1">
             <div className="flex items-center gap-2 mb-1">
               <span className={`px-2 py-1 rounded-full text-xs font-medium ${getStatusBadge(recommendation.feedback_status)}`}>
@@ -213,7 +216,12 @@ const RecommendationCard: React.FC<RecommendationCardProps> = ({ recommendation,
               <span className={`px-3 py-1 rounded-full text-sm font-medium ${
                 recommendation.success ? 'bg-green-500/20 text-green-300 border border-green-500/30' : 'bg-red-500/20 text-red-300 border border-red-500/30'
               }`}>
-                {recommendation.success ? '✅ Success' : '❌ Did Not Improve'}
+                <span className="flex items-center gap-1">
+                  {recommendation.success
+                    ? <><CheckCircle2 className="w-3.5 h-3.5" /> Success</>
+                    : <><XCircle className="w-3.5 h-3.5" /> Did Not Improve</>
+                  }
+                </span>
               </span>
             )}
           </div>
@@ -250,7 +258,7 @@ const RecommendationCard: React.FC<RecommendationCardProps> = ({ recommendation,
       {recommendation.feedback_status === 'measuring' && recommendation.implementation_date && (
         <div className="bg-blue-500/10 border border-blue-500/30 rounded-lg p-4 mb-4">
           <div className="flex items-center gap-2">
-            <div className="animate-pulse">⏱️</div>
+            <Clock className="w-4 h-4 text-blue-400 animate-pulse flex-shrink-0" />
             <div>
               <p className="text-sm font-medium text-blue-300">Measuring outcomes...</p>
               <p className="text-xs text-cyan-500/70">

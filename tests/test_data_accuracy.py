@@ -28,9 +28,9 @@ async def test_wellness_haven_data():
                 SUM(clicks) as total_clicks,
                 SUM(impressions) as total_impressions,
                 SUM(conversions) as total_conversions,
-                SUM(clicks * average_cost_per_click) as total_cost,
+                SUM(cost_micros) / 1000000.0 as total_cost,
                 SUM(conversion_value) as total_conv_value
-            FROM google_ads_data
+            FROM ad_group_performance
             WHERE campaign_name LIKE '%Wellness%Haven%'
             AND date >= '2025-10-17' AND date <= '2025-10-24'
             GROUP BY campaign_id, campaign_name
@@ -102,16 +102,16 @@ async def test_wellness_haven_data():
             metrics_focus=['performance', 'conversions', 'cost', 'roas']
         )
 
-        if 'google_ads_data' in data and data['google_ads_data']:
+        if 'ad_group_performance' in data and data['ad_group_performance']:
             fetcher_totals = {
-                'clicks': sum(c['clicks'] for c in data['google_ads_data']),
-                'impressions': sum(c['impressions'] for c in data['google_ads_data']),
-                'conversions': sum(c['conversions'] for c in data['google_ads_data']),
-                'cost': sum(c['cost'] for c in data['google_ads_data']),
-                'conv_value': sum(c['conversion_value'] for c in data['google_ads_data'])
+                'clicks': sum(c['clicks'] for c in data['ad_group_performance']),
+                'impressions': sum(c['impressions'] for c in data['ad_group_performance']),
+                'conversions': sum(c['conversions'] for c in data['ad_group_performance']),
+                'cost': sum(c['cost'] for c in data['ad_group_performance']),
+                'conv_value': sum(c['conversion_value'] for c in data['ad_group_performance'])
             }
 
-            print(f"DataFetcher returned {len(data['google_ads_data'])} campaign(s)")
+            print(f"DataFetcher returned {len(data['ad_group_performance'])} campaign(s)")
             print("\nFETCHER TOTALS:")
             print(f"  Total Clicks: {fetcher_totals['clicks']}")
             print(f"  Total Impressions: {fetcher_totals['impressions']}")
@@ -123,7 +123,7 @@ async def test_wellness_haven_data():
         print("\n\n4️⃣  COMPARISON:")
         print("-" * 100)
 
-        if 'google_ads_data' in data and data['google_ads_data']:
+        if 'ad_group_performance' in data and data['ad_group_performance']:
             discrepancies = []
 
             if fetcher_totals['clicks'] != db_totals['clicks']:

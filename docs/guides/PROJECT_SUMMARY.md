@@ -53,7 +53,7 @@ clearpath-ml-analytics/
 ### ✅ Database Models
 All models from your CPTS-backend project:
 - `CampaignPerformance` - Campaign metrics
-- `GoogleAdsData` - Ad group performance
+- `AdGroupPerformance` - Ad group performance
 - `KeywordPerformance` - Keyword-level data
 - `CRMEnhancement` - Lead/CRM data
 - `CallLevelData` - Call tracking
@@ -138,7 +138,7 @@ Access to all AWS warehouse tables:
 2. `ad_groups` - Ad group configuration
 3. `ad_performance` - Individual ad performance
 4. `keyword_performance` - Keyword metrics with quality scores
-5. `google_ads_data` - Historical ad group performance
+5. `ad_group_performance` - Historical ad group performance
 6. `conversion_actions` - Conversion tracking
 7. `crm_enhancement` - Lead and CRM data
 8. `call_level_data` - Call tracking metrics

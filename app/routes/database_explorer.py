@@ -12,11 +12,10 @@ from pydantic import BaseModel
 from sqlalchemy import String, Text, inspect, text, Integer, Float, Boolean, Date, DateTime
 from sqlalchemy.orm import Session
 
-from app.core.security import get_api_key, get_current_user, get_current_organization, OrganizationContext
-from app.db.session import get_marketing_db, set_rls_context
+from app.core.security import get_api_key, get_current_user
+from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     CRMEnhancement,
-    GoogleAdsData,
     CallLevelData,
     KeywordPerformance,
     CampaignPerformance,
@@ -26,6 +25,7 @@ from app.models.sqlalchemy_models import (
     ConversionAction,
     GoogleAdsChangeEvent
 )
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(prefix="/database", tags=["Database Explorer"])
 
@@ -270,10 +270,19 @@ def get_table_row_count(table_name: str, model, db: Session, use_cache: bool = T
 
     # Get fresh count from database
     try:
+        # Validate table_name is in allowed list (defense in depth)
+        if table_name not in TABLE_MODELS:
+            logger.warning(f"get_table_row_count called with invalid table: {table_name}")
+            count = db.query(model).count()
+            _row_count_cache[table_name] = (count, current_time)
+            return count or 0
+
         # Use PostgreSQL's fast approximate count for large tables
-        result = db.execute(text(
-            f"SELECT reltuples::bigint FROM pg_class WHERE relname = '{table_name}'"
-        ))
+        # Using parameterized query to prevent SQL injection
+        result = db.execute(
+            text("SELECT reltuples::bigint FROM pg_class WHERE relname = :table_name"),
+            {"table_name": table_name}
+        )
         count = result.scalar()
 
         # Fall back to exact count if approximate not available
@@ -328,7 +337,6 @@ TABLE_MODELS = {
     "keyword_performance": KeywordPerformance,
     "call_level_data": CallLevelData,
     "crm_enhancement": CRMEnhancement,
-    "google_ads_data": GoogleAdsData,
     "campaign_performance": CampaignPerformance,
     "search_term_performance": SearchTermPerformance,
     "ad_group_performance": AdGroupPerformance,
@@ -356,12 +364,6 @@ TABLE_METADATA = {
         "description": "Lead data with VOB verification and admission status",
         "date_column": "lead_created_at",
         "date_type": "datetime"
-    },
-    "google_ads_data": {
-        "display_name": "Ad Group Data",
-        "description": "Ad group level performance metrics",
-        "date_column": "date",
-        "date_type": "date"
     },
     "campaign_performance": {
         "display_name": "Campaign Performance",
@@ -404,14 +406,12 @@ TABLE_METADATA = {
 
 @router.get("/tables", response_model=List[TableInfo])
 async def list_tables(
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: dict = Depends(get_current_user),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get list of all available tables with row counts (cached for 5 minutes)
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     logger.info(f"User {current_user.email} fetching table list with row counts")
 
     try:
@@ -450,9 +450,8 @@ async def get_table_data(
     sort_order: Optional[str] = Query("desc", description="Sort order: asc or desc"),
     limit: int = Query(100, description="Maximum number of rows to return", le=1000),
     offset: int = Query(0, description="Number of rows to skip", ge=0),
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: dict = Depends(get_current_user),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get data from a specific table with optional filtering and sorting.
@@ -472,7 +471,6 @@ async def get_table_data(
     - ?match_type__in=EXACT,PHRASE
     - ?vob_verified__eq=true
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     logger.info(f"Fetching data from table: {table_name}")
 
     # Validate table name
@@ -546,15 +544,14 @@ async def get_table_data(
         # Apply pagination
         results = query.offset(offset).limit(limit).all()
 
+        # Get column names from the model (always, even if no results)
+        inspector = inspect(model)
+        columns = [col.name for col in inspector.columns]
+
         # Convert to dictionaries
         data = []
-        columns = []
 
         if results:
-            # Get column names from the first result
-            inspector = inspect(model)
-            columns = [col.name for col in inspector.columns]
-
             for row in results:
                 row_dict = {}
                 for column in columns:
@@ -584,6 +581,8 @@ async def get_table_data(
             columns=columns
         )
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error fetching table data: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
@@ -593,14 +592,12 @@ async def get_table_data(
 async def get_row_details(
     table_name: str,
     row_id: int,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: dict = Depends(get_current_user),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get detailed information for a specific row
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     logger.info(f"Fetching row {row_id} from table: {table_name}")
 
     # Validate table name
@@ -650,9 +647,8 @@ async def get_row_details(
 @router.get("/tables/{table_name}/schema", response_model=List[ColumnSchema])
 async def get_table_schema(
     table_name: str,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: dict = Depends(get_current_user),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get schema information for a table including column names, types, and constraints.
@@ -665,7 +661,6 @@ async def get_table_schema(
     - default: Default value (if any)
     - description: Column description/comment (if available)
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     logger.info(f"Fetching schema for table: {table_name}")
 
     # Validate table name
@@ -705,9 +700,8 @@ async def export_table_data(
     end_date: Optional[str] = Query(None, description="Custom end date (YYYY-MM-DD format)"),
     sort_by: Optional[str] = Query(None, description="Column to sort by"),
     sort_order: Optional[str] = Query("desc", description="Sort order: asc or desc"),
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: dict = Depends(get_current_user),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Export table data as CSV file with optional filtering and sorting.
@@ -715,7 +709,6 @@ async def export_table_data(
 
     Supports column-specific filters (same as get_table_data endpoint).
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     logger.info(f"Exporting data from table: {table_name}")
 
     # Validate table name
@@ -841,7 +834,7 @@ async def export_table_data(
 
 
 @router.get("/health")
-async def health_check(db: Session = Depends(get_marketing_db)):
+async def health_check(db: Session = Depends(get_db)):
     """
     Check database connection health
     """

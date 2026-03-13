@@ -15,7 +15,7 @@ from typing import Dict, List, Optional, Tuple
 from loguru import logger
 from sqlalchemy import text
 from sqlalchemy.orm import Session
-from app.db.session import MarketingSessionLocal
+from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 import json
 import re
 import anthropic
@@ -52,7 +52,7 @@ class CopyLearningService:
 
         Returns patterns that correlate with lower CPL and higher CTR.
         """
-        db = MarketingSessionLocal()
+        db = get_unscoped_session()
         try:
             where_clause = "WHERE i.date >= CURRENT_DATE - :days"
             params = {"days": days}
@@ -558,7 +558,7 @@ Create a headline and body text that:
 
         try:
             response = self.anthropic_client.messages.create(
-                model=os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-5-20250929"),
+                model=os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-6"),
                 max_tokens=1024,
                 system=system_prompt,
                 messages=[{"role": "user", "content": user_prompt}]

@@ -8,7 +8,8 @@ import asyncio
 from datetime import datetime
 from loguru import logger
 from app.workers.celery_app import celery_app
-from app.db.session import get_app_db
+from app.db.session import get_db
+from app.db.session import get_unscoped_session, get_org_scoped_session
 from app.models.sqlalchemy_models import User
 
 
@@ -26,7 +27,7 @@ def sync_fireflies_for_all_users(self):
         from app.services.fireflies_sync import FirefliesSyncService
         from app.services.fireflies_exceptions import FirefliesError
 
-        db = next(get_app_db())
+        db = next(get_db())
         sync_service = FirefliesSyncService()
 
         # Get all active users
@@ -99,7 +100,7 @@ def sync_fireflies_for_user(self, user_email: str):
         from app.services.fireflies_sync import FirefliesSyncService
         from app.services.fireflies_exceptions import FirefliesError
 
-        db = next(get_app_db())
+        db = next(get_db())
         sync_service = FirefliesSyncService()
 
         # Run async sync in event loop

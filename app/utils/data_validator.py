@@ -20,9 +20,66 @@ import json
 class DataValidator:
     """Validates and verifies data accuracy"""
 
+    # SECURITY: Whitelist of allowed tables for validation queries
+    # This prevents SQL injection via table name parameter
+    ALLOWED_TABLES = {
+        'call_level_data', 'campaign_performance',
+        'keyword_performance', 'search_term_performance', 'ad_group_performance',
+        'ads_performance', 'conversion_action', 'crm_enhancement',
+        'google_ads_change_events'
+    }
+
     def __init__(self, db: Session):
         self.db = db
         self.query_log = []
+
+    def _validate_identifier(self, identifier: str, identifier_type: str = "identifier") -> str:
+        """
+        SECURITY: Validate SQL identifier to prevent injection.
+        Only allows alphanumeric characters and underscores.
+        """
+        import re
+        if not identifier or not re.match(r'^[a-zA-Z_][a-zA-Z0-9_]*$', identifier):
+            raise ValueError(f"Invalid {identifier_type}: '{identifier}'. Only alphanumeric and underscores allowed.")
+        return identifier
+
+    def _validate_table_name(self, table_name: str) -> str:
+        """
+        SECURITY: Validate table name against whitelist and verify it exists.
+        """
+        # Check against whitelist
+        if table_name.lower() not in self.ALLOWED_TABLES:
+            raise ValueError(
+                f"Table '{table_name}' is not in the allowed list. "
+                f"Allowed tables: {', '.join(sorted(self.ALLOWED_TABLES))}"
+            )
+
+        # Also validate format
+        self._validate_identifier(table_name, "table name")
+
+        # Verify table exists
+        inspector = inspect(self.db.bind)
+        if table_name not in inspector.get_table_names():
+            raise ValueError(f"Table '{table_name}' does not exist")
+
+        return table_name
+
+    def _validate_column_name(self, column_name: str, table_name: str) -> str:
+        """
+        SECURITY: Validate column name exists in the specified table.
+        """
+        self._validate_identifier(column_name, "column name")
+
+        inspector = inspect(self.db.bind)
+        columns = [col['name'] for col in inspector.get_columns(table_name)]
+
+        if column_name not in columns:
+            raise ValueError(
+                f"Column '{column_name}' does not exist in table '{table_name}'. "
+                f"Available columns: {', '.join(columns[:10])}..."
+            )
+
+        return column_name
 
     def validate_date_range(
         self,
@@ -60,6 +117,9 @@ class DataValidator:
         Returns:
             Dictionary with table schema, row count, date ranges
         """
+        # SECURITY: Validate identifier format first
+        self._validate_identifier(table_name, "table name")
+
         inspector = inspect(self.db.bind)
 
         if table_name not in inspector.get_table_names():
@@ -136,22 +196,31 @@ class DataValidator:
         Returns:
             (matches, actual_value, message)
         """
-        # Build query
+        # SECURITY: Validate table name against whitelist
+        table_name = self._validate_table_name(table_name)
+
+        # SECURITY: Validate metric column exists in table
+        metric = self._validate_column_name(metric, table_name)
+
+        # Build query with validated identifiers
+        # Note: table_name and metric are now validated, safe to use in query
         query = f"SELECT SUM({metric}) FROM {table_name}"
+        params = {}
 
         if filters:
             where_clauses = []
-            for col, val in filters.items():
-                if isinstance(val, str):
-                    where_clauses.append(f"{col} = '{val}'")
-                else:
-                    where_clauses.append(f"{col} = {val}")
+            for i, (col, val) in enumerate(filters.items()):
+                # SECURITY: Validate filter column names
+                col = self._validate_column_name(col, table_name)
+                param_name = f"filter_{i}"
+                where_clauses.append(f"{col} = :{param_name}")
+                params[param_name] = val
 
             if where_clauses:
                 query += " WHERE " + " AND ".join(where_clauses)
 
-        # Execute
-        result = self.db.execute(text(query))
+        # Execute with parameterized values
+        result = self.db.execute(text(query), params)
         actual_value = result.scalar() or 0
 
         # Compare
@@ -199,7 +268,7 @@ class DataValidator:
             'warnings': []
         }
 
-        # 1. Google Ads Data
+        # 1. Ad Group Performance Data
         try:
             query = text("""
                 SELECT
@@ -209,9 +278,9 @@ class DataValidator:
                     AVG(click_through_rate) as avg_ctr,
                     SUM(conversions) as total_conversions,
                     SUM(conversion_value) as total_conversion_value,
-                    AVG(return_on_ad_spend) as avg_roas,
-                    SUM(clicks * average_cost_per_click) as estimated_cost
-                FROM google_ads_data
+                    AVG(roas) as avg_roas,
+                    SUM(cost_micros) / 1000000.0 as estimated_cost
+                FROM ad_group_performance
                 WHERE date >= :start_date
                   AND date <= :end_date
                   AND (:campaign_filter IS NULL OR campaign_name LIKE :campaign_pattern)

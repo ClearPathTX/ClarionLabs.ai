@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Database, BarChart3, MessageSquare, Zap, Calendar, Clock, FileText, Megaphone, Users, MessagesSquare, Search, CheckSquare, Globe, Video, Facebook, Shield, Phone, Activity, Send } from 'lucide-react'
+import { Database, BarChart3, MessageSquare, Zap, Calendar, Clock, FileText, Megaphone, Users, MessagesSquare, Search, CheckSquare, Globe, Video, Facebook, Shield, Phone, Activity, Send, RefreshCw } from 'lucide-react'
 import { ProfileButton } from '../components/ProfileButton'
 import NotificationBell from '../components/NotificationBell'
 import { authApi } from '../services/authApi'
@@ -115,6 +115,24 @@ export const Home = () => {
           gradient: 'from-indigo-500 to-purple-600',
           requiresAdmin: true,
         },
+        {
+          id: 'rep-monitor',
+          title: 'Rep Monitor',
+          description: 'Real-time dialer statistics',
+          icon: Phone,
+          path: '/rep-monitor',
+          gradient: 'from-yellow-500 to-orange-600',
+          requiresAdmin: true,
+        },
+        {
+          id: 'sync-monitor',
+          title: 'Sync Monitor',
+          description: 'Cross-org sync health',
+          icon: RefreshCw,
+          path: '/sync-monitor',
+          gradient: 'from-purple-500 to-pink-600',
+          requiresAdmin: true,
+        },
       ]
     },
     content: {
@@ -203,13 +221,24 @@ export const Home = () => {
           repAccessible: true, // Reps can only see this module
         },
         {
-          id: 'messenger-dialer',
-          title: 'Messenger',
-          description: 'Auto-SMS for Meta leads',
+          id: 'sms-inbox',
+          title: 'SMS Inbox',
+          description: 'Two-way lead messaging',
           icon: Send,
-          path: '/messenger-dialer',
+          path: '/sms-inbox',
           gradient: 'from-green-500 to-emerald-600',
-          requiresAdmin: true,
+          requiresAdmin: false,
+          repAccessible: true,
+        },
+        {
+          id: 'messenger-inbox',
+          title: 'Messenger Inbox',
+          description: 'Facebook Messenger leads',
+          icon: Facebook,
+          path: '/messenger-inbox',
+          gradient: 'from-blue-600 to-indigo-700',
+          requiresAdmin: false,
+          repAccessible: true,
         },
       ]
     }
@@ -217,13 +246,18 @@ export const Home = () => {
 
   // Filter modules based on user role
   const isClient = authApi.isClient()
+  const isRepAdmin = authApi.isRepAdmin()
   const filteredCategories = Object.entries(moduleCategories).reduce<Record<string, typeof moduleCategories.ai>>((acc, [key, category]) => {
     const filteredModules = category.modules.filter(m => {
       // Media Generator users can only see Media Generator, Meta Dashboard, and AI Analyst (Meta-only)
       if (isMediaGenerator) {
         return m.id === 'media-generator' || m.id === 'meta-dashboard' || m.id === 'analyst'
       }
-      // Reps can only see modules marked as repAccessible
+      // Rep admins can see repAccessible modules + repAdminAccessible modules (e.g. SMS Inbox)
+      if (isRepAdmin) {
+        return ('repAccessible' in m && m.repAccessible === true) || ('repAdminAccessible' in m && m.repAdminAccessible === true)
+      }
+      // Regular reps can only see repAccessible modules
       if (isRep) {
         return 'repAccessible' in m && m.repAccessible === true
       }
@@ -281,6 +315,8 @@ export const Home = () => {
         onClick={() => navigate(module.path)}
         role="button"
         tabIndex={0}
+        aria-label={module.title}
+        data-module-id={module.id}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             navigate(module.path)
@@ -288,7 +324,7 @@ export const Home = () => {
         }}
       >
         {/* Hexagon container */}
-        <div className="relative w-44 h-48 transition-transform duration-300 group-hover:scale-105">
+        <div className="relative w-36 sm:w-44 h-40 sm:h-48 transition-transform duration-300 group-hover:scale-105">
           {/* Outer glow on hover */}
           <div
             className={`absolute inset-0 bg-gradient-to-br ${module.gradient} opacity-0 group-hover:opacity-30 blur-xl transition-opacity duration-300`}
@@ -343,6 +379,8 @@ export const Home = () => {
         onClick={() => navigate(module.path)}
         role="button"
         tabIndex={0}
+        aria-label={module.title}
+        data-module-id={module.id}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             navigate(module.path)
@@ -505,7 +543,7 @@ export const Home = () => {
               </div>
 
               {/* Honeycomb row */}
-              <div className="flex flex-wrap justify-center gap-4 md:gap-2">
+              <div className="flex flex-wrap justify-center gap-2 sm:gap-4 md:gap-2">
                 {category.modules.map((module) => (
                   <HexCard
                     key={module.id}

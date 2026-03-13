@@ -10,32 +10,22 @@ const isProduction = import.meta.env.PROD;
 /**
  * API Base URL
  * - Development: http://localhost:8000
- * - Production: Use environment variable or window.location.origin
+ * - Production: VITE_API_URL (e.g. https://api.clarionlabs.ai)
  * - Local Docker: http://localhost:8000 (when running on port 3001)
  */
 const getApiBaseUrl = () => {
-  const port = window.location.port;
-  const hostname = window.location.hostname;
-
-  // Local Vite development (localhost ports without nginx)
-  if (hostname === 'localhost' || hostname === '127.0.0.1') {
-    if (port === '3001' || port === '3002' || port === '5173' || port === '5174' || port === '5175') {
-      return 'http://localhost:8000';
-    }
+  // Build-time env var takes priority (set by CI/CD for production/staging)
+  const envUrl = import.meta.env.VITE_API_URL;
+  if (envUrl) {
+    return envUrl;
   }
 
-  // Docker/nginx - use same origin (nginx handles routing to backend)
-  // Port 3002 is the Docker nginx frontend (non-localhost)
-  if (port === '3002' || port === '' || port === '80') {
-    return window.location.origin;
+  // Dev mode: empty string = same-origin (requests proxied by Vite dev server)
+  if (isDevelopment) {
+    return '';
   }
 
-  // Production build with proper domain (nginx handles routing)
-  if (isProduction) {
-    return window.location.origin;
-  }
-
-  // Development fallback
+  // Local development fallback (running backend locally)
   return 'http://localhost:8000';
 };
 
@@ -69,7 +59,7 @@ export const DEBUG = isDevelopment;
 
 // Log configuration in development
 if (DEBUG) {
-  console.log('🔧 App Configuration:', {
+  console.log('[Config] App Configuration:', {
     API_BASE_URL,
     API_URL,
     IS_PRODUCTION,

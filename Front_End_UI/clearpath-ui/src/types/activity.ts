@@ -210,10 +210,6 @@ export interface UserDetailedProfile {
   facility_phone: string | null;
   facility_tax_id: string | null;
 
-  // Access Permissions
-  allowed_campaign_ids: number[] | null;
-  allowed_customer_ids: number[] | null;
-
   // Activity Stats
   total_requests_all_time: number;
   total_requests_30_days: number;

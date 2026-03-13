@@ -5,6 +5,7 @@
  */
 import { API_URL } from '../config'
 import { authApi } from './authApi'
+import { apiFetch } from './apiFetch'
 
 const API_BASE_URL = API_URL
 
@@ -100,7 +101,7 @@ class CallAnalysisApiService {
    * Get model information
    */
   async getModelInfo(): Promise<ModelInfoResponse> {
-    const response = await fetch(`${this.baseUrl}/call-analysis/model-info`, {
+    const response = await apiFetch(`${this.baseUrl}/call-analysis/model-info`, {
       method: 'GET',
       headers: this.getAuthHeaders(),
     })
@@ -116,7 +117,7 @@ class CallAnalysisApiService {
    * Analyze campaign performance for call generation
    */
   async analyzeCampaign(request: CallAnalysisRequest): Promise<CallAnalysisResponse> {
-    const response = await fetch(`${this.baseUrl}/call-analysis/analyze`, {
+    const response = await apiFetch(`${this.baseUrl}/call-analysis/analyze`, {
       method: 'POST',
       headers: this.getAuthHeaders(),
       body: JSON.stringify(request),
@@ -134,7 +135,7 @@ class CallAnalysisApiService {
    * Chat with AI Analyst about campaign performance
    */
   async chat(request: ChatRequest, signal?: AbortSignal): Promise<ChatResponse> {
-    const response = await fetch(`${this.baseUrl}/call-analysis/chat`, {
+    const response = await apiFetch(`${this.baseUrl}/call-analysis/chat`, {
       method: 'POST',
       headers: this.getAuthHeaders(),
       body: JSON.stringify(request),
@@ -153,7 +154,7 @@ class CallAnalysisApiService {
    * Compare two time periods
    */
   async comparePeriods(request: ComparisonRequest): Promise<any> {
-    const response = await fetch(`${this.baseUrl}/call-analysis/compare`, {
+    const response = await apiFetch(`${this.baseUrl}/call-analysis/compare`, {
       method: 'POST',
       headers: this.getAuthHeaders(),
       body: JSON.stringify(request),
@@ -171,7 +172,7 @@ class CallAnalysisApiService {
    * Get ML-powered recommendations
    */
   async getRecommendations(request: RecommendationRequest): Promise<any> {
-    const response = await fetch(`${this.baseUrl}/call-analysis/recommendations`, {
+    const response = await apiFetch(`${this.baseUrl}/call-analysis/recommendations`, {
       method: 'POST',
       headers: this.getAuthHeaders(),
       body: JSON.stringify(request),

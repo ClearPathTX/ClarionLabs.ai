@@ -1,0 +1,84 @@
+{
+  "openapi": "3.0.0",
+  "info": {
+    "title": "ClarionLabs Keep in Dialer API (Simplified)",
+    "version": "2.0.0",
+    "description": "Simplified query parameter-based API for toggling Keep in Dialer flag from Salesforce. Uses meta_lead_id for unique lead identification."
+  },
+  "servers": [
+    {
+      "url": "https://www.clarionlabs.ai"
+    }
+  ],
+  "paths": {
+    "/salesforce/keep-in-dialer-simple": {
+      "get": {
+        "summary": "Update Keep in Dialer Flag (Simple)",
+        "description": "Toggle the keep_in_dialer flag for a lead using query parameters. Uses meta_lead_id as the unique identifier to match the correct lead in the database.",
+        "operationId": "updateKeepInDialerSimple",
+        "parameters": [
+          {
+            "name": "meta_lead_id",
+            "in": "query",
+            "required": true,
+            "description": "Meta Lead ID for unique lead identification (from Meta_Lead_ID__c field on the Lead)",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "keep_in_dialer",
+            "in": "query",
+            "required": true,
+            "description": "True to keep lead in dialer queue, false to remove",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "secret",
+            "in": "query",
+            "required": true,
+            "description": "Webhook authentication secret",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "description": "Whether the operation succeeded"
+                    },
+                    "updated_count": {
+                      "type": "integer",
+                      "description": "Number of leads updated"
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable status message"
+                    }
+                  },
+                  "required": ["success", "updated_count", "message"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - Invalid or missing secret"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    }
+  }
+}

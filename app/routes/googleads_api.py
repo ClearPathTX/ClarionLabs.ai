@@ -5,9 +5,16 @@ FastAPI endpoints for AI-powered Google Ads content generation.
 Generates landing pages, ad descriptions, and sitelinks for treatment facilities.
 """
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, status, Depends
 from pydantic import BaseModel, Field, validator
 from typing import List, Optional, Dict
+from sqlalchemy.orm import Session
+
+from app.db.session import get_db
+from app.core.security import get_current_user
+from app.core.config import settings
+from app.models.sqlalchemy_models import User
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from loguru import logger
 import anthropic
 import os
@@ -89,7 +96,10 @@ class LandingPageResponse(BaseModel):
 
 
 @router.post("/generate-landing-page", response_model=LandingPageResponse)
-async def generate_landing_page(request: LandingPageRequest):
+async def generate_landing_page(
+    request: LandingPageRequest,
+    current_user: User = Depends(get_current_user),
+):
     """
     Generate a landing page based on a reference URL and new keywords.
 
@@ -155,7 +165,7 @@ Return the complete landing page content in clean HTML format."""
 
         # Generate landing page
         message = client.messages.create(
-            model="claude-sonnet-4-5-20250929",
+            model=settings.ANTHROPIC_MODEL,
             max_tokens=8000,
             temperature=0.7,
             messages=[{"role": "user", "content": prompt}]
@@ -183,7 +193,7 @@ Return the complete landing page content in clean HTML format."""
                 "facility": request.facilityName,
                 "keywords": request.keywords,
                 "referenceUrl": request.referenceUrl,
-                "model": "claude-sonnet-4-5-20250929"
+                "model": settings.ANTHROPIC_MODEL
             }
         )
 
@@ -220,7 +230,10 @@ class AdHeadlinesResponse(BaseModel):
 
 
 @router.post("/generate-headlines", response_model=AdHeadlinesResponse)
-async def generate_ad_headlines(request: AdHeadlinesRequest):
+async def generate_ad_headlines(
+    request: AdHeadlinesRequest,
+    current_user: User = Depends(get_current_user),
+):
     """
     Generate Google Ads headlines for drug/alcohol treatment programs.
 
@@ -306,7 +319,7 @@ LGBTQ+ Affirming Rehab Center (29 chars) ✓
 Generate {request.count} unique, compelling headlines NOW. Make them 28-30 characters each."""
 
         message = client.messages.create(
-            model="claude-sonnet-4-5-20250929",
+            model=settings.ANTHROPIC_MODEL,
             max_tokens=2000,
             temperature=0.8,
             messages=[{"role": "user", "content": prompt}]
@@ -415,7 +428,7 @@ Fix ONLY the problematic headlines. For each one:
 **Return ONLY the fixed headlines (one per line, no numbering, no char counts):**"""
 
             refinement_message = client.messages.create(
-                model="claude-sonnet-4-5-20250929",
+                model=settings.ANTHROPIC_MODEL,
                 max_tokens=2000,
                 temperature=0.7,
                 messages=[{"role": "user", "content": refinement_prompt}]
@@ -475,7 +488,7 @@ Fix ONLY the problematic headlines. For each one:
                 "facilityWebsite": request.facilityWebsite,
                 "keywords": request.keywords,
                 "style": "recovery_focused",
-                "model": "claude-sonnet-4-5-20250929"
+                "model": settings.ANTHROPIC_MODEL
             }
         )
 
@@ -512,7 +525,10 @@ class AdDescriptionsResponse(BaseModel):
 
 
 @router.post("/generate-uplifting-descriptions", response_model=AdDescriptionsResponse)
-async def generate_uplifting_descriptions(request: AdDescriptionsRequest):
+async def generate_uplifting_descriptions(
+    request: AdDescriptionsRequest,
+    current_user: User = Depends(get_current_user),
+):
     """
     Generate uplifting Google Ads descriptions for drug/alcohol treatment programs.
 
@@ -571,7 +587,7 @@ Overcome addiction with proven rehab programs. We're here to help you heal & thr
 Generate {request.count} unique, compelling descriptions now. COUNT EVERY CHARACTER INCLUDING SPACES."""
 
         message = client.messages.create(
-            model="claude-sonnet-4-5-20250929",
+            model=settings.ANTHROPIC_MODEL,
             max_tokens=2000,
             temperature=0.9,
             messages=[{"role": "user", "content": prompt}]
@@ -635,7 +651,7 @@ Generate {request.count} unique, compelling descriptions now. COUNT EVERY CHARAC
                 "keywords": request.keywords,
                 "style": "uplifting_treatment_focused",
                 "sentiment": "hopeful",
-                "model": "claude-sonnet-4-5-20250929"
+                "model": settings.ANTHROPIC_MODEL
             }
         )
 
@@ -648,7 +664,10 @@ Generate {request.count} unique, compelling descriptions now. COUNT EVERY CHARAC
 
 
 @router.post("/generate-descriptions", response_model=AdDescriptionsResponse)
-async def generate_ad_descriptions(request: AdDescriptionsRequest):
+async def generate_ad_descriptions(
+    request: AdDescriptionsRequest,
+    current_user: User = Depends(get_current_user),
+):
     """
     Generate Google Ads descriptions (max 90 characters each).
 
@@ -700,7 +719,7 @@ Content: {landing_page['content'][:3000]}
 Make each description as close to 90 characters as possible while maintaining quality."""
 
         message = client.messages.create(
-            model="claude-sonnet-4-5-20250929",
+            model=settings.ANTHROPIC_MODEL,
             max_tokens=2000,
             temperature=0.8,
             messages=[{"role": "user", "content": prompt}]
@@ -744,7 +763,7 @@ Make each description as close to 90 characters as possible while maintaining qu
                 "facility": request.facilityName,
                 "landingPageUrl": request.landingPageUrl,
                 "keywords": request.keywords,
-                "model": "claude-sonnet-4-5-20250929"
+                "model": settings.ANTHROPIC_MODEL
             }
         )
 
@@ -795,7 +814,10 @@ class SitelinksResponse(BaseModel):
 
 
 @router.post("/generate-sitelinks", response_model=SitelinksResponse)
-async def generate_sitelinks(request: SitelinksRequest):
+async def generate_sitelinks(
+    request: SitelinksRequest,
+    current_user: User = Depends(get_current_user),
+):
     """
     Generate Google Ads sitelinks with titles and descriptions.
 
@@ -868,7 +890,7 @@ https://example.com#section-name
 Generate {request.count} unique sitelinks now."""
 
         message = client.messages.create(
-            model="claude-sonnet-4-5-20250929",
+            model=settings.ANTHROPIC_MODEL,
             max_tokens=4000,
             temperature=0.7,
             messages=[{"role": "user", "content": prompt}]
@@ -958,7 +980,7 @@ Generate {request.count} unique sitelinks now."""
                 "facility": request.facilityName,
                 "landingPageUrl": request.landingPageUrl,
                 "keywords": request.keywords,
-                "model": "claude-sonnet-4-5-20250929"
+                "model": settings.ANTHROPIC_MODEL
             }
         )
 

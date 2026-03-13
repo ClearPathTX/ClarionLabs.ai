@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from 'react'
+import { useState, useRef, useEffect, useCallback, type ReactElement } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Video, Send, Sparkles, Download, Loader2,
@@ -92,13 +92,13 @@ const STYLE_PRESETS: { id: StylePreset; label: string; description: string; icon
   { id: 'nature', label: 'Nature', description: 'Organic & serene', icon: <Leaf className="w-4 h-4" /> },
 ]
 
-const MOOD_TONES: { id: MoodTone; label: string; emoji: string }[] = [
-  { id: 'hopeful', label: 'Hopeful', emoji: '🌅' },
-  { id: 'urgent', label: 'Urgent', emoji: '⚡' },
-  { id: 'calm', label: 'Calm', emoji: '🧘' },
-  { id: 'professional', label: 'Professional', emoji: '💼' },
-  { id: 'warm', label: 'Warm', emoji: '☀️' },
-  { id: 'inspiring', label: 'Inspiring', emoji: '✨' },
+const MOOD_TONES: { id: MoodTone; label: string; icon: ReactElement }[] = [
+  { id: 'hopeful', label: 'Hopeful', icon: <Sun className="w-4 h-4" /> },
+  { id: 'urgent', label: 'Urgent', icon: <Zap className="w-4 h-4" /> },
+  { id: 'calm', label: 'Calm', icon: <Heart className="w-4 h-4" /> },
+  { id: 'professional', label: 'Professional', icon: <Building2 className="w-4 h-4" /> },
+  { id: 'warm', label: 'Warm', icon: <Flame className="w-4 h-4" /> },
+  { id: 'inspiring', label: 'Inspiring', icon: <Lightbulb className="w-4 h-4" /> },
 ]
 
 const COLOR_PALETTES: ColorPalette[] = [
@@ -728,7 +728,7 @@ export const MediaGenerator = () => {
             <div className="flex-1 overflow-y-auto px-6 py-6">
               <div className="max-w-3xl mx-auto space-y-6">
                 {/* AI Learning Panel */}
-                <div className="bg-gradient-to-br from-emerald-900/30 via-teal-900/20 to-cyan-900/30 border border-emerald-500/30 backdrop-blur-md shadow-xl rounded-2xl overflow-hidden">
+                <div className="bg-gradient-to-br from-emerald-900/30 via-teal-900/20 to-cyan-900/30 border border-emerald-500/30 backdrop-blur-md shadow-xl rounded-2xl">
                   <div className="px-6 py-4 border-b border-emerald-500/20 bg-gradient-to-r from-emerald-500/10 to-teal-500/10">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-3">
@@ -1014,7 +1014,7 @@ export const MediaGenerator = () => {
                                 : 'border-navy-600 bg-navy-700/30 text-gray-400 hover:border-rose-500/50 hover:text-white'
                             }`}
                           >
-                            <span>{mood.emoji}</span>
+                            <span>{mood.icon}</span>
                             <span className="text-sm font-medium">{mood.label}</span>
                           </button>
                         ))}

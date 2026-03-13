@@ -1,7 +1,7 @@
 """
 Pydantic schemas for Messenger Dialer API
 
-Schemas for two-way messaging conversations with leads via SendBlue.
+Schemas for two-way messaging conversations with leads via Mac Mini iMessage fleet.
 """
 from datetime import datetime
 from typing import Optional, List
@@ -26,7 +26,11 @@ class MessageResponse(BaseModel):
     direction: str  # 'inbound' or 'outbound'
     content: str
     media_url: Optional[str] = None
-    sendblue_message_id: Optional[str] = None
+    # Message provider tracking
+    message_provider_id: Optional[str] = None  # Message ID from Mac mini
+    message_provider: str = 'mac_mini'  # 'mac_mini'
+    mac_mini_device_id: Optional[int] = None  # 1-4 for Mac mini device
+    mac_mini_phone_number: Optional[str] = None  # Phone number used by Mac mini
     status: str  # pending, sent, delivered, failed, received
     error_message: Optional[str] = None
     from_phone: Optional[str] = None
@@ -55,6 +59,7 @@ class ConversationLead(BaseModel):
     facility_name: Optional[str] = None
     dialer_status: Optional[str] = None
     created_at: datetime
+    created_time: Optional[datetime] = None  # Meta Ads submission time (more accurate than created_at)
     # Additional fields for Lead Information modal (matches Power Dialer)
     state: Optional[str] = None
     sheet_name: Optional[str] = None
@@ -79,6 +84,7 @@ class ConversationSummary(BaseModel):
     last_message_at: Optional[datetime] = None
     unread_count: int = 0
     total_messages: int = 0
+    conversation_status: str = "new"  # "new" | "replied" | "no_reply"
 
 
 class ConversationListResponse(BaseModel):
@@ -90,26 +96,10 @@ class ConversationListResponse(BaseModel):
 # Stats schemas
 class MessengerStats(BaseModel):
     """Statistics for the messenger dashboard"""
-    total_messages_sent: int = 0
-    total_messages_received: int = 0
-    total_conversations: int = 0
-    unread_conversations: int = 0
-    pending_messages: int = 0
-    failed_messages: int = 0
-
-
-# SendBlue webhook payload
-class SendBlueWebhookPayload(BaseModel):
-    """Inbound message payload from SendBlue webhook"""
-    number: str  # From phone number
-    content: Optional[str] = None
-    media_url: Optional[str] = None
-    message_handle: Optional[str] = None
-    status: Optional[str] = None
-    date_sent: Optional[str] = None
-    date_updated: Optional[str] = None
-    error_code: Optional[int] = None
-    error_message: Optional[str] = None
+    messages_sent_today: int = 0
+    replies_received_today: int = 0
+    active_conversations: int = 0
+    pending_replies: int = 0
 
 
 # Send message response

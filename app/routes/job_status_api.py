@@ -5,12 +5,18 @@ WebSocket and REST endpoints for real-time job status tracking.
 Allows clients to monitor media generation progress in real-time.
 """
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException, Query
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException, Query, Depends
 from loguru import logger
 import json
 import asyncio
 from typing import Set
+from sqlalchemy.orm import Session
+
+from app.db.session import get_db
+from app.core.security import get_current_user
+from app.models.sqlalchemy_models import User
 from app.services.job_status_service import JobStatusService, JobStatus
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(prefix="/jobs", tags=["Job Status"])
 
@@ -118,7 +124,10 @@ async def websocket_endpoint(websocket: WebSocket, job_id: str):
 
 
 @router.get("/status/{job_id}")
-async def get_job_status(job_id: str):
+async def get_job_status(
+    job_id: str,
+    current_user: User = Depends(get_current_user),
+):
     """
     Get current status of a job via REST API.
 
@@ -140,7 +149,10 @@ async def get_job_status(job_id: str):
 
 
 @router.post("/cancel/{job_id}")
-async def cancel_job(job_id: str):
+async def cancel_job(
+    job_id: str,
+    current_user: User = Depends(get_current_user),
+):
     """
     Cancel a job.
 
@@ -177,7 +189,9 @@ async def cancel_job(job_id: str):
 
 
 @router.get("/active")
-async def get_active_jobs():
+async def get_active_jobs(
+    current_user: User = Depends(get_current_user),
+):
     """
     Get all currently active jobs.
 
@@ -190,7 +204,10 @@ async def get_active_jobs():
 
 
 @router.get("/user-jobs")
-async def get_user_jobs(limit: int = Query(20, ge=1, le=100)):
+async def get_user_jobs(
+    limit: int = Query(20, ge=1, le=100),
+    current_user: User = Depends(get_current_user),
+):
     """
     Get recent jobs for the current user.
 
@@ -200,8 +217,8 @@ async def get_user_jobs(limit: int = Query(20, ge=1, le=100)):
     Returns:
         List of recent job statuses
     """
-    # TODO: Add user authentication and filter by user_id
-    jobs = JobStatusService.get_user_jobs(user_id="all", limit=limit)
+    # Filter by authenticated user
+    jobs = JobStatusService.get_user_jobs(user_id=str(current_user.id), limit=limit)
 
     return {
         "jobs": jobs,

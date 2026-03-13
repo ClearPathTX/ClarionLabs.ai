@@ -1,9 +1,15 @@
 """
 Celery application configuration
 """
+import ssl
+
 from celery import Celery
 from celery.schedules import crontab
 from app.core.config import settings
+from app.core.sentry_config import init_sentry
+
+# Initialize Sentry for worker processes
+init_sentry()
 
 # Create Celery app
 celery_app = Celery(
@@ -21,30 +27,55 @@ celery_app = Celery(
         'app.workers.ben_eligibility_tasks',
         'app.workers.visual_grading_tasks',
         'app.workers.copy_learning_tasks',
-        'app.workers.outbound_calling_tasks',
         'app.workers.activity_tasks',
         'app.workers.meta_ml_tasks',
-        'app.workers.imessage_tasks',
+        'app.workers.call_notes_embedding_tasks',
+        'app.workers.mac_mini_polling_tasks',
+        'app.workers.meta_leads_sync_tasks',
+        'app.workers.connection_health_tasks',
+        'app.workers.meta_sync_health_tasks',
+        'app.workers.learning_quality_tasks',
+        'app.workers.insight_digest_tasks',
+        'app.workers.queue_depth_tasks',
+        'app.workers.trial_tasks',
+        'app.workers.org_data_backfill_tasks',
+        'app.workers.onboarding_email_tasks',
+        'app.workers.data_validation_tasks',
+        'app.workers.http_metrics_tasks',
+        'app.workers.task_failure_tasks',
+        'app.workers.db_pool_metrics_tasks',
     ]
 )
 
 # Celery configuration
-celery_app.conf.update(
-    task_serializer='json',
-    accept_content=['json'],
-    result_serializer='json',
-    timezone='UTC',
-    enable_utc=True,
-    task_track_started=True,
-    task_time_limit=30 * 60,  # 30 minutes max
-    task_soft_time_limit=25 * 60,  # 25 minutes soft limit
-)
+celery_config = {
+    'task_serializer': 'json',
+    'accept_content': ['json'],
+    'result_serializer': 'json',
+    'timezone': 'UTC',
+    'enable_utc': True,
+    'task_track_started': True,
+    'task_time_limit': 30 * 60,  # 30 minutes max
+    'task_soft_time_limit': 25 * 60,  # 25 minutes soft limit
+}
+
+# Enable SSL for Redis TLS (ElastiCache) — activates when broker URL uses rediss://
+if settings.CELERY_BROKER_URL.startswith("rediss://"):
+    celery_config["broker_use_ssl"] = {"ssl_cert_reqs": ssl.CERT_REQUIRED}
+    celery_config["redis_backend_use_ssl"] = {"ssl_cert_reqs": ssl.CERT_REQUIRED}
+
+celery_app.conf.update(**celery_config)
 
 # Scheduled tasks
 celery_app.conf.beat_schedule = {
     'measure-recommendation-outcomes': {
         'task': 'app.workers.recommendation_tasks.measure_recommendation_outcomes',
         'schedule': crontab(hour=3, minute=0),  # Run daily at 3 AM
+    },
+    'measure-group-outcomes': {
+        'task': 'app.workers.recommendation_tasks.measure_group_outcomes',
+        'schedule': crontab(hour=3, minute=5),  # Run daily at 3:05 AM (after individual measurement)
+        'options': {'expires': 3600}
     },
     'measure-manual-actions': {
         'task': 'app.workers.manual_action_tasks.measure_pending_manual_actions',
@@ -131,41 +162,6 @@ celery_app.conf.beat_schedule = {
         'options': {'expires': 7200}  # 2 hour expiry
     },
     # =========================================================================
-    # AI OUTBOUND CALLING SYSTEM TASKS
-    # =========================================================================
-    # Poll Google Sheets for new leads every 3 minutes
-    'outbound-poll-google-sheets': {
-        'task': 'app.workers.outbound_calling_tasks.poll_google_sheets',
-        'schedule': crontab(minute='*/3'),  # Every 3 minutes
-        'options': {'expires': 180}  # 3 minute expiry
-    },
-    # Process pending calls every minute
-    'outbound-process-pending-calls': {
-        'task': 'app.workers.outbound_calling_tasks.process_pending_calls',
-        'schedule': crontab(minute='*'),  # Every minute
-        'kwargs': {'batch_size': 10},
-        'options': {'expires': 60}  # 1 minute expiry
-    },
-    # Process callback queue every 5 minutes
-    'outbound-process-callbacks': {
-        'task': 'app.workers.outbound_calling_tasks.process_callbacks',
-        'schedule': crontab(minute='*/5'),  # Every 5 minutes
-        'kwargs': {'batch_size': 5},
-        'options': {'expires': 300}  # 5 minute expiry
-    },
-    # Update daily statistics every hour
-    'outbound-update-daily-stats': {
-        'task': 'app.workers.outbound_calling_tasks.update_daily_stats',
-        'schedule': crontab(minute=0),  # Every hour at :00
-        'options': {'expires': 3600}  # 1 hour expiry
-    },
-    # Reset daily phone call counts at midnight Eastern
-    'outbound-reset-daily-phone-counts': {
-        'task': 'app.workers.outbound_calling_tasks.reset_daily_phone_counts',
-        'schedule': crontab(hour=5, minute=0),  # 5 AM UTC = Midnight Eastern (winter)
-        'options': {'expires': 3600}
-    },
-    # =========================================================================
     # ACTIVITY MONITORING TASKS
     # =========================================================================
     # Batch insert queued activities every 30 seconds
@@ -210,32 +206,178 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(hour=10, minute=0),  # Daily at 10 AM
         'options': {'expires': 3600}  # 1 hour expiry
     },
-    # =========================================================================
-    # IMESSAGE MAC MINI FLEET TASKS
-    # =========================================================================
-    # Process message queue every minute (paced sending)
-    'imessage-process-queue': {
-        'task': 'app.workers.imessage_tasks.process_imessage_queue',
-        'schedule': crontab(minute='*'),  # Every minute
-        'kwargs': {'batch_size': 20},
-        'options': {'expires': 60}  # 1 minute expiry
+    # Back-fill actual lead outcomes into ml_predictions_log for A/B test significance
+    'backfill-ml-prediction-actuals': {
+        'task': 'backfill_ml_prediction_actuals',
+        'schedule': crontab(hour=5, minute=30),  # Daily at 5:30 AM (after data sync)
+        'kwargs': {'observation_days': 7, 'batch_size': 500},
+        'options': {'expires': 3600}
     },
-    # Poll Mac Minis for inbound messages every 2 minutes
-    'imessage-poll-inbound': {
-        'task': 'app.workers.imessage_tasks.poll_inbound_messages',
-        'schedule': crontab(minute='*/2'),  # Every 2 minutes
-        'options': {'expires': 120}  # 2 minute expiry
-    },
-    # Reset daily message counts at midnight Eastern (5 AM UTC)
-    'imessage-reset-daily-counts': {
-        'task': 'app.workers.imessage_tasks.reset_daily_message_counts',
-        'schedule': crontab(hour=5, minute=0),  # 5 AM UTC = Midnight Eastern
+    # =========================================================================
+    # CALL NOTES RAG/EMBEDDING TASKS
+    # =========================================================================
+    # Daily embedding of new call notes at 7 AM
+    'embed-new-call-notes-daily': {
+        'task': 'app.workers.call_notes_embedding_tasks.embed_new_call_notes_daily',
+        'schedule': crontab(hour=7, minute=0),  # Daily at 7 AM
         'options': {'expires': 3600}  # 1 hour expiry
     },
-    # Health check all Mac Minis every 5 minutes
-    'imessage-health-check': {
-        'task': 'app.workers.imessage_tasks.health_check_phones',
-        'schedule': crontab(minute='*/5'),  # Every 5 minutes
-        'options': {'expires': 300}  # 5 minute expiry
+    # =========================================================================
+    # MAC MINI IMESSAGE FLEET TASKS
+    # =========================================================================
+    # Poll Mac mini devices for incoming messages every 30 seconds
+    'mac-mini-poll-messages': {
+        'task': 'app.workers.mac_mini_polling_tasks.poll_incoming_messages',
+        'schedule': 30.0,  # Every 30 seconds
+        'options': {'expires': 30}
+    },
+    # Health check Mac mini fleet every 60 seconds
+    'mac-mini-health-check': {
+        'task': 'app.workers.mac_mini_polling_tasks.health_check_fleet',
+        'schedule': 60.0,  # Every 60 seconds
+        'options': {'expires': 60}
+    },
+    # Cleanup old health logs daily at 2 AM
+    'mac-mini-cleanup-health-logs': {
+        'task': 'app.workers.mac_mini_polling_tasks.cleanup_old_health_logs',
+        'schedule': crontab(hour=2, minute=0),  # Daily at 2 AM
+        'kwargs': {'days_to_keep': 7},
+        'options': {'expires': 3600}  # 1 hour expiry
+    },
+    # =========================================================================
+    # META LEAD ADS SYNC (replaces EC2 cron job)
+    # =========================================================================
+    # Sync leads from Meta Lead Ads every 3 minutes (page/form discovery cached 30 min)
+    'meta-leads-sync': {
+        'task': 'app.workers.meta_leads_sync_tasks.sync_meta_leads',
+        'schedule': 180.0,  # Every 3 minutes
+        'kwargs': {'days_back': 3},
+        'options': {'expires': 160}  # Expire before next run
+    },
+    # =========================================================================
+    # AI ANALYST INSIGHT DIGESTS
+    # =========================================================================
+    # Weekly performance digest for all active organizations (Monday 7 AM UTC)
+    'weekly-insight-digest': {
+        'task': 'app.workers.insight_digest_tasks.generate_weekly_digests',
+        'schedule': crontab(day_of_week=1, hour=7, minute=0),  # Monday 7 AM UTC
+        'options': {'expires': 7200}  # 2 hour expiry
+    },
+    # =========================================================================
+    # ML LEARNING QUALITY EVALUATION (Phase 6 — Task 6.1)
+    # =========================================================================
+    # Weekly quality check: compares acceptance rate + impact scores week-over-week.
+    # Runs Sunday 6:15 AM (after Stage 3 retraining at 5 AM, after copy weights at 6 AM).
+    'evaluate-learning-quality': {
+        'task': 'app.workers.learning_quality_tasks.evaluate_learning_quality',
+        'schedule': crontab(day_of_week=0, hour=6, minute=15),  # Weekly Sunday 6:15 AM
+        'options': {'expires': 3600}  # 1 hour expiry
+    },
+    # =========================================================================
+    # CONNECTION HEALTH MONITORING (Phase 7)
+    # =========================================================================
+    # Check all org connections for stale/failing/warning states every 6 hours
+    'check-connection-health': {
+        'task': 'app.workers.connection_health_tasks.check_all_connections',
+        'schedule': crontab(hour='*/6', minute=15),  # Every 6 hours at :15
+        'options': {'expires': 3600}  # 1 hour expiry
+    },
+    # Daily summary notification to org admins about failing connections
+    'notify-failing-connections': {
+        'task': 'app.workers.connection_health_tasks.notify_failing_connections',
+        'schedule': crontab(hour=9, minute=0),  # Daily at 9 AM UTC
+        'options': {'expires': 3600}
+    },
+    # =========================================================================
+    # META LEADS SYNC HEALTH MONITORING
+    # =========================================================================
+    # Check that the meta leads sync cron is running (every 15 minutes)
+    'check-meta-sync-health': {
+        'task': 'app.workers.meta_sync_health_tasks.check_meta_sync_health',
+        'schedule': crontab(minute='*/15'),
+        'options': {'expires': 600}
+    },
+    # =========================================================================
+    # QUEUE DEPTH MONITORING (CloudWatch custom metric for auto-scaling)
+    # =========================================================================
+    'publish-queue-depth': {
+        'task': 'app.workers.queue_depth_tasks.publish_queue_depth',
+        'schedule': 60.0,  # Every 60 seconds
+        'options': {'expires': 55}
+    },
+    # =========================================================================
+    # TRIAL ENFORCEMENT
+    # =========================================================================
+    # Daily check for expired trials — marks them as trial_expired and sends email
+    'check-trial-expirations': {
+        'task': 'check_trial_expirations',
+        'schedule': crontab(hour=8, minute=0),  # Daily at 8 AM UTC
+        'options': {'expires': 3600}
+    },
+    # Daily trial reminder emails (3 days left, 1 day left)
+    'send-trial-reminders': {
+        'task': 'send_trial_reminders',
+        'schedule': crontab(hour=8, minute=30),  # Daily at 8:30 AM UTC
+        'options': {'expires': 3600}
+    },
+    # =========================================================================
+    # ONBOARDING EMAIL DRIP SEQUENCE
+    # =========================================================================
+    # Daily onboarding emails for new orgs (Days 1, 3, 5, 7, 10)
+    'process-onboarding-drip-emails': {
+        'task': 'process_onboarding_drip_emails',
+        'schedule': crontab(hour=9, minute=0),  # Daily at 9 AM UTC
+        'options': {'expires': 3600}
+    },
+    # Demo data auto-reset (daily at 3:30 AM UTC)
+    'reset-demo-data-daily': {
+        'task': 'app.workers.demo_tasks.reset_demo_data_task',
+        'schedule': crontab(hour=3, minute=30),
+        'options': {'expires': 3600}
+    },
+    # Re-tag campaign_performance rows written by CPTS under the internal sentinel
+    # org_id so SaaS users can see them through RLS. Runs every 6 hours.
+    'retag-sentinel-campaign-performance': {
+        'task': 'app.workers.org_data_backfill_tasks.retag_sentinel_campaign_performance',
+        'schedule': crontab(hour='*/6', minute=45),
+        'options': {'expires': 3600}
+    },
+    # =========================================================================
+    # DATA QUALITY VALIDATION
+    # =========================================================================
+    # Daily check for duplicate (campaign_id, ad_group_id, date) rows in
+    # ad_group_performance — alerts via email if any are found. Runs at 6 AM UTC,
+    # before the AI Analyst peak usage window.
+    'check-google-ads-data-duplicates': {
+        'task': 'app.workers.data_validation_tasks.check_google_ads_data_duplicates',
+        'schedule': crontab(hour=6, minute=0),
+        'options': {'expires': 3600}
+    },
+    # =========================================================================
+    # HTTP LATENCY + ERROR RATE METRICS (CloudWatch)
+    # =========================================================================
+    'publish-http-metrics': {
+        'task': 'app.workers.http_metrics_tasks.publish_http_metrics',
+        'schedule': 60.0,
+        'options': {'expires': 55}
+    },
+    # =========================================================================
+    # CELERY TASK FAILURE METRICS (CloudWatch)
+    # =========================================================================
+    'publish-task-failure-metrics': {
+        'task': 'app.workers.task_failure_tasks.publish_task_failure_metrics',
+        'schedule': 60.0,
+        'options': {'expires': 55}
+    },
+    # =========================================================================
+    # DB POOL METRICS (CloudWatch)
+    # =========================================================================
+    'publish-db-pool-metrics': {
+        'task': 'app.workers.db_pool_metrics_tasks.publish_db_pool_metrics',
+        'schedule': 60.0,
+        'options': {'expires': 55}
     },
 }
+
+# Import task_failure signal handler so it registers at worker boot
+import app.workers.task_failure_tasks  # noqa: F401, E402

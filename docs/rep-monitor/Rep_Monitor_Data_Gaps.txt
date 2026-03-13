@@ -1,0 +1,323 @@
+================================================================================
+REP MONITOR - DATA GAP ANALYSIS
+================================================================================
+
+SHOWING: 18 Metrics (Session + Stats)
+AVAILABLE: 45+ Metrics (Across multiple tables)
+COVERAGE: ~40% of tracked data
+
+================================================================================
+DETAILED BREAKDOWN
+================================================================================
+
+1. REAL-TIME CALL DETAILS (RepActiveCallDB)
+   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   Database has 12 tracked fields per active call:
+
+   ✅ SHOWN:
+      • Active call count (aggregated)
+
+   ❌ MISSING:
+      • call_sid - Unique call ID
+      • from_number, to_number - Phone numbers
+      • status - Call state (dialing, ringing, answered, transferred, completed)
+      • started_at, answered_at, transferred_at, ended_at - Timestamps
+      • duration_seconds - How long the call lasted
+      • lead_name, lead_state, facility_name - Context about who's being called
+
+   IMPACT: Admins can see "5 active calls" but NOT:
+      - Who's on the phone
+      - How long they've been talking
+      - Where the call is going
+      - What facility it's for
+
+2. LEAD ASSIGNMENT & PERFORMANCE (PowerDialerLead - 100+ columns)
+   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   Database tracks full lead lifecycle per rep assignment:
+
+   ✅ SHOWN:
+      • None (zero lead metrics shown)
+
+   ❌ MISSING (Lead Status):
+      • How many leads: new, queued, calling, contacted, qualified, not_interested, invalid, duplicate
+      • assigned_rep_id - Which leads belong to this rep
+      • claimed_by_rep_id - Which leads did rep connect with
+
+   ❌ MISSING (Lead Attempts):
+      • attempts - How many times each lead called
+      • max_attempts - How many remaining retries
+      • last_call_at - When each lead was last called
+      • next_retry_at - When to call next
+      • last_outcome - no-answer, busy, voicemail, answered, failed
+
+   ❌ MISSING (Lead Quality):
+      • is_duplicate - Duplicates in the list
+      • blocked_at, blocked_reason - Blocked/DNC leads
+      • form_responses - Lead's answers to intake questions
+      • contact_name, contact_email - Full contact info
+
+   ❌ MISSING (Facility Assignment):
+      • facility_name - Which facility each lead is for
+      • facility_transfer_number - Where to transfer
+
+   IMPACT: Admins see "completed 12 calls" but NOT:
+      - How many leads are available (queue depth)
+      - Why calls ended (outcome breakdown)
+      - How many leads exhausted (max attempts reached)
+      - Which facilities are getting called
+      - Lead quality issues (duplicates, blocked)
+
+3. REP PROFILE & CONFIGURATION (User + FacilityRep)
+   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   Database tracks rep identity & assignments:
+
+   ✅ SHOWN:
+      • rep_name - Display name
+      • transfer_phone - Where calls go
+
+   ❌ MISSING:
+      • email - Rep's email address
+      • full_name - Rep's legal name
+      • role - Is rep or rep_admin?
+      • is_active - Is this rep active?
+      • last_login - When did they last login?
+      • created_at - Rep tenure (how long employed)
+
+   ❌ MISSING (Facility Assignments):
+      • facility_name - Which facilities is rep assigned to?
+      • assigned_at - When assigned
+      • assigned_by - Who assigned them
+
+   IMPACT: Admins see "Rep John Doe calling" but NOT:
+      - Their email for quick contact
+      - When they last logged in
+      - What facilities they're supposed to call
+      - How long they've worked here
+
+4. HISTORICAL CALL DATA (OutboundCall & OutboundCallAttempt)
+   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   Separate "outbound calling" system with detailed records:
+
+   ✅ SHOWN:
+      • None integrated with rep monitor
+
+   ❌ MISSING (Call Content):
+      • transcript - What was said
+      • summary - AI summary of call
+      • call_recording_url - Recording link
+      • disposition - qualified, not_qualified, callback, wrong_number
+      • analysis_results - AI analysis from Vapi
+
+   ❌ MISSING (Transfer Tracking):
+      • transferred - Did transfer happen?
+      • transfer_phone - Where transferred to
+      • transfer_status - success, failed, declined
+
+   ❌ MISSING (Call Timing):
+      • call_duration_seconds - How long call was
+      • attempt_count - How many attempts made
+
+   IMPACT: Can't see:
+      - Call quality metrics
+      - Transfer success/failure reasons
+      - Call recordings
+      - Why calls succeeded/failed
+
+5. MESSAGE DELIVERY (LeadMessage + SendBlue Integration)
+   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   Post-call SMS/iMessage follow-up tracking:
+
+   ✅ SHOWN:
+      • None
+
+   ❌ MISSING (SendBlue Messages):
+      • welcome_message_id - Message sent?
+      • welcome_message_sent_at - When sent
+      • welcome_message_status - sent, delivered, failed
+      • welcome_message_error - Delivery error
+
+   IMPACT: Can't see:
+      - How many leads got follow-up messages
+      - Message delivery success rate
+      - Failed messages needing retry
+
+6. CALCULATED/DERIVED METRICS NOT SHOWN
+   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   ❌ MISSING (Performance):
+      • Answer Rate = (answered calls / total attempts) %
+      • Time to Transfer = avg(duration_seconds from call start to transfer)
+      • Lead Engagement = (leads dialed / leads assigned) %
+      • Qualification Rate = (qualified leads / contacted leads) %
+
+   ❌ MISSING (Lead Management):
+      • Queue Depth = total leads assigned but not yet claimed
+      • Exhausted Leads = leads that hit max attempts
+      • Lead Source Quality = performance by: Facebook vs Instagram, campaign, form
+
+   ❌ MISSING (Facility Performance):
+      • Facilities Served = count of facilities this rep calls for
+      • Success by Facility = transfer rate per facility
+      • Lead Distribution = how many leads per facility assigned
+
+   ❌ MISSING (Time-Based):
+      • Peak Hours = when rep gets most calls answered
+      • Calls by Hour = breakdown of calls throughout day
+      • Off-Hours Activity = compliance check for calling rules
+
+   IMPACT: Can't analyze:
+      - Rep effectiveness (answer rate vs peers)
+      - Lead assignment quality
+      - Facility-specific performance
+      - Time patterns
+
+================================================================================
+VISUAL COMPARISON
+================================================================================
+
+CURRENTLY SHOWN IN REP MONITOR:
+─────────────────────────────────
+┌─────────────────────────────────┐
+│ Rep Name                        │
+│ Login: ✓ | Dialer: ✓           │
+│ Status: Running | Available: ✓ │
+│ Calls: 5 | Success: 80%        │
+│ Completed: 12 | Duration: 2h 15m
+└─────────────────────────────────┘
+        ↓
+    WHAT WE KNOW:
+    • Session is running
+    • 5 concurrent calls
+    • 12 completed today
+
+    WHAT WE DON'T KNOW:
+    ❌ Who are the 5 people on the phone with?
+    ❌ How long have they been talking?
+    ❌ Why are some calls not completing?
+    ❌ Which facilities are calling in?
+    ❌ What's in the queue (lead count)?
+    ❌ How many leads exhausted?
+    ❌ Answer rate, transfer success, etc?
+
+
+ENHANCED VIEW (WITH MISSING DATA):
+──────────────────────────────────
+┌──────────────────────────────────────────────┐
+│ Rep: John Doe (john@company.com)             │
+│ Facilities: Maple Moon, Forward Recovery     │
+│ Login: ✓ | Dialer: Running | Available      │
+├──────────────────────────────────────────────┤
+│ ACTIVE CALLS (5)         QUEUE (23 leads)    │
+│ ├─ Ringing: 2            ├─ New: 8          │
+│ ├─ Answered: 2           ├─ Queued: 12      │
+│ └─ Transferring: 1       ├─ Calling: 2      │
+│                          └─ Waiting: 1      │
+├──────────────────────────────────────────────┤
+│ TODAY'S PERFORMANCE      CURRENT CALLS       │
+│ ├─ Completed: 12         ├─ Lead: Sarah M.  │
+│ ├─ Transferred: 9        ├─ Phone: 305...   │
+│ ├─ No Answer: 3          ├─ Duration: 2:45  │
+│ ├─ Answer Rate: 75%      └─ Facility: MM    │
+│ ├─ Avg Duration: 3:20                       │
+│ └─ Session: 2h 15m                          │
+└──────────────────────────────────────────────┘
+        ↓
+    WHAT WE'D KNOW:
+    ✅ Exactly who's calling
+    ✅ Call duration & status
+    ✅ Queue depth (23 leads)
+    ✅ Lead status breakdown
+    ✅ Performance metrics
+    ✅ Facility context
+    ✅ Where calls are going
+    ✅ Answer rates & transfer success
+
+================================================================================
+IMPACT BY ROLE
+================================================================================
+
+FOR CALL CENTER MANAGERS:
+────────────────────────
+Today: Can see "John has 5 active calls, completed 12"
+Tomorrow: Can see ^^^ exactly, but need to ask:
+   "How many leads does John have available?"
+   "Why haven't all leads been called?"
+   "Which facility is getting more focus?"
+   "What's the answer rate?"
+
+With Full Data: See all metrics in dashboard without asking
+
+
+FOR ADMIN/COMPLIANCE:
+──────────────────────
+Today: Know calls are being made
+Tomorrow: Need to check:
+   "Are calls happening during allowed hours?"
+   "How many leads hit max attempts?"
+   "Are there duplicate leads in queue?"
+   "What's the facility-by-facility success rate?"
+
+With Full Data: Automated compliance reporting
+
+
+FOR REP PERFORMANCE REVIEW:
+──────────────────────────
+Today: Have only: total calls, transfers, no-answer
+Tomorrow: Could show:
+   ✅ Answer rate (vs peer average)
+   ✅ Transfer success rate
+   ✅ Average call duration
+   ✅ Lead engagement (% of assigned leads called)
+   ✅ Performance by facility
+   ✅ Peak performance times
+   ✅ Lead quality impact (duplicates, blocks)
+
+================================================================================
+ESTIMATED EFFORT TO CLOSE GAPS
+================================================================================
+
+QUICK WINS (1-2 hours each):
+────────────────────────────
+✓ Current Call Details Popup - Show who's on phone now
+✓ Lead Count by Status - Queue breakdown chart
+✓ Call Outcome Pie - Ringing/answered/transferred
+✓ Rep Email & Facilities - Profile tooltip
+
+MEDIUM EFFORT (3-4 hours each):
+───────────────────────────────
+✓ Call Duration Metrics - min, max, avg, median
+✓ Facility Performance Card - Success rate by facility
+✓ Expandable Row - Show all details for one rep
+✓ Answer Rate Calculation - answered/attempts %
+
+LARGER EFFORT (6+ hours):
+────────────────────────
+✓ Historical Call Transcripts - Search & view past calls
+✓ Message Delivery Dashboard - SendBlue metrics
+✓ Rep Benchmarking - Compare across all reps
+✓ Advanced Analytics - Detailed performance analysis
+
+================================================================================
+RECOMMENDATION: Start with 4 quick wins
+================================================================================
+
+PHASE 1 - NEXT 3 HOURS:
+1. ✓ Current Call Details Popup (click "Active Calls")
+2. ✓ Lead Queue Status Card (breakdown by status)
+3. ✓ Call Outcome Breakdown (ringing/answered/transferred)
+4. ✓ Rep Profile Info (email, facilities, last login)
+
+PHASE 2 - NEXT WEEK:
+5. ✓ Expandable row details
+6. ✓ Call duration metrics
+7. ✓ Facility performance breakdown
+
+PHASE 3 - LATER:
+8. ✓ Historical call search
+9. ✓ Advanced analytics
+
+Total Available Data:     45+ metrics
+Currently Shown:         18 metrics (40%)
+Quick Wins Would Add:    12+ metrics (67%)
+After Phase 1-3:         40+ metrics (89%)
+
+================================================================================

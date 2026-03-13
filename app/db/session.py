@@ -1,11 +1,17 @@
+from __future__ import annotations
+
+import contextvars
+import os
+
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import QueuePool
+from loguru import logger
 from app.core.config import settings
 
 # ============================================================================
-# Connection Pool Settings for Remote AWS RDS
+# Connection Pool Settings
 # - pool_size: Number of persistent connections to maintain
 # - max_overflow: Additional connections allowed when pool is exhausted
 # - pool_timeout: Seconds to wait for a connection from pool
@@ -14,9 +20,9 @@ from app.core.config import settings
 # ============================================================================
 POOL_SETTINGS = {
     "poolclass": QueuePool,
-    "pool_size": 10,           # Keep 10 connections ready
-    "max_overflow": 20,        # Allow up to 30 total (10 + 20)
-    "pool_timeout": 30,        # Wait up to 30s for connection
+    "pool_size": int(os.environ.get("DB_POOL_SIZE", "40")),
+    "max_overflow": int(os.environ.get("DB_MAX_OVERFLOW", "60")),
+    "pool_timeout": 10,        # Fail fast (10s) instead of blocking 30s — prevents cascading
     "pool_recycle": 1800,      # Recycle connections every 30 minutes
     "pool_pre_ping": True,     # Verify connection is alive
 }
@@ -29,7 +35,7 @@ POOL_SETTINGS = {
 # - statement_timeout: Kill queries running longer than 2 minutes (120000ms)
 # ============================================================================
 def set_pg_session_options(dbapi_conn, connection_record):
-    """Set PostgreSQL session options on each connection checkout."""
+    """Set PostgreSQL session options on each new connection."""
     cursor = dbapi_conn.cursor()
     # Terminate idle in transaction sessions after 5 minutes
     cursor.execute("SET idle_in_transaction_session_timeout = '300000'")
@@ -37,230 +43,191 @@ def set_pg_session_options(dbapi_conn, connection_record):
     cursor.execute("SET statement_timeout = '120000'")
     cursor.close()
 
-# ============================================================================
-# Marketing Data Database (clarion_postgres)
-# Contains: google_ads_data, keyword_performance, call_level_data, crm_enhancement
-# ============================================================================
-marketing_engine = create_engine(settings.DATABASE_URI, **POOL_SETTINGS)
-# Apply PostgreSQL session options to all connections
-event.listen(marketing_engine, "connect", set_pg_session_options)
-MarketingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=marketing_engine)
+
+def reset_role_on_checkout(dbapi_conn, connection_record, connection_proxy):
+    """
+    Reset PostgreSQL ROLE on every connection checkout from the pool.
+
+    Prevents stale SET ROLE app_user from leaking between sessions.
+    Without this, get_unscoped_session() can receive a connection that
+    still has RLS active from a previous request, causing queries to
+    return 0 rows instead of the full dataset.
+    """
+    cursor = dbapi_conn.cursor()
+    cursor.execute("RESET ROLE")
+    cursor.close()
 
 # ============================================================================
-# Application Data Database (clearpath_app_db)
-# Contains: users, conversations, messages, user_email_preferences,
-#           campaign_alerts, notifications
+# Consolidated Database (clarion_postgres)
+# All tables live in a single database after multi-tenant consolidation.
 # ============================================================================
-app_engine = create_engine(settings.APP_DATABASE_URI, **POOL_SETTINGS)
-# Apply PostgreSQL session options to all connections
-event.listen(app_engine, "connect", set_pg_session_options)
-AppSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=app_engine)
+engine = create_engine(settings.DATABASE_URI, **POOL_SETTINGS)
+event.listen(engine, "connect", set_pg_session_options)
+event.listen(engine, "checkout", reset_role_on_checkout)
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+
+# ============================================================================
+# Connection Pool Monitoring
+# Logs pool usage on checkout/checkin to detect exhaustion early.
+# ============================================================================
+@event.listens_for(engine, "checkout")
+def _on_checkout(dbapi_conn, connection_record, connection_proxy):
+    pool = engine.pool
+    checked_out = pool.checkedout()
+    total = pool.size() + pool.overflow()
+    if checked_out > pool.size():
+        logger.warning(f"[POOL] checkout: {checked_out}/{total} connections in use (overflow active)")
+
+
+@event.listens_for(engine, "checkin")
+def _on_checkin(dbapi_conn, connection_record):
+    pool = engine.pool
+    checked_out = pool.checkedout()
+    total = pool.size() + pool.overflow()
+    if checked_out > pool.size():
+        logger.warning(f"[POOL] checkin: {checked_out}/{total} connections still in use (overflow active)")
 
 # Base for SQLAlchemy models
 Base = declarative_base()
 
 # ============================================================================
-# Database Dependencies for FastAPI
+# RLS Context Variable
+# Set by TenantContext (tenant.py) before get_db() yields the session.
+# When set, get_db() activates RLS via SET ROLE + app.current_org_id.
+# When None, session runs as postgres superuser (bypasses RLS).
+# ============================================================================
+_current_org_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    '_current_org_id', default=None
+)
+
+# Track whether RLS role exists (checked once at startup)
+_rls_available: bool | None = None
+
+
+def _check_rls_available(db) -> bool:
+    """Check if the app_user role exists (migration 042 has run)."""
+    global _rls_available
+    if _rls_available is not None:
+        return _rls_available
+    try:
+        result = db.execute(text("SELECT 1 FROM pg_roles WHERE rolname = 'app_user'"))
+        _rls_available = result.scalar() is not None
+        if not _rls_available:
+            logger.warning("RLS role 'app_user' not found — running without RLS enforcement")
+    except Exception:
+        _rls_available = False
+    return _rls_available
+
+
+# ============================================================================
+# Database Dependency for FastAPI
 # ============================================================================
 
-def get_marketing_db():
+def activate_rls(db, org_id: str) -> bool:
     """
-    Get marketing database session (clarion_postgres).
+    Activate RLS on a db session for the given org_id.
 
-    Use this for routes that access:
-    - google_ads_data
-    - keyword_performance
-    - call_level_data
-    - crm_enhancement
-    - campaign_performance
-    - conversion_actions
+    Called by TenantContext after resolving the org. This must happen on
+    the SAME db session that the route handler uses (FastAPI caches get_db()
+    per request), because get_db() yields before TenantContext runs.
+
+    Returns True if RLS was activated, False otherwise.
+    """
+    if _check_rls_available(db):
+        db.execute(text("SET ROLE app_user"))
+        db.execute(text(f"SET app.current_org_id = '{org_id}'"))
+        return True
+    return False
+
+
+def get_db():
+    """
+    Get database session (clarion_postgres — consolidated single database).
+
+    RLS is activated later by TenantContext via activate_rls() on this same session.
+    RESET ROLE is always called in finally to ensure clean connection return to pool.
 
     Example:
         @router.get("/data")
-        async def get_data(db: Session = Depends(get_marketing_db)):
-            return db.query(GoogleAdsData).all()
+        async def get_data(db: Session = Depends(get_db)):
+            return db.query(SomeModel).all()
     """
-    db = MarketingSessionLocal()
+    db = SessionLocal()
     try:
         yield db
     finally:
+        try:
+            db.execute(text("RESET ROLE"))
+        except Exception:
+            pass
+        db.rollback()  # Explicitly rollback any uncommitted transaction
         db.close()
+
+
+def get_org_scoped_session(org_id: str):
+    """
+    Create a session for org-scoped worker tasks.
+
+    Activates RLS for the given org_id.
+
+    Usage in Celery workers:
+        db = get_org_scoped_session(org_id)
+        try:
+            leads = db.query(Lead).filter(Lead.organization_id == org_id).all()
+        finally:
+            db.close()
+    """
+    db = SessionLocal()
+    try:
+        if _check_rls_available(db):
+            db.execute(text("SET ROLE app_user"))
+            db.execute(text(f"SET app.current_org_id = '{org_id}'"))
+    except Exception as e:
+        logger.warning(f"Failed to set RLS for org {org_id}: {e}")
+    return db
 
 
 def get_app_db():
     """
-    Get application database session (clearpath_app_db).
+    Dedicated session for conversation/message persistence.
 
-    Use this for routes that access:
-    - users
-    - conversations
-    - messages
-    - user_email_preferences
-    - campaign_alerts
-    - notifications
+    Same database (clarion_postgres) as get_db(), but a separate session object
+    so that conversation CRUD transactions are isolated from the InsightsGenerator's
+    session. This prevents mid-flight commits/rollbacks on the marketing_db session
+    from corrupting or losing conversation saves.
+
+    Does NOT activate RLS — Conversation and Message rows are already filtered by
+    user_id in the query layer. No org-scoped SET ROLE needed here.
 
     Example:
-        @router.post("/login")
-        async def login(db: Session = Depends(get_app_db)):
-            return db.query(User).filter_by(email=email).first()
-    """
-    db = AppSessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
-
-
-# Backward compatibility - defaults to marketing DB
-def get_db():
-    """
-    [DEPRECATED] Use get_marketing_db() or get_app_db() instead.
-
-    This function is kept for backward compatibility and defaults to marketing database.
-    New code should explicitly use get_marketing_db() or get_app_db().
-    """
-    return get_marketing_db()
-
-
-# ============================================================================
-# RLS-Aware Database Sessions (Multi-Tenant)
-# ============================================================================
-
-def set_rls_context(db, organization_id: str = None, is_superuser: bool = False):
-    """
-    Set PostgreSQL session variables for Row Level Security.
-
-    This must be called at the start of each request to set the org context
-    for RLS policies to work correctly.
-
-    Args:
-        db: SQLAlchemy session
-        organization_id: UUID string of the current user's organization
-        is_superuser: If True, bypasses RLS (sees all data)
-    """
-    if organization_id:
-        db.execute(text(f"SET app.current_org_id = '{organization_id}'"))
-    else:
-        db.execute(text("SET app.current_org_id = ''"))
-
-    db.execute(text(f"SET app.is_superuser = '{str(is_superuser).lower()}'"))
-
-
-def get_marketing_db_with_rls(organization_id: str = None, is_superuser: bool = False):
-    """
-    Get marketing database session with RLS context set.
-
-    Usage:
-        @router.get("/leads")
-        async def get_leads(
-            current_user: User = Depends(get_current_user),
-            db: Session = Depends(lambda: get_marketing_db_with_rls(
-                current_user.organization_id,
-                current_user.is_superuser
-            ))
+        @router.post("/chat")
+        async def chat(
+            marketing_db: Session = Depends(get_db),
+            app_db: Session = Depends(get_app_db),
         ):
-            return db.query(PowerDialerLead).all()  # RLS filters automatically
+            ...
     """
-    db = MarketingSessionLocal()
+    db = SessionLocal()
     try:
-        set_rls_context(db, organization_id, is_superuser)
         yield db
     finally:
+        db.rollback()
         db.close()
 
 
-def get_app_db_with_rls(organization_id: str = None, is_superuser: bool = False):
+def get_unscoped_session():
     """
-    Get application database session with RLS context set.
+    Create a session for cross-org operations (ML learning, analytics aggregation).
+
+    Explicitly named to flag intentional bypass of tenant isolation.
+    No SET ROLE → runs as postgres → bypasses RLS.
+
+    Usage in Celery workers:
+        db = get_unscoped_session()
+        try:
+            all_data = db.query(Model).all()  # Cross-org intentionally
+        finally:
+            db.close()
     """
-    db = AppSessionLocal()
-    try:
-        set_rls_context(db, organization_id, is_superuser)
-        yield db
-    finally:
-        db.close()
-
-
-# ============================================================================
-# FastAPI Dependencies for RLS-Aware Sessions
-# ============================================================================
-
-class RLSMarketingDB:
-    """
-    FastAPI dependency that provides an RLS-aware marketing database session.
-
-    Usage in routes:
-        from app.db.session import RLSMarketingDB
-        from app.core.security import get_current_user
-
-        @router.get("/leads")
-        async def get_leads(
-            current_user: User = Depends(get_current_user),
-            rls_db: RLSMarketingDB = Depends()
-        ):
-            db = rls_db.get_session(current_user)
-            try:
-                return db.query(PowerDialerLead).all()
-            finally:
-                db.close()
-    """
-
-    def get_session(self, user):
-        """
-        Get a database session with RLS context set for the given user.
-
-        Args:
-            user: Authenticated user object with organization_id and is_superuser attributes
-        """
-        db = MarketingSessionLocal()
-        org_id = str(user.organization_id) if user.organization_id else None
-        is_superuser = getattr(user, 'is_superuser', False)
-        set_rls_context(db, org_id, is_superuser)
-        return db
-
-
-class RLSAppDB:
-    """
-    FastAPI dependency that provides an RLS-aware application database session.
-    """
-
-    def get_session(self, user):
-        """
-        Get a database session with RLS context set for the given user.
-        """
-        db = AppSessionLocal()
-        org_id = str(user.organization_id) if user.organization_id else None
-        is_superuser = getattr(user, 'is_superuser', False)
-        set_rls_context(db, org_id, is_superuser)
-        return db
-
-
-def get_rls_marketing_db(current_user):
-    """
-    Convenience function to get RLS-aware marketing DB session.
-
-    Usage:
-        @router.get("/leads")
-        async def get_leads(current_user: User = Depends(get_current_user)):
-            db = get_rls_marketing_db(current_user)
-            try:
-                return db.query(PowerDialerLead).all()
-            finally:
-                db.close()
-    """
-    db = MarketingSessionLocal()
-    org_id = str(current_user.organization_id) if current_user.organization_id else None
-    is_superuser = getattr(current_user, 'is_superuser', False)
-    set_rls_context(db, org_id, is_superuser)
-    return db
-
-
-def get_rls_app_db(current_user):
-    """
-    Convenience function to get RLS-aware app DB session.
-    """
-    db = AppSessionLocal()
-    org_id = str(current_user.organization_id) if current_user.organization_id else None
-    is_superuser = getattr(current_user, 'is_superuser', False)
-    set_rls_context(db, org_id, is_superuser)
-    return db
+    return SessionLocal()

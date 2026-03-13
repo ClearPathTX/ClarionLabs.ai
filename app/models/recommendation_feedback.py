@@ -17,6 +17,7 @@ class RecommendationFeedback(Base):
     __tablename__ = "recommendation_feedback"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     user_id = Column(Integer, nullable=False, index=True)  # FK removed to avoid cross-DB issues
     conversation_id = Column(Integer, nullable=True, index=True)  # FK removed
     message_id = Column(Integer, nullable=True)  # FK removed
@@ -25,6 +26,9 @@ class RecommendationFeedback(Base):
 
     # Source question that generated this recommendation
     source_question = Column(Text, nullable=True)  # The user's original question
+
+    # Group tracking — all recommendations from one Claude response share a group ID
+    recommendation_group_id = Column(String(36), nullable=True, index=True)
 
     # Recommendation details
     recommendation_type = Column(String(50), nullable=False, index=True)  # 'bid_adjustment', 'keyword_pause', 'budget_shift', etc.

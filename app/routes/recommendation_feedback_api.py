@@ -11,11 +11,12 @@ from pydantic import BaseModel
 from sqlalchemy import and_, func, text
 from sqlalchemy.orm import Session
 
-from app.core.security import get_current_user, get_current_organization, OrganizationContext
+from app.core.security import get_current_user
 from app.models.sqlalchemy_models import User
 from app.models.recommendation_feedback import RecommendationFeedback
-from app.db.session import get_marketing_db, set_rls_context
+from app.db.session import get_db
 from app.utils.ad_group_categorizer import categorize_recommendation_cost
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(prefix="/recommendations", tags=["Recommendation Feedback"])
 
@@ -53,6 +54,7 @@ class RecommendationResponse(BaseModel):
     campaign_id: int
     campaign_name: Optional[str]
     source_question: Optional[str]
+    recommendation_group_id: Optional[str] = None
     recommendation_type: str
     recommendation_text: str
     recommendation_data: Optional[dict]
@@ -97,14 +99,15 @@ class CreateRecommendationRequest(BaseModel):
     source_question: Optional[str] = None
     conversation_id: Optional[int] = None
     message_id: Optional[int] = None
+    recommendation_group_id: Optional[str] = None
 
 
 @router.post("/feedback", response_model=RecommendationResponse)
 async def create_recommendation(
     request: CreateRecommendationRequest,
-    org: OrganizationContext = Depends(get_current_organization),
-    db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Create a new recommendation for tracking
@@ -112,7 +115,6 @@ async def create_recommendation(
     This endpoint allows saving AI-generated recommendations to the database
     so users can track implementation and measure outcomes.
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         # Categorize ad group cost if available
         cost_category = categorize_recommendation_cost(
@@ -131,10 +133,12 @@ async def create_recommendation(
             recommendation_text=request.recommendation_text,
             recommendation_data=request.recommendation_data,
             confidence_score=request.confidence_score,
+            recommendation_group_id=request.recommendation_group_id,
             cost_category=cost_category,
             feedback_status='pending',
             created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow()
+            updated_at=datetime.utcnow(),
+            organization_id=ctx.org_id,
         )
 
         db.add(recommendation)
@@ -154,9 +158,9 @@ async def create_recommendation(
 @router.post("/feedback/implemented")
 async def mark_as_implemented(
     request: MarkImplementedRequest,
-    org: OrganizationContext = Depends(get_current_organization),
-    db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Mark a recommendation as implemented
@@ -164,7 +168,6 @@ async def mark_as_implemented(
     Captures current metrics as "before" baseline and sets status to 'measuring'.
     The background job will measure outcomes 7 days later.
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         # Get the recommendation
         recommendation = db.query(RecommendationFeedback).filter(
@@ -183,8 +186,8 @@ async def mark_as_implemented(
 
         # Capture current metrics as "before" baseline
         # Query campaign_performance for the last 7 days
-        from app.db.session import get_marketing_db, set_rls_context
-        marketing_db = next(get_marketing_db())
+        from app.db.session import get_db
+        marketing_db = next(get_db())
 
         seven_days_ago = datetime.now() - timedelta(days=7)
 
@@ -245,12 +248,11 @@ async def mark_as_implemented(
 @router.post("/feedback/rejected")
 async def reject_recommendation(
     request: RejectRecommendationRequest,
-    org: OrganizationContext = Depends(get_current_organization),
-    db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Mark a recommendation as rejected"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         recommendation = db.query(RecommendationFeedback).filter(
             RecommendationFeedback.id == request.recommendation_id,
@@ -282,12 +284,11 @@ async def reject_recommendation(
 async def rate_recommendation(
     recommendation_id: int,
     request: RateRecommendationRequest,
-    org: OrganizationContext = Depends(get_current_organization),
-    db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Add user rating to a recommendation"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         if not (1 <= request.rating <= 5):
             raise HTTPException(status_code=400, detail="Rating must be between 1 and 5")
@@ -321,9 +322,9 @@ async def rate_recommendation(
 async def save_decision(
     recommendation_id: int,
     request: SaveDecisionRequest,
-    org: OrganizationContext = Depends(get_current_organization),
-    db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Save user's decision on a recommendation
@@ -332,7 +333,6 @@ async def save_decision(
     which may differ from the AI recommendation. This data is used
     for ML learning to improve future recommendations.
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         recommendation = db.query(RecommendationFeedback).filter(
             RecommendationFeedback.id == recommendation_id,
@@ -371,9 +371,9 @@ async def list_recommendations(
     status: Optional[str] = Query(None),
     limit: int = Query(50, le=100),
     offset: int = Query(0),
-    org: OrganizationContext = Depends(get_current_organization),
-    db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     List recommendations with optional filters
@@ -382,12 +382,12 @@ async def list_recommendations(
     - campaign_id: Filter by campaign
     - status: Filter by feedback_status (pending, implemented, rejected, measuring)
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         logger.info(f"Listing recommendations for user {current_user.id} with filters: campaign_id={campaign_id}, status={status}, limit={limit}, offset={offset}")
 
         query = db.query(RecommendationFeedback).filter(
-            RecommendationFeedback.user_id == current_user.id
+            RecommendationFeedback.user_id == current_user.id,
+            RecommendationFeedback.organization_id == ctx.org_id,
         )
 
         if campaign_id:
@@ -415,12 +415,11 @@ async def list_recommendations(
 @router.get("/feedback/{recommendation_id}", response_model=RecommendationResponse)
 async def get_recommendation(
     recommendation_id: int,
-    org: OrganizationContext = Depends(get_current_organization),
-    db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get a specific recommendation by ID"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         recommendation = db.query(RecommendationFeedback).filter(
             RecommendationFeedback.id == recommendation_id,
@@ -441,9 +440,9 @@ async def get_recommendation(
 async def get_outcomes_summary(
     campaign_id: Optional[int] = Query(None),
     days: int = Query(30, description="Look back this many days"),
-    org: OrganizationContext = Depends(get_current_organization),
-    db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get summary of recommendation outcomes
@@ -453,12 +452,12 @@ async def get_outcomes_summary(
     - Success rate
     - Average improvement metrics
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         start_date = datetime.now() - timedelta(days=days)
 
         query = db.query(RecommendationFeedback).filter(
             RecommendationFeedback.user_id == current_user.id,
+            RecommendationFeedback.organization_id == ctx.org_id,
             RecommendationFeedback.created_at >= start_date
         )
 
@@ -521,15 +520,15 @@ async def get_outcomes_summary(
 async def get_top_performing_recommendations(
     limit: int = Query(10, le=50),
     campaign_id: Optional[int] = Query(None),
-    org: OrganizationContext = Depends(get_current_organization),
-    db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get top performing recommendations by impact score"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         query = db.query(RecommendationFeedback).filter(
             RecommendationFeedback.user_id == current_user.id,
+            RecommendationFeedback.organization_id == ctx.org_id,
             RecommendationFeedback.success == True,
             RecommendationFeedback.impact_score.isnot(None)
         )

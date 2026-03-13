@@ -14,7 +14,7 @@ from loguru import logger
 from app.models.sqlalchemy_models import (
     CampaignPerformance,
     KeywordPerformance,
-    GoogleAdsData,
+    AdGroupPerformance,
     CRMEnhancement
 )
 

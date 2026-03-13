@@ -2,6 +2,7 @@
  * Authentication API service
  */
 import { API_URL } from '../config'
+import { apiFetch } from './apiFetch'
 
 const API_BASE_URL = API_URL
 
@@ -19,8 +20,6 @@ export interface LoginResponse {
     full_name: string
     is_active: boolean
     role?: string
-    allowed_campaign_ids?: number[]
-    allowed_customer_ids?: string[]
     company_name?: string
     subscription_tier?: string
     subscription_status?: string
@@ -34,8 +33,6 @@ export interface User {
   full_name: string
   is_active: boolean
   role?: string
-  allowed_campaign_ids?: number[]
-  allowed_customer_ids?: string[]
   company_name?: string
   subscription_tier?: string
   subscription_status?: string
@@ -55,7 +52,7 @@ class AuthApiService {
    * Handles both internal and SaaS users
    */
   async login(email: string, password: string): Promise<LoginResponse> {
-    const response = await fetch(`${this.baseUrl}/login`, {
+    const response = await apiFetch(`${this.baseUrl}/login`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -101,7 +98,7 @@ class AuthApiService {
    * Register new user
    */
   async register(email: string, password: string, fullName: string): Promise<LoginResponse> {
-    const response = await fetch(`${this.baseUrl}/register`, {
+    const response = await apiFetch(`${this.baseUrl}/register`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -129,16 +126,28 @@ class AuthApiService {
 
   /**
    * Logout user
+   * Clears both internal and SaaS user data
    */
   logout(): void {
+    // Clear internal user data
     localStorage.removeItem(this.tokenKey)
     localStorage.removeItem(this.userKey)
+    // Clear SaaS user data
+    localStorage.removeItem('saas_token')
+    localStorage.removeItem('saas_user')
+    localStorage.removeItem('is_saas_user')
   }
 
   /**
    * Get current auth token
+   * Checks both internal (auth_token) and SaaS (saas_token) storage
    */
   getToken(): string | null {
+    // Check if SaaS user
+    if (localStorage.getItem('is_saas_user') === 'true') {
+      return localStorage.getItem('saas_token')
+    }
+    // Default to internal user token
     return localStorage.getItem(this.tokenKey)
   }
 
@@ -178,10 +187,11 @@ class AuthApiService {
 
   /**
    * Check if current user is admin
+   * SECURITY: Users must have explicit 'admin' role - no defaults
    */
   isAdmin(): boolean {
     const user = this.getUser()
-    return user?.role === 'admin' || !user?.role // Default to admin if role not set
+    return user?.role === 'admin' || user?.role === 'owner'
   }
 
   /**
@@ -217,16 +227,6 @@ class AuthApiService {
   }
 
   /**
-   * Get allowed campaign IDs for current user
-   */
-  getAllowedCampaignIds(): number[] | null {
-    const user = this.getUser()
-    if (!user) return null
-    if (this.isAdmin()) return null // Admins can see all
-    return user.allowed_campaign_ids || []
-  }
-
-  /**
    * Get current user info from API
    */
   async getCurrentUser(): Promise<User> {
@@ -235,7 +235,7 @@ class AuthApiService {
       throw new Error('Not authenticated')
     }
 
-    const response = await fetch(`${this.baseUrl}/me`, {
+    const response = await apiFetch(`${this.baseUrl}/me`, {
       headers: {
         'Authorization': `Bearer ${token}`,
       },
@@ -257,7 +257,7 @@ class AuthApiService {
       throw new Error('Not authenticated')
     }
 
-    const response = await fetch(`${this.baseUrl}/change-password`, {
+    const response = await apiFetch(`${this.baseUrl}/change-password`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -284,7 +284,7 @@ class AuthApiService {
       throw new Error('Not authenticated')
     }
 
-    const response = await fetch(`${this.baseUrl}/me`, {
+    const response = await apiFetch(`${this.baseUrl}/me`, {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
@@ -313,7 +313,7 @@ class AuthApiService {
    * Request password reset email
    */
   async forgotPassword(email: string): Promise<{ message: string }> {
-    const response = await fetch(`${this.baseUrl}/forgot-password`, {
+    const response = await apiFetch(`${this.baseUrl}/forgot-password`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -328,7 +328,7 @@ class AuthApiService {
    * Validate a password reset token
    */
   async validateResetToken(token: string): Promise<{ valid: boolean; email?: string }> {
-    const response = await fetch(`${this.baseUrl}/validate-reset-token`, {
+    const response = await apiFetch(`${this.baseUrl}/validate-reset-token`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -343,7 +343,7 @@ class AuthApiService {
    * Reset password using token
    */
   async resetPassword(token: string, newPassword: string): Promise<{ message: string }> {
-    const response = await fetch(`${this.baseUrl}/reset-password`, {
+    const response = await apiFetch(`${this.baseUrl}/reset-password`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -372,7 +372,7 @@ class AuthApiService {
       throw new Error('Not authenticated')
     }
 
-    const response = await fetch(`${this.baseUrl}/reps`, {
+    const response = await apiFetch(`${this.baseUrl}/reps`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -402,7 +402,7 @@ class AuthApiService {
       throw new Error('Not authenticated')
     }
 
-    const response = await fetch(`${this.baseUrl}/reps`, {
+    const response = await apiFetch(`${this.baseUrl}/reps`, {
       headers: {
         'Authorization': `Bearer ${token}`,
       },
@@ -425,7 +425,7 @@ class AuthApiService {
       throw new Error('Not authenticated')
     }
 
-    const response = await fetch(`${this.baseUrl}/reps/${repId}`, {
+    const response = await apiFetch(`${this.baseUrl}/reps/${repId}`, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -451,7 +451,7 @@ class AuthApiService {
       throw new Error('Not authenticated')
     }
 
-    const response = await fetch(`${this.baseUrl}/reps/${repId}`, {
+    const response = await apiFetch(`${this.baseUrl}/reps/${repId}`, {
       method: 'DELETE',
       headers: {
         'Authorization': `Bearer ${token}`,

@@ -20,17 +20,9 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     # Drop foreign key constraints that cause cross-DB issues
-    # Note: conversation_id and message_id FKs may not exist if 002 was run without them
-    conn = op.get_bind()
-    inspector = sa.inspect(conn)
-    fks = [fk['name'] for fk in inspector.get_foreign_keys('recommendation_feedback')]
-
-    if 'recommendation_feedback_user_id_fkey' in fks:
-        op.drop_constraint('recommendation_feedback_user_id_fkey', 'recommendation_feedback', type_='foreignkey')
-    if 'recommendation_feedback_conversation_id_fkey' in fks:
-        op.drop_constraint('recommendation_feedback_conversation_id_fkey', 'recommendation_feedback', type_='foreignkey')
-    if 'recommendation_feedback_message_id_fkey' in fks:
-        op.drop_constraint('recommendation_feedback_message_id_fkey', 'recommendation_feedback', type_='foreignkey')
+    op.drop_constraint('recommendation_feedback_user_id_fkey', 'recommendation_feedback', type_='foreignkey')
+    op.drop_constraint('recommendation_feedback_conversation_id_fkey', 'recommendation_feedback', type_='foreignkey')
+    op.drop_constraint('recommendation_feedback_message_id_fkey', 'recommendation_feedback', type_='foreignkey')
 
 
 def downgrade() -> None:

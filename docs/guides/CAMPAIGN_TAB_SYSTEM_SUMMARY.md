@@ -176,7 +176,7 @@ curl -X GET "http://localhost:8000/api/v1/notifications/campaigns/22396777377/de
 ┌─────────────────────────────────────────┐
 │  clarion_postgres (Marketing Data)      │
 │  ┌───────────────────────┐              │
-│  │  google_ads_data      │              │
+│  │  ad_group_performance      │              │
 │  │  ├─ campaign_id       │◄─────────┐   │
 │  │  ├─ campaign_name     │          │   │
 │  │  ├─ impressions       │          │   │

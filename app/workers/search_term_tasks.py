@@ -12,8 +12,9 @@ from celery import shared_task
 from loguru import logger
 from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
+from sqlalchemy import text
 
-from app.db.session import AppSessionLocal, MarketingSessionLocal
+from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 from app.ml.search_term_optimizer import SearchTermKeywordOptimizer
 from app.models.sqlalchemy_models import (
     SearchTermKeywordRecommendation,
@@ -21,6 +22,24 @@ from app.models.sqlalchemy_models import (
     CampaignPerformance,
     SearchTermPerformance,
 )
+
+
+def _resolve_org_context(db, campaign_id):
+    """Resolve organization_id and industry for a campaign.
+
+    Returns (organization_id, industry) or (None, None) if not found.
+    """
+    result = db.execute(text("""
+        SELECT cp.organization_id, o.industry
+        FROM campaign_performance cp
+        JOIN organizations o ON cp.organization_id = o.id
+        WHERE cp.campaign_id = :campaign_id
+        LIMIT 1
+    """), {"campaign_id": campaign_id})
+    row = result.fetchone()
+    if row:
+        return row[0], row[1]
+    return None, None
 
 
 @shared_task(bind=True, max_retries=1)
@@ -39,8 +58,8 @@ def optimize_search_terms_historical(self):
 
     Estimated Runtime: 5-15 minutes depending on data volume
     """
-    db = AppSessionLocal()
-    marketing_db = MarketingSessionLocal()
+    db = get_unscoped_session()
+    marketing_db = get_unscoped_session()
 
     try:
         logger.info("🔥 STARTING ONE-TIME HISTORICAL ANALYSIS - Processing ALL historical data")
@@ -76,10 +95,15 @@ def optimize_search_terms_historical(self):
             try:
                 logger.info(f"Analyzing campaign: {campaign_name} (ID: {campaign_id})")
 
+                # Resolve org context for tiered learnings
+                org_id, industry = _resolve_org_context(marketing_db, campaign_id)
+
                 # Initialize optimizer with NO lookback limit (365*2 = 730 days = 2 years)
                 optimizer = SearchTermKeywordOptimizer(
-                    campaign_id=campaign_id,
-                    lookback_days=730  # 2 years of history
+                    db=marketing_db,
+                    lookback_days=730,  # 2 years of history
+                    organization_id=org_id,
+                    industry=industry,
                 )
 
                 # Get historical data stats
@@ -155,8 +179,8 @@ def optimize_search_terms_weekly(self):
     4. Store recommendations in database
     5. Return summary of recommendations generated
     """
-    db = AppSessionLocal()
-    marketing_db = MarketingSessionLocal()
+    db = get_unscoped_session()
+    marketing_db = get_unscoped_session()
 
     try:
         logger.info("🚀 Starting weekly search term optimization task")
@@ -179,10 +203,15 @@ def optimize_search_terms_weekly(self):
             try:
                 logger.info(f"Processing campaign: {campaign_name} (ID: {campaign_id})")
 
+                # Resolve org context for tiered learnings
+                org_id, industry = _resolve_org_context(marketing_db, campaign_id)
+
                 # Initialize optimizer for this campaign
                 optimizer = SearchTermKeywordOptimizer(
-                    campaign_id=campaign_id,
-                    lookback_days=30
+                    db=marketing_db,
+                    lookback_days=30,
+                    organization_id=org_id,
+                    industry=industry,
                 )
 
                 # Score opportunities
@@ -243,8 +272,8 @@ def measure_search_term_recommendations(self):
     5. Update recommendation with measured results
     6. Calculate confidence adjustments for future recommendations
     """
-    db = AppSessionLocal()
-    marketing_db = MarketingSessionLocal()
+    db = get_unscoped_session()
+    marketing_db = get_unscoped_session()
 
     try:
         logger.info("📊 Starting recommendation measurement task")
@@ -330,7 +359,7 @@ def analyze_search_term_trends(self):
     4. Identify patterns in successful vs. unsuccessful recommendations
     5. Update analyzer state for learning
     """
-    db = AppSessionLocal()
+    db = get_unscoped_session()
 
     try:
         logger.info("📈 Starting search term trend analysis")

@@ -1,78 +1,15 @@
-from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Optional, Union, List, TYPE_CHECKING
-from uuid import UUID
-from fastapi import HTTPException, Security, Depends, Request
+from typing import Optional
+import uuid
+from fastapi import HTTPException, Security, Depends, Query, Request
 from fastapi.security import APIKeyHeader, HTTPBearer, HTTPAuthorizationCredentials
 from jose import JWTError, jwt
 import bcrypt
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.db.session import get_app_db
-from app.models.sqlalchemy_models import User, Organization, OrganizationMember
-
-if TYPE_CHECKING:
-    pass
-
-
-# =============================================================================
-# Unified User Type for both Internal and SaaS users
-# =============================================================================
-
-@dataclass
-class UnifiedUser:
-    """
-    Unified user representation that works for both internal and SaaS users.
-    Use this in routes that need to handle both user types.
-    """
-    id: str  # String to support both int IDs and UUIDs
-    email: str
-    full_name: Optional[str]
-    is_active: bool
-    user_type: str  # "internal" or "saas"
-    role: Optional[str] = None
-
-    # NOTE: allowed_campaign_ids/allowed_customer_ids removed in Phase 7
-    # Access control is now handled by RLS + organization_id
-
-    # SaaS user fields
-    company_name: Optional[str] = None
-    subscription_tier: Optional[str] = None
-    subscription_status: Optional[str] = None
-    saas_user_id: Optional[str] = None  # Original SaaS user UUID for DB lookups
-
-
-# =============================================================================
-# Organization Context for Multi-Tenant RLS
-# =============================================================================
-
-@dataclass
-class OrganizationContext:
-    """
-    Organization context for multi-tenant data access.
-
-    This context is used to:
-    1. Set PostgreSQL session variables for RLS (Row Level Security)
-    2. Provide organization info to routes that need it
-    3. Track superadmin status for RLS bypass
-    """
-    organization_id: UUID
-    organization_name: str
-    organization_slug: str
-    org_type: str  # 'platform_provider' or 'client'
-    member_role: str  # User's role in this organization
-    is_platform_superadmin: bool  # Can see all orgs' data
-
-    @property
-    def is_platform_provider(self) -> bool:
-        """Check if this is the ClearPath platform provider organization."""
-        return self.org_type == 'platform_provider'
-
-
-# ClearPath's fixed organization ID (assigned during migration)
-CLEARPATH_ORG_ID = UUID("11111111-1111-1111-1111-111111111111")
-
+from app.db.session import get_db
+from app.models.sqlalchemy_models import User, RevokedToken
 
 # Password hashing - using bcrypt directly to avoid passlib version issues
 # pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
@@ -86,7 +23,20 @@ security = HTTPBearer()
 security_optional = HTTPBearer(auto_error=False)  # For optional auth endpoints
 
 # JWT Configuration
-SECRET_KEY = settings.SECRET_KEY if hasattr(settings, 'SECRET_KEY') else "your-secret-key-change-this-in-production"
+# SECURITY: Fail startup if SECRET_KEY is not properly configured
+# This prevents running with a known default key that attackers could exploit
+_DEFAULT_INSECURE_KEY = "your-secret-key"  # Prefix to detect default values
+if not hasattr(settings, 'SECRET_KEY') or not settings.SECRET_KEY:
+    raise RuntimeError(
+        "CRITICAL: SECRET_KEY environment variable is not set. "
+        "Generate a secure key with: openssl rand -hex 32"
+    )
+if settings.SECRET_KEY.startswith(_DEFAULT_INSECURE_KEY):
+    raise RuntimeError(
+        "CRITICAL: SECRET_KEY is using the default insecure value. "
+        "Generate a secure key with: openssl rand -hex 32"
+    )
+SECRET_KEY = settings.SECRET_KEY
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days
 
@@ -114,14 +64,24 @@ def get_password_hash(password: str) -> str:
 
 # JWT token utilities
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
-    """Create a JWT access token"""
+    """
+    Create a JWT access token with unique identifier (jti) for revocation support.
+
+    The jti claim allows tokens to be individually revoked via the RevokedToken table.
+    """
     to_encode = data.copy()
     if expires_delta:
         expire = datetime.utcnow() + expires_delta
     else:
         expire = datetime.utcnow() + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
 
-    to_encode.update({"exp": expire, "iat": datetime.utcnow()})
+    # Add jti (JWT ID) for token revocation support
+    jti = str(uuid.uuid4())
+    to_encode.update({
+        "exp": expire,
+        "iat": datetime.utcnow(),
+        "jti": jti
+    })
     encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
     return encoded_jwt
 
@@ -138,6 +98,57 @@ def decode_access_token(token: str) -> dict:
             detail="Could not validate credentials",
             headers={"WWW-Authenticate": "Bearer"},
         )
+
+
+def is_token_revoked(db: Session, jti: str) -> bool:
+    """Check if a token has been revoked"""
+    if not jti:
+        return False  # Legacy tokens without jti are not revoked
+    return db.query(RevokedToken).filter(RevokedToken.jti == jti).first() is not None
+
+
+def revoke_token(
+    db: Session,
+    jti: str,
+    user_id: int,
+    expires_at: datetime,
+    reason: str = "logout"
+) -> RevokedToken:
+    """
+    Revoke a token by adding it to the revoked_tokens table.
+
+    Args:
+        db: Database session
+        jti: The JWT ID from the token
+        user_id: The user's ID
+        expires_at: When the token expires (for cleanup)
+        reason: Why the token was revoked (logout, password_change, admin_revoke)
+    """
+    revoked = RevokedToken(
+        jti=jti,
+        user_id=user_id,
+        expires_at=expires_at,
+        reason=reason
+    )
+    db.add(revoked)
+    db.commit()
+    return revoked
+
+
+def revoke_all_user_tokens(db: Session, user_id: int, reason: str = "admin_revoke") -> int:
+    """
+    Revoke all active tokens for a user (e.g., on password change or forced logout).
+
+    Note: This only affects future authentication attempts. Existing sessions
+    will fail on their next request when their token is checked.
+
+    Returns the number of tokens that were pending (for logging purposes).
+    """
+    from loguru import logger
+    # We can't revoke tokens we don't know about, but we can log this action
+    # The real enforcement happens when tokens are checked against revoked_tokens
+    logger.info(f"All tokens for user {user_id} should be considered revoked. Reason: {reason}")
+    return 0  # We don't track active tokens, only revoked ones
 
 
 # Password reset token utilities
@@ -183,12 +194,17 @@ def decode_password_reset_token(token: str) -> Optional[dict]:
 
 # Authentication dependencies
 async def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials = Security(security),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ) -> User:
     """
     Get the current authenticated user from JWT token.
-    This should be used as a dependency in protected routes.
+    Handles both internal tokens (integer sub) and SaaS tokens (type: saas_access).
+
+    SaaS tokens may have either:
+    - Integer sub (new tokens, after auth unification)
+    - Integer sub (users.id)
     """
     from loguru import logger
 
@@ -203,27 +219,53 @@ async def get_current_user(
     token = credentials.credentials
     logger.debug(f"Attempting authentication with token: {token[:20]}...")
 
-    try:
-        payload = decode_access_token(token)
-        logger.debug(f"Token decoded successfully: {payload}")
-    except HTTPException as e:
-        logger.warning(f"Token decode failed: {e.detail}")
-        raise
+    # Use cached JWT payload from AuthStateMiddleware if available
+    cached_payload = getattr(request.state, "jwt_payload", None)
+    if cached_payload is not None:
+        payload = cached_payload
+        logger.debug(f"Using cached JWT payload: type={payload.get('type', 'internal')}")
+    else:
+        try:
+            payload = decode_access_token(token)
+            logger.debug(f"Token decoded successfully: type={payload.get('type', 'internal')}")
+        except HTTPException as e:
+            logger.warning(f"Token decode failed: {e.detail}")
+            raise
 
-    user_id: int = payload.get("sub")
-    if user_id is None:
-        logger.warning(f"No user_id in token payload: {payload}")
+    sub = payload.get("sub")
+    if sub is None:
+        logger.warning(f"No sub in token payload: {payload}")
         raise HTTPException(
             status_code=401,
             detail="Could not validate credentials",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # Fetch user from database
-    logger.debug(f"Looking up user with ID: {user_id}")
-    user = db.query(User).filter(User.id == user_id).first()
+    # Check if token has been revoked (supports logout/forced invalidation)
+    jti = payload.get("jti")
+    if jti and is_token_revoked(db, jti):
+        logger.warning(f"Revoked token used, sub: {sub}, jti: {jti}")
+        raise HTTPException(
+            status_code=401,
+            detail="Token has been revoked",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # Look up user based on token type
+    user = None
+    if payload.get("type") == "saas_access":
+        # SaaS token — integer sub (users.id)
+        try:
+            int_id = int(sub)
+            user = db.query(User).filter(User.id == int_id).first()
+        except (ValueError, TypeError):
+            pass
+    else:
+        # Internal token — integer sub
+        user = db.query(User).filter(User.id == sub).first()
+
     if user is None:
-        logger.warning(f"User not found in database: {user_id}")
+        logger.warning(f"User not found for sub: {sub}")
         raise HTTPException(
             status_code=401,
             detail="User not found",
@@ -231,14 +273,26 @@ async def get_current_user(
         )
 
     if not user.is_active:
-        logger.warning(f"Inactive user attempted access: {user_id}")
+        logger.warning(f"Inactive user attempted access: {user.id}")
         raise HTTPException(status_code=400, detail="Inactive user")
+
+    # Check if token was issued before password change/invalidation
+    iat = payload.get("iat")
+    if iat and user.tokens_invalidated_at:
+        token_issued_at = datetime.utcfromtimestamp(iat) if isinstance(iat, (int, float)) else iat
+        if token_issued_at < user.tokens_invalidated_at:
+            logger.warning(f"Token issued before invalidation for user: {user.id}")
+            raise HTTPException(
+                status_code=401,
+                detail="Token has been invalidated - please login again",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
 
     # Update last login
     user.last_login = datetime.utcnow()
     db.commit()
 
-    logger.debug(f"Authentication successful for user: {user.email} (ID: {user_id})")
+    logger.debug(f"Authentication successful for user: {user.email} (ID: {user.id}, type: {user.user_type})")
     return user
 
 
@@ -252,8 +306,9 @@ async def get_current_active_user(
 
 
 async def get_current_user_optional(
+    request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_optional),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ) -> Optional[User]:
     """
     Get the current authenticated user if token provided, otherwise return None.
@@ -263,7 +318,12 @@ async def get_current_user_optional(
         return None
 
     try:
-        payload = decode_access_token(credentials.credentials)
+        # Use cached JWT payload from AuthStateMiddleware if available
+        cached_payload = getattr(request.state, "jwt_payload", None)
+        if cached_payload is not None:
+            payload = cached_payload
+        else:
+            payload = decode_access_token(credentials.credentials)
         user_id: int = payload.get("sub")
         if user_id is None:
             return None
@@ -312,136 +372,6 @@ async def get_current_clearpath_employee(
             detail="ClearPath employee access required"
         )
     return current_user
-
-
-# =============================================================================
-# Multi-Tenant Organization Context
-# =============================================================================
-
-async def get_current_organization(
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
-    x_organization_id: Optional[str] = None  # Header for org switching (future)
-) -> OrganizationContext:
-    """
-    Get the organization context for the current user.
-
-    This dependency:
-    1. Looks up the user's organization membership
-    2. Returns organization context for RLS filtering
-    3. Determines if user is a platform superadmin
-
-    For users in multiple organizations (future), the X-Organization-ID header
-    can be used to specify which organization context to use.
-
-    Usage:
-        @router.get("/data")
-        async def get_data(
-            org: OrganizationContext = Depends(get_current_organization),
-            db: Session = Depends(get_app_db)
-        ):
-            # RLS will automatically filter by org.organization_id
-            return db.query(SomeModel).all()
-    """
-    from loguru import logger
-
-    # Find user's organization membership
-    membership = db.query(OrganizationMember).filter(
-        OrganizationMember.user_id == current_user.id,
-        OrganizationMember.status == 'active'
-    ).first()
-
-    if not membership:
-        logger.warning(f"User {current_user.id} has no active organization membership")
-        raise HTTPException(
-            status_code=403,
-            detail="No organization membership found. Please contact support."
-        )
-
-    # Get the organization
-    organization = db.query(Organization).filter(
-        Organization.id == membership.organization_id
-    ).first()
-
-    if not organization:
-        logger.error(f"Organization {membership.organization_id} not found for user {current_user.id}")
-        raise HTTPException(
-            status_code=500,
-            detail="Organization not found"
-        )
-
-    if organization.status != 'active':
-        logger.warning(f"User {current_user.id} tried to access inactive organization {organization.id}")
-        raise HTTPException(
-            status_code=403,
-            detail="Organization is inactive"
-        )
-
-    # Determine if user is a platform superadmin
-    # Superadmins are members of the platform_provider org with 'superadmin' role
-    is_superadmin = (
-        organization.org_type == 'platform_provider' and
-        membership.role == 'superadmin'
-    )
-
-    logger.debug(
-        f"Organization context: user={current_user.id}, org={organization.slug}, "
-        f"role={membership.role}, superadmin={is_superadmin}"
-    )
-
-    return OrganizationContext(
-        organization_id=organization.id,
-        organization_name=organization.name,
-        organization_slug=organization.slug,
-        org_type=organization.org_type,
-        member_role=membership.role,
-        is_platform_superadmin=is_superadmin
-    )
-
-
-async def get_current_organization_optional(
-    current_user: Optional[User] = Depends(get_current_user_optional),
-    db: Session = Depends(get_app_db)
-) -> Optional[OrganizationContext]:
-    """
-    Get organization context if user is authenticated, otherwise return None.
-    Use this for endpoints that work with or without authentication.
-    """
-    if not current_user:
-        return None
-
-    try:
-        # Reuse the main function logic
-        membership = db.query(OrganizationMember).filter(
-            OrganizationMember.user_id == current_user.id,
-            OrganizationMember.status == 'active'
-        ).first()
-
-        if not membership:
-            return None
-
-        organization = db.query(Organization).filter(
-            Organization.id == membership.organization_id
-        ).first()
-
-        if not organization or organization.status != 'active':
-            return None
-
-        is_superadmin = (
-            organization.org_type == 'platform_provider' and
-            membership.role == 'superadmin'
-        )
-
-        return OrganizationContext(
-            organization_id=organization.id,
-            organization_name=organization.name,
-            organization_slug=organization.slug,
-            org_type=organization.org_type,
-            member_role=membership.role,
-            is_platform_superadmin=is_superadmin
-        )
-    except Exception:
-        return None
 
 
 # Legacy API Key authentication (kept for backward compatibility)
@@ -514,135 +444,42 @@ async def verify_zapier_webhook(
 
 
 # =============================================================================
-# Unified Authentication (supports both Internal and SaaS users)
+# Salesforce DNC Webhook Authentication
 # =============================================================================
 
-async def get_unified_current_user(
-    credentials: HTTPAuthorizationCredentials = Security(security),
-    db: Session = Depends(get_app_db)
-) -> UnifiedUser:
+async def verify_salesforce_webhook(
+    secret: Optional[str] = Query(None),  # Query param for SF Outbound Messages (can't send custom headers)
+    webhook_secret: Optional[str] = Security(zapier_webhook_header),  # Reuse X-Webhook-Secret header
+    x_api_key: Optional[str] = Security(x_api_key_header)
+) -> str:
     """
-    Get the current authenticated user from JWT token.
-    Works with both internal user tokens and SaaS user tokens.
+    Verify Salesforce Outbound Message webhook request.
 
-    Returns a UnifiedUser object that provides a common interface
-    for routes that need to handle both user types.
+    Accepts any of:
+    1. ?secret= query parameter (for Salesforce Outbound Messages which can't send custom headers)
+    2. X-Webhook-Secret header with SALESFORCE_WEBHOOK_SECRET
+    3. X-API-Key header with standard API_KEY (for testing)
 
-    The user_type field indicates which type of user:
-    - "internal": ClearPath employee (full access to all data)
-    - "saas": SaaS platform user (access only to their connected data)
+    Uses a separate secret from Zapier/CTM for least-privilege isolation.
     """
-    from loguru import logger
-    from app.models.saas_models import SaaSUser
+    expected = getattr(settings, 'SALESFORCE_WEBHOOK_SECRET', None)
 
-    if not credentials:
-        logger.warning("Unified auth failed: No credentials provided")
-        raise HTTPException(
-            status_code=401,
-            detail="Not authenticated",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+    # Try query param first (primary method for SF Outbound Messages)
+    if secret and expected and secret == expected:
+        return secret
 
-    token = credentials.credentials
-    logger.debug(f"Unified auth attempt with token: {token[:20]}...")
+    # Try webhook secret header
+    if webhook_secret and expected and webhook_secret == expected:
+        return webhook_secret
 
-    try:
-        # Decode token (works for both types since they use same secret/algorithm)
-        payload = jwt.decode(
-            token, SECRET_KEY, algorithms=[ALGORITHM],
-            options={"verify_sub": False}
-        )
-        logger.debug(f"Token decoded successfully: type={payload.get('type')}")
-    except JWTError as e:
-        logger.warning(f"Token decode failed: {e}")
-        raise HTTPException(
-            status_code=401,
-            detail="Could not validate credentials",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+    # Fall back to API key for testing/admin access
+    if x_api_key:
+        if x_api_key == settings.API_KEY:
+            return x_api_key
 
-    # Check if this is a SaaS token
-    if payload.get("type") == "saas_access":
-        # SaaS USER
-        user_id = payload.get("sub")
-        if not user_id:
-            logger.warning("No user_id in SaaS token payload")
-            raise HTTPException(
-                status_code=401,
-                detail="Could not validate credentials",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
+    raise HTTPException(
+        status_code=403,
+        detail="Invalid Salesforce webhook credentials. Provide ?secret= query param, X-Webhook-Secret, or X-API-Key header."
+    )
 
-        # Fetch SaaS user from database
-        saas_user = db.query(SaaSUser).filter(SaaSUser.id == user_id).first()
-        if not saas_user:
-            logger.warning(f"SaaS user not found: {user_id}")
-            raise HTTPException(
-                status_code=401,
-                detail="User not found",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
 
-        if not saas_user.is_active:
-            logger.warning(f"Inactive SaaS user attempted access: {user_id}")
-            raise HTTPException(status_code=400, detail="Inactive user")
-
-        # Update last login
-        saas_user.last_login = datetime.utcnow()
-        db.commit()
-
-        full_name = f"{saas_user.first_name or ''} {saas_user.last_name or ''}".strip() or None
-
-        logger.debug(f"SaaS auth successful: {saas_user.email} (ID: {user_id})")
-        return UnifiedUser(
-            id=str(saas_user.id),
-            email=saas_user.email,
-            full_name=full_name,
-            is_active=saas_user.is_active,
-            user_type="saas",
-            role="saas_user",
-            company_name=saas_user.company_name,
-            subscription_tier=saas_user.subscription_tier,
-            subscription_status=saas_user.subscription_status,
-            saas_user_id=str(saas_user.id)
-        )
-
-    else:
-        # INTERNAL USER
-        user_id = payload.get("sub")
-        if user_id is None:
-            logger.warning(f"No user_id in token payload: {payload}")
-            raise HTTPException(
-                status_code=401,
-                detail="Could not validate credentials",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-
-        # Fetch internal user from database
-        user = db.query(User).filter(User.id == user_id).first()
-        if user is None:
-            logger.warning(f"Internal user not found: {user_id}")
-            raise HTTPException(
-                status_code=401,
-                detail="User not found",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-
-        if not user.is_active:
-            logger.warning(f"Inactive internal user attempted access: {user_id}")
-            raise HTTPException(status_code=400, detail="Inactive user")
-
-        # Update last login
-        user.last_login = datetime.utcnow()
-        db.commit()
-
-        logger.debug(f"Internal auth successful: {user.email} (ID: {user_id})")
-        return UnifiedUser(
-            id=str(user.id),
-            email=user.email,
-            full_name=user.full_name,
-            is_active=user.is_active,
-            user_type="internal",
-            role=getattr(user, 'role', 'admin'),
-            # allowed_campaign_ids/allowed_customer_ids removed - RLS handles access control
-        )

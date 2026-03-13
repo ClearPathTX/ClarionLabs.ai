@@ -5,6 +5,7 @@ Extracts implicit context from conversation history to support follow-up queries
 like "what about last month?" or "how about Flagler?"
 """
 
+import functools
 import re
 from typing import Dict, List, Optional, Any, TYPE_CHECKING, Pattern
 from dataclasses import dataclass, field
@@ -21,8 +22,12 @@ if TYPE_CHECKING:
 # These functions prevent false positives from substring matching.
 # E.g., "it" should not match "Twitter", "high" should not match "highlight"
 
-# Cache for compiled regex patterns (performance optimization)
-_WORD_BOUNDARY_CACHE: Dict[str, Pattern] = {}
+@functools.lru_cache(maxsize=512)
+def _compile_word_boundary_pattern(keyword: str) -> Pattern:
+    """Compile and cache a word-boundary regex for the given keyword (LRU, max 512 entries)."""
+    if ' ' in keyword:
+        return re.compile(re.escape(keyword), re.IGNORECASE)
+    return re.compile(r'\b' + re.escape(keyword) + r'\b', re.IGNORECASE)
 
 
 def _word_boundary_match(keyword: str, text: str) -> bool:
@@ -31,23 +36,8 @@ def _word_boundary_match(keyword: str, text: str) -> bool:
 
     Uses word boundaries (\\b) to avoid substring false positives.
     E.g., "it" won't match "Twitter", "high" won't match "highlight"
-
-    Args:
-        keyword: The keyword to search for
-        text: The text to search in
-
-    Returns:
-        True if keyword found as whole word, False otherwise
     """
-    if keyword not in _WORD_BOUNDARY_CACHE:
-        # Multi-word phrases can use exact match, single words need boundaries
-        if ' ' in keyword:
-            pattern = re.compile(re.escape(keyword), re.IGNORECASE)
-        else:
-            pattern = re.compile(r'\b' + re.escape(keyword) + r'\b', re.IGNORECASE)
-        _WORD_BOUNDARY_CACHE[keyword] = pattern
-
-    return bool(_WORD_BOUNDARY_CACHE[keyword].search(text))
+    return bool(_compile_word_boundary_pattern(keyword).search(text))
 
 
 def _any_word_boundary_match(keywords: List[str], text: str) -> bool:
@@ -75,6 +65,7 @@ class ConversationContext:
     last_include_demographics: bool = False
     last_include_creatives: bool = False
     turn_count: int = 0
+    last_data_summary: Optional[Dict] = None  # Compact summary of data from previous turn
 
     def to_dict(self) -> Dict:
         """Convert to dictionary."""
@@ -87,6 +78,7 @@ class ConversationContext:
             "last_include_demographics": self.last_include_demographics,
             "last_include_creatives": self.last_include_creatives,
             "turn_count": self.turn_count,
+            "last_data_summary": self.last_data_summary,
         }
 
     def has_context(self) -> bool:
@@ -539,3 +531,291 @@ class ConversationContextExtractor:
         if parts:
             return "Previous context: " + " | ".join(parts)
         return "No previous context"
+
+    # =========================================================================
+    # Multi-Turn Data Memory (Task 3.3)
+    # =========================================================================
+
+    @staticmethod
+    def build_data_summary(comprehensive_data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Build a compact summary of the data returned in the current turn.
+
+        This summary is stored in ConversationContext.last_data_summary so
+        follow-up queries can reference what was discussed previously.
+
+        The summary is intentionally compact (<500 tokens) to fit in context.
+        """
+        summary: Dict[str, Any] = {}
+
+        # Campaign names shown
+        for key in ("campaign_performance", "ad_group_performance"):
+            if key in comprehensive_data and comprehensive_data[key]:
+                campaigns = comprehensive_data[key]
+                if isinstance(campaigns, list):
+                    names = list({c.get("campaign_name", "Unknown") for c in campaigns if c.get("campaign_name")})
+                    summary["campaigns_shown"] = names[:20]
+                    summary["campaign_count"] = len(campaigns)
+
+        # Keywords shown
+        if "keyword_performance" in comprehensive_data and comprehensive_data["keyword_performance"]:
+            kws = comprehensive_data["keyword_performance"]
+            summary["keywords_shown"] = [k.get("keyword_text", "") for k in kws[:20]]
+            summary["keyword_count"] = len(kws)
+
+        # Search terms shown
+        if "search_term_performance" in comprehensive_data and comprehensive_data["search_term_performance"]:
+            sts = comprehensive_data["search_term_performance"]
+            # Top 10 by cost for quick reference
+            top_by_cost = sorted(sts, key=lambda x: x.get("cost", 0), reverse=True)[:10]
+            summary["top_search_terms_by_spend"] = [
+                {"term": t["search_term"], "cost": t.get("cost", 0), "conversions": t.get("conversions", 0)}
+                for t in top_by_cost
+            ]
+            # Top 10 zero-conversion (wasteful)
+            wasteful = [t for t in sts if t.get("conversions", 0) == 0 and t.get("cost", 0) > 0]
+            wasteful.sort(key=lambda x: x.get("cost", 0), reverse=True)
+            if wasteful:
+                summary["wasteful_search_terms"] = [
+                    {"term": t["search_term"], "cost": t.get("cost", 0)}
+                    for t in wasteful[:10]
+                ]
+            summary["search_term_count"] = len(sts)
+
+        # Call data summary
+        if "call_data" in comprehensive_data and comprehensive_data["call_data"]:
+            cd = comprehensive_data["call_data"]
+            if isinstance(cd, dict):
+                summary["call_summary"] = {
+                    "total_calls": cd.get("total_calls", 0),
+                    "avg_duration": cd.get("average_duration_seconds", 0),
+                    "outcomes": cd.get("call_outcomes", {}),
+                }
+
+        # CRM/lead summary
+        if "crm_data" in comprehensive_data and comprehensive_data["crm_data"]:
+            crm = comprehensive_data["crm_data"]
+            if isinstance(crm, dict):
+                summary["crm_summary"] = {
+                    "total_leads": crm.get("total_leads", 0),
+                    "admitted": crm.get("admitted", 0),
+                    "admission_rate": crm.get("admission_rate", 0),
+                    "vob_rate": crm.get("vob_verification_rate", 0),
+                }
+
+        # Admit attribution summary
+        if "admit_attribution" in comprehensive_data and comprehensive_data["admit_attribution"]:
+            attr = comprehensive_data["admit_attribution"]
+            if isinstance(attr, dict):
+                summary["attribution_summary"] = attr.get("totals", {})
+
+        # Overall summary metrics
+        if "summary" in comprehensive_data:
+            s = comprehensive_data["summary"]
+            summary["overall_metrics"] = {
+                k: v for k, v in s.items()
+                if isinstance(v, (int, float, str))
+            }
+
+        # Ad groups shown
+        if "ad_group_performance" in comprehensive_data and comprehensive_data["ad_group_performance"]:
+            ags = comprehensive_data["ad_group_performance"]
+            summary["ad_groups_shown"] = [ag.get("ad_group_name", "") for ag in ags[:15]]
+
+        # Meta campaigns/ads (when Meta data is nested)
+        if "meta_data" in comprehensive_data:
+            meta = comprehensive_data["meta_data"]
+            if isinstance(meta, dict):
+                if meta.get("campaigns"):
+                    summary["meta_campaigns_shown"] = [c.get("name", "") for c in meta["campaigns"][:15]]
+                if meta.get("ads"):
+                    summary["meta_ads_shown"] = [a.get("name", "") for a in meta["ads"][:15]]
+
+        return summary
+
+    @staticmethod
+    def format_data_summary_for_prompt(data_summary: Optional[Dict]) -> str:
+        """
+        Format the previous turn's data summary into a prompt section.
+
+        This is injected into follow-up queries so Claude knows what data
+        was discussed in the previous turn.
+        """
+        if not data_summary:
+            return ""
+
+        parts = ["## Previous Turn Data Context"]
+        parts.append("The following data was shown in the previous response:\n")
+
+        if "campaigns_shown" in data_summary:
+            parts.append(f"- **Campaigns discussed:** {', '.join(data_summary['campaigns_shown'][:10])}")
+            if data_summary.get("campaign_count", 0) > 10:
+                parts.append(f"  ({data_summary['campaign_count']} total)")
+
+        if "keywords_shown" in data_summary:
+            parts.append(f"- **Keywords shown:** {', '.join(data_summary['keywords_shown'][:10])}")
+            if data_summary.get("keyword_count", 0) > 10:
+                parts.append(f"  ({data_summary['keyword_count']} total)")
+
+        if "top_search_terms_by_spend" in data_summary:
+            terms = data_summary["top_search_terms_by_spend"]
+            term_strs = [f'"{t["term"]}" (${t["cost"]:.2f})' for t in terms[:5]]
+            parts.append(f"- **Top search terms by spend:** {', '.join(term_strs)}")
+            if data_summary.get("search_term_count", 0) > 5:
+                parts.append(f"  ({data_summary['search_term_count']} total search terms)")
+
+        if "wasteful_search_terms" in data_summary:
+            w = data_summary["wasteful_search_terms"]
+            w_strs = [f'"{t["term"]}" (${t["cost"]:.2f} wasted)' for t in w[:5]]
+            parts.append(f"- **Wasteful terms (0 conversions):** {', '.join(w_strs)}")
+
+        if "call_summary" in data_summary:
+            cs = data_summary["call_summary"]
+            parts.append(
+                f"- **Calls:** {cs.get('total_calls', 0)} total, "
+                f"{cs.get('avg_duration', 0):.0f}s avg duration"
+            )
+
+        if "crm_summary" in data_summary:
+            crm = data_summary["crm_summary"]
+            parts.append(
+                f"- **Leads:** {crm.get('total_leads', 0)} leads, "
+                f"{crm.get('admitted', 0)} admitted ({crm.get('admission_rate', 0)}% rate)"
+            )
+
+        if "attribution_summary" in data_summary:
+            attr = data_summary["attribution_summary"]
+            cpa = attr.get("cost_per_admit")
+            parts.append(
+                f"- **Attribution:** {attr.get('admitted', 0)} admits, "
+                f"cost-per-admit: {'$' + str(cpa) if cpa else 'N/A'}"
+            )
+
+        if "overall_metrics" in data_summary:
+            om = data_summary["overall_metrics"]
+            if "total_cost" in om:
+                parts.append(f"- **Total spend:** ${om['total_cost']:,.2f}")
+            if "total_conversions" in om:
+                parts.append(f"- **Total conversions:** {om['total_conversions']}")
+
+        if "ad_groups_shown" in data_summary:
+            parts.append(f"- **Ad groups discussed:** {', '.join(data_summary['ad_groups_shown'][:10])}")
+
+        if "meta_campaigns_shown" in data_summary:
+            parts.append(f"- **Meta campaigns discussed:** {', '.join(data_summary['meta_campaigns_shown'][:10])}")
+
+        parts.append("")
+        parts.append('When the user says "those", "them", "the bottom ones", "that campaign", '
+                      'etc., resolve to the entities listed above.')
+        parts.append("")
+
+        return "\n".join(parts)
+
+
+# =============================================================================
+# CONVERSATIONAL QUERY HELPERS
+# =============================================================================
+
+import re as _re
+
+# Patterns that strongly indicate a conversational follow-up (no new data needed)
+_CONVERSATIONAL_SIGNALS = _re.compile(
+    r'\b('
+    r'shorter|briefer|brief|briefly'
+    r'|tldr|tl;?dr'
+    r'|summarize (that|it|your|the (response|answer|report|analysis|output))'
+    r'|summarise (that|it)'
+    r'|reword (that|it)|rephrase (that|it)|reformat (that|it)'
+    r'|bullet points?|put (that|it) in (a )?list'
+    r'|simpler|simplify|plain english|eli5|laymans? terms?'
+    r'|what (is|are|does) [A-Z]{2,6}'
+    r'|what did you mean'
+    r'|explain (that|it|what you (just |)?said|what you meant)'
+    r'|can you expand on that'
+    r'|more detail(s?) (on|about) (that|this)'
+    r'|in other words'
+    r'|say that again'
+    r'|repeat that'
+    r')\b',
+    _re.IGNORECASE,
+)
+
+# Patterns that indicate a NEW data query — always skip conversational path
+_DATA_SIGNALS = _re.compile(
+    r'\b('
+    r'last|this week|this month|past|yesterday|today'
+    r'|january|february|march|april|may|june|july|august|september|october|november|december'
+    r'|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec'
+    r'|q1|q2|q3|q4|quarter'
+    r'|spend|spending|cost|budget|paid'
+    r'|conversions?|ctr|cpa|roas|cpl'
+    r'|campaign|keyword|search term|impression|click'
+    r'|show me|give me|what (is|are|was|were) (my|the)'
+    r'|how (is|are|did|does|was|were)'
+    r'|compare|vs\.?|versus'
+    r')\b',
+    _re.IGNORECASE,
+)
+
+
+def detect_response_style(message: str) -> dict:
+    """
+    Detect if the user is requesting a specific response style (brevity, format, tone).
+
+    Returns a dict with hints to inject into the system prompt:
+        length: "brief" | "normal"
+        format: "bullets" | "auto"
+        tone: "simple" | "normal"
+    """
+    msg = message.lower()
+    style = {"length": "normal", "format": "auto", "tone": "normal"}
+
+    if _re.search(r'\b(shorter|brief(ly)?|tldr|tl;?dr|quick|concise|in short|summary)\b', msg):
+        style["length"] = "brief"
+
+    if _re.search(r'\b(bullet points?|bullets?|put (that |it )?in (a )?list|list (it|that|them) out)\b', msg):
+        style["format"] = "bullets"
+
+    if _re.search(r'\b(simpl(y|er|ify)|plain english|eli5|laymans? terms?|easy to understand)\b', msg):
+        style["tone"] = "simple"
+
+    return style
+
+
+def is_conversational_query(message: str, parsed, conv_context: "ConversationContext") -> bool:
+    """
+    Returns True if the query can be answered from conversation history alone,
+    without fetching new data from the database.
+
+    Criteria:
+    - Strong conversational signal present (brevity request, follow-up refinement, etc.)
+    - Prior conversation context exists (there's something to reference)
+    - No new data signals (no date references, no explicit facility names, no metric queries)
+    """
+    # Must have a prior turn to reference — cold start always needs data
+    if not conv_context.has_context():
+        return False
+
+    # Must have a conversational signal
+    if not _CONVERSATIONAL_SIGNALS.search(message):
+        return False
+
+    # If message also contains strong data signals, it's a new data query
+    # (e.g., "give me a shorter summary of last week's spend" — needs data)
+    if _DATA_SIGNALS.search(message):
+        return False
+
+    # If the parser detected an explicit facility, it's a targeted data query
+    if parsed is not None and getattr(parsed, 'facilities', None):
+        return False
+
+    # If the parser is highly confident this is a data intent, trust it
+    data_intents = {'performance', 'recommendation', 'troubleshooting', 'comparison'}
+    if (
+        parsed is not None
+        and getattr(parsed, 'intent', None) in data_intents
+        and getattr(parsed, 'confidence', 0) >= 0.75
+    ):
+        return False
+
+    return True

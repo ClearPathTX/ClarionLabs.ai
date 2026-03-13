@@ -7,9 +7,10 @@ from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.core.security import get_api_key, get_current_organization, OrganizationContext
-from app.db.session import get_marketing_db, set_rls_context
-from app.models.sqlalchemy_models import GoogleAdsData, KeywordPerformance, CallLevelData, CRMEnhancement
+from app.core.security import get_api_key
+from app.db.session import get_db
+from app.models.sqlalchemy_models import AdGroupPerformance, KeywordPerformance, CallLevelData, CRMEnhancement
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(prefix="/data", tags=["Data Access"])
 
@@ -30,7 +31,8 @@ class CampaignStats(BaseModel):
 async def get_campaigns(
     days: int = Query(default=30, description="Number of days to look back"),
     api_key: str = Depends(get_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get campaign performance data from AWS database
@@ -44,22 +46,27 @@ async def get_campaigns(
         end_date = datetime.now()
         start_date = end_date - timedelta(days=days)
 
-        # Query campaign performance from GoogleAdsData
-        campaigns = db.query(
-            GoogleAdsData.campaign_id,
-            GoogleAdsData.campaign_name,
-            func.sum(GoogleAdsData.clicks).label('total_clicks'),
-            func.sum(GoogleAdsData.impressions).label('total_impressions'),
-            func.avg(GoogleAdsData.average_cost_per_click).label('avg_cpc'),
-            func.avg(GoogleAdsData.click_through_rate).label('avg_ctr'),
-            func.sum(GoogleAdsData.conversions).label('conversions'),
-            func.avg(GoogleAdsData.conversion_value).label('avg_conversion_value')
-        ).filter(
-            GoogleAdsData.date >= start_date,
-            GoogleAdsData.date <= end_date
+        # Query campaign performance from AdGroupPerformance
+        base_q = apply_org_filter(
+            db.query(
+                AdGroupPerformance.campaign_id,
+                AdGroupPerformance.campaign_name,
+                func.sum(AdGroupPerformance.clicks).label('total_clicks'),
+                func.sum(AdGroupPerformance.impressions).label('total_impressions'),
+                func.avg(AdGroupPerformance.average_cpc).label('avg_cpc'),
+                func.avg(AdGroupPerformance.click_through_rate).label('avg_ctr'),
+                func.sum(AdGroupPerformance.conversions).label('conversions'),
+                func.avg(AdGroupPerformance.conversion_value).label('avg_conversion_value')
+            ),
+            AdGroupPerformance,
+            ctx.org_id,
+        )
+        campaigns = base_q.filter(
+            AdGroupPerformance.date >= start_date,
+            AdGroupPerformance.date <= end_date
         ).group_by(
-            GoogleAdsData.campaign_id,
-            GoogleAdsData.campaign_name
+            AdGroupPerformance.campaign_id,
+            AdGroupPerformance.campaign_name
         ).all()
 
         results = []
@@ -96,7 +103,8 @@ async def get_keywords(
     days: int = Query(default=30, description="Number of days to look back"),
     limit: int = Query(default=100, description="Maximum number of results"),
     api_key: str = Depends(get_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get keyword performance data for ML analysis
@@ -107,7 +115,11 @@ async def get_keywords(
         end_date = datetime.now()
         start_date = end_date - timedelta(days=days)
 
-        query = db.query(KeywordPerformance).filter(
+        query = apply_org_filter(
+            db.query(KeywordPerformance),
+            KeywordPerformance,
+            ctx.org_id,
+        ).filter(
             KeywordPerformance.date >= start_date,
             KeywordPerformance.date <= end_date
         )

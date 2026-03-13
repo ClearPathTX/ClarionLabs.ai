@@ -377,7 +377,8 @@ class LeadPredictionModel:
         self,
         df: pd.DataFrame,
         test_size: float = 0.2,
-        random_state: int = 42
+        random_state: int = 42,
+        sample_weights: Optional[np.ndarray] = None
     ) -> Dict:
         """
         Train the lead prediction model.
@@ -386,6 +387,7 @@ class LeadPredictionModel:
             df: Training dataframe
             test_size: Test split ratio
             random_state: Random seed
+            sample_weights: Optional per-sample weights from feedback loop
 
         Returns:
             Dictionary with training metrics
@@ -398,6 +400,20 @@ class LeadPredictionModel:
         X_train, X_test, y_train, y_test = train_test_split(
             X, y, test_size=test_size, random_state=random_state
         )
+
+        # Split sample weights to match train/test split
+        train_weights = None
+        if sample_weights is not None:
+            sw_train, sw_test = train_test_split(
+                sample_weights, test_size=test_size, random_state=random_state
+            )
+            train_weights = sw_train
+            weighted_count = int((train_weights != 1.0).sum())
+            logger.info(
+                f"Sample weights applied: {weighted_count}/{len(train_weights)} weighted samples, "
+                f"min={train_weights.min():.3f}, max={train_weights.max():.3f}, "
+                f"mean={train_weights.mean():.3f}"
+            )
 
         logger.info(f"Training set: {len(X_train)} ad groups, Test set: {len(X_test)} ad groups")
 
@@ -416,6 +432,7 @@ class LeadPredictionModel:
 
         self.regressor.fit(
             X_train, y_train,
+            sample_weight=train_weights,
             eval_set=[(X_test, y_test)],
         )
 

@@ -8,9 +8,10 @@ from celery import shared_task
 from datetime import datetime, timedelta
 from sqlalchemy import and_, func, Float
 from sqlalchemy.orm import Session
-from app.db.session import get_marketing_db
+from app.db.session import get_db
+from app.db.session import get_unscoped_session, get_org_scoped_session
 from app.models.manual_action import ManualAction
-from app.models.sqlalchemy_models import GoogleAdsData, CampaignPerformance
+from app.models.sqlalchemy_models import AdGroupPerformance, CampaignPerformance
 import logging
 
 logger = logging.getLogger(__name__)
@@ -22,7 +23,7 @@ def measure_pending_manual_actions():
     Scheduled task to measure outcomes for manual actions that have passed their measurement period.
     Runs daily to check for actions ready for measurement.
     """
-    db = next(get_marketing_db())
+    db = next(get_db())
 
     try:
         # Find all manual actions that are ready for measurement
@@ -189,18 +190,18 @@ def get_campaign_metrics(db: Session, campaign_id: int, start_date: datetime, en
                 'roas': float(metrics.conversion_value) / float(metrics.cost) if metrics.cost else 0
             }
 
-        # Fallback to GoogleAdsData table if no data in CampaignPerformance
+        # Fallback to AdGroupPerformance table if no data in CampaignPerformance
         metrics = db.query(
-            func.sum(GoogleAdsData.clicks).label('clicks'),
-            func.sum(GoogleAdsData.conversions).label('conversions'),
-            func.sum(GoogleAdsData.average_cost_per_click * GoogleAdsData.clicks).label('cost'),
-            func.sum(GoogleAdsData.impressions).label('impressions'),
-            func.sum(GoogleAdsData.conversion_value).label('conversion_value')
+            func.sum(AdGroupPerformance.clicks).label('clicks'),
+            func.sum(AdGroupPerformance.conversions).label('conversions'),
+            (func.sum(AdGroupPerformance.cost_micros) / 1000000.0).label('cost'),
+            func.sum(AdGroupPerformance.impressions).label('impressions'),
+            func.sum(AdGroupPerformance.conversion_value).label('conversion_value')
         ).filter(
             and_(
-                GoogleAdsData.campaign_id == campaign_id,
-                GoogleAdsData.date >= start_date,
-                GoogleAdsData.date <= end_date
+                AdGroupPerformance.campaign_id == campaign_id,
+                AdGroupPerformance.date >= start_date,
+                AdGroupPerformance.date <= end_date
             )
         ).first()
 
@@ -503,7 +504,7 @@ def measure_manual_action_by_id(action_id: int):
     Args:
         action_id: ID of the ManualAction to measure
     """
-    db = next(get_marketing_db())
+    db = next(get_db())
 
     try:
         action = db.query(ManualAction).filter(ManualAction.id == action_id).first()

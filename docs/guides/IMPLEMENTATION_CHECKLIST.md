@@ -167,7 +167,7 @@ app_engine = create_engine(settings.APP_DATABASE_URI, pool_pre_ping=True)
 AppSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=app_engine)
 
 def get_marketing_db():
-    """Get marketing database session (google_ads_data, keyword_performance, etc.)"""
+    """Get marketing database session (ad_group_performance, keyword_performance, etc.)"""
     db = MarketingSessionLocal()
     try:
         yield db

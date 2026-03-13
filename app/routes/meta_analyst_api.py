@@ -7,19 +7,23 @@ Data Isolation:
 - SaaS users: Only see data from their connected Meta accounts
 """
 
-from fastapi import APIRouter, Depends, HTTPException
+import asyncio
+
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 from datetime import datetime
 from loguru import logger
+import json
+import re
 
-from app.db.session import get_marketing_db, get_app_db, set_rls_context
+from app.db.session import get_db
+from app.services.rate_limit_service import rate_limit, RateLimitConfig
 from app.llm.insights_generator import InsightsGenerator
-from app.core.security import get_unified_current_user, UnifiedUser, get_current_organization, OrganizationContext
-from app.models.sqlalchemy_models import User, MetaAdsAccount
-from app.models.saas_models import SaaSoAuthConnection
+from app.core.security import get_current_user
+from app.models.sqlalchemy_models import User, OrganizationOAuthConnection, OrganizationMember, OrganizationMetaAdsAccount
 from app.llm.facility_matcher import META_ACCOUNT_MAPPINGS
 from app.llm.creative_analyzer import CreativeAnalyzer
 from app.services.s3_meta_media import get_ad_media_urls
@@ -28,29 +32,55 @@ from app.llm.schemas import (
     ClarificationRequest,
     ParsedQueryResponse
 )
+from app.llm.llm_service import ClaudeService
+from app.llm.rag_service import RAGService
+from app.services.circuit_breaker import CircuitBreakerOpen
+import anthropic
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from sqlalchemy import text
+import httpx
 
 
-def get_saas_user_meta_accounts(db: Session, saas_user_id: str) -> List[str]:
+def _bypass_rls_for_internal_user(db: Session, current_user: User):
     """
-    Get the list of Meta ad account IDs that a SaaS user has connected.
-    Returns empty list if no Meta accounts are connected.
+    Bypass RLS for internal/platform users so they can see all Meta Ads data
+    across organizations. SaaS users keep RLS active for tenant isolation.
     """
-    connections = db.query(SaaSoAuthConnection).filter(
-        SaaSoAuthConnection.user_id == saas_user_id,
-        SaaSoAuthConnection.service == "meta_ads",
-        SaaSoAuthConnection.is_connected == True
+    if current_user.user_type == "internal":
+        try:
+            db.execute(text("RESET ROLE"))
+        except Exception:
+            # SQLite (used in tests) does not support RESET ROLE — silently skip
+            pass
+
+
+def get_saas_user_meta_accounts(db: Session, user_id: int) -> List[str]:
+    """
+    Get the list of Meta ad account IDs that a SaaS user's organization has connected.
+
+    Queries OrganizationMetaAdsAccount directly (all active accounts) rather than reading
+    account_id from OrganizationOAuthConnection, which only stores the first selected account.
+    Inactive accounts (is_active=False) are excluded — this enforces disconnect behavior.
+
+    Returns empty list if no active Meta accounts exist.
+    """
+    member = db.query(OrganizationMember).filter(
+        OrganizationMember.user_id == user_id,
+        OrganizationMember.status == 'active'
+    ).first()
+    if not member:
+        return []
+
+    accounts = db.query(OrganizationMetaAdsAccount).filter(
+        OrganizationMetaAdsAccount.organization_id == member.organization_id,
+        OrganizationMetaAdsAccount.is_active == True,
     ).all()
 
-    account_ids = []
-    for conn in connections:
-        if conn.account_id:
-            account_ids.append(conn.account_id)
-
-    return account_ids
+    return [a.account_id for a in accounts]
 
 
 def validate_saas_data_access(
-    current_user: UnifiedUser,
+    current_user: User,
     app_db: Session,
     requested_account_ids: Optional[List[str]] = None
 ) -> Optional[List[str]]:
@@ -67,7 +97,7 @@ def validate_saas_data_access(
         return requested_account_ids
 
     # SaaS user - get their connected accounts
-    connected_accounts = get_saas_user_meta_accounts(app_db, current_user.saas_user_id)
+    connected_accounts = get_saas_user_meta_accounts(app_db, current_user.id)
 
     if not connected_accounts:
         raise HTTPException(
@@ -133,9 +163,11 @@ class MetaAccountResponse(BaseModel):
 @router.post("/insights", response_model=MetaInsightResponse)
 async def generate_meta_insights(
     request: MetaInsightRequest,
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Generate AI-powered insights for Meta Ads data.
@@ -153,12 +185,15 @@ async def generate_meta_insights(
     try:
         logger.info(f"Meta insight request from user {current_user.id} ({current_user.user_type}): {request.message[:100]}")
 
+        # Internal users bypass RLS to see all Meta data across organizations
+        _bypass_rls_for_internal_user(marketing_db, current_user)
+
         # Validate and get accessible account IDs
         accessible_account_ids = validate_saas_data_access(
             current_user, app_db, request.account_ids
         )
 
-        generator = InsightsGenerator(marketing_db)
+        generator = InsightsGenerator(marketing_db, organization_id=ctx.org_id)
 
         # Convert conversation history to expected format
         conversation_history = None
@@ -175,7 +210,9 @@ async def generate_meta_insights(
             days=request.days,
             include_creatives=request.include_creatives,
             compare_with_google=request.compare_with_google,
-            conversation_history=conversation_history
+            conversation_history=conversation_history,
+            user_id=current_user.id,
+            organization_id=ctx.org_id
         )
 
         logger.info(f"Meta insight generated successfully for user {current_user.id}")
@@ -186,6 +223,16 @@ async def generate_meta_insights(
             timestamp=result["timestamp"]
         )
 
+    except CircuitBreakerOpen:
+        raise HTTPException(
+            status_code=503,
+            detail="AI service temporarily unavailable. Please try again in a moment."
+        )
+    except anthropic.APITimeoutError:
+        raise HTTPException(
+            status_code=504,
+            detail="AI service timed out. Please try again."
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -230,9 +277,11 @@ class SmartMetaInsightRequest(BaseModel):
 @router.post("/insights/smart")
 async def generate_smart_meta_insights(
     request: SmartMetaInsightRequest,
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Generate AI-powered insights with smart query parsing and clarification.
@@ -259,12 +308,24 @@ async def generate_smart_meta_insights(
     try:
         logger.info(f"Smart Meta insight request from user {current_user.id} ({current_user.user_type}): {request.message[:100]}")
 
+        # Internal users bypass RLS to see all Meta data across organizations
+        _bypass_rls_for_internal_user(marketing_db, current_user)
+
+        # Check if this is a call notes query and route accordingly
+        if _is_call_notes_query(request.message):
+            logger.info(f"Detected call notes query, routing to call notes analyzer")
+            return await _fetch_call_notes_insights(
+                user_message=request.message,
+                marketing_db=marketing_db,
+                days=request.days
+            )
+
         # Validate and get accessible account IDs
         accessible_account_ids = validate_saas_data_access(
             current_user, app_db, request.account_ids
         )
 
-        generator = InsightsGenerator(marketing_db)
+        generator = InsightsGenerator(marketing_db, organization_id=ctx.org_id)
 
         # Convert conversation history to expected format
         conversation_history = None
@@ -283,7 +344,10 @@ async def generate_smart_meta_insights(
             include_demographics=request.include_demographics,
             compare_with_google=request.compare_with_google,
             conversation_history=conversation_history,
-            clarification_response=request.clarification_response
+            clarification_response=request.clarification_response,
+            user_id=current_user.id,
+            organization_id=ctx.org_id,
+            user_tz=getattr(current_user, "timezone", "America/New_York"),
         )
 
         logger.info(f"Smart Meta insight generated for user {current_user.id}, needs_clarification={result.get('needs_clarification', False)}")
@@ -291,6 +355,16 @@ async def generate_smart_meta_insights(
         # Return the result directly - it matches SmartMetaInsightResponse schema
         return result
 
+    except CircuitBreakerOpen:
+        raise HTTPException(
+            status_code=503,
+            detail="AI service temporarily unavailable. Please try again in a moment."
+        )
+    except anthropic.APITimeoutError:
+        raise HTTPException(
+            status_code=504,
+            detail="AI service timed out. Please try again."
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -298,12 +372,569 @@ async def generate_smart_meta_insights(
         raise HTTPException(status_code=500, detail=f"Error generating insight: {str(e)}")
 
 
+@router.post("/insights/smart/stream")
+async def stream_smart_meta_insights(
+    request: SmartMetaInsightRequest,
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """
+    Streaming version of /insights/smart.
+
+    The parse + data-fetch phase is identical to the non-streaming endpoint.
+    Once data is ready, Claude's response is streamed back as SSE-compatible JSON lines:
+
+      {"type": "data_summary", "data": {...}}   — first event (metadata)
+      {"type": "content",      "text": "..."}   — Claude text chunks
+      {"type": "done"}                          — stream complete
+      {"type": "early_return", "data": {...}}   — clarification / cross-org block / search
+      {"type": "error",        "message": "..."} — unexpected failure
+
+    Data Isolation:
+    - Internal users: Full access to all Meta accounts
+    - SaaS users: Only see data from their connected Meta accounts
+    """
+    # Internal users bypass RLS to see all Meta data across organizations
+    _bypass_rls_for_internal_user(marketing_db, current_user)
+
+    # Extract plain values from ORM objects NOW, before the async generator closure.
+    # current_user / ctx may become detached instances once the generator runs.
+    _user_id = current_user.id
+    _org_id = ctx.org_id
+    _user_tz = getattr(current_user, "timezone", "America/New_York") or "America/New_York"
+
+    # Validate and get accessible account IDs
+    accessible_account_ids = validate_saas_data_access(
+        current_user, app_db, request.account_ids
+    )
+
+    # Convert conversation history to expected format
+    conversation_history = None
+    if request.conversation_history:
+        conversation_history = [
+            {"role": msg.get("role", "user"), "content": msg.get("content", "")}
+            for msg in request.conversation_history
+        ]
+
+    generator = InsightsGenerator(marketing_db, organization_id=_org_id)
+
+    async def event_stream():
+        try:
+            async for line in generator.stream_meta_insight_smart(
+                user_message=request.message,
+                account_ids=accessible_account_ids,
+                campaign_ids=request.campaign_ids,
+                days=request.days,
+                include_creatives=request.include_creatives,
+                include_demographics=request.include_demographics,
+                compare_with_google=request.compare_with_google,
+                conversation_history=conversation_history,
+                clarification_response=request.clarification_response,
+                user_id=_user_id,
+                organization_id=_org_id,
+                user_tz=_user_tz,
+            ):
+                yield f"data: {line}\n\n"
+        except Exception as e:
+            logger.error(f"Error in Meta smart stream: {e}")
+            yield f"data: {json.dumps({'type': 'error', 'message': 'Stream failed. Please try again.'})}\n\n"
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no"
+        }
+    )
+
+
+# =============================================================================
+# CALL NOTES ANALYTICS INTEGRATION
+# =============================================================================
+
+def _is_call_notes_query(message: str) -> bool:
+    """
+    Detect call notes queries using hybrid approach with admit disambiguation:
+    1. PRIMARY call-notes keywords → always call notes
+    2. CONTEXTUAL keywords (admits/admissions) → disambiguate by surrounding context
+    3. META-SPECIFIC keywords → route to Meta ads
+    4. SECONDARY keywords → route to call notes
+
+    Admits/admissions are contextual because they can mean:
+    - Ad attribution: "cost per admit by campaign" → Meta ads analyzer
+    - Call content: "why aren't people being admitted?" → call notes analyzer
+    """
+    import re
+
+    message_lower = message.lower()
+
+    # META-SPECIFIC keywords (strong signal it's NOT call notes)
+    meta_keywords = [
+        r'\bmeta\b', r'\bfacebook\b', r'\binstagram\b', r'\bfb\b', r'\big\b',
+        r'\bcampaign\b', r'\bcreative\b', r'\bad\sperformance\b',
+        r'\bcpl\b', r'\bctr\b', r'\broas\b', r'\bspend\b', r'\bbudget\b',
+        r'\bimpressions\b', r'\bclicks\b'
+    ]
+
+    has_meta = any(re.search(pattern, message_lower) for pattern in meta_keywords)
+
+    # AD PERFORMANCE keywords (signal that admits are in a metrics/attribution context)
+    ad_performance_keywords = [
+        r'\bcost\sper\b', r'\bcpa\b', r'\bcpl\b', r'\bspend\b', r'\bbudget\b',
+        r'\bcampaign\b', r'\bads?\b', r'\badset\b',
+        r'\broas\b', r'\broi\b', r'\bperformance\b',
+        r'\bby\scampaign\b', r'\bper\scampaign\b',
+    ]
+
+    has_ad_performance = any(re.search(pattern, message_lower) for pattern in ad_performance_keywords)
+
+    # PRIMARY call notes keywords (high confidence - unambiguously call content)
+    # NOTE: admits/admissions moved to CONTEXTUAL (below) for disambiguation
+    primary_call_keywords = [
+        r'\bcall\snotes?\b', r'\bcall\sanalysis\b', r'\bcall\spatterns?\b',
+        r'\bnot\s+admitted\b',
+        r'\bbarriers?\b', r'\brejections?\b', r'\bnot\sinterested\b',
+        r'\bvoicemails?\b', r'\blvm\b',
+        r'\bsubstances?\b', r'\balcohols?\b', r'\bmeths?\b', r'\bcocaines?\b',
+        r'\bmarijuanas?\b', r'\bopioids?\b', r'\bbenzos?\b',
+        r'\bmedicaid\b', r'\binsurance\sproblems?\b',
+        r'\bcost\sconcerns?\b', r'\bmental\shealth\b',
+    ]
+
+    has_primary = any(re.search(pattern, message_lower) for pattern in primary_call_keywords)
+
+    # CONTEXTUAL keywords (admits/admissions - could be attribution or call content)
+    contextual_keywords = [
+        r'\badmissions?\b', r'\badmits?\b', r'\badmitted\b',
+    ]
+
+    has_contextual = any(re.search(pattern, message_lower) for pattern in contextual_keywords)
+
+    # CALL CONTENT keywords (signal that admits are in a qualitative/content context)
+    call_content_keywords = [
+        r'\bpatterns?\b', r'\breasons?\b', r'\bwhy\b',
+        r'\bblocking\b', r'\bpreventing\b', r'\bcall\b',
+        r'\bsubstances?\b', r'\binsurance\b', r'\bmotivat',
+    ]
+
+    has_call_content = any(re.search(pattern, message_lower) for pattern in call_content_keywords)
+
+    # SECONDARY keywords (lower confidence - need context)
+    secondary_keywords = [
+        r'\btreatment\b', r'\blead\b', r'\bfacility\b'
+    ]
+
+    has_secondary = any(re.search(pattern, message_lower) for pattern in secondary_keywords)
+
+    # Decision logic:
+
+    # 1. Primary call notes keyword → always call notes
+    if has_primary:
+        return True
+
+    # 2. Contextual admits disambiguation
+    if has_contextual:
+        # Admits + ad performance/meta context → Meta ads analyzer (attribution data)
+        if has_ad_performance or has_meta:
+            return False
+        # Admits + call content context → call notes analyzer
+        if has_call_content:
+            return True
+        # Admits alone → Meta ads analyzer (fetches admit attribution by default)
+        return False
+
+    # 3. Meta-specific keywords → always Meta ads
+    # A query mentioning Meta/Facebook/Instagram is never a call notes query,
+    # regardless of secondary keywords like "lead", "treatment", or "facility".
+    if has_meta:
+        return False
+
+    # 4. Secondary keywords without meta → call notes
+    if has_secondary:
+        return True
+
+    # 5. Default: Meta ads analyzer
+    return False
+
+
+def _validate_call_notes_response(
+    response: str,
+    context_data: Dict[str, Any]
+) -> Tuple[bool, Optional[str]]:
+    """
+    Validate call notes response quality.
+
+    Ensures response contains:
+    1. Sufficient length (100+ characters)
+    2. Domain-specific keywords
+    3. Specific metrics/numbers
+    4. Not a generic fallback
+
+    Returns:
+        (is_valid, error_message)
+    """
+    if not response or len(response.strip()) < 100:
+        return False, "Response too short"
+
+    response_lower = response.lower()
+
+    # Check 1: Contains domain keywords
+    required_keywords = ['admission', 'barrier', 'call', 'treatment', 'lead', 'rate', 'percent']
+    has_keyword = any(kw in response_lower for kw in required_keywords)
+
+    if not has_keyword:
+        return False, "Missing domain keywords"
+
+    # Check 2: Contains specific numbers (at least 2)
+    numbers = re.findall(r'\b\d+(?:,\d{3})*(?:\.\d+)?%?\b', response)
+
+    if len(numbers) < 2:
+        return False, "Missing specific metrics"
+
+    # Check 3: Not a fallback/error message
+    fallback_patterns = [
+        'data not available', 'requires deeper analysis',
+        'cannot determine', 'insufficient data', 'no data',
+        'please note', 'sorry', 'unfortunately'
+    ]
+    is_fallback = any(pattern in response_lower for pattern in fallback_patterns)
+
+    if is_fallback:
+        return False, "Generic fallback detected"
+
+    return True, None
+
+
+def _generate_data_fallback(
+    user_message: str,
+    analytics_data: Dict[str, Any],
+    days: int
+) -> str:
+    """
+    Generate fallback response using ACTUAL data from context.
+
+    This is used when Claude doesn't generate a good response.
+    Better to provide data-driven fallback than generic text.
+    """
+    total_notes = analytics_data.get('total_notes', 0)
+    total_admitted = analytics_data.get('total_admitted', 0)
+    admission_rate = analytics_data.get('overall_admission_rate', 0)
+    barriers = analytics_data.get('barriers', [])
+
+    if total_notes == 0:
+        return (
+            f"No call notes found in the last {days} days to analyze. "
+            f"Please check the time period or ensure call notes are being recorded."
+        )
+
+    response = f"""Based on analysis of {total_notes:,} call notes over the last {days} days:
+
+Overall Statistics:
+- Total admissions: {total_admitted:,} calls
+- Admission rate: {admission_rate:.1f}%
+- Barriers identified: {len(barriers)}
+"""
+
+    if barriers:
+        response += "\nTop Barriers:\n"
+        for i, barrier in enumerate(barriers[:5], 1):
+            pattern = barrier.get('pattern', 'unknown')
+            count = barrier.get('count', 0)
+            rate = barrier.get('admission_rate', 0)
+            response += f"{i}. {pattern}: {count:,} calls ({rate:.1f}% admission rate)\n"
+
+    return response
+
+
+async def _fetch_call_notes_insights(
+    user_message: str,
+    marketing_db: Session,
+    days: int = 30
+) -> Dict[str, Any]:
+    """
+    Fetch call notes data and generate insights using Claude.
+    """
+    try:
+        # Determine time period from message
+        if "180" in user_message or "6 month" in user_message or "all time" in user_message.lower():
+            days = 180
+        elif "90" in user_message or "3 month" in user_message:
+            days = 90
+        elif "last 30" in user_message or "this month" in user_message:
+            days = 30
+        elif "week" in user_message.lower() or "last 7" in user_message:
+            days = 7
+
+        # Fetch analytics data
+        from app.routes.call_notes_analytics import _get_analytics_data, _get_timeseries_data
+        logger.info(f"Fetching analytics data for {days} days...")
+        analytics_data = await _get_analytics_data(marketing_db, days, include_trends=True)
+        logger.info(f"Analytics data type: {type(analytics_data)}, keys: {list(analytics_data.keys()) if isinstance(analytics_data, dict) else 'N/A'}")
+
+        # Fetch time-series data
+        logger.info(f"Fetching timeseries data...")
+        timeseries_data = await _get_timeseries_data(
+            db=marketing_db,
+            days=min(days, 180),  # timeseries requires min 30 days
+            interval="week" if days <= 90 else "month"
+        )
+        logger.info(f"Timeseries data type: {type(timeseries_data)}, keys: {list(timeseries_data.keys()) if isinstance(timeseries_data, dict) else 'N/A'}")
+
+        # Fetch RAG semantic search results for context enrichment
+        logger.info(f"Fetching RAG semantic results...")
+        rag_service = RAGService()
+        rag_search_results = []
+        rag_clusters = []
+
+        try:
+            # Search for semantically similar call notes (top 10)
+            rag_search_results = await rag_service.semantic_search(
+                db=marketing_db,
+                query=user_message,
+                top_k=10,
+                similarity_threshold=0.65,
+                days=days,
+                admitted_filter=None  # Include both admitted and non-admitted
+            )
+            logger.info(f"✓ Found {len(rag_search_results)} semantically similar call notes")
+
+            # Find semantic clusters
+            rag_clusters = await rag_service.find_semantic_clusters(
+                db=marketing_db,
+                days=days,
+                similarity_threshold=0.75,
+                min_cluster_size=10,
+                admitted_filter=None
+            )
+            logger.info(f"✓ Found {len(rag_clusters)} semantic clusters")
+
+        except Exception as e:
+            logger.warning(f"RAG enrichment failed (non-fatal): {str(e)}")
+            # Continue without RAG results if they fail
+
+        # Build context for Claude - include comprehensive call notes analytics data
+        barriers = analytics_data.get("barriers", [])
+        patterns = analytics_data.get("patterns", {})
+        trends = analytics_data.get("trends", {})
+
+        # Organize patterns by category for easier analysis
+        pattern_categories = {
+            "substances": ["alcohol", "opioids", "meth", "cocaine", "benzos", "marijuana"],
+            "insurance": ["medicaid", "private_insurance", "no_insurance"],
+            "motivators": ["family_involved", "court_legal", "self_motivated", "employer"],
+            "barriers": ["voicemail", "not_interested", "location", "location_seeking_other", "mental_health", "cost_concern"]
+        }
+
+        categorized_patterns = {}
+        for category, pattern_names in pattern_categories.items():
+            categorized_patterns[category] = {name: patterns.get(name, 0) for name in pattern_names if name in patterns}
+
+        context = {
+            "summary": {
+                "total_notes": analytics_data.get("total_notes", 0),
+                "total_admitted": analytics_data.get("total_admitted", 0),
+                "overall_admission_rate": analytics_data.get("overall_admission_rate", 0),
+                "barriers_count": len(barriers),
+                "top_barriers": [b.get("pattern") for b in barriers[:5]]
+            },
+            "barriers": barriers,  # Include full barrier details for Claude
+            "patterns_raw": patterns,  # Raw pattern occurrence counts
+            "patterns_categorized": categorized_patterns,  # Organized by type
+            "trends": trends,  # Trend data: improving, worsening, new, resolved
+            "time_period_days": days,
+            # RAG enrichment
+            "rag_similar_notes": rag_search_results[:10],  # Top 10 semantically similar call notes
+            "rag_clusters": rag_clusters[:10],  # Top 10 semantic clusters
+        }
+
+        # Generate insight using Claude
+        claude_service = ClaudeService()
+
+        system_prompt = """You are a Call Notes Analytics Expert specializing in treatment admission barriers and success factors.
+
+YOUR CORE RESPONSIBILITIES:
+1. Analyze Salesforce call notes data comprehensively
+2. Identify barriers (voicemail, insurance, cost, mental health, location, etc.)
+3. Analyze success factors (family involvement, employer pressure, self-motivation, court-ordered)
+4. Track substance-specific patterns (alcohol, meth, cocaine, marijuana, opioids, benzos)
+5. Detect trends over time (improving/worsening barriers)
+6. Calculate and explain admission rates and conversion patterns
+7. Provide actionable, specific recommendations
+8. Leverage RAG (Retrieval-Augmented Generation) semantic search results for real examples
+
+SEMANTIC INSIGHTS (RAG):
+- You have access to semantically similar call notes from the database
+- Use these to provide concrete examples in your response
+- When possible, cite representative call notes to illustrate patterns
+- Format examples as: "Example: [quote from call note]"
+
+RESPONSE REQUIREMENTS:
+- ALWAYS use exact numbers from data (e.g., "892 calls mentioned voicemail")
+- ALWAYS express rates as percentages with context (e.g., "0.6% admission rate" vs "3.2% admission rate")
+- MINIMUM 200+ characters for all responses
+- NEVER say "data not available" - extract insights from provided data
+- ALWAYS answer the user's specific question directly in first sentence
+
+FOR COMPARATIVE ANALYSIS:
+- When comparing two items (e.g., "voicemail vs insurance"), provide explicit comparison
+- Show numbers for BOTH items being compared
+- State which is higher/lower/better/worse with percentages
+- Example: "Voicemail blocks 892 calls (0.4% admission) vs Insurance blocks 456 calls (1.2% admission)"
+
+FOR TREND ANALYSIS:
+- When asked about trends, ALWAYS show period-over-period comparison
+- Use format: "Period 1: X%, Period 2: Y%, Change: +/-Z%"
+- State whether trend is IMPROVING, WORSENING, or STABLE
+- Example: "Jan: 0.3% admission rate, Feb: 0.6% admission rate - IMPROVING by 0.3 points"
+
+FOR "WHY" AND "HOW" QUESTIONS:
+- Provide 3-5 specific, actionable recommendations
+- Base recommendations on patterns in the data
+- Use format: "1. [Action] - This would address [barrier] which affects [X]% of leads"
+
+FOR RANKING/ORDERING QUESTIONS:
+- Provide clear ranked list with numbers
+- Show why each item ranks where it does
+- Include admission rates or counts for context
+
+NEVER:
+- Apologize or say you're limited
+- Provide generic advice without data
+- Round numbers too much (show decimal precision)
+- Return responses under 150 characters
+- Ignore the user's specific question"""
+
+        # Pass analytics data directly as context
+        logger.info(f"Passing context to Claude with analytics data")
+        response = await claude_service.generate_insight(
+            user_message=user_message,
+            system_prompt=system_prompt,
+            context_data=context
+        )
+
+        # Validate response quality using semantic validation
+        if not response:
+            logger.error(f"Claude returned None response for query: {user_message[:60]}")
+            response = _generate_data_fallback(user_message, analytics_data, days)
+        else:
+            # Validate response meets quality criteria
+            is_valid, error_msg = _validate_call_notes_response(response, context)
+
+            if not is_valid:
+                logger.warning(f"Response failed validation ({error_msg}): {len(response)} chars. Regenerating...")
+                # Regenerate with explicit quality requirements
+                enhanced_system_prompt = system_prompt + (
+                    "\n\nIMPORTANT: Your response MUST:\n"
+                    "1. Be at least 200 characters long\n"
+                    "2. Include specific numbers and percentages from the data\n"
+                    "3. Mention admission rates, barriers, or call patterns\n"
+                    "4. NOT use generic phrases like 'data not available'\n"
+                    "5. Directly answer the user's question in the first sentence"
+                )
+                response = await claude_service.generate_insight(
+                    user_message=user_message,
+                    system_prompt=enhanced_system_prompt,
+                    context_data=context
+                )
+
+                # If regeneration still fails, use data-aware fallback
+                if not response:
+                    logger.warning("Second attempt failed, using data-driven fallback")
+                    response = _generate_data_fallback(user_message, analytics_data, days)
+                else:
+                    # Validate regenerated response
+                    is_valid_retry, _ = _validate_call_notes_response(response, context)
+                    if not is_valid_retry:
+                        logger.warning("Regenerated response still invalid, using fallback")
+                        response = _generate_data_fallback(user_message, analytics_data, days)
+
+        response_length = len(response) if response else 0
+        logger.info(f"Generated response ({response_length} chars) for query: {user_message[:60]}")
+
+        return {
+            "response": response,
+            "data_summary": {
+                "total_notes": analytics_data.get("total_notes", 0),
+                "total_admitted": analytics_data.get("total_admitted", 0),
+                "admission_rate": analytics_data.get("overall_admission_rate", 0),
+                "barriers_count": len(analytics_data.get("barriers", [])),
+                "time_period_days": days,
+                "analysis_type": "call_notes"
+            },
+            "timestamp": datetime.utcnow().isoformat()
+        }
+
+    except Exception as e:
+        logger.error(f"Error fetching call notes insights: {type(e).__name__}: {str(e)}")
+        import traceback
+        logger.error(f"Traceback: {traceback.format_exc()}")
+        raise
+
+
+@router.post("/insights/call-notes")
+async def analyze_call_notes(
+    request: SmartMetaInsightRequest,
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """
+    Analyze call notes and barriers to treatment admission.
+
+    Supports queries like:
+    - "What barriers blocked admissions last month?"
+    - "How many people cite voicemail as a reason?"
+    - "Compare family involvement vs employer pressure"
+    - "Show me recent trends in call notes"
+    - "Which substances have highest admission rates?"
+
+    Returns AI-generated insights with specific numbers and recommendations.
+    """
+    try:
+        logger.info(f"Call notes analysis request from user {current_user.id}: {request.message[:100]}")
+
+        # Fetch data and generate insights
+        result = await _fetch_call_notes_insights(
+            user_message=request.message,
+            marketing_db=marketing_db,
+            days=request.days
+        )
+
+        logger.info(f"Call notes analysis generated for user {current_user.id}")
+
+        return result
+
+    except CircuitBreakerOpen:
+        raise HTTPException(
+            status_code=503,
+            detail="AI service temporarily unavailable. Please try again in a moment."
+        )
+    except anthropic.APITimeoutError:
+        raise HTTPException(
+            status_code=504,
+            detail="AI service timed out. Please try again."
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error analyzing call notes: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error analyzing call notes: {str(e)}")
+
+
 @router.post("/insights/stream")
 async def stream_meta_insights(
     request: MetaInsightRequest,
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Stream AI-powered insights for Meta Ads data using Server-Sent Events (SSE).
@@ -323,12 +954,15 @@ async def stream_meta_insights(
     try:
         logger.info(f"Meta streaming insight request from user {current_user.id} ({current_user.user_type})")
 
+        # Internal users bypass RLS to see all Meta data across organizations
+        _bypass_rls_for_internal_user(marketing_db, current_user)
+
         # Validate and get accessible account IDs
         accessible_account_ids = validate_saas_data_access(
             current_user, app_db, request.account_ids
         )
 
-        generator = InsightsGenerator(marketing_db)
+        generator = InsightsGenerator(marketing_db, organization_id=ctx.org_id)
 
         # Convert conversation history to expected format
         conversation_history = None
@@ -347,7 +981,9 @@ async def stream_meta_insights(
                 days=request.days,
                 include_creatives=request.include_creatives,
                 compare_with_google=request.compare_with_google,
-                conversation_history=conversation_history
+                conversation_history=conversation_history,
+                user_id=current_user.id,
+                organization_id=ctx.org_id
             ):
                 yield chunk
 
@@ -361,6 +997,16 @@ async def stream_meta_insights(
             }
         )
 
+    except CircuitBreakerOpen:
+        raise HTTPException(
+            status_code=503,
+            detail="AI service temporarily unavailable. Please try again in a moment."
+        )
+    except anthropic.APITimeoutError:
+        raise HTTPException(
+            status_code=504,
+            detail="AI service timed out. Please try again."
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -370,9 +1016,10 @@ async def stream_meta_insights(
 
 @router.get("/accounts", response_model=List[MetaAccountResponse])
 async def list_meta_accounts(
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     List available Meta ad accounts.
@@ -384,7 +1031,7 @@ async def list_meta_accounts(
     try:
         if current_user.user_type == "saas":
             # SaaS users only see their connected accounts
-            connected_accounts = get_saas_user_meta_accounts(app_db, current_user.saas_user_id)
+            connected_accounts = get_saas_user_meta_accounts(app_db, current_user.id)
 
             if not connected_accounts:
                 # Return empty list - frontend should prompt to connect
@@ -392,15 +1039,17 @@ async def list_meta_accounts(
                 return []
 
             # Fetch account details from database for connected accounts
-            accounts = marketing_db.query(MetaAdsAccount).filter(
-                MetaAdsAccount.account_id.in_(connected_accounts)
+            accounts = marketing_db.query(OrganizationMetaAdsAccount).filter(
+                OrganizationMetaAdsAccount.organization_id == ctx.org_id,
+                OrganizationMetaAdsAccount.account_id.in_(connected_accounts),
+                OrganizationMetaAdsAccount.is_active == True,
             ).all()
 
             result = [
                 MetaAccountResponse(
                     account_id=str(a.account_id),
-                    name=a.name,
-                    status=a.account_status
+                    name=a.account_name or f"Account {a.account_id}",
+                    status="active" if a.is_active else "inactive"
                 )
                 for a in accounts
             ]
@@ -408,15 +1057,16 @@ async def list_meta_accounts(
             logger.info(f"SaaS user {current_user.id} has {len(result)} connected Meta accounts")
             return result
 
-        # Internal users - return all accounts
+        # Internal users - return all accounts (bypass RLS for cross-org visibility)
+        _bypass_rls_for_internal_user(marketing_db, current_user)
         db_accounts = []
         try:
-            accounts = marketing_db.query(MetaAdsAccount).all()
+            accounts = marketing_db.query(OrganizationMetaAdsAccount).order_by(OrganizationMetaAdsAccount.account_name).limit(1000).all()
             db_accounts = [
                 MetaAccountResponse(
                     account_id=str(a.account_id),
-                    name=a.name,
-                    status=a.account_status
+                    name=a.account_name or f"Account {a.account_id}",
+                    status="active" if a.is_active else "inactive"
                 )
                 for a in accounts
             ]
@@ -452,9 +1102,10 @@ async def list_meta_accounts(
 async def get_account_summary(
     account_id: str,
     days: int = 30,
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get a quick summary of a specific Meta ad account.
@@ -466,6 +1117,9 @@ async def get_account_summary(
     - SaaS users: Can only access their connected accounts
     """
     try:
+        # Internal users bypass RLS to see all Meta data across organizations
+        _bypass_rls_for_internal_user(marketing_db, current_user)
+
         # Validate access to this account
         accessible_accounts = validate_saas_data_access(
             current_user, app_db, [account_id]
@@ -582,8 +1236,10 @@ class QuickScoreRequest(BaseModel):
 @router.post("/creatives/analyze")
 async def analyze_creative(
     request: CreativeAnalysisRequest,
-    app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    app_db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS)),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Analyze a single ad creative using Claude Vision.
@@ -605,7 +1261,7 @@ async def analyze_creative(
 
     # Validate access to the account for SaaS users
     if request.account_id and current_user.user_type == "saas":
-        connected_accounts = get_saas_user_meta_accounts(app_db, current_user.saas_user_id)
+        connected_accounts = get_saas_user_meta_accounts(app_db, current_user.id)
         if request.account_id not in connected_accounts:
             raise HTTPException(
                 status_code=403,
@@ -616,7 +1272,8 @@ async def analyze_creative(
         logger.info(f"Creative analysis request from user {current_user.id} ({current_user.user_type})")
 
         analyzer = CreativeAnalyzer()
-        result = analyzer.analyze_creative(
+        result = await asyncio.to_thread(
+            analyzer.analyze_creative,
             s3_path=request.s3_path,
             account_id=request.account_id,
             image_hash=request.image_hash,
@@ -643,8 +1300,10 @@ async def analyze_creative(
 @router.post("/creatives/compare")
 async def compare_creatives(
     request: CreativeCompareRequest,
-    app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    app_db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS)),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Compare 2-4 ad creatives and rank them.
@@ -662,7 +1321,7 @@ async def compare_creatives(
         logger.info(f"Creative comparison request from user {current_user.id}: {len(request.creatives)} creatives")
 
         analyzer = CreativeAnalyzer()
-        result = analyzer.compare_creatives(request.creatives)
+        result = await asyncio.to_thread(analyzer.compare_creatives, request.creatives)
 
         if "error" in result:
             logger.warning(f"Creative comparison failed: {result['error']}")
@@ -681,8 +1340,10 @@ async def compare_creatives(
 @router.post("/creatives/quick-score")
 async def quick_score_creative(
     request: QuickScoreRequest,
-    app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    app_db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS)),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get quick numerical scores for a creative.
@@ -700,7 +1361,8 @@ async def quick_score_creative(
         logger.info(f"Quick score request for {request.account_id}/{request.image_hash}")
 
         analyzer = CreativeAnalyzer()
-        result = analyzer.quick_score(
+        result = await asyncio.to_thread(
+            analyzer.quick_score,
             account_id=request.account_id,
             image_hash=request.image_hash,
             headline=request.headline
@@ -722,9 +1384,10 @@ async def quick_score_creative(
 @router.get("/creatives/{ad_id}")
 async def get_creative_info(
     ad_id: str,
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get creative information for a specific ad with presigned media URLs.
@@ -742,13 +1405,16 @@ async def get_creative_info(
         from app.models.sqlalchemy_models import MetaAdsAd, MetaAdsCreative, MetaAdsInsightsDaily
 
         # Get ad with creative
-        ad = marketing_db.query(MetaAdsAd).filter(MetaAdsAd.ad_id == ad_id).first()
+        ad = marketing_db.query(MetaAdsAd).filter(
+            MetaAdsAd.organization_id == ctx.org_id,
+            MetaAdsAd.ad_id == ad_id
+        ).first()
         if not ad:
             raise HTTPException(status_code=404, detail=f"Ad {ad_id} not found")
 
         # Validate access to this ad's account for SaaS users
         if current_user.user_type == "saas":
-            connected_accounts = get_saas_user_meta_accounts(app_db, current_user.saas_user_id)
+            connected_accounts = get_saas_user_meta_accounts(app_db, current_user.id)
             if ad.account_id not in connected_accounts:
                 raise HTTPException(
                     status_code=403,
@@ -765,7 +1431,7 @@ async def get_creative_info(
         # Get latest performance
         latest_insight = marketing_db.query(MetaAdsInsightsDaily).filter(
             MetaAdsInsightsDaily.ad_id == ad_id
-        ).order_by(MetaAdsInsightsDaily.date_start.desc()).first()
+        ).order_by(MetaAdsInsightsDaily.date.desc()).first()
 
         # Build response
         result = {
@@ -813,7 +1479,7 @@ async def get_creative_info(
             cpl = (spend / leads) if leads > 0 else None
 
             result["performance"] = {
-                "date": latest_insight.date_start.isoformat() if latest_insight.date_start else None,
+                "date": latest_insight.date.isoformat() if latest_insight.date else None,
                 "impressions": impressions,
                 "clicks": clicks,
                 "spend": spend,
@@ -883,15 +1549,18 @@ class CrossPlatformComparisonResponse(BaseModel):
     """Response model for cross-platform comparison."""
     response: str
     data_summary: Dict[str, Any]
+    attribution_disclaimer: Dict[str, str]
     timestamp: str
 
 
 @router.post("/compare", response_model=CrossPlatformComparisonResponse)
 async def compare_platforms(
     request: CrossPlatformComparisonRequest,
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Compare Google Ads and Meta Ads performance with AI-powered analysis.
@@ -915,6 +1584,9 @@ async def compare_platforms(
     try:
         logger.info(f"Cross-platform comparison request from user {current_user.id} ({current_user.user_type}): {request.message[:100]}")
 
+        # Internal users bypass RLS to see all Meta data across organizations
+        _bypass_rls_for_internal_user(marketing_db, current_user)
+
         # Block media_generator users from cross-platform comparison
         if current_user.role == "media_generator":
             raise HTTPException(
@@ -927,7 +1599,7 @@ async def compare_platforms(
             current_user, app_db, request.meta_account_ids
         )
 
-        generator = InsightsGenerator(marketing_db)
+        generator = InsightsGenerator(marketing_db, organization_id=ctx.org_id)
 
         # Convert conversation history to expected format
         conversation_history = None
@@ -944,14 +1616,17 @@ async def compare_platforms(
             google_campaign_ids=request.google_campaign_ids,
             days=request.days,
             include_demographics=request.include_demographics,
-            conversation_history=conversation_history
+            conversation_history=conversation_history,
+            user_id=current_user.id,
+            organization_id=ctx.org_id
         )
 
         logger.info(f"Cross-platform comparison generated successfully for user {current_user.id}")
 
         return CrossPlatformComparisonResponse(
             response=result["response"],
-            data_summary=result["data_summary"],
+            data_summary=result.get("data_summary", {}),
+            attribution_disclaimer=result.get("attribution_disclaimer", {}),
             timestamp=result["timestamp"]
         )
 
@@ -966,9 +1641,10 @@ async def compare_platforms(
 async def get_cross_platform_summary(
     facility_name: Optional[str] = None,
     days: int = 30,
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get a quick cross-platform metrics summary without AI analysis.
@@ -990,6 +1666,16 @@ async def get_cross_platform_summary(
 
         logger.info(f"Cross-platform summary request from user {current_user.id} ({current_user.user_type}): facility={facility_name}, days={days}")
 
+        # Internal users bypass RLS to see all Meta data across organizations
+        _bypass_rls_for_internal_user(marketing_db, current_user)
+
+        # Block media_generator users from cross-platform comparison
+        if current_user.role == "media_generator":
+            raise HTTPException(
+                status_code=403,
+                detail="Your account can only access Meta Ads data. Cross-platform comparison is not available for your account type."
+            )
+
         fetcher_meta = MetaDataFetcher(marketing_db)
         matcher = FacilityMatcher(marketing_db)
 
@@ -999,7 +1685,7 @@ async def get_cross_platform_summary(
         # For SaaS users, get their connected Meta accounts
         saas_meta_account_ids = None
         if current_user.user_type == "saas":
-            saas_meta_account_ids = get_saas_user_meta_accounts(app_db, current_user.saas_user_id)
+            saas_meta_account_ids = get_saas_user_meta_accounts(app_db, current_user.id)
             if not saas_meta_account_ids:
                 # SaaS user with no connected accounts
                 return {
@@ -1122,3 +1808,4 @@ async def get_cross_platform_summary(
     except Exception as e:
         logger.error(f"Error getting cross-platform summary: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error getting summary: {str(e)}")
+

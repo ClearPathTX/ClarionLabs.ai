@@ -7,7 +7,7 @@ readme = "README.md"
 packages = [{include = "app"}]
 
 [tool.poetry.dependencies]
-python = "^3.11"
+python = ">=3.11,<3.14"
 fastapi = ">=0.115.12,<0.116.0"
 sqlalchemy = ">=2.0.40,<3.0.0"
 alembic = ">=1.15.2,<2.0.0"
@@ -50,9 +50,16 @@ google-api-python-client = ">=2.100.0"
 google-auth = ">=2.20.0"
 google-auth-oauthlib = ">=1.0.0"
 google-auth-httplib2 = ">=0.1.0"
+google-ads = ">=29.1.0,<30.0.0"
+google-analytics-admin = ">=0.22.0"
+google-analytics-data = ">=0.18.0"
 reportlab = ">=4.0.0"
 a2wsgi = ">=1.0.0"
 stripe = ">=7.0.0"
+paramiko = ">=3.0.0"
+locust = "^2.43.3"
+prometheus-client = ">=0.21.0,<1.0.0"
+sentry-sdk = {extras = ["fastapi", "celery", "sqlalchemy", "loguru"], version = ">=2.0.0"}
 
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]
@@ -72,3 +79,8 @@ pytest-cov = "^6.1.1"
 pytest-mock = "^3.14.1"
 httpx = "^0.28.1"
 pytest-asyncio = "^0.26.0"
+locust = "^2.29"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class MessageTemplateBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
+    template_type: Optional[str] = Field(None, max_length=50, description="business_hours, after_hours_weekday, friday_weekend")
     content: str = Field(..., min_length=1)
     facility_name: Optional[str] = Field(None, max_length=255)
     form_id: Optional[str] = Field(None, max_length=100)
@@ -23,6 +24,7 @@ class MessageTemplateCreate(MessageTemplateBase):
 
 class MessageTemplateUpdate(BaseModel):
     name: Optional[str] = Field(None, min_length=1, max_length=100)
+    template_type: Optional[str] = Field(None, max_length=50)
     content: Optional[str] = Field(None, min_length=1)
     facility_name: Optional[str] = None
     form_id: Optional[str] = None

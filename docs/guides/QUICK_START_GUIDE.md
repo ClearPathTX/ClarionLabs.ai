@@ -6,7 +6,7 @@ You now have a **dual database architecture** ready to use:
 
 ### Database 1: clarion_postgres (Marketing Data)
 **Purpose**: Store all marketing analytics
-**Tables**: google_ads_data, keyword_performance, call_level_data, crm_enhancement
+**Tables**: ad_group_performance, keyword_performance, call_level_data, crm_enhancement
 
 ### Database 2: clearpath_app_db (Application Data)
 **Purpose**: Store all application info
@@ -138,7 +138,7 @@ from fastapi import Depends
 @router.get("/google-ads")
 async def get_google_ads(db: Session = Depends(get_marketing_db)):
     # This queries clarion_postgres
-    results = db.query(GoogleAdsData).all()
+    results = db.query(AdGroupPerformance).all()
     return results
 ```
 
@@ -176,7 +176,7 @@ async def login(db: Session = Depends(get_app_db)):
 - [app/routes/notification_api.py](../app/routes/notification_api.py) - Alerts and notifications
 
 ### clarion_postgres (Marketing Data)
-✅ google_ads_data
+✅ ad_group_performance
 ✅ keyword_performance
 ✅ call_level_data
 ✅ crm_enhancement

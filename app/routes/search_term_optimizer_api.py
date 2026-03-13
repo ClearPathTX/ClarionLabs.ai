@@ -16,12 +16,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
-from app.core.security import get_api_key, get_current_organization, OrganizationContext
-from app.db.session import get_marketing_db, set_rls_context
+from app.core.security import get_api_key
+from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     SearchTermKeywordRecommendation,
     SearchTermNegativeKeywordRecommendation
 )
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(prefix="/search-terms", tags=["Search Term Optimizer"])
 
@@ -156,7 +157,8 @@ async def get_keyword_opportunities(
     offset: int = Query(0, description="Number of results to skip", ge=0),
     sort_by: str = Query("opportunity_score", description="Sort by: opportunity_score, confidence, estimated_monthly_impact, created_at"),
     api_key: str = Depends(get_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get keyword opportunities (search terms that should become keywords).
@@ -168,7 +170,9 @@ async def get_keyword_opportunities(
     """
     try:
         # Build query
-        query = db.query(SearchTermKeywordRecommendation)
+        query = db.query(SearchTermKeywordRecommendation).filter(
+            SearchTermKeywordRecommendation.organization_id == ctx.org_id
+        )
 
         # Apply filters
         if campaign_id:
@@ -221,13 +225,15 @@ async def get_keyword_opportunities(
 async def get_keyword_opportunity_detail(
     recommendation_id: int,
     api_key: str = Depends(get_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get detailed information about a specific keyword opportunity recommendation.
     """
     try:
         recommendation = db.query(SearchTermKeywordRecommendation).filter(
+            SearchTermKeywordRecommendation.organization_id == ctx.org_id,
             SearchTermKeywordRecommendation.id == recommendation_id
         ).first()
 
@@ -248,7 +254,8 @@ async def update_keyword_opportunity_status(
     recommendation_id: int,
     request: UpdateRecommendationStatusRequest,
     api_key: str = Depends(get_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Update the status of a keyword opportunity recommendation.
@@ -257,6 +264,7 @@ async def update_keyword_opportunity_status(
     """
     try:
         recommendation = db.query(SearchTermKeywordRecommendation).filter(
+            SearchTermKeywordRecommendation.organization_id == ctx.org_id,
             SearchTermKeywordRecommendation.id == recommendation_id
         ).first()
 
@@ -306,7 +314,8 @@ async def get_negative_keywords(
     offset: int = Query(0, description="Number of results to skip", ge=0),
     sort_by: str = Query("risk_score", description="Sort by: risk_score, confidence, estimated_monthly_savings, created_at"),
     api_key: str = Depends(get_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get negative keyword recommendations (search terms that should be blocked).
@@ -318,7 +327,9 @@ async def get_negative_keywords(
     """
     try:
         # Build query
-        query = db.query(SearchTermNegativeKeywordRecommendation)
+        query = db.query(SearchTermNegativeKeywordRecommendation).filter(
+            SearchTermNegativeKeywordRecommendation.organization_id == ctx.org_id
+        )
 
         # Apply filters
         if campaign_id:
@@ -371,13 +382,15 @@ async def get_negative_keywords(
 async def get_negative_keyword_detail(
     recommendation_id: int,
     api_key: str = Depends(get_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get detailed information about a specific negative keyword recommendation.
     """
     try:
         recommendation = db.query(SearchTermNegativeKeywordRecommendation).filter(
+            SearchTermNegativeKeywordRecommendation.organization_id == ctx.org_id,
             SearchTermNegativeKeywordRecommendation.id == recommendation_id
         ).first()
 
@@ -398,7 +411,8 @@ async def update_negative_keyword_status(
     recommendation_id: int,
     request: UpdateRecommendationStatusRequest,
     api_key: str = Depends(get_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Update the status of a negative keyword recommendation.
@@ -407,6 +421,7 @@ async def update_negative_keyword_status(
     """
     try:
         recommendation = db.query(SearchTermNegativeKeywordRecommendation).filter(
+            SearchTermNegativeKeywordRecommendation.organization_id == ctx.org_id,
             SearchTermNegativeKeywordRecommendation.id == recommendation_id
         ).first()
 
@@ -449,14 +464,17 @@ async def update_negative_keyword_status(
 async def get_recommendation_statistics(
     campaign_id: Optional[int] = Query(None, description="Filter by campaign ID"),
     api_key: str = Depends(get_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get statistics about keyword and negative keyword recommendations.
     """
     try:
         # Query keyword opportunities
-        keyword_query = db.query(SearchTermKeywordRecommendation)
+        keyword_query = db.query(SearchTermKeywordRecommendation).filter(
+            SearchTermKeywordRecommendation.organization_id == ctx.org_id
+        )
         if campaign_id:
             keyword_query = keyword_query.filter(SearchTermKeywordRecommendation.campaign_id == campaign_id)
 
@@ -472,7 +490,9 @@ async def get_recommendation_statistics(
         total_estimated_monthly_impact = impact_result or 0.0
 
         # Query negative keywords
-        negative_query = db.query(SearchTermNegativeKeywordRecommendation)
+        negative_query = db.query(SearchTermNegativeKeywordRecommendation).filter(
+            SearchTermNegativeKeywordRecommendation.organization_id == ctx.org_id
+        )
         if campaign_id:
             negative_query = negative_query.filter(SearchTermNegativeKeywordRecommendation.campaign_id == campaign_id)
 
@@ -488,6 +508,7 @@ async def get_recommendation_statistics(
 
         # Calculate average confidence
         confidence_result = db.query(func.avg(SearchTermKeywordRecommendation.confidence)).filter(
+            SearchTermKeywordRecommendation.organization_id == ctx.org_id,
             SearchTermKeywordRecommendation.status == "measured"
         )
         if campaign_id:

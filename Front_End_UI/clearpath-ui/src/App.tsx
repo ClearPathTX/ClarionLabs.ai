@@ -19,6 +19,7 @@ import { CRMDashboard } from './pages/CRMDashboard'
 import { LeadDetail } from './pages/LeadDetail'
 import { LeadDetailSalesforce } from './pages/LeadDetailSalesforce'
 import { MetaLeadDetail } from './pages/MetaLeadDetail'
+import { CallNotesAnalytics } from './pages/CallNotesAnalytics'
 import Recommendations from './pages/Recommendations'
 import OutcomesDashboard from './pages/OutcomesDashboard'
 import Messages from './pages/Messages'
@@ -31,7 +32,11 @@ import { MetaDashboard } from './pages/MetaDashboard'
 import { BEN } from './pages/BEN'
 import { AutoDialer } from './pages/AutoDialer'
 import { ActivityDashboard } from './pages/ActivityDashboard'
-import { MessengerDialer } from './pages/MessengerDialer'
+import { RepMonitor } from './pages/RepMonitor'
+import { SMSInbox } from './pages/SMSInbox'
+import { AdminSyncDashboard } from './pages/AdminSyncDashboard'
+import { MessengerInbox } from './pages/MessengerInbox'
+import { MLVersioning } from './pages/MLVersioning'
 import { authApi } from './services/authApi'
 
 // SaaS Platform imports
@@ -42,12 +47,31 @@ import { SaaSProfile } from './pages/saas/SaaSProfile'
 import SaaSCheckoutSuccess from './pages/saas/SaaSCheckoutSuccess'
 import { MetaAccountPicker } from './pages/saas/MetaAccountPicker'
 import { SaaSMetaDashboard } from './pages/saas/SaaSMetaDashboard'
+import { SaaSSyncDashboard } from './pages/saas/SaaSSyncDashboard'
+import { SaaSTeamManagement } from './pages/saas/SaaSTeamManagement'
+import { SaaSAcceptInvitation } from './pages/saas/SaaSAcceptInvitation'
+import { SaaSUsageDashboard } from './pages/saas/SaaSUsageDashboard'
+import { SaaSAdminConsole } from './pages/saas/SaaSAdminConsole'
+import { SaaSHelpCenter } from './pages/saas/SaaSHelpCenter'
+import { SaaSVerifyEmail } from './pages/saas/SaaSVerifyEmail'
+import { PrivacyPolicy } from './pages/PrivacyPolicy'
 import { SaaSProtectedRoute } from './components/saas/SaaSProtectedRoute'
+import { SaaSAdminRoute } from './components/saas/SaaSAdminRoute'
 
 // Route guard: Blocks reps from admin-only pages (used inside ProtectedRoute)
+// Allows rep_admin users to access admin pages
 const RepGuard = ({ children }: { children: React.ReactNode }) => {
-  if (authApi.isRep()) {
+  if (authApi.isRep() && !authApi.isRepAdmin()) {
     return <Navigate to="/auto-dialer" replace />
+  }
+  return <>{children}</>
+}
+
+// Route guard: Only allows Admin users
+// Used for Rep Monitor and admin-only features
+const AdminOnlyGuard = ({ children }: { children: React.ReactNode }) => {
+  if (!authApi.isAdmin()) {
+    return <Navigate to="/home" replace />
   }
   return <>{children}</>
 }
@@ -62,14 +86,16 @@ const MediaGeneratorGuard = ({ children }: { children: React.ReactNode }) => {
 
 function App() {
   return (
-    <ToastProvider>
-      <BrowserRouter>
-        <Routes>
+    <ErrorBoundary>
+      <ToastProvider>
+        <BrowserRouter>
+          <Routes>
         {/* Public routes - no authentication required */}
         <Route path="/" element={<Login />} />
         <Route path="/login" element={<Login />} />
         <Route path="/client-login" element={<ClientLogin />} />
         <Route path="/reset-password" element={<ResetPassword />} />
+        <Route path="/privacy" element={<PrivacyPolicy />} />
 
         {/* Protected routes - authentication required */}
         <Route path="/home" element={<ProtectedRoute><Home /></ProtectedRoute>} />
@@ -85,6 +111,7 @@ function App() {
         {/* CRM - accessible to reps (but still requires auth) */}
         <Route path="/crm" element={<ProtectedRoute><MediaGeneratorGuard><CRM /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/dashboard" element={<ProtectedRoute><MediaGeneratorGuard><CRMDashboard /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/call-notes-analytics" element={<ProtectedRoute><MediaGeneratorGuard><CallNotesAnalytics /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/leads/:leadId" element={<ProtectedRoute><MediaGeneratorGuard><LeadDetailSalesforce /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/leads/:leadId/classic" element={<ProtectedRoute><MediaGeneratorGuard><LeadDetail /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/meta-leads/:leadId" element={<ProtectedRoute><MediaGeneratorGuard><MetaLeadDetail /></MediaGeneratorGuard></ProtectedRoute>} />
@@ -113,11 +140,23 @@ function App() {
         {/* Auto-Dialer - accessible to reps (but still requires auth) */}
         <Route path="/auto-dialer" element={<ProtectedRoute><MediaGeneratorGuard><AutoDialer /></MediaGeneratorGuard></ProtectedRoute>} />
 
-        {/* Messenger Dialer - SendBlue auto-messaging for Meta leads */}
-        <Route path="/messenger-dialer" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><MessengerDialer /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
+        {/* SMS Inbox - SendBlue messaging for Meta leads (accessible to all reps) */}
+        <Route path="/sms-inbox" element={<ProtectedRoute><MediaGeneratorGuard><SMSInbox /></MediaGeneratorGuard></ProtectedRoute>} />
+
+        {/* Messenger Inbox - Facebook Messenger conversations with leads (accessible to all reps) */}
+        <Route path="/messenger-inbox" element={<ProtectedRoute><MediaGeneratorGuard><MessengerInbox /></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* Activity Dashboard - admin only */}
         <Route path="/activity" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><ActivityDashboard /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
+
+        {/* Rep Monitor - admin only */}
+        <Route path="/rep-monitor" element={<ProtectedRoute><MediaGeneratorGuard><AdminOnlyGuard><RepMonitor /></AdminOnlyGuard></MediaGeneratorGuard></ProtectedRoute>} />
+
+        {/* Sync Monitor - admin only (unified sync dashboard) */}
+        <Route path="/sync-monitor" element={<ProtectedRoute><AdminOnlyGuard><AdminSyncDashboard /></AdminOnlyGuard></ProtectedRoute>} />
+
+        {/* ML Model Versioning - admin only */}
+        <Route path="/ml-versioning" element={<ProtectedRoute><AdminOnlyGuard><MLVersioning /></AdminOnlyGuard></ProtectedRoute>} />
 
         {/* SaaS Platform routes */}
         <Route path="/saas/register" element={<SaaSRegister />} />
@@ -132,13 +171,24 @@ function App() {
         {/* SaaS App routes - same components but with SaaS auth */}
         <Route path="/saas/analyst" element={<SaaSProtectedRoute><Analyst /></SaaSProtectedRoute>} />
         <Route path="/saas/analytics" element={<SaaSProtectedRoute><Dashboard /></SaaSProtectedRoute>} />
+        <Route path="/saas/recommendations" element={<SaaSProtectedRoute><Recommendations /></SaaSProtectedRoute>} />
+        <Route path="/saas/outcomes" element={<SaaSProtectedRoute><OutcomesDashboard /></SaaSProtectedRoute>} />
+        <Route path="/saas/campaign/:campaignId" element={<SaaSProtectedRoute><CampaignDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/meta" element={<SaaSProtectedRoute><SaaSMetaDashboard /></SaaSProtectedRoute>} />
+        <Route path="/saas/sync" element={<SaaSProtectedRoute><SaaSSyncDashboard /></SaaSProtectedRoute>} />
+        <Route path="/saas/team" element={<SaaSProtectedRoute><SaaSAdminRoute><SaaSTeamManagement /></SaaSAdminRoute></SaaSProtectedRoute>} />
+        <Route path="/saas/usage" element={<SaaSProtectedRoute><SaaSUsageDashboard /></SaaSProtectedRoute>} />
+        <Route path="/saas/admin" element={<SaaSProtectedRoute><SaaSAdminRoute><SaaSAdminConsole /></SaaSAdminRoute></SaaSProtectedRoute>} />
+        <Route path="/saas/help" element={<SaaSProtectedRoute><SaaSHelpCenter /></SaaSProtectedRoute>} />
+        <Route path="/saas/invite/accept" element={<SaaSAcceptInvitation />} />
+        <Route path="/verify-email" element={<SaaSVerifyEmail />} />
 
         {/* Fallback - redirect to login */}
         <Route path="*" element={<Navigate to="/login" replace />} />
-        </Routes>
-      </BrowserRouter>
-    </ToastProvider>
+          </Routes>
+        </BrowserRouter>
+      </ToastProvider>
+    </ErrorBoundary>
   )
 }
 

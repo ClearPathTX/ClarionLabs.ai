@@ -15,12 +15,13 @@ from sqlalchemy import func, desc, distinct
 from pydantic import BaseModel, Field
 from loguru import logger
 
-from app.db.session import get_app_db, set_rls_context
+from app.db.session import get_db
 from app.models.activity_models import UserActivity, SecurityEvent, EventSeverity, SecurityEventType
-from app.models.sqlalchemy_models import User, Conversation, Message
-from app.core.security import get_current_user, get_current_admin_user, get_current_organization, OrganizationContext
+from app.models.sqlalchemy_models import User, Conversation, Message, OrganizationMember
+from app.core.security import get_current_user, get_current_admin_user
 from app.services.activity_service import ActivityService
 from app.services.security_service import SecurityService
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 
 router = APIRouter(prefix="/activity", tags=["activity"])
@@ -133,8 +134,17 @@ class UserDetailedProfileResponse(BaseModel):
     updated_at: Optional[datetime]
     last_login: Optional[datetime]
 
-    # NOTE: Facility info now lives on Organization model (Phase 7)
-    # NOTE: allowed_campaign_ids/allowed_customer_ids removed - RLS handles access control
+    # Facility Info (for B.E.N.)
+    facility_name: Optional[str]
+    facility_npi: Optional[str]
+    facility_taxonomy: Optional[str]
+    facility_address: Optional[str]
+    facility_phone: Optional[str]
+    facility_tax_id: Optional[str]
+
+    # Access Permissions
+    allowed_campaign_ids: Optional[List]
+    allowed_customer_ids: Optional[List]
 
     # Activity Stats
     total_requests_all_time: int
@@ -226,8 +236,9 @@ class AllUsersListResponse(BaseModel):
 
 @router.get("/online-users", response_model=OnlineUsersResponse)
 async def get_online_users(
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get currently online users (Admin only).
@@ -236,12 +247,20 @@ async def get_online_users(
     """
     online_data = ActivityService.get_online_users()
 
-    # Enrich with user details
+    # Enrich with user details - only show users from same org
     users = []
     for data in online_data:
         user_id = data.get("user_id")
         if user_id:
-            user = db.query(User).filter(User.id == user_id).first()
+            user = db.query(User).join(
+                OrganizationMember, OrganizationMember.user_id == User.id
+            ).filter(
+                User.id == user_id,
+                OrganizationMember.organization_id == ctx.org_id,
+                OrganizationMember.status == 'active',
+            ).first()
+            if not user:
+                continue
             users.append(OnlineUserResponse(
                 user_id=user_id,
                 email=user.email if user else None,
@@ -271,8 +290,7 @@ async def get_online_user_count(
 async def get_my_activity(
     days: int = Query(default=7, ge=1, le=90),
     limit: int = Query(default=50, ge=1, le=500),
-    org: OrganizationContext = Depends(get_current_organization),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """
@@ -280,7 +298,6 @@ async def get_my_activity(
 
     Returns recent API requests made by the authenticated user.
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     activities = ActivityService.get_user_activity(
         db, current_user.id, days=days, limit=limit
     )
@@ -292,7 +309,7 @@ async def get_user_activity(
     user_id: int,
     days: int = Query(default=7, ge=1, le=90),
     limit: int = Query(default=50, ge=1, le=500),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
 ):
     """
@@ -305,8 +322,9 @@ async def get_user_activity(
 @router.get("/user/{user_id}/details", response_model=UserDetailedProfileResponse)
 async def get_user_details(
     user_id: int,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get comprehensive details about a specific user (Admin only).
@@ -320,8 +338,14 @@ async def get_user_details(
     - IP history
     - Resource access
     """
-    # Get user profile
-    user = db.query(User).filter(User.id == user_id).first()
+    # Get user profile - must be in same org
+    user = db.query(User).join(
+        OrganizationMember, OrganizationMember.user_id == User.id
+    ).filter(
+        User.id == user_id,
+        OrganizationMember.organization_id == ctx.org_id,
+        OrganizationMember.status == 'active',
+    ).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
@@ -685,8 +709,12 @@ async def get_user_details(
             activity_rank = idx
             break
 
-    # Total users count
-    total_users_count = db.query(func.count(User.id)).scalar() or 0
+    # Total users count (same org)
+    org_user_ids = db.query(OrganizationMember.user_id).filter(
+        OrganizationMember.organization_id == ctx.org_id,
+        OrganizationMember.status == 'active',
+    )
+    total_users_count = db.query(func.count(User.id)).filter(User.id.in_(org_user_ids)).scalar() or 0
 
     # Days since last active
     days_since_last_active = None
@@ -715,6 +743,16 @@ async def get_user_details(
         created_at=user.created_at,
         updated_at=user.updated_at,
         last_login=user.last_login,
+        # Facility Info
+        facility_name=user.facility_name,
+        facility_npi=user.facility_npi,
+        facility_taxonomy=user.facility_taxonomy,
+        facility_address=user.facility_address,
+        facility_phone=user.facility_phone,
+        facility_tax_id=user.facility_tax_id,
+        # Access Permissions (legacy fields removed in multi-tenant migration)
+        allowed_campaign_ids=getattr(user, 'allowed_campaign_ids', None),
+        allowed_customer_ids=getattr(user, 'allowed_customer_ids', None),
         # Activity Stats
         total_requests_all_time=total_all_time,
         total_requests_30_days=total_30_days,
@@ -773,8 +811,9 @@ async def get_user_details(
 
 @router.get("/users", response_model=List[AllUsersListResponse])
 async def get_all_users_with_activity(
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get all users with their activity status (Admin only).
@@ -784,46 +823,66 @@ async def get_all_users_with_activity(
     - Online status
     - Recent activity stats
     """
-    seven_days_ago = datetime.utcnow() - timedelta(days=7)
+    try:
+        seven_days_ago = datetime.utcnow() - timedelta(days=7)
 
-    # Get all users
-    users = db.query(User).order_by(desc(User.last_login)).all()
+        # Get all users in same organization
+        org_user_ids = db.query(OrganizationMember.user_id).filter(
+            OrganizationMember.organization_id == ctx.org_id,
+            OrganizationMember.status == 'active',
+        )
+        users = db.query(User).filter(User.id.in_(org_user_ids)).order_by(desc(User.last_login)).limit(500).all()
 
-    # Get online users
-    online_user_ids = set()
-    for ou in ActivityService.get_online_users():
-        if ou.get('user_id'):
-            online_user_ids.add(ou['user_id'])
+        # Get online users
+        online_user_ids = set()
+        for ou in ActivityService.get_online_users():
+            if ou.get('user_id'):
+                online_user_ids.add(ou['user_id'])
 
-    # Get activity counts for last 7 days
-    activity_counts = db.query(
-        UserActivity.user_id,
-        func.count(UserActivity.id).label('count'),
-        func.max(UserActivity.created_at).label('last_activity')
-    ).filter(
-        UserActivity.created_at >= seven_days_ago,
-        UserActivity.user_id.isnot(None)
-    ).group_by(UserActivity.user_id).all()
+        # Get activity counts for last 7 days
+        activity_counts = db.query(
+            UserActivity.user_id,
+            func.count(UserActivity.id).label('count'),
+            func.max(UserActivity.created_at).label('last_activity')
+        ).filter(
+            UserActivity.created_at >= seven_days_ago,
+            UserActivity.user_id.isnot(None)
+        ).group_by(UserActivity.user_id).all()
 
-    activity_map = {r.user_id: {'count': r.count, 'last': r.last_activity} for r in activity_counts}
+        activity_map = {r.user_id: {'count': r.count, 'last': r.last_activity} for r in activity_counts}
 
-    result = []
-    for user in users:
-        activity_data = activity_map.get(user.id, {'count': 0, 'last': None})
-        result.append(AllUsersListResponse(
-            id=user.id,
-            email=user.email,
-            full_name=user.full_name,
-            role=user.role,
-            is_active=user.is_active,
-            created_at=user.created_at,
-            last_login=user.last_login,
-            is_online=user.id in online_user_ids,
-            total_requests_7_days=activity_data['count'],
-            last_activity=activity_data['last'],
-        ))
+        result = []
+        for user in users:
+            activity_data = activity_map.get(user.id, {'count': 0, 'last': None})
+            result.append(AllUsersListResponse(
+                id=user.id,
+                email=user.email,
+                full_name=user.full_name,
+                role=user.role,
+                is_active=user.is_active,
+                created_at=user.created_at,
+                last_login=user.last_login,
+                is_online=user.id in online_user_ids,
+                total_requests_7_days=activity_data['count'],
+                last_activity=activity_data['last'],
+            ))
 
-    return result
+        return result
+    except Exception as e:
+        logger.error(f"Error fetching all users: {e}")
+        # Return just the current user if error
+        return [AllUsersListResponse(
+            id=current_user.id,
+            email=current_user.email,
+            full_name=current_user.full_name,
+            role=current_user.role,
+            is_active=current_user.is_active,
+            created_at=current_user.created_at,
+            last_login=current_user.last_login,
+            is_online=False,
+            total_requests_7_days=0,
+            last_activity=None,
+        )]
 
 
 # =============================================================================
@@ -833,7 +892,7 @@ async def get_all_users_with_activity(
 @router.get("/analytics", response_model=ActivityAnalyticsResponse)
 async def get_activity_analytics(
     days: int = Query(default=30, ge=1, le=90),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
 ):
     """
@@ -875,8 +934,9 @@ async def get_security_events(
     days: int = Query(default=7, ge=1, le=365),
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get security events with optional filters (Admin only).
@@ -896,6 +956,7 @@ async def get_security_events(
         days=days,
         limit=limit,
         offset=offset,
+        organization_id=ctx.org_id,
     )
     return events
 
@@ -903,38 +964,41 @@ async def get_security_events(
 @router.get("/security-events/summary", response_model=SecuritySummaryResponse)
 async def get_security_summary(
     days: int = Query(default=7, ge=1, le=365),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get security events summary for dashboard (Admin only).
 
     Returns counts by severity and type.
     """
-    return SecurityService.get_security_summary(db, days=days)
+    return SecurityService.get_security_summary(db, days=days, organization_id=ctx.org_id)
 
 
 @router.get("/security-events/unresolved", response_model=List[SecurityEventResponse])
 async def get_unresolved_events(
     severity: Optional[str] = None,
     limit: int = Query(default=50, ge=1, le=200),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get unresolved security events (Admin only).
 
     Useful for security dashboard to show pending issues.
     """
-    return SecurityService.get_unresolved_events(db, severity=severity, limit=limit)
+    return SecurityService.get_unresolved_events(db, severity=severity, limit=limit, organization_id=ctx.org_id)
 
 
 @router.post("/security-events/{event_id}/resolve", response_model=SecurityEventResponse)
 async def resolve_security_event(
     event_id: int,
     request: ResolveEventRequest,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Mark a security event as resolved (Admin only).
@@ -944,6 +1008,7 @@ async def resolve_security_event(
         event_id=event_id,
         resolved_by=current_user.id,
         resolution_notes=request.resolution_notes,
+        organization_id=ctx.org_id,
     )
 
     if not event:
@@ -956,20 +1021,22 @@ async def resolve_security_event(
 async def get_top_offending_ips(
     days: int = Query(default=7, ge=1, le=90),
     limit: int = Query(default=10, ge=1, le=50),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get IPs with most security events (Admin only).
     """
-    return SecurityService.get_top_offending_ips(db, days=days, limit=limit)
+    return SecurityService.get_top_offending_ips(db, days=days, limit=limit, organization_id=ctx.org_id)
 
 
 @router.post("/security-events/unblock-ip")
 async def unblock_ip(
     ip_address: str = Query(..., description="IP address to unblock"),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Unblock a blocked IP address (Admin only).
@@ -985,7 +1052,51 @@ async def unblock_ip(
             ip_address=ip_address,
             description=f"IP unblocked by admin {current_user.email}",
             user_id=current_user.id,
+            organization_id=ctx.org_id,
         )
         return {"message": f"IP {ip_address} has been unblocked"}
     else:
         raise HTTPException(status_code=500, detail="Failed to unblock IP")
+
+
+@router.post("/security-events/unlock-account")
+async def unlock_account(
+    user_id: int = Query(None, description="User ID to unlock"),
+    email: str = Query(None, description="Email of user to unlock (alternative to user_id)"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin_user),
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """
+    Unlock a locked user account (Admin only).
+
+    Clears the progressive lockout and failed attempt counters.
+    Accepts either user_id or email to identify the account.
+    """
+    if not user_id and not email:
+        raise HTTPException(status_code=400, detail="Provide either user_id or email")
+
+    # Resolve user
+    if email and not user_id:
+        from app.models.sqlalchemy_models import User as UserModel
+        target_user = db.query(UserModel).filter(UserModel.email == email).first()
+        if not target_user:
+            raise HTTPException(status_code=404, detail=f"User with email {email} not found")
+        user_id = target_user.id
+
+    success = SecurityService.unlock_account(user_id)
+
+    if success:
+        # Log the admin action
+        SecurityService.log_security_event(
+            db,
+            event_type=SecurityEventType.ADMIN_ACTION.value,
+            severity=EventSeverity.LOW.value,
+            ip_address="admin",
+            description=f"Account {user_id} unlocked by admin {current_user.email}",
+            user_id=current_user.id,
+            organization_id=ctx.org_id,
+        )
+        return {"message": f"Account {user_id} has been unlocked"}
+    else:
+        raise HTTPException(status_code=500, detail="Failed to unlock account")

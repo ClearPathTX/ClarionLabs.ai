@@ -9,8 +9,8 @@ interface USMapChartProps {
   data: StatePerformance[]
   cityData?: CityPerformance[]
   metric?: 'leads' | 'cpl' | 'spend'
-  onStateClick?: (stateCode: string) => void
   selectedState?: string | null
+  onStateClick?: (stateCode: string | null) => void
 }
 
 // FIPS code to state abbreviation mapping
@@ -37,7 +37,7 @@ type TooltipData =
   | { type: 'state'; x: number; y: number; data: StatePerformance }
   | { type: 'city'; x: number; y: number; data: CityPerformance }
 
-export function USMapChart({ data, cityData = [], metric = 'leads', onStateClick, selectedState }: USMapChartProps) {
+export function USMapChart({ data, cityData = [], metric = 'leads', selectedState, onStateClick }: USMapChartProps) {
   const [hoveredState, setHoveredState] = useState<string | null>(null)
   const [hoveredCity, setHoveredCity] = useState<string | null>(null)
   const [tooltip, setTooltip] = useState<TooltipData | null>(null)
@@ -84,10 +84,20 @@ export function USMapChart({ data, cityData = [], metric = 'leads', onStateClick
 
   const pathGenerator = useMemo(() => geoPath().projection(projection), [projection])
 
+  // Filter cities by selected state
+  const visibleCities = selectedState
+    ? cityData.filter(c => c.state_code === selectedState)
+    : cityData
+
   // Calculate color intensity based on metric
   const getColor = (stateCode: string): string => {
     const stateData = stateDataMap.get(stateCode)
     if (!stateData) return '#374151' // gray-700 for no data
+
+    // Dim unselected states when a state is selected
+    if (selectedState && selectedState !== stateCode) {
+      return '#2d3748'
+    }
 
     const values = data.map(d => metric === 'cpl' ? d.cpl : metric === 'spend' ? d.spend : d.leads)
     const maxValue = Math.max(...values)
@@ -106,6 +116,11 @@ export function USMapChart({ data, cityData = [], metric = 'leads', onStateClick
     const b = Math.round(106 + (246 - 106) * intensity)
 
     return `rgb(${r}, ${g}, ${b})`
+  }
+
+  const handleStateClick = (stateCode: string) => {
+    if (!onStateClick) return
+    onStateClick(selectedState === stateCode ? null : stateCode)
   }
 
   const handleStateMouseEnter = (stateCode: string, e: React.MouseEvent) => {
@@ -162,7 +177,7 @@ export function USMapChart({ data, cityData = [], metric = 'leads', onStateClick
   }
 
   return (
-    <div className="relative w-full overflow-visible" style={{ minHeight: '350px' }}>
+    <div className="relative w-full h-full overflow-hidden" style={{ minHeight: '300px', maxHeight: '400px' }}>
       <svg viewBox="0 0 900 560" preserveAspectRatio="xMidYMid meet" className="w-full h-full block">
         {/* Render states */}
         {geoData.map((state) => {
@@ -174,26 +189,26 @@ export function USMapChart({ data, cityData = [], metric = 'leads', onStateClick
           if (!path) return null
 
           const isSelected = selectedState === stateCode
-          const isHovered = hoveredState === stateCode
+          const isHoveredState = hoveredState === stateCode
 
           return (
             <path
               key={state.id}
               d={path}
-              fill={isSelected ? '#22d3ee' : getColor(stateCode)}
-              stroke={isSelected ? '#06b6d4' : isHovered ? '#06b6d4' : '#1e293b'}
-              strokeWidth={isSelected ? 3 : isHovered ? 2 : 0.5}
+              fill={getColor(stateCode)}
+              stroke={isSelected ? '#f59e0b' : isHoveredState ? '#06b6d4' : '#1e293b'}
+              strokeWidth={isSelected ? 2.5 : isHoveredState ? 2 : 0.5}
               className="cursor-pointer transition-all duration-150"
+              onClick={() => handleStateClick(stateCode)}
               onMouseEnter={(e) => handleStateMouseEnter(stateCode, e)}
               onMouseMove={handleMouseMove}
               onMouseLeave={handleMouseLeave}
-              onClick={() => onStateClick?.(stateCode)}
             />
           )
         })}
 
         {/* Render city markers */}
-        {cityData.map((city) => {
+        {visibleCities.map((city) => {
           const coords = projectCity(city.lat, city.lng)
           if (!coords) return null
 
@@ -202,7 +217,7 @@ export function USMapChart({ data, cityData = [], metric = 'leads', onStateClick
           const isHovered = hoveredCity === key
 
           // Size based on spend (min 6, max 20)
-          const maxSpend = Math.max(...cityData.map(c => c.spend), 1)
+          const maxSpend = Math.max(...visibleCities.map(c => c.spend), 1)
           const size = 6 + (city.spend / maxSpend) * 14
 
           return (
@@ -305,6 +320,15 @@ export function USMapChart({ data, cityData = [], metric = 'leads', onStateClick
             <div className="w-3 h-3 rounded-full bg-amber-500"></div>
             <span className="text-xs text-gray-400">City Target</span>
           </div>
+        )}
+        {selectedState && (
+          <button
+            onClick={() => onStateClick?.(null)}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-400 text-xs font-medium hover:bg-amber-500/25 transition-colors"
+          >
+            <span>{selectedState} selected</span>
+            <span className="text-amber-300/70">&times;</span>
+          </button>
         )}
       </div>
     </div>

@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Send, Trash2, Sparkles, AlertCircle, Copy, RefreshCw, Download, PanelLeft, PanelLeftClose, TrendingUp, Award, StopCircle, Paperclip, X, Check, Share2 } from 'lucide-react'
+import { Send, Trash2, Sparkles, AlertCircle, Copy, RefreshCw, Download, PanelLeft, PanelLeftClose, TrendingUp, Award, StopCircle, Paperclip, X, Check, Share2, Calendar, Building, BarChart3, Users, Phone, Key, AlertTriangle } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import axios from 'axios'
@@ -12,7 +12,7 @@ import { ChatRecommendationCard } from '../components/ChatRecommendationCard'
 import { ShareConversationModal } from '../components/messaging/ShareConversationModal'
 import { llmApi } from '../services/llmApi'
 import { callAnalysisApi } from '../services/callAnalysisApi'
-import { metaAnalystApi, detectPlatform } from '../services/metaAnalystApi'
+import { metaAnalystApi, detectPlatform, type SmartMetaInsightResponse } from '../services/metaAnalystApi'
 import { conversationApi, type Message as ApiMessage } from '../services/conversationApi'
 import { authApi } from '../services/authApi'
 import type { InsightResponse, ClarificationRequest, ClarificationOption } from '../services/llmApi'
@@ -39,12 +39,17 @@ interface Message {
   // For clarification UI
   clarificationOptions?: ClarificationOption[]
   clarificationType?: 'facility' | 'date' | 'metric' | 'intent'
+  selectedClarificationValue?: string
+  // Attribution disclaimer for cross-platform comparisons
+  attributionDisclaimer?: { google: string; meta: string; note: string }
+  // ChatGPT-style follow-up suggestions shown after the response
+  followUpSuggestions?: string[]
 }
 
 const WELCOME_MESSAGE: Message = {
   id: '1',
   role: 'assistant',
-  content: 'Hello! I\'m your AI Marketing Analyst powered by Claude. I can analyze your campaign data across **Google Ads** and **Meta (Facebook/Instagram) Ads**.\n\n**NEW: Meta Ads Analysis** 📱\nI can now analyze your Facebook and Instagram ad performance including CPL, demographics, and creative effectiveness!\n\n**Cross-Platform Comparison** 🔄\nCompare Google vs Meta performance with attribution-aware insights.\n\n**Tip:** Mention the platform or campaign name in your query.\n\nTry asking:\n• "How are my Facebook ads performing for Forward Recovery?"\n• "Compare Meta vs Google for Forward Recovery"\n• "What\'s our CPL on Instagram this month?"\n• "Forward Recovery cost nov 3-7" (Google Ads)\n• "Which keywords are wasting money with no calls?"\n• "What\'s the admission rate for last month?"',
+  content: 'Hello! I\'m your AI Marketing Analyst powered by Claude. I can analyze your campaign data across **Google Ads** and **Meta (Facebook/Instagram) Ads**.\n\n**NEW: Meta Ads Analysis**\nI can now analyze your Facebook and Instagram ad performance including CPL, demographics, and creative effectiveness!\n\n**Cross-Platform Comparison**\nCompare Google vs Meta performance with attribution-aware insights.\n\n**Tip:** Mention the platform or campaign name in your query.\n\nTry asking:\n• "How are my Facebook ads performing for Forward Recovery?"\n• "Compare Meta vs Google for Forward Recovery"\n• "What\'s our CPL on Instagram this month?"\n• "Forward Recovery cost nov 3-7" (Google Ads)\n• "Which keywords are wasting money with no calls?"\n• "What\'s the admission rate for last month?"',
   timestamp: new Date(),
 }
 
@@ -52,8 +57,110 @@ const WELCOME_MESSAGE: Message = {
 const MEDIA_GENERATOR_WELCOME_MESSAGE: Message = {
   id: '1',
   role: 'assistant',
-  content: 'Hello! I\'m your AI Marketing Analyst powered by Claude. I can analyze your **Meta (Facebook/Instagram) Ads** data.\n\n**Meta Ads Analysis** 📱\nI can analyze your Facebook and Instagram ad performance including:\n• Cost per Lead (CPL)\n• Demographics breakdown\n• Creative effectiveness\n• Campaign performance trends\n\n**Tip:** Mention the campaign or facility name in your query for more specific insights.\n\nTry asking:\n• "How are my Facebook ads performing?"\n• "What\'s our CPL on Instagram this month?"\n• "Show me demographic breakdown for Meta ads"\n• "Which Meta campaigns have the best performance?"',
+  content: 'Hello! I\'m your AI Marketing Analyst powered by Claude. I can analyze your **Meta (Facebook/Instagram) Ads** data.\n\n**Meta Ads Analysis**\nI can analyze your Facebook and Instagram ad performance including:\n• Cost per Lead (CPL)\n• Demographics breakdown\n• Creative effectiveness\n• Campaign performance trends\n\n**Tip:** Mention the campaign or facility name in your query for more specific insights.\n\nTry asking:\n• "How are my Facebook ads performing?"\n• "What\'s our CPL on Instagram this month?"\n• "Show me demographic breakdown for Meta ads"\n• "Which Meta campaigns have the best performance?"',
   timestamp: new Date(),
+}
+
+// Suggested starter queries shown as chips when the conversation is fresh
+export const SUGGESTED_QUERIES = [
+  "How are all facilities doing this month?",
+  "Which keywords are wasting money with no calls?",
+  "Compare Meta vs Google for Forward Recovery",
+  "What's our CPL on Instagram this month?",
+  "What's the admission rate for last month?",
+  "Which campaigns have the worst performance?",
+]
+
+export const MEDIA_GENERATOR_SUGGESTED_QUERIES = [
+  "How are my Facebook ads performing?",
+  "How are my Instagram story ads performing?",
+  "Show me demographic breakdown for Meta ads",
+  "Which Meta campaigns have the best performance?",
+  "What's our cost per lead this week?",
+  "Which Meta creatives are driving the most leads?",
+]
+
+// Generate contextual follow-up suggestions based on the assistant's response content
+function generateFollowUpSuggestions(content: string, prevQuery: string): string[] {
+  const c = content.toLowerCase()
+  const q = prevQuery.toLowerCase()
+  const suggestions: string[] = []
+
+  const hasKeywords = c.includes('keyword') || c.includes('search term')
+  const hasSpend = c.includes('spend') || c.includes('cost') || c.includes('budget')
+  const hasCampaigns = c.includes('campaign')
+  const hasCalls = c.includes(' call') || c.includes('admission')
+  const hasConversions = c.includes('conversion') || c.includes(' cpa') || c.includes('cost per conversion')
+  const hasMeta = c.includes('meta') || c.includes('facebook') || c.includes('instagram') || (c.includes('lead') && !c.includes('keyword'))
+  const hasGoogle = c.includes('google ads') || c.includes('impression') || c.includes(' ctr')
+  const hasZeroConv = c.includes('zero') || c.includes('wast') || c.includes('no conversion')
+
+  if (hasKeywords && hasZeroConv) {
+    if (!q.includes('pause')) suggestions.push('Which of these should I pause immediately?')
+    if (!q.includes('budget') && !q.includes('reallocate')) suggestions.push('Where should I reallocate this wasted spend?')
+    if (!q.includes('broad') && !q.includes('match type')) suggestions.push('Should I switch these to exact match instead?')
+  } else if (hasKeywords) {
+    if (!q.includes('top') && !q.includes('best')) suggestions.push('Which keywords have the highest conversion rate?')
+    if (!q.includes('zero') && !q.includes('wast')) suggestions.push('Which keywords have zero conversions this month?')
+    if (!q.includes('quality score') && !q.includes('qs')) suggestions.push('Show me Quality Score breakdown by keyword')
+  }
+
+  if (hasSpend && hasCampaigns && !hasKeywords) {
+    if (!q.includes('compare') && !q.includes('last month') && !q.includes('previous')) {
+      suggestions.push('How does this compare to last month?')
+    }
+    if (!q.includes('efficient') && !q.includes('best campaign')) {
+      suggestions.push('Which campaign is the most cost-efficient?')
+    }
+    if (!q.includes('week') && !q.includes('trend') && !q.includes('day')) {
+      suggestions.push('Show me week-over-week spend trends')
+    }
+  }
+
+  if (hasCalls && !hasKeywords) {
+    if (!q.includes('admission') && !q.includes('admit')) {
+      suggestions.push("What's the admission rate from these calls?")
+    }
+    if (!q.includes('campaign') || q.includes('call')) {
+      suggestions.push('Which campaigns are driving the most calls?')
+    }
+    if (!q.includes('duration') && !q.includes('length')) {
+      suggestions.push('What is the average call duration this month?')
+    }
+  }
+
+  if (hasConversions && !hasKeywords && !hasCalls) {
+    if (!q.includes('keyword')) suggestions.push('Which keywords are driving these conversions?')
+    if (!q.includes('trend') && !q.includes('over time')) suggestions.push('Show me the conversion trend over the last 30 days')
+  }
+
+  if (hasMeta && !hasGoogle) {
+    if (!q.includes('creative') && !q.includes(' ad ') && !q.includes('image')) {
+      suggestions.push('Which Meta creatives are driving the most leads?')
+    }
+    if (!q.includes('demographic') && !q.includes('age') && !q.includes('gender')) {
+      suggestions.push('Show me demographic breakdown for these ads')
+    }
+    if (!q.includes('compare') && !q.includes('google')) {
+      suggestions.push('How does Meta CPL compare to Google?')
+    }
+  }
+
+  if (hasGoogle && hasMeta) {
+    if (!q.includes('better') && !q.includes('which platform')) {
+      suggestions.push('Which platform has the better cost per lead?')
+    }
+  }
+
+  // Universal fallback: time comparison (always useful if no better options)
+  if (suggestions.length < 2 && !q.includes('compare') && !q.includes('previous')) {
+    suggestions.push('Compare this to the previous period')
+  }
+  if (suggestions.length < 2 && hasCampaigns && !q.includes('scale') && !q.includes('increase budget')) {
+    suggestions.push('Which campaigns should I scale up?')
+  }
+
+  return [...new Set(suggestions)].slice(0, 3)
 }
 
 // Parse recommendations from AI response and save them
@@ -62,7 +169,7 @@ const parseAndSaveRecommendations = async (
   userQuestion: string,
   dataSummary?: InsightResponse['data_summary']
 ): Promise<{ count: number; recommendations: Recommendation[]; savedIds: number[] }> => {
-  const token = localStorage.getItem('auth_token')
+  const token = authApi.getToken()
   if (!token) return { count: 0, recommendations: [], savedIds: [] }
 
   let savedCount = 0
@@ -74,30 +181,12 @@ const parseAndSaveRecommendations = async (
   let campaignId = dataSummary?.matched_campaigns?.[0]?.campaign_id || null
   let campaignName = dataSummary?.matched_campaigns?.[0]?.campaign_name || null
 
-  // If no campaign from data, try to extract from text
-  if (!campaignName) {
-    const campaignPatterns = [
-      /ForwardRecovery|Forward Recovery/gi,
-      /WellnessHaven|Wellness Haven/gi,
-      /(?:for|campaign:|analyzing)\s+([A-Z][A-Za-z]+(?:\s+[A-Za-z]+)*)/i
-    ]
-
-    for (const pattern of campaignPatterns) {
-      const match = responseText.match(pattern)
-      if (match) {
-        campaignName = match[1] || match[0]
-        // Map known campaign names to IDs (using actual IDs from database)
-        const knownCampaigns: Record<string, number> = {
-          'ForwardRecovery': 23027192055,
-          'Forward Recovery': 23027192055,
-          'ForwardRecovery|CPTS | Search Campaign': 23027192055,
-          'Golden Road Recovery': 20941867162,
-          'Golden Road Recovery | CPTS': 20941867162,
-        }
-        campaignId = knownCampaigns[campaignName] || campaignId
-        break
-      }
-    }
+  // If no campaign from dataSummary, use the facility name for display only (no ID lookup)
+  const facilitiesRequested = dataSummary?.facilities_requested
+  const isSingleFacilityQuery = facilitiesRequested && facilitiesRequested.length === 1
+  if (!campaignName && isSingleFacilityQuery) {
+    campaignName = facilitiesRequested[0]
+    // campaignId remains null — we only save recommendations when we have a real campaign_id
   }
 
   // Priority 1: Find numbered recommendations (1., 2., 3., etc.)
@@ -233,10 +322,21 @@ const parseAndSaveRecommendations = async (
 
   // Save each recommendation
   for (const rec of finalRecs) {
+    // Skip DB save if we don't have the user's own campaign_id — never use another org's ID
+    if (!campaignId) {
+      parsedRecommendations.push({
+        text: rec.text,
+        type: rec.type,
+        campaignId: undefined,
+        campaignName: campaignName || undefined,
+        status: 'pending'
+      })
+      continue
+    }
     try {
       const payload = {
-        campaign_id: campaignId || 23027192055, // Default to ForwardRecovery (actual ID)
-        campaign_name: campaignName || 'ForwardRecovery|CPTS | Search Campaign',
+        campaign_id: campaignId,
+        campaign_name: campaignName || undefined,
         source_question: userQuestion,
         recommendation_type: rec.type,
         recommendation_text: rec.text,
@@ -263,27 +363,27 @@ const parseAndSaveRecommendations = async (
         id: savedId,
         text: rec.text,
         type: rec.type,
-        campaignId: campaignId || 23027192055,
-        campaignName: campaignName || 'ForwardRecovery|CPTS | Search Campaign',
+        campaignId: campaignId || undefined,
+        campaignName: campaignName || undefined,
         status: 'pending'
       })
 
-      console.log('✅ Saved:', rec.text.substring(0, 60) + '...')
+      console.log('Saved:', rec.text.substring(0, 60) + '...')
     } catch (error: any) {
-      console.error('❌ Failed to save:', error.response?.data?.detail || error.message)
+      console.error('Failed to save:', error.response?.data?.detail || error.message)
       // Still add to parsed recommendations even if save failed
       parsedRecommendations.push({
         text: rec.text,
         type: rec.type,
-        campaignId: campaignId || 23027192055,
-        campaignName: campaignName || 'ForwardRecovery|CPTS | Search Campaign',
+        campaignId: campaignId || undefined,
+        campaignName: campaignName || undefined,
         status: 'pending'
       })
     }
   }
 
   if (savedCount > 0) {
-    console.log(`🎯 Successfully saved ${savedCount} recommendations to database`)
+    console.log(`Successfully saved ${savedCount} recommendations to database`)
   }
 
   return { count: savedCount, recommendations: parsedRecommendations, savedIds }
@@ -350,6 +450,7 @@ export const Analyst = () => {
 
   // Check if user is media_generator (Meta-only access)
   const isMediaGenerator = authApi.isMediaGenerator()
+  const isSaaSUser = localStorage.getItem('is_saas_user') === 'true'
   const initialWelcomeMessage = isMediaGenerator ? MEDIA_GENERATOR_WELCOME_MESSAGE : WELCOME_MESSAGE
 
   const [messages, setMessages] = useState<Message[]>([initialWelcomeMessage])
@@ -367,13 +468,18 @@ export const Analyst = () => {
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const abortControllerRef = useRef<AbortController | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
-
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }
+  const lastMessageRef = useRef<HTMLDivElement>(null)
+  const lastMessageCountRef = useRef(0)
 
   useEffect(() => {
-    scrollToBottom()
+    if (messages.length > lastMessageCountRef.current) {
+      // New message added — scroll to show the top of it, not the bottom of the page
+      lastMessageCountRef.current = messages.length
+      setTimeout(() => {
+        lastMessageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }, 50)
+    }
+    // During streaming (content updates, count unchanged), don't scroll
   }, [messages])
 
   // Load conversation from localStorage on mount
@@ -430,7 +536,7 @@ export const Analyst = () => {
         localStorage.setItem('currentConversationId', conversation.id.toString())
       }
     } catch (err) {
-      console.error('❌ Error saving conversation:', err)
+      console.error('Error saving conversation:', err)
       console.error('Error details:', err instanceof Error ? err.message : String(err))
       // Don't show error to user, just log it
       // Conversations are backed up in localStorage anyway
@@ -450,7 +556,7 @@ export const Analyst = () => {
     try {
       const conversation = await conversationApi.getConversation(conversationId)
 
-      const loadedMessages: Message[] = conversation.messages.map(msg => ({
+      const loadedMessages: Message[] = (Array.isArray(conversation.messages) ? conversation.messages : []).map(msg => ({
         id: msg.id?.toString() || Date.now().toString(),
         role: msg.role,
         content: msg.content,
@@ -505,12 +611,16 @@ export const Analyst = () => {
   }
 
   // Handle clarification option selection
-  const handleClarificationSelect = (optionValue: string) => {
-    // Directly call send with the option value
-    handleSend(optionValue)
+  // value is sent to the backend; label is shown in the user message bubble
+  const handleClarificationSelect = (optionValue: string, optionLabel: string, messageId: string) => {
+    handleSend(optionValue, optionLabel, { messageId, selectedValue: optionValue })
   }
 
-  const handleSend = async (directInput?: string) => {
+  const handleSend = async (
+    directInput?: string,
+    displayText?: string,
+    clarificationMark?: { messageId: string; selectedValue: string }
+  ) => {
     const messageText = directInput || input
     if (!messageText.trim() || isTyping) return
 
@@ -528,15 +638,24 @@ export const Analyst = () => {
       }
     }
 
-    // Add user message
+    // Add user message — show human-readable label if from a clarification button click
     const userMessage: Message = {
       id: Date.now().toString(),
       role: 'user',
-      content: messageText,
+      content: displayText || messageText,
       timestamp: new Date(),
     }
 
-    const updatedMessages = [...messages, userMessage]
+    // Apply the clarification stamp in the same state update as the new user message
+    // so React batching doesn't clobber the selectedClarificationValue
+    const baseMessages = clarificationMark
+      ? messages.map(msg =>
+          msg.id === clarificationMark.messageId
+            ? { ...msg, selectedClarificationValue: clarificationMark.selectedValue }
+            : msg
+        )
+      : messages
+    const updatedMessages = [...baseMessages, userMessage]
     setMessages(updatedMessages)
     setInput('')
     setAttachedFiles([]) // Clear attached files after sending
@@ -548,21 +667,74 @@ export const Analyst = () => {
     abortControllerRef.current = abortController
 
     try {
-      // Detect if this is a call-related question
+      // Detect if this is a call notes / admission barriers question (RAG-powered)
+      // NOTE: admits/admissions are CONTEXTUAL — they could be ad attribution
+      // (cost per admit, admit rate by campaign) or call content analysis
+      // (why patients aren't admitted, barriers). We check context to decide.
+      const msgLower = messageText.toLowerCase()
+
+      // Primary call notes keywords (unambiguously call content)
+      const primaryCallNotesKeywords = [
+        'call note', 'barrier', 'voicemail', 'lvm',
+        'substance', 'alcohol', 'meth', 'cocaine', 'marijuana', 'opioid', 'benzo',
+        'medicaid', 'insurance problem', 'cost concern', 'mental health',
+        'not interested', 'call analysis', 'call pattern',
+      ]
+      const hasPrimaryCallNotes = primaryCallNotesKeywords.some(k => msgLower.includes(k))
+
+      // Contextual keywords (admits — need disambiguation)
+      const hasAdmitKeyword = /\badmission|admit/i.test(msgLower)
+      // Ad performance context signals that admits = attribution metric
+      const adPerformanceKeywords = [
+        'cost per', 'cpa', 'cpl', 'spend', 'budget', 'campaign',
+        'ad ', 'ads ', 'adset', 'roas', 'roi', 'performance',
+        'by campaign', 'per campaign',
+      ]
+      const hasAdPerformance = adPerformanceKeywords.some(k => msgLower.includes(k))
+      const hasMetaKeyword = /\bmeta\b|facebook|instagram|\bfb\b|\big\b/i.test(msgLower)
+      // Call content context signals that admits = qualitative analysis
+      const callContentKeywords = ['why', 'blocking', 'preventing', 'pattern', 'reason', 'call']
+      const hasCallContent = callContentKeywords.some(k => msgLower.includes(k))
+
+      // Decision: admits + ad/meta context → NOT call notes; admits + call content → call notes
+      let isCallNotesQuestion = false
+      if (hasPrimaryCallNotes) {
+        isCallNotesQuestion = true
+      } else if (hasAdmitKeyword) {
+        if (hasAdPerformance || hasMetaKeyword) {
+          isCallNotesQuestion = false // Ad attribution query
+        } else if (hasCallContent) {
+          isCallNotesQuestion = true // Call content query
+        } else {
+          isCallNotesQuestion = false // Default: let backend handle via ad analyzer
+        }
+      }
+
+      // Detect if this is a call-related question (ML call prediction)
       const callKeywords = ['call', 'phone', 'wasting money', 'waste', 'wasted', 'increase calls', 'generate calls', 'call generation', 'call performance', 'underperform', 'money-wasting']
-      const isCallQuestion = callKeywords.some(keyword => messageText.toLowerCase().includes(keyword))
+      // Keyword analysis queries must go to Google Ads endpoint even if they contain "waste" etc.
+      const hasKeywordIntent = /\bkeywords?\b/i.test(messageText)
+      // Call count/volume queries ("how many calls", "total calls") belong to Google Ads endpoint (call_level_data in context)
+      const isCallCountQuestion = /how many calls|total calls|call (count|volume|number|total)|calls (did|have|received|got|were|i get)/i.test(messageText)
+      const isCallQuestion = callKeywords.some(keyword => messageText.toLowerCase().includes(keyword)) && !isCallNotesQuestion && !hasKeywordIntent && !isCallCountQuestion
 
       // Detect platform (google, meta, or both for cross-platform comparison)
-      const platform = detectPlatform(messageText)
+      // When responding to a clarification, messageText is the raw option value (e.g. "1364220978822205")
+      // which contains no platform keywords — use pendingQuery (original question) instead.
+      // Mirrors the same pattern used for dateSourceText on the line below.
+      const platform = detectPlatform(pendingQuery || messageText)
 
       // Extract lookback days from question (e.g., "last 30 days", "last week", etc)
+      // When responding to a clarification, use the original query (pendingQuery) for date
+      // extraction — messageText is the button value (e.g. "all") which contains no date.
+      const dateSourceText = pendingQuery || messageText
       let lookbackDays = 30 // default (changed from 14 to 30 for better data)
-      const daysMatch = messageText.match(/(?:last|past)\s+(\d+)\s+days?/i)
+      const daysMatch = dateSourceText.match(/(?:last|past)\s+(\d+)\s+days?/i)
       if (daysMatch) {
         lookbackDays = parseInt(daysMatch[1])
-      } else if (messageText.match(/last\s+week/i)) {
+      } else if (dateSourceText.match(/last\s+week/i)) {
         lookbackDays = 7
-      } else if (messageText.match(/last\s+month/i)) {
+      } else if (dateSourceText.match(/last\s+month/i)) {
         lookbackDays = 30
       }
 
@@ -577,8 +749,24 @@ export const Analyst = () => {
 
       let assistantMessage: Message
 
-      if (isCallQuestion) {
-        // Use ML-powered call analysis API for all call-related questions
+      if (isCallNotesQuestion) {
+        // Use RAG-powered call notes analyzer for barriers and admission insights
+        console.log('Call notes/barriers question detected - using RAG')
+        const response = await metaAnalystApi.generateSmartInsight({
+          message: messageText,
+          days: lookbackDays,
+          conversation_history: conversationHistory,
+        }, abortController.signal)
+
+        assistantMessage = {
+          id: (Date.now() + 1).toString(),
+          role: 'assistant',
+          content: response.response ?? '',
+          timestamp: new Date(),
+          data: response.data_summary as unknown as InsightResponse['data_summary'],
+        }
+      } else if (isCallQuestion) {
+        // Use ML-powered call analysis API for Google Ads call performance questions
         // Backend will automatically detect which campaign from the question
         const response = await callAnalysisApi.chat({
           question: messageText,
@@ -606,7 +794,7 @@ export const Analyst = () => {
           content: response.response,
           timestamp: new Date(),
           data: {
-            date_range: `${response.data_summary.date_range.start} to ${response.data_summary.date_range.end}`,
+            date_range: response.data_summary.date_range ? `${response.data_summary.date_range.start} to ${response.data_summary.date_range.end}` : '',
             days_analyzed: response.data_summary.time_period_days,
             campaigns_analyzed: (response.data_summary.platforms_compared.meta?.campaigns || 0) +
                                (response.data_summary.platforms_compared.google?.campaigns || 0),
@@ -617,81 +805,188 @@ export const Analyst = () => {
                          (response.data_summary.platforms_compared.google?.total_spend || 0),
             }
           } as InsightResponse['data_summary'],
+          attributionDisclaimer: response.attribution_disclaimer,
         }
       } else if (platform === 'meta') {
-        // Meta (Facebook/Instagram) Ads analysis
-        console.log('📱 Meta Ads query detected')
-        const response = await metaAnalystApi.generateInsight({
-          message: messageText,
-          days: lookbackDays,
-          conversation_history: conversationHistory,
-        }, abortController.signal)
+        // Meta (Facebook/Instagram) Ads analysis — streaming smart endpoint
+        console.log('Meta Ads query detected — streaming')
+        const streamId = (Date.now() + 1).toString()
+        let streamedContent = ''
+        let streamDataSummary: SmartMetaInsightResponse['data_summary'] | undefined
 
-        assistantMessage = {
-          id: (Date.now() + 1).toString(),
-          role: 'assistant',
-          content: response.response || 'No response generated',
+        // Show empty placeholder immediately so the user sees activity
+        setMessages([...updatedMessages, {
+          id: streamId,
+          role: 'assistant' as const,
+          content: '',
           timestamp: new Date(),
-          data: response.data_summary ? {
-            date_range: `${response.data_summary.date_range.start} to ${response.data_summary.date_range.end}`,
-            days_analyzed: response.data_summary.time_period_days,
-            campaigns_analyzed: response.data_summary.campaigns_analyzed,
-            total_leads: response.data_summary.total_leads,
+        }])
+
+        await metaAnalystApi.streamSmartInsight(
+          {
+            message: pendingQuery || messageText,
+            days: lookbackDays,
+            conversation_history: conversationHistory,
+            clarification_response: pendingClarification ? {
+              type: pendingClarification.type,
+              selected: messageText
+            } : undefined,
+          },
+          {
+            onDataSummary: (data) => {
+              streamDataSummary = data
+            },
+            onChunk: (text) => {
+              streamedContent += text
+              setMessages(prev => prev.map(m =>
+                m.id === streamId ? { ...m, content: streamedContent } : m
+              ))
+            },
+            onEarlyReturn: (data) => {
+              if (data.needs_clarification && data.clarification) {
+                console.log('🤔 Meta clarification needed:', data.clarification.question)
+                setPendingClarification(data.clarification)
+                setPendingQuery(messageText)
+                streamedContent = data.clarification.question
+                setMessages(prev => prev.map(m =>
+                  m.id === streamId ? {
+                    ...m,
+                    content: data.clarification!.question,
+                    clarificationOptions: data.clarification!.options,
+                    clarificationType: data.clarification!.type,
+                  } : m
+                ))
+              } else {
+                setPendingClarification(null)
+                setPendingQuery(null)
+                streamedContent = data.response || 'No response generated.'
+                setMessages(prev => prev.map(m =>
+                  m.id === streamId ? { ...m, content: streamedContent } : m
+                ))
+              }
+            },
+            onDone: () => {},
+            onError: (message) => {
+              streamedContent = message
+              setMessages(prev => prev.map(m =>
+                m.id === streamId ? { ...m, content: message, error: true } : m
+              ))
+            },
+          },
+          abortController.signal
+        )
+
+        const ds = streamDataSummary
+        assistantMessage = {
+          id: streamId,
+          role: 'assistant',
+          content: streamedContent,
+          timestamp: new Date(),
+          data: ds ? {
+            date_range: ds.date_range ? `${ds.date_range.start} to ${ds.date_range.end}` : '',
+            days_analyzed: ds.time_period_days,
+            campaigns_analyzed: ds.campaigns_analyzed,
+            total_leads: ds.total_leads,
             data_sources_used: ['Meta Ads Campaigns', 'Meta Ads Insights', 'Meta Ads Demographics'],
             metrics: {
-              total_cost: response.data_summary.total_spend,
-              total_impressions: response.data_summary.total_impressions,
-              total_clicks: response.data_summary.total_clicks,
-              overall_ctr: response.data_summary.overall_ctr,
+              total_cost: ds.total_spend,
+              total_impressions: ds.total_impressions,
+              total_clicks: ds.total_clicks,
+              overall_ctr: ds.overall_ctr,
             }
           } as InsightResponse['data_summary'] : undefined,
         }
       } else {
-        // Google Ads analysis (default) - using smart endpoint with clarification support
-        const response = await llmApi.generateSmartInsight({
-          message: pendingQuery || messageText,
-          conversation_history: conversationHistory,
-          days: lookbackDays,
-          include_keywords: true,
-          // Send proper clarification response with type and selected value
-          clarification_response: pendingClarification ? {
-            type: pendingClarification.type,
-            selected: messageText
-          } : undefined,
-        }, abortController.signal)
+        // Google Ads analysis (default) — streaming smart endpoint
+        // Only fetch keyword data when the query actually involves keywords (saves ~0.5-2s DB time)
+        const streamId = (Date.now() + 1).toString()
+        let streamedContent = ''
+        let streamDataSummary: InsightResponse['data_summary'] | undefined
 
-        // Check if clarification is needed
-        if (response.needs_clarification && response.clarification) {
-          console.log('🤔 Clarification needed:', response.clarification.question)
-          setPendingClarification(response.clarification)
-          setPendingQuery(messageText)
+        // Show empty placeholder immediately so the user sees activity
+        setMessages([...updatedMessages, {
+          id: streamId,
+          role: 'assistant' as const,
+          content: '',
+          timestamp: new Date(),
+        }])
 
-          // Show clarification as assistant message with options stored for button rendering
-          assistantMessage = {
-            id: (Date.now() + 1).toString(),
-            role: 'assistant',
-            content: response.clarification.question,
-            timestamp: new Date(),
-            clarificationOptions: response.clarification.options,
-            clarificationType: response.clarification.type,
-          }
-        } else {
-          // Clear any pending clarification
-          setPendingClarification(null)
-          setPendingQuery(null)
+        await llmApi.streamSmartInsight(
+          {
+            message: pendingQuery || messageText,
+            conversation_history: conversationHistory,
+            days: lookbackDays,
+            include_keywords: hasKeywordIntent,
+            clarification_response: pendingClarification ? {
+              type: pendingClarification.type,
+              selected: messageText
+            } : undefined,
+          },
+          {
+            onDataSummary: (data) => {
+              streamDataSummary = data as InsightResponse['data_summary']
+            },
+            onChunk: (text) => {
+              streamedContent += text
+              setMessages(prev => prev.map(m =>
+                m.id === streamId ? { ...m, content: streamedContent } : m
+              ))
+            },
+            onEarlyReturn: (data) => {
+              if (data.needs_clarification && data.clarification) {
+                console.log('🤔 Clarification needed:', data.clarification.question)
+                setPendingClarification(data.clarification)
+                setPendingQuery(messageText)
+                streamedContent = data.clarification.question
+                setMessages(prev => prev.map(m =>
+                  m.id === streamId ? {
+                    ...m,
+                    content: data.clarification!.question,
+                    clarificationOptions: data.clarification!.options,
+                    clarificationType: data.clarification!.type,
+                  } : m
+                ))
+              } else {
+                setPendingClarification(null)
+                setPendingQuery(null)
+                streamedContent = data.response || 'No response generated.'
+                setMessages(prev => prev.map(m =>
+                  m.id === streamId ? { ...m, content: streamedContent } : m
+                ))
+              }
+            },
+            onDone: () => {},
+            onError: (message) => {
+              streamedContent = message
+              setMessages(prev => prev.map(m =>
+                m.id === streamId ? { ...m, content: message, error: true } : m
+              ))
+            },
+          },
+          abortController.signal
+        )
 
-          assistantMessage = {
-            id: (Date.now() + 1).toString(),
-            role: 'assistant',
-            content: response.response || 'No response generated.',
-            timestamp: new Date(),
-            data: response.data_summary || undefined,
-          }
+        assistantMessage = {
+          id: streamId,
+          role: 'assistant',
+          content: streamedContent,
+          timestamp: new Date(),
+          data: streamDataSummary,
         }
       }
 
       const finalMessages = [...updatedMessages, assistantMessage]
-      setMessages(finalMessages)
+
+      // For non-streaming paths, add the message to state now.
+      // For the streaming path it was already added incrementally above —
+      // merge to preserve clarification fields set by onEarlyReturn.
+      setMessages(prev => {
+        const existing = prev.find(m => m.id === assistantMessage.id)
+        if (existing) {
+          return prev.map(m => m.id === assistantMessage.id ? { ...m, ...assistantMessage } : m)
+        }
+        return finalMessages
+      })
 
       // Auto-save conversation
       await saveConversationToDb(finalMessages)
@@ -709,9 +1004,22 @@ export const Analyst = () => {
         assistantMessage.savedRecommendationIds = recResult.savedIds
       }
 
-      // Update messages with recommendations
-      const messagesWithRecs = [...updatedMessages, assistantMessage]
-      setMessages(messagesWithRecs)
+      // Generate follow-up suggestions based on the response content
+      if (assistantMessage.content && !assistantMessage.error) {
+        const suggestions = generateFollowUpSuggestions(assistantMessage.content, messageText)
+        if (suggestions.length > 0) {
+          assistantMessage.followUpSuggestions = suggestions
+        }
+      }
+
+      // Update messages with recommendations + follow-up suggestions
+      // Merge to preserve clarification fields set by onEarlyReturn in the streaming path.
+      setMessages(prev => {
+        if (prev.find(m => m.id === assistantMessage.id)) {
+          return prev.map(m => m.id === assistantMessage.id ? { ...m, ...assistantMessage } : m)
+        }
+        return [...updatedMessages, assistantMessage]
+      })
     } catch (err) {
       // Check if the request was aborted
       if (err instanceof Error && err.name === 'AbortError') {
@@ -728,7 +1036,14 @@ export const Analyst = () => {
           error: true,
         }
 
-        const finalMessages = [...updatedMessages, errorMessage]
+        // Revert clarification stamp so buttons re-enable and user can retry
+        const finalMessages = clarificationMark
+          ? [...updatedMessages.map(msg =>
+              msg.id === clarificationMark.messageId
+                ? { ...msg, selectedClarificationValue: undefined }
+                : msg
+            ), errorMessage]
+          : [...updatedMessages, errorMessage]
         setMessages(finalMessages)
         setError(err instanceof Error ? err.message : 'Unknown error')
 
@@ -823,32 +1138,38 @@ export const Analyst = () => {
     URL.revokeObjectURL(url)
   }
 
-  const formatDataSummary = (data: InsightResponse['data_summary']) => {
-    const items: string[] = []
+  const formatDataSummary = (data: InsightResponse['data_summary']): React.ReactNode[] => {
+    const items: React.ReactNode[] = []
 
     if (data.date_range) {
-      items.push(`📅 ${data.date_range}`)
+      const dr = data.date_range as unknown
+      const dateStr = typeof dr === 'object' && dr !== null && 'start' in dr
+        ? `${(dr as {start: string; end: string}).start} to ${(dr as {start: string; end: string}).end}`
+        : String(dr)
+      items.push(<span key="date" className="flex items-center gap-1"><Calendar className="w-3.5 h-3.5" />{dateStr}</span>)
     }
 
     if (data.facilities_requested && data.facilities_requested.length > 0) {
-      items.push(`🏥 ${data.facilities_requested.join(', ')}`)
+      items.push(<span key="facilities" className="flex items-center gap-1"><Building className="w-3.5 h-3.5" />{data.facilities_requested.join(', ')}</span>)
     }
 
     if (data.campaigns_analyzed !== undefined) {
-      items.push(`📊 ${data.campaigns_analyzed} campaigns analyzed`)
+      items.push(<span key="campaigns" className="flex items-center gap-1"><BarChart3 className="w-3.5 h-3.5" />{data.campaigns_analyzed} campaigns analyzed</span>)
     }
 
     if (data.total_leads !== undefined) {
-      items.push(`👥 ${data.total_leads} leads`)
+      items.push(<span key="leads" className="flex items-center gap-1"><Users className="w-3.5 h-3.5" />{data.total_leads} leads</span>)
     }
 
     if (data.total_calls !== undefined) {
-      items.push(`📞 ${data.total_calls} calls`)
+      items.push(<span key="calls" className="flex items-center gap-1"><Phone className="w-3.5 h-3.5" />{data.total_calls} calls</span>)
     }
 
     if (data.keywords_analyzed !== undefined) {
-      items.push(`🔑 ${data.keywords_analyzed} keywords`)
+      items.push(<span key="keywords" className="flex items-center gap-1"><Key className="w-3.5 h-3.5" />{data.keywords_analyzed} keywords</span>)
     }
+
+    // Truncation warnings are rendered separately as a banner — not as chips here
 
     return items
   }
@@ -892,7 +1213,7 @@ export const Analyst = () => {
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={() => navigate('/recommendations')}
+                  onClick={() => navigate(isSaaSUser ? '/saas/recommendations' : '/recommendations')}
                   className="rounded-full hover:shadow-lg hover:shadow-blue-500/40 hover:scale-105 active:scale-95 transition-all duration-200"
                 >
                   <TrendingUp className="w-4 h-4 mr-2" />
@@ -901,7 +1222,7 @@ export const Analyst = () => {
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={() => navigate('/outcomes')}
+                  onClick={() => navigate(isSaaSUser ? '/saas/outcomes' : '/outcomes')}
                   className="rounded-full hover:shadow-lg hover:shadow-green-500/40 hover:scale-105 active:scale-95 transition-all duration-200"
                 >
                   <Award className="w-4 h-4 mr-2" />
@@ -961,13 +1282,14 @@ export const Analyst = () => {
         />
 
         {/* Chat Area */}
-        <main className="flex-1 flex flex-col overflow-hidden">
+        <main className="flex-1 flex flex-col overflow-hidden" data-tour="analyst-chat-area">
           {/* Messages */}
           <div className="flex-1 overflow-y-auto px-6 py-6">
             <div className="max-w-4xl mx-auto space-y-6">
               {messages.map((message, index) => (
                 <div
                   key={message.id}
+                  ref={index === messages.length - 1 ? lastMessageRef : undefined}
                   className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'} group animate-fadeIn`}
                 >
                   <div
@@ -1020,8 +1342,13 @@ export const Analyst = () => {
                       </div>
                     </div>
 
-                    {message.role === 'assistant' && !message.error ? (
-                      <div className="text-[15px] leading-relaxed prose prose-invert prose-base max-w-none overflow-x-auto
+                    {message.role === 'assistant' && !message.error && message.content === '' ? (
+                      <div className="flex items-center gap-3 py-1">
+                        <div className="typing-spinner"></div>
+                        <span className="text-sm text-gray-400">Analyzing your data...</span>
+                      </div>
+                    ) : message.role === 'assistant' && !message.error ? (
+                      <div className="text-[15px] leading-relaxed prose prose-invert prose-base max-w-none
                         prose-headings:text-cyan-300 prose-headings:font-bold prose-headings:tracking-tight
                         prose-h1:text-3xl prose-h1:mb-6 prose-h1:mt-8 prose-h1:border-b prose-h1:border-cyan-500/30 prose-h1:pb-3
                         prose-h2:text-2xl prose-h2:mb-4 prose-h2:mt-6 prose-h2:border-b prose-h2:border-cyan-500/20 prose-h2:pb-2
@@ -1035,7 +1362,7 @@ export const Analyst = () => {
                         prose-code:text-cyan-300 prose-code:bg-cyan-950/40 prose-code:px-2 prose-code:py-1 prose-code:rounded prose-code:text-sm prose-code:font-mono
                         prose-pre:bg-navy-800 prose-pre:border prose-pre:border-cyan-500/30 prose-pre:rounded-lg prose-pre:p-4 prose-pre:my-4
                         prose-blockquote:border-l-4 prose-blockquote:border-cyan-500 prose-blockquote:pl-4 prose-blockquote:italic prose-blockquote:text-gray-300 prose-blockquote:my-4
-                        prose-table:w-full prose-table:border-collapse prose-table:my-6 prose-table:shadow-lg prose-table:shadow-cyan-900/30 prose-table:rounded-lg prose-table:border prose-table:border-cyan-500/40
+                        prose-table:w-full prose-table:border-collapse prose-table:my-6 prose-table:shadow-lg prose-table:shadow-cyan-900/30 prose-table:rounded-lg prose-table:overflow-hidden prose-table:border prose-table:border-cyan-500/40
                         prose-thead:bg-gradient-to-r prose-thead:from-cyan-900/90 prose-thead:to-cyan-800/70 prose-thead:border-b-2 prose-thead:border-cyan-500/50
                         prose-th:text-cyan-200 prose-th:font-bold prose-th:text-left prose-th:px-4 prose-th:py-3 prose-th:border-r prose-th:border-cyan-500/40 prose-th:last:border-r-0 prose-th:text-sm prose-th:uppercase prose-th:tracking-wide
                         prose-tbody:bg-navy-900/50
@@ -1052,45 +1379,129 @@ export const Analyst = () => {
                     )}
 
                     {/* Clarification Options - Clickable Buttons */}
-                    {message.clarificationOptions && message.clarificationOptions.length > 0 && (
+                    {Array.isArray(message.clarificationOptions) && message.clarificationOptions.length > 0 && (
                       <div className="mt-4 space-y-2">
                         <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider block mb-3">Select an option:</span>
                         <div className="flex flex-wrap gap-2">
-                          {message.clarificationOptions.map((option, idx) => (
-                            <button
-                              key={idx}
-                              onClick={() => handleClarificationSelect(option.value)}
-                              disabled={isTyping}
-                              className="px-4 py-2.5 bg-gradient-to-r from-cyan-600/30 to-blue-600/30 hover:from-cyan-500/50 hover:to-blue-500/50 border border-cyan-500/40 hover:border-cyan-400/60 rounded-lg text-sm text-white font-medium transition-all duration-200 hover:shadow-lg hover:shadow-cyan-500/20 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
-                            >
-                              <span className="font-semibold">{option.label}</span>
-                              {option.description && (
-                                <span className="text-cyan-300/70 text-xs block mt-0.5">{option.description}</span>
-                              )}
-                            </button>
-                          ))}
+                          {message.clarificationOptions.map((option, idx) => {
+                            const isSelected = message.selectedClarificationValue === option.value
+                            const isAnswered = !!message.selectedClarificationValue
+                            return (
+                              <button
+                                key={idx}
+                                onClick={() => handleClarificationSelect(option.value, option.label, message.id)}
+                                disabled={isTyping || isAnswered}
+                                className={`px-4 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 active:scale-95 ${
+                                  isSelected
+                                    ? 'bg-gradient-to-r from-cyan-500/60 to-blue-500/60 border-2 border-cyan-400 text-white shadow-lg shadow-cyan-500/30'
+                                    : isAnswered
+                                    ? 'bg-navy-800/40 border border-navy-600/40 text-gray-500 cursor-not-allowed opacity-50'
+                                    : 'bg-gradient-to-r from-cyan-600/30 to-blue-600/30 hover:from-cyan-500/50 hover:to-blue-500/50 border border-cyan-500/40 hover:border-cyan-400/60 text-white hover:shadow-lg hover:shadow-cyan-500/20'
+                                }`}
+                              >
+                                <span className="font-semibold flex items-center gap-1.5">
+                                  {isSelected && <Check className="w-3.5 h-3.5 text-cyan-300" />}
+                                  {option.label}
+                                </span>
+                                {option.description && (
+                                  <span className="text-cyan-300/70 text-xs block mt-0.5">{option.description}</span>
+                                )}
+                              </button>
+                            )
+                          })}
                         </div>
-                        <p className="text-xs text-gray-500 mt-2 italic">Or type your own answer below</p>
+                        {!message.selectedClarificationValue && (
+                          <p className="text-xs text-gray-500 mt-2 italic">Or type your own answer below</p>
+                        )}
                       </div>
                     )}
 
                     {/* Data Summary */}
+                    {message.attributionDisclaimer && !message.error && (
+                      <div className="mt-4 bg-amber-950/40 border border-amber-500/40 rounded-xl p-4 flex gap-3">
+                        <AlertTriangle className="w-4 h-4 text-amber-400 mt-0.5 shrink-0" />
+                        <div>
+                          <p className="text-xs font-bold text-amber-300 uppercase tracking-wider mb-1">Attribution Window Difference</p>
+                          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-amber-200/80 mb-1.5">
+                            <span><span className="font-semibold text-amber-300">Google:</span> {message.attributionDisclaimer.google}</span>
+                            <span><span className="font-semibold text-amber-300">Meta:</span> {message.attributionDisclaimer.meta}</span>
+                          </div>
+                          <p className="text-xs text-amber-200/60">{message.attributionDisclaimer.note}</p>
+                        </div>
+                      </div>
+                    )}
+
                     {message.data && !message.error && (
                       <div className="mt-5 bg-gradient-to-br from-cyan-900/30 to-navy-900/40 rounded-xl p-5 border border-cyan-500/40 backdrop-blur-sm shadow-lg">
-                        <div className="flex items-center gap-2 mb-4">
-                          <div className="w-1 h-4 bg-gradient-to-b from-cyan-400 to-blue-500 rounded-full"></div>
-                          <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider">Data Summary</span>
+                        <div className="flex items-center justify-between gap-2 mb-4">
+                          <div className="flex items-center gap-2">
+                            <div className="w-1 h-4 bg-gradient-to-b from-cyan-400 to-blue-500 rounded-full"></div>
+                            <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider">Data Summary</span>
+                          </div>
+                          {/* Confidence Badge */}
+                          {message.data.confidence_score && (() => {
+                            const cs = message.data.confidence_score!
+                            const colorMap = {
+                              High: 'bg-green-500/20 border-green-500/40 text-green-300',
+                              Medium: 'bg-cyan-500/20 border-cyan-500/40 text-cyan-300',
+                              Low: 'bg-amber-500/20 border-amber-500/40 text-amber-300',
+                            }
+                            const iconMap = {
+                              High: '✓',
+                              Medium: '~',
+                              Low: '!',
+                            }
+                            return (
+                              <div className="relative group">
+                                <span className={`text-xs font-bold px-2.5 py-1 rounded-lg border ${colorMap[cs.level]} cursor-default`}>
+                                  {iconMap[cs.level]} {cs.label}
+                                </span>
+                                {/* Tooltip with factors */}
+                                {Array.isArray(cs.factors) && cs.factors.length > 0 && (
+                                  <div className="absolute right-0 top-7 z-10 hidden group-hover:block w-52 bg-navy-900 border border-cyan-500/30 rounded-lg p-3 shadow-xl">
+                                    <p className="text-xs font-bold text-cyan-300 mb-2">Based on:</p>
+                                    <ul className="space-y-1">
+                                      {cs.factors.map((f, i) => (
+                                        <li key={i} className="text-xs text-gray-300 flex items-center gap-1.5">
+                                          <span className="w-1 h-1 bg-cyan-400 rounded-full flex-shrink-0"></span>
+                                          {f}
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  </div>
+                                )}
+                              </div>
+                            )
+                          })()}
                         </div>
+                        {/* Truncation warnings — distinct amber banner, separate from metadata chips */}
+                        {(() => {
+                          const truncWarnings = (message.data as Record<string, unknown>).truncation_warnings as string[] | undefined
+                            || (message.data as Record<string, unknown>).data_warnings as string[] | undefined
+                          if (!truncWarnings || truncWarnings.length === 0) return null
+                          return (
+                            <div className="mb-2 flex flex-col gap-1.5">
+                              {truncWarnings.map((w, i) => (
+                                <div key={`trunc-${i}`} className="flex items-start gap-2 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2 text-xs text-amber-300">
+                                  <svg className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+                                  </svg>
+                                  <span><strong>Partial data:</strong> {w}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )
+                        })()}
                         <div className="flex flex-wrap gap-2 text-xs">
-                          {formatDataSummary(message.data).map((item, idx) => (
-                            <span key={idx} className="bg-navy-800/80 border border-navy-600/50 px-3 py-1.5 rounded-lg text-gray-200 font-medium hover:bg-navy-700/80 hover:border-cyan-500/30 hover:shadow-lg hover:shadow-cyan-400/20 transition-all duration-200">
+                          {(formatDataSummary(message.data) || []).map((item, idx) => (
+                            <span key={idx} className="flex items-center gap-1.5 bg-navy-800/80 border border-navy-600/50 px-3 py-1.5 rounded-lg text-gray-200 font-medium hover:bg-navy-700/80 hover:border-cyan-500/30 hover:shadow-lg hover:shadow-cyan-400/20 transition-all duration-200">
                               {item}
                             </span>
                           ))}
                         </div>
 
                         {/* Matched Campaigns */}
-                        {message.data.matched_campaigns && message.data.matched_campaigns.length > 0 && (
+                        {Array.isArray(message.data.matched_campaigns) && message.data.matched_campaigns.length > 0 && (
                           <div className="mt-4 pt-4 border-t border-cyan-500/20">
                             <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider">Matched Facilities:</span>
                             <div className="mt-2 space-y-2">
@@ -1105,6 +1516,16 @@ export const Analyst = () => {
                                   </Badge>
                                 </div>
                               ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Anomaly Detection Warning */}
+                        {message.data.anomaly_detection_available === false && message.data.anomaly_detection_warning && (
+                          <div className="mt-4 pt-4 border-t border-cyan-500/20">
+                            <div className="flex items-start gap-2 bg-amber-900/20 border border-amber-500/30 rounded-lg px-3 py-2.5">
+                              <AlertTriangle className="w-3.5 h-3.5 text-amber-400 mt-0.5 flex-shrink-0" />
+                              <span className="text-xs text-amber-300">{message.data.anomaly_detection_warning}</span>
                             </div>
                           </div>
                         )}
@@ -1140,7 +1561,7 @@ export const Analyst = () => {
                         )}
 
                         {/* Data Sources Used */}
-                        {message.data.data_sources_used && message.data.data_sources_used.length > 0 && (
+                        {Array.isArray(message.data.data_sources_used) && message.data.data_sources_used.length > 0 && (
                           <div className="mt-4 pt-4 border-t border-cyan-500/20">
                             <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider block mb-2">Data Sources:</span>
                             <div className="flex flex-wrap gap-2">
@@ -1152,11 +1573,51 @@ export const Analyst = () => {
                             </div>
                           </div>
                         )}
+
+                        {/* Data Freshness Indicator */}
+                        {message.data.data_freshness && (
+                          <div className="mt-4 pt-4 border-t border-cyan-500/20">
+                            <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider block mb-2">Data Freshness:</span>
+                            <div className="flex items-center gap-3 flex-wrap">
+                              {/* Status pill */}
+                              {message.data.data_freshness.freshness_status === 'fresh' && (
+                                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-green-500/15 border border-green-500/40 text-green-300">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-green-400 shadow-[0_0_6px_rgba(74,222,128,0.8)]"></span>
+                                  Synced today
+                                </span>
+                              )}
+                              {message.data.data_freshness.freshness_status === 'stale' && (
+                                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-amber-500/15 border border-amber-500/40 text-amber-300">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+                                  {message.data.data_freshness.freshness_warning ?? 'Data may be stale'}
+                                </span>
+                              )}
+                              {message.data.data_freshness.freshness_status === 'very_stale' && (
+                                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-red-500/15 border border-red-500/40 text-red-300">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-red-400"></span>
+                                  {message.data.data_freshness.freshness_warning ?? 'Data is very stale'}
+                                </span>
+                              )}
+                              {message.data.data_freshness.freshness_status === 'unknown' && (
+                                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-gray-500/15 border border-gray-500/40 text-gray-400">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-gray-500"></span>
+                                  Freshness unknown
+                                </span>
+                              )}
+                              {/* Last synced timestamp */}
+                              {message.data.data_freshness.latest_data_date && (
+                                <span className="text-xs text-gray-500">
+                                  Latest data: {message.data.data_freshness.latest_data_date}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
 
                     {/* Recommendations Display */}
-                    {message.recommendations && message.recommendations.length > 0 && (
+                    {Array.isArray(message.recommendations) && message.recommendations.length > 0 && (
                       <div className="mt-5 space-y-3">
                         <div className="flex items-center gap-2 mb-3">
                           <div className="w-1 h-4 bg-gradient-to-b from-green-400 to-cyan-500 rounded-full"></div>
@@ -1164,7 +1625,7 @@ export const Analyst = () => {
                             📋 {message.recommendations.length} Recommendation{message.recommendations.length > 1 ? 's' : ''} Found
                           </span>
                           <a
-                            href="/recommendations"
+                            href={isSaaSUser ? '/saas/recommendations' : '/recommendations'}
                             className="ml-auto text-xs text-cyan-400 hover:text-cyan-300 hover:underline"
                           >
                             View All →
@@ -1185,9 +1646,27 @@ export const Analyst = () => {
                         {message.savedRecommendationIds && message.savedRecommendationIds.length > 0 && (
                           <div className="mt-3 text-xs text-green-400 flex items-center gap-2">
                             <Check className="w-3 h-3" />
-                            <span>✅ {message.savedRecommendationIds.length} recommendations saved to database</span>
+                            <span>{message.savedRecommendationIds.length} recommendations saved to database</span>
                           </div>
                         )}
+                      </div>
+                    )}
+
+                    {/* Follow-up Suggestions — only on the last assistant message, not while typing */}
+                    {message.role === 'assistant' && !message.error && Array.isArray(message.followUpSuggestions) && message.followUpSuggestions.length > 0 && index === messages.length - 1 && !isTyping && (
+                      <div className="mt-4 pt-3 border-t border-cyan-500/15">
+                        <span className="text-xs text-gray-500 mb-2 block">Suggested follow-ups</span>
+                        <div className="flex flex-wrap gap-2">
+                          {message.followUpSuggestions.map((suggestion) => (
+                            <button
+                              key={suggestion}
+                              onClick={() => handleSend(suggestion)}
+                              className="px-3 py-1.5 text-xs text-cyan-300/80 bg-navy-800/50 border border-cyan-500/20 rounded-full hover:border-cyan-500/50 hover:bg-cyan-500/10 hover:text-cyan-200 transition-all duration-200"
+                            >
+                              {suggestion}
+                            </button>
+                          ))}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -1241,8 +1720,24 @@ export const Analyst = () => {
                 </div>
               )}
 
+              {/* Suggested Query Chips — visible only on a fresh conversation */}
+              {messages.length === 1 && !isTyping && (
+                <div className="mb-3 flex flex-wrap gap-2" data-tour="analyst-suggestions">
+                  {(isMediaGenerator ? MEDIA_GENERATOR_SUGGESTED_QUERIES : SUGGESTED_QUERIES).map((suggestion) => (
+                    <button
+                      key={suggestion}
+                      onClick={() => handleSend(suggestion)}
+                      className="px-3 py-1.5 text-xs text-cyan-300 bg-navy-800/60 border border-cyan-500/25 rounded-full hover:border-cyan-500/60 hover:bg-cyan-500/10 hover:text-cyan-200 transition-all duration-200 truncate max-w-[260px]"
+                      title={suggestion}
+                    >
+                      {suggestion}
+                    </button>
+                  ))}
+                </div>
+              )}
+
               {/* Input Pill */}
-              <div className="relative flex items-center gap-3 bg-navy-800/80 border border-navy-700/60 rounded-full px-6 py-4 shadow-xl shadow-cyan-500/10 hover:shadow-2xl hover:shadow-cyan-500/20 hover:border-cyan-500/40 transition-all duration-300 focus-within:border-cyan-500/50 focus-within:ring-2 focus-within:ring-cyan-500/30">
+              <div data-tour="analyst-input" className="relative flex items-center gap-3 bg-navy-800/80 border border-navy-700/60 rounded-full px-6 py-4 shadow-xl shadow-cyan-500/10 hover:shadow-2xl hover:shadow-cyan-500/20 hover:border-cyan-500/40 transition-all duration-300 focus-within:border-cyan-500/50 focus-within:ring-2 focus-within:ring-cyan-500/30">
                 {/* Hidden file input */}
                 <input
                   ref={fileInputRef}

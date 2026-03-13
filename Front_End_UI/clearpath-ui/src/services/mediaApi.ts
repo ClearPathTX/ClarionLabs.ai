@@ -1,4 +1,5 @@
 import { API_URL } from '../config'
+import { apiFetch } from './apiFetch'
 
 export interface GenerateMediaRequest {
   media_type: 'image' | 'video'
@@ -54,7 +55,7 @@ export const mediaApi = {
    * Generate media (image or video) using Sora
    */
   async generateMedia(request: GenerateMediaRequest): Promise<GeneratedMedia> {
-    const response = await fetch(`${API_URL}/media/generate`, {
+    const response = await apiFetch(`${API_URL}/media/generate`, {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify(request)
@@ -72,7 +73,7 @@ export const mediaApi = {
    * Chat with the creative assistant
    */
   async chat(request: MediaChatRequest): Promise<MediaChatResponse> {
-    const response = await fetch(`${API_URL}/media/chat`, {
+    const response = await apiFetch(`${API_URL}/media/chat`, {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify(request)
@@ -90,7 +91,7 @@ export const mediaApi = {
    * Get generation status for async operations
    */
   async getGenerationStatus(generationId: string): Promise<GeneratedMedia> {
-    const response = await fetch(`${API_URL}/media/status/${generationId}`, {
+    const response = await apiFetch(`${API_URL}/media/status/${generationId}`, {
       method: 'GET',
       headers: getAuthHeaders()
     })
@@ -106,7 +107,7 @@ export const mediaApi = {
    * Get user's media generation history
    */
   async getHistory(limit: number = 20, offset: number = 0): Promise<GeneratedMedia[]> {
-    const response = await fetch(`${API_URL}/media/history?limit=${limit}&offset=${offset}`, {
+    const response = await apiFetch(`${API_URL}/media/history?limit=${limit}&offset=${offset}`, {
       method: 'GET',
       headers: getAuthHeaders()
     })
@@ -122,7 +123,7 @@ export const mediaApi = {
    * Delete generated media
    */
   async deleteMedia(mediaId: string): Promise<void> {
-    const response = await fetch(`${API_URL}/media/${mediaId}`, {
+    const response = await apiFetch(`${API_URL}/media/${mediaId}`, {
       method: 'DELETE',
       headers: getAuthHeaders()
     })

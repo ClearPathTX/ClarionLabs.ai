@@ -320,7 +320,8 @@ class FirefliesService:
         transcript_id: str,
         user_id: int,
         db_session,
-        task_assignments: Optional[Dict[int, int]] = None
+        task_assignments: Optional[Dict[int, int]] = None,
+        organization_id: str = None
     ) -> List[int]:
         """
         Create tasks from action items in a transcript
@@ -417,6 +418,7 @@ class FirefliesService:
             # Create task in inbox bucket with rich meeting context
             task = Task(
                 user_id=user_id,  # Creator of the task
+                organization_id=organization_id,
                 assignee_id=assignee_id,  # Person assigned to complete it
                 task_text=item["text"],
                 description=full_description,  # Rich meeting context

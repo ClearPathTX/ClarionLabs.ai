@@ -2,11 +2,13 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { API_URL } from '../config';
+import { authApi } from '../services/authApi';
 import RecommendationCard from '../components/RecommendationCard';
 import ManualActionCard from '../components/ManualActionCard';
 import AddManualActionModal from '../components/AddManualActionModal';
 import { ProfileButton } from '../components/ProfileButton';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select';
+import { Lightbulb, Settings, BarChart3 } from 'lucide-react';
 
 interface Recommendation {
   id: number;
@@ -62,7 +64,7 @@ const Recommendations: React.FC = () => {
 
   useEffect(() => {
     console.log('[Recommendations] useEffect triggered. activeTab:', activeTab, 'selectedCampaign:', selectedCampaign);
-    const token = localStorage.getItem('auth_token');
+    const token = authApi.getToken();
     console.log('[Recommendations] Token exists:', !!token);
     console.log('[Recommendations] All localStorage keys:', Object.keys(localStorage));
 
@@ -83,7 +85,7 @@ const Recommendations: React.FC = () => {
   const loadRecommendations = async () => {
     setLoading(true);
     try {
-      const token = localStorage.getItem('auth_token');
+      const token = authApi.getToken();
       console.log('[Recommendations] Token from localStorage:', token ? `${token.substring(0, 20)}...` : 'NULL');
       console.log('[Recommendations] localStorage keys:', Object.keys(localStorage));
       console.log('[Recommendations] Full localStorage content:', JSON.stringify(localStorage));
@@ -142,7 +144,7 @@ const Recommendations: React.FC = () => {
   const loadManualActions = async () => {
     setLoading(true);
     try {
-      const token = localStorage.getItem('auth_token');
+      const token = authApi.getToken();
       if (!token) {
         setManualActions([]);
         setLoading(false);
@@ -182,7 +184,7 @@ const Recommendations: React.FC = () => {
 
   const loadCampaigns = async () => {
     try {
-      const token = localStorage.getItem('auth_token');
+      const token = authApi.getToken();
       // Get campaigns from analytics endpoint (supports user auth)
       const response = await axios.get(`${API_URL}/analytics/campaigns`, {
         headers: {
@@ -280,7 +282,7 @@ const Recommendations: React.FC = () => {
                   : 'text-cyan-100 hover:bg-navy-800/50'
               }`}
             >
-              💡 AI Recommendations
+              <span className="flex items-center gap-1.5"><Lightbulb className="w-4 h-4" /> AI Recommendations</span>
             </button>
             <button
               onClick={() => setViewMode('manual')}
@@ -290,7 +292,7 @@ const Recommendations: React.FC = () => {
                   : 'text-cyan-100 hover:bg-navy-800/50'
               }`}
             >
-              🔧 Manual Actions
+              <span className="flex items-center gap-1.5"><Settings className="w-4 h-4" /> Manual Actions</span>
             </button>
           </div>
           {viewMode === 'manual' && (
@@ -431,7 +433,7 @@ const Recommendations: React.FC = () => {
           ) : viewMode === 'recommendations' ? (
             recommendations.length === 0 ? (
               <div className="bg-navy-900/50 backdrop-blur-xl rounded-lg shadow-lg shadow-cyan-500/10 border border-cyan-500/20 p-12 text-center">
-                <div className="text-6xl mb-4">💡</div>
+                <div className="flex justify-center mb-4"><Lightbulb className="w-16 h-16 text-cyan-500/30" /></div>
                 <h3 className="text-2xl font-semibold bg-gradient-to-r from-white via-cyan-100 to-blue-100 bg-clip-text text-transparent mb-3">
                   No recommendations yet
                 </h3>
@@ -459,7 +461,7 @@ const Recommendations: React.FC = () => {
           ) : (
             manualActions.length === 0 ? (
               <div className="bg-navy-900/50 backdrop-blur-xl rounded-lg shadow-lg shadow-purple-500/10 border border-purple-500/20 p-12 text-center">
-                <div className="text-6xl mb-4">🔧</div>
+                <div className="flex justify-center mb-4"><BarChart3 className="w-16 h-16 text-purple-500/30" /></div>
                 <h3 className="text-2xl font-semibold bg-gradient-to-r from-purple-400 via-purple-300 to-pink-300 bg-clip-text text-transparent mb-3">
                   No manual actions yet
                 </h3>

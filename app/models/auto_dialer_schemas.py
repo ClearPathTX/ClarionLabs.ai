@@ -53,6 +53,7 @@ class CallOutcome(str, Enum):
     TRANSFERRED = "transferred"  # Successfully transferred to rep
     COMPLETED = "completed"  # Call ended after transfer
     SCREENING = "screening"  # iPhone spam screening detected
+    VOICEMAIL = "voicemail"  # AMD detected voicemail/answering machine
 
 
 class LeadStatus(str, Enum):
@@ -90,7 +91,7 @@ class DialerLead(BaseModel):
     custom_data: Optional[Dict[str, Any]] = None
     status: LeadStatus = LeadStatus.PENDING
     attempts: int = 0
-    max_attempts: int = 6  # Max retry attempts (initial + 5 retries per cadence)
+    max_attempts: int = 5  # Max retry attempts (dynamic based on lead age, 5 is max for new leads)
     last_attempt: Optional[datetime] = None
     last_outcome: Optional[CallOutcome] = None
     next_retry_at: Optional[datetime] = None  # Scheduled retry time
@@ -104,6 +105,10 @@ class DialerLead(BaseModel):
     lead_age_hours: Optional[float] = None  # Current age of lead in hours
     retry_step: Optional[str] = None  # Current step in retry cadence (e.g., "Attempt 2: IMMEDIATE", "Attempt 3: +15min")
 
+    # Salesforce integration (for direct link to SF Lead record)
+    salesforce_lead_id: Optional[str] = None
+    salesforce_instance_url: Optional[str] = None
+
 
 class DialerCall(BaseModel):
     """An individual call made by the auto-dialer."""
@@ -114,9 +119,16 @@ class DialerCall(BaseModel):
     to_number: str
     status: CallOutcome = CallOutcome.PENDING
     duration_seconds: Optional[int] = None
+    started_at: Optional[datetime] = None  # When Twilio call was placed
+    answered_at: Optional[datetime] = None  # When call was answered (AMD analysis start)
     transferred_at: Optional[datetime] = None
     ended_at: Optional[datetime] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)
+
+    # Timing metrics (calculated from timestamps above)
+    ring_time: Optional[int] = None  # Seconds from start to answer
+    wait_time: Optional[int] = None  # Seconds from start to transfer
+    talk_time: Optional[int] = None  # Seconds from transfer to end
 
     # Transfer/Rep info - where this call is being routed to
     transfer_to_number: Optional[str] = None  # Rep's phone number receiving the call
@@ -140,15 +152,19 @@ class DialerCall(BaseModel):
     was_transferred: bool = False  # Track if call was actually transferred to rep (for contacted detection)
     rep_connected: bool = False  # Track if rep actually answered the transfer (not just iPhone screening)
     rep_connected_at: Optional[datetime] = None  # When rep answered the transfer
+    rep_call_sid: Optional[str] = None  # Twilio SID of the rep's call (so we can cancel if AMD detects voicemail)
 
 
 class DialerConfig(BaseModel):
     """Configuration for the auto-dialer."""
     # Message to play when call is answered
-    transfer_message: str = "This is Forward Recovery. Please hold while I transfer you to a live representative."
+    transfer_message: str = "This is a substance abuse and Mental health program connecting you to an agent now."
 
     # Rep phone number - where to transfer answered calls
     rep_phone_number: str = "+18447079193"  # Required: Rep's phone to receive transfers
+
+    # CTM queue number - rep's dedicated CTM tracking number (overrides facility transfer)
+    ctm_queue_number: Optional[str] = None
 
     # Twilio settings
     from_numbers: List[str] = []  # Pool of numbers to dial from (for local presence)
@@ -217,9 +233,9 @@ class DialerConfig(BaseModel):
     enable_local_presence: bool = True  # Enable area code matching
 
     # Retry Cadence Settings (per the spec)
-    # Attempt 1: Initial, 2: +15min, 3: +1hr, 4: +4hr, 5: +1day, 6: +2days
-    retry_cadence_minutes: List[int] = [15, 60, 240, 1440, 2880]  # Minutes after no-answer
-    max_attempts: int = 6  # Maximum call attempts per lead
+    # Attempt 1: Initial, 2: +2min, 3: +2hr, 4: +2hr, 5: +2hr
+    retry_cadence_minutes: List[int] = [2, 120, 120, 120]  # Minutes after no-answer
+    max_attempts: int = 5  # Maximum call attempts per lead
 
 
     # Queue settings
@@ -335,6 +351,17 @@ class FacilitySelectionRequest(BaseModel):
 # ADMIN DASHBOARD SCHEMAS (Per-Rep Session Management)
 # =============================================================================
 
+class CallDurationStats(BaseModel):
+    """Call duration statistics (average, min, max in seconds)."""
+    avg: int = 0  # Average duration in seconds
+    min: int = 0  # Minimum duration
+    max: int = 0  # Maximum duration
+    # NEW: Timing breakdown
+    avg_ring_time: Optional[int] = None  # Average ring time (seconds)
+    avg_wait_time: Optional[int] = None  # Average wait time from start to transfer (seconds)
+    avg_talk_time: Optional[int] = None  # Average talk time with rep (seconds)
+
+
 class RepSessionStatus(BaseModel):
     """Status of a single rep's dialer session for admin dashboard."""
     rep_id: int
@@ -346,8 +373,42 @@ class RepSessionStatus(BaseModel):
     active_calls: int = 0
     current_call: Optional[DialerCall] = None
     stats_today: Optional[Dict[str, int]] = None  # completed, transferred, no_answers
+    completed_today: int = 0
+    transferred_today: int = 0
+    no_answers_today: int = 0
     started_at: Optional[datetime] = None
     paused_at: Optional[datetime] = None
+    last_call_at: Optional[datetime] = None  # When the last call was made
+    stats_reset_at: Optional[datetime] = None  # When stats were last reset
+    transfer_phone: Optional[str] = None  # Transfer phone number
+    selected_age_group: Optional[str] = None  # Age group being targeted: new, recent, older, stale, all
+    created_at: Optional[datetime] = None  # Session creation timestamp
+    updated_at: Optional[datetime] = None  # Session last update timestamp
+    ctm_queue_number: Optional[str] = None  # Rep's dedicated CTM tracking number
+
+    # NEW: Rep profile data
+    email: Optional[str] = None
+    facilities: List[str] = []
+    last_login: Optional[datetime] = None
+
+    # NEW: Lead metrics
+    lead_status_breakdown: Dict[str, int] = {}
+    # Example: {"new": 8, "queued": 12, "calling": 2, "contacted": 5}
+
+    lead_outcome_breakdown: Dict[str, int] = {}
+    # Example: {"no-answer": 5, "busy": 2, "voicemail": 3, "answered": 4}
+
+    # NEW: Call metrics
+    call_status_breakdown: Dict[str, int] = {}
+    # Example: {"dialing": 1, "ringing": 2, "answered": 2, "transferred": 1}
+
+    call_duration_stats: Optional[CallDurationStats] = None
+    # Example: {"avg": 180, "min": 45, "max": 360}
+
+    # NEW: Calculated metrics
+    answer_rate: float = 0.0  # Percentage (0-100)
+    transfer_success_rate: float = 0.0  # Percentage (0-100)
+    queue_depth: int = 0  # Number of leads waiting
 
 
 class AdminDashboardResponse(BaseModel):
@@ -357,6 +418,42 @@ class AdminDashboardResponse(BaseModel):
     total_completed_today: int = 0
     total_reps_online: int = 0
     total_reps_dialing: int = 0
+
+
+class RepDailyStatEntry(BaseModel):
+    """Single day stats for history endpoint."""
+    date: str
+    total_calls: int = 0
+    calls_answered: int = 0
+    calls_transferred: int = 0
+    no_answers: int = 0
+    busy_signals: int = 0
+    voicemails: int = 0
+    screening_detected: int = 0
+    answer_rate: float = 0.0
+    transfer_rate: float = 0.0
+    avg_ring_time: Optional[float] = None
+    avg_wait_time: Optional[float] = None
+    avg_talk_time: Optional[float] = None
+
+
+class RepWeeklyAverage(BaseModel):
+    """Averaged stats for a week period."""
+    avg_ring_time: float = 0.0
+    avg_wait_time: float = 0.0
+    avg_talk_time: float = 0.0
+    answer_rate: float = 0.0
+    transfer_rate: float = 0.0
+    total_calls: int = 0
+
+
+class RepHistoryResponse(BaseModel):
+    """History response for rep detail modal."""
+    rep_id: int
+    date_range: Dict[str, str]
+    daily_stats: List[RepDailyStatEntry]
+    this_week_average: RepWeeklyAverage
+    last_week_average: RepWeeklyAverage
 
 
 class LeadAssignmentRequest(BaseModel):

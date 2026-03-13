@@ -5,6 +5,8 @@
  */
 import { API_URL } from '../config'
 import { authApi } from './authApi'
+import type { ClarificationRequest } from './llmApi'
+import { apiFetch } from './apiFetch'
 
 const API_BASE_URL = API_URL
 
@@ -24,10 +26,17 @@ export interface MetaInsightRequest {
   days?: number
   include_demographics?: boolean
   include_creatives?: boolean
-  compare_with_google?: boolean
   conversation_history?: Message[]
-  // For responding to clarification requests
-  clarification_response?: Record<string, any>
+  clarification_response?: Record<string, unknown>
+}
+
+export interface SmartMetaInsightResponse {
+  response: string | null
+  needs_clarification: boolean
+  clarification: ClarificationRequest | null
+  data_summary: MetaDataSummary | null
+  parsed_query?: Record<string, unknown>
+  timestamp: string
 }
 
 export interface CrossPlatformCompareRequest {
@@ -86,41 +95,10 @@ export interface MetaDataSummary {
   }
 }
 
-export interface ClarificationOption {
-  value: string
-  label: string
-  description?: string
-}
-
-export interface ClarificationRequest {
-  type: 'facility' | 'date' | 'metric' | 'intent'
-  question: string
-  options: ClarificationOption[]
-  allow_custom?: boolean
-}
-
-export interface ParsedQueryInfo {
-  facilities: string[]
-  account_ids: string[]
-  date_range?: {
-    type: string
-    value?: string
-    start_date?: string
-    end_date?: string
-  }
-  intent: string
-  confidence: number
-}
-
 export interface MetaInsightResponse {
-  response: string | null
-  data_summary: MetaDataSummary | null
+  response: string
+  data_summary: MetaDataSummary
   timestamp: string
-  // Smart endpoint clarification support
-  needs_clarification?: boolean
-  clarification?: ClarificationRequest
-  parsed_query?: ParsedQueryInfo
-  search_results?: Array<Record<string, any>>
 }
 
 export interface CrossPlatformSummary {
@@ -200,6 +178,11 @@ export interface CrossPlatformCompareResponse {
     }
     facilities_analyzed: string[]
   }
+  attribution_disclaimer: {
+    google: string
+    meta: string
+    note: string
+  }
   timestamp: string
 }
 
@@ -254,41 +237,40 @@ export interface CreativeAnalysisResponse {
 
 export type Platform = 'google' | 'meta' | 'both'
 
-const META_KEYWORDS = [
-  'meta', 'facebook', 'fb', 'instagram', 'ig', 'lead ad', 'lead ads',
-  'reels', 'stories', 'cpl', 'cost per lead', 'facebook ad', 'instagram ad',
-  'meta ad', 'social media ad', 'social ad'
+// Use word-boundary regex for short keywords that could match inside other words
+// e.g. 'ig' must not match 'campaign', 'fb' must not match 'feedback', 'vs' must not match 'canvas'
+const META_PATTERNS: RegExp[] = [
+  /\bmeta\b/, /\bfacebook\b/, /\bfb\b/, /\binstagram\b/, /\big\b/,
+  /\blead ads?\b/, /\breels\b/, /\bstories\b/, /\bcpl\b/, /\bcost per lead\b/,
+  /\bfacebook ad\b/, /\binstagram ad\b/, /\bmeta ad\b/,
+  /\bsocial media ads?\b/, /\bsocial ads?\b/,
 ]
 
-const GOOGLE_KEYWORDS = [
-  'google', 'google ads', 'adwords', 'search ads', 'search ad',
-  'keywords', 'quality score', 'gclid', 'ppc', 'search campaign'
+const GOOGLE_PATTERNS: RegExp[] = [
+  /\bgoogle\b/, /\bgoogle ads\b/, /\badwords\b/, /\bsearch ads?\b/,
+  /\bkeywords\b/, /\bquality score\b/, /\bgclid\b/, /\bppc\b/, /\bsearch campaign\b/,
 ]
 
-// Keywords that ALWAYS mean cross-platform comparison (Meta vs Google)
-const CROSS_PLATFORM_KEYWORDS = [
-  'both platforms', 'cross-platform', 'cross platform',
-  'meta and google', 'google and meta', 'facebook and google', 'google and facebook',
-  'meta vs google', 'google vs meta', 'facebook vs google', 'google vs facebook'
+const COMPARISON_PATTERNS: RegExp[] = [
+  /\bcompare\b/, /\bvs\b/, /\bversus\b/, /\bcomparison\b/, /\bboth platforms\b/,
+  /\bcross[- ]platform\b/, /\bmeta and google\b/, /\bgoogle and meta\b/,
+  /\bfacebook and google\b/, /\bgoogle and facebook\b/,
 ]
 
 export function detectPlatform(query: string): Platform {
   const lowerQuery = query.toLowerCase()
 
-  // Check for explicit cross-platform keywords first
-  const hasCrossPlatform = CROSS_PLATFORM_KEYWORDS.some(kw => lowerQuery.includes(kw))
-  const hasMeta = META_KEYWORDS.some(kw => lowerQuery.includes(kw))
-  const hasGoogle = GOOGLE_KEYWORDS.some(kw => lowerQuery.includes(kw))
+  const matchesAny = (patterns: RegExp[]) => patterns.some(p => p.test(lowerQuery))
 
-  // Only return 'both' if:
-  // 1. Explicit cross-platform keywords are used, OR
-  // 2. Both platforms are mentioned (regardless of comparison keywords)
-  if (hasCrossPlatform || (hasMeta && hasGoogle)) {
+  // Check for comparison keywords first
+  const hasComparison = matchesAny(COMPARISON_PATTERNS)
+  const hasMeta = matchesAny(META_PATTERNS)
+  const hasGoogle = matchesAny(GOOGLE_PATTERNS)
+
+  if (hasComparison || (hasMeta && hasGoogle)) {
     return 'both'
   }
 
-  // If comparing within a single platform (e.g., "compare Golden Road vs LA Wellness on Meta"),
-  // route to that platform's endpoint which uses smart parsing
   if (hasMeta) {
     return 'meta'
   }
@@ -327,18 +309,13 @@ class MetaAnalystApiService {
   // ===========================================================================
 
   /**
-   * Generate AI insights for Meta Ads data using smart parsing
-   *
-   * Uses Claude-powered query parsing for 95%+ accuracy on:
-   * - Facility name recognition (including typos/abbreviations)
-   * - Date range parsing ("December 2025", "last month", etc.)
-   * - Intent detection (comparison, troubleshooting, etc.)
+   * Generate AI insights for Meta Ads data
    */
   async generateInsight(
     request: MetaInsightRequest,
     signal?: AbortSignal
   ): Promise<MetaInsightResponse> {
-    const response = await fetch(`${this.baseUrl}/meta-analyst/insights/smart`, {
+    const response = await apiFetch(`${this.baseUrl}/meta-analyst/insights`, {
       method: 'POST',
       headers: this.getAuthHeaders(),
       body: JSON.stringify(request),
@@ -354,10 +331,108 @@ class MetaAnalystApiService {
   }
 
   /**
+   * Generate smart insight with RAG (Retrieval-Augmented Generation)
+   * Detects query type (call notes, Meta ads, comparison) and routes accordingly
+   */
+  async generateSmartInsight(
+    request: MetaInsightRequest,
+    signal?: AbortSignal
+  ): Promise<SmartMetaInsightResponse> {
+    const response = await apiFetch(`${this.baseUrl}/meta-analyst/insights/smart`, {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify(request),
+      signal,
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: response.statusText }))
+      throw new Error(error.detail || 'Failed to generate smart insight')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Stream smart Meta Ads insights with SSE.
+   *
+   * Calls /meta-analyst/insights/smart/stream and invokes callbacks as events arrive:
+   *   onDataSummary  — fired once when metadata is ready (before text starts)
+   *   onChunk        — fired for each Claude text chunk
+   *   onDone         — fired when stream completes
+   *   onEarlyReturn  — fired for clarification / cross-org block / search responses
+   *   onError        — fired on unexpected failure
+   */
+  async streamSmartInsight(
+    request: MetaInsightRequest,
+    callbacks: {
+      onDataSummary?: (data: SmartMetaInsightResponse['data_summary']) => void
+      onChunk: (text: string) => void
+      onEarlyReturn: (data: SmartMetaInsightResponse) => void
+      onDone: () => void
+      onError?: (message: string) => void
+    },
+    signal?: AbortSignal
+  ): Promise<void> {
+    const response = await apiFetch(`${this.baseUrl}/meta-analyst/insights/smart/stream`, {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify(request),
+      signal,
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: response.statusText }))
+      throw new Error(error.detail || 'Failed to stream Meta smart insight')
+    }
+
+    const reader = response.body?.getReader()
+    const decoder = new TextDecoder()
+    if (!reader) throw new Error('Response body is not readable')
+
+    let buffer = ''
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+
+      // SSE lines arrive as "data: {...}\n\n"
+      const lines = buffer.split('\n')
+      buffer = lines.pop() ?? ''  // keep incomplete last line
+
+      for (const line of lines) {
+        const trimmed = line.trim()
+        if (!trimmed.startsWith('data:')) continue
+        const jsonStr = trimmed.slice(5).trim()
+        if (!jsonStr) continue
+
+        let event: { type: string; [key: string]: unknown }
+        try {
+          event = JSON.parse(jsonStr)
+        } catch {
+          continue
+        }
+
+        if (event.type === 'data_summary') {
+          callbacks.onDataSummary?.(event.data as SmartMetaInsightResponse['data_summary'])
+        } else if (event.type === 'content') {
+          callbacks.onChunk(event.text as string)
+        } else if (event.type === 'done') {
+          callbacks.onDone()
+        } else if (event.type === 'early_return') {
+          callbacks.onEarlyReturn(event.data as SmartMetaInsightResponse)
+        } else if (event.type === 'error') {
+          callbacks.onError?.(event.message as string)
+        }
+      }
+    }
+  }
+
+  /**
    * List available Meta ad accounts
    */
   async listAccounts(): Promise<MetaAccount[]> {
-    const response = await fetch(`${this.baseUrl}/meta-analyst/accounts`, {
+    const response = await apiFetch(`${this.baseUrl}/meta-analyst/accounts`, {
       method: 'GET',
       headers: this.getAuthHeaders(),
     })
@@ -381,7 +456,7 @@ class MetaAnalystApiService {
     request: CrossPlatformCompareRequest,
     signal?: AbortSignal
   ): Promise<CrossPlatformCompareResponse> {
-    const response = await fetch(`${this.baseUrl}/meta-analyst/compare`, {
+    const response = await apiFetch(`${this.baseUrl}/meta-analyst/compare`, {
       method: 'POST',
       headers: this.getAuthHeaders(),
       body: JSON.stringify(request),
@@ -407,7 +482,7 @@ class MetaAnalystApiService {
     if (facilityName) params.append('facility_name', facilityName)
     params.append('days', days.toString())
 
-    const response = await fetch(
+    const response = await apiFetch(
       `${this.baseUrl}/meta-analyst/compare/summary?${params.toString()}`,
       {
         method: 'GET',
@@ -439,7 +514,7 @@ class MetaAnalystApiService {
     if (accountId) params.append('account_id', accountId)
     params.append('include_performance', includePerformance.toString())
 
-    const response = await fetch(
+    const response = await apiFetch(
       `${this.baseUrl}/meta-analyst/creatives/${adId}?${params.toString()}`,
       {
         method: 'GET',
@@ -461,7 +536,7 @@ class MetaAnalystApiService {
   async analyzeCreative(
     request: CreativeAnalyzeRequest
   ): Promise<CreativeAnalysisResponse> {
-    const response = await fetch(`${this.baseUrl}/meta-analyst/creatives/analyze`, {
+    const response = await apiFetch(`${this.baseUrl}/meta-analyst/creatives/analyze`, {
       method: 'POST',
       headers: this.getAuthHeaders(),
       body: JSON.stringify(request),

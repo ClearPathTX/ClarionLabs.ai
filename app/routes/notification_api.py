@@ -6,11 +6,12 @@ from pydantic import BaseModel, EmailStr
 from sqlalchemy import desc, and_
 from sqlalchemy.orm import Session
 
-from app.db.session import get_app_db, get_marketing_db, set_rls_context
+from app.db.session import get_db
 from app.models.sqlalchemy_models import (
-    User, Notification, CampaignAlert, UserEmailPreference, GoogleAdsData
+    User, Notification, CampaignAlert, UserEmailPreference, AdGroupPerformance
 )
-from app.core.security import get_current_user, get_current_organization, OrganizationContext
+from app.core.security import get_current_user
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from loguru import logger
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
@@ -135,7 +136,8 @@ class CampaignDetailResponse(BaseModel):
 def add_email_preference(
     email_data: EmailPreferenceCreate,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Add a new email address for notifications"""
     # Check if email already exists for this user
@@ -177,7 +179,8 @@ def add_email_preference(
 @router.get("/emails", response_model=List[EmailPreferenceResponse])
 def get_email_preferences(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get all email addresses for the current user"""
     email_prefs = db.query(UserEmailPreference).filter(
@@ -192,7 +195,8 @@ def update_email_preference(
     email_id: int,
     update_data: EmailPreferenceUpdate,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Update email notification preferences"""
     email_pref = db.query(UserEmailPreference).filter(
@@ -222,7 +226,8 @@ def update_email_preference(
 def delete_email_preference(
     email_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Delete an email address"""
     email_pref = db.query(UserEmailPreference).filter(
@@ -248,7 +253,8 @@ def delete_email_preference(
 @router.get("/campaigns", response_model=List[CampaignOption])
 def get_available_campaigns(
     current_user: User = Depends(get_current_user),
-    marketing_db: Session = Depends(get_marketing_db)
+    marketing_db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get list of available campaigns from Google Ads data.
@@ -257,14 +263,14 @@ def get_available_campaigns(
     from sqlalchemy import func
 
     campaigns = marketing_db.query(
-        GoogleAdsData.campaign_id,
-        GoogleAdsData.campaign_name,
-        func.count(GoogleAdsData.id).label('total_records')
+        AdGroupPerformance.campaign_id,
+        AdGroupPerformance.campaign_name,
+        func.count(AdGroupPerformance.id).label('total_records')
     ).group_by(
-        GoogleAdsData.campaign_id,
-        GoogleAdsData.campaign_name
+        AdGroupPerformance.campaign_id,
+        AdGroupPerformance.campaign_name
     ).order_by(
-        GoogleAdsData.campaign_name
+        AdGroupPerformance.campaign_name
     ).all()
 
     return [
@@ -280,8 +286,9 @@ def get_available_campaigns(
 @router.get("/campaigns/details", response_model=List[CampaignDetailResponse])
 def get_campaigns_with_details(
     current_user: User = Depends(get_current_user),
-    app_db: Session = Depends(get_app_db),
-    marketing_db: Session = Depends(get_marketing_db)
+    app_db: Session = Depends(get_db),
+    marketing_db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get comprehensive campaign information including metrics and alerts.
@@ -292,22 +299,22 @@ def get_campaigns_with_details(
 
     # Get all campaigns with metrics
     campaigns = marketing_db.query(
-        GoogleAdsData.campaign_id,
-        GoogleAdsData.campaign_name,
-        func.count(GoogleAdsData.id).label('total_records'),
-        func.sum(GoogleAdsData.impressions).label('total_impressions'),
-        func.sum(GoogleAdsData.clicks).label('total_clicks'),
-        func.sum(GoogleAdsData.conversions).label('total_conversions'),
-        func.avg(GoogleAdsData.click_through_rate).label('avg_ctr'),
-        func.avg(GoogleAdsData.average_cost_per_click).label('avg_cpc'),
-        func.avg(GoogleAdsData.return_on_ad_spend).label('avg_roas'),
-        func.min(GoogleAdsData.date).label('first_date'),
-        func.max(GoogleAdsData.date).label('last_date')
+        AdGroupPerformance.campaign_id,
+        AdGroupPerformance.campaign_name,
+        func.count(AdGroupPerformance.id).label('total_records'),
+        func.sum(AdGroupPerformance.impressions).label('total_impressions'),
+        func.sum(AdGroupPerformance.clicks).label('total_clicks'),
+        func.sum(AdGroupPerformance.conversions).label('total_conversions'),
+        func.avg(AdGroupPerformance.click_through_rate).label('avg_ctr'),
+        func.avg(AdGroupPerformance.average_cpc).label('avg_cpc'),
+        func.avg(AdGroupPerformance.roas).label('avg_roas'),
+        func.min(AdGroupPerformance.date).label('first_date'),
+        func.max(AdGroupPerformance.date).label('last_date')
     ).group_by(
-        GoogleAdsData.campaign_id,
-        GoogleAdsData.campaign_name
+        AdGroupPerformance.campaign_id,
+        AdGroupPerformance.campaign_name
     ).order_by(
-        GoogleAdsData.campaign_name
+        AdGroupPerformance.campaign_name
     ).all()
 
     result = []
@@ -315,9 +322,9 @@ def get_campaigns_with_details(
     for camp in campaigns:
         # Get ad group count for this campaign
         ad_group_count = marketing_db.query(
-            func.count(distinct(GoogleAdsData.ad_group_id))
+            func.count(distinct(AdGroupPerformance.ad_group_id))
         ).filter(
-            GoogleAdsData.campaign_id == camp.campaign_id
+            AdGroupPerformance.campaign_id == camp.campaign_id
         ).scalar()
 
         # Get alerts for this campaign
@@ -364,8 +371,9 @@ def get_campaigns_with_details(
 def get_campaign_details(
     campaign_id: int,
     current_user: User = Depends(get_current_user),
-    app_db: Session = Depends(get_app_db),
-    marketing_db: Session = Depends(get_marketing_db)
+    app_db: Session = Depends(get_db),
+    marketing_db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get detailed information for a specific campaign including metrics and alerts.
@@ -374,22 +382,22 @@ def get_campaign_details(
 
     # Get campaign with metrics
     campaign = marketing_db.query(
-        GoogleAdsData.campaign_id,
-        GoogleAdsData.campaign_name,
-        func.count(GoogleAdsData.id).label('total_records'),
-        func.sum(GoogleAdsData.impressions).label('total_impressions'),
-        func.sum(GoogleAdsData.clicks).label('total_clicks'),
-        func.sum(GoogleAdsData.conversions).label('total_conversions'),
-        func.avg(GoogleAdsData.click_through_rate).label('avg_ctr'),
-        func.avg(GoogleAdsData.average_cost_per_click).label('avg_cpc'),
-        func.avg(GoogleAdsData.return_on_ad_spend).label('avg_roas'),
-        func.min(GoogleAdsData.date).label('first_date'),
-        func.max(GoogleAdsData.date).label('last_date')
+        AdGroupPerformance.campaign_id,
+        AdGroupPerformance.campaign_name,
+        func.count(AdGroupPerformance.id).label('total_records'),
+        func.sum(AdGroupPerformance.impressions).label('total_impressions'),
+        func.sum(AdGroupPerformance.clicks).label('total_clicks'),
+        func.sum(AdGroupPerformance.conversions).label('total_conversions'),
+        func.avg(AdGroupPerformance.click_through_rate).label('avg_ctr'),
+        func.avg(AdGroupPerformance.average_cpc).label('avg_cpc'),
+        func.avg(AdGroupPerformance.roas).label('avg_roas'),
+        func.min(AdGroupPerformance.date).label('first_date'),
+        func.max(AdGroupPerformance.date).label('last_date')
     ).filter(
-        GoogleAdsData.campaign_id == campaign_id
+        AdGroupPerformance.campaign_id == campaign_id
     ).group_by(
-        GoogleAdsData.campaign_id,
-        GoogleAdsData.campaign_name
+        AdGroupPerformance.campaign_id,
+        AdGroupPerformance.campaign_name
     ).first()
 
     if not campaign:
@@ -400,9 +408,9 @@ def get_campaign_details(
 
     # Get ad group count
     ad_group_count = marketing_db.query(
-        func.count(distinct(GoogleAdsData.ad_group_id))
+        func.count(distinct(AdGroupPerformance.ad_group_id))
     ).filter(
-        GoogleAdsData.campaign_id == campaign_id
+        AdGroupPerformance.campaign_id == campaign_id
     ).scalar()
 
     # Get alerts for this campaign
@@ -445,17 +453,18 @@ def get_campaign_details(
 def create_campaign_alert(
     alert_data: CampaignAlertCreate,
     current_user: User = Depends(get_current_user),
-    app_db: Session = Depends(get_app_db),
-    marketing_db: Session = Depends(get_marketing_db)
+    app_db: Session = Depends(get_db),
+    marketing_db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Create a new campaign alert linked to real campaign data.
 
-    The campaign_id and campaign_name must match existing data in google_ads_data table.
+    The campaign_id and campaign_name must match existing data in ad_group_performance table.
     """
     # Validate campaign exists in marketing database
-    campaign_exists = marketing_db.query(GoogleAdsData).filter(
-        GoogleAdsData.campaign_id == alert_data.campaign_id
+    campaign_exists = marketing_db.query(AdGroupPerformance).filter(
+        AdGroupPerformance.campaign_id == alert_data.campaign_id
     ).first()
 
     if not campaign_exists:
@@ -483,6 +492,7 @@ def create_campaign_alert(
     # Create alert
     alert = CampaignAlert(
         user_id=current_user.id,
+        organization_id=ctx.org_id,
         campaign_id=alert_data.campaign_id,
         campaign_name=alert_data.campaign_name,
         alert_type=alert_data.alert_type,
@@ -504,7 +514,8 @@ def create_campaign_alert(
 def get_campaign_alerts(
     active_only: bool = False,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get all campaign alerts for the current user"""
     query = db.query(CampaignAlert).filter(
@@ -524,7 +535,8 @@ def update_campaign_alert(
     alert_id: int,
     update_data: CampaignAlertUpdate,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Update a campaign alert"""
     alert = db.query(CampaignAlert).filter(
@@ -554,7 +566,8 @@ def update_campaign_alert(
 def delete_campaign_alert(
     alert_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Delete a campaign alert"""
     alert = db.query(CampaignAlert).filter(
@@ -583,13 +596,10 @@ def get_notifications(
     unread_only: bool = False,
     notification_type: Optional[str] = None,
     current_user: User = Depends(get_current_user),
-    org: OrganizationContext = Depends(get_current_organization),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get notifications for the current user"""
-    # Set RLS context for tenant isolation
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
-
     query = db.query(Notification).filter(
         Notification.user_id == current_user.id
     )
@@ -610,13 +620,10 @@ def get_notifications(
 @router.get("/stats", response_model=NotificationStats)
 def get_notification_stats(
     current_user: User = Depends(get_current_user),
-    org: OrganizationContext = Depends(get_current_organization),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get notification statistics"""
-    # Set RLS context for tenant isolation
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
-
     notifications = db.query(Notification).filter(
         Notification.user_id == current_user.id
     ).all()
@@ -638,13 +645,10 @@ def get_notification_stats(
 def mark_notification_read(
     notification_id: int,
     current_user: User = Depends(get_current_user),
-    org: OrganizationContext = Depends(get_current_organization),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Mark a notification as read"""
-    # Set RLS context for tenant isolation
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
-
     notification = db.query(Notification).filter(
         and_(
             Notification.id == notification_id,
@@ -670,13 +674,10 @@ def mark_notification_read(
 @router.post("/mark-all-read")
 def mark_all_notifications_read(
     current_user: User = Depends(get_current_user),
-    org: OrganizationContext = Depends(get_current_organization),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Mark all notifications as read"""
-    # Set RLS context for tenant isolation
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
-
     db.query(Notification).filter(
         and_(
             Notification.user_id == current_user.id,
@@ -696,13 +697,10 @@ def mark_all_notifications_read(
 def delete_notification(
     notification_id: int,
     current_user: User = Depends(get_current_user),
-    org: OrganizationContext = Depends(get_current_organization),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Delete a notification"""
-    # Set RLS context for tenant isolation
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
-
     notification = db.query(Notification).filter(
         and_(
             Notification.id == notification_id,

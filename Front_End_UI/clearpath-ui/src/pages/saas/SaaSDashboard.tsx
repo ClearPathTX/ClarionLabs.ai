@@ -1,14 +1,26 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { MessageSquare, BarChart3, Facebook, Zap, Calendar, Clock, Settings, LogOut, Link2 } from 'lucide-react'
+import { MessageSquare, BarChart3, Facebook, RefreshCw, Zap, Calendar, Clock, Shield, Video, Compass } from 'lucide-react'
 import { saasApi } from '../../services/saasApi'
 import type { SaaSUser } from '../../services/saasApi'
+import { useCallback } from 'react'
+import { SaaSProfileButton } from '../../components/saas/SaaSProfileButton'
+import { TrialBanner } from '../../components/saas/TrialBanner'
+import { LockedNavCard } from '../../components/saas/FeatureGate'
+import { OnboardingWizard } from '../../components/saas/OnboardingWizard'
+import { OnboardingChecklist } from '../../components/saas/OnboardingChecklist'
+import { ProductTour, getDashboardTourSteps, isTourCompleted, syncTourStatus } from '../../components/saas/ProductTour'
+import { ContextualTooltip } from '../../components/saas/ContextualTooltip'
 
 export const SaaSDashboard = () => {
   const navigate = useNavigate()
   const [currentTime, setCurrentTime] = useState(new Date())
   const [user, setUser] = useState<SaaSUser | null>(null)
   const [loading, setLoading] = useState(true)
+  const [showOnboarding, setShowOnboarding] = useState(false)
+  const [showChecklist, setShowChecklist] = useState(false)
+  const [features, setFeatures] = useState<string[]>([])
+  const [showTour, setShowTour] = useState(false)
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -21,10 +33,49 @@ export const SaaSDashboard = () => {
     loadData()
   }, [])
 
+  const handleTourCompleted = useCallback((tourId: string) => {
+    saasApi.markTourCompleted(tourId).catch(() => {})
+  }, [])
+
   const loadData = async () => {
     try {
       const profileData = await saasApi.getProfile()
       setUser(profileData)
+
+      // Sync tour status from backend → localStorage
+      const toursCompleted = await syncTourStatus(() => saasApi.getTourStatus())
+      // Auto-trigger dashboard tour for first-time users
+      if (!toursCompleted.dashboard && !isTourCompleted('dashboard')) {
+        setTimeout(() => setShowTour(true), 1500)
+      }
+
+      // Check onboarding dashboard status (data-driven checklist)
+      try {
+        const dashboardStatus = await saasApi.getOnboardingDashboardStatus()
+        if (dashboardStatus.show_onboarding) {
+          setShowChecklist(true)
+        }
+      } catch {
+        // Endpoint may not exist yet
+      }
+
+      // Check onboarding wizard status (first-time modal)
+      try {
+        const onboarding = await saasApi.getOnboardingStatus()
+        if (!onboarding.wizard_dismissed && onboarding.percent_complete < 100) {
+          setShowOnboarding(true)
+        }
+      } catch {
+        // Onboarding endpoint may not exist yet
+      }
+
+      // Load features
+      try {
+        const featureData = await saasApi.getFeatures()
+        setFeatures(featureData.features || [])
+      } catch {
+        // Features endpoint may not exist yet
+      }
     } catch (error) {
       console.error('Failed to load dashboard data:', error)
     } finally {
@@ -32,10 +83,8 @@ export const SaaSDashboard = () => {
     }
   }
 
-  const handleLogout = async () => {
-    await saasApi.logout()
-    navigate('/saas/login')
-  }
+  const hasBen = features.includes('ben') || features.includes('all')
+  const hasMediaGen = features.includes('media_generator') || features.includes('all')
 
   // SaaS modules - limited to Analyst, Dashboard, Meta Dashboard
   const modules = [
@@ -50,7 +99,7 @@ export const SaaSDashboard = () => {
     },
     {
       id: 'dashboard',
-      title: 'Dashboard',
+      title: 'Google Ads Dashboard',
       description: 'Real-time KPIs & metrics',
       icon: BarChart3,
       path: '/saas/analytics',
@@ -63,6 +112,14 @@ export const SaaSDashboard = () => {
       icon: Facebook,
       path: '/saas/meta',
       gradient: 'from-blue-600 to-indigo-700',
+    },
+    {
+      id: 'sync',
+      title: 'Data Sync',
+      description: 'Monitor sync status & health',
+      icon: RefreshCw,
+      path: '/saas/sync',
+      gradient: 'from-purple-500 to-pink-600',
     },
   ]
 
@@ -205,6 +262,37 @@ export const SaaSDashboard = () => {
 
   return (
     <div className="min-h-screen hexagon-bg relative overflow-hidden">
+      {/* Onboarding Wizard Modal */}
+      {showOnboarding && (
+        <OnboardingWizard onDismiss={() => setShowOnboarding(false)} />
+      )}
+
+      {/* Trial Banner */}
+      {user && (
+        <TrialBanner
+          daysRemaining={user.trial_days_remaining ?? null}
+          isExpired={user.is_trial_expired ?? false}
+        />
+      )}
+
+      {/* Onboarding Dashboard Checklist (persistent, not modal) */}
+      {showChecklist && !showOnboarding && (
+        <div className="max-w-7xl mx-auto px-6 pt-4 relative z-10">
+          <OnboardingChecklist onDismiss={() => setShowChecklist(false)} onStartTour={() => setShowTour(true)} />
+        </div>
+      )}
+
+      {/* Product Tour */}
+      {showTour && (
+        <ProductTour
+          steps={getDashboardTourSteps(navigate)}
+          tourId="dashboard"
+          onComplete={() => setShowTour(false)}
+          onDismiss={() => setShowTour(false)}
+          onTourCompleted={handleTourCompleted}
+        />
+      )}
+
       {/* Static background elements */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
         <div className="absolute top-20 -left-20 w-96 h-96 bg-cyan-500/5 rounded-full blur-3xl" />
@@ -242,29 +330,7 @@ export const SaaSDashboard = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => navigate('/saas/connections')}
-              className="flex items-center gap-2 px-3 py-2 text-sm text-cyan-400 hover:text-cyan-300 bg-cyan-500/10 hover:bg-cyan-500/20 rounded-lg border border-cyan-500/30 transition-colors"
-            >
-              <Link2 className="w-4 h-4" />
-              <span className="hidden sm:inline">Connect Data</span>
-            </button>
-            <button
-              onClick={() => navigate('/saas/profile')}
-              className="flex items-center gap-2 px-3 py-2 text-sm text-gray-300 hover:text-white bg-navy-800/50 hover:bg-navy-700/50 rounded-lg border border-navy-600/30 transition-colors"
-            >
-              <Settings className="w-4 h-4" />
-              <span className="hidden sm:inline">Settings</span>
-            </button>
-            <button
-              onClick={handleLogout}
-              className="flex items-center gap-2 px-3 py-2 text-sm text-red-400 hover:text-red-300 bg-navy-800/50 hover:bg-red-500/10 rounded-lg border border-navy-600/30 hover:border-red-500/30 transition-colors"
-            >
-              <LogOut className="w-4 h-4" />
-              <span className="hidden sm:inline">Logout</span>
-            </button>
-          </div>
+          <SaaSProfileButton onStartTour={() => setShowTour(true)} onShowChecklist={() => setShowChecklist(true)} />
         </div>
 
         <div className="absolute bottom-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/20 to-transparent" />
@@ -273,7 +339,7 @@ export const SaaSDashboard = () => {
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-6 py-8 relative">
         {/* Welcome Section */}
-        <div className="mb-8 text-center">
+        <div className="mb-8 text-center" data-tour="command-center">
           <div className="flex items-center justify-center gap-4 mb-6">
             <div className="h-px w-16 bg-gradient-to-r from-transparent via-cyan-500/60 to-cyan-500" />
             <Zap className="w-8 h-8 text-cyan-400" />
@@ -292,6 +358,17 @@ export const SaaSDashboard = () => {
             </div>
           )}
 
+          {/* Take a Tour button */}
+          {!isTourCompleted('dashboard') && !showTour && (
+            <button
+              onClick={() => setShowTour(true)}
+              className="mt-4 inline-flex items-center gap-2 px-4 py-2 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 text-sm font-medium rounded-full border border-cyan-500/25 hover:border-cyan-500/40 transition-all duration-200"
+            >
+              <Compass className="w-4 h-4" />
+              Take a Tour
+            </button>
+          )}
+
           {/* Mobile Date/Time */}
           <div className="flex md:hidden items-center justify-center gap-4 mt-4 text-sm text-gray-400">
             <div className="flex items-center gap-2">
@@ -307,17 +384,18 @@ export const SaaSDashboard = () => {
 
         {/* Hero AI Analyst Card */}
         {heroModule && (
-          <div className="mb-12">
+          <div className="mb-12" data-tour="ai-analyst">
             <HeroHexCard module={heroModule} />
           </div>
         )}
 
         {/* Other modules */}
-        <div className="relative">
+        <div className="relative" data-tour="analytics-modules">
           <div className="flex items-center justify-center gap-4 mb-6">
             <div className="h-px flex-1 max-w-[100px] bg-gradient-to-r from-transparent to-navy-600" />
-            <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider">
+            <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider flex items-center gap-1.5">
               Analytics & Data
+              <ContextualTooltip text="Real-time dashboards for Google Ads, Meta Ads, and data sync status. Click any module to dive into detailed analytics." />
             </h3>
             <div className="h-px flex-1 max-w-[100px] bg-gradient-to-l from-transparent to-navy-600" />
           </div>
@@ -328,6 +406,37 @@ export const SaaSDashboard = () => {
             ))}
           </div>
         </div>
+
+        {/* Add-on Modules (visible but locked) */}
+        {!hasBen || !hasMediaGen ? (
+          <div className="relative mt-12">
+            <div className="flex items-center justify-center gap-4 mb-6">
+              <div className="h-px flex-1 max-w-[100px] bg-gradient-to-r from-transparent to-navy-600" />
+              <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider">
+                Add-On Modules
+              </h3>
+              <div className="h-px flex-1 max-w-[100px] bg-gradient-to-l from-transparent to-navy-600" />
+            </div>
+            <div className="flex flex-wrap justify-center gap-4 md:gap-2">
+              {!hasBen && (
+                <LockedNavCard
+                  title="B.E.N."
+                  description="Benefits Eligibility Navigator"
+                  icon={Shield}
+                  gradient="from-emerald-500 to-green-600"
+                />
+              )}
+              {!hasMediaGen && (
+                <LockedNavCard
+                  title="Media Generator"
+                  description="AI-powered ad creative"
+                  icon={Video}
+                  gradient="from-rose-500 to-pink-600"
+                />
+              )}
+            </div>
+          </div>
+        ) : null}
 
         {/* Bottom decoration */}
         <div className="mt-16 flex items-center justify-center gap-3 opacity-40">

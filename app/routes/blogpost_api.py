@@ -4,10 +4,17 @@ Blogpost API Routes
 FastAPI endpoints for AI-powered blog post generation for treatment facilities.
 """
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, status, Depends
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, AsyncGenerator
+from sqlalchemy.orm import Session
+
+from app.db.session import get_db
+from app.core.security import get_current_user
+from app.core.config import settings
+from app.models.sqlalchemy_models import User
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from loguru import logger
 import anthropic
 import os
@@ -246,7 +253,10 @@ class BlogpostResponse(BaseModel):
 
 
 @router.post("/analyze-csv", response_model=CSVAnalysisResponse)
-async def analyze_csv(request: CSVAnalysisRequest):
+async def analyze_csv(
+    request: CSVAnalysisRequest,
+    current_user: User = Depends(get_current_user),
+):
     """
     Analyze CSV data with Claude to extract keyword insights and strategy.
 
@@ -302,7 +312,7 @@ IMPORTANT:
 
         # Call Claude for analysis
         message = client.messages.create(
-            model="claude-sonnet-4-5-20250929",
+            model=settings.ANTHROPIC_MODEL,
             max_tokens=8000,  # Increased for larger CSVs
             temperature=0.3,  # Lower temperature for more consistent analysis
             messages=[
@@ -356,7 +366,10 @@ IMPORTANT:
 
 
 @router.post("/generate", response_model=BlogpostResponse)
-async def generate_blogpost(request: BlogpostRequest):
+async def generate_blogpost(
+    request: BlogpostRequest,
+    current_user: User = Depends(get_current_user),
+):
     """
     Generate a blog post for a treatment facility using Claude AI.
 
@@ -400,7 +413,7 @@ async def generate_blogpost(request: BlogpostRequest):
 
         # Generate blog post using Claude
         message = client.messages.create(
-            model="claude-sonnet-4-5-20250929",
+            model=settings.ANTHROPIC_MODEL,
             max_tokens=16000,  # Increased to allow complete output with all sections
             temperature=0.7,
             system=_get_system_prompt(),
@@ -444,7 +457,7 @@ async def generate_blogpost(request: BlogpostRequest):
                 "focusKeyword": request.focusKeyword,
                 "title": request.title,
                 "targetWordCount": f"{request.wordCountMin}-{request.wordCountMax}",
-                "model": "claude-sonnet-4-5-20250929"
+                "model": settings.ANTHROPIC_MODEL
             }
         )
 
@@ -463,7 +476,10 @@ async def generate_blogpost(request: BlogpostRequest):
 
 
 @router.post("/generate-stream")
-async def generate_blogpost_stream(request: BlogpostRequest):
+async def generate_blogpost_stream(
+    request: BlogpostRequest,
+    current_user: User = Depends(get_current_user),
+):
     """
     Generate a blog post with streaming support for real-time content updates.
 
@@ -513,7 +529,7 @@ async def generate_blogpost_stream(request: BlogpostRequest):
             full_content = ""
 
             with client.messages.stream(
-                model="claude-sonnet-4-5-20250929",
+                model=settings.ANTHROPIC_MODEL,
                 max_tokens=16000,
                 temperature=0.7,
                 system=_get_system_prompt(),

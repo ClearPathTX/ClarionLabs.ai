@@ -1,0 +1,37 @@
+version: 0.2
+
+env:
+  variables:
+    ECR: "101248947959.dkr.ecr.us-east-2.amazonaws.com"
+    REGION: "us-east-2"
+    CLUSTER: "clearpath-prod"
+    TAG: "latest"
+
+phases:
+  pre_build:
+    commands:
+      - echo "Logging in to ECR..."
+      - aws ecr get-login-password --region $REGION | docker login --username AWS --password-stdin $ECR
+
+  build:
+    commands:
+      - echo "Building celery image..."
+      - docker build --platform linux/amd64 -t $ECR/clearpath/celery-worker:$TAG -f Dockerfile.celery .
+      - echo "Pushing celery image..."
+      - docker push $ECR/clearpath/celery-worker:$TAG
+
+  post_build:
+    commands:
+      - echo "Registering celery task definition..."
+      - |
+        CELERY_TASK_DEF=$(aws ecs register-task-definition \
+          --cli-input-json file://ecs-task-defs/clearpath-celery.json \
+          --region $REGION \
+          --query 'taskDefinition.taskDefinitionArn' \
+          --output text)
+      - echo "Registered $CELERY_TASK_DEF"
+      - echo "Deploying clearpath-celery..."
+      - aws ecs update-service --cluster $CLUSTER --service clearpath-celery --task-definition $CELERY_TASK_DEF --force-new-deployment --region $REGION --no-cli-pager
+      - echo "Deploying clearpath-celery-beat..."
+      - aws ecs update-service --cluster $CLUSTER --service clearpath-celery-beat --task-definition $CELERY_TASK_DEF --force-new-deployment --region $REGION --no-cli-pager
+      - echo "Celery deploy complete!"

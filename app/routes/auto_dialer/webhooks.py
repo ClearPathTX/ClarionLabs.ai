@@ -1,0 +1,766 @@
+"""
+Twilio Webhook Endpoints for Auto-Dialer
+
+This module handles all Twilio webhook callbacks for the auto-dialer system,
+including call answered, status updates, queue management, and inbound calls.
+"""
+
+import logging
+from typing import Optional
+from fastapi import APIRouter, HTTPException, Request, Form
+from fastapi.responses import Response
+from app.services.auto_dialer_service import get_service_for_call, get_call_from_redis
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(tags=["Auto-Dialer - Webhooks"])
+
+
+# =============================================================================
+# Twilio Webhooks
+# =============================================================================
+
+@router.post("/webhook/answered")
+async def webhook_call_answered(
+    request: Request,
+    CallSid: str = Form(...),
+    AnsweredBy: str = Form(None),  # AMD result: human, machine_start, machine_end_beep, etc.
+):
+    """
+    Twilio webhook: Called after SYNC AMD completes detection.
+
+    With sync AMD (Enable mode, 2.5s timeout), this fires after AMD decides
+    whether the answerer is human or machine.
+    - If human: Transfer to rep immediately
+    - If machine: Mark as voicemail, hang up, and schedule retry
+    """
+    from twilio.twiml.voice_response import VoiceResponse
+    import sys
+
+    # Find the service that owns this call (per-rep or legacy singleton)
+    service = get_service_for_call(CallSid)
+
+    logger.info(f"[AMD] Webhook: Call answered - {CallSid}, AnsweredBy: {AnsweredBy}")
+
+    # Handle case where call is not found in local memory
+    if service is None:
+        # Try Redis O(1) lookup — call may be on another instance
+        redis_result = get_call_from_redis(CallSid)
+        if redis_result is None:
+            logger.warning(f"[AMD] Call {CallSid} not found in any session or Redis - returning hangup")
+            response = VoiceResponse()
+            response.hangup()
+            return Response(content=str(response), media_type="application/xml")
+
+        # Call exists in Redis but belongs to another instance
+        # Handle via Redis-only path (cross-instance webhook handling)
+        rep_id, call_record = redis_result
+        logger.info(f"[AMD] Call {CallSid} found in Redis for rep {rep_id} (cross-instance)")
+        return await _handle_answered_via_redis(CallSid, AnsweredBy, rep_id, call_record)
+
+    # Check AMD result - only hang up on DEFINITIVE machine detections
+    # Possible AnsweredBy values: human, machine_start, machine_end_beep, machine_end_silence, fax, unknown, None
+    # Only hang up on definitive machine/fax detections
+    # Treat "unknown" and None as potential humans (proceed with call)
+    machine_detected = AnsweredBy in ["machine_start", "machine_end_beep", "machine_end_silence", "fax"]
+
+    if machine_detected:
+        # Machine/voicemail detected - hang up immediately, don't transfer
+        logger.info(f"[AMD] Machine detected ({AnsweredBy}) for {CallSid} - hanging up, will retry later")
+        sys.stderr.write(f"[AMD] Machine/voicemail detected ({AnsweredBy}) for {CallSid}\n")
+        sys.stderr.flush()
+
+        # Update call record in Redis so UI shows "voicemail"
+        from app.services.dialer_redis_store import get_dialer_store
+        try:
+            store = get_dialer_store()
+            redis_result = store.get_active_call(CallSid)
+            if redis_result:
+                _rep_id, call_record = redis_result
+                call_record.status = "voicemail"
+                call_record.was_transferred = False
+                store.update_active_call(CallSid, call_record)
+                sys.stderr.write(f"[AMD] Updated call status to 'voicemail' in Redis\n")
+                sys.stderr.flush()
+        except Exception as e:
+            logger.warning(f"[REDIS] Failed to update voicemail status for {CallSid}: {e}")
+
+        # Let handle_call_status handle cleanup (rep_available, clear_pending_decision)
+        # Pass "voicemail" so the lead's last_outcome is correctly set to VOICEMAIL
+        # and the frontend displays the correct status
+        await service.handle_call_status(
+            call_sid=CallSid,
+            status="voicemail",
+            duration=0,
+        )
+
+        # Return TwiML to hang up
+        response = VoiceResponse()
+        response.hangup()
+        return Response(
+            content=str(response),
+            media_type="application/xml"
+        )
+
+    # Human answered (or AMD uncertain) - INSTANT transfer to rep
+    logger.info(f"[AMD] Human/Unknown detected ({AnsweredBy}) for {CallSid} - INSTANT TRANSFER")
+    twiml = service.handle_call_answered(CallSid)
+
+    return Response(
+        content=str(twiml),
+        media_type="application/xml"
+    )
+
+
+@router.post("/webhook/status")
+async def webhook_call_status(
+    request: Request,
+    CallSid: str = Form(...),
+    CallStatus: str = Form(...),
+    CallDuration: str = Form(None),
+):
+    """
+    Twilio webhook: Call status update.
+
+    Tracks call lifecycle: initiated, ringing, answered, completed, etc.
+    """
+    # Find the service that owns this call (per-rep or legacy singleton)
+    service = get_service_for_call(CallSid)
+
+    duration = int(CallDuration) if CallDuration else None
+
+    logger.info(f"Webhook: Status update - {CallSid} -> {CallStatus}")
+
+    # Handle case where call is not found in local memory
+    if service is None:
+        # Try Redis — call may be on another instance
+        redis_result = get_call_from_redis(CallSid)
+        if redis_result is None:
+            logger.warning(f"Webhook: Call {CallSid} not found in any session or Redis - ignoring status {CallStatus}")
+            return Response(content="", media_type="application/xml")
+
+        # Call exists in Redis but belongs to another instance
+        rep_id, call_record = redis_result
+        logger.info(f"Webhook: Call {CallSid} found in Redis for rep {rep_id} (cross-instance) - status {CallStatus}")
+        await _handle_status_via_redis(CallSid, CallStatus, duration, rep_id, call_record)
+        return Response(content="", media_type="application/xml")
+
+    await service.handle_call_status(
+        call_sid=CallSid,
+        status=CallStatus,
+        duration=duration,
+    )
+
+    return Response(content="", media_type="application/xml")
+
+
+@router.post("/webhook/queue-wait")
+async def webhook_queue_wait(request: Request, facility: str = ""):
+    """
+    Twilio webhook: Called while caller waits in queue.
+
+    FAST TRANSFER MODE: Quick message then silence while transferring.
+
+    Args:
+        facility: URL-encoded facility name (unused in fast mode)
+    """
+    from twilio.twiml.voice_response import VoiceResponse
+
+    response = VoiceResponse()
+
+    # Quick transfer message - keep it SHORT for speed
+    response.say("This is a substance abuse and Mental health program connecting you to an agent now.", voice="Polly.Joanna")
+
+    # Silence while waiting for bridge (rep to answer)
+    # Using multiple pauses to keep connection alive for up to 2 minutes
+    # The bridge will interrupt this as soon as rep answers
+    for _ in range(24):  # 24 x 5 seconds = 2 minutes max wait
+        response.pause(length=5)
+
+    return Response(
+        content=str(response),
+        media_type="application/xml"
+    )
+
+
+@router.post("/webhook/inbound")
+async def webhook_inbound_call(
+    request: Request,
+    CallSid: str = Form(None),
+    From: str = Form(None),
+    To: str = Form(None),
+):
+    """
+    Twilio webhook: Handle inbound calls to any of our Twilio numbers.
+
+    When a lead calls back one of our numbers, this forwards the call
+    to the configured rep phone number.
+    """
+    from twilio.twiml.voice_response import VoiceResponse, Dial
+    from app.services.auto_dialer_service import RepDialerSessionManager
+    import sys
+
+    sys.stderr.write(f"[INBOUND] Call from {From} to {To} (CallSid: {CallSid})\n")
+    sys.stderr.flush()
+    logger.info(f"Inbound call received: {From} -> {To} (CallSid: {CallSid})")
+
+    # Get any active session for the rep phone number
+    manager = RepDialerSessionManager.get_instance_sync()
+    sessions = manager.get_all_sessions()
+
+    rep_number = "+18447079193"  # Default
+    if sessions:
+        session = list(sessions.values())[0]
+        rep_number = session._config.rep_phone_number or rep_number
+
+    sys.stderr.write(f"[INBOUND] Forwarding to rep: {rep_number}\n")
+    sys.stderr.flush()
+
+    response = VoiceResponse()
+
+    # Play a brief message
+    response.say(
+        "Thank you for calling back. Please hold while we connect you.",
+        voice="Polly.Matthew"
+    )
+
+    # Dial the rep
+    dial = Dial(
+        caller_id=To,  # Use the Twilio number they called as caller ID
+        timeout=30,
+        action="/auto-dialer/webhook/inbound-status"
+    )
+    dial.number(rep_number)
+    response.append(dial)
+
+    logger.info(f"Forwarding inbound call from {From} to rep {rep_number}")
+
+    return Response(
+        content=str(response),
+        media_type="application/xml"
+    )
+
+
+@router.post("/webhook/inbound-status")
+async def webhook_inbound_status(
+    request: Request,
+    DialCallStatus: str = Form(None),
+    CallSid: str = Form(None),
+    DialCallSid: str = Form(None),
+    DialCallDuration: str = Form(None),
+):
+    """
+    Twilio webhook: Called after inbound call dial completes.
+
+    Handles cases where rep doesn't answer.
+    """
+    from twilio.twiml.voice_response import VoiceResponse
+    import sys
+
+    sys.stderr.write(f"[INBOUND-STATUS] DialCallStatus={DialCallStatus}, CallSid={CallSid}, DialCallSid={DialCallSid}, Duration={DialCallDuration}\n")
+    sys.stderr.flush()
+    logger.info(f"Inbound call status: {DialCallStatus} (CallSid: {CallSid})")
+
+    response = VoiceResponse()
+
+    # Only show "not available" message for actual failures
+    if DialCallStatus in ["no-answer", "busy", "failed", "canceled"]:
+        response.say(
+            "We're sorry, no one is available to take your call right now. "
+            "Please try again later or leave a message after the beep.",
+            voice="Polly.Matthew"
+        )
+        # Optionally record a voicemail
+        response.record(
+            max_length=120,
+            transcribe=False,
+            play_beep=True
+        )
+
+    return Response(
+        content=str(response),
+        media_type="application/xml"
+    )
+
+
+# =============================================================================
+# Parallel Transfer Webhooks (Enqueue-based transfer system)
+# =============================================================================
+
+@router.post("/webhook/rep-dequeue")
+async def webhook_rep_dequeue(request: Request, queue: str = ""):
+    """
+    Twilio webhook: Called when rep/CTM answers their phone.
+
+    Connects them to the lead waiting in the specified queue.
+    This is part of the parallel transfer system - the rep answers
+    and is immediately connected to the queued lead.
+    """
+    from twilio.twiml.voice_response import VoiceResponse, Dial
+    import urllib.parse
+    import sys
+
+    queue_name = urllib.parse.unquote(queue) if queue else ""
+
+    sys.stderr.write(f"[REP-DEQUEUE] Rep answered, connecting to queue: {queue_name}\n")
+    sys.stderr.flush()
+    logger.info(f"Rep answered, connecting to queue: {queue_name}")
+
+    response = VoiceResponse()
+
+    # Connect rep to the queue - this bridges them with the waiting lead
+    # The dial.queue() method connects the rep to the named queue where the lead is waiting
+    dial = Dial()
+    dial.queue(queue_name)
+    response.append(dial)
+
+    return Response(
+        content=str(response),
+        media_type="application/xml"
+    )
+
+
+@router.post("/webhook/rep-dial-status")
+async def webhook_rep_dial_status(
+    request: Request,
+    original_sid: str = "",
+    CallSid: str = Form(None),
+    CallStatus: str = Form(None),
+    CallDuration: str = Form(None),
+):
+    """
+    Twilio webhook: Status updates for the rep dial leg.
+
+    Tracks if rep answered, busy, no-answer, etc.
+    If rep didn't answer, we may need to handle the queued lead
+    (they'll eventually timeout from the queue).
+    """
+    import sys
+
+    sys.stderr.write(f"[REP-DIAL-STATUS] Rep call {CallSid} -> {CallStatus} "
+                     f"(original lead call: {original_sid}, duration: {CallDuration})\n")
+    sys.stderr.flush()
+    logger.info(f"Rep dial status: {CallStatus} for rep call {CallSid}, original call {original_sid}")
+
+    # If rep didn't answer (no-answer, busy, failed), the lead is still in queue
+    # They'll hear hold music until the queue times out
+    # We could optionally hang up the queued lead here, but letting queue timeout
+    # is simpler and the lead can hang up if they don't want to wait
+    if CallStatus in ["no-answer", "busy", "failed"]:
+        logger.warning(f"Rep did not answer ({CallStatus}) for original call {original_sid}")
+        # TODO: Could optionally end the queued lead's call here
+        # For now, let the queue wait timeout handle it
+
+    return Response(content="", media_type="application/xml")
+
+
+@router.post("/webhook/enqueue-status")
+async def webhook_enqueue_status(
+    request: Request,
+    call_sid: str = "",
+    QueueResult: str = Form(None),
+    QueueSid: str = Form(None),
+    QueueTime: str = Form(None),
+):
+    """
+    Twilio webhook: Called when the Enqueue action completes.
+
+    QueueResult values:
+    - 'bridged': Lead was connected to rep (success!)
+    - 'queue-full': Queue was full
+    - 'hangup': Lead hung up while waiting
+    - 'leave': Lead left via <Leave> or timeout
+    - 'error': System error
+    """
+    import sys
+
+    sys.stderr.write(f"[ENQUEUE-STATUS] Call {call_sid} enqueue result: {QueueResult} "
+                     f"(queue: {QueueSid}, wait time: {QueueTime}s)\n")
+    sys.stderr.flush()
+    logger.info(f"Enqueue status: call {call_sid} result={QueueResult}, wait_time={QueueTime}s")
+
+    if QueueResult == "bridged":
+        logger.info(f"Lead call {call_sid} successfully bridged to rep after {QueueTime}s wait")
+    elif QueueResult == "hangup":
+        logger.info(f"Lead call {call_sid} hung up while waiting in queue (waited {QueueTime}s)")
+    elif QueueResult == "leave":
+        logger.info(f"Lead call {call_sid} left queue (timeout or leave) after {QueueTime}s")
+    else:
+        logger.warning(f"Lead call {call_sid} enqueue failed: {QueueResult}")
+
+    return Response(content="", media_type="application/xml")
+
+
+# =============================================================================
+# Dial Status Webhook (for detecting if rep actually answered)
+# =============================================================================
+
+@router.post("/webhook/transfer-complete")
+async def webhook_transfer_complete(
+    request: Request,
+    call_sid: str = "",
+    DialCallStatus: str = Form(None),
+    DialCallSid: str = Form(None),
+    DialCallDuration: str = Form(None),
+):
+    """
+    Twilio webhook: Called when the <Dial> to CTM completes (action URL).
+
+    This fires after the direct transfer call ends. The lead's call is still
+    active at this point, so we return TwiML (hangup) to end it.
+
+    Query params:
+        call_sid: The original lead call SID (passed from the action URL)
+
+    DialCallStatus values:
+    - 'completed': CTM answered and call happened
+    - 'no-answer': CTM didn't pick up
+    - 'busy': CTM line busy
+    - 'canceled': Lead hung up before CTM answered
+    - 'failed': Technical failure
+    """
+    from twilio.twiml.voice_response import VoiceResponse
+    from app.services.auto_dialer_service import CallOutcome
+    from datetime import datetime
+    import sys
+
+    sys.stderr.write(f"[TRANSFER-COMPLETE] call_sid={call_sid}, DialCallStatus={DialCallStatus}, "
+                     f"DialCallSid={DialCallSid}, Duration={DialCallDuration}\n")
+    sys.stderr.flush()
+    logger.info(f"Transfer complete: call_sid={call_sid}, status={DialCallStatus}, duration={DialCallDuration}")
+
+    service = get_service_for_call(call_sid)
+
+    # Look up call from Redis (single source of truth)
+    from app.services.dialer_redis_store import get_dialer_store
+    store = get_dialer_store()
+    redis_result = store.get_active_call(call_sid)
+
+    if redis_result:
+        rep_id, call_record = redis_result
+        duration = int(DialCallDuration) if DialCallDuration and DialCallDuration.isdigit() else 0
+
+        if DialCallStatus == "completed" and duration > 0:
+            call_record.rep_connected = True
+            call_record.rep_connected_at = datetime.utcnow()
+            store.update_active_call(call_sid, call_record)
+            sys.stderr.write(f"[TRANSFER-COMPLETE] Rep connected for {call_sid}, duration={duration}s\n")
+            sys.stderr.flush()
+
+        elif DialCallStatus in ["no-answer", "busy", "canceled", "failed"]:
+            call_record.rep_connected = False
+            store.update_active_call(call_sid, call_record)
+            sys.stderr.write(f"[TRANSFER-COMPLETE] Rep NOT connected for {call_sid}, status={DialCallStatus}\n")
+            sys.stderr.flush()
+
+            # Clear decision state and make rep available via Redis
+            store.set_meta(rep_id, awaiting_decision=False, pending_decision_lead_id="")
+            store.update_state_fields(rep_id, rep_available=True)
+
+            # Get lead from Redis and schedule retry via local service if available
+            if service:
+                lead = store.get_lead_for_call(rep_id, str(call_record.lead_id))
+                if lead:
+                    lead.last_outcome = CallOutcome.SCREENING
+                    lead.status = 'new'
+                    service._schedule_retry(lead)
+                    sys.stderr.write(f"[TRANSFER-COMPLETE] Scheduled retry for lead {lead.id}\n")
+                    sys.stderr.flush()
+    elif not service:
+        logger.warning(f"[TRANSFER-COMPLETE] Call {call_sid} not found in Redis or local")
+
+    # Hang up the lead's call since the transfer is done
+    response = VoiceResponse()
+    response.hangup()
+    return Response(content=str(response), media_type="application/xml")
+
+
+@router.post("/webhook/ctm-call-start")
+async def webhook_ctm_call_start(request: Request):
+    """
+    CTM webhook: Fired at the beginning of a call to our tracking number.
+
+    Matches the incoming call to a pending transfer and updates the CTM
+    call record with the lead's real name.
+    """
+    import sys
+    from app.services.ctm_service import match_transfer, update_ctm_call
+
+    try:
+        content_type = request.headers.get("content-type", "")
+        if "json" in content_type:
+            payload = await request.json()
+        else:
+            form = await request.form()
+            payload = dict(form)
+
+        ctm_call_id = str(payload.get("id", ""))
+        caller_number = payload.get("caller_number", "")
+
+        sys.stderr.write(
+            f"[CTM-WEBHOOK] Received: ctm_call_id={ctm_call_id}, "
+            f"caller_number={caller_number}\n"
+        )
+        sys.stderr.flush()
+
+        if not ctm_call_id or not caller_number:
+            return {"status": "ok", "matched": False, "reason": "missing_fields"}
+
+        transfer = match_transfer(caller_number)
+        if not transfer:
+            return {"status": "ok", "matched": False, "reason": "no_match"}
+
+        success = await update_ctm_call(
+            ctm_call_id=ctm_call_id,
+            caller_name=transfer.lead_name,
+            lead_state=transfer.lead_state,
+            facility=transfer.facility,
+        )
+
+        return {
+            "status": "ok",
+            "matched": True,
+            "updated": success,
+            "lead_name": transfer.lead_name,
+        }
+
+    except Exception as e:
+        logger.error(f"[CTM-WEBHOOK] Error: {e}")
+        return {"status": "error", "message": str(e)}
+
+
+@router.post("/webhook/dial-status")
+async def webhook_dial_status(
+    request: Request,
+    CallSid: str = Form(...),
+    DialCallStatus: str = Form(None),
+    DialCallSid: str = Form(None),
+    DialCallDuration: str = Form(None),
+):
+    """
+    Twilio webhook: Called when the Dial (transfer to rep) completes.
+
+    This webhook tells us whether the rep actually answered the transfer call.
+    This is critical for iPhone screening detection - if the lead's phone
+    screening answered but the rep never got connected, we need to retry.
+
+    DialCallStatus values:
+    - 'completed': Rep answered and conversation happened
+    - 'no-answer': Rep didn't pick up (30s timeout)
+    - 'busy': Rep line busy
+    - 'canceled': Lead hung up before rep answered (iPhone screening!)
+    - 'failed': Technical failure
+    """
+    from twilio.twiml.voice_response import VoiceResponse
+    from datetime import datetime
+    from app.services.auto_dialer_service import CallOutcome
+    import sys
+
+    sys.stderr.write(f"[DIAL-STATUS] CallSid={CallSid}, DialCallStatus={DialCallStatus}, "
+                     f"DialCallSid={DialCallSid}, Duration={DialCallDuration}\n")
+    sys.stderr.flush()
+    logger.info(f"Dial status callback: CallSid={CallSid}, DialCallStatus={DialCallStatus}, Duration={DialCallDuration}")
+
+    # Find the service that owns this call
+    service = get_service_for_call(CallSid)
+
+    if service is None:
+        # Try Redis for cross-instance webhook handling
+        redis_result = get_call_from_redis(CallSid)
+        if redis_result:
+            rep_id, call_record = redis_result
+            logger.info(f"[DIAL-STATUS] Call {CallSid} found in Redis for rep {rep_id} (cross-instance)")
+            await _handle_dial_status_via_redis(CallSid, DialCallStatus, DialCallDuration, rep_id, call_record)
+        else:
+            logger.warning(f"[DIAL-STATUS] No service or Redis entry found for call {CallSid}")
+        return Response(content="", status_code=200)
+
+    # Get the call record from Redis (single source of truth)
+    from app.services.dialer_redis_store import get_dialer_store
+    store = get_dialer_store()
+    redis_result = store.get_active_call(CallSid)
+
+    if not redis_result:
+        logger.warning(f"[DIAL-STATUS] Call {CallSid} not found in Redis")
+        return Response(content="", status_code=200)
+
+    rep_id, call_record = redis_result
+
+    # Parse duration
+    duration = int(DialCallDuration) if DialCallDuration and DialCallDuration.isdigit() else 0
+
+    if DialCallStatus == "completed" and duration > 0:
+        # Rep actually answered and spoke to lead!
+        call_record.rep_connected = True
+        call_record.rep_connected_at = datetime.utcnow()
+        store.update_active_call(CallSid, call_record)
+        logger.info(f"[DIAL-STATUS] Rep CONNECTED for call {CallSid} - duration={duration}s")
+        sys.stderr.write(f"[DIAL-STATUS] Rep connected for {CallSid}, duration={duration}s\n")
+        sys.stderr.flush()
+
+    elif DialCallStatus in ["no-answer", "busy", "canceled", "failed"]:
+        # Rep never answered - this is iPhone screening or rep unavailable
+        call_record.rep_connected = False
+        store.update_active_call(CallSid, call_record)
+        logger.warning(f"[DIAL-STATUS] Rep NOT connected for call {CallSid} - status={DialCallStatus}")
+        sys.stderr.write(f"[DIAL-STATUS] Rep NOT connected for {CallSid}, status={DialCallStatus}\n")
+        sys.stderr.flush()
+
+        # Clear awaiting_decision and make rep available via Redis
+        store.set_meta(rep_id, awaiting_decision=False, pending_decision_lead_id="")
+        store.update_state_fields(rep_id, rep_available=True)
+
+        # Schedule retry via local service if available
+        if service:
+            lead = store.get_lead_for_call(rep_id, str(call_record.lead_id))
+            if lead:
+                lead.last_outcome = CallOutcome.SCREENING
+                lead.status = 'new'
+                service._schedule_retry(lead)
+                logger.info(f"[DIAL-STATUS] Scheduled retry for lead {lead.id}")
+                sys.stderr.write(f"[DIAL-STATUS] Scheduled retry for lead {lead.id}\n")
+                sys.stderr.flush()
+            else:
+                logger.warning(f"[DIAL-STATUS] Lead not found in Redis for call {CallSid} (lead_id: {call_record.lead_id})")
+
+    # Return empty response (Twilio doesn't expect TwiML here)
+    return Response(content="", status_code=200)
+
+
+# =============================================================================
+# Redis-Only Webhook Handlers (Cross-Instance)
+# =============================================================================
+# These handle webhooks when the call belongs to a session on another instance.
+# They read/write Redis directly instead of using the AutoDialerService.
+# =============================================================================
+
+async def _handle_answered_via_redis(call_sid: str, answered_by: Optional[str], rep_id: int, call_record):
+    """Handle call-answered webhook using Redis data (cross-instance)."""
+    from twilio.twiml.voice_response import VoiceResponse
+    from app.services.dialer_redis_store import get_dialer_store
+    import sys
+
+    store = get_dialer_store()
+    response = VoiceResponse()
+
+    machine_detected = answered_by in ["machine_start", "machine_end_beep", "machine_end_silence", "fax"]
+
+    if machine_detected:
+        logger.info(f"[AMD-REDIS] Machine detected ({answered_by}) for {call_sid} rep {rep_id}")
+        # Update Redis state: mark call as voicemail, make rep available
+        store.update_state_fields(rep_id, rep_available=True)
+        store.set_meta(rep_id, awaiting_decision=False, pending_decision_lead_id="")
+        store.remove_active_call(rep_id, call_sid)
+        response.hangup()
+        return Response(content=str(response), media_type="application/xml")
+
+    # Human answered — generate transfer TwiML from Redis config
+    logger.info(f"[AMD-REDIS] Human detected ({answered_by}) for {call_sid} rep {rep_id} — generating transfer TwiML")
+
+    config = store.get_config(rep_id)
+    lead = store.get_lead_for_call(rep_id, call_record.lead_id) if call_record.lead_id else None
+
+    # Determine transfer number
+    meta = store.get_meta(rep_id)
+    ctm_queue_number = meta.get("ctm_queue_number", "")
+
+    transfer_number = None
+    if ctm_queue_number:
+        transfer_number = ctm_queue_number
+    elif lead and hasattr(lead, 'facility_transfer_number') and lead.facility_transfer_number:
+        transfer_number = lead.facility_transfer_number
+    elif config:
+        transfer_number = config.rep_phone_number
+
+    if not transfer_number:
+        logger.error(f"[AMD-REDIS] No transfer number for rep {rep_id} call {call_sid}")
+        response.say("We're sorry, we cannot connect your call at this time.", voice="Polly.Matthew")
+        response.hangup()
+        return Response(content=str(response), media_type="application/xml")
+
+    # Generate the same TwiML as handle_call_answered but without the service instance
+    from app.core.config import settings
+    base_url = settings.TWILIO_WEBHOOK_BASE_URL
+
+    sys.stderr.write(f"[AMD-REDIS] Transferring {call_sid} to {transfer_number} for rep {rep_id}\n")
+    sys.stderr.flush()
+
+    dial = response.dial(
+        caller_id=config.twilio_phone_number if config else None,
+        timeout=30,
+        action=f"{base_url}/auto-dialer/webhook/dial-status",
+    )
+    dial.number(transfer_number)
+
+    # Update Redis state
+    store.update_state_fields(rep_id, rep_available=False)
+    store.set_meta(rep_id, awaiting_decision=True, pending_decision_lead_id=str(call_record.lead_id or ""))
+    store.increment_counter(rep_id, "transferred_today")
+
+    # Publish event for WebSocket
+    store.publish_event("call_transferred", {
+        "rep_id": rep_id,
+        "call_sid": call_sid,
+        "lead_id": str(call_record.lead_id) if call_record.lead_id else None,
+    })
+
+    return Response(content=str(response), media_type="application/xml")
+
+
+async def _handle_status_via_redis(call_sid: str, status: str, duration: Optional[int], rep_id: int, call_record):
+    """Handle call-status webhook using Redis data (cross-instance)."""
+    from app.services.dialer_redis_store import get_dialer_store
+
+    store = get_dialer_store()
+
+    # Check if already handled by timeout
+    if store.is_timeout_handled(call_sid):
+        logger.info(f"[STATUS-REDIS] Call {call_sid} already handled by timeout - skipping")
+        return
+
+    logger.info(f"[STATUS-REDIS] Call {call_sid} -> {status} for rep {rep_id} (cross-instance)")
+
+    # For terminal statuses, clean up Redis state
+    terminal_statuses = ['completed', 'failed', 'busy', 'no-answer', 'canceled']
+    if status in terminal_statuses:
+        store.remove_active_call(rep_id, call_sid)
+
+        # Update counters based on status
+        if status == 'completed':
+            store.increment_counter(rep_id, "completed_today")
+        elif status in ['no-answer', 'canceled']:
+            store.increment_counter(rep_id, "no_answers_today")
+
+        # Make rep available again (the dialing loop on the owning instance will pick this up)
+        store.update_state_fields(rep_id, rep_available=True)
+        store.set_meta(rep_id, awaiting_decision=False, pending_decision_lead_id="")
+
+        # Publish event for WebSocket
+        store.publish_event("call_ended", {
+            "rep_id": rep_id,
+            "call_sid": call_sid,
+            "outcome": status,
+            "duration_seconds": duration,
+        })
+
+
+async def _handle_dial_status_via_redis(call_sid: str, dial_status: Optional[str], dial_duration: Optional[str], rep_id: int, call_record):
+    """Handle dial-status webhook using Redis data (cross-instance)."""
+    from app.services.dialer_redis_store import get_dialer_store
+
+    store = get_dialer_store()
+    duration = int(dial_duration) if dial_duration and dial_duration.isdigit() else 0
+
+    if dial_status == "completed" and duration > 0:
+        logger.info(f"[DIAL-STATUS-REDIS] Rep CONNECTED for {call_sid} rep {rep_id}, duration={duration}s")
+    elif dial_status in ["no-answer", "busy", "canceled", "failed"]:
+        logger.warning(f"[DIAL-STATUS-REDIS] Rep NOT connected for {call_sid} rep {rep_id} - {dial_status}")
+        # Clear decision state so dialing loop can proceed
+        store.set_meta(rep_id, awaiting_decision=False, pending_decision_lead_id="")
+        store.update_state_fields(rep_id, rep_available=True)
+
+        # Publish event
+        store.publish_event("rep_available", {
+            "rep_id": rep_id,
+            "reason": f"dial_status_{dial_status}",
+        })

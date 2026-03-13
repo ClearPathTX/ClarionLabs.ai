@@ -5,6 +5,7 @@
  * Uses separate token storage from main app auth.
  */
 import { API_URL } from '../config'
+import { apiFetch } from './apiFetch'
 
 const SAAS_BASE_URL = `${API_URL}/saas`
 
@@ -18,9 +19,13 @@ export interface SaaSUser {
   company_name: string
   first_name?: string
   last_name?: string
-  subscription_tier: 'free' | 'basic' | 'pro' | 'enterprise'
-  subscription_status: 'trialing' | 'active' | 'canceled' | 'past_due'
+  full_name?: string
+  role?: 'owner' | 'admin' | 'member' | 'viewer'
+  subscription_tier: 'free' | 'standard' | 'internal'
+  subscription_status: 'trialing' | 'active' | 'canceled' | 'past_due' | 'trial_expired'
   trial_ends_at?: string
+  trial_days_remaining?: number | null
+  is_trial_expired?: boolean
   created_at: string
 }
 
@@ -40,11 +45,33 @@ export interface ServiceConnection {
   error_message?: string
 }
 
+export interface DiscoveredAccount {
+  id: string
+  name?: string
+}
+
+export interface ServiceConnectionDetail {
+  id: string
+  service: string
+  label?: string
+  account_id?: string
+  account_name?: string
+  connected: boolean
+  healthy: boolean
+  connected_at?: string
+  last_refresh?: string
+  error_message?: string
+  discovered_accounts_count: number
+  discovered_accounts: DiscoveredAccount[]
+}
+
 export interface ConnectionStatus {
   google_ads: ServiceConnection
+  ga4: ServiceConnection
   meta_ads: ServiceConnection
   ctm: ServiceConnection
   salesforce: ServiceConnection
+  connections: ServiceConnectionDetail[]
 }
 
 export interface SaaSRegisterRequest {
@@ -53,16 +80,34 @@ export interface SaaSRegisterRequest {
   company_name: string
   first_name: string
   last_name: string
+  invitation_token?: string
 }
 
 export interface CTMConnectionRequest {
   api_key: string
   api_secret: string
+  account_id?: string
+  connection_id?: string
 }
 
 export interface MetaTokenConnectionRequest {
   access_token: string
-  account_id: string
+  connection_id?: string
+}
+
+export interface MetaTokenConnectionResponse {
+  message: string
+  service: string
+  connected: boolean
+  connection_id: string
+  accounts: Array<{
+    id: string
+    name: string
+    business_name?: string
+    currency?: string
+    status: 'active' | 'inactive'
+  }>
+  expires: string
 }
 
 // Meta Ads Account types
@@ -153,6 +198,135 @@ export interface BillingEvent {
   created_at: string
 }
 
+// Sync Dashboard types
+export interface SyncJobSummary {
+  id: string
+  platform: string
+  job_type: string
+  account_id: string | null
+  status: string
+  started_at: string | null
+  completed_at: string | null
+  processed_items: number
+  total_items: number | null
+  failed_items: number
+  error_message: string | null
+  error_details: Record<string, any> | null
+  progress_details: Record<string, any> | null
+  date_start: string | null
+  date_end: string | null
+  retry_count: number
+  max_retries: number
+  created_at: string
+  updated_at: string | null
+}
+
+export interface ConnectedAccountStatus {
+  id: string
+  platform: string
+  account_id: string
+  account_name: string | null
+  is_active: boolean
+  sync_enabled: boolean
+  last_sync_at: string | null
+  last_sync_status: string | null
+  last_sync_error: string | null
+  historical_sync_status: string | null
+  historical_sync_completed_at: string | null
+  consecutive_failures: number
+  connected_at: string | null
+}
+
+export interface SyncStatusResponse {
+  connected_accounts: ConnectedAccountStatus[]
+  recent_jobs: SyncJobSummary[]
+  active_jobs_count: number
+}
+
+export interface TriggerSyncRequest {
+  platform: string
+  account_id: string
+  job_type?: string
+  date_start?: string
+  date_end?: string
+}
+
+export interface PlatformMetrics {
+  success_rate: number | null
+  avg_duration_seconds: number | null
+  items_synced_24h: number
+}
+
+export interface SyncMetricsResponse {
+  sync_success_rate_7d: number | null
+  avg_sync_duration_seconds: number | null
+  total_items_synced_24h: number
+  total_items_synced_7d: number
+  jobs_completed_24h: number
+  jobs_failed_24h: number
+  oldest_pending_job_minutes: number | null
+  platform_breakdown: Record<string, PlatformMetrics>
+}
+
+export interface AccountHealthSummary {
+  account_id: string
+  account_name: string | null
+  platform: string
+  status: string
+  consecutive_failures: number
+  last_sync_at: string | null
+  last_sync_error: string | null
+  hours_since_sync: number | null
+}
+
+export interface TenantConnectionHealthResponse {
+  total_accounts: number
+  healthy: number
+  warning: number
+  stale: number
+  failing: number
+  accounts: AccountHealthSummary[]
+}
+
+export interface DiscoveryPlatformStatus {
+  status: 'idle' | 'discovering' | 'completed' | 'failed'
+  platform: string
+  accounts_found?: number
+  error?: string
+  updated_at?: string
+}
+
+export interface DiscoveryStatusResponse {
+  discovery: Record<string, DiscoveryPlatformStatus>
+}
+
+export interface OnboardingChecklistItem {
+  id: string
+  title: string
+  description: string
+  completed: boolean
+  completed_at: string | null
+  action_url: string | null
+  action_label: string | null
+}
+
+export interface IntegrationHealthSummary {
+  total_accounts: number
+  healthy: number
+  warning: number
+  stale: number
+  failing: number
+}
+
+export interface OnboardingDashboardStatus {
+  checklist: OnboardingChecklistItem[]
+  progress_percent: number
+  all_complete: boolean
+  integration_health: IntegrationHealthSummary
+  show_onboarding: boolean
+  dismissed: boolean
+}
+
 // =============================================================================
 // SaaS API Service
 // =============================================================================
@@ -170,7 +344,7 @@ class SaaSApiService {
    * Register a new SaaS user account
    */
   async register(data: SaaSRegisterRequest): Promise<SaaSTokenResponse> {
-    const response = await fetch(`${SAAS_BASE_URL}/register`, {
+    const response = await apiFetch(`${SAAS_BASE_URL}/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
@@ -187,6 +361,9 @@ class SaaSApiService {
       this.setRefreshToken(result.refresh_token)
     }
 
+    // Fetch and cache user profile (including role) immediately after registration
+    await this.getProfile().catch(() => {})
+
     return result
   }
 
@@ -194,7 +371,7 @@ class SaaSApiService {
    * Login with email and password
    */
   async login(email: string, password: string): Promise<SaaSTokenResponse> {
-    const response = await fetch(`${SAAS_BASE_URL}/login`, {
+    const response = await apiFetch(`${SAAS_BASE_URL}/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password })
@@ -210,6 +387,9 @@ class SaaSApiService {
     if (result.refresh_token) {
       this.setRefreshToken(result.refresh_token)
     }
+
+    // Fetch and cache user profile (including role) immediately after login
+    await this.getProfile().catch(() => {})
 
     return result
   }
@@ -230,6 +410,52 @@ class SaaSApiService {
   }
 
   /**
+   * Verify email address using token from verification email.
+   */
+  async verifyEmail(token: string): Promise<{ message: string; verified: boolean }> {
+    const response = await apiFetch(`${SAAS_BASE_URL}/verify-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token })
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Verification failed' }))
+      throw new Error(error.detail || 'Verification failed')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Change current user's password.
+   * Returns a new access token to keep the session alive.
+   */
+  async changePassword(currentPassword: string, newPassword: string): Promise<{ message: string }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/profile/password`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        current_password: currentPassword,
+        new_password: newPassword,
+      }),
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to change password' }))
+      throw new Error(error.detail || 'Failed to change password')
+    }
+
+    const result = await response.json()
+
+    // Store the new access token (old ones were revoked)
+    if (result.access_token) {
+      this.setToken(result.access_token)
+    }
+
+    return result
+  }
+
+  /**
    * Refresh the access token
    */
   async refreshToken(): Promise<SaaSTokenResponse | null> {
@@ -239,7 +465,7 @@ class SaaSApiService {
     }
 
     try {
-      const response = await fetch(`${SAAS_BASE_URL}/refresh`, {
+      const response = await apiFetch(`${SAAS_BASE_URL}/refresh`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refresh_token: refreshToken })
@@ -285,6 +511,7 @@ class SaaSApiService {
     localStorage.removeItem('auth_token')
     localStorage.removeItem('auth_user')
     localStorage.removeItem('is_saas_user')
+    localStorage.removeItem('is_demo_user')
   }
 
   // ===========================================================================
@@ -292,15 +519,20 @@ class SaaSApiService {
   // ===========================================================================
 
   /**
-   * Get OAuth authorization URL for a service
+   * Get OAuth authorization URL for a service.
+   * Pass connectionId to reconnect an existing connection instead of creating a new one.
    */
   async getOAuthUrl(
     service: 'google-ads' | 'meta-ads' | 'salesforce',
-    redirectAfter?: string
+    redirectAfter?: string,
+    connectionId?: string,
   ): Promise<string> {
-    const params = redirectAfter ? `?redirect_after=${encodeURIComponent(redirectAfter)}` : ''
+    const params = new URLSearchParams()
+    if (redirectAfter) params.set('redirect_after', redirectAfter)
+    if (connectionId) params.set('connection_id', connectionId)
+    const qs = params.toString() ? `?${params.toString()}` : ''
     const response = await this.authenticatedFetch(
-      `${SAAS_BASE_URL}/oauth/${service}/authorize${params}`
+      `${SAAS_BASE_URL}/oauth/${service}/authorize${qs}`
     )
 
     if (!response.ok) {
@@ -330,11 +562,13 @@ class SaaSApiService {
   }
 
   /**
-   * Test a service connection
+   * Test a service connection.
+   * Pass connectionId to test a specific connection.
    */
-  async testConnection(service: string): Promise<{ service: string; healthy: boolean }> {
+  async testConnection(service: string, connectionId?: string): Promise<{ service: string; healthy: boolean; connection_id?: string }> {
+    const params = connectionId ? `?connection_id=${connectionId}` : ''
     const response = await this.authenticatedFetch(
-      `${SAAS_BASE_URL}/connections/${service}/test`,
+      `${SAAS_BASE_URL}/connections/${service}/test${params}`,
       { method: 'POST' }
     )
 
@@ -347,11 +581,12 @@ class SaaSApiService {
   }
 
   /**
-   * Disconnect a service
+   * Disconnect a service (all connections) or a specific connection.
    */
-  async disconnectService(service: string): Promise<void> {
+  async disconnectService(service: string, connectionId?: string): Promise<void> {
+    const params = connectionId ? `?connection_id=${connectionId}` : ''
     const response = await this.authenticatedFetch(
-      `${SAAS_BASE_URL}/connections/${service}`,
+      `${SAAS_BASE_URL}/connections/${service}${params}`,
       { method: 'DELETE' }
     )
 
@@ -379,12 +614,7 @@ class SaaSApiService {
   /**
    * Connect Meta Ads using a System User token (never expires)
    */
-  async connectMetaWithToken(credentials: MetaTokenConnectionRequest): Promise<{
-    message: string
-    account_id: string
-    account_name: string
-    expires: string
-  }> {
+  async connectMetaWithToken(credentials: MetaTokenConnectionRequest): Promise<MetaTokenConnectionResponse> {
     const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/connections/meta-ads/token`, {
       method: 'POST',
       body: JSON.stringify(credentials)
@@ -405,8 +635,9 @@ class SaaSApiService {
   /**
    * Get all available Meta ad accounts for the connected user
    */
-  async getMetaAdAccounts(): Promise<MetaAccountsResponse> {
-    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/oauth/meta-ads/accounts`)
+  async getMetaAdAccounts(connectionId?: string): Promise<MetaAccountsResponse> {
+    const params = connectionId ? `?connection_id=${connectionId}` : ''
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/oauth/meta-ads/accounts${params}`)
 
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: 'Failed to fetch Meta ad accounts' }))
@@ -417,17 +648,21 @@ class SaaSApiService {
   }
 
   /**
-   * Select which Meta ad account to use
+   * Select which Meta ad account(s) to connect and sync
    */
-  async selectMetaAdAccount(accountId: string): Promise<{ account_id: string; account_name: string }> {
-    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/oauth/meta-ads/select-account`, {
+  async selectMetaAdAccounts(accountIds: string[], connectionId?: string): Promise<{
+    message: string
+    accounts: Array<{ account_id: string; account_name: string; backfill_triggered: boolean }>
+  }> {
+    const params = connectionId ? `?connection_id=${connectionId}` : ''
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/oauth/meta-ads/select-account${params}`, {
       method: 'POST',
-      body: JSON.stringify({ account_id: accountId })
+      body: JSON.stringify({ account_ids: accountIds })
     })
 
     if (!response.ok) {
-      const error = await response.json().catch(() => ({ detail: 'Failed to select ad account' }))
-      throw new Error(error.detail || 'Failed to select ad account')
+      const error = await response.json().catch(() => ({ detail: 'Failed to select ad accounts' }))
+      throw new Error(error.detail || 'Failed to select ad accounts')
     }
 
     return response.json()
@@ -518,6 +753,20 @@ class SaaSApiService {
   }
 
   /**
+   * Create a Stripe subscription and return client_secret for embedded payment
+   */
+  async createSubscription(): Promise<{ subscription_id: string; client_secret: string }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/billing/create-subscription`, {
+      method: 'POST'
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to create subscription' }))
+      throw new Error(error.detail || 'Failed to create subscription')
+    }
+    return response.json()
+  }
+
+  /**
    * Create a checkout session and get redirect URL
    */
   async createCheckoutSession(successUrl?: string, cancelUrl?: string): Promise<CheckoutSessionResponse> {
@@ -581,6 +830,421 @@ class SaaSApiService {
   }
 
   // ===========================================================================
+  // Sync Management
+  // ===========================================================================
+
+  async getSyncStatus(): Promise<SyncStatusResponse> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/sync/status`)
+    if (!response.ok) {
+      throw new Error('Failed to fetch sync status')
+    }
+    return response.json()
+  }
+
+  async getSyncJobs(platform?: string, status?: string, limit: number = 20): Promise<SyncJobSummary[]> {
+    const params = new URLSearchParams()
+    if (platform) params.set('platform', platform)
+    if (status) params.set('status_filter', status)
+    params.set('limit', String(limit))
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/sync/jobs?${params}`)
+    if (!response.ok) {
+      throw new Error('Failed to fetch sync jobs')
+    }
+    return response.json()
+  }
+
+  async getSyncJobDetail(jobId: string): Promise<SyncJobSummary> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/sync/jobs/${jobId}`)
+    if (!response.ok) {
+      throw new Error('Failed to fetch sync job detail')
+    }
+    return response.json()
+  }
+
+  async triggerSync(request: TriggerSyncRequest): Promise<SyncJobSummary> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/sync/trigger`, {
+      method: 'POST',
+      body: JSON.stringify(request)
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to trigger sync' }))
+      throw new Error(error.detail || 'Failed to trigger sync')
+    }
+    return response.json()
+  }
+
+  async getConnectedAccounts(): Promise<ConnectedAccountStatus[]> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/sync/accounts`)
+    if (!response.ok) {
+      throw new Error('Failed to fetch connected accounts')
+    }
+    return response.json()
+  }
+
+  async getSyncMetrics(): Promise<SyncMetricsResponse> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/sync/metrics`)
+    if (!response.ok) {
+      throw new Error('Failed to fetch sync metrics')
+    }
+    return response.json()
+  }
+
+  async getAccountSyncHistory(accountId: string, limit: number = 20): Promise<SyncJobSummary[]> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/sync/accounts/${accountId}/history?limit=${limit}`)
+    if (!response.ok) {
+      throw new Error('Failed to fetch account sync history')
+    }
+    return response.json()
+  }
+
+  async getConnectionHealth(): Promise<TenantConnectionHealthResponse> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/sync/health`)
+    if (!response.ok) {
+      throw new Error('Failed to fetch connection health')
+    }
+    return response.json()
+  }
+
+  async getDiscoveryStatus(platform?: string): Promise<DiscoveryStatusResponse> {
+    const params = platform ? `?platform=${platform}` : ''
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/sync/discovery-status${params}`)
+    if (!response.ok) {
+      throw new Error('Failed to fetch discovery status')
+    }
+    return response.json()
+  }
+
+  // ===========================================================================
+  // Team / Invitations
+  // ===========================================================================
+
+  async getMembers(): Promise<any[]> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/members`)
+    if (!response.ok) throw new Error('Failed to fetch members')
+    return response.json()
+  }
+
+  async getInvitations(statusFilter?: string): Promise<any[]> {
+    const params = statusFilter ? `?status_filter=${statusFilter}` : ''
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/invitations${params}`)
+    if (!response.ok) throw new Error('Failed to fetch invitations')
+    return response.json()
+  }
+
+  async createInvitation(email: string, role: string = 'member'): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/invitations`, {
+      method: 'POST',
+      body: JSON.stringify({ email, role })
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to send invitation' }))
+      throw new Error(error.detail || 'Failed to send invitation')
+    }
+    return response.json()
+  }
+
+  async revokeInvitation(invitationId: string): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/invitations/${invitationId}`, {
+      method: 'DELETE'
+    })
+    if (!response.ok) throw new Error('Failed to revoke invitation')
+    return response.json()
+  }
+
+  async acceptInvitation(token: string): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/invitations/accept`, {
+      method: 'POST',
+      body: JSON.stringify({ token })
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to accept invitation' }))
+      throw new Error(error.detail || 'Failed to accept invitation')
+    }
+    return response.json()
+  }
+
+  async updateMemberRole(memberId: string, role: string): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/members/${memberId}/role`, {
+      method: 'PUT',
+      body: JSON.stringify({ role })
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to update role' }))
+      throw new Error(error.detail || 'Failed to update role')
+    }
+    return response.json()
+  }
+
+  async removeMember(memberId: string): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/members/${memberId}`, {
+      method: 'DELETE'
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to remove member' }))
+      throw new Error(error.detail || 'Failed to remove member')
+    }
+    return response.json()
+  }
+
+  // ===========================================================================
+  // Usage Metering
+  // ===========================================================================
+
+  async getUsage(): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/usage/`)
+    if (!response.ok) throw new Error('Failed to fetch usage')
+    return response.json()
+  }
+
+  async getUsageHistory(metricType: string = 'ai_queries', period: string = 'daily', days: number = 30): Promise<any[]> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/usage/history?metric_type=${metricType}&period=${period}&days=${days}`
+    )
+    if (!response.ok) throw new Error('Failed to fetch usage history')
+    return response.json()
+  }
+
+  // ===========================================================================
+  // Admin Console
+  // ===========================================================================
+
+  async getAdminOverview(): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/admin/overview`)
+    if (!response.ok) throw new Error('Failed to fetch admin overview')
+    return response.json()
+  }
+
+  async getFacilities(): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/admin/facilities`)
+    if (!response.ok) throw new Error('Failed to fetch facilities')
+    return response.json()
+  }
+
+  async addFacility(facility: any): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/admin/facilities`, {
+      method: 'POST',
+      body: JSON.stringify(facility)
+    })
+    if (!response.ok) throw new Error('Failed to add facility')
+    return response.json()
+  }
+
+  async updateFacility(index: number, facility: any): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/admin/facilities/${index}`, {
+      method: 'PUT',
+      body: JSON.stringify(facility)
+    })
+    if (!response.ok) throw new Error('Failed to update facility')
+    return response.json()
+  }
+
+  async removeFacility(index: number): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/admin/facilities/${index}`, {
+      method: 'DELETE'
+    })
+    if (!response.ok) throw new Error('Failed to remove facility')
+    return response.json()
+  }
+
+  // ===========================================================================
+  // Settings & BAA
+  // ===========================================================================
+
+  async getOrgSettings(): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/settings`)
+    if (!response.ok) throw new Error('Failed to fetch settings')
+    return response.json()
+  }
+
+  async updateOrgSettings(settings: any): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/settings`, {
+      method: 'PUT',
+      body: JSON.stringify(settings)
+    })
+    if (!response.ok) throw new Error('Failed to update settings')
+    return response.json()
+  }
+
+  async getBAAStatus(): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/baa/status`)
+    if (!response.ok) throw new Error('Failed to fetch BAA status')
+    return response.json()
+  }
+
+  async acceptBAA(): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/baa/accept`, {
+      method: 'POST'
+    })
+    if (!response.ok) throw new Error('Failed to accept BAA')
+    return response.json()
+  }
+
+  // ===========================================================================
+  // Features
+  // ===========================================================================
+
+  async getFeatures(): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/features`)
+    if (!response.ok) throw new Error('Failed to fetch features')
+    return response.json()
+  }
+
+  async getPlans(): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/billing/plans`)
+    if (!response.ok) throw new Error('Failed to fetch plans')
+    return response.json()
+  }
+
+  // ===========================================================================
+  // Onboarding
+  // ===========================================================================
+
+  async getOnboardingStatus(): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/onboarding/status`)
+    if (!response.ok) throw new Error('Failed to fetch onboarding status')
+    return response.json()
+  }
+
+  async completeOnboardingStep(stepId: string): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/onboarding/complete-step`, {
+      method: 'POST',
+      body: JSON.stringify({ step_id: stepId })
+    })
+    if (!response.ok) throw new Error('Failed to complete step')
+    return response.json()
+  }
+
+  async skipOnboardingStep(stepId: string): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/onboarding/skip-step`, {
+      method: 'POST',
+      body: JSON.stringify({ step_id: stepId })
+    })
+    if (!response.ok) throw new Error('Failed to skip step')
+    return response.json()
+  }
+
+  async dismissOnboarding(): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/onboarding/dismiss`, {
+      method: 'POST'
+    })
+    if (!response.ok) throw new Error('Failed to dismiss onboarding')
+    return response.json()
+  }
+
+  async getOnboardingDashboardStatus(): Promise<OnboardingDashboardStatus> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/onboarding/dashboard-status`)
+    if (!response.ok) throw new Error('Failed to fetch onboarding dashboard status')
+    return response.json()
+  }
+
+  async dismissOnboardingDashboard(): Promise<void> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/onboarding/dismiss-dashboard`, {
+      method: 'POST'
+    })
+    if (!response.ok) throw new Error('Failed to dismiss onboarding dashboard')
+  }
+
+  // ===========================================================================
+  // Product Tour
+  // ===========================================================================
+
+  async markTourCompleted(tourId: string): Promise<void> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/onboarding/tour-completed`, {
+      method: 'POST',
+      body: JSON.stringify({ tour_id: tourId })
+    })
+    if (!response.ok) throw new Error('Failed to mark tour completed')
+  }
+
+  async getTourStatus(): Promise<{ tours_completed: Record<string, string> }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/onboarding/tour-status`)
+    if (!response.ok) throw new Error('Failed to fetch tour status')
+    return response.json()
+  }
+
+  // ===========================================================================
+  // Demo / Sandbox Mode
+  // ===========================================================================
+
+  /**
+   * Instant demo login — no credentials required.
+   * Returns a read-only JWT scoped to the demo organization.
+   */
+  async demoLogin(): Promise<SaaSTokenResponse & { is_demo: boolean }> {
+    const response = await apiFetch(`${SAAS_BASE_URL}/demo-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Demo login failed' }))
+      throw new Error(error.detail || 'Demo environment unavailable')
+    }
+
+    const result = await response.json()
+    this.setToken(result.access_token)
+    localStorage.setItem('is_demo_user', 'true')
+    return result
+  }
+
+  /**
+   * Reset demo data to baseline.
+   */
+  async resetDemoData(): Promise<{ message: string; status: string }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/demo-reset`, {
+      method: 'POST',
+    })
+    if (!response.ok) {
+      throw new Error('Failed to reset demo data')
+    }
+    return response.json()
+  }
+
+  /**
+   * Check if the current session is a demo session.
+   */
+  isDemoUser(): boolean {
+    return localStorage.getItem('is_demo_user') === 'true'
+  }
+
+  // ===========================================================================
+  // Support & Help
+  // ===========================================================================
+
+  async submitContactForm(data: {
+    subject: string
+    category: string
+    description: string
+    screenshot_url?: string
+  }): Promise<{ message: string }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/support/contact`, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to submit' }))
+      throw new Error(error.detail || 'Failed to submit support request')
+    }
+    return response.json()
+  }
+
+  async submitFeatureRequest(data: {
+    title: string
+    description: string
+    impact: string
+  }): Promise<{ message: string }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/support/feature-request`, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to submit' }))
+      throw new Error(error.detail || 'Failed to submit feature request')
+    }
+    return response.json()
+  }
+
+  // ===========================================================================
   // Token Management
   // ===========================================================================
 
@@ -604,11 +1268,21 @@ class SaaSApiService {
     const userStr = localStorage.getItem(this.userKey)
     if (!userStr) return null
     try {
-      return JSON.parse(userStr)
+      const user = JSON.parse(userStr)
+      // Auto-refresh profile if role is missing (stale cache from pre-role deploy)
+      if (user && !user.role && this.getToken() && !this._refreshingProfile) {
+        this._refreshingProfile = true
+        this.getProfile()
+          .then(() => { this._refreshingProfile = false })
+          .catch(() => { this._refreshingProfile = false })
+      }
+      return user
     } catch {
       return null
     }
   }
+
+  private _refreshingProfile = false
 
   setUser(user: SaaSUser): void {
     localStorage.setItem(this.userKey, JSON.stringify(user))
@@ -631,7 +1305,7 @@ class SaaSApiService {
       throw new Error('Not authenticated')
     }
 
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       ...options,
       headers: {
         ...options.headers,
@@ -646,7 +1320,7 @@ class SaaSApiService {
       const refreshed = await this.refreshToken()
       if (refreshed) {
         // Retry the request with new token
-        return fetch(url, {
+        return apiFetch(url, {
           ...options,
           headers: {
             ...options.headers,

@@ -1,5 +1,5 @@
 import os
-from typing import Optional
+from typing import Optional, Dict
 
 from pydantic_settings import BaseSettings
 from dotenv import load_dotenv
@@ -15,78 +15,60 @@ class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
     PROJECT_NAME: str = "ClearPath ML Analytics"
 
-    # Marketing Data Database (clarion_postgres) - Google Ads, Keywords, Calls, CRM
+    # Consolidated Database (clarion_postgres) - All tables in one database
     POSTGRES_SERVER: str = os.getenv("POSTGRES_SERVER", "clarion-postgres.cnqa0yi2ao9u.us-east-2.rds.amazonaws.com")
     POSTGRES_USER: str = os.getenv("POSTGRES_USER", "postgres")
     POSTGRES_PASSWORD: str = os.getenv("POSTGRES_PASSWORD")
     POSTGRES_DB: str = os.getenv("POSTGRES_DB", "clarion_postgres")
     POSTGRES_PORT: str = os.getenv("POSTGRES_PORT", "5432")
 
-    # Application Data Database - NOW CONSOLIDATED into clarion_postgres (Phase 6)
-    # These env vars are kept for backward compatibility but default to marketing DB settings.
-    # After Phase 6 consolidation, both databases point to the same clarion_postgres instance.
-    APP_DB_SERVER: str = os.getenv("APP_DB_SERVER", os.getenv("POSTGRES_SERVER", "clarion-postgres.cnqa0yi2ao9u.us-east-2.rds.amazonaws.com"))
-    APP_DB_USER: str = os.getenv("APP_DB_USER", os.getenv("POSTGRES_USER", "postgres"))
-    APP_DB_PASSWORD: str = os.getenv("APP_DB_PASSWORD", os.getenv("POSTGRES_PASSWORD", ""))
-    APP_DB_NAME: str = os.getenv("APP_DB_NAME", os.getenv("POSTGRES_DB", "clarion_postgres"))
-    APP_DB_PORT: str = os.getenv("APP_DB_PORT", os.getenv("POSTGRES_PORT", "5432"))
-
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
+        env = os.getenv("ENVIRONMENT", "development")
+        is_dev = env == "development"
 
-        # Check if we're in local development mode
-        is_local_dev = self.ENVIRONMENT == "development" and (
-            "localhost" in self.POSTGRES_SERVER or
-            "127.0.0.1" in self.POSTGRES_SERVER
-        )
+        # In production, block localhost connections and enforce DB names
+        if not is_dev:
+            if "localhost" in self.POSTGRES_SERVER or "127.0.0.1" in self.POSTGRES_SERVER:
+                raise ValueError(
+                    "❌ LOCAL DATABASE CONNECTIONS ARE DISABLED IN PRODUCTION.\n"
+                    "This application requires AWS Clarion Postgres connection.\n"
+                    f"Current POSTGRES_SERVER: {self.POSTGRES_SERVER}"
+                )
+            allowed_dbs = {"clarion_postgres", "clarion_postgres_staging"}
+            if self.POSTGRES_DB not in allowed_dbs:
+                raise ValueError(
+                    "❌ INVALID DATABASE NAME.\n"
+                    f"Allowed databases: {allowed_dbs}\n"
+                    f"Current POSTGRES_DB: {self.POSTGRES_DB}"
+                )
 
-        if is_local_dev:
-            # Local development mode - skip production validations
-            # This allows running against local PostgreSQL for migration testing
-            print("🔧 LOCAL DEVELOPMENT MODE - Using local database")
-            return
-
-        # Production validations (only run when not in local dev mode)
-        if "localhost" in self.POSTGRES_SERVER or "127.0.0.1" in self.POSTGRES_SERVER:
-            raise ValueError(
-                "❌ LOCAL DATABASE CONNECTIONS ARE DISABLED IN PRODUCTION.\n"
-                "Set ENVIRONMENT=development in .env.local for local development.\n"
-                f"Current POSTGRES_SERVER: {self.POSTGRES_SERVER}"
-            )
-        if self.POSTGRES_DB != "clarion_postgres":
-            raise ValueError(
-                "❌ INVALID MARKETING DATABASE NAME.\n"
-                "This application requires connection to 'clarion_postgres'.\n"
-                f"Current POSTGRES_DB: {self.POSTGRES_DB}"
-            )
-
-        # After Phase 6 consolidation, app DB defaults to marketing DB (clarion_postgres).
-        # The separate clearpath_app_db is no longer required.
-        if not self.APP_DB_PASSWORD:
-            # Fall back to marketing DB password if APP_DB_PASSWORD not explicitly set
-            self.APP_DB_PASSWORD = self.POSTGRES_PASSWORD
+        # Validate SECRET_KEY in production
+        if env == "production":
+            if not self.SECRET_KEY or "dev-only" in self.SECRET_KEY or "CHANGE-THIS" in self.SECRET_KEY:
+                raise ValueError(
+                    "❌ SECRET_KEY NOT CONFIGURED FOR PRODUCTION.\n"
+                    "Please set a secure SECRET_KEY in .env file.\n"
+                    "Generate one with: openssl rand -hex 32"
+                )
+            if len(self.SECRET_KEY) < 32:
+                raise ValueError(
+                    "❌ SECRET_KEY TOO SHORT.\n"
+                    "SECRET_KEY must be at least 32 characters for security.\n"
+                    "Generate one with: openssl rand -hex 32"
+                )
 
     @property
-    def _is_local_dev(self) -> bool:
-        """Check if running in local development mode"""
-        return self.ENVIRONMENT == "development" and (
-            "localhost" in self.POSTGRES_SERVER or
-            "127.0.0.1" in self.POSTGRES_SERVER
-        )
+    def _sslmode(self) -> str:
+        """SSL mode: disable for localhost, require for remote (RDS) connections."""
+        if "localhost" in self.POSTGRES_SERVER or "127.0.0.1" in self.POSTGRES_SERVER:
+            return "disable"
+        return "require"
 
     @property
     def DATABASE_URI(self) -> str:
-        """Marketing data database URI (clarion_postgres or local)"""
-        # Skip SSL for local development
-        ssl_param = "" if self._is_local_dev else "?sslmode=require"
-        return f"postgresql://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_SERVER}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}{ssl_param}"
-
-    @property
-    def APP_DATABASE_URI(self) -> str:
-        """Application data database URI (clearpath_app_db or local)"""
-        # Skip SSL for local development
-        ssl_param = "" if self._is_local_dev else "?sslmode=require"
-        return f"postgresql://{self.APP_DB_USER}:{self.APP_DB_PASSWORD}@{self.APP_DB_SERVER}:{self.APP_DB_PORT}/{self.APP_DB_NAME}{ssl_param}"
+        """Primary database URI (clarion_postgres — consolidated single database)"""
+        return f"postgresql://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_SERVER}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}?sslmode={self._sslmode}"
 
     # API settings
     API_KEY: Optional[str] = os.getenv("API_KEY")
@@ -94,10 +76,31 @@ class Settings(BaseSettings):
     # Zapier Webhook Authentication (for Power Dialer lead ingestion)
     ZAPIER_WEBHOOK_SECRET: Optional[str] = os.getenv("ZAPIER_WEBHOOK_SECRET")
 
+    # CTM (Call Tracking Metrics) Lambda Webhook Authentication
+    CTM_WEBHOOK_SECRET: Optional[str] = os.getenv("CTM_WEBHOOK_SECRET")
+
+    # Salesforce DNC Webhook Authentication
+    SALESFORCE_WEBHOOK_SECRET: Optional[str] = os.getenv("SALESFORCE_WEBHOOK_SECRET")
+    SALESFORCE_DNC_STATUSES: str = os.getenv("SALESFORCE_DNC_STATUSES", "Do Not Call,Not Valid,Deceased")
+    SALESFORCE_DIALABLE_STATUSES: str = os.getenv(
+        "SALESFORCE_DIALABLE_STATUSES",
+        "Open,Not Answering,Needs Follow Up,Needs Follow Up - Insurance,Missed Call,Booked and Backed Out,Hang Up/Dead Air,Looking for treatment in there area"
+    )
+
     # JWT Authentication settings
-    SECRET_KEY: str = os.getenv("SECRET_KEY", "your-secret-key-CHANGE-THIS-in-production-use-openssl-rand-hex-32")
+    # SECURITY: In production, this MUST be set via environment variable (validated in __init__)
+    SECRET_KEY: str = os.getenv("SECRET_KEY", "dev-only-insecure-key-do-not-use-in-production")
+
+    # OAuth Token Encryption
+    # SECURITY: Used to encrypt OAuth tokens at rest (Fernet symmetric encryption)
+    # Generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    ENCRYPTION_KEY: Optional[str] = os.getenv("ENCRYPTION_KEY")
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", str(60 * 24 * 7)))  # 7 days
+
+    # Previous encryption key for key rotation (optional)
+    # Set this when rotating keys to allow decryption of old tokens
+    ENCRYPTION_KEY_PREVIOUS: Optional[str] = os.getenv("ENCRYPTION_KEY_PREVIOUS")
 
     # Celery settings
     REDIS_URL: Optional[str] = os.getenv("REDIS_URL", "redis://localhost:6379/0")
@@ -110,14 +113,93 @@ class Settings(BaseSettings):
 
     # Anthropic API settings
     ANTHROPIC_API_KEY: Optional[str] = os.getenv("ANTHROPIC_API_KEY")
-    ANTHROPIC_MODEL: str = os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-20241022")
+    ANTHROPIC_MODEL: str = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-6")
     ANTHROPIC_MAX_TOKENS: int = int(os.getenv("ANTHROPIC_MAX_TOKENS", "4096"))
+
+    # LLM Timeout & Circuit Breaker settings
+    LLM_TIMEOUT_SECONDS: float = float(os.getenv("LLM_TIMEOUT_SECONDS", "90.0"))
+    LLM_CONNECT_TIMEOUT_SECONDS: float = float(os.getenv("LLM_CONNECT_TIMEOUT_SECONDS", "5.0"))
+    LLM_CB_FAILURE_THRESHOLD: int = int(os.getenv("LLM_CB_FAILURE_THRESHOLD", "5"))
+    LLM_CB_FAILURE_WINDOW: int = int(os.getenv("LLM_CB_FAILURE_WINDOW", "60"))
+    LLM_CB_RECOVERY_TIMEOUT: int = int(os.getenv("LLM_CB_RECOVERY_TIMEOUT", "30"))
+
+    # Anthropic API Pricing (cents per million tokens)
+    # Updated: 2026-02-03
+    # Source: https://www.anthropic.com/pricing
+    ANTHROPIC_PRICING: Dict[str, Dict[str, int]] = {
+        "claude-sonnet-4-6": {
+            "input_per_mtok_cents": 300,   # $3.00 per 1M tokens = 300 cents
+            "output_per_mtok_cents": 1500  # $15.00 per 1M tokens = 1500 cents
+        },
+        "claude-sonnet-4-5-20250929": {
+            "input_per_mtok_cents": 300,   # $3.00 per 1M tokens = 300 cents
+            "output_per_mtok_cents": 1500  # $15.00 per 1M tokens = 1500 cents
+        },
+        "claude-3-5-sonnet-20241022": {
+            "input_per_mtok_cents": 300,   # $3.00 per 1M tokens = 300 cents
+            "output_per_mtok_cents": 1500  # $15.00 per 1M tokens = 1500 cents
+        },
+        "default": {
+            "input_per_mtok_cents": 300,
+            "output_per_mtok_cents": 1500
+        }
+    }
+
+    # Per-user LLM query quota limits by subscription tier
+    # None = unlimited. daily_queries = max API calls per day, monthly_tokens = max tokens per month.
+    LLM_QUOTA_LIMITS: Dict[str, Dict] = {
+        "internal":     {"daily_queries": None,      "monthly_tokens": None},
+        "standard":     {"daily_queries": 1000,      "monthly_tokens": 5_000_000},
+        "free":         {"daily_queries": 100,        "monthly_tokens": 500_000},
+    }
+
+    # BAA (Business Associate Agreement) version
+    BAA_CURRENT_VERSION: str = "1.0"
+
+    # Subscription tiers — Free Trial → Standard ($500/mo). Internal = unlimited.
+    SUBSCRIPTION_TIERS: Dict[str, Dict] = {
+        "free": {
+            "display_name": "Free Trial",
+            "price_monthly_cents": 0,
+            "features": ["dashboard", "connections", "analyst", "crm", "auto_dialer",
+                          "meta_dashboard", "google_ads_dashboard"],
+        },
+        "standard": {
+            "display_name": "Standard",
+            "price_monthly_cents": 50000,
+            "stripe_price_id_env": "STRIPE_PRICE_ID_STANDARD",
+            "features": ["dashboard", "connections", "analyst", "crm", "auto_dialer",
+                          "meta_dashboard", "google_ads_dashboard"],
+        },
+        "internal": {
+            "display_name": "Internal",
+            "price_monthly_cents": 0,
+            "features": ["all"],
+        },
+    }
+
+    # Add-on modules — flat monthly fee on top of Standard subscription
+    ADD_ON_MODULES: Dict[str, Dict] = {
+        "ben": {
+            "display_name": "B.E.N. (Benefits Eligibility Navigator)",
+            "feature": "ben",
+            "stripe_price_id_env": "STRIPE_PRICE_ID_BEN",
+        },
+        "media_generator": {
+            "display_name": "Media Generator",
+            "feature": "media_generator",
+            "stripe_price_id_env": "STRIPE_PRICE_ID_MEDIA_GENERATOR",
+        },
+    }
 
     # Google Places API settings (for Lead Prospector)
     GOOGLE_PLACES_API_KEY: Optional[str] = os.getenv("GOOGLE_PLACES_API_KEY")
 
     # Fireflies.ai API settings (for Task Management)
     FIREFLIES_API_KEY: Optional[str] = os.getenv("FIREFLIES_API_KEY")
+
+    # ClickUp API settings (for Project Management)
+    CLICKUP_API_TOKEN: Optional[str] = os.getenv("CLICKUP_API_TOKEN")
 
     # Website Builder - External API settings
     GITHUB_TOKEN: Optional[str] = os.getenv("GITHUB_TOKEN")  # GitHub personal access token with 'repo' scope
@@ -141,12 +223,23 @@ class Settings(BaseSettings):
     # Frontend URL (for password reset and email links)
     FRONTEND_URL: str = os.getenv("FRONTEND_URL", "https://www.clarionlabs.ai")
 
+    # API Base URL (for internal service-to-service calls, e.g. Celery tasks)
+    API_BASE_URL: str = os.getenv("API_BASE_URL", "https://api.clarionlabs.ai")
+
+    # Inbound message notification - email domain to notify
+    INBOUND_MESSAGE_NOTIFY_DOMAIN: str = os.getenv("INBOUND_MESSAGE_NOTIFY_DOMAIN", "clearpathtx.com")
+
     # App settings
     APP_VERSION: str = os.getenv("APP_VERSION", "0.1.0")
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
 
+    # Sentry error tracking (no-ops when DSN is not set)
+    SENTRY_DSN: Optional[str] = os.getenv("SENTRY_DSN")
+    SENTRY_TRACES_SAMPLE_RATE: float = float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0.1"))
+    SENTRY_PROFILES_SAMPLE_RATE: float = float(os.getenv("SENTRY_PROFILES_SAMPLE_RATE", "0.1"))
+
     # CORS settings - include all common local dev ports
-    ALLOWED_ORIGINS: str = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:5173,http://localhost:5174,http://localhost:5175")
+    ALLOWED_ORIGINS: str = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:5173,http://localhost:5174,http://localhost:5175,http://127.0.0.1:5173,http://127.0.0.1:5174,http://127.0.0.1:5175,http://127.0.0.1:8000")
 
     # ==========================================================================
     # META (FACEBOOK) ADS OAUTH - For SaaS Client Onboarding
@@ -158,7 +251,7 @@ class Settings(BaseSettings):
     META_APP_SECRET: Optional[str] = os.getenv("META_APP_SECRET")
     META_OAUTH_REDIRECT_URI: str = os.getenv(
         "META_OAUTH_REDIRECT_URI",
-        "https://www.clarionlabs.ai/api/v1/saas/oauth/meta-ads/callback"
+        "https://api.clarionlabs.ai/api/saas/oauth/meta-ads/callback"
     )
     # Scopes for Meta Ads API access
     META_OAUTH_SCOPES: str = os.getenv(
@@ -177,8 +270,45 @@ class Settings(BaseSettings):
     SALESFORCE_CLIENT_SECRET: Optional[str] = os.getenv("SALESFORCE_CLIENT_SECRET")
     SALESFORCE_OAUTH_REDIRECT_URI: str = os.getenv(
         "SALESFORCE_OAUTH_REDIRECT_URI",
-        "https://www.clarionlabs.ai/api/v1/saas/oauth/salesforce/callback"
+        "https://api.clarionlabs.ai/saas/oauth/salesforce/callback"
     )
+
+    # ==========================================================================
+    # GOOGLE ADS / GA4 OAUTH - For SaaS Client Onboarding
+    # ==========================================================================
+    # Uses the same Google OAuth Client for both Google Ads and GA4
+    # Authorized Redirect URIs must be added in Google Cloud Console
+    # ==========================================================================
+    GOOGLE_SAAS_CLIENT_ID: Optional[str] = os.getenv("GOOGLE_SAAS_CLIENT_ID")
+    GOOGLE_SAAS_CLIENT_SECRET: Optional[str] = os.getenv("GOOGLE_SAAS_CLIENT_SECRET")
+    GOOGLE_ADS_DEVELOPER_TOKEN: Optional[str] = os.getenv("GOOGLE_ADS_DEVELOPER_TOKEN")
+    GOOGLE_ADS_LOGIN_CUSTOMER_ID: Optional[str] = os.getenv("GOOGLE_ADS_LOGIN_CUSTOMER_ID")
+    GOOGLE_ADS_OAUTH_REDIRECT_URI: str = os.getenv(
+        "GOOGLE_ADS_OAUTH_REDIRECT_URI",
+        "https://api.clarionlabs.ai/saas/oauth/google-ads/callback"
+    )
+    GA4_OAUTH_REDIRECT_URI: str = os.getenv(
+        "GA4_OAUTH_REDIRECT_URI",
+        "https://api.clarionlabs.ai/saas/oauth/ga4/callback"
+    )
+
+    # Salesforce Integration Features
+    SALESFORCE_ACTIVITY_LOGGING_ENABLED: bool = os.getenv(
+        "SALESFORCE_ACTIVITY_LOGGING_ENABLED",
+        "true"
+    ).lower() in ("true", "1", "yes")
+
+    # ==========================================================================
+    # SALESFORCE JWT BEARER FLOW - For Power Dialer Integration
+    # ==========================================================================
+    # Uses a service account (Connected App with JWT) for all dialer users
+    # Setup: Create Connected App with "Use digital signatures" enabled
+    # ==========================================================================
+    SALESFORCE_LOGIN_URL: str = os.getenv("SALESFORCE_LOGIN_URL", "https://login.salesforce.com")
+    SALESFORCE_CONSUMER_KEY: Optional[str] = os.getenv("SALESFORCE_CONSUMER_KEY")
+    SALESFORCE_USERNAME: Optional[str] = os.getenv("SALESFORCE_USERNAME")
+    SALESFORCE_PRIVATE_KEY: Optional[str] = os.getenv("SALESFORCE_PRIVATE_KEY_CONTENT")
+    SALESFORCE_INSTANCE_URL: Optional[str] = os.getenv("SALESFORCE_INSTANCE_URL")  # Optional override
 
     # ==========================================================================
     # AI OUTBOUND CALLING SYSTEM - Twilio + OpenAI (HIPAA Compliant)
@@ -196,14 +326,14 @@ class Settings(BaseSettings):
     # Base URL for Twilio webhooks (must be publicly accessible)
     TWILIO_WEBHOOK_BASE_URL: str = os.getenv(
         "TWILIO_WEBHOOK_BASE_URL",
-        "https://www.clarionlabs.ai/api/v1/outbound-calling"
+        "https://api.clarionlabs.ai"
     )
 
     # WebSocket host for OpenAI Real-Time API bridge
     # Must support wss:// connections
     WEBSOCKET_HOST: str = os.getenv(
         "WEBSOCKET_HOST",
-        "wss://www.clarionlabs.ai/api/v1/outbound-calling"
+        "wss://api.clarionlabs.ai"
     )
 
     # OpenAI API for Real-Time Voice API
@@ -215,28 +345,182 @@ class Settings(BaseSettings):
     ELEVENLABS_VOICE_ID: str = os.getenv("ELEVENLABS_VOICE_ID", "21m00Tcm4TlvDq8ikWAM")  # Rachel - warm female
 
     # ==========================================================================
-    # SENDBLUE API - iMessage/SMS Messaging for Lead Auto-Response
+    # CTM (CallTrackingMetrics) API - Webhook handshake for lead info transfer
     # ==========================================================================
-    # Dashboard: https://dashboard.sendblue.com/
-    # ==========================================================================
-    SENDBLUE_API_KEY: Optional[str] = os.getenv("SENDBLUE_API_KEY")
-    SENDBLUE_SECRET_KEY: Optional[str] = os.getenv("SENDBLUE_SECRET_KEY")
-    SENDBLUE_API_URL: str = os.getenv("SENDBLUE_API_URL", "https://api.sendblue.co/api")
-    SENDBLUE_FROM_NUMBER: Optional[str] = os.getenv("SENDBLUE_FROM_NUMBER")
+    CTM_BASIC_AUTH_TOKEN: Optional[str] = os.getenv("CALL_TRACKING_METRICS_BASIC_AUTH_TOKEN")
+    CTM_ACCESS_KEY: Optional[str] = os.getenv("CTM_ACCESS_KEY")
+    CTM_SECRET_KEY: Optional[str] = os.getenv("CTM_SECRET_KEY")
+    CTM_ACCOUNT_ID: Optional[str] = os.getenv("CALL_TRACKING_METRICS_ACCOUNT_ID")
+    CTM_API_BASE_URL: str = os.getenv("CTM_API_BASE_URL", "https://api.calltrackingmetrics.com")
 
     # ==========================================================================
-    # IMESSAGE MAC MINI FLEET - Self-Hosted iMessage System
+    # MAC MINI IMESSAGE FLEET - iMessage/SMS Messaging for Lead Auto-Response
     # ==========================================================================
-    # Feature flag to enable iMessage fleet (default: false, uses SendBlue)
-    USE_IMESSAGE_FLEET: bool = os.getenv("USE_IMESSAGE_FLEET", "false").lower() == "true"
+    MAC_MINI_ENABLED: bool = os.getenv("MAC_MINI_ENABLED", "false").lower() == "true"
 
-    # Message pacing settings
-    IMESSAGE_MAX_MESSAGES_PER_PHONE_PER_DAY: int = int(os.getenv("IMESSAGE_MAX_MESSAGES_PER_PHONE_PER_DAY", "50"))
-    IMESSAGE_QUEUE_BATCH_SIZE: int = int(os.getenv("IMESSAGE_QUEUE_BATCH_SIZE", "20"))
+    # SSH Configuration for Mac mini fleet
+    MAC_MINI_SSH_USER: str = os.getenv("MAC_MINI_SSH_USER", "bencastro")
+    MAC_MINI_SSH_KEY_PATH: str = os.getenv("MAC_MINI_SSH_KEY_PATH", "/home/ubuntu/.ssh/mac_mini_fleet")
+    MAC_MINI_SSH_TIMEOUT: int = int(os.getenv("MAC_MINI_SSH_TIMEOUT", "10"))
 
-    # Polling intervals (in minutes) - configured via Celery beat schedule
-    IMESSAGE_INBOUND_POLL_INTERVAL: int = int(os.getenv("IMESSAGE_INBOUND_POLL_INTERVAL", "2"))
-    IMESSAGE_HEALTH_CHECK_INTERVAL: int = int(os.getenv("IMESSAGE_HEALTH_CHECK_INTERVAL", "5"))
+    # Fleet Configuration (comma-separated lists - legacy, or per-device below)
+    MAC_MINI_HOSTS: str = os.getenv("MAC_MINI_HOSTS", "")
+    MAC_MINI_PHONE_NUMBERS: str = os.getenv("MAC_MINI_PHONE_NUMBERS", "")
+
+    # Geographic Routing Configuration (per-device with state/coordinates)
+    # Device 1: Illinois (Chicago)
+    MAC_MINI_DEVICE_1_HOST: str = os.getenv("MAC_MINI_DEVICE_1_HOST", "")
+    MAC_MINI_DEVICE_1_PHONE: str = os.getenv("MAC_MINI_DEVICE_1_PHONE", "")
+    MAC_MINI_DEVICE_1_STATE: str = os.getenv("MAC_MINI_DEVICE_1_STATE", "IL")
+    MAC_MINI_DEVICE_1_AREA_CODE: str = os.getenv("MAC_MINI_DEVICE_1_AREA_CODE", "312")
+    MAC_MINI_DEVICE_1_LAT: float = float(os.getenv("MAC_MINI_DEVICE_1_LAT", "41.8781"))
+    MAC_MINI_DEVICE_1_LON: float = float(os.getenv("MAC_MINI_DEVICE_1_LON", "-87.6298"))
+    MAC_MINI_DEVICE_1_SSH_USER: str = os.getenv("MAC_MINI_DEVICE_1_SSH_USER", "johnsmith")
+    MAC_MINI_DEVICE_1_SSH_PORT: str = os.getenv("MAC_MINI_DEVICE_1_SSH_PORT", "22")
+    MAC_MINI_DEVICE_1_SCRIPT_PATH: str = os.getenv("MAC_MINI_DEVICE_1_SCRIPT_PATH", "/Users/johnsmith/Phone farm/send_message.scpt")
+    MAC_MINI_DEVICE_1_DB_PATH: str = os.getenv("MAC_MINI_DEVICE_1_DB_PATH", "/Users/johnsmith/Library/Messages/chat.db")
+
+    # Device 2: California (Los Angeles)
+    MAC_MINI_DEVICE_2_HOST: str = os.getenv("MAC_MINI_DEVICE_2_HOST", "")
+    MAC_MINI_DEVICE_2_PHONE: str = os.getenv("MAC_MINI_DEVICE_2_PHONE", "")
+    MAC_MINI_DEVICE_2_STATE: str = os.getenv("MAC_MINI_DEVICE_2_STATE", "CA")
+    MAC_MINI_DEVICE_2_AREA_CODE: str = os.getenv("MAC_MINI_DEVICE_2_AREA_CODE", "424")
+    MAC_MINI_DEVICE_2_LAT: float = float(os.getenv("MAC_MINI_DEVICE_2_LAT", "34.0522"))
+    MAC_MINI_DEVICE_2_LON: float = float(os.getenv("MAC_MINI_DEVICE_2_LON", "-118.2437"))
+    MAC_MINI_DEVICE_2_SSH_USER: str = os.getenv("MAC_MINI_DEVICE_2_SSH_USER", "jimsmith")
+    MAC_MINI_DEVICE_2_SSH_PORT: str = os.getenv("MAC_MINI_DEVICE_2_SSH_PORT", "22")
+    MAC_MINI_DEVICE_2_SCRIPT_PATH: str = os.getenv("MAC_MINI_DEVICE_2_SCRIPT_PATH", "/Users/jimsmith/Phone farm/send_message.scpt")
+    MAC_MINI_DEVICE_2_DB_PATH: str = os.getenv("MAC_MINI_DEVICE_2_DB_PATH", "/Users/jimsmith/Library/Messages/chat.db")
+
+    # Device 3: Florida (West Palm Beach)
+    MAC_MINI_DEVICE_3_HOST: str = os.getenv("MAC_MINI_DEVICE_3_HOST", "")
+    MAC_MINI_DEVICE_3_PHONE: str = os.getenv("MAC_MINI_DEVICE_3_PHONE", "")
+    MAC_MINI_DEVICE_3_STATE: str = os.getenv("MAC_MINI_DEVICE_3_STATE", "FL")
+    MAC_MINI_DEVICE_3_AREA_CODE: str = os.getenv("MAC_MINI_DEVICE_3_AREA_CODE", "561")
+    MAC_MINI_DEVICE_3_LAT: float = float(os.getenv("MAC_MINI_DEVICE_3_LAT", "26.7153"))
+    MAC_MINI_DEVICE_3_LON: float = float(os.getenv("MAC_MINI_DEVICE_3_LON", "-80.0534"))
+    MAC_MINI_DEVICE_3_SSH_USER: str = os.getenv("MAC_MINI_DEVICE_3_SSH_USER", "johnsmith")
+    MAC_MINI_DEVICE_3_SSH_PORT: str = os.getenv("MAC_MINI_DEVICE_3_SSH_PORT", "22")
+    MAC_MINI_DEVICE_3_SCRIPT_PATH: str = os.getenv("MAC_MINI_DEVICE_3_SCRIPT_PATH", "/Users/johnsmith/Phone farm/send_message.scpt")
+    MAC_MINI_DEVICE_3_DB_PATH: str = os.getenv("MAC_MINI_DEVICE_3_DB_PATH", "/Users/johnsmith/Library/Messages/chat.db")
+
+    # Device 4: New York (Manhattan)
+    MAC_MINI_DEVICE_4_HOST: str = os.getenv("MAC_MINI_DEVICE_4_HOST", "")
+    MAC_MINI_DEVICE_4_PHONE: str = os.getenv("MAC_MINI_DEVICE_4_PHONE", "")
+    MAC_MINI_DEVICE_4_STATE: str = os.getenv("MAC_MINI_DEVICE_4_STATE", "NY")
+    MAC_MINI_DEVICE_4_AREA_CODE: str = os.getenv("MAC_MINI_DEVICE_4_AREA_CODE", "917")
+    MAC_MINI_DEVICE_4_LAT: float = float(os.getenv("MAC_MINI_DEVICE_4_LAT", "40.7128"))
+    MAC_MINI_DEVICE_4_LON: float = float(os.getenv("MAC_MINI_DEVICE_4_LON", "-74.0060"))
+    MAC_MINI_DEVICE_4_SSH_USER: str = os.getenv("MAC_MINI_DEVICE_4_SSH_USER", "johnsmith")
+    MAC_MINI_DEVICE_4_SSH_PORT: str = os.getenv("MAC_MINI_DEVICE_4_SSH_PORT", "22")
+    MAC_MINI_DEVICE_4_SCRIPT_PATH: str = os.getenv("MAC_MINI_DEVICE_4_SCRIPT_PATH", "/Users/johnsmith/Phone farm/send_message.scpt")
+    MAC_MINI_DEVICE_4_DB_PATH: str = os.getenv("MAC_MINI_DEVICE_4_DB_PATH", "/Users/johnsmith/Library/Messages/chat.db")
+
+    # Device 5: Florida (West Palm Beach) - second FL device
+    MAC_MINI_DEVICE_5_HOST: str = os.getenv("MAC_MINI_DEVICE_5_HOST", "")
+    MAC_MINI_DEVICE_5_PHONE: str = os.getenv("MAC_MINI_DEVICE_5_PHONE", "")
+    MAC_MINI_DEVICE_5_STATE: str = os.getenv("MAC_MINI_DEVICE_5_STATE", "FL")
+    MAC_MINI_DEVICE_5_AREA_CODE: str = os.getenv("MAC_MINI_DEVICE_5_AREA_CODE", "561")
+    MAC_MINI_DEVICE_5_LAT: float = float(os.getenv("MAC_MINI_DEVICE_5_LAT", "26.7153"))
+    MAC_MINI_DEVICE_5_LON: float = float(os.getenv("MAC_MINI_DEVICE_5_LON", "-80.0534"))
+    MAC_MINI_DEVICE_5_SSH_USER: str = os.getenv("MAC_MINI_DEVICE_5_SSH_USER", "smith")
+    MAC_MINI_DEVICE_5_SSH_PORT: str = os.getenv("MAC_MINI_DEVICE_5_SSH_PORT", "22")
+    MAC_MINI_DEVICE_5_SCRIPT_PATH: str = os.getenv("MAC_MINI_DEVICE_5_SCRIPT_PATH", "/Users/smith/Phone farm/send_message.scpt")
+    MAC_MINI_DEVICE_5_DB_PATH: str = os.getenv("MAC_MINI_DEVICE_5_DB_PATH", "/Users/smith/Library/Messages/chat.db")
+
+    # Geographic Routing Toggle
+    MAC_MINI_USE_GEOGRAPHIC_ROUTING: bool = os.getenv("MAC_MINI_USE_GEOGRAPHIC_ROUTING", "true").lower() == "true"
+
+    # Script and Database Paths (same on all devices)
+    MAC_MINI_SCRIPT_PATH: str = os.getenv(
+        "MAC_MINI_SCRIPT_PATH",
+        "/Users/bencastro/Phone farm/send_message.scpt"
+    )
+    MAC_MINI_DB_PATH: str = os.getenv(
+        "MAC_MINI_DB_PATH",
+        "/Users/bencastro/Library/Messages/chat.db"
+    )
+
+    # Polling Configuration
+    MAC_MINI_POLL_INTERVAL: int = int(os.getenv("MAC_MINI_POLL_INTERVAL", "30"))  # seconds
+    MAC_MINI_POLL_LOOKBACK: int = int(os.getenv("MAC_MINI_POLL_LOOKBACK", "300"))  # seconds
+    MAC_MINI_MAX_RETRY_ATTEMPTS: int = int(os.getenv("MAC_MINI_MAX_RETRY_ATTEMPTS", "2"))
+
+    @property
+    def get_mac_mini_hosts(self) -> list[str]:
+        """Parse MAC_MINI_HOSTS into a list of hostnames"""
+        return [host.strip() for host in self.MAC_MINI_HOSTS.split(",") if host.strip()]
+
+    @property
+    def get_mac_mini_phone_numbers(self) -> list[str]:
+        """Parse MAC_MINI_PHONE_NUMBERS into a list of phone numbers"""
+        return [phone.strip() for phone in self.MAC_MINI_PHONE_NUMBERS.split(",") if phone.strip()]
+
+    @property
+    def get_mac_mini_devices(self) -> dict:
+        """Get all Mac mini devices with geographic metadata"""
+        return {
+            1: {
+                "host": self.MAC_MINI_DEVICE_1_HOST,
+                "phone": self.MAC_MINI_DEVICE_1_PHONE,
+                "state": self.MAC_MINI_DEVICE_1_STATE,
+                "area_code": self.MAC_MINI_DEVICE_1_AREA_CODE,
+                "lat": self.MAC_MINI_DEVICE_1_LAT,
+                "lon": self.MAC_MINI_DEVICE_1_LON,
+                "ssh_user": self.MAC_MINI_DEVICE_1_SSH_USER,
+                "ssh_port": int(self.MAC_MINI_DEVICE_1_SSH_PORT),
+                "script_path": self.MAC_MINI_DEVICE_1_SCRIPT_PATH,
+                "db_path": self.MAC_MINI_DEVICE_1_DB_PATH,
+            },
+            2: {
+                "host": self.MAC_MINI_DEVICE_2_HOST,
+                "phone": self.MAC_MINI_DEVICE_2_PHONE,
+                "state": self.MAC_MINI_DEVICE_2_STATE,
+                "area_code": self.MAC_MINI_DEVICE_2_AREA_CODE,
+                "lat": self.MAC_MINI_DEVICE_2_LAT,
+                "lon": self.MAC_MINI_DEVICE_2_LON,
+                "ssh_user": self.MAC_MINI_DEVICE_2_SSH_USER,
+                "ssh_port": int(self.MAC_MINI_DEVICE_2_SSH_PORT),
+                "script_path": self.MAC_MINI_DEVICE_2_SCRIPT_PATH,
+                "db_path": self.MAC_MINI_DEVICE_2_DB_PATH,
+            },
+            3: {
+                "host": self.MAC_MINI_DEVICE_3_HOST,
+                "phone": self.MAC_MINI_DEVICE_3_PHONE,
+                "state": self.MAC_MINI_DEVICE_3_STATE,
+                "area_code": self.MAC_MINI_DEVICE_3_AREA_CODE,
+                "lat": self.MAC_MINI_DEVICE_3_LAT,
+                "lon": self.MAC_MINI_DEVICE_3_LON,
+                "ssh_user": self.MAC_MINI_DEVICE_3_SSH_USER,
+                "ssh_port": int(self.MAC_MINI_DEVICE_3_SSH_PORT),
+                "script_path": self.MAC_MINI_DEVICE_3_SCRIPT_PATH,
+                "db_path": self.MAC_MINI_DEVICE_3_DB_PATH,
+            },
+            4: {
+                "host": self.MAC_MINI_DEVICE_4_HOST,
+                "phone": self.MAC_MINI_DEVICE_4_PHONE,
+                "state": self.MAC_MINI_DEVICE_4_STATE,
+                "area_code": self.MAC_MINI_DEVICE_4_AREA_CODE,
+                "lat": self.MAC_MINI_DEVICE_4_LAT,
+                "lon": self.MAC_MINI_DEVICE_4_LON,
+                "ssh_user": self.MAC_MINI_DEVICE_4_SSH_USER,
+                "ssh_port": int(self.MAC_MINI_DEVICE_4_SSH_PORT),
+                "script_path": self.MAC_MINI_DEVICE_4_SCRIPT_PATH,
+                "db_path": self.MAC_MINI_DEVICE_4_DB_PATH,
+            },
+            5: {
+                "host": self.MAC_MINI_DEVICE_5_HOST,
+                "phone": self.MAC_MINI_DEVICE_5_PHONE,
+                "state": self.MAC_MINI_DEVICE_5_STATE,
+                "area_code": self.MAC_MINI_DEVICE_5_AREA_CODE,
+                "lat": self.MAC_MINI_DEVICE_5_LAT,
+                "lon": self.MAC_MINI_DEVICE_5_LON,
+                "ssh_user": self.MAC_MINI_DEVICE_5_SSH_USER,
+                "ssh_port": int(self.MAC_MINI_DEVICE_5_SSH_PORT),
+                "script_path": self.MAC_MINI_DEVICE_5_SCRIPT_PATH,
+                "db_path": self.MAC_MINI_DEVICE_5_DB_PATH,
+            },
+        }
 
     # Google Sheets API (for lead polling)
     # Path to service account JSON credentials file
@@ -270,6 +554,20 @@ class Settings(BaseSettings):
 
     # S3 bucket for call recordings (optional - for HIPAA-compliant storage)
     CALL_RECORDINGS_S3_BUCKET: Optional[str] = os.getenv("CALL_RECORDINGS_S3_BUCKET")
+
+    @property
+    def get_salesforce_dnc_statuses(self) -> list:
+        """Parse SALESFORCE_DNC_STATUSES into a lowercase list for case-insensitive matching."""
+        if not self.SALESFORCE_DNC_STATUSES:
+            return []
+        return [s.strip().lower() for s in self.SALESFORCE_DNC_STATUSES.split(",") if s.strip()]
+
+    @property
+    def get_salesforce_dialable_statuses(self) -> list:
+        """Parse SALESFORCE_DIALABLE_STATUSES into a lowercase list for allowlist matching."""
+        if not self.SALESFORCE_DIALABLE_STATUSES:
+            return []
+        return [s.strip().lower() for s in self.SALESFORCE_DIALABLE_STATUSES.split(",") if s.strip()]
 
     @property
     def get_allowed_origins(self) -> list[str]:

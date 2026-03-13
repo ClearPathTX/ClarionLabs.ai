@@ -1,0 +1,962 @@
+import { useState, useEffect, useRef } from 'react'
+import { useNavigate } from 'react-router-dom'
+import {
+  MessageSquare,
+  Send,
+  Phone,
+  User,
+  CheckCircle,
+  AlertCircle,
+  RefreshCw,
+  Search,
+  MessageCircle,
+  ArrowLeft,
+  Loader2,
+  X,
+  FileText,
+  Eye,
+  Copy,
+  Check,
+  Facebook,
+} from 'lucide-react'
+import { ProfileButton } from '../components/ProfileButton'
+import { API_BASE_URL } from '../config'
+import { authApi } from '../services/authApi'
+
+// Copyable Phone Component - displays phone with click-to-copy button
+const CopyablePhone = ({
+  phone,
+  className = '',
+  showIcon = true
+}: {
+  phone: string
+  className?: string
+  showIcon?: boolean
+}) => {
+  const [copied, setCopied] = useState(false)
+
+  const formatPhoneDisplay = (phone: string) => {
+    const digits = phone.replace(/\D/g, '')
+    if (digits.length === 11 && digits.startsWith('1')) {
+      return `(${digits.slice(1, 4)}) ${digits.slice(4, 7)}-${digits.slice(7)}`
+    }
+    if (digits.length === 10) {
+      return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`
+    }
+    return phone
+  }
+
+  const handleCopy = async (e: React.MouseEvent) => {
+    e.stopPropagation()
+    try {
+      const digits = phone.replace(/\D/g, '')
+      await navigator.clipboard.writeText(digits)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch (err) {
+      console.error('Failed to copy:', err)
+    }
+  }
+
+  return (
+    <div className="inline-flex items-center gap-1.5 group">
+      <span className={className}>{formatPhoneDisplay(phone)}</span>
+      {showIcon && (
+        <button
+          onClick={handleCopy}
+          className={`p-1 rounded transition-all ${
+            copied
+              ? 'bg-green-500/20 text-green-400'
+              : 'opacity-0 group-hover:opacity-100 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-400'
+          }`}
+          title={copied ? 'Copied!' : 'Copy phone number'}
+        >
+          {copied ? (
+            <Check className="w-3 h-3" />
+          ) : (
+            <Copy className="w-3 h-3" />
+          )}
+        </button>
+      )}
+    </div>
+  )
+}
+
+// Types matching API response
+interface Lead {
+  id: number
+  full_name: string | null
+  phone_number: string
+  facility_name: string | null
+  dialer_status: string | null
+  created_at: string
+  created_time: string | null  // Meta Ads submission time (more accurate)
+  // Additional fields for Lead Information modal
+  state: string | null
+  sheet_name: string | null
+  platform: string | null
+  campaign_name: string | null
+  adset_name: string | null
+  ad_name: string | null
+  form_name: string | null
+  form_responses: Record<string, any> | null
+  attempts: number
+  max_attempts: number
+  last_outcome: string | null
+  last_call_at: string | null
+}
+
+interface LeadConversation {
+  lead: Lead
+  last_message: Message | null
+  last_message_at: string | null
+  unread_count: number
+  total_messages: number
+}
+
+interface Message {
+  id: number
+  lead_id: number
+  direction: 'inbound' | 'outbound'
+  content: string
+  media_url: string | null
+  status: string
+  created_at: string
+  sendblue_message_id: string | null
+}
+
+interface MessengerStats {
+  messages_sent_today: number
+  replies_received_today: number
+  active_conversations: number
+  pending_replies: number
+}
+
+export const MessengerInbox = () => {
+  const navigate = useNavigate()
+
+  // Core state
+  const [conversations, setConversations] = useState<LeadConversation[]>([])
+  const [selectedLead, setSelectedLead] = useState<LeadConversation | null>(null)
+  const [messages, setMessages] = useState<Message[]>([])
+  const [stats, setStats] = useState<MessengerStats | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [messagesLoading, setMessagesLoading] = useState(false)
+
+  // Filter state
+  const [searchTerm, setSearchTerm] = useState('')
+  const [statusFilter, setStatusFilter] = useState<string>('all')
+
+  // Pagination
+  const [skip, setSkip] = useState(0)
+  const [totalLeads, setTotalLeads] = useState(0)
+  const [hasMore, setHasMore] = useState(true)
+  const LEADS_PER_PAGE = 200
+
+  // Message input
+  const [newMessage, setNewMessage] = useState('')
+  const [sending, setSending] = useState(false)
+  const messagesEndRef = useRef<HTMLDivElement>(null)
+
+  // Lead Information Modal
+  const [showLeadInfoModal, setShowLeadInfoModal] = useState(false)
+  const [leadInfoModalData, setLeadInfoModalData] = useState<Lead | null>(null)
+
+  // Ref to track selectedLead for polling interval (avoids stale closure)
+  const selectedLeadRef = useRef<LeadConversation | null>(null)
+  useEffect(() => { selectedLeadRef.current = selectedLead }, [selectedLead])
+
+  // Load conversations and set up polling - recreates interval when search/filter change
+  useEffect(() => {
+    setSkip(0)
+    setHasMore(true)
+    loadConversations()
+    loadStats()
+
+    const interval = setInterval(() => {
+      loadConversations()
+      loadStats()
+      if (selectedLeadRef.current) {
+        loadMessages(selectedLeadRef.current.lead.id)
+      }
+    }, 10000)
+
+    return () => clearInterval(interval)
+  }, [searchTerm, statusFilter])
+
+  // Scroll to bottom when messages change
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages])
+
+  const getAuthHeaders = () => {
+    const token = authApi.getToken()
+    return {
+      'Content-Type': 'application/json',
+      'Authorization': token ? `Bearer ${token}` : '',
+    }
+  }
+
+  const loadConversations = async (loadMore = false) => {
+    try {
+      const params = new URLSearchParams()
+      if (searchTerm) params.append('search', searchTerm)
+      if (statusFilter && statusFilter !== 'all') params.append('filter_type', statusFilter)
+
+      // Pagination params
+      const currentSkip = loadMore ? skip : 0
+      params.append('skip', currentSkip.toString())
+      params.append('limit', LEADS_PER_PAGE.toString())
+
+      const url = `${API_BASE_URL}/fb-messenger/leads?${params.toString()}`
+      const response = await fetch(url, {
+        headers: getAuthHeaders(),
+      })
+      if (response.ok) {
+        const data = await response.json()
+        const newConversations = data.conversations || []
+
+        if (loadMore) {
+          setConversations(prev => [...prev, ...newConversations])
+        } else {
+          setConversations(newConversations)
+        }
+
+        setTotalLeads(data.total || 0)
+        setSkip(currentSkip + newConversations.length)
+        setHasMore(newConversations.length === LEADS_PER_PAGE)
+      }
+    } catch (err) {
+      console.error('Failed to load conversations:', err)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const loadStats = async () => {
+    try {
+      const response = await fetch(`${API_BASE_URL}/fb-messenger/stats`, {
+        headers: getAuthHeaders(),
+      })
+      if (response.ok) {
+        const data = await response.json()
+        setStats(data)
+      }
+    } catch (err) {
+      console.error('Failed to load stats:', err)
+    }
+  }
+
+  const loadMessages = async (leadId: number) => {
+    setMessagesLoading(true)
+    try {
+      const response = await fetch(`${API_BASE_URL}/fb-messenger/conversations/${leadId}/messages`, {
+        headers: getAuthHeaders(),
+      })
+      if (response.ok) {
+        const data = await response.json()
+        setMessages(data.messages || [])
+      }
+    } catch (err) {
+      console.error('Failed to load messages:', err)
+    } finally {
+      setMessagesLoading(false)
+    }
+  }
+
+  const selectConversation = (conv: LeadConversation) => {
+    setSelectedLead(conv)
+    loadMessages(conv.lead.id)
+  }
+
+  const sendMessage = async () => {
+    if (!selectedLead || !newMessage.trim() || sending) return
+
+    setSending(true)
+    try {
+      const response = await fetch(`${API_BASE_URL}/fb-messenger/conversations/${selectedLead.lead.id}/send`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ content: newMessage.trim() }),
+      })
+
+      if (response.ok) {
+        setNewMessage('')
+        loadMessages(selectedLead.lead.id)
+        loadConversations()
+      } else {
+        const error = await response.json()
+        alert(`Failed to send: ${error.detail || 'Unknown error'}`)
+      }
+    } catch (err) {
+      console.error('Failed to send message:', err)
+      alert('Failed to send message')
+    } finally {
+      setSending(false)
+    }
+  }
+
+  const formatTime = (dateStr: string) => {
+    const date = new Date(dateStr)
+    const now = new Date()
+    const diffMs = now.getTime() - date.getTime()
+    const diffMins = Math.floor(diffMs / 60000)
+    const diffHours = Math.floor(diffMs / 3600000)
+    const diffDays = Math.floor(diffMs / 86400000)
+
+    if (diffMins < 1) return 'Just now'
+    if (diffMins < 60) return `${diffMins}m`
+    if (diffHours < 24) return `${diffHours}h`
+    if (diffDays < 7) return `${diffDays}d`
+    return date.toLocaleDateString()
+  }
+
+  const formatMessageTime = (dateStr: string) => {
+    const date = new Date(dateStr)
+    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  }
+
+  const getLeadAge = (lead: Lead) => {
+    // Use Meta Ads submission time when available, fall back to DB insertion time
+    const created = new Date(lead.created_time || lead.created_at)
+    const now = new Date()
+    const diffMs = now.getTime() - created.getTime()
+    const diffMins = Math.floor(diffMs / 60000)
+    const diffHours = Math.floor(diffMs / 3600000)
+    const diffDays = Math.floor(diffMs / 86400000)
+
+    if (diffMins < 60) return `${diffMins}m`
+    if (diffHours < 24) return `${diffHours}h`
+    return `${diffDays}d`
+  }
+
+  const getConversationStatus = (conv: LeadConversation): string => {
+    if (!conv.last_message) return 'new'
+    if (conv.last_message.direction === 'inbound') return 'replied'
+    if (conv.unread_count > 0) return 'replied'
+    return 'no_reply'
+  }
+
+  const filteredConversations = conversations.filter(conv => {
+    const matchesSearch = !searchTerm ||
+      conv.lead.full_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      conv.lead.phone_number.includes(searchTerm) ||
+      conv.lead.facility_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      conv.lead.campaign_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      conv.lead.ad_name?.toLowerCase().includes(searchTerm.toLowerCase())
+
+    const status = getConversationStatus(conv)
+    const matchesStatus = statusFilter === 'all' || status === statusFilter
+
+    return matchesSearch && matchesStatus
+  })
+
+  const getStatusBadge = (status: string) => {
+    switch (status) {
+      case 'replied': return { bg: 'bg-emerald-500/20', text: 'text-emerald-400', label: 'Replied' }
+      case 'new': return { bg: 'bg-blue-500/20', text: 'text-blue-400', label: 'New' }
+      case 'no_reply': return { bg: 'bg-amber-500/20', text: 'text-amber-400', label: 'Pending' }
+      case 'closed': return { bg: 'bg-gray-600/20', text: 'text-gray-500', label: 'Closed' }
+      default: return { bg: 'bg-gray-500/20', text: 'text-gray-400', label: status }
+    }
+  }
+
+  const openLeadInfoModal = (lead: Lead, e: React.MouseEvent) => {
+    e.stopPropagation()
+    setLeadInfoModalData(lead)
+    setShowLeadInfoModal(true)
+  }
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950">
+      {/* Header */}
+      <header className="sticky top-0 z-50 bg-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20">
+        <div className="max-w-[1800px] mx-auto px-6 py-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-4">
+              <button
+                onClick={() => navigate('/home')}
+                className="p-2 rounded-xl bg-navy-800/50 hover:bg-navy-700/50 border border-cyan-500/20 hover:border-cyan-500/40 transition-all"
+              >
+                <ArrowLeft className="w-5 h-5 text-cyan-400" />
+              </button>
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-gradient-to-br from-blue-600/20 to-indigo-500/20 border border-blue-500/30">
+                  <Facebook className="w-6 h-6 text-blue-400" />
+                </div>
+                <div>
+                  <h1 className="text-xl font-bold text-white">Messenger Inbox</h1>
+                  <p className="text-xs text-cyan-500/70">Facebook Messenger</p>
+                </div>
+              </div>
+            </div>
+
+            {/* Stats Bar */}
+            {stats && (
+              <div className="flex items-center gap-6">
+                <div className="text-center">
+                  <p className="text-2xl font-bold text-blue-400">{stats.messages_sent_today}</p>
+                  <p className="text-xs text-gray-400">Sent Today</p>
+                </div>
+                <div className="text-center">
+                  <p className="text-2xl font-bold text-blue-400">{stats.replies_received_today}</p>
+                  <p className="text-xs text-gray-400">Replies</p>
+                </div>
+                <div className="text-center">
+                  <p className="text-2xl font-bold text-amber-400">{stats.pending_replies}</p>
+                  <p className="text-xs text-gray-400">Pending</p>
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => { setSkip(0); setHasMore(true); loadConversations(false); loadStats(); }}
+                className="p-2 rounded-xl bg-navy-800/50 hover:bg-navy-700/50 border border-cyan-500/20 hover:border-cyan-500/40 transition-all"
+                title="Refresh"
+              >
+                <RefreshCw className="w-5 h-5 text-cyan-400" />
+              </button>
+              <ProfileButton />
+            </div>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="max-w-[1800px] mx-auto px-6 py-6">
+        <div className="grid grid-cols-12 gap-6 h-[calc(100vh-180px)]">
+
+          {/* Left Panel - Leads Table */}
+          <div className={`${selectedLead ? 'col-span-5' : 'col-span-12'} bg-navy-900/50 rounded-2xl border border-cyan-500/20 flex flex-col overflow-hidden transition-all duration-300`}>
+            {/* Search & Filters */}
+            <div className="p-4 border-b border-cyan-500/10">
+              <div className="relative mb-3">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                <input
+                  type="text"
+                  placeholder="Search by name, phone, campaign, ad..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  className="w-full pl-10 pr-4 py-2.5 bg-navy-800/50 border border-cyan-500/20 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500/50"
+                />
+              </div>
+              <div className="flex gap-2">
+                {['all', 'replied', 'new', 'no_reply'].map(status => (
+                  <button
+                    key={status}
+                    onClick={() => setStatusFilter(status)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                      statusFilter === status
+                        ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/40'
+                        : 'bg-navy-800/50 text-gray-400 border border-transparent hover:border-cyan-500/20'
+                    }`}
+                  >
+                    {status === 'all' ? 'All' : status === 'no_reply' ? 'Pending' : status.charAt(0).toUpperCase() + status.slice(1)}
+                  </button>
+                ))}
+                <span className="ml-auto px-3 py-1.5 bg-cyan-500/20 text-cyan-400 rounded-lg text-xs font-semibold">
+                  {filteredConversations.length} / {totalLeads} leads
+                </span>
+              </div>
+            </div>
+
+            {/* Leads Table */}
+            <div className="flex-1 overflow-hidden">
+              {loading ? (
+                <div className="flex items-center justify-center h-32">
+                  <Loader2 className="w-6 h-6 text-cyan-400 animate-spin" />
+                </div>
+              ) : filteredConversations.length === 0 ? (
+                <div className="flex flex-col items-center justify-center h-32 text-gray-400">
+                  <MessageCircle className="w-8 h-8 mb-2 opacity-50" />
+                  <p className="text-sm">No leads found</p>
+                  <p className="text-xs mt-1">Leads will appear when they message on Facebook Messenger</p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto overflow-y-auto h-full">
+                  <table className="w-full text-xs">
+                    <thead className="bg-navy-800/70 sticky top-0 z-10">
+                      <tr className="border-b border-navy-600">
+                        <th className="text-left px-3 py-2.5 text-xs font-semibold text-gray-400 uppercase tracking-wider">#</th>
+                        <th className="text-left px-3 py-2.5 text-xs font-semibold text-gray-400 uppercase tracking-wider">Name</th>
+                        <th className="text-left px-3 py-2.5 text-xs font-semibold text-gray-400 uppercase tracking-wider">Phone</th>
+                        <th className="text-left px-3 py-2.5 text-xs font-semibold text-gray-400 uppercase tracking-wider">State</th>
+                        <th className="text-left px-3 py-2.5 text-xs font-semibold text-gray-400 uppercase tracking-wider">Age</th>
+                        <th className="text-left px-3 py-2.5 text-xs font-semibold text-gray-400 uppercase tracking-wider">Status</th>
+                        <th className="text-left px-3 py-2.5 text-xs font-semibold text-gray-400 uppercase tracking-wider">Msgs</th>
+                        {!selectedLead && (
+                          <>
+                            <th className="text-left px-3 py-2.5 text-xs font-semibold text-gray-400 uppercase tracking-wider">Campaign</th>
+                            <th className="text-left px-3 py-2.5 text-xs font-semibold text-gray-400 uppercase tracking-wider">Ad</th>
+                            <th className="text-left px-3 py-2.5 text-xs font-semibold text-gray-400 uppercase tracking-wider">Form</th>
+                          </>
+                        )}
+                        <th className="text-right px-3 py-2.5 text-xs font-semibold text-gray-400 uppercase tracking-wider">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-navy-700/50">
+                      {filteredConversations.map((conv, idx) => {
+                        const status = getConversationStatus(conv)
+                        const badge = getStatusBadge(status)
+                        const isSelected = selectedLead?.lead.id === conv.lead.id
+
+                        return (
+                          <tr
+                            key={conv.lead.id}
+                            onClick={() => selectConversation(conv)}
+                            className={`
+                              cursor-pointer transition-colors
+                              ${isSelected
+                                ? 'bg-cyan-500/20'
+                                : 'hover:bg-navy-800/50'
+                              }
+                            `}
+                          >
+                            {/* # */}
+                            <td className="px-3 py-2.5">
+                              <span className="text-gray-500 text-xs font-medium">{idx + 1}</span>
+                            </td>
+
+                            {/* Name */}
+                            <td className="px-3 py-2.5">
+                              <div className="flex items-center gap-2">
+                                <span className="text-white font-medium truncate max-w-[120px]">
+                                  {conv.lead.full_name || 'Unknown'}
+                                </span>
+                                {conv.unread_count > 0 && (
+                                  <span className="px-1.5 py-0.5 bg-emerald-500 text-white text-[10px] rounded-full min-w-[18px] text-center">
+                                    {conv.unread_count}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-xs text-purple-400 mt-0.5 truncate max-w-[120px]">
+                                {conv.lead.facility_name || '—'}
+                              </div>
+                            </td>
+
+                            {/* Phone */}
+                            <td className="px-3 py-2.5">
+                              <CopyablePhone phone={conv.lead.phone_number} className="text-cyan-400 font-mono text-xs" />
+                            </td>
+
+                            {/* State */}
+                            <td className="px-3 py-2.5">
+                              {conv.lead.state ? (
+                                <span className="inline-flex items-center px-2 py-1 rounded-md bg-blue-500/20 text-blue-400 text-xs font-medium">
+                                  {conv.lead.state}
+                                </span>
+                              ) : (
+                                <span className="text-gray-600">—</span>
+                              )}
+                            </td>
+
+                            {/* Age */}
+                            <td className="px-3 py-2.5">
+                              <span className="text-white font-mono text-sm font-semibold">
+                                {getLeadAge(conv.lead)}
+                              </span>
+                            </td>
+
+                            {/* Status */}
+                            <td className="px-3 py-2.5">
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-medium ${badge.bg} ${badge.text}`}>
+                                {badge.label}
+                              </span>
+                            </td>
+
+                            {/* Messages */}
+                            <td className="px-3 py-2.5">
+                              <div className="flex items-center gap-1">
+                                <span className="text-gray-400 text-xs">
+                                  {conv.total_messages || 0}
+                                </span>
+                                {conv.last_message_at && (
+                                  <span className="text-gray-500 text-[10px]">
+                                    ({formatTime(conv.last_message_at)})
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+
+                            {/* Campaign, Ad, Form - only show when not in message view */}
+                            {!selectedLead && (
+                              <>
+                                <td className="px-3 py-2.5">
+                                  <span className="text-gray-300 text-xs truncate max-w-[100px] block">
+                                    {conv.lead.campaign_name ? conv.lead.campaign_name.substring(0, 20) + (conv.lead.campaign_name.length > 20 ? '...' : '') : '—'}
+                                  </span>
+                                </td>
+                                <td className="px-3 py-2.5">
+                                  <span className="text-cyan-400 text-xs truncate max-w-[80px] block">
+                                    {conv.lead.ad_name || '—'}
+                                  </span>
+                                </td>
+                                <td className="px-3 py-2.5">
+                                  <span className="text-gray-400 text-xs truncate max-w-[100px] block">
+                                    {conv.lead.form_name ? conv.lead.form_name.substring(0, 15) + (conv.lead.form_name.length > 15 ? '...' : '') : '—'}
+                                  </span>
+                                </td>
+                              </>
+                            )}
+
+                            {/* Actions */}
+                            <td className="px-3 py-2.5 text-right">
+                              <button
+                                onClick={(e) => openLeadInfoModal(conv.lead, e)}
+                                className="p-1.5 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-400 rounded-lg transition-colors"
+                                title="View Lead Info"
+                              >
+                                <Eye className="w-4 h-4" />
+                              </button>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+
+                  {/* Load More Button */}
+                  {hasMore && conversations.length > 0 && (
+                    <div className="p-4 border-t border-navy-700/50 flex justify-center">
+                      <button
+                        onClick={() => loadConversations(true)}
+                        className="px-6 py-2 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-400 rounded-lg text-sm font-medium transition-colors flex items-center gap-2"
+                      >
+                        <RefreshCw className="w-4 h-4" />
+                        Load More ({totalLeads - conversations.length} remaining)
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Right Panel - Conversation View (only shown when lead selected) */}
+          {selectedLead && (
+            <div className="col-span-7 bg-navy-900/50 rounded-2xl border border-cyan-500/20 flex flex-col overflow-hidden">
+              {/* Conversation Header */}
+              <div className="p-4 border-b border-cyan-500/10 bg-navy-800/30">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <button
+                      onClick={() => setSelectedLead(null)}
+                      className="p-2 rounded-lg bg-navy-700/50 hover:bg-navy-600/50 transition-colors"
+                    >
+                      <ArrowLeft className="w-4 h-4 text-gray-400" />
+                    </button>
+                    <div className="w-10 h-10 rounded-full bg-gradient-to-br from-cyan-500/20 to-blue-500/20 border border-cyan-500/30 flex items-center justify-center">
+                      <User className="w-5 h-5 text-cyan-400" />
+                    </div>
+                    <div>
+                      <h3 className="font-semibold text-white">{selectedLead.lead.full_name || 'Unknown'}</h3>
+                      <p className="text-sm text-gray-400">
+                        <CopyablePhone phone={selectedLead.lead.phone_number} className="text-gray-400" />
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    {selectedLead.lead.facility_name && (
+                      <span className="px-3 py-1 bg-navy-800/50 rounded-lg text-xs text-cyan-400 border border-cyan-500/20">
+                        {selectedLead.lead.facility_name}
+                      </span>
+                    )}
+                    <button
+                      onClick={(e) => openLeadInfoModal(selectedLead.lead, e)}
+                      className="p-2 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/30 transition-all"
+                      title="View Lead Info"
+                    >
+                      <Eye className="w-4 h-4 text-cyan-400" />
+                    </button>
+                    <a
+                      href={`tel:${selectedLead.lead.phone_number}`}
+                      className="p-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/30 transition-all"
+                      title="Call Lead"
+                    >
+                      <Phone className="w-4 h-4 text-emerald-400" />
+                    </a>
+                  </div>
+                </div>
+              </div>
+
+              {/* Messages */}
+              <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                {messagesLoading ? (
+                  <div className="flex items-center justify-center h-32">
+                    <Loader2 className="w-6 h-6 text-cyan-400 animate-spin" />
+                  </div>
+                ) : messages.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center h-32 text-gray-400">
+                    <MessageSquare className="w-8 h-8 mb-2 opacity-50" />
+                    <p className="text-sm">No messages yet</p>
+                    <p className="text-xs mt-1">Send a message to start the conversation</p>
+                  </div>
+                ) : (
+                  messages.map(msg => (
+                    <div
+                      key={msg.id}
+                      className={`flex ${msg.direction === 'outbound' ? 'justify-end' : 'justify-start'}`}
+                    >
+                      <div
+                        className={`max-w-[70%] rounded-2xl px-4 py-2.5 ${
+                          msg.direction === 'outbound'
+                            ? 'bg-gradient-to-r from-blue-500 to-indigo-600 text-white'
+                            : 'bg-navy-800 text-gray-100 border border-cyan-500/20'
+                        }`}
+                      >
+                        <p className="text-sm whitespace-pre-wrap">{msg.content}</p>
+                        <div className={`flex items-center gap-2 mt-1 ${
+                          msg.direction === 'outbound' ? 'justify-end' : 'justify-start'
+                        }`}>
+                          <span className={`text-xs ${
+                            msg.direction === 'outbound' ? 'text-white/70' : 'text-gray-500'
+                          }`}>
+                            {formatMessageTime(msg.created_at)}
+                          </span>
+                          {msg.direction === 'outbound' && (
+                            <CheckCircle className={`w-3 h-3 ${
+                              msg.status === 'delivered' ? 'text-white' : 'text-white/50'
+                            }`} />
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                )}
+                <div ref={messagesEndRef} />
+              </div>
+
+              {/* Message Input */}
+              <div className="p-4 border-t border-cyan-500/10 bg-navy-800/30">
+                <div className="flex gap-3">
+                  <input
+                    type="text"
+                    placeholder="Type a message..."
+                    value={newMessage}
+                    onChange={(e) => setNewMessage(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && sendMessage()}
+                    className="flex-1 px-4 py-3 bg-navy-800/50 border border-cyan-500/20 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500/50"
+                    disabled={sending}
+                  />
+                  <button
+                    onClick={sendMessage}
+                    disabled={!newMessage.trim() || sending}
+                    className="px-6 py-3 bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-400 hover:to-indigo-500 text-white font-medium rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                  >
+                    {sending ? (
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                    ) : (
+                      <>
+                        <Send className="w-5 h-5" />
+                        Send
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </main>
+
+      {/* Lead Information Modal */}
+      {showLeadInfoModal && leadInfoModalData && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="bg-navy-800 rounded-2xl border border-navy-600 shadow-2xl max-w-3xl w-full max-h-[80vh] overflow-hidden flex flex-col">
+            {/* Header */}
+            <div className="flex items-center justify-between p-6 border-b border-navy-600">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-cyan-500/20 rounded-lg">
+                  <FileText className="w-6 h-6 text-cyan-400" />
+                </div>
+                <div>
+                  <h3 className="text-xl font-semibold text-white">Lead Information</h3>
+                  <p className="text-sm text-gray-400 mt-0.5 flex items-center gap-1">
+                    {leadInfoModalData.full_name || 'Unknown Name'} • <CopyablePhone phone={leadInfoModalData.phone_number} className="text-gray-400" />
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowLeadInfoModal(false)}
+                className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
+              >
+                <X className="w-5 h-5 text-gray-400" />
+              </button>
+            </div>
+
+            {/* Content */}
+            <div className="flex-1 overflow-y-auto p-6 space-y-6">
+              {/* Basic Lead Info */}
+              <div>
+                <h4 className="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Basic Information</h4>
+                <div className="grid grid-cols-2 gap-4 bg-navy-900/50 rounded-xl p-4">
+                  <div>
+                    <span className="text-xs text-gray-500">Full Name</span>
+                    <p className="text-white mt-1">{leadInfoModalData.full_name || '—'}</p>
+                  </div>
+                  <div>
+                    <span className="text-xs text-gray-500">Phone Number</span>
+                    <p className="text-white mt-1"><CopyablePhone phone={leadInfoModalData.phone_number} /></p>
+                  </div>
+                  <div>
+                    <span className="text-xs text-gray-500">State</span>
+                    <p className="text-white mt-1">{leadInfoModalData.state || '—'}</p>
+                  </div>
+                  <div>
+                    <span className="text-xs text-gray-500">Facility</span>
+                    <p className="text-white mt-1">{leadInfoModalData.facility_name || '—'}</p>
+                  </div>
+                  <div>
+                    <span className="text-xs text-gray-500">Sheet Name</span>
+                    <p className="text-white mt-1">{leadInfoModalData.sheet_name || '—'}</p>
+                  </div>
+                  <div>
+                    <span className="text-xs text-gray-500">Platform</span>
+                    <p className="text-white mt-1">{leadInfoModalData.platform || '—'}</p>
+                  </div>
+                  <div>
+                    <span className="text-xs text-gray-500">Created Time</span>
+                    <p className="text-white mt-1">
+                      {leadInfoModalData.created_at
+                        ? new Date(leadInfoModalData.created_at).toLocaleString()
+                        : '—'}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-xs text-gray-500">Status</span>
+                    <p className="text-white mt-1">
+                      <span className={`px-2 py-1 rounded-full text-xs font-medium ${
+                        leadInfoModalData.dialer_status === 'new' ? 'bg-blue-500/20 text-blue-400' :
+                        leadInfoModalData.dialer_status === 'queued' ? 'bg-yellow-500/20 text-yellow-400' :
+                        leadInfoModalData.dialer_status === 'calling' ? 'bg-purple-500/20 text-purple-400' :
+                        leadInfoModalData.dialer_status === 'contacted' ? 'bg-green-500/20 text-green-400' :
+                        leadInfoModalData.dialer_status === 'claimed' ? 'bg-purple-500/20 text-purple-400' :
+                        leadInfoModalData.dialer_status === 'blocked' ? 'bg-red-500/20 text-red-400' :
+                        'bg-gray-500/20 text-gray-400'
+                      }`}>
+                        {leadInfoModalData.dialer_status || 'new'}
+                      </span>
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Campaign/Ad Info */}
+              {(leadInfoModalData.campaign_name || leadInfoModalData.adset_name || leadInfoModalData.ad_name || leadInfoModalData.form_name) && (
+                <div>
+                  <h4 className="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Campaign Information</h4>
+                  <div className="grid grid-cols-2 gap-4 bg-navy-900/50 rounded-xl p-4">
+                    {leadInfoModalData.campaign_name && (
+                      <div>
+                        <span className="text-xs text-gray-500">Campaign</span>
+                        <p className="text-white mt-1">{leadInfoModalData.campaign_name}</p>
+                      </div>
+                    )}
+                    {leadInfoModalData.adset_name && (
+                      <div>
+                        <span className="text-xs text-gray-500">Ad Set</span>
+                        <p className="text-white mt-1">{leadInfoModalData.adset_name}</p>
+                      </div>
+                    )}
+                    {leadInfoModalData.ad_name && (
+                      <div>
+                        <span className="text-xs text-gray-500">Ad</span>
+                        <p className="text-white mt-1">{leadInfoModalData.ad_name}</p>
+                      </div>
+                    )}
+                    {leadInfoModalData.form_name && (
+                      <div>
+                        <span className="text-xs text-gray-500">Form</span>
+                        <p className="text-white mt-1">{leadInfoModalData.form_name}</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Form Responses */}
+              {leadInfoModalData.form_responses && Object.keys(leadInfoModalData.form_responses).length > 0 ? (
+                <div>
+                  <h4 className="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">
+                    Form Responses ({Object.keys(leadInfoModalData.form_responses).length} questions)
+                  </h4>
+                  <div className="bg-navy-900/50 rounded-xl p-4 space-y-4">
+                    {Object.entries(leadInfoModalData.form_responses).map(([key, value]) => {
+                      const question = key
+                        .split('_')
+                        .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+                        .join(' ')
+
+                      return (
+                        <div key={key} className="pb-4 border-b border-navy-700 last:border-0 last:pb-0">
+                          <span className="text-sm font-medium text-cyan-400 block mb-1">{question}?</span>
+                          <p className="text-white text-base break-words bg-navy-800/50 rounded-lg p-3">
+                            {typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value || '—')}
+                          </p>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-xl p-4">
+                  <div className="flex items-center gap-2 text-yellow-400">
+                    <AlertCircle className="w-5 h-5" />
+                    <p className="text-sm font-medium">No form responses available for this lead</p>
+                  </div>
+                  <p className="text-xs text-gray-400 mt-2">This lead may have been imported without form data, or the form questions were not captured.</p>
+                </div>
+              )}
+
+              {/* Call History */}
+              {(leadInfoModalData.attempts > 0 || leadInfoModalData.last_call_at || leadInfoModalData.last_outcome) && (
+                <div>
+                  <h4 className="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Call History</h4>
+                  <div className="grid grid-cols-3 gap-4 bg-navy-900/50 rounded-xl p-4">
+                    <div>
+                      <span className="text-xs text-gray-500">Attempts</span>
+                      <p className="text-white mt-1">{leadInfoModalData.attempts} / {leadInfoModalData.max_attempts}</p>
+                    </div>
+                    {leadInfoModalData.last_call_at && (
+                      <div>
+                        <span className="text-xs text-gray-500">Last Call</span>
+                        <p className="text-white mt-1">{new Date(leadInfoModalData.last_call_at).toLocaleString()}</p>
+                      </div>
+                    )}
+                    {leadInfoModalData.last_outcome && (
+                      <div>
+                        <span className="text-xs text-gray-500">Last Outcome</span>
+                        <p className="text-white mt-1">
+                          <span className={`px-2 py-1 rounded-full text-xs font-medium ${
+                            leadInfoModalData.last_outcome === 'answered' ? 'bg-green-500/20 text-green-400' :
+                            leadInfoModalData.last_outcome === 'voicemail' ? 'bg-blue-500/20 text-blue-400' :
+                            leadInfoModalData.last_outcome === 'no-answer' ? 'bg-yellow-500/20 text-yellow-400' :
+                            leadInfoModalData.last_outcome === 'busy' ? 'bg-orange-500/20 text-orange-400' :
+                            'bg-gray-500/20 text-gray-400'
+                          }`}>
+                            {leadInfoModalData.last_outcome}
+                          </span>
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="p-4 border-t border-navy-600 bg-navy-800/50">
+              <button
+                onClick={() => setShowLeadInfoModal(false)}
+                className="w-full py-3 bg-cyan-500 hover:bg-cyan-400 text-white font-medium rounded-xl transition-colors"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

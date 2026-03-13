@@ -9,7 +9,7 @@ FastAPI endpoints for AI-powered media generation using:
 Includes image compositing for text overlays and logos.
 """
 
-from fastapi import APIRouter, HTTPException, status, Depends
+from fastapi import APIRouter, HTTPException, status, Depends, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 from typing import List, Optional, Dict, Literal
@@ -22,6 +22,7 @@ import uuid
 import base64
 import asyncio
 from datetime import datetime
+from app.services.rate_limit_service import rate_limit, RateLimitConfig
 from app.services.media_storage import (
     download_media,
     save_media_metadata,
@@ -35,8 +36,11 @@ from app.services.visual_patterns_service import visual_patterns_service
 from app.services.prompt_recommendation_service import prompt_recommendation_service
 from app.services.copy_learning_service import copy_learning_service
 from app.services.google_veo_service import google_veo_service
-from app.core.security import get_current_organization, OrganizationContext
-from app.db.session import AppSessionLocal, get_app_db, set_rls_context
+from app.db.session import SessionLocal, get_db
+from app.core.security import get_current_user
+from app.core.config import settings
+from app.models.sqlalchemy_models import User
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from sqlalchemy.orm import Session
 
 router = APIRouter(prefix="/media", tags=["Media Generator"])
@@ -535,7 +539,7 @@ Return ONLY the optimized prompt, nothing else."""
 
     try:
         response = anthropic_client.messages.create(
-            model=os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-5-20250929"),
+            model=settings.ANTHROPIC_MODEL,
             max_tokens=1024,
             messages=[{"role": "user", "content": enhancement_prompt}]
         )
@@ -892,7 +896,12 @@ async def generate_media_with_ai(prompt: str, media_type: str, video_length: Opt
 
 
 @router.post("/generate", response_model=GeneratedMedia)
-async def generate_media(request: GenerateMediaRequest, db: Session = Depends(get_app_db)):
+async def generate_media(
+    request: GenerateMediaRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.IMAGE_GENERATION))
+):
     """
     Generate an image or video using AI.
 
@@ -1368,7 +1377,12 @@ async def generate_media(request: GenerateMediaRequest, db: Session = Depends(ge
 
 
 @router.post("/chat", response_model=MediaChatResponse)
-async def chat_with_assistant(request: MediaChatRequest, db: Session = Depends(get_app_db)):
+async def chat_with_assistant(
+    request: MediaChatRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_GENERATION))
+):
     """
     Chat with the creative assistant for guided media generation.
 
@@ -1400,7 +1414,7 @@ async def chat_with_assistant(request: MediaChatRequest, db: Session = Depends(g
     try:
         # Get response from Claude with learned patterns
         response = anthropic_client.messages.create(
-            model=os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-5-20250929"),
+            model=settings.ANTHROPIC_MODEL,
             max_tokens=2048,
             system=system_prompt,
             messages=messages
@@ -1594,7 +1608,7 @@ async def chat_with_assistant(request: MediaChatRequest, db: Session = Depends(g
 
 
 @router.get("/status/{generation_id}")
-async def get_generation_status(generation_id: str):
+async def get_generation_status(generation_id: str, current_user: User = Depends(get_current_user)):
     """
     Get the status of an async generation request.
 
@@ -1625,15 +1639,17 @@ async def get_generation_status(generation_id: str):
 
 
 @router.get("/history")
-async def get_media_history(limit: int = 20, offset: int = 0):
+async def get_media_history(limit: int = 20, offset: int = 0, current_user: User = Depends(get_current_user), ctx: TenantContext = Depends(get_tenant_context)):
     """
     Get user's media generation history.
     """
-    db = AppSessionLocal()
+    db = SessionLocal()
     try:
         from app.models.sqlalchemy_models import GeneratedMedia as GeneratedMediaModel
 
-        media_list = db.query(GeneratedMediaModel).order_by(
+        media_list = db.query(GeneratedMediaModel).filter(
+            GeneratedMediaModel.organization_id == ctx.org_id
+        ).order_by(
             GeneratedMediaModel.created_at.desc()
         ).offset(offset).limit(limit).all()
 
@@ -1661,7 +1677,7 @@ async def get_media_history(limit: int = 20, offset: int = 0):
 
 
 @router.get("/file/{media_id}")
-async def serve_media(media_id: str, db: Session = Depends(get_app_db)):
+async def serve_media(media_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db), ctx: TenantContext = Depends(get_tenant_context)):
     """
     Serve locally stored media file.
 
@@ -1675,7 +1691,8 @@ async def serve_media(media_id: str, db: Session = Depends(get_app_db)):
     from app.models.sqlalchemy_models import GeneratedMedia as GeneratedMediaModel
 
     media = db.query(GeneratedMediaModel).filter(
-        GeneratedMediaModel.id == media_id
+        GeneratedMediaModel.id == media_id,
+        GeneratedMediaModel.organization_id == ctx.org_id
     ).first()
 
     if not media:
@@ -1707,7 +1724,7 @@ async def serve_media(media_id: str, db: Session = Depends(get_app_db)):
 
 
 @router.delete("/{media_id}")
-async def delete_media(media_id: str):
+async def delete_media(media_id: str, current_user: User = Depends(get_current_user), ctx: TenantContext = Depends(get_tenant_context)):
     """
     Delete generated media file and database record.
 
@@ -1717,12 +1734,13 @@ async def delete_media(media_id: str):
     Returns:
         dict: Confirmation of deletion
     """
-    db = AppSessionLocal()
+    db = SessionLocal()
     try:
         from app.models.sqlalchemy_models import GeneratedMedia as GeneratedMediaModel
 
         media = db.query(GeneratedMediaModel).filter(
-            GeneratedMediaModel.id == media_id
+            GeneratedMediaModel.id == media_id,
+            GeneratedMediaModel.organization_id == ctx.org_id,
         ).first()
 
         if not media:
@@ -1772,7 +1790,12 @@ class VideoEditRequest(BaseModel):
 
 
 @router.post("/edit-video")
-async def edit_video(request: VideoEditRequest, db: Session = Depends(get_app_db)):
+async def edit_video(
+    request: VideoEditRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.VIDEO_GENERATION))
+):
     """
     Edit a video with trimming and logo overlay.
 

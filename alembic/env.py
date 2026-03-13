@@ -12,6 +12,10 @@ sys.path.insert(0, os.path.realpath(os.path.join(os.path.dirname(__file__), '..'
 from app.db.session import Base
 from app.core.config import settings
 import app.models.sqlalchemy_models  # noqa
+import app.models.saas_models  # noqa
+import app.models.activity_models  # noqa
+import app.models.manual_action  # noqa
+import app.models.recommendation_feedback  # noqa
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
@@ -22,8 +26,8 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# Set the SQLAlchemy URL from environment variables
-config.set_main_option("sqlalchemy.url", settings.APP_DATABASE_URI)
+# Set the SQLAlchemy URL — consolidated single database
+config.set_main_option("sqlalchemy.url", settings.DATABASE_URI)
 
 # add your model's MetaData object here for 'autogenerate' support
 target_metadata = Base.metadata

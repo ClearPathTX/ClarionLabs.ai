@@ -14,7 +14,7 @@ from loguru import logger
 import redis
 
 from app.workers.celery_app import celery_app
-from app.db.session import AppSessionLocal
+from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 from app.models.activity_models import UserActivity, SecurityEvent
 from app.services.activity_service import ActivityService
 
@@ -77,7 +77,7 @@ def batch_insert_activities(batch_size: int = 100) -> Dict[str, Any]:
         logger.warning("Redis unavailable, skipping batch insert")
         return {"status": "skipped", "reason": "redis_unavailable"}
 
-    db = AppSessionLocal()
+    db = get_unscoped_session()
 
     try:
         # Pop items from queue
@@ -125,7 +125,7 @@ def cleanup_old_activities(retention_days: int = 90) -> Dict[str, Any]:
     """
     logger.info(f"Starting activity cleanup (retention: {retention_days} days)")
 
-    db = AppSessionLocal()
+    db = get_unscoped_session()
 
     try:
         # Calculate cutoff date
@@ -149,10 +149,20 @@ def cleanup_old_activities(retention_days: int = 90) -> Dict[str, Any]:
         total_deleted = 0
 
         while total_deleted < to_delete:
-            deleted = (
-                db.query(UserActivity)
+            # Select IDs first, then delete — .limit().delete() is not supported
+            ids_to_delete = [
+                row[0]
+                for row in db.query(UserActivity.id)
                 .filter(UserActivity.created_at < cutoff_date)
                 .limit(batch_size)
+                .all()
+            ]
+            if not ids_to_delete:
+                break
+
+            deleted = (
+                db.query(UserActivity)
+                .filter(UserActivity.id.in_(ids_to_delete))
                 .delete(synchronize_session=False)
             )
             db.commit()
@@ -191,7 +201,7 @@ def cleanup_old_security_events(retention_days: int = 365) -> Dict[str, Any]:
     """
     logger.info(f"Starting security event cleanup (retention: {retention_days} days)")
 
-    db = AppSessionLocal()
+    db = get_unscoped_session()
 
     try:
         cutoff_date = datetime.utcnow() - timedelta(days=retention_days)
@@ -234,7 +244,7 @@ def generate_daily_report() -> Dict[str, Any]:
     """
     logger.info("Generating daily activity report")
 
-    db = AppSessionLocal()
+    db = get_unscoped_session()
 
     try:
         yesterday = datetime.utcnow() - timedelta(days=1)

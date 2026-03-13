@@ -5,7 +5,7 @@ Endpoints for analyzing ad images with Claude Vision and discovering
 patterns that correlate with performance.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 from typing import Optional
@@ -13,24 +13,31 @@ from datetime import datetime, timedelta
 from loguru import logger
 import json
 
-from app.core.security import get_current_organization, OrganizationContext
-from app.db.session import get_marketing_db, set_rls_context
+from app.db.session import get_db
+from app.core.security import get_current_user
+from app.models.sqlalchemy_models import User
+from app.services.rate_limit_service import rate_limit, RateLimitConfig
 from app.services.vision_analyzer import (
     analyze_image_from_url,
     flatten_analysis_to_features,
     analyze_and_compare_images
 )
 from app.services.s3_meta_media import get_image_url, list_account_media
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(prefix="/ai", tags=["AI Analytics"])
 
 
 @router.get("/analyze-image/{account_id}/{image_hash}")
 async def analyze_single_image(
+    request: Request,
     account_id: str,
     image_hash: str,
     force_refresh: bool = Query(False, description="Re-analyze even if already done"),
-    db: Session = Depends(get_marketing_db)
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS))
 ):
     """
     Analyze a single ad image using Claude Vision.
@@ -43,7 +50,8 @@ async def analyze_single_image(
             existing = db.execute(text("""
                 SELECT * FROM ml_image_features
                 WHERE account_id = :account_id AND image_hash = :image_hash
-            """), {"account_id": account_id, "image_hash": image_hash}).fetchone()
+                AND organization_id = :org_id
+            """), {"account_id": account_id, "image_hash": image_hash, "org_id": ctx.org_id}).fetchone()
 
             if existing:
                 return {
@@ -131,7 +139,8 @@ async def analyze_single_image(
             JOIN meta_ads_creatives c ON a.creative_id = c.creative_id
             WHERE c.image_hash = :image_hash
             AND c.account_id = :account_id
-        """), {"image_hash": image_hash, "account_id": account_id}).fetchone()
+            AND c.organization_id = :org_id
+        """), {"image_hash": image_hash, "account_id": account_id, "org_id": ctx.org_id}).fetchone()
 
         # Flatten for storage
         features = flatten_analysis_to_features(result)
@@ -149,7 +158,7 @@ async def analyze_single_image(
         # Store in database (upsert)
         db.execute(text("""
             INSERT INTO ml_image_features (
-                account_id, image_hash,
+                organization_id, account_id, image_hash,
                 dominant_colors, color_temperature, contrast_level, brightness,
                 has_people, people_count, has_faces, face_count, emotions, demographics,
                 has_text_overlay, text_amount, text_readability, text_content,
@@ -161,7 +170,7 @@ async def analyze_single_image(
                 avg_cpl, avg_ctr, total_spend, total_impressions, total_clicks, total_leads, ads_using_image,
                 analyzed_at, updated_at
             ) VALUES (
-                :account_id, :image_hash,
+                :org_id, :account_id, :image_hash,
                 :dominant_colors, :color_temperature, :contrast_level, :brightness,
                 :has_people, :people_count, :has_faces, :face_count, :emotions, :demographics,
                 :has_text_overlay, :text_amount, :text_readability, :text_content,
@@ -212,7 +221,7 @@ async def analyze_single_image(
                 ads_using_image = EXCLUDED.ads_using_image,
                 analyzed_at = NOW(),
                 updated_at = NOW()
-        """), {"account_id": account_id, "image_hash": image_hash, **features})
+        """), {"org_id": ctx.org_id, "account_id": account_id, "image_hash": image_hash, **features})
         db.commit()
 
         return {
@@ -237,10 +246,14 @@ async def analyze_single_image(
 
 @router.get("/discover-patterns/{account_id}")
 async def discover_visual_patterns(
+    request: Request,
     account_id: str,
     days: int = Query(90, ge=7, le=365),
     min_spend: float = Query(100, ge=0),
-    db: Session = Depends(get_marketing_db)
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS))
 ):
     """
     Discover visual patterns that correlate with ad performance.
@@ -264,6 +277,7 @@ async def discover_visual_patterns(
                 JOIN meta_ads_ads a ON i.ad_id = a.ad_id
                 JOIN meta_ads_creatives c ON a.creative_id = c.creative_id
                 WHERE c.account_id = :account_id
+                AND c.organization_id = :org_id
                 AND c.image_hash IS NOT NULL
                 AND i.date >= CURRENT_DATE - INTERVAL :days DAY
                 GROUP BY c.image_hash, c.account_id
@@ -271,7 +285,7 @@ async def discover_visual_patterns(
             )
             SELECT * FROM image_performance
             ORDER BY avg_cpl ASC
-        """), {"account_id": account_id, "days": f"{days} days", "min_spend": min_spend})
+        """), {"account_id": account_id, "org_id": ctx.org_id, "days": f"{days} days", "min_spend": min_spend})
 
         all_images = result.fetchall()
 
@@ -321,12 +335,12 @@ async def discover_visual_patterns(
             for pattern in patterns.get("key_differences", []):
                 db.execute(text("""
                     INSERT INTO ml_visual_patterns (
-                        account_id, pattern_type, pattern_name,
+                        organization_id, account_id, pattern_type, pattern_name,
                         insight_text, recommendation,
                         sample_size, confidence_score,
                         created_at, updated_at
                     ) VALUES (
-                        :account_id, 'visual_difference', :pattern_name,
+                        :org_id, :account_id, 'visual_difference', :pattern_name,
                         :insight, :recommendation,
                         :sample_size, 0.8,
                         NOW(), NOW()
@@ -337,6 +351,7 @@ async def discover_visual_patterns(
                         sample_size = EXCLUDED.sample_size,
                         updated_at = NOW()
                 """), {
+                    "org_id": ctx.org_id,
                     "account_id": account_id,
                     "pattern_name": pattern.get("feature", "unknown")[:100],
                     "insight": f"Top: {pattern.get('top_performers', '')} vs Bottom: {pattern.get('bottom_performers', '')}",
@@ -366,10 +381,14 @@ async def discover_visual_patterns(
 
 @router.post("/analyze-account/{account_id}")
 async def analyze_account_images(
+    request: Request,
     account_id: str,
     background_tasks: BackgroundTasks,
     limit: int = Query(20, ge=1, le=100),
-    db: Session = Depends(get_marketing_db)
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_GENERATION))
 ):
     """
     Analyze all images for an account (runs in background).
@@ -381,12 +400,14 @@ async def analyze_account_images(
         SELECT DISTINCT i.image_hash
         FROM meta_ads_images i
         WHERE i.account_id = :account_id
+        AND i.organization_id = :org_id
         AND NOT EXISTS (
             SELECT 1 FROM ml_image_features f
             WHERE f.account_id = i.account_id AND f.image_hash = i.image_hash
+            AND f.organization_id = :org_id
         )
         LIMIT :limit
-    """), {"account_id": account_id, "limit": limit})
+    """), {"account_id": account_id, "org_id": ctx.org_id, "limit": limit})
 
     pending_images = [row.image_hash for row in result.fetchall()]
 
@@ -431,8 +452,12 @@ async def analyze_account_images(
 
 @router.get("/insights/{account_id}")
 async def get_visual_insights(
+    request: Request,
     account_id: str,
-    db: Session = Depends(get_marketing_db)
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS))
 ):
     """
     Get aggregated visual insights for an account based on analyzed images.
@@ -452,11 +477,12 @@ async def get_visual_insights(
                 SUM(total_leads) as total_leads
             FROM ml_image_features
             WHERE account_id = :account_id
+            AND organization_id = :org_id
             AND avg_cpl IS NOT NULL
             GROUP BY mood, has_faces, has_text_overlay, text_amount, image_style
             HAVING COUNT(*) >= 2
             ORDER BY avg_cpl ASC
-        """), {"account_id": account_id})
+        """), {"account_id": account_id, "org_id": ctx.org_id})
 
         feature_performance = result.fetchall()
 
@@ -464,9 +490,10 @@ async def get_visual_insights(
         patterns_result = db.execute(text("""
             SELECT * FROM ml_visual_patterns
             WHERE account_id = :account_id
+            AND organization_id = :org_id
             ORDER BY updated_at DESC
             LIMIT 20
-        """), {"account_id": account_id})
+        """), {"account_id": account_id, "org_id": ctx.org_id})
 
         patterns = patterns_result.fetchall()
 

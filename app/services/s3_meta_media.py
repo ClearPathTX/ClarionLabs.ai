@@ -14,8 +14,8 @@ from functools import lru_cache
 import time
 
 # S3 Configuration
-AWS_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID")
-AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY")
+# In ECS: credentials come from IAM task role (clearpath-ecs-task-role)
+# Locally: credentials come from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY env vars
 AWS_REGION = os.getenv("AWS_REGION", "us-east-1")
 S3_META_ADS_BUCKET = os.getenv("S3_META_ADS_BUCKET", "clarion-meta-ads-media")
 
@@ -28,13 +28,10 @@ URL_CACHE_TTL = 3000  # 50 minutes in seconds
 
 
 def get_s3_client():
-    """Get boto3 S3 client with configured credentials."""
+    """Get boto3 S3 client using default credential chain (IAM task role in ECS, env vars locally)."""
     return boto3.client(
         's3',
-        aws_access_key_id=AWS_ACCESS_KEY_ID,
-        aws_secret_access_key=AWS_SECRET_ACCESS_KEY,
         region_name=AWS_REGION,
-        endpoint_url=f'https://s3.{AWS_REGION}.amazonaws.com',
         config=Config(signature_version='s3v4')
     )
 
@@ -248,8 +245,18 @@ def _get_cached_url(cache_key: str) -> Optional[str]:
     return None
 
 
+MAX_CACHE_SIZE = 100
+
 def _set_cached_url(cache_key: str, url: str) -> None:
-    """Store URL in cache with TTL."""
+    """Store URL in cache with TTL. Auto-prunes expired entries when cache exceeds MAX_CACHE_SIZE."""
+    if len(_url_cache) >= MAX_CACHE_SIZE:
+        now = time.time()
+        expired_keys = [k for k, (_, expiry) in _url_cache.items() if now >= expiry]
+        for k in expired_keys:
+            del _url_cache[k]
+        if len(_url_cache) >= MAX_CACHE_SIZE:
+            oldest_key = min(_url_cache, key=lambda k: _url_cache[k][1])
+            del _url_cache[oldest_key]
     _url_cache[cache_key] = (url, time.time() + URL_CACHE_TTL)
 
 

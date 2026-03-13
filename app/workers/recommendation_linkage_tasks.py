@@ -14,10 +14,8 @@ from loguru import logger
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.db.session import get_marketing_db, get_app_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import (
-    # RecommendationFeedback,  # TODO: Model not found - needs to be created
-    ChangeEvent,
     GoogleAdsChangeEvent
 )
 
@@ -218,27 +216,11 @@ def link_recommendations_to_changes():
     - google_ads_change_events.user_confirmed (boolean, initially False)
     """
     try:
-        from sqlalchemy import create_engine
-        from sqlalchemy.orm import sessionmaker
+        from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 
-        # Create database connections
-        marketing_url = (
-            f"postgresql://{os.getenv('POSTGRES_USER')}:{os.getenv('POSTGRES_PASSWORD')}"
-            f"@{os.getenv('POSTGRES_SERVER')}:{os.getenv('POSTGRES_PORT')}/{os.getenv('POSTGRES_DB')}"
-        )
-        app_url = (
-            f"postgresql://{os.getenv('APP_DB_USER')}:{os.getenv('APP_DB_PASSWORD')}"
-            f"@{os.getenv('APP_DB_SERVER')}:{os.getenv('APP_DB_PORT')}/{os.getenv('APP_DB_NAME')}"
-        )
-
-        marketing_engine = create_engine(marketing_url)
-        app_engine = create_engine(app_url)
-
-        MarketingSession = sessionmaker(bind=marketing_engine)
-        AppSession = sessionmaker(bind=app_engine)
-
-        marketing_db = MarketingSession()
-        app_db = AppSession()
+        # Single consolidated database - both sessions point to same DB
+        marketing_db = get_unscoped_session()
+        app_db = get_unscoped_session()
 
         # Get unmatched implemented recommendations from last 7 days
         cutoff_date = datetime.utcnow() - timedelta(days=7)

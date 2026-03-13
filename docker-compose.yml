@@ -27,20 +27,14 @@ services:
     container_name: clearpath-backend
     ports:
       - "8000:8000"
+      - "8001:8001"  # LLM worker (separate process for AI endpoints)
     environment:
       # Database - Marketing Data
       - POSTGRES_SERVER=${POSTGRES_SERVER}
       - POSTGRES_USER=${POSTGRES_USER}
-      - "POSTGRES_PASSWORD=$$Shrugged552!"
+      - "POSTGRES_PASSWORD=${POSTGRES_PASSWORD}"
       - POSTGRES_DB=${POSTGRES_DB}
       - POSTGRES_PORT=${POSTGRES_PORT}
-
-      # Database - Application Data
-      - APP_DB_SERVER=${APP_DB_SERVER}
-      - APP_DB_USER=${APP_DB_USER}
-      - "APP_DB_PASSWORD=$$Shrugged552!"
-      - APP_DB_NAME=${APP_DB_NAME}
-      - APP_DB_PORT=${APP_DB_PORT}
 
       # Security
       - SECRET_KEY=${SECRET_KEY:-please-change-this-secret-key-in-production}
@@ -54,7 +48,7 @@ services:
 
       # AI/ML
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
-      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-3-5-sonnet-20241022}
+      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-sonnet-4-6}
       - ANTHROPIC_MAX_TOKENS=${ANTHROPIC_MAX_TOKENS:-4096}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
       - RUNWAY_API_KEY=${RUNWAY_API_KEY}
@@ -87,6 +81,12 @@ services:
       - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY}
       - ELEVENLABS_VOICE_ID=${ELEVENLABS_VOICE_ID}
 
+      # CTM API (for lead info transfer via webhook handshake)
+      - CALL_TRACKING_METRICS_BASIC_AUTH_TOKEN=${CALL_TRACKING_METRICS_BASIC_AUTH_TOKEN}
+      - CTM_ACCESS_KEY=${CTM_ACCESS_KEY}
+      - CTM_SECRET_KEY=${CTM_SECRET_KEY}
+      - CALL_TRACKING_METRICS_ACCOUNT_ID=${CALL_TRACKING_METRICS_ACCOUNT_ID}
+
       # Stedi API (for B.E.N. Insurance Eligibility)
       - STEDI_API_KEY=${STEDI_API_KEY}
 
@@ -103,6 +103,10 @@ services:
 
       # Security - Additional
       - ZAPIER_WEBHOOK_SECRET=${ZAPIER_WEBHOOK_SECRET}
+      - CTM_WEBHOOK_SECRET=${CTM_WEBHOOK_SECRET}
+      - SALESFORCE_WEBHOOK_SECRET=${SALESFORCE_WEBHOOK_SECRET}
+      - SALESFORCE_DNC_STATUSES=${SALESFORCE_DNC_STATUSES:-Do Not Call,Not Valid,Deceased}
+      - SALESFORCE_DIALABLE_STATUSES=${SALESFORCE_DIALABLE_STATUSES}
       - ACCESS_TOKEN_EXPIRE_MINUTES=${ACCESS_TOKEN_EXPIRE_MINUTES:-10080}
 
       # Email/SMTP Settings
@@ -125,6 +129,14 @@ services:
       - SALESFORCE_CLIENT_ID=${SALESFORCE_CLIENT_ID}
       - SALESFORCE_CLIENT_SECRET=${SALESFORCE_CLIENT_SECRET}
       - SALESFORCE_OAUTH_REDIRECT_URI=${SALESFORCE_OAUTH_REDIRECT_URI}
+      - SALESFORCE_ACTIVITY_LOGGING_ENABLED=${SALESFORCE_ACTIVITY_LOGGING_ENABLED:-true}
+
+      # Salesforce JWT Bearer Flow (Service Account)
+      - SALESFORCE_LOGIN_URL=${SALESFORCE_LOGIN_URL:-https://login.salesforce.com}
+      - SALESFORCE_CONSUMER_KEY=${SALESFORCE_CONSUMER_KEY}
+      - SALESFORCE_USERNAME=${SALESFORCE_USERNAME}
+      - SALESFORCE_PRIVATE_KEY_CONTENT=${SALESFORCE_PRIVATE_KEY_CONTENT}
+      - SALESFORCE_INSTANCE_URL=${SALESFORCE_INSTANCE_URL}
 
       # Website Builder APIs
       - FREEPIK_API_KEY=${FREEPIK_API_KEY}
@@ -140,6 +152,12 @@ services:
       - DEFAULT_FACILITY_NAME=${DEFAULT_FACILITY_NAME}
       - DEFAULT_FACILITY_TAXONOMY=${DEFAULT_FACILITY_TAXONOMY}
       - DEFAULT_FACILITY_EIN=${DEFAULT_FACILITY_EIN}
+
+      # Stripe Billing
+      - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY}
+      - STRIPE_PUBLISHABLE_KEY=${STRIPE_PUBLISHABLE_KEY}
+      - STRIPE_PRICE_ID_STANDARD=${STRIPE_PRICE_ID_STANDARD}
+      - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET}
     volumes:
       - ./logs:/app/logs
       - ./models:/app/models
@@ -147,10 +165,11 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+    # command: override removed - uses Dockerfile default (single worker, required for in-memory dialer state)
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s
-      timeout: 10s
+      timeout: 30s
       retries: 3
       start_period: 40s
     restart: unless-stopped
@@ -167,16 +186,9 @@ services:
       # Database - Marketing Data
       - POSTGRES_SERVER=${POSTGRES_SERVER}
       - POSTGRES_USER=${POSTGRES_USER}
-      - "POSTGRES_PASSWORD=$$Shrugged552!"
+      - "POSTGRES_PASSWORD=${POSTGRES_PASSWORD}"
       - POSTGRES_DB=${POSTGRES_DB}
       - POSTGRES_PORT=${POSTGRES_PORT}
-
-      # Database - Application Data
-      - APP_DB_SERVER=${APP_DB_SERVER}
-      - APP_DB_USER=${APP_DB_USER}
-      - "APP_DB_PASSWORD=$$Shrugged552!"
-      - APP_DB_NAME=${APP_DB_NAME}
-      - APP_DB_PORT=${APP_DB_PORT}
 
       # Security
       - SECRET_KEY=${SECRET_KEY:-please-change-this-secret-key-in-production}
@@ -189,7 +201,7 @@ services:
 
       # AI/ML
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
-      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-3-5-sonnet-20241022}
+      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-sonnet-4-6}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
       - RUNWAY_API_KEY=${RUNWAY_API_KEY}
 
@@ -241,6 +253,14 @@ services:
       - SALESFORCE_CLIENT_ID=${SALESFORCE_CLIENT_ID}
       - SALESFORCE_CLIENT_SECRET=${SALESFORCE_CLIENT_SECRET}
       - SALESFORCE_OAUTH_REDIRECT_URI=${SALESFORCE_OAUTH_REDIRECT_URI}
+      - SALESFORCE_ACTIVITY_LOGGING_ENABLED=${SALESFORCE_ACTIVITY_LOGGING_ENABLED:-true}
+
+      # Salesforce JWT Bearer Flow (Service Account)
+      - SALESFORCE_LOGIN_URL=${SALESFORCE_LOGIN_URL:-https://login.salesforce.com}
+      - SALESFORCE_CONSUMER_KEY=${SALESFORCE_CONSUMER_KEY}
+      - SALESFORCE_USERNAME=${SALESFORCE_USERNAME}
+      - SALESFORCE_PRIVATE_KEY_CONTENT=${SALESFORCE_PRIVATE_KEY_CONTENT}
+      - SALESFORCE_INSTANCE_URL=${SALESFORCE_INSTANCE_URL}
 
       # Website Builder APIs
       - FREEPIK_API_KEY=${FREEPIK_API_KEY}
@@ -274,16 +294,9 @@ services:
       # Database - Marketing Data
       - POSTGRES_SERVER=${POSTGRES_SERVER}
       - POSTGRES_USER=${POSTGRES_USER}
-      - "POSTGRES_PASSWORD=$$Shrugged552!"
+      - "POSTGRES_PASSWORD=${POSTGRES_PASSWORD}"
       - POSTGRES_DB=${POSTGRES_DB}
       - POSTGRES_PORT=${POSTGRES_PORT}
-
-      # Database - Application Data
-      - APP_DB_SERVER=${APP_DB_SERVER}
-      - APP_DB_USER=${APP_DB_USER}
-      - "APP_DB_PASSWORD=$$Shrugged552!"
-      - APP_DB_NAME=${APP_DB_NAME}
-      - APP_DB_PORT=${APP_DB_PORT}
 
       # Security
       - SECRET_KEY=${SECRET_KEY:-please-change-this-secret-key-in-production}
@@ -296,7 +309,7 @@ services:
 
       # AI/ML
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
-      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-3-5-sonnet-20241022}
+      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-sonnet-4-6}
 
       # Stedi API (for B.E.N. Insurance Eligibility)
       - STEDI_API_KEY=${STEDI_API_KEY}
@@ -321,13 +334,17 @@ services:
     build:
       context: ./Front_End_UI/clearpath-ui
       dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
+        VITE_API_KEY: ${VITE_API_KEY:-clearpath-ml-dev-key-2024}
+        VITE_STRIPE_PUBLISHABLE_KEY: ${VITE_STRIPE_PUBLISHABLE_KEY}
     container_name: clearpath-frontend
     ports:
       - "3002:80"
     depends_on:
       - backend
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost/health"]
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1/health"]
       interval: 30s
       timeout: 3s
       retries: 3

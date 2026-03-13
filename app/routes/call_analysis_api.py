@@ -20,10 +20,10 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 from anthropic import Anthropic
 
-from app.core.security import get_current_user, get_current_organization, OrganizationContext
+from app.core.security import get_current_user
 from app.models.sqlalchemy_models import User
 from app.core.config import settings
-from app.db.session import get_marketing_db, set_rls_context
+from app.db.session import get_db
 from app.ml.call_prediction import (
     CallPredictionFeatureEngineer,
     CallPredictionModel,
@@ -31,6 +31,7 @@ from app.ml.call_prediction import (
 )
 from app.utils.ad_group_categorizer import AdGroupCostCategorizer, categorize_recommendation_cost
 from app.utils.recommendation_conflict_checker import RecommendationConflictChecker
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(prefix="/call-analysis", tags=["Call Analysis"])
 
@@ -92,15 +93,14 @@ def extract_campaign_id_from_question(question: str, db: Session) -> Optional[in
     Intelligently extract campaign ID from a natural language question.
     Automatically works for all past and future campaigns.
     """
-    # First try using FacilityMatcher for better accuracy
+    # First try using FacilityRegistry + FacilityMatcher for better accuracy
     from app.llm.facility_matcher import FacilityMatcher
-    from app.llm.query_parser import QueryParser
+    from app.llm.facility_registry import FacilityRegistry
 
     try:
-        # Use QueryParser to extract facility names
-        parser = QueryParser()
-        parsed = parser.parse(question)
-        facility_names = parsed.get('facilities', [])
+        # Use FacilityRegistry to extract facility names from query text
+        registry = FacilityRegistry.get_instance(db)
+        facility_names = registry.find_facilities_in_text(question)
 
         if facility_names:
             # Use FacilityMatcher for accurate campaign matching
@@ -208,16 +208,15 @@ def get_ml_model() -> CallPredictionModel:
 @router.post("/analyze", response_model=CallAnalysisResponse)
 async def analyze_campaign_performance(
     request: CallAnalysisRequest,
-    org: OrganizationContext = Depends(get_current_organization),
-    db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Analyze campaign performance for call generation
 
     Returns detailed analysis of what's working and what's not
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         model = get_ml_model()
         engine = CallOptimizationEngine(db, model)
@@ -244,16 +243,15 @@ async def analyze_campaign_performance(
 @router.post("/compare")
 async def compare_periods(
     request: ComparisonRequest,
-    org: OrganizationContext = Depends(get_current_organization),
-    db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Compare two time periods (e.g., this week vs last week)
 
     Returns metrics comparison showing what improved and what declined
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         model = get_ml_model()
         engine = CallOptimizationEngine(db, model)
@@ -278,16 +276,15 @@ async def compare_periods(
 @router.post("/recommendations", response_model=RecommendationResponse)
 async def get_recommendations(
     request: RecommendationRequest,
-    org: OrganizationContext = Depends(get_current_organization),
-    db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get ML-powered recommendations to increase calls
 
     Returns actionable recommendations ranked by priority
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         model = get_ml_model()
         engine = CallOptimizationEngine(db, model)
@@ -314,11 +311,10 @@ async def get_recommendations(
 @router.post("/chat")
 async def chat_analysis(
     request: ChatRequest,
-    org: OrganizationContext = Depends(get_current_organization),
-    db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     # RecommendationFeedback is now in clarion_postgres (marketing_db)
     """
     Natural language interface for call analysis
@@ -394,14 +390,13 @@ async def chat_analysis(
             campaign_ids = [request.campaign_id]
             logger.info(f"Using campaign_id from request: {request.campaign_id}")
         else:
-            # First try using FacilityMatcher for better accuracy
+            # First try using FacilityRegistry + FacilityMatcher for better accuracy
             from app.llm.facility_matcher import FacilityMatcher
-            from app.llm.query_parser import QueryParser
+            from app.llm.facility_registry import FacilityRegistry
 
             try:
-                parser = QueryParser()
-                parsed = parser.parse(request.question)
-                facility_names = parsed.get('facilities', [])
+                registry = FacilityRegistry.get_instance(db)
+                facility_names = registry.find_facilities_in_text(request.question)
 
                 if facility_names:
                     matcher = FacilityMatcher(db)
@@ -444,7 +439,7 @@ async def chat_analysis(
                 from app.llm.insights_generator import InsightsGenerator
                 logger.info("Using InsightsGenerator for ALL campaigns query")
 
-                insights_gen = InsightsGenerator(db)
+                insights_gen = InsightsGenerator(db, organization_id=ctx.org_id)
                 result = await insights_gen.generate_smart_insight(
                     user_message=request.question,
                     conversation_history=conversation_history if conversation_history else None
@@ -513,7 +508,7 @@ async def chat_analysis(
             from app.llm.insights_generator import InsightsGenerator
             logger.info("Using LLM-only mode (InsightsGenerator) for chat analysis")
 
-            insights_gen = InsightsGenerator(db)
+            insights_gen = InsightsGenerator(db, organization_id=ctx.org_id)
 
             # Use the smart insight generation which handles all query parsing
             result = await insights_gen.generate_smart_insight(
@@ -538,6 +533,17 @@ async def chat_analysis(
                     "recommendations": []
                 }
             }
+
+        # Inject proven patterns from ML feedback loop
+        proven_patterns_section = ""
+        try:
+            from app.llm.proven_patterns import fetch_proven_patterns, format_patterns_for_prompt
+            patterns = fetch_proven_patterns(db, limit=10)
+            proven_patterns_section = format_patterns_for_prompt(patterns)
+            if patterns:
+                logger.info(f"Injected {len(patterns)} proven patterns into call analysis prompt")
+        except Exception as e:
+            logger.warning(f"Could not inject proven patterns: {e}")
 
         # Generate AI response using Claude
         client = Anthropic(api_key=settings.ANTHROPIC_API_KEY)
@@ -580,6 +586,30 @@ IMPORTANT - Keyword Formatting:
 - VOBs and admits are THE MOST IMPORTANT metrics - prioritize keywords with actual admissions
 
 Keep responses concise but comprehensive."""
+
+        # Append proven patterns if available
+        if proven_patterns_section:
+            system_prompt += proven_patterns_section
+
+        # Inject proven combination patterns into system prompt if available
+        try:
+            combo_rows = db.execute(text("""
+                SELECT group_pattern, success_count, avg_impact_score, confidence
+                FROM ml_change_learnings
+                WHERE is_combination = true AND confidence >= 50
+                ORDER BY avg_impact_score DESC
+                LIMIT 10
+            """)).fetchall()
+
+            if combo_rows:
+                combo_lines = []
+                for pattern, count, avg_impact, conf in combo_rows:
+                    display = pattern.replace('+', ' + ')
+                    success_pct = round(avg_impact * 100)
+                    combo_lines.append(f'- "{display}" → {success_pct}% avg impact ({count} samples)')
+                system_prompt += "\n\n## Proven Combination Patterns\nThese action combinations have historically worked well together:\n" + "\n".join(combo_lines)
+        except Exception as e:
+            logger.debug(f"Could not load combination patterns: {e}")
 
         user_message = f"""Question: {request.question}
 
@@ -630,7 +660,11 @@ Please analyze the data and provide a clear, actionable answer."""
             try:
                 # Parse recommendations from response
                 import re
+                import uuid
                 from app.models.recommendation_feedback import RecommendationFeedback
+
+                # Generate ONE group_id for all recommendations from this Claude response
+                recommendation_group_id = str(uuid.uuid4())
 
                 # Only capture truly actionable recommendations
                 # Look for numbered action items with verbs
@@ -870,6 +904,7 @@ Please analyze the data and provide a clear, actionable answer."""
                                 campaign_id=target_campaign_id,
                                 campaign_name=target_campaign_name,
                                 source_question=request.question,  # Save the original question
+                                recommendation_group_id=recommendation_group_id,
                                 recommendation_type=rec_type,
                                 recommendation_text=rec_text,
                                 feedback_status='pending',

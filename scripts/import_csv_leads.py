@@ -11,12 +11,13 @@ Example:
 
 import csv
 import json
+import os
 import requests
 import sys
 from pathlib import Path
 
 # Configuration
-API_URL = "https://www.clarionlabs.ai/power-dialer-leads/webhook/bulk"
+API_URL = os.getenv("API_BASE_URL", "https://api.clarionlabs.ai") + "/api/v1/power-dialer-leads/webhook/bulk"
 API_KEY = "af67570a239bdb5fd0cb2e9730991ea4"
 BATCH_SIZE = 50  # Send in batches to avoid timeouts
 

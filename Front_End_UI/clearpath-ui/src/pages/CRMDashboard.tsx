@@ -1,6 +1,6 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { List, Clock, MapPin, Calendar, BarChart3, Globe, Building, CheckCircle, XCircle, TrendingUp, X } from 'lucide-react'
+import { List, Clock, MapPin, Calendar, BarChart3, Globe, Building, CheckCircle, XCircle, TrendingUp, Phone, Zap, Lightbulb } from 'lucide-react'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, LineChart, Line } from 'recharts'
 import { Button } from '../components/ui/Button'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
@@ -12,75 +12,20 @@ import {
   formatDuration,
 } from '../lib/utils'
 import type { CallAnalytics, GeographicAnalytics } from '../services/crmApi'
-import { USMapChart } from '../components/USMapChart'
-import type { StatePerformance } from '../services/metaAdsApi'
-
-// Valid US state codes (50 states + DC)
-const VALID_US_STATES = new Set([
-  'AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'DC', 'FL',
-  'GA', 'HI', 'ID', 'IL', 'IN', 'IA', 'KS', 'KY', 'LA', 'ME',
-  'MD', 'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH',
-  'NJ', 'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'RI',
-  'SC', 'SD', 'TN', 'TX', 'UT', 'VT', 'VA', 'WA', 'WV', 'WI', 'WY'
-])
 
 export const CRMDashboard = () => {
   const navigate = useNavigate()
   const [callAnalytics, setCallAnalytics] = useState<CallAnalytics | null>(null)
   const [geoAnalytics, setGeoAnalytics] = useState<GeographicAnalytics | null>(null)
+  const [ctmMetrics, setCtmMetrics] = useState<any>(null)
   const [activeTab, setActiveTab] = useState<'call-analytics' | 'geographic'>('call-analytics')
   const [dateRange, setDateRange] = useState<number>(30)
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [selectedState, setSelectedState] = useState<string | null>(null)
 
   useEffect(() => {
     loadDashboardData()
   }, [dateRange])
-
-  // Transform geographic data for map component (filter to valid US states only)
-  const mapData: StatePerformance[] = useMemo(() => {
-    if (!geoAnalytics?.states) return []
-
-    // Filter to only valid US states
-    const validStates = geoAnalytics.states.filter(s => VALID_US_STATES.has(s.state))
-    const totalLeads = validStates.reduce((sum, s) => sum + s.total_leads, 0)
-
-    return validStates.map(s => ({
-      state_code: s.state,
-      state_name: s.state_name,
-      leads: s.total_leads,
-      spend: 0, // Not available in CRM geo data
-      cpl: 0,
-      impressions: s.total_calls,
-      percentage: totalLeads > 0 ? (s.total_leads / totalLeads) * 100 : 0,
-    }))
-  }, [geoAnalytics])
-
-  // Count of valid US states with data
-  const validStateCount = useMemo(() => {
-    if (!geoAnalytics?.states) return 0
-    return geoAnalytics.states.filter(s => VALID_US_STATES.has(s.state)).length
-  }, [geoAnalytics])
-
-  // Filter states and cities based on selected state (only valid US states)
-  const filteredStates = useMemo(() => {
-    if (!geoAnalytics?.states) return []
-    const validStates = geoAnalytics.states.filter(s => VALID_US_STATES.has(s.state))
-    if (!selectedState) return validStates
-    return validStates.filter(s => s.state === selectedState)
-  }, [geoAnalytics, selectedState])
-
-  const filteredCities = useMemo(() => {
-    if (!geoAnalytics?.top_cities) return []
-    if (!selectedState) return geoAnalytics.top_cities
-    return geoAnalytics.top_cities.filter(c => c.state === selectedState)
-  }, [geoAnalytics, selectedState])
-
-  // Handle state click on map
-  const handleStateClick = (stateCode: string) => {
-    setSelectedState(prev => prev === stateCode ? null : stateCode)
-  }
 
   const loadDashboardData = async () => {
     setIsLoading(true)
@@ -102,6 +47,19 @@ export const CRMDashboard = () => {
       setError('Failed to load dashboard data')
     } finally {
       setIsLoading(false)
+    }
+
+    // Load CTM metrics separately (non-blocking)
+    loadCtmMetrics()
+  }
+
+  const loadCtmMetrics = async () => {
+    try {
+      const ctmData = await crmApi.getCtmFirstCallMetrics(7)
+      setCtmMetrics(ctmData)
+    } catch (err) {
+      console.error('Error loading CTM metrics:', err)
+      // Don't set error state - this is optional data
     }
   }
 
@@ -165,6 +123,121 @@ export const CRMDashboard = () => {
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-6 py-6">
+        {/* CTM First-Call Metrics Section */}
+        {ctmMetrics && (
+          <div className="mb-6 rounded-2xl border-2 border-emerald-500/30 bg-gradient-to-br from-emerald-500/10 via-teal-500/5 to-navy-900/80 shadow-lg shadow-emerald-500/10 overflow-hidden">
+            <div className="px-6 py-4 border-b border-emerald-500/20 bg-gradient-to-r from-emerald-500/10 to-teal-500/10">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="p-2 rounded-lg bg-emerald-500/20 border border-emerald-500/30">
+                    <CheckCircle className="w-5 h-5 text-emerald-400" />
+                  </div>
+                  <div>
+                    <h3 className="text-lg font-semibold text-white flex items-center gap-2"><Phone className="w-4 h-4 text-emerald-400" /> Actual First-Call Response Time</h3>
+                    <p className="text-emerald-400/70 text-sm">Accurate data from CTM API</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="p-6">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+                {/* Average Response */}
+                <div className="rounded-xl bg-gradient-to-br from-emerald-500/20 to-teal-500/10 border border-emerald-500/30 p-4">
+                  <p className="text-emerald-400/70 text-sm font-medium mb-2">Average Response</p>
+                  <p className="text-3xl font-bold text-emerald-300">
+                    {ctmMetrics.avg_response_hours ? ctmMetrics.avg_response_hours.toFixed(1) : '—'}h
+                  </p>
+                  <p className="text-emerald-400/50 text-xs mt-1">
+                    {ctmMetrics.avg_response_hours ? (ctmMetrics.avg_response_hours / 24).toFixed(2) : '—'} days
+                  </p>
+                </div>
+
+                {/* Median Response */}
+                <div className="rounded-xl bg-gradient-to-br from-emerald-500/20 to-teal-500/10 border border-emerald-500/30 p-4">
+                  <p className="text-emerald-400/70 text-sm font-medium mb-2">Median Response</p>
+                  <p className="text-3xl font-bold text-emerald-300">
+                    {ctmMetrics.median_response_hours ? ctmMetrics.median_response_hours.toFixed(1) : '—'}h
+                  </p>
+                  <p className="text-emerald-400/50 text-xs mt-1">
+                    {ctmMetrics.median_response_hours ? (ctmMetrics.median_response_hours / 24).toFixed(2) : '—'} days
+                  </p>
+                </div>
+
+                {/* Min Response */}
+                <div className="rounded-xl bg-gradient-to-br from-emerald-500/20 to-teal-500/10 border border-emerald-500/30 p-4">
+                  <p className="text-emerald-400/70 text-sm font-medium mb-2">Fastest</p>
+                  <p className="text-3xl font-bold text-emerald-300">
+                    {ctmMetrics.min_response_hours ? ctmMetrics.min_response_hours.toFixed(1) : '—'}h
+                  </p>
+                  <p className="text-emerald-400/50 text-xs mt-1">Minimum time</p>
+                </div>
+
+                {/* Max Response */}
+                <div className="rounded-xl bg-gradient-to-br from-emerald-500/20 to-teal-500/10 border border-emerald-500/30 p-4">
+                  <p className="text-emerald-400/70 text-sm font-medium mb-2">Slowest</p>
+                  <p className="text-3xl font-bold text-emerald-300">
+                    {ctmMetrics.max_response_hours ? ctmMetrics.max_response_hours.toFixed(1) : '—'}h
+                  </p>
+                  <p className="text-emerald-400/50 text-xs mt-1">Maximum time</p>
+                </div>
+              </div>
+
+              {/* Comparison with Database */}
+              {ctmMetrics.comparison_with_database && ctmMetrics.comparison_with_database.database_avg_hours && (
+                <div className="rounded-xl bg-gradient-to-br from-blue-500/10 to-cyan-500/10 border border-blue-500/30 p-4 mb-6">
+                  <div className="flex items-start gap-4">
+                    <div className="flex-1">
+                      <p className="text-blue-400 font-medium mb-3 flex items-center gap-1.5"><BarChart3 className="w-4 h-4" /> Comparison: First Call vs Last Call</p>
+                      <div className="grid grid-cols-2 gap-4">
+                        <div>
+                          <p className="text-blue-400/70 text-sm mb-1">Database (Last Call)</p>
+                          <p className="text-2xl font-bold text-blue-300">
+                            {ctmMetrics.comparison_with_database.database_avg_hours.toFixed(1)}h
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-emerald-400/70 text-sm mb-1 flex items-center gap-1"><CheckCircle className="w-3.5 h-3.5" /> CTM (First Call)</p>
+                          <p className="text-2xl font-bold text-emerald-300">
+                            {ctmMetrics.avg_response_hours.toFixed(1)}h
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-lg font-bold text-cyan-300">
+                        {ctmMetrics.comparison_with_database.improvement_pct ?
+                          ctmMetrics.comparison_with_database.improvement_pct.toFixed(0) : '—'}%
+                      </p>
+                      <p className="text-cyan-400/70 text-sm flex items-center gap-1">faster <Zap className="w-3.5 h-3.5" /></p>
+                    </div>
+                  </div>
+                  <p className="text-blue-400/60 text-xs mt-3">
+                    <span className="flex items-center gap-1"><Lightbulb className="w-3.5 h-3.5" /> {ctmMetrics.comparison_with_database.note}</span>
+                  </p>
+                </div>
+              )}
+
+              {/* Match Stats */}
+              <div className="flex items-center justify-between text-sm">
+                <div>
+                  <p className="text-gray-400">
+                    Matched <span className="font-bold text-emerald-400">{ctmMetrics.matched_to_ctm}</span> of <span className="font-bold text-gray-300">{ctmMetrics.total_leads_analyzed}</span> leads ({ctmMetrics.match_percentage.toFixed(1)}%)
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="h-2 bg-navy-700 rounded-full w-32 overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-emerald-500 to-teal-500"
+                      style={{ width: `${Math.min(ctmMetrics.match_percentage * 10, 100)}%` }}
+                    ></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Modern Tabs */}
         <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 p-2 mb-6 shadow-lg">
           <div className="flex gap-2">
@@ -398,7 +471,7 @@ export const CRMDashboard = () => {
                       </div>
                       <span className="text-sm font-medium text-purple-300/80">States with Calls</span>
                     </div>
-                    <div className="text-3xl font-bold text-white mb-1">{validStateCount}</div>
+                    <div className="text-3xl font-bold text-white mb-1">{geoAnalytics.total_states}</div>
                     <p className="text-xs text-purple-400/60">Geographic reach</p>
                   </div>
 
@@ -431,47 +504,6 @@ export const CRMDashboard = () => {
                   </div>
                 </div>
 
-                {/* US Map */}
-                <div className="rounded-2xl border-2 border-cyan-500/30 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 shadow-lg shadow-cyan-500/10 overflow-hidden mb-6">
-                  <div className="px-6 py-4 border-b border-navy-500/30 bg-gradient-to-r from-cyan-500/10 to-blue-500/10">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-3">
-                        <div className="p-2 rounded-lg bg-cyan-500/20 border border-cyan-500/30">
-                          <Globe className="w-4 h-4 text-cyan-400" />
-                        </div>
-                        <div>
-                          <h3 className="text-lg font-semibold text-white">Lead Distribution by State</h3>
-                          <p className="text-xs text-cyan-400/70">Click on a state to filter the data below</p>
-                        </div>
-                      </div>
-                      {selectedState && (
-                        <button
-                          onClick={() => setSelectedState(null)}
-                          className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-cyan-500/20 text-cyan-300 text-sm font-medium border border-cyan-500/30 hover:bg-cyan-500/30 transition-colors"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                          Clear filter ({selectedState})
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  <div className="p-6">
-                    {mapData.length > 0 ? (
-                      <USMapChart
-                        data={mapData}
-                        metric="leads"
-                        onStateClick={handleStateClick}
-                        selectedState={selectedState}
-                      />
-                    ) : (
-                      <div className="text-center py-12">
-                        <Globe className="w-12 h-12 text-gray-500 mx-auto mb-3 opacity-50" />
-                        <p className="text-gray-400">No geographic data available</p>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
                 {/* States Table */}
                 <div className="rounded-2xl border-2 border-purple-500/30 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 shadow-lg shadow-purple-500/10 overflow-hidden mb-6">
                   <div className="px-6 py-4 border-b border-navy-500/30 bg-gradient-to-r from-purple-500/10 to-pink-500/10">
@@ -497,7 +529,7 @@ export const CRMDashboard = () => {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-navy-500/20">
-                        {filteredStates.slice(0, 20).map((state, index) => (
+                        {geoAnalytics.states.slice(0, 20).map((state, index) => (
                           <tr
                             key={state.state}
                             className={`
@@ -555,7 +587,7 @@ export const CRMDashboard = () => {
                 </div>
 
                 {/* Top Cities Table */}
-                {filteredCities.length > 0 && (
+                {geoAnalytics.top_cities.length > 0 && (
                   <div className="rounded-2xl border-2 border-cyan-500/30 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 shadow-lg shadow-cyan-500/10 overflow-hidden">
                     <div className="px-6 py-4 border-b border-navy-500/30 bg-gradient-to-r from-cyan-500/10 to-blue-500/10">
                       <div className="flex items-center gap-3">
@@ -577,7 +609,7 @@ export const CRMDashboard = () => {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-navy-500/20">
-                          {filteredCities.map((city, index) => (
+                          {geoAnalytics.top_cities.map((city, index) => (
                             <tr
                               key={`${city.state}-${city.city}`}
                               className={`

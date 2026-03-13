@@ -1,12 +1,11 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Search, Phone, CheckCircle, XCircle, Users, BarChart3, X, Filter, Calendar, Globe, Megaphone, UserPlus, Eye } from 'lucide-react'
+import { Search, Phone, CheckCircle, XCircle, Users, BarChart3, X, Filter, Calendar, Globe, Megaphone, UserPlus, Eye, TrendingUp } from 'lucide-react'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 import { ProfileButton } from '../components/ProfileButton'
-import { CreateLeadModal, BulkSelectToolbar, BulkEditModal, LeadPipelineBar, DEFAULT_STAGES } from '../components/crm'
-import type { PipelineStage } from '../components/crm'
+import { CreateLeadModal, BulkSelectToolbar, BulkEditModal } from '../components/crm'
 import { crmApi } from '../services/crmApi'
 import { powerDialerLeadsApi } from '../services/powerDialerLeadsApi'
 import { formatNumber, formatPercent } from '../lib/utils'
@@ -57,10 +56,6 @@ export const CRM = () => {
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [showBulkEditModal, setShowBulkEditModal] = useState(false)
 
-  // Pipeline stage filter
-  const [pipelineStageFilter, setPipelineStageFilter] = useState<string | null>(null)
-  const [metaPipelineStageFilter, setMetaPipelineStageFilter] = useState<string | null>(null)
-
 
   const pageSize = 50
 
@@ -105,7 +100,7 @@ export const CRM = () => {
     try {
       const campaignData = await crmApi.getCampaignROI()
       // Extract unique campaigns with their IDs and names
-      const uniqueCampaigns = campaignData.map(c => ({
+      const uniqueCampaigns = (Array.isArray(campaignData) ? campaignData : []).map(c => ({
         campaign_id: c.campaign_id,
         campaign_name: c.campaign_name
       }))
@@ -147,9 +142,9 @@ export const CRM = () => {
       ])
 
       setAnalytics(analyticsData)
-      setLeads(leadsData.leads)
-      setTotalPages(leadsData.total_pages)
-      setTotalLeads(leadsData.total)
+      setLeads(leadsData?.leads || [])
+      setTotalPages(leadsData?.total_pages || 1)
+      setTotalLeads(leadsData?.total || 0)
     } catch (err) {
       console.error('Error loading CRM data:', err)
       setError('Failed to load CRM data')
@@ -184,13 +179,13 @@ export const CRM = () => {
           campaign_id: metaCampaignFilter || undefined,
           date_from: dateFrom,
           date_to: dateTo,
-        })
+        }).catch(() => null)
       ])
 
       setMetaStats(statsData)
-      setMetaLeads(leadsData.leads)
-      setMetaTotalPages(leadsData.total_pages)
-      setMetaTotalLeads(leadsData.total)
+      setMetaLeads(leadsData?.leads || [])
+      setMetaTotalPages(leadsData?.total_pages || 1)
+      setMetaTotalLeads(leadsData?.total || 0)
     } catch (err) {
       console.error('Error loading Meta leads data:', err)
       setMetaError('Failed to load Meta Ads leads')
@@ -221,84 +216,6 @@ export const CRM = () => {
     if (metaDateRange !== 0) count++
     return count
   }, [debouncedMetaSearchQuery, metaStatusFilter, metaStateFilter, metaCampaignFilter, metaDateRange])
-
-  // Calculate pipeline stages for Google Ads leads
-  const pipelineStages: PipelineStage[] = useMemo(() => {
-    // Map status values to pipeline stages
-    const statusMapping: Record<string, string> = {
-      'new': 'open',
-      'open': 'open',
-      'contacted': 'pending_vob',
-      'pending_vob': 'pending_vob',
-      'vob': 'viable_vob',
-      'viable_vob': 'viable_vob',
-      'qualified': 'pitched',
-      'pitched': 'pitched',
-      'pending_admit': 'pending_admit',
-      'admitted': 'admitted',
-    }
-
-    // Count leads by pipeline stage from loaded leads
-    const stageCounts: Record<string, number> = {
-      open: 0,
-      pending_vob: 0,
-      viable_vob: 0,
-      pitched: 0,
-      pending_admit: 0,
-      admitted: 0,
-    }
-
-    leads.forEach(lead => {
-      const status = (lead.status || 'new').toLowerCase()
-      const pipelineStage = statusMapping[status] || 'open'
-      stageCounts[pipelineStage]++
-    })
-
-    return DEFAULT_STAGES.map(stage => ({
-      ...stage,
-      count: stageCounts[stage.key] || 0,
-    }))
-  }, [leads])
-
-  // Calculate pipeline stages for Meta Ads leads
-  const metaPipelineStages: PipelineStage[] = useMemo(() => {
-    const statusMapping: Record<string, string> = {
-      'new': 'open',
-      'in_progress': 'pending_vob',
-      'attempted': 'pending_vob',
-      'connected': 'viable_vob',
-      'qualified': 'pitched',
-      'not_qualified': 'open',
-      'callback': 'pending_vob',
-      'do_not_call': 'open',
-    }
-
-    const stageCounts: Record<string, number> = {
-      open: 0,
-      pending_vob: 0,
-      viable_vob: 0,
-      pitched: 0,
-      pending_admit: 0,
-      admitted: 0,
-    }
-
-    metaLeads.forEach(lead => {
-      const status = (lead.dialer_status || 'new').toLowerCase()
-      const pipelineStage = statusMapping[status] || 'open'
-      stageCounts[pipelineStage]++
-
-      // Check admitted flag
-      if (lead.admitted) {
-        stageCounts['admitted']++
-        stageCounts[pipelineStage]-- // Remove from previous stage if admitted
-      }
-    })
-
-    return DEFAULT_STAGES.map(stage => ({
-      ...stage,
-      count: Math.max(0, stageCounts[stage.key] || 0),
-    }))
-  }, [metaLeads])
 
   // Clear all filters for Google Ads
   const clearAllFilters = useCallback(() => {
@@ -406,45 +323,6 @@ export const CRM = () => {
     }
   }, [selectedLeadIds])
 
-  // Pipeline stage click handlers
-  const handlePipelineStageClick = useCallback((stageKey: string | null) => {
-    setPipelineStageFilter(stageKey)
-    // Map pipeline stage to status filter
-    if (stageKey) {
-      const stageToStatus: Record<string, string> = {
-        'open': 'new',
-        'pending_vob': 'contacted',
-        'viable_vob': 'vob',
-        'pitched': 'qualified',
-        'pending_admit': 'pending_admit',
-        'admitted': 'admitted',
-      }
-      setStatusFilter(stageToStatus[stageKey] || '')
-    } else {
-      setStatusFilter('')
-    }
-    setCurrentPage(1)
-  }, [])
-
-  const handleMetaPipelineStageClick = useCallback((stageKey: string | null) => {
-    setMetaPipelineStageFilter(stageKey)
-    // Map pipeline stage to dialer status filter
-    if (stageKey) {
-      const stageToStatus: Record<string, string> = {
-        'open': 'new',
-        'pending_vob': 'in_progress',
-        'viable_vob': 'connected',
-        'pitched': 'qualified',
-        'pending_admit': '',
-        'admitted': '',
-      }
-      setMetaStatusFilter(stageToStatus[stageKey] || '')
-    } else {
-      setMetaStatusFilter('')
-    }
-    setMetaCurrentPage(1)
-  }, [])
-
   return (
     <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950">
       {/* Header */}
@@ -486,6 +364,14 @@ export const CRM = () => {
               >
                 <BarChart3 className="w-4 h-4 mr-2" />
                 Dashboard & Analytics
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => navigate('/crm/call-notes-analytics')}
+              >
+                <TrendingUp className="w-4 h-4 mr-2" />
+                Call Notes Analytics
               </Button>
               <ProfileButton />
             </div>
@@ -591,16 +477,9 @@ export const CRM = () => {
           </div>
         )}
 
-        {/* Lead Pipeline Status Bar */}
-        <LeadPipelineBar
-          stages={pipelineStages}
-          selectedStage={pipelineStageFilter}
-          onStageClick={handlePipelineStageClick}
-        />
-
         {/* Filters and Search */}
-        <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 p-6 mb-6 shadow-lg relative overflow-hidden">
-          <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-cyan-500/50 via-blue-500/50 to-purple-500/50"></div>
+        <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 p-3 sm:p-6 mb-6 shadow-lg relative overflow-x-hidden">
+          <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-cyan-500/50 via-blue-500/50 to-purple-500/50 rounded-t-2xl"></div>
 
           <div className="flex items-center gap-2 mb-4">
             <div className="p-2 rounded-lg bg-cyan-500/20 border border-cyan-500/30">
@@ -902,7 +781,7 @@ export const CRM = () => {
 
                     return (
                       <tr
-                        key={`${lead.id}-${index}`}
+                        key={lead.id}
                         className={`
                           transition-all duration-200
                           ${index % 2 === 0 ? 'bg-navy-800/30' : 'bg-navy-800/10'}
@@ -1117,15 +996,8 @@ export const CRM = () => {
               </div>
             )}
 
-            {/* Meta Lead Pipeline Status Bar */}
-            <LeadPipelineBar
-              stages={metaPipelineStages}
-              selectedStage={metaPipelineStageFilter}
-              onStageClick={handleMetaPipelineStageClick}
-            />
-
             {/* Meta Filters */}
-            <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 p-6 mb-6 shadow-lg relative overflow-hidden">
+            <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 p-3 sm:p-6 mb-6 shadow-lg relative overflow-x-hidden">
               <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-purple-500/50 via-pink-500/50 to-fuchsia-500/50"></div>
 
               <div className="flex items-center gap-2 mb-4">
@@ -1364,7 +1236,7 @@ export const CRM = () => {
 
                         return (
                           <tr
-                            key={`${lead.id}-${index}`}
+                            key={lead.id}
                             className={`
                               transition-all duration-200
                               ${index % 2 === 0 ? 'bg-navy-800/30' : 'bg-navy-800/10'}

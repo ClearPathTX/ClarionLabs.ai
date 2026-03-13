@@ -1,4 +1,4 @@
-name: Run Tests
+name: Quality Gates
 
 on:
   push:
@@ -7,8 +7,11 @@ on:
     branches: [ main, develop ]
 
 jobs:
+  # ---------------------------------------------------------------------------
+  # GATE 1: Backend Tests + Coverage Enforcement
+  # ---------------------------------------------------------------------------
   test-backend:
-    name: Test Python Backend
+    name: Backend Tests (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
 
     strategy:
@@ -68,7 +71,7 @@ jobs:
       run: |
         poetry install --with dev,test
 
-    - name: Run tests with pytest
+    - name: Run tests with pytest (coverage >= 60% required)
       env:
         POSTGRES_SERVER: localhost
         POSTGRES_USER: test_user
@@ -85,16 +88,33 @@ jobs:
         ANTHROPIC_API_KEY: test-key
         ALLOWED_ORIGINS: http://localhost:3000
       run: |
-        poetry run pytest Test/ -v --cov=app --cov-report=xml --cov-report=term
+        poetry run pytest Test/ -v \
+          --cov=app \
+          --cov-report=xml \
+          --cov-report=term \
+          --cov-fail-under=60
 
     - name: Upload coverage reports
       uses: codecov/codecov-action@v4
+      if: always()
       with:
         file: ./coverage.xml
         fail_ci_if_error: false
 
+    - name: Post coverage to PR
+      if: github.event_name == 'pull_request' && always()
+      uses: orgoro/coverage@v3.2
+      with:
+        coverageFile: ./coverage.xml
+        token: ${{ secrets.GITHUB_TOKEN }}
+        thresholdAll: 0.60
+      continue-on-error: true
+
+  # ---------------------------------------------------------------------------
+  # GATE 2: Frontend Lint + TypeScript + Build
+  # ---------------------------------------------------------------------------
   test-frontend:
-    name: Test React Frontend
+    name: Frontend Checks
     runs-on: ubuntu-latest
 
     steps:
@@ -112,16 +132,27 @@ jobs:
       working-directory: ./Front_End_UI/clearpath-ui
       run: npm ci
 
-    - name: Run linter
+    - name: Run ESLint
       working-directory: ./Front_End_UI/clearpath-ui
       run: npm run lint
+
+    - name: TypeScript type check
+      working-directory: ./Front_End_UI/clearpath-ui
+      run: npx tsc -b --noEmit
+
+    - name: Run unit tests (Vitest)
+      working-directory: ./Front_End_UI/clearpath-ui
+      run: npm test
 
     - name: Build frontend
       working-directory: ./Front_End_UI/clearpath-ui
       run: npm run build
 
+  # ---------------------------------------------------------------------------
+  # GATE 3: Backend Linting (Black + Flake8) — BLOCKING
+  # ---------------------------------------------------------------------------
   lint-backend:
-    name: Lint Python Code
+    name: Backend Linting
     runs-on: ubuntu-latest
 
     steps:
@@ -149,8 +180,10 @@ jobs:
     - name: Run Flake8 (linter)
       run: |
         poetry run flake8 app/ --max-line-length=120 --extend-ignore=E203,W503
-      continue-on-error: true
 
+  # ---------------------------------------------------------------------------
+  # GATE 4: Security Scan — BLOCKING on CRITICAL/HIGH
+  # ---------------------------------------------------------------------------
   security-scan:
     name: Security Scan
     runs-on: ubuntu-latest
@@ -164,6 +197,16 @@ jobs:
       with:
         scan-type: 'fs'
         scan-ref: '.'
+        format: 'table'
+        severity: 'CRITICAL,HIGH'
+        exit-code: '1'
+
+    - name: Run Trivy (SARIF for GitHub Security tab)
+      if: always()
+      uses: aquasecurity/trivy-action@master
+      with:
+        scan-type: 'fs'
+        scan-ref: '.'
         format: 'sarif'
         output: 'trivy-results.sarif'
         severity: 'CRITICAL,HIGH'
@@ -173,3 +216,174 @@ jobs:
       if: always()
       with:
         sarif_file: 'trivy-results.sarif'
+
+  # ---------------------------------------------------------------------------
+  # GATE 5: Docker Build Verification
+  # ---------------------------------------------------------------------------
+  docker-build:
+    name: Docker Build Check
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+
+    - name: Build backend image (no push)
+      uses: docker/build-push-action@v6
+      with:
+        context: .
+        file: Dockerfile
+        push: false
+        tags: clearpath/backend:ci-test
+        cache-from: type=gha,scope=backend-ci
+        cache-to: type=gha,mode=max,scope=backend-ci
+
+  # ---------------------------------------------------------------------------
+  # GATE 6: Dependency Vulnerability Check (pip-audit)
+  # ---------------------------------------------------------------------------
+  dependency-check:
+    name: Dependency Vulnerability Check
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+
+    - name: Install Poetry
+      run: |
+        curl -sSL https://install.python-poetry.org | python3 -
+        echo "$HOME/.local/bin" >> $GITHUB_PATH
+
+    - name: Export requirements and audit
+      run: |
+        poetry export -f requirements.txt --without-hashes -o requirements.txt
+        pip install pip-audit
+        pip-audit -r requirements.txt --desc --severity critical,high
+      continue-on-error: true
+
+  # ---------------------------------------------------------------------------
+  # GATE 7: E2E Tests (Playwright) — WARNING-ONLY until app bugs are fixed
+  # ---------------------------------------------------------------------------
+  test-e2e:
+    name: E2E Tests (Playwright)
+    runs-on: ubuntu-latest
+    needs: test-frontend
+    container:
+      image: mcr.microsoft.com/playwright:v1.58.2-noble
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Install dependencies
+      working-directory: ./Front_End_UI/clearpath-ui
+      run: npm ci
+
+    - name: Build frontend
+      working-directory: ./Front_End_UI/clearpath-ui
+      env:
+        VITE_API_URL: http://localhost:8000
+        VITE_API_KEY: clearpath-ml-dev-key-2024
+      run: npm run build
+
+    - name: Run Playwright tests
+      working-directory: ./Front_End_UI/clearpath-ui
+      run: npx playwright test --reporter=html,github
+      continue-on-error: true
+
+    - name: Upload Playwright report
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: playwright-report
+        path: Front_End_UI/clearpath-ui/playwright-report/
+        retention-days: 14
+
+    - name: Upload test videos (failures only)
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: playwright-videos
+        path: Front_End_UI/clearpath-ui/test-results/**/*.webm
+        retention-days: 7
+        if-no-files-found: ignore
+
+    - name: Upload failure screenshots
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: playwright-screenshots
+        path: Front_End_UI/clearpath-ui/test-results/**/*.png
+        retention-days: 7
+        if-no-files-found: ignore
+
+  # ---------------------------------------------------------------------------
+  # FINAL: All Gates Must Pass
+  # ---------------------------------------------------------------------------
+  all-gates-pass:
+    name: All Quality Gates
+    runs-on: ubuntu-latest
+    if: always()
+    needs:
+      - test-backend
+      - test-frontend
+      - lint-backend
+      - security-scan
+      - docker-build
+      - dependency-check
+      - test-e2e
+
+    steps:
+    - name: Check gate results
+      run: |
+        echo "== Quality Gate Results =="
+        echo "Backend Tests:    ${{ needs.test-backend.result }}"
+        echo "Frontend Checks:  ${{ needs.test-frontend.result }}"
+        echo "Backend Linting:  ${{ needs.lint-backend.result }}"
+        echo "Security Scan:    ${{ needs.security-scan.result }}"
+        echo "Docker Build:     ${{ needs.docker-build.result }}"
+        echo "Dep Vuln Check:   ${{ needs.dependency-check.result }}"
+        echo "E2E Tests:        ${{ needs.test-e2e.result }}"
+        echo "========================="
+
+        # These gates are BLOCKING — any failure stops the merge
+        if [ "${{ needs.test-backend.result }}" != "success" ]; then
+          echo "BLOCKED: Backend tests failed"
+          exit 1
+        fi
+        if [ "${{ needs.test-frontend.result }}" != "success" ]; then
+          echo "BLOCKED: Frontend checks failed"
+          exit 1
+        fi
+        if [ "${{ needs.lint-backend.result }}" != "success" ]; then
+          echo "BLOCKED: Backend linting failed"
+          exit 1
+        fi
+        if [ "${{ needs.security-scan.result }}" != "success" ]; then
+          echo "BLOCKED: Security scan found critical/high vulnerabilities"
+          exit 1
+        fi
+        if [ "${{ needs.docker-build.result }}" != "success" ]; then
+          echo "BLOCKED: Docker build failed"
+          exit 1
+        fi
+
+        # Dependency check is WARNING-only for now
+        if [ "${{ needs.dependency-check.result }}" != "success" ]; then
+          echo "WARNING: Dependency vulnerability check had issues (non-blocking)"
+        fi
+
+        # E2E tests are WARNING-only until remaining app bugs are fixed (62 known failures)
+        if [ "${{ needs.test-e2e.result }}" != "success" ]; then
+          echo "WARNING: E2E tests had failures — check Playwright report artifact for details (non-blocking)"
+        fi
+
+        echo "All quality gates passed!"

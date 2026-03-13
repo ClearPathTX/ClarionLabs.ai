@@ -11,7 +11,7 @@ Enhance the ClearPath ML Analytics Dashboard with a comprehensive **Campaign Det
 - **Limited Details**: Shows only basic metrics + time series chart
 - **Data Sources**:
   - KPIs from `crm_enhancement` table (237 rows)
-  - Campaign data from `google_ads_data` table (360 rows)
+  - Campaign data from `ad_group_performance` table (360 rows)
   - Time series aggregations
 
 ### Available Rich Data (Not Currently Utilized)
@@ -245,7 +245,7 @@ leads = db.query(CRMEnhancement).filter(
 
 **Time Series Query**:
 ```python
-# Daily aggregation joining google_ads_data and crm_enhancement
+# Daily aggregation joining ad_group_performance and crm_enhancement
 # Group by date, aggregate all metrics
 ```
 
@@ -824,7 +824,7 @@ export interface CampaignDetailResponse {
 - Keywords: `keyword_performance` table (27,339 rows)
 - Calls: `call_level_data` table (458 rows)
 - Leads: `crm_enhancement` table (237 rows)
-- Campaigns: `google_ads_data` table (360 rows)
+- Campaigns: `ad_group_performance` table (360 rows)
 
 ---
 

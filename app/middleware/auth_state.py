@@ -12,12 +12,9 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from jose import JWTError, jwt
 
-from app.core.config import settings
-
-
-# JWT Configuration (same as security.py)
-SECRET_KEY = settings.SECRET_KEY if hasattr(settings, 'SECRET_KEY') else "your-secret-key-change-this-in-production"
-ALGORITHM = "HS256"
+# JWT Configuration - Import from security.py to ensure consistent validation
+# SECURITY: If SECRET_KEY is misconfigured, security.py will fail at import time
+from app.core.security import SECRET_KEY, ALGORITHM
 
 
 class AuthStateMiddleware(BaseHTTPMiddleware):
@@ -29,8 +26,9 @@ class AuthStateMiddleware(BaseHTTPMiddleware):
     """
 
     async def dispatch(self, request: Request, call_next):
-        # Initialize user_id as None
+        # Initialize user_id and cached JWT payload as None
         request.state.user_id = None
+        request.state.jwt_payload = None
 
         # Try to extract user_id from Authorization header
         auth_header = request.headers.get("authorization")
@@ -46,6 +44,7 @@ class AuthStateMiddleware(BaseHTTPMiddleware):
                 user_id = payload.get("sub")
                 if user_id is not None:
                     request.state.user_id = user_id
+                    request.state.jwt_payload = payload
                     logger.debug(f"AuthStateMiddleware: Set user_id={user_id}")
             except JWTError as e:
                 # Token is invalid, but we don't block - let auth dependency handle it

@@ -88,7 +88,7 @@ def check_database():
                 print("=" * 70)
 
                 # Tables we're interested in
-                key_tables = ['keyword_performance', 'call_level_data', 'crm_enhancement', 'google_ads_data']
+                key_tables = ['keyword_performance', 'call_level_data', 'crm_enhancement', 'ad_group_performance']
 
                 for table_name in key_tables:
                     # Check if table exists

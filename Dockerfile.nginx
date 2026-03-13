@@ -1,0 +1,12 @@
+FROM nginx:alpine
+
+# Copy the ECS-specific nginx config (API-only, no frontend routing)
+# Frontend is served by CloudFront + S3
+COPY nginx/nginx-ecs.conf /etc/nginx/nginx.conf
+
+EXPOSE 80
+
+HEALTHCHECK --interval=10s --timeout=5s --retries=3 \
+    CMD wget --no-verbose --tries=1 --spider http://127.0.0.1/health || exit 1
+
+CMD ["nginx", "-g", "daemon off;"]

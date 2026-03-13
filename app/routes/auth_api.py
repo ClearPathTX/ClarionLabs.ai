@@ -3,14 +3,14 @@ Authentication API routes for user registration, login, and token management
 """
 from datetime import datetime, timedelta
 from typing import Optional, List
-from fastapi import APIRouter, Depends, HTTPException, status, Request
+from fastapi import APIRouter, Depends, HTTPException, status, Request, Query
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 from loguru import logger
 
-from app.db.session import get_app_db
-from app.models.sqlalchemy_models import User, FacilityService, Organization, OrganizationMember
-from app.models.saas_models import SaaSUser
+from app.db.session import get_db
+from app.models.sqlalchemy_models import User, FacilityService
+
 from app.core.saas_security import (
     verify_password as verify_saas_password,
     create_saas_access_token,
@@ -23,10 +23,13 @@ from app.core.security import (
     get_current_user,
     get_current_active_user,
     create_password_reset_token,
-    decode_password_reset_token
+    decode_password_reset_token,
+    decode_access_token,
+    revoke_token
 )
 from app.services.email_service import email_service
-from app.services.security_service import SecurityService, clear_failed_logins
+from app.services.security_service import SecurityService, clear_failed_logins, is_ip_blocked
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -57,6 +60,8 @@ class UserResponse(BaseModel):
     full_name: Optional[str]
     is_active: bool
     role: str = "admin"
+    allowed_campaign_ids: Optional[list] = None
+    allowed_customer_ids: Optional[list] = None
     created_at: datetime
     last_login: Optional[datetime]
 
@@ -95,7 +100,7 @@ class ResetPasswordRequest(BaseModel):
 @router.post("/register", response_model=Token, status_code=status.HTTP_201_CREATED)
 async def register(
     user_data: UserRegister,
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Register a new user account.
@@ -164,7 +169,7 @@ async def register(
 async def login(
     request: Request,
     credentials: UserLogin,
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Authenticate user and return JWT token.
@@ -183,12 +188,23 @@ async def login(
     try:
         logger.info(f"Login attempt for email: {credentials.email}")
 
-        # First, try to find user in internal users table
+        # Look up user in unified users table (handles both internal and SaaS users)
         user = db.query(User).filter(User.email == credentials.email).first()
 
         if user:
-            # INTERNAL USER LOGIN
-            logger.info(f"Internal user found: {user.email} (ID: {user.id})")
+            user_type = getattr(user, 'user_type', 'internal')
+            logger.info(f"User found: {user.email} (ID: {user.id}, type: {user_type})")
+
+            # Check if account is locked (progressive lockout)
+            is_locked, seconds_remaining = SecurityService.is_account_locked(user.id)
+            if is_locked:
+                minutes = max(1, seconds_remaining // 60)
+                logger.warning(f"Login attempt for locked account: {credentials.email} ({seconds_remaining}s remaining)")
+                raise HTTPException(
+                    status_code=status.HTTP_423_LOCKED,
+                    detail=f"Account temporarily locked. Try again in {minutes} minute{'s' if minutes != 1 else ''}.",
+                    headers={"Retry-After": str(seconds_remaining)},
+                )
 
             # Verify password
             if not verify_password(credentials.password, user.hashed_password):
@@ -196,6 +212,28 @@ async def login(
                 SecurityService.log_failed_login_event(
                     db, ip_address, credentials.email, user_agent, user.id
                 )
+
+                # Check if this failure triggered a lockout
+                is_locked, seconds_remaining = SecurityService.is_account_locked(user.id)
+                if is_locked:
+                    # Send lockout notification email
+                    try:
+                        email_service.send_account_lockout_email(
+                            to_email=user.email,
+                            user_name=user.full_name or user.email,
+                            lockout_minutes=max(1, seconds_remaining // 60),
+                            ip_address=ip_address,
+                        )
+                    except Exception as email_err:
+                        logger.warning(f"Failed to send lockout email: {email_err}")
+
+                    minutes = max(1, seconds_remaining // 60)
+                    raise HTTPException(
+                        status_code=status.HTTP_423_LOCKED,
+                        detail=f"Account temporarily locked after too many failed attempts. Try again in {minutes} minute{'s' if minutes != 1 else ''}.",
+                        headers={"Retry-After": str(seconds_remaining)},
+                    )
+
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Incorrect email or password",
@@ -209,113 +247,63 @@ async def login(
                     detail="Inactive user account"
                 )
 
-            # Clear failed login attempts on successful login
-            clear_failed_logins(ip_address)
+            # Clear failed login attempts on successful login (IP + account)
+            clear_failed_logins(ip_address, user.id)
 
             # Update last login
             user.last_login = datetime.utcnow()
             db.commit()
 
-            logger.info(f"Internal user logged in: {user.email} (ID: {user.id})")
-
-            # Create internal access token
-            access_token_expires = timedelta(days=7)
-            access_token = create_access_token(
-                data={"sub": user.id, "email": user.email},
-                expires_delta=access_token_expires
-            )
-
-            # Look up user's organization membership
-            org_info = None
-            membership = db.query(OrganizationMember).filter(
-                OrganizationMember.user_id == user.id,
-                OrganizationMember.status == 'active'
-            ).first()
-            if membership:
-                org = db.query(Organization).filter(Organization.id == membership.organization_id).first()
-                if org:
-                    org_info = {
-                        "id": str(org.id),
-                        "name": org.name,
-                        "slug": org.slug,
-                        "org_type": org.org_type,
-                        "member_role": membership.role,
-                    }
-
-            return Token(
-                access_token=access_token,
-                token_type="bearer",
-                expires_in=int(access_token_expires.total_seconds()),
-                user={
-                    "id": user.id,
-                    "email": user.email,
-                    "full_name": user.full_name,
-                    "is_active": user.is_active,
-                    "role": getattr(user, 'role', 'admin'),
-                    "organization": org_info,
-                },
-                user_type="internal"
-            )
-
-        # Not found in internal users, check SaaS users
-        saas_user = db.query(SaaSUser).filter(SaaSUser.email == credentials.email).first()
-
-        if saas_user:
-            # SAAS USER LOGIN
-            logger.info(f"SaaS user found: {saas_user.email} (ID: {saas_user.id})")
-
-            # Verify password
-            if not verify_saas_password(credentials.password, saas_user.hashed_password):
-                logger.warning(f"Password verification failed for SaaS user: {credentials.email}")
-                SecurityService.log_failed_login_event(
-                    db, ip_address, credentials.email, user_agent
+            if user_type == 'saas':
+                # SaaS user — 30-minute token with type: saas_access
+                logger.info(f"SaaS user logged in: {user.email} (ID: {user.id})")
+                access_token = create_saas_access_token(
+                    user_id=user.id,
+                    email=user.email
                 )
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Incorrect email or password",
-                    headers={"WWW-Authenticate": "Bearer"},
+                full_name = ' '.join(filter(None, [
+                    getattr(user, 'first_name', None),
+                    getattr(user, 'last_name', None)
+                ])) or user.full_name or ''
+
+                return Token(
+                    access_token=access_token,
+                    token_type="bearer",
+                    expires_in=SAAS_TOKEN_EXPIRE_MINUTES * 60,
+                    user={
+                        "id": user.id,
+                        "email": user.email,
+                        "full_name": full_name,
+                        "is_active": user.is_active,
+                        "role": "saas_user",
+                        "company_name": getattr(user, 'company_name', None),
+                    },
+                    user_type="saas"
+                )
+            else:
+                # Internal user — 7-day token
+                logger.info(f"Internal user logged in: {user.email} (ID: {user.id})")
+                access_token_expires = timedelta(days=7)
+                access_token = create_access_token(
+                    data={"sub": user.id, "email": user.email},
+                    expires_delta=access_token_expires
                 )
 
-            # Check if user is active
-            if not saas_user.is_active:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Inactive user account"
+                return Token(
+                    access_token=access_token,
+                    token_type="bearer",
+                    expires_in=int(access_token_expires.total_seconds()),
+                    user={
+                        "id": user.id,
+                        "email": user.email,
+                        "full_name": user.full_name,
+                        "is_active": user.is_active,
+                        "role": getattr(user, 'role', 'admin'),
+                    },
+                    user_type="internal"
                 )
 
-            # Clear failed login attempts
-            clear_failed_logins(ip_address)
-
-            # Update last login
-            saas_user.last_login = datetime.utcnow()
-            db.commit()
-
-            logger.info(f"SaaS user logged in: {saas_user.email} (ID: {saas_user.id})")
-
-            # Create SaaS access token (with type: saas_access)
-            access_token = create_saas_access_token(
-                user_id=str(saas_user.id),
-                email=saas_user.email
-            )
-
-            return Token(
-                access_token=access_token,
-                token_type="bearer",
-                expires_in=SAAS_TOKEN_EXPIRE_MINUTES * 60,
-                user={
-                    "id": str(saas_user.id),
-                    "email": saas_user.email,
-                    "full_name": f"{saas_user.first_name or ''} {saas_user.last_name or ''}".strip(),
-                    "is_active": saas_user.is_active,
-                    "role": "saas_user",
-                    "company_name": saas_user.company_name,
-                    "subscription_tier": saas_user.subscription_tier,
-                    "subscription_status": saas_user.subscription_status
-                },
-                user_type="saas"
-            )
-
-        # User not found in either table
+        # User not found
         logger.warning(f"User not found in any table: {credentials.email}")
         SecurityService.log_failed_login_event(
             db, ip_address, credentials.email, user_agent
@@ -351,7 +339,7 @@ async def get_current_user_info(
 async def update_current_user(
     full_name: Optional[str] = None,
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Update current user's profile information.
@@ -379,7 +367,7 @@ async def update_current_user(
 async def change_password(
     password_data: PasswordChange,
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Change current user's password.
@@ -392,14 +380,21 @@ async def change_password(
                 detail="Current password is incorrect"
             )
 
-        # Update password
+        # Update password and invalidate all existing tokens
         current_user.hashed_password = get_password_hash(password_data.new_password)
         current_user.updated_at = datetime.utcnow()
+        current_user.tokens_invalidated_at = datetime.utcnow()  # Invalidate all previous tokens
         db.commit()
 
-        logger.info(f"Password changed for user: {current_user.email}")
+        logger.info(f"Password changed for user: {current_user.email} - all tokens invalidated")
 
-        return {"message": "Password changed successfully"}
+        # Return a new token so current session stays logged in
+        new_token = create_access_token(data={"sub": current_user.id})
+        return {
+            "message": "Password changed successfully",
+            "access_token": new_token,
+            "token_type": "bearer"
+        }
 
     except HTTPException:
         raise
@@ -414,13 +409,37 @@ async def change_password(
 
 @router.post("/logout")
 async def logout(
-    current_user: User = Depends(get_current_active_user)
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db)
 ):
     """
-    Logout endpoint (client should discard the JWT token).
-    Since JWTs are stateless, the client is responsible for deleting the token.
+    Logout endpoint - revokes the current JWT token.
+
+    The token is added to a revocation list, preventing its future use.
+    Client should also discard the token locally.
     """
-    logger.info(f"User logged out: {current_user.email}")
+    # Extract and decode the token to get jti
+    auth_header = request.headers.get("authorization", "")
+    if auth_header.startswith("Bearer "):
+        token = auth_header[7:]
+        try:
+            payload = decode_access_token(token)
+            jti = payload.get("jti")
+            exp = payload.get("exp")
+
+            if jti:
+                # Convert exp timestamp to datetime
+                expires_at = datetime.utcfromtimestamp(exp) if exp else datetime.utcnow()
+                revoke_token(db, jti, current_user.id, expires_at, reason="logout")
+                logger.info(f"User logged out and token revoked: {current_user.email} (jti: {jti})")
+            else:
+                # Legacy token without jti - just log the logout
+                logger.info(f"User logged out (legacy token, no jti): {current_user.email}")
+        except Exception as e:
+            # If we can't decode, still log the logout
+            logger.warning(f"User logged out but couldn't revoke token: {current_user.email}, error: {e}")
+
     return {"message": "Successfully logged out"}
 
 
@@ -431,7 +450,7 @@ async def logout(
 @router.post("/forgot-password", response_model=ForgotPasswordResponse)
 async def forgot_password(
     request: ForgotPasswordRequest,
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Request a password reset email.
@@ -473,7 +492,7 @@ async def forgot_password(
 @router.post("/validate-reset-token", response_model=ValidateResetTokenResponse)
 async def validate_reset_token(
     request: ValidateResetTokenRequest,
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Validate a password reset token before showing the reset form.
@@ -503,7 +522,7 @@ async def validate_reset_token(
 @router.post("/reset-password", response_model=ForgotPasswordResponse)
 async def reset_password(
     request: ResetPasswordRequest,
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Reset password using a valid reset token.
@@ -530,12 +549,13 @@ async def reset_password(
                 detail="Invalid or expired reset token"
             )
 
-        # Update password
+        # Update password and invalidate all existing tokens
         user.hashed_password = get_password_hash(request.new_password)
         user.updated_at = datetime.utcnow()
+        user.tokens_invalidated_at = datetime.utcnow()  # Invalidate all previous tokens
         db.commit()
 
-        logger.info(f"Password reset successful for user: {user.email}")
+        logger.info(f"Password reset successful for user: {user.email} - all tokens invalidated")
 
         # Send confirmation email
         email_service.send_password_changed_email(user.email, user.full_name)
@@ -556,7 +576,7 @@ async def reset_password(
 @router.delete("/me")
 async def delete_account(
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Delete current user's account and all associated data.
@@ -612,46 +632,20 @@ class FacilitySettingsResponse(BaseModel):
 
 @router.get("/facility-settings", response_model=FacilitySettingsResponse)
 async def get_facility_settings(
-    current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    current_user: User = Depends(get_current_active_user)
 ):
     """
-    Get facility/provider settings for insurance eligibility checks.
-    Reads from the user's Organization record.
+    Get current user's facility/provider settings for insurance eligibility checks.
     """
-    # Look up user's organization
-    membership = db.query(OrganizationMember).filter(
-        OrganizationMember.user_id == current_user.id,
-        OrganizationMember.status == 'active'
-    ).first()
-
-    if not membership:
-        return FacilitySettingsResponse(is_configured=False)
-
-    org = db.query(Organization).filter(Organization.id == membership.organization_id).first()
-    if not org:
-        return FacilitySettingsResponse(is_configured=False)
-
-    # Map Organization fields to facility settings response
-    # org.address is JSONB: {street, city, state, zip, country}
-    facility_address = None
-    if org.address:
-        addr = org.address
-        parts = [addr.get('street', ''), addr.get('city', ''), addr.get('state', ''), addr.get('zip', '')]
-        facility_address = ', '.join(p for p in parts if p)
-
-    # Service codes stored in org.settings JSONB
-    service_codes = (org.settings or {}).get('facility_service_codes')
-
     return FacilitySettingsResponse(
-        facility_name=org.name,
-        facility_npi=org.npi,
-        facility_taxonomy=org.taxonomy_code,
-        facility_address=facility_address,
-        facility_phone=org.phone,
-        facility_tax_id=org.tax_id,
-        facility_service_codes=service_codes,
-        is_configured=bool(org.npi)
+        facility_name=current_user.facility_name,
+        facility_npi=current_user.facility_npi,
+        facility_taxonomy=current_user.facility_taxonomy,
+        facility_address=current_user.facility_address,
+        facility_phone=current_user.facility_phone,
+        facility_tax_id=current_user.facility_tax_id,
+        facility_service_codes=current_user.facility_service_codes,
+        is_configured=bool(current_user.facility_npi)
     )
 
 
@@ -659,11 +653,10 @@ async def get_facility_settings(
 async def update_facility_settings(
     settings: FacilitySettings,
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
-    Update facility/provider settings for insurance eligibility checks.
-    Now writes to the Organization record instead of User fields.
+    Update current user's facility/provider settings for insurance eligibility checks.
 
     These settings are used when making eligibility requests to insurance payers.
     The NPI (National Provider Identifier) is required for accurate network status checks.
@@ -676,72 +669,39 @@ async def update_facility_settings(
     - 323P00000X: Psychiatric Residential Treatment Facility
     """
     try:
-        # Look up user's organization
-        membership = db.query(OrganizationMember).filter(
-            OrganizationMember.user_id == current_user.id,
-            OrganizationMember.status == 'active'
-        ).first()
-
-        if not membership:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="User is not a member of any organization"
-            )
-
-        org = db.query(Organization).filter(Organization.id == membership.organization_id).first()
-        if not org:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Organization not found"
-            )
-
-        # Update Organization fields
+        # Update fields if provided
         if settings.facility_name is not None:
-            org.name = settings.facility_name
+            current_user.facility_name = settings.facility_name
         if settings.facility_npi is not None:
-            org.npi = settings.facility_npi
+            current_user.facility_npi = settings.facility_npi
         if settings.facility_taxonomy is not None:
-            org.taxonomy_code = settings.facility_taxonomy
+            current_user.facility_taxonomy = settings.facility_taxonomy
         if settings.facility_address is not None:
-            # Store as JSONB with parsed address (simple string for now)
-            org.address = {"street": settings.facility_address}
+            current_user.facility_address = settings.facility_address
         if settings.facility_phone is not None:
-            org.phone = settings.facility_phone
+            current_user.facility_phone = settings.facility_phone
         if settings.facility_tax_id is not None:
-            org.tax_id = settings.facility_tax_id
+            current_user.facility_tax_id = settings.facility_tax_id
         if settings.facility_service_codes is not None:
-            # Store in org.settings JSONB
-            org_settings = org.settings or {}
-            org_settings['facility_service_codes'] = settings.facility_service_codes
-            org.settings = org_settings
+            current_user.facility_service_codes = settings.facility_service_codes
 
+        current_user.updated_at = datetime.utcnow()
         db.commit()
-        db.refresh(org)
+        db.refresh(current_user)
 
-        logger.info(f"Facility settings updated for org: {org.name} by user: {current_user.email}")
-
-        # Build response
-        facility_address = None
-        if org.address:
-            addr = org.address
-            parts = [addr.get('street', ''), addr.get('city', ''), addr.get('state', ''), addr.get('zip', '')]
-            facility_address = ', '.join(p for p in parts if p)
-
-        service_codes = (org.settings or {}).get('facility_service_codes')
+        logger.info(f"Facility settings updated for user: {current_user.email}")
 
         return FacilitySettingsResponse(
-            facility_name=org.name,
-            facility_npi=org.npi,
-            facility_taxonomy=org.taxonomy_code,
-            facility_address=facility_address,
-            facility_phone=org.phone,
-            facility_tax_id=org.tax_id,
-            facility_service_codes=service_codes,
-            is_configured=bool(org.npi)
+            facility_name=current_user.facility_name,
+            facility_npi=current_user.facility_npi,
+            facility_taxonomy=current_user.facility_taxonomy,
+            facility_address=current_user.facility_address,
+            facility_phone=current_user.facility_phone,
+            facility_tax_id=current_user.facility_tax_id,
+            facility_service_codes=current_user.facility_service_codes,
+            is_configured=bool(current_user.facility_npi)
         )
 
-    except HTTPException:
-        raise
     except Exception as e:
         db.rollback()
         logger.error(f"Error updating facility settings: {e}")
@@ -809,15 +769,17 @@ DEFAULT_SERVICES = [
 
 @router.get("/facility-services", response_model=List[FacilityServiceResponse])
 async def get_facility_services(
+    limit: int = Query(100, ge=1, le=500, description="Maximum services to return"),
+    offset: int = Query(0, ge=0, description="Number of services to skip"),
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
-    Get all facility services with rates for the current user.
+    Get all facility services with rates for the current user with pagination.
     """
     services = db.query(FacilityService).filter(
         FacilityService.user_id == current_user.id
-    ).order_by(FacilityService.service_category, FacilityService.service_name).all()
+    ).order_by(FacilityService.service_category, FacilityService.service_name).offset(offset).limit(limit).all()
 
     return [FacilityServiceResponse.model_validate(s) for s in services]
 
@@ -826,7 +788,7 @@ async def get_facility_services(
 async def create_facility_service(
     service: FacilityServiceCreate,
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Create a new facility service with rate.
@@ -872,7 +834,7 @@ async def update_facility_service(
     service_id: str,
     update: FacilityServiceUpdate,
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Update a facility service.
@@ -912,7 +874,7 @@ async def update_facility_service(
 async def delete_facility_service(
     service_id: str,
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Delete a facility service.
@@ -934,7 +896,7 @@ async def delete_facility_service(
 @router.post("/facility-services/initialize-defaults")
 async def initialize_default_services(
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Initialize default behavioral health services for a facility.
@@ -1021,7 +983,7 @@ def require_admin(current_user: User = Depends(get_current_active_user)) -> User
 async def create_rep_account(
     rep_data: CreateRepAccount,
     current_user: User = Depends(require_admin),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Create a new rep account (admin only).
@@ -1076,13 +1038,15 @@ async def create_rep_account(
 
 @router.get("/reps", response_model=List[RepAccountResponse])
 async def list_rep_accounts(
+    limit: int = Query(100, ge=1, le=500, description="Maximum reps to return"),
+    offset: int = Query(0, ge=0, description="Number of reps to skip"),
     current_user: User = Depends(require_admin),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
-    List all rep accounts (admin only).
+    List all rep accounts (admin only) with pagination.
     """
-    reps = db.query(User).filter(User.role == 'rep').all()
+    reps = db.query(User).filter(User.role == 'rep').offset(offset).limit(limit).all()
     return [
         RepAccountResponse(
             id=rep.id,
@@ -1100,7 +1064,7 @@ async def list_rep_accounts(
 async def get_rep_account(
     rep_id: int,
     current_user: User = Depends(require_admin),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get a specific rep account (admin only).
@@ -1124,7 +1088,7 @@ async def update_rep_account(
     rep_id: int,
     update: UpdateRepAccount,
     current_user: User = Depends(require_admin),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Update a rep account (admin only).
@@ -1160,7 +1124,7 @@ async def update_rep_account(
 async def delete_rep_account(
     rep_id: int,
     current_user: User = Depends(require_admin),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Delete a rep account (admin only).

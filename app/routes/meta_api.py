@@ -6,17 +6,17 @@ Uses existing tables: meta_ads_campaigns, meta_ads_ads, meta_ads_insights_daily,
 from datetime import datetime, timedelta, date
 from typing import List, Optional, Dict, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from loguru import logger
 from pydantic import BaseModel
 from sqlalchemy import func, distinct, case, and_, desc, cast, Date, Integer
 from sqlalchemy.orm import Session
 
-from app.core.security import get_current_user, get_current_organization, OrganizationContext
-from app.db.session import get_marketing_db, get_app_db, set_rls_context
+from app.core.security import get_current_user
+from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     User,
-    MetaAdsAccount,
+    OrganizationMetaAdsAccount,
     MetaAdsCampaign,
     MetaAdsAdSet,
     MetaAdsAd,
@@ -25,6 +25,8 @@ from app.models.sqlalchemy_models import (
     MetaAdsInsightsDaily,
     MetaAdsInsightsDemographics
 )
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.schemas.meta_jsonb import extract_leads_from_actions
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 router = APIRouter(prefix="/meta", tags=["Meta Ads Dashboard"])
@@ -170,28 +172,26 @@ def get_date_range(days: int = 30, start_date: Optional[str] = None, end_date: O
     return start, end
 
 
-def extract_leads_from_actions(actions) -> int:
-    """Extract lead count from actions JSONB field"""
-    if not actions:
-        return 0
-    if isinstance(actions, list):
-        for action in actions:
-            if action.get('action_type') in ['lead', 'leadgen', 'omni_lead_gen', 'onsite_conversion.lead_grouped']:
-                return int(action.get('value', 0))
-    return 0
 
 
 async def get_user_or_none(
+    request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
-    app_db: Session = Depends(get_app_db)
+    app_db: Session = Depends(get_db)
 ) -> Optional[User]:
     """Get current user if authenticated, or None for API key auth"""
     if credentials:
         try:
-            user = await get_current_user(credentials, app_db)
+            user = await get_current_user(request=request, credentials=credentials, db=app_db)
             return user
-        except:
-            pass
+        except HTTPException:
+            # Token invalid or expired - user not authenticated
+            logger.debug("User authentication failed: invalid or expired token")
+            return None
+        except Exception as e:
+            # Unexpected error - log it but don't crash
+            logger.warning(f"Unexpected error during user authentication: {e}")
+            return None
     return None
 
 
@@ -201,15 +201,15 @@ async def get_user_or_none(
 
 @router.get("/accounts", response_model=List[MetaAccountResponse])
 async def get_meta_accounts(
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get all Meta Ads accounts with summary stats"""
     try:
         # Get accounts with campaign counts and spend
         results = db.query(
-            MetaAdsAccount.account_id,
-            MetaAdsAccount.name,
-            MetaAdsAccount.currency,
+            OrganizationMetaAdsAccount.account_id,
+            OrganizationMetaAdsAccount.account_name,
             func.count(distinct(MetaAdsCampaign.campaign_id)).label('campaign_count'),
             func.coalesce(func.sum(MetaAdsInsightsDaily.spend), 0).label('total_spend'),
             func.coalesce(
@@ -224,16 +224,18 @@ async def get_meta_accounts(
                     )
                 ), 0
             ).label('total_leads')
+        ).filter(
+            OrganizationMetaAdsAccount.organization_id == ctx.org_id,
+            OrganizationMetaAdsAccount.is_active == True
         ).outerjoin(
             MetaAdsCampaign,
-            MetaAdsAccount.account_id == MetaAdsCampaign.account_id
+            OrganizationMetaAdsAccount.account_id == MetaAdsCampaign.account_id
         ).outerjoin(
             MetaAdsInsightsDaily,
             MetaAdsCampaign.campaign_id == MetaAdsInsightsDaily.campaign_id
         ).group_by(
-            MetaAdsAccount.account_id,
-            MetaAdsAccount.name,
-            MetaAdsAccount.currency
+            OrganizationMetaAdsAccount.account_id,
+            OrganizationMetaAdsAccount.account_name,
         ).order_by(
             desc('total_spend')
         ).all()
@@ -242,8 +244,8 @@ async def get_meta_accounts(
         for row in results:
             accounts.append(MetaAccountResponse(
                 account_id=row.account_id,
-                name=row.name or f"Account {row.account_id}",
-                currency=row.currency,
+                name=row.account_name or f"Account {row.account_id}",
+                currency=None,
                 campaign_count=row.campaign_count or 0,
                 total_spend=float(row.total_spend or 0),
                 total_leads=int(row.total_leads or 0)
@@ -262,8 +264,9 @@ async def get_meta_kpis(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db),
-    user: Optional[User] = Depends(get_user_or_none)
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_user_or_none),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get Meta Ads KPI metrics with trends"""
     try:
@@ -271,8 +274,8 @@ async def get_meta_kpis(
         prev_start = start - (end - start)
 
         # Base query filter
-        base_filter = [MetaAdsInsightsDaily.date.between(start, end)]
-        prev_filter = [MetaAdsInsightsDaily.date.between(prev_start, start - timedelta(days=1))]
+        base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(start, end)]
+        prev_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(prev_start, start - timedelta(days=1))]
 
         if account_id:
             base_filter.append(MetaAdsInsightsDaily.account_id == account_id)
@@ -307,7 +310,8 @@ async def get_meta_kpis(
         impressions = sum(int(r.impressions or 0) for r in current_data)
         clicks = sum(int(r.clicks or 0) for r in current_data)
         reach = sum(int(r.reach or 0) for r in current_data)
-        frequency = sum(float(r.frequency or 0) for r in current_data) / max(len(current_data), 1)
+        # Frequency = impressions / reach (correct mathematical formula)
+        frequency = impressions / reach if reach > 0 else 0
         leads = sum(extract_leads_from_actions(r.actions) for r in current_data)
 
         # Aggregate previous period
@@ -315,18 +319,20 @@ async def get_meta_kpis(
         prev_impressions = sum(int(r.impressions or 0) for r in prev_data)
         prev_clicks = sum(int(r.clicks or 0) for r in prev_data)
         prev_reach = sum(int(r.reach or 0) for r in prev_data)
+        prev_frequency = prev_impressions / prev_reach if prev_reach > 0 else 0
         prev_leads = sum(extract_leads_from_actions(r.actions) for r in prev_data)
 
-        # Build daily aggregates for trends
+        # Build daily aggregates for trends (including reach for proper frequency calculation)
         daily_data = {}
         for row in current_data:
             d = row.date
             if d not in daily_data:
-                daily_data[d] = {'spend': 0, 'impressions': 0, 'clicks': 0, 'leads': 0}
+                daily_data[d] = {'spend': 0, 'impressions': 0, 'clicks': 0, 'leads': 0, 'reach': 0}
             daily_data[d]['spend'] += float(row.spend or 0)
             daily_data[d]['impressions'] += int(row.impressions or 0)
             daily_data[d]['clicks'] += int(row.clicks or 0)
             daily_data[d]['leads'] += extract_leads_from_actions(row.actions)
+            daily_data[d]['reach'] += int(row.reach or 0)
 
         # Sort by date and get last 7 days
         sorted_dates = sorted(daily_data.keys())[-7:]
@@ -350,6 +356,13 @@ async def get_meta_kpis(
         impressions_trend = [daily_data[d]['impressions'] for d in sorted_dates]
         clicks_trend = [daily_data[d]['clicks'] for d in sorted_dates]
         ctr_trend = [(daily_data[d]['clicks'] / max(daily_data[d]['impressions'], 1) * 100) for d in sorted_dates]
+        # Real reach trend from daily data
+        reach_trend = [daily_data[d]['reach'] for d in sorted_dates]
+        # Real frequency trend: impressions / reach per day
+        frequency_trend = [
+            daily_data[d]['impressions'] / max(daily_data[d]['reach'], 1)
+            for d in sorted_dates
+        ]
 
         return MetaKPIResponse(
             spend=MetaKPIData(
@@ -385,12 +398,12 @@ async def get_meta_kpis(
             reach=MetaKPIData(
                 value=reach,
                 delta=calc_delta(reach, prev_reach),
-                trend=impressions_trend  # Use impressions as proxy for reach trend
+                trend=reach_trend  # Now using real reach data
             ),
             frequency=MetaKPIData(
                 value=frequency,
-                delta=0,
-                trend=[1.0] * len(sorted_dates)
+                delta=calc_delta(frequency, prev_frequency),
+                trend=frequency_trend  # Now using real frequency data
             )
         )
     except Exception as e:
@@ -405,13 +418,17 @@ async def get_conversion_funnel(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get conversion funnel data"""
+    from app.models.sqlalchemy_models import PowerDialerLead
+
     try:
         start, end = get_date_range(days, start_date, end_date)
 
-        base_filter = [MetaAdsInsightsDaily.date.between(start, end)]
+        base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(start, end)]
         if account_id:
             base_filter.append(MetaAdsInsightsDaily.account_id == account_id)
         if campaign_id:
@@ -424,16 +441,29 @@ async def get_conversion_funnel(
         ).filter(*base_filter).first()
 
         # Get leads from actions
-        all_insights = db.query(MetaAdsInsightsDaily.actions).filter(*base_filter).all()
+        all_insights = db.query(MetaAdsInsightsDaily.actions).filter(*base_filter).limit(10000).all()
         leads = sum(extract_leads_from_actions(i.actions) for i in all_insights)
+
+        # Get vob_verified and admitted counts from PowerDialerLead table
+        # Filter for Meta leads (sheet_name starts with 'meta_') in the date range
+        lead_filter = [
+            PowerDialerLead.organization_id == ctx.org_id,
+            PowerDialerLead.created_at.between(start, end),
+            PowerDialerLead.meta_lead_id.isnot(None)
+        ]
+
+        lead_counts = app_db.query(
+            func.coalesce(func.sum(case((PowerDialerLead.vob_verified == True, 1), else_=0)), 0).label('vob_count'),
+            func.coalesce(func.sum(case((PowerDialerLead.admitted == True, 1), else_=0)), 0).label('admitted_count')
+        ).filter(*lead_filter).first()
 
         return ConversionFunnel(
             impressions=int(insights.impressions or 0),
             clicks=int(insights.clicks or 0),
             landing_page_views=int(insights.lpv or 0),
             leads=leads,
-            vob_verified=0,  # Would need to join with leads table
-            admitted=0
+            vob_verified=int(lead_counts.vob_count or 0) if lead_counts else 0,
+            admitted=int(lead_counts.admitted_count or 0) if lead_counts else 0
         )
     except Exception as e:
         logger.error(f"Error getting funnel: {e}")
@@ -447,13 +477,16 @@ async def get_timeseries(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
+    limit: Optional[int] = Query(None, ge=1, le=365, description="Max data points to return"),
+    offset: int = Query(0, ge=0, description="Number of data points to skip"),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
-    """Get time series data for charts"""
+    """Get time series data for charts with optional pagination"""
     try:
         start, end = get_date_range(days, start_date, end_date)
 
-        base_filter = [MetaAdsInsightsDaily.date.between(start, end)]
+        base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(start, end)]
         if account_id:
             base_filter.append(MetaAdsInsightsDaily.account_id == account_id)
         if campaign_id:
@@ -466,7 +499,7 @@ async def get_timeseries(
             MetaAdsInsightsDaily.impressions,
             MetaAdsInsightsDaily.clicks,
             MetaAdsInsightsDaily.actions
-        ).filter(*base_filter).all()
+        ).filter(*base_filter).limit(10000).all()
 
         # Aggregate in Python by date
         daily_data = {}
@@ -480,8 +513,16 @@ async def get_timeseries(
             daily_data[d]['leads'] += extract_leads_from_actions(row.actions)
 
         # Build results sorted by date
+        sorted_dates = sorted(daily_data.keys())
+
+        # Apply pagination
+        if offset:
+            sorted_dates = sorted_dates[offset:]
+        if limit:
+            sorted_dates = sorted_dates[:limit]
+
         results = []
-        for d in sorted(daily_data.keys()):
+        for d in sorted_dates:
             data = daily_data[d]
             spend = data['spend']
             leads = data['leads']
@@ -506,14 +547,18 @@ async def get_campaigns(
     start_date: Optional[str] = Query(None),
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
+    limit: Optional[int] = Query(None, ge=1, le=500, description="Max campaigns to return"),
+    offset: int = Query(0, ge=0, description="Number of campaigns to skip"),
+    sort_by: str = Query("spend", description="Sort by: spend, leads, cpl, impressions, clicks"),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get all campaigns with performance metrics, optionally filtered by account"""
     try:
         start, end = get_date_range(days, start_date, end_date)
 
         # Build base filter for insights
-        insight_filter = [MetaAdsInsightsDaily.date.between(start, end)]
+        insight_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(start, end)]
         if account_id:
             insight_filter.append(MetaAdsInsightsDaily.account_id == account_id)
 
@@ -545,6 +590,8 @@ async def get_campaigns(
             MetaAdsCampaign.status,
             MetaAdsCampaign.objective,
             MetaAdsCampaign.account_id
+        ).filter(
+            MetaAdsCampaign.organization_id == ctx.org_id
         )
         if account_id:
             campaign_query = campaign_query.filter(MetaAdsCampaign.account_id == account_id)
@@ -571,6 +618,23 @@ async def get_campaigns(
                 ctr=(clicks / max(impressions, 1)) * 100
             ))
 
+        # Apply sorting
+        sort_key_map = {
+            'spend': lambda x: x.spend,
+            'leads': lambda x: x.leads,
+            'cpl': lambda x: x.cpl if x.leads > 0 else float('inf'),
+            'impressions': lambda x: x.impressions,
+            'clicks': lambda x: x.clicks
+        }
+        sort_key = sort_key_map.get(sort_by.lower(), sort_key_map['spend'])
+        result.sort(key=sort_key, reverse=(sort_by.lower() != 'cpl'))
+
+        # Apply pagination
+        if offset:
+            result = result[offset:]
+        if limit:
+            result = result[:limit]
+
         return result
     except Exception as e:
         logger.error(f"Error getting campaigns: {e}")
@@ -581,10 +645,11 @@ async def get_campaigns(
 async def get_top_campaigns(
     days: int = Query(30, ge=1, le=365),
     limit: int = Query(5, ge=1, le=20),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get top performing campaigns by leads"""
-    campaigns = await get_campaigns(days=days, db=db)
+    campaigns = await get_campaigns(days=days, db=db, ctx=ctx)
     return sorted(campaigns, key=lambda c: c.leads, reverse=True)[:limit]
 
 
@@ -596,7 +661,8 @@ async def get_top_ads_by_leads(
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
     limit: int = Query(10, ge=1, le=50),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get top ads by lead count with S3 media URLs from creatives"""
     from app.services.s3_meta_media import get_image_url_cached, get_thumbnail_url_cached
@@ -604,7 +670,7 @@ async def get_top_ads_by_leads(
     try:
         start, end = get_date_range(days, start_date, end_date)
 
-        base_filter = [MetaAdsInsightsDaily.date.between(start, end)]
+        base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(start, end)]
         if account_id:
             base_filter.append(MetaAdsInsightsDaily.account_id == account_id)
         if campaign_id:
@@ -726,10 +792,11 @@ async def get_top_ads_by_efficiency(
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
     limit: int = Query(10, ge=1, le=50),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get top ads by CPL efficiency (lowest CPL with minimum leads)"""
-    ads = await get_top_ads_by_leads(days, start_date, end_date, account_id, campaign_id, 100, db)
+    ads = await get_top_ads_by_leads(days, start_date, end_date, account_id, campaign_id, 100, db, ctx)
     efficient_ads = [a for a in ads if a.leads >= 1]
     return sorted(efficient_ads, key=lambda a: a.cpl)[:limit]
 
@@ -742,7 +809,8 @@ async def get_ads_gallery(
     sort_order: str = Query("desc", description="Sort order: asc or desc"),
     status: Optional[str] = Query(None, description="Filter by status: ACTIVE, PAUSED, or all"),
     limit: int = Query(100, ge=1, le=200),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get all ads for an account with their images and performance data.
@@ -761,6 +829,7 @@ async def get_ads_gallery(
             MetaAdsInsightsDaily.clicks,
             MetaAdsInsightsDaily.actions
         ).filter(
+            MetaAdsInsightsDaily.organization_id == ctx.org_id,
             MetaAdsInsightsDaily.account_id == account_id,
             MetaAdsInsightsDaily.date.between(start, end)
         ).all()
@@ -852,54 +921,50 @@ async def get_performance_by_age(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get performance breakdown by age group"""
     try:
         start, end = get_date_range(days, start_date, end_date)
 
-        base_filter = [MetaAdsInsightsDemographics.date.between(start, end)]
+        base_filter = [MetaAdsInsightsDemographics.organization_id == ctx.org_id, MetaAdsInsightsDemographics.date.between(start, end)]
         if campaign_id:
             base_filter.append(MetaAdsInsightsDemographics.campaign_id == campaign_id)
 
-        demo = db.query(
+        # OPTIMIZED: Fetch all data including actions in ONE query
+        all_data = db.query(
             MetaAdsInsightsDemographics.age,
-            func.sum(MetaAdsInsightsDemographics.spend).label('spend'),
-            func.sum(MetaAdsInsightsDemographics.clicks).label('clicks')
-        ).filter(*base_filter).group_by(MetaAdsInsightsDemographics.age).all()
+            MetaAdsInsightsDemographics.spend,
+            MetaAdsInsightsDemographics.clicks,
+            MetaAdsInsightsDemographics.actions
+        ).filter(*base_filter).all()
 
-        # Get leads from actions for each age group
-        results = []
-        total_leads = 0
-
-        for d in demo:
-            if not d.age:
+        # Aggregate in Python to avoid N+1 queries
+        age_data = {}
+        for row in all_data:
+            if not row.age:
                 continue
-            # Get leads from actions JSONB for this age group
-            age_insights = db.query(MetaAdsInsightsDemographics.actions).filter(
-                MetaAdsInsightsDemographics.age == d.age,
-                *base_filter
-            ).all()
-            leads = sum(extract_leads_from_actions(i.actions) for i in age_insights)
-            total_leads += leads
+            if row.age not in age_data:
+                age_data[row.age] = {'spend': 0, 'clicks': 0, 'leads': 0}
+            age_data[row.age]['spend'] += float(row.spend or 0)
+            age_data[row.age]['clicks'] += int(row.clicks or 0)
+            age_data[row.age]['leads'] += extract_leads_from_actions(row.actions)
 
-            results.append({
-                'segment': d.age,
-                'leads': leads,
-                'spend': float(d.spend or 0),
-                'cpl': float(d.spend or 0) / max(leads, 1)
-            })
+        total_leads = sum(d['leads'] for d in age_data.values())
 
-        return [
+        results = [
             DemographicPerformance(
-                segment=r['segment'],
-                leads=r['leads'],
-                spend=r['spend'],
-                cpl=r['cpl'],
-                percentage=round((r['leads'] / max(total_leads, 1)) * 100, 1)
+                segment=age,
+                leads=data['leads'],
+                spend=round(data['spend'], 2),
+                cpl=round(data['spend'] / max(data['leads'], 1), 2),
+                percentage=round((data['leads'] / max(total_leads, 1)) * 100, 1)
             )
-            for r in results
+            for age, data in sorted(age_data.items())
         ]
+
+        return results
     except Exception as e:
         logger.error(f"Error getting age demographics: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -912,52 +977,51 @@ async def get_performance_by_gender(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get performance breakdown by gender"""
     try:
         start, end = get_date_range(days, start_date, end_date)
 
-        base_filter = [MetaAdsInsightsDemographics.date.between(start, end)]
+        base_filter = [MetaAdsInsightsDemographics.organization_id == ctx.org_id, MetaAdsInsightsDemographics.date.between(start, end)]
         if campaign_id:
             base_filter.append(MetaAdsInsightsDemographics.campaign_id == campaign_id)
 
-        demo = db.query(
+        # OPTIMIZED: Fetch all data including actions in ONE query
+        all_data = db.query(
             MetaAdsInsightsDemographics.gender,
-            func.sum(MetaAdsInsightsDemographics.spend).label('spend'),
-            func.sum(MetaAdsInsightsDemographics.clicks).label('clicks')
-        ).filter(*base_filter).group_by(MetaAdsInsightsDemographics.gender).all()
+            MetaAdsInsightsDemographics.spend,
+            MetaAdsInsightsDemographics.clicks,
+            MetaAdsInsightsDemographics.actions
+        ).filter(*base_filter).all()
 
-        results = []
-        total_leads = 0
-
-        for d in demo:
-            if not d.gender:
+        # Aggregate in Python to avoid N+1 queries
+        gender_data = {}
+        for row in all_data:
+            if not row.gender:
                 continue
-            gender_insights = db.query(MetaAdsInsightsDemographics.actions).filter(
-                MetaAdsInsightsDemographics.gender == d.gender,
-                *base_filter
-            ).all()
-            leads = sum(extract_leads_from_actions(i.actions) for i in gender_insights)
-            total_leads += leads
+            gender_key = row.gender.capitalize()
+            if gender_key not in gender_data:
+                gender_data[gender_key] = {'spend': 0, 'clicks': 0, 'leads': 0}
+            gender_data[gender_key]['spend'] += float(row.spend or 0)
+            gender_data[gender_key]['clicks'] += int(row.clicks or 0)
+            gender_data[gender_key]['leads'] += extract_leads_from_actions(row.actions)
 
-            results.append({
-                'segment': d.gender.capitalize() if d.gender else 'Unknown',
-                'leads': leads,
-                'spend': float(d.spend or 0),
-                'cpl': float(d.spend or 0) / max(leads, 1)
-            })
+        total_leads = sum(d['leads'] for d in gender_data.values())
 
-        return [
+        results = [
             DemographicPerformance(
-                segment=r['segment'],
-                leads=r['leads'],
-                spend=r['spend'],
-                cpl=r['cpl'],
-                percentage=round((r['leads'] / max(total_leads, 1)) * 100, 1)
+                segment=gender,
+                leads=data['leads'],
+                spend=round(data['spend'], 2),
+                cpl=round(data['spend'] / max(data['leads'], 1), 2),
+                percentage=round((data['leads'] / max(total_leads, 1)) * 100, 1)
             )
-            for r in results
+            for gender, data in sorted(gender_data.items())
         ]
+
+        return results
     except Exception as e:
         logger.error(f"Error getting gender demographics: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -970,50 +1034,43 @@ async def get_age_gender_heatmap(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get age x gender CPL heatmap data"""
     try:
         start, end = get_date_range(days, start_date, end_date)
 
-        base_filter = [MetaAdsInsightsDemographics.date.between(start, end)]
+        base_filter = [MetaAdsInsightsDemographics.organization_id == ctx.org_id, MetaAdsInsightsDemographics.date.between(start, end)]
         if campaign_id:
             base_filter.append(MetaAdsInsightsDemographics.campaign_id == campaign_id)
 
-        demo = db.query(
+        # OPTIMIZED: Fetch all data including actions in ONE query
+        all_data = db.query(
             MetaAdsInsightsDemographics.age,
             MetaAdsInsightsDemographics.gender,
-            func.sum(MetaAdsInsightsDemographics.spend).label('spend')
-        ).filter(*base_filter).group_by(
-            MetaAdsInsightsDemographics.age,
-            MetaAdsInsightsDemographics.gender
-        ).all()
+            MetaAdsInsightsDemographics.spend,
+            MetaAdsInsightsDemographics.actions
+        ).filter(*base_filter).all()
 
-        # Get leads for each age/gender combo
+        # Aggregate in Python to avoid N+1 queries
         age_groups = {}
-        for d in demo:
-            if not d.age:
+        for row in all_data:
+            if not row.age:
                 continue
-            if d.age not in age_groups:
-                age_groups[d.age] = {'male': {'spend': 0, 'leads': 0}, 'female': {'spend': 0, 'leads': 0}}
+            if row.age not in age_groups:
+                age_groups[row.age] = {'male': {'spend': 0, 'leads': 0}, 'female': {'spend': 0, 'leads': 0}}
 
-            # Get leads
-            combo_insights = db.query(MetaAdsInsightsDemographics.actions).filter(
-                MetaAdsInsightsDemographics.age == d.age,
-                MetaAdsInsightsDemographics.gender == d.gender,
-                *base_filter
-            ).all()
-            leads = sum(extract_leads_from_actions(i.actions) for i in combo_insights)
-
-            if d.gender and d.gender.lower() in ['male', 'female']:
-                age_groups[d.age][d.gender.lower()]['spend'] += float(d.spend or 0)
-                age_groups[d.age][d.gender.lower()]['leads'] += leads
+            if row.gender and row.gender.lower() in ['male', 'female']:
+                gender_key = row.gender.lower()
+                age_groups[row.age][gender_key]['spend'] += float(row.spend or 0)
+                age_groups[row.age][gender_key]['leads'] += extract_leads_from_actions(row.actions)
 
         return [
             AgeGenderHeatmap(
                 age_group=age,
-                male_cpl=data['male']['spend'] / max(data['male']['leads'], 1),
-                female_cpl=data['female']['spend'] / max(data['female']['leads'], 1)
+                male_cpl=round(data['male']['spend'] / max(data['male']['leads'], 1), 2),
+                female_cpl=round(data['female']['spend'] / max(data['female']['leads'], 1), 2)
             )
             for age, data in sorted(age_groups.items())
         ]
@@ -1029,58 +1086,85 @@ async def get_performance_by_interest(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
-    """Get performance by interest targeting from adset targeting data"""
+    """Get performance by interest targeting from adset targeting data.
+
+    Splits leads/spend proportionally across co-targeted interests so that
+    an adset targeting 5 interests gives each interest 1/5 of its performance,
+    preventing inflated totals from double-counting.
+    """
     try:
         start, end = get_date_range(days, start_date, end_date)
 
         # Get all adsets with their targeting
         adsets = db.query(MetaAdsAdSet.adset_id, MetaAdsAdSet.targeting).filter(
+            MetaAdsAdSet.organization_id == ctx.org_id,
             MetaAdsAdSet.targeting.isnot(None)
         ).all()
 
-        # Build interest -> adset_ids mapping
-        interest_adsets = {}
+        # Build adset_id -> list of interest names mapping
+        adset_interests = {}  # adset_id -> [interest_name, ...]
+        all_interest_names = set()
         for adset in adsets:
             targeting = adset.targeting or {}
+            interests_for_adset = []
             for spec in targeting.get('flexible_spec', []):
                 for interest in spec.get('interests', []):
                     name = interest.get('name', 'Unknown')
-                    if name not in interest_adsets:
-                        interest_adsets[name] = set()
-                    interest_adsets[name].add(adset.adset_id)
+                    interests_for_adset.append(name)
+                    all_interest_names.add(name)
+            if interests_for_adset:
+                adset_interests[adset.adset_id] = interests_for_adset
 
-        # Get performance for each interest by aggregating adset performance
-        base_filter = [MetaAdsInsightsDaily.date.between(start, end)]
+        if not adset_interests:
+            return []
+
+        # Get insights for all interest-targeting adsets in one query
+        base_filter = [
+            MetaAdsInsightsDaily.organization_id == ctx.org_id,
+            MetaAdsInsightsDaily.date.between(start, end),
+            MetaAdsInsightsDaily.adset_id.in_(adset_interests.keys())
+        ]
         if account_id:
             base_filter.append(MetaAdsInsightsDaily.account_id == account_id)
         if campaign_id:
             base_filter.append(MetaAdsInsightsDaily.campaign_id == campaign_id)
 
+        insights = db.query(
+            MetaAdsInsightsDaily.adset_id,
+            MetaAdsInsightsDaily.spend,
+            MetaAdsInsightsDaily.actions
+        ).filter(*base_filter).all()
+
+        # Distribute each insight row's performance proportionally across its interests
+        interest_data = {name: {'leads': 0.0, 'spend': 0.0} for name in all_interest_names}
+
+        for insight in insights:
+            interests_list = adset_interests.get(insight.adset_id, [])
+            if not interests_list:
+                continue
+
+            num_interests = len(interests_list)
+            leads = extract_leads_from_actions(insight.actions)
+            spend = float(insight.spend or 0)
+
+            for interest_name in interests_list:
+                interest_data[interest_name]['leads'] += leads / num_interests
+                interest_data[interest_name]['spend'] += spend / num_interests
+
+        # Build results
         results = []
-        total_leads = 0
+        total_leads = sum(d['leads'] for d in interest_data.values())
 
-        for interest_name, adset_ids in interest_adsets.items():
-            # Get insights for these adsets
-            insights = db.query(
-                MetaAdsInsightsDaily.spend,
-                MetaAdsInsightsDaily.actions
-            ).filter(
-                *base_filter,
-                MetaAdsInsightsDaily.adset_id.in_(adset_ids)
-            ).all()
-
-            spend = sum(float(i.spend or 0) for i in insights)
-            leads = sum(extract_leads_from_actions(i.actions) for i in insights)
-            total_leads += leads
-
-            if leads > 0 or spend > 100:  # Only show interests with activity
+        for name, data in interest_data.items():
+            if data['leads'] > 0 or data['spend'] > 100:
                 results.append({
-                    'segment': interest_name,
-                    'leads': leads,
-                    'spend': spend,
-                    'cpl': spend / max(leads, 1)
+                    'segment': name,
+                    'leads': round(data['leads']),
+                    'spend': round(data['spend'], 2),
+                    'cpl': data['spend'] / max(data['leads'], 1)
                 })
 
         # Add percentages and sort
@@ -1124,6 +1208,31 @@ class CityPerformance(BaseModel):
     impressions: int
 
 
+class RadiusBandPerformance(BaseModel):
+    """Performance grouped by targeting radius band"""
+    band: str
+    band_min: int
+    city_count: int
+    leads: int
+    spend: float
+    cpl: float
+    impressions: int
+    percentage: float
+
+
+class DMAPerformance(BaseModel):
+    """Estimated performance by Designated Market Area"""
+    dma_name: str
+    dma_code: int
+    city_count: int
+    leads: int
+    spend: float
+    cpl: float
+    impressions: int
+    percentage: float
+    is_estimated: bool = True
+
+
 # State name to code mapping
 STATE_CODES = {
     'Alabama': 'AL', 'Alaska': 'AK', 'Arizona': 'AZ', 'Arkansas': 'AR', 'California': 'CA',
@@ -1147,7 +1256,8 @@ async def get_performance_by_location(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get performance by location from adset targeting data"""
     try:
@@ -1155,6 +1265,7 @@ async def get_performance_by_location(
 
         # Get all adsets with their targeting
         adsets = db.query(MetaAdsAdSet.adset_id, MetaAdsAdSet.targeting).filter(
+            MetaAdsAdSet.organization_id == ctx.org_id,
             MetaAdsAdSet.targeting.isnot(None)
         ).all()
 
@@ -1180,7 +1291,7 @@ async def get_performance_by_location(
                 adset_locations[adset.adset_id] = locations
 
         # Get base insights
-        base_filter = [MetaAdsInsightsDaily.date.between(start, end)]
+        base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(start, end)]
         if account_id:
             base_filter.append(MetaAdsInsightsDaily.account_id == account_id)
         if campaign_id:
@@ -1240,7 +1351,8 @@ async def get_performance_by_state(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get performance by US state for map visualization.
 
@@ -1252,28 +1364,38 @@ async def get_performance_by_state(
 
         # Get all adsets with their targeting
         adsets = db.query(MetaAdsAdSet.adset_id, MetaAdsAdSet.targeting).filter(
+            MetaAdsAdSet.organization_id == ctx.org_id,
             MetaAdsAdSet.targeting.isnot(None)
         ).all()
 
-        # Build adset -> states mapping (for proportional distribution)
+        # Build adset -> states mapping from BOTH region and city targeting
         adset_states = {}  # adset_id -> list of state codes
         for adset in adsets:
             targeting = adset.targeting or {}
             geo = targeting.get('geo_locations', {})
             regions = geo.get('regions', [])
+            cities = geo.get('cities', [])
 
-            if regions:
-                states = []
-                for region in regions:
-                    state_name = region.get('name', '')
-                    if state_name in STATE_CODES:
-                        states.append(STATE_CODES[state_name])
-                if states:
-                    adset_states[adset.adset_id] = states
+            state_codes_for_adset = set()
+
+            # From region targeting
+            for region in regions:
+                state_name = region.get('name', '')
+                if state_name in STATE_CODES:
+                    state_codes_for_adset.add(STATE_CODES[state_name])
+
+            # From city targeting — map each city's region to a state code
+            for city in cities:
+                region_name = city.get('region', '')
+                if region_name and region_name in STATE_CODES:
+                    state_codes_for_adset.add(STATE_CODES[region_name])
+
+            if state_codes_for_adset:
+                adset_states[adset.adset_id] = list(state_codes_for_adset)
 
         def get_state_insights(use_date_filter: bool = True):
             """Helper to get state insights with optional date filter."""
-            base_filter = []
+            base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id]
             if use_date_filter:
                 base_filter.append(MetaAdsInsightsDaily.date.between(start, end))
             if campaign_id:
@@ -1332,14 +1454,16 @@ async def get_performance_by_state(
         results = []
         for state_code, data in state_data.items():
             if data['spend'] > 0 or data['leads'] > 0:
+                # Use raw fractional values for CPL and percentage before rounding leads
+                raw_leads = data['leads']
                 results.append(StatePerformance(
                     state_code=state_code,
                     state_name=code_to_name.get(state_code, state_code),
-                    leads=int(round(data['leads'])),
+                    leads=round(raw_leads),
                     spend=round(data['spend'], 2),
-                    cpl=data['spend'] / max(data['leads'], 1),
-                    impressions=int(round(data['impressions'])),
-                    percentage=round((data['leads'] / max(total_leads, 1)) * 100, 1)
+                    cpl=round(data['spend'] / max(raw_leads, 0.1), 2),
+                    impressions=round(data['impressions']),
+                    percentage=round((raw_leads / max(total_leads, 1)) * 100, 1)
                 ))
 
         # Log if we used historical fallback
@@ -1379,6 +1503,262 @@ CITY_COORDS = {
     'Kohler': (43.7394, -87.7818),
 }
 
+# City/State → Nielsen DMA mapping for approximate DMA analysis
+# Format: "CityName|StateCode" → (dma_code, "DMA Name")
+# Covers the 23 cities in CITY_COORDS plus major US metro cities
+CITY_STATE_TO_DMA = {
+    # New Jersey / New York metro
+    'Holmdel|NJ': (501, 'New York'),
+    'Kenilworth|NJ': (501, 'New York'),
+    'Roseland|NJ': (501, 'New York'),
+    'Armonk|NY': (501, 'New York'),
+    'Purchase|NY': (501, 'New York'),
+    'New York|NY': (501, 'New York'),
+    'Newark|NJ': (501, 'New York'),
+    'Jersey City|NJ': (501, 'New York'),
+    'Stamford|CT': (501, 'New York'),
+    # California
+    'Bakersfield|CA': (800, 'Bakersfield'),
+    'Rosamond|CA': (803, 'Los Angeles'),
+    'Victorville|CA': (803, 'Los Angeles'),
+    'Los Angeles|CA': (803, 'Los Angeles'),
+    'San Diego|CA': (825, 'San Diego'),
+    'San Francisco|CA': (807, 'San Francisco-Oakland-San Jose'),
+    'San Jose|CA': (807, 'San Francisco-Oakland-San Jose'),
+    'Sacramento|CA': (862, 'Sacramento-Stockton-Modesto'),
+    'Fresno|CA': (866, 'Fresno-Visalia'),
+    'Riverside|CA': (803, 'Los Angeles'),
+    'Anaheim|CA': (803, 'Los Angeles'),
+    'Long Beach|CA': (803, 'Los Angeles'),
+    'Santa Monica|CA': (803, 'Los Angeles'),
+    'Pasadena|CA': (803, 'Los Angeles'),
+    # Arkansas
+    'Bentonville|AR': (670, 'Fort Smith-Fayetteville-Springdale-Rogers'),
+    'Lowell|AR': (670, 'Fort Smith-Fayetteville-Springdale-Rogers'),
+    'Fayetteville|AR': (670, 'Fort Smith-Fayetteville-Springdale-Rogers'),
+    # Michigan
+    'Averill|MI': (513, 'Flint-Saginaw-Bay City'),
+    'Battle Creek|MI': (563, 'Grand Rapids-Kalamazoo-Battle Creek'),
+    'Laporte|MI': (513, 'Flint-Saginaw-Bay City'),
+    'Larkin|MI': (513, 'Flint-Saginaw-Bay City'),
+    'Midland|MI': (513, 'Flint-Saginaw-Bay City'),
+    'Detroit|MI': (505, 'Detroit'),
+    'Grand Rapids|MI': (563, 'Grand Rapids-Kalamazoo-Battle Creek'),
+    # Minnesota
+    'Austin|MN': (611, 'Rochester-Mason City-Austin'),
+    'Minneapolis|MN': (613, 'Minneapolis-St. Paul'),
+    'St. Paul|MN': (613, 'Minneapolis-St. Paul'),
+    # Mississippi
+    'Laurel|MS': (710, 'Hattiesburg-Laurel'),
+    'Jackson|MS': (718, 'Jackson'),
+    # Nebraska
+    'Sidney|NE': (751, 'Denver'),
+    'Omaha|NE': (652, 'Omaha'),
+    # Ohio
+    'Findlay|OH': (547, 'Toledo'),
+    'Columbus|OH': (535, 'Columbus'),
+    'Cleveland|OH': (510, 'Cleveland-Akron'),
+    'Cincinnati|OH': (515, 'Cincinnati'),
+    'Toledo|OH': (547, 'Toledo'),
+    # Pennsylvania
+    'Hershey|PA': (566, 'Harrisburg-Lancaster-Lebanon-York'),
+    'Philadelphia|PA': (504, 'Philadelphia'),
+    'Pittsburgh|PA': (508, 'Pittsburgh'),
+    'Harrisburg|PA': (566, 'Harrisburg-Lancaster-Lebanon-York'),
+    # South Carolina
+    'Hartsville|SC': (570, 'Florence-Myrtle Beach'),
+    'Charleston|SC': (519, 'Charleston'),
+    'Columbia|SC': (546, 'Columbia'),
+    # Wisconsin
+    'Dodgeville|WI': (669, 'Madison'),
+    'Kohler|WI': (658, 'Green Bay-Appleton'),
+    'Milwaukee|WI': (617, 'Milwaukee'),
+    'Madison|WI': (669, 'Madison'),
+    # Florida
+    'Miami|FL': (528, 'Miami-Fort Lauderdale'),
+    'Fort Lauderdale|FL': (528, 'Miami-Fort Lauderdale'),
+    'West Palm Beach|FL': (548, 'West Palm Beach-Fort Pierce'),
+    'Orlando|FL': (534, 'Orlando-Daytona Beach-Melbourne'),
+    'Tampa|FL': (539, 'Tampa-St. Petersburg'),
+    'Jacksonville|FL': (561, 'Jacksonville'),
+    'Delray Beach|FL': (548, 'West Palm Beach-Fort Pierce'),
+    'Boca Raton|FL': (548, 'West Palm Beach-Fort Pierce'),
+    'Boynton Beach|FL': (548, 'West Palm Beach-Fort Pierce'),
+    'Palm Beach|FL': (548, 'West Palm Beach-Fort Pierce'),
+    'Lake Worth|FL': (548, 'West Palm Beach-Fort Pierce'),
+    'Stuart|FL': (548, 'West Palm Beach-Fort Pierce'),
+    'Port St. Lucie|FL': (548, 'West Palm Beach-Fort Pierce'),
+    'Jupiter|FL': (548, 'West Palm Beach-Fort Pierce'),
+    # Texas
+    'Houston|TX': (618, 'Houston'),
+    'Dallas|TX': (623, 'Dallas-Fort Worth'),
+    'San Antonio|TX': (641, 'San Antonio'),
+    'Austin|TX': (635, 'Austin'),
+    'Fort Worth|TX': (623, 'Dallas-Fort Worth'),
+    # Illinois
+    'Chicago|IL': (602, 'Chicago'),
+    'Springfield|IL': (648, 'Champaign-Springfield-Decatur'),
+    # Georgia
+    'Atlanta|GA': (524, 'Atlanta'),
+    # Massachusetts
+    'Boston|MA': (506, 'Boston'),
+    # Colorado
+    'Denver|CO': (751, 'Denver'),
+    # Arizona
+    'Phoenix|AZ': (753, 'Phoenix'),
+    'Scottsdale|AZ': (753, 'Phoenix'),
+    'Tucson|AZ': (789, 'Tucson'),
+    # Washington
+    'Seattle|WA': (819, 'Seattle-Tacoma'),
+    # Oregon
+    'Portland|OR': (820, 'Portland'),
+    # Tennessee
+    'Nashville|TN': (659, 'Nashville'),
+    'Memphis|TN': (640, 'Memphis'),
+    # North Carolina
+    'Charlotte|NC': (517, 'Charlotte'),
+    'Raleigh|NC': (560, 'Raleigh-Durham'),
+    # Virginia
+    'Richmond|VA': (556, 'Richmond-Petersburg'),
+    # Maryland
+    'Baltimore|MD': (512, 'Baltimore'),
+    # Louisiana
+    'New Orleans|LA': (622, 'New Orleans'),
+    # Indiana
+    'Indianapolis|IN': (527, 'Indianapolis'),
+    # Missouri
+    'St. Louis|MO': (609, 'St. Louis'),
+    'Kansas City|MO': (616, 'Kansas City'),
+    # Kentucky
+    'Louisville|KY': (529, 'Louisville'),
+    # Nevada
+    'Las Vegas|NV': (839, 'Las Vegas'),
+}
+
+
+def _get_city_targeting_with_insights(
+    db: Session,
+    ctx,
+    start,
+    end,
+    campaign_id: Optional[str],
+    require_coords: bool = False
+) -> Dict[str, dict]:
+    """
+    Shared helper: extract city targeting from adsets, join with daily insights,
+    and proportionally distribute spend/leads/impressions.
+
+    Args:
+        require_coords: If True, only include cities with entries in CITY_COORDS
+                        (needed for map rendering). If False, include ALL cities.
+
+    Returns:
+        Dict keyed by "city_name|state" with aggregated metrics and city metadata.
+    """
+    adsets = db.query(MetaAdsAdSet.adset_id, MetaAdsAdSet.targeting).filter(
+        MetaAdsAdSet.organization_id == ctx.org_id,
+        MetaAdsAdSet.targeting.isnot(None)
+    ).all()
+
+    adset_cities = {}
+    for adset in adsets:
+        targeting = adset.targeting or {}
+        geo = targeting.get('geo_locations', {})
+        cities = geo.get('cities', [])
+
+        if cities:
+            city_list = []
+            for city in cities:
+                city_name = city.get('name', '')
+                state = city.get('region', '')
+                if not state:
+                    continue
+                radius = city.get('radius')
+                state_code = STATE_CODES.get(state, '')
+
+                if require_coords:
+                    coords = CITY_COORDS.get(city_name)
+                    if not coords:
+                        continue
+                    city_list.append({
+                        'name': city_name,
+                        'state': state,
+                        'state_code': state_code,
+                        'lat': coords[0],
+                        'lng': coords[1],
+                        'radius': radius
+                    })
+                else:
+                    city_list.append({
+                        'name': city_name,
+                        'state': state,
+                        'state_code': state_code,
+                        'lat': None,
+                        'lng': None,
+                        'radius': radius
+                    })
+            if city_list:
+                adset_cities[adset.adset_id] = city_list
+
+    if not adset_cities:
+        return {}
+
+    def query_insights(use_date_filter: bool = True):
+        base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id]
+        if use_date_filter:
+            base_filter.append(MetaAdsInsightsDaily.date.between(start, end))
+        if campaign_id:
+            base_filter.append(MetaAdsInsightsDaily.campaign_id == campaign_id)
+
+        q = db.query(
+            MetaAdsInsightsDaily.adset_id,
+            MetaAdsInsightsDaily.spend,
+            MetaAdsInsightsDaily.impressions,
+            MetaAdsInsightsDaily.actions
+        ).filter(
+            MetaAdsInsightsDaily.adset_id.in_(adset_cities.keys())
+        )
+        if base_filter:
+            q = q.filter(*base_filter)
+        return q.all()
+
+    insights = query_insights(use_date_filter=True)
+    if not insights:
+        logger.info(f"No city data for {start} to {end}, falling back to all historical data")
+        insights = query_insights(use_date_filter=False)
+
+    city_data = {}
+    for insight in insights:
+        cities = adset_cities.get(insight.adset_id, [])
+        if not cities:
+            continue
+
+        num_cities = len(cities)
+        spend_per_city = float(insight.spend or 0) / num_cities
+        impressions_per_city = int(insight.impressions or 0) / num_cities
+        leads = extract_leads_from_actions(insight.actions)
+        leads_per_city = leads / num_cities
+
+        for city in cities:
+            key = f"{city['name']}|{city['state']}"
+            if key not in city_data:
+                city_data[key] = {
+                    'city_name': city['name'],
+                    'state': city['state'],
+                    'state_code': city['state_code'],
+                    'lat': city['lat'],
+                    'lng': city['lng'],
+                    'radius': city['radius'],
+                    'spend': 0,
+                    'impressions': 0,
+                    'leads': 0
+                }
+            city_data[key]['spend'] += spend_per_city
+            city_data[key]['impressions'] += impressions_per_city
+            city_data[key]['leads'] += leads_per_city
+
+    return city_data
+
 
 @router.get("/demographics/cities", response_model=List[CityPerformance])
 async def get_performance_by_city(
@@ -1387,7 +1767,8 @@ async def get_performance_by_city(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get performance by city for map markers.
 
@@ -1395,105 +1776,9 @@ async def get_performance_by_city(
     """
     try:
         start, end = get_date_range(days, start_date, end_date)
-
-        # Get all adsets with their targeting
-        adsets = db.query(MetaAdsAdSet.adset_id, MetaAdsAdSet.targeting).filter(
-            MetaAdsAdSet.targeting.isnot(None)
-        ).all()
-
-        # Build adset -> cities mapping
-        adset_cities = {}  # adset_id -> list of city info
-        for adset in adsets:
-            targeting = adset.targeting or {}
-            geo = targeting.get('geo_locations', {})
-            cities = geo.get('cities', [])
-
-            if cities:
-                city_list = []
-                for city in cities:
-                    city_name = city.get('name', '')
-                    state = city.get('region', '')
-                    radius = city.get('radius')
-
-                    # Get coordinates
-                    coords = CITY_COORDS.get(city_name)
-                    if coords and state:
-                        state_code = STATE_CODES.get(state, '')
-                        city_list.append({
-                            'name': city_name,
-                            'state': state,
-                            'state_code': state_code,
-                            'lat': coords[0],
-                            'lng': coords[1],
-                            'radius': radius
-                        })
-                if city_list:
-                    adset_cities[adset.adset_id] = city_list
-
-        if not adset_cities:
-            return []
-
-        def get_city_insights(use_date_filter: bool = True):
-            """Helper to get city insights with optional date filter."""
-            base_filter = []
-            if use_date_filter:
-                base_filter.append(MetaAdsInsightsDaily.date.between(start, end))
-            if campaign_id:
-                base_filter.append(MetaAdsInsightsDaily.campaign_id == campaign_id)
-
-            query = db.query(
-                MetaAdsInsightsDaily.adset_id,
-                MetaAdsInsightsDaily.spend,
-                MetaAdsInsightsDaily.impressions,
-                MetaAdsInsightsDaily.actions
-            ).filter(
-                MetaAdsInsightsDaily.adset_id.in_(adset_cities.keys())
-            )
-
-            if base_filter:
-                query = query.filter(*base_filter)
-
-            return query.all()
-
-        # First try with the requested date range
-        insights = get_city_insights(use_date_filter=True)
-
-        # If no data in requested range, fall back to all historical data
-        if not insights:
-            logger.info(f"No city data for {start} to {end}, falling back to all historical data")
-            insights = get_city_insights(use_date_filter=False)
-
-        # Distribute performance proportionally across cities
-        city_data = {}  # key: "city_name|state" -> data
-        for insight in insights:
-            cities = adset_cities.get(insight.adset_id, [])
-            if not cities:
-                continue
-
-            # Distribute evenly across targeted cities
-            num_cities = len(cities)
-            spend_per_city = float(insight.spend or 0) / num_cities
-            impressions_per_city = int(insight.impressions or 0) / num_cities
-            leads = extract_leads_from_actions(insight.actions)
-            leads_per_city = leads / num_cities
-
-            for city in cities:
-                key = f"{city['name']}|{city['state']}"
-                if key not in city_data:
-                    city_data[key] = {
-                        'city_name': city['name'],
-                        'state': city['state'],
-                        'state_code': city['state_code'],
-                        'lat': city['lat'],
-                        'lng': city['lng'],
-                        'radius': city['radius'],
-                        'spend': 0,
-                        'impressions': 0,
-                        'leads': 0
-                    }
-                city_data[key]['spend'] += spend_per_city
-                city_data[key]['impressions'] += impressions_per_city
-                city_data[key]['leads'] += leads_per_city
+        city_data = _get_city_targeting_with_insights(
+            db, ctx, start, end, campaign_id, require_coords=True
+        )
 
         results = []
         for data in city_data.values():
@@ -1517,6 +1802,165 @@ async def get_performance_by_city(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+RADIUS_BANDS = [
+    (0, 0, "Exact (0 mi)"),
+    (1, 10, "1–10 mi"),
+    (11, 25, "11–25 mi"),
+    (26, 50, "26–50 mi"),
+    (51, 99999, "50+ mi"),
+]
+
+
+@router.get("/demographics/cities-by-radius", response_model=List[RadiusBandPerformance])
+async def get_performance_by_radius_band(
+    days: int = Query(30, ge=1, le=365),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    account_id: Optional[str] = Query(None),
+    campaign_id: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """Get performance grouped by targeting radius band.
+
+    Groups all city-targeted performance into radius bands (Exact, 1-10mi, etc.).
+    Includes ALL cities from targeting, not just those with map coordinates.
+    """
+    try:
+        start, end = get_date_range(days, start_date, end_date)
+        city_data = _get_city_targeting_with_insights(
+            db, ctx, start, end, campaign_id, require_coords=False
+        )
+
+        if not city_data:
+            return []
+
+        # Group by radius band
+        band_data = {}
+        for band_min, band_max, band_label in RADIUS_BANDS:
+            band_data[band_label] = {
+                'band': band_label,
+                'band_min': band_min,
+                'cities': set(),
+                'leads': 0,
+                'spend': 0.0,
+                'impressions': 0,
+            }
+
+        for data in city_data.values():
+            if data['spend'] <= 0 and data['leads'] <= 0:
+                continue
+
+            radius = data['radius']
+            r = radius if radius and radius > 0 else 0
+
+            matched_band = "Exact (0 mi)"
+            for band_min, band_max, band_label in RADIUS_BANDS:
+                if band_min <= r <= band_max:
+                    matched_band = band_label
+                    break
+
+            band_data[matched_band]['cities'].add(data['city_name'])
+            band_data[matched_band]['leads'] += data['leads']
+            band_data[matched_band]['spend'] += data['spend']
+            band_data[matched_band]['impressions'] += data['impressions']
+
+        total_leads = sum(b['leads'] for b in band_data.values())
+
+        results = []
+        for bd in band_data.values():
+            if bd['leads'] > 0 or bd['spend'] > 0:
+                leads = int(round(bd['leads']))
+                results.append(RadiusBandPerformance(
+                    band=bd['band'],
+                    band_min=bd['band_min'],
+                    city_count=len(bd['cities']),
+                    leads=leads,
+                    spend=round(bd['spend'], 2),
+                    cpl=round(bd['spend'] / max(leads, 1), 2),
+                    impressions=int(round(bd['impressions'])),
+                    percentage=round(bd['leads'] / max(total_leads, 1) * 100, 1)
+                ))
+
+        return sorted(results, key=lambda x: x.band_min)
+    except Exception as e:
+        logger.error(f"Error getting radius band performance: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/demographics/dma", response_model=List[DMAPerformance])
+async def get_performance_by_dma(
+    days: int = Query(30, ge=1, le=365),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    account_id: Optional[str] = Query(None),
+    campaign_id: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """Get estimated performance by Designated Market Area (DMA).
+
+    Maps city targeting to Nielsen DMAs using a static lookup.
+    Results are labeled as estimated since Meta does not provide DMA-level data directly.
+    """
+    try:
+        start, end = get_date_range(days, start_date, end_date)
+        city_data = _get_city_targeting_with_insights(
+            db, ctx, start, end, campaign_id, require_coords=False
+        )
+
+        if not city_data:
+            return []
+
+        # Group by DMA
+        dma_data = {}
+        for data in city_data.values():
+            if data['spend'] <= 0 and data['leads'] <= 0:
+                continue
+
+            lookup_key = f"{data['city_name']}|{data['state_code']}"
+            dma_code, dma_name = CITY_STATE_TO_DMA.get(lookup_key, (0, 'Other / Unmapped'))
+
+            if dma_code not in dma_data:
+                dma_data[dma_code] = {
+                    'dma_name': dma_name,
+                    'dma_code': dma_code,
+                    'cities': set(),
+                    'leads': 0,
+                    'spend': 0.0,
+                    'impressions': 0,
+                }
+
+            dma_data[dma_code]['cities'].add(data['city_name'])
+            dma_data[dma_code]['leads'] += data['leads']
+            dma_data[dma_code]['spend'] += data['spend']
+            dma_data[dma_code]['impressions'] += data['impressions']
+
+        total_leads = sum(d['leads'] for d in dma_data.values())
+
+        results = []
+        for dd in dma_data.values():
+            leads = int(round(dd['leads']))
+            results.append(DMAPerformance(
+                dma_name=dd['dma_name'],
+                dma_code=dd['dma_code'],
+                city_count=len(dd['cities']),
+                leads=leads,
+                spend=round(dd['spend'], 2),
+                cpl=round(dd['spend'] / max(leads, 1), 2),
+                impressions=int(round(dd['impressions'])),
+                percentage=round(dd['leads'] / max(total_leads, 1) * 100, 1),
+                is_estimated=True
+            ))
+
+        # Sort by leads desc, but push "Other / Unmapped" to the end
+        results.sort(key=lambda x: (x.dma_code == 0, -x.leads))
+        return results[:20]
+    except Exception as e:
+        logger.error(f"Error getting DMA performance: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 # =============================================================================
 # Creative Analysis Endpoints
 # =============================================================================
@@ -1528,13 +1972,14 @@ async def get_quality_rankings(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get quality ranking distribution for ads"""
     try:
         start, end = get_date_range(days, start_date, end_date)
 
-        base_filter = [MetaAdsInsightsDaily.date.between(start, end)]
+        base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(start, end)]
         if account_id:
             base_filter.append(MetaAdsInsightsDaily.account_id == account_id)
         if campaign_id:
@@ -1587,13 +2032,14 @@ async def get_cta_performance(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get performance by CTA type using meta_ads_creatives table"""
     try:
         start, end = get_date_range(days, start_date, end_date)
 
-        base_filter = [MetaAdsInsightsDaily.date.between(start, end)]
+        base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(start, end)]
         if account_id:
             base_filter.append(MetaAdsInsightsDaily.account_id == account_id)
         if campaign_id:
@@ -1605,6 +2051,7 @@ async def get_cta_performance(
             MetaAdsCreative.cta_type,
             func.count(MetaAdsCreative.creative_id).label('creative_count')
         ).filter(
+            MetaAdsCreative.organization_id == ctx.org_id,
             MetaAdsCreative.cta_type.isnot(None)
         ).group_by(
             MetaAdsCreative.account_id,
@@ -1682,11 +2129,13 @@ async def get_landing_page_performance(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get performance by landing page - link_url data not yet synced from Meta API"""
     # Check if we have any landing page data
     has_urls = db.query(MetaAdsCreative.link_url).filter(
+        MetaAdsCreative.organization_id == ctx.org_id,
         MetaAdsCreative.link_url.isnot(None)
     ).first()
 
@@ -1714,9 +2163,18 @@ async def get_s3_status():
 @router.get("/media/list/{account_id}")
 async def list_account_media(
     account_id: str,
-    media_type: str = Query("images", regex="^(images|videos|thumbnails)$")
+    media_type: str = Query("images", regex="^(images|videos|thumbnails)$"),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """List all media files for an account"""
+    account = db.query(OrganizationMetaAdsAccount).filter(
+        OrganizationMetaAdsAccount.account_id == account_id,
+        OrganizationMetaAdsAccount.organization_id == ctx.org_id,
+        OrganizationMetaAdsAccount.is_active == True,
+    ).first()
+    if not account:
+        raise HTTPException(status_code=404, detail="Account not found")
     from app.services.s3_meta_media import list_account_media as list_media
     return list_media(account_id, media_type)
 
@@ -1724,13 +2182,17 @@ async def list_account_media(
 @router.get("/media/ad/{ad_id}")
 async def get_ad_media(
     ad_id: str,
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get media URLs for a specific ad"""
     from app.services.s3_meta_media import get_ad_media_urls
 
     # Get ad info from database
-    ad = db.query(MetaAdsAd).filter(MetaAdsAd.ad_id == ad_id).first()
+    ad = db.query(MetaAdsAd).filter(
+        MetaAdsAd.organization_id == ctx.org_id,
+        MetaAdsAd.ad_id == ad_id
+    ).first()
     if not ad:
         raise HTTPException(status_code=404, detail="Ad not found")
 
@@ -1761,9 +2223,18 @@ async def get_ad_media(
 @router.get("/media/gallery/{account_id}")
 async def get_media_gallery(
     account_id: str,
-    limit: int = Query(50, ge=1, le=200)
+    limit: int = Query(50, ge=1, le=200),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get presigned URLs for all images in an account's S3 folder"""
+    account = db.query(OrganizationMetaAdsAccount).filter(
+        OrganizationMetaAdsAccount.account_id == account_id,
+        OrganizationMetaAdsAccount.organization_id == ctx.org_id,
+        OrganizationMetaAdsAccount.is_active == True,
+    ).first()
+    if not account:
+        raise HTTPException(status_code=404, detail="Account not found")
     from app.services.s3_meta_media import list_account_media, get_image_url
 
     # List all images
@@ -1800,7 +2271,8 @@ async def get_creative_performance(
     start_date: Optional[str] = Query(None),
     end_date: Optional[str] = Query(None),
     limit: int = Query(20, ge=1, le=100),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get ad creatives with their S3 images and performance data.
@@ -1824,6 +2296,7 @@ async def get_creative_performance(
         ).outerjoin(
             MetaAdsCreative, MetaAdsCreative.image_hash == MetaAdsImage.image_hash
         ).filter(
+            MetaAdsImage.organization_id == ctx.org_id,
             MetaAdsImage.account_id == account_id,
             MetaAdsImage.download_status == 'success'
         ).group_by(
@@ -1880,7 +2353,8 @@ async def get_image_performance(
     days: int = Query(30, ge=1, le=365),
     start_date: Optional[str] = Query(None),
     end_date: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get performance data for a specific image.
@@ -1901,6 +2375,7 @@ async def get_image_performance(
 
         # Get image info
         image = db.query(MetaAdsImage).filter(
+            MetaAdsImage.organization_id == ctx.org_id,
             MetaAdsImage.image_hash == image_hash,
             MetaAdsImage.account_id == account_id
         ).first()
@@ -1917,6 +2392,7 @@ async def get_image_performance(
 
         # Find creatives that use this image
         creatives = db.query(MetaAdsCreative).filter(
+            MetaAdsCreative.organization_id == ctx.org_id,
             MetaAdsCreative.image_hash == image_hash,
             MetaAdsCreative.account_id == account_id
         ).all()
@@ -1935,20 +2411,43 @@ async def get_image_performance(
                 "link_url": c.link_url
             })
 
-        # Try to find ads by creative_id
+        # Path 1: find ads via creative_id bridge
         ads_by_creative = db.query(MetaAdsAd).filter(
+            MetaAdsAd.organization_id == ctx.org_id,
             MetaAdsAd.creative_id.in_(creative_ids),
             MetaAdsAd.account_id == account_id
         ).all() if creative_ids else []
 
-        ad_ids = [a.ad_id for a in ads_by_creative]
+        ad_ids_from_creative = {a.ad_id for a in ads_by_creative}
+
+        # Path 2: fallback — ads that store image_hash directly on the ad row.
+        # Meta Pipeline populates MetaAdsAd.image_hash even when MetaAdsCreative.image_hash is null.
+        ads_by_direct_hash = db.query(MetaAdsAd).filter(
+            MetaAdsAd.organization_id == ctx.org_id,
+            MetaAdsAd.image_hash == image_hash,
+            MetaAdsAd.account_id == account_id
+        ).all()
+
+        ad_ids_from_direct = {a.ad_id for a in ads_by_direct_hash}
+
+        if ad_ids_from_creative and ad_ids_from_direct:
+            link_method = "both"
+        elif ad_ids_from_creative:
+            link_method = "creative"
+        elif ad_ids_from_direct:
+            link_method = "direct"
+        else:
+            link_method = "none"
+
+        ad_ids = list(ad_ids_from_creative | ad_ids_from_direct)
 
         # Get performance metrics for linked ads
         total_spend = 0.0
         total_impressions = 0
         total_clicks = 0
         total_leads = 0
-        has_direct_performance = False
+        # True when at least one ad references this image — paused/zero-spend is NOT "orphaned"
+        has_direct_performance = len(ad_ids) > 0
 
         if ad_ids:
             metrics = db.query(
@@ -1956,17 +2455,18 @@ async def get_image_performance(
                 func.sum(MetaAdsInsightsDaily.impressions).label('impressions'),
                 func.sum(MetaAdsInsightsDaily.clicks).label('clicks')
             ).filter(
+                MetaAdsInsightsDaily.organization_id == ctx.org_id,
                 MetaAdsInsightsDaily.ad_id.in_(ad_ids),
                 MetaAdsInsightsDaily.date.between(start, end)
             ).first()
 
-            if metrics and metrics.spend:
+            if metrics:
                 total_spend = float(metrics.spend or 0)
                 total_impressions = int(metrics.impressions or 0)
                 total_clicks = int(metrics.clicks or 0)
-                has_direct_performance = True
 
             insights = db.query(MetaAdsInsightsDaily.actions).filter(
+                MetaAdsInsightsDaily.organization_id == ctx.org_id,
                 MetaAdsInsightsDaily.ad_id.in_(ad_ids),
                 MetaAdsInsightsDaily.date.between(start, end)
             ).all()
@@ -1979,11 +2479,13 @@ async def get_image_performance(
             func.sum(MetaAdsInsightsDaily.clicks).label('clicks'),
             func.count(distinct(MetaAdsInsightsDaily.ad_id)).label('ad_count')
         ).filter(
+            MetaAdsInsightsDaily.organization_id == ctx.org_id,
             MetaAdsInsightsDaily.account_id == account_id,
             MetaAdsInsightsDaily.date.between(start, end)
         ).first()
 
         account_insights = db.query(MetaAdsInsightsDaily.actions).filter(
+            MetaAdsInsightsDaily.organization_id == ctx.org_id,
             MetaAdsInsightsDaily.account_id == account_id,
             MetaAdsInsightsDaily.date.between(start, end)
         ).all()
@@ -2001,6 +2503,7 @@ async def get_image_performance(
 
         # Count total images in account for context
         total_images = db.query(func.count(MetaAdsImage.image_hash)).filter(
+            MetaAdsImage.organization_id == ctx.org_id,
             MetaAdsImage.account_id == account_id
         ).scalar()
 
@@ -2031,9 +2534,10 @@ async def get_image_performance(
                 "ctr": round(ctr, 2)
             },
             "has_direct_performance": has_direct_performance,
+            "link_method": link_method,
             "account_context": account_context,
             "account_image_count": total_images,
-            "data_note": "Direct performance shown if ads are linked via creative_id. Otherwise, account context is provided for reference." if not has_direct_performance else None
+            "data_note": "No ads reference this image in the database. Account-level context is provided for reference." if not has_direct_performance else None
         }
 
     except HTTPException:

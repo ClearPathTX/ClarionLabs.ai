@@ -1,6 +1,7 @@
 import type { CampaignDetailResponse } from '../types/campaign'
 import { authApi } from './authApi'
 import { API_URL } from '../config'
+import { apiFetch } from './apiFetch'
 
 const API_KEY = import.meta.env.VITE_API_KEY || 'clearpath-ml-dev-key-2024'
 
@@ -53,6 +54,111 @@ export interface AnalyticsApiOptions {
   end_date?: string
 }
 
+// Admin Sync Monitor types
+export interface OrgSyncOverview {
+  organization_id: string
+  organization_name: string
+  meta_accounts_count: number
+  google_accounts_count: number
+  active_jobs: number
+  failing_accounts: number
+  stale_accounts: number
+  warning_accounts: number
+  last_activity: string | null
+  status: string
+}
+
+export interface SyncMonitorOverviewResponse {
+  organizations: OrgSyncOverview[]
+  total_active_jobs: number
+  total_failing_accounts: number
+  total_stale_accounts: number
+  total_warning_accounts: number
+}
+
+export interface AccountHealthDetail {
+  account_id: string
+  account_name: string | null
+  platform: string
+  organization_id: string
+  organization_name: string | null
+  status: string
+  consecutive_failures: number
+  last_sync_at: string | null
+  last_sync_error: string | null
+  hours_since_sync: number | null
+}
+
+export interface ConnectionHealthResponse {
+  total_accounts: number
+  healthy: number
+  warning: number
+  stale: number
+  failing: number
+  inactive: number
+  accounts: AccountHealthDetail[]
+  checked_at: string
+}
+
+export interface AdminSyncJobSummary {
+  id: string
+  organization_id: string
+  organization_name: string | null
+  platform: string
+  job_type: string
+  account_id: string | null
+  status: string
+  started_at: string | null
+  completed_at: string | null
+  processed_items: number
+  total_items: number | null
+  failed_items: number
+  error_message: string | null
+  error_details: Record<string, any> | null
+  progress_details: Record<string, any> | null
+  date_start: string | null
+  date_end: string | null
+  retry_count: number
+  max_retries: number
+  created_at: string
+  updated_at: string | null
+}
+
+export interface AdminConnectedAccountStatus {
+  id: string
+  platform: string
+  account_id: string
+  account_name: string | null
+  is_active: boolean
+  sync_enabled: boolean
+  last_sync_at: string | null
+  last_sync_status: string | null
+  last_sync_error: string | null
+  historical_sync_status: string | null
+  historical_sync_completed_at: string | null
+  consecutive_failures: number
+  connected_at: string | null
+}
+
+export interface AdminSyncMetrics {
+  sync_success_rate_7d: number | null
+  avg_sync_duration_seconds: number | null
+  total_items_synced_24h: number
+  total_items_synced_7d: number
+  jobs_completed_24h: number
+  jobs_failed_24h: number
+  oldest_pending_job_minutes: number | null
+  platform_breakdown: Record<string, { success_rate: number | null; avg_duration_seconds: number | null; items_synced_24h: number }>
+}
+
+export interface AdminOrgStatusResponse {
+  organization_id: string
+  organization_name: string
+  connected_accounts: AdminConnectedAccountStatus[]
+  recent_jobs: AdminSyncJobSummary[]
+  active_jobs_count: number
+}
+
 class AnalyticsApiService {
   private baseUrl: string
   private apiKey: string
@@ -76,17 +182,32 @@ class AnalyticsApiService {
   }
 
   /**
+   * Fetch with automatic 401 handling — clears auth and redirects to login on expired/invalid token.
+   */
+  private async fetchWithAuth(url: string): Promise<Response> {
+    const response = await apiFetch(url, {
+      method: 'GET',
+      headers: {
+        'Authorization': this.getAuthHeader(),
+        'Content-Type': 'application/json',
+      },
+    })
+
+    if (response.status === 401) {
+      authApi.logout()
+      window.location.href = '/login'
+      throw new Error('Session expired. Please log in again.')
+    }
+
+    return response
+  }
+
+  /**
    * Get list of facilities/customers
    */
   async getFacilities(): Promise<Facility[]> {
     try {
-      const response = await fetch(`${this.baseUrl}/analytics/facilities`, {
-        method: 'GET',
-        headers: {
-          'Authorization': this.getAuthHeader(),
-          'Content-Type': 'application/json',
-        },
-      })
+      const response = await this.fetchWithAuth(`${this.baseUrl}/analytics/facilities`)
 
       if (!response.ok) {
         throw new Error(`Failed to fetch facilities: ${response.statusText}`)
@@ -106,10 +227,7 @@ class AnalyticsApiService {
     try {
       const params = new URLSearchParams()
 
-      if (options.start_date && options.end_date) {
-        params.append('start_date', options.start_date)
-        params.append('end_date', options.end_date)
-      } else if (options.days) {
+      if (options.days) {
         params.append('days', options.days.toString())
       }
 
@@ -117,15 +235,16 @@ class AnalyticsApiService {
         params.append('campaign_ids', options.campaign_ids.join(','))
       }
 
-      const url = `${this.baseUrl}/analytics/kpis${params.toString() ? '?' + params.toString() : ''}`
+      if (options.start_date) {
+        params.append('start_date', options.start_date)
+      }
 
-      const response = await fetch(url, {
-        method: 'GET',
-        headers: {
-          'Authorization': this.getAuthHeader(),
-          'Content-Type': 'application/json',
-        },
-      })
+      if (options.end_date) {
+        params.append('end_date', options.end_date)
+      }
+
+      const url = `${this.baseUrl}/analytics/kpis${params.toString() ? '?' + params.toString() : ''}`
+      const response = await this.fetchWithAuth(url)
 
       if (!response.ok) {
         throw new Error(`Failed to fetch KPIs: ${response.statusText}`)
@@ -145,10 +264,7 @@ class AnalyticsApiService {
     try {
       const params = new URLSearchParams()
 
-      if (options.start_date && options.end_date) {
-        params.append('start_date', options.start_date)
-        params.append('end_date', options.end_date)
-      } else if (options.days) {
+      if (options.days) {
         params.append('days', options.days.toString())
       }
 
@@ -156,15 +272,16 @@ class AnalyticsApiService {
         params.append('campaign_ids', options.campaign_ids.join(','))
       }
 
-      const url = `${this.baseUrl}/analytics/campaigns${params.toString() ? '?' + params.toString() : ''}`
+      if (options.start_date) {
+        params.append('start_date', options.start_date)
+      }
 
-      const response = await fetch(url, {
-        method: 'GET',
-        headers: {
-          'Authorization': this.getAuthHeader(),
-          'Content-Type': 'application/json',
-        },
-      })
+      if (options.end_date) {
+        params.append('end_date', options.end_date)
+      }
+
+      const url = `${this.baseUrl}/analytics/campaigns${params.toString() ? '?' + params.toString() : ''}`
+      const response = await this.fetchWithAuth(url)
 
       if (!response.ok) {
         throw new Error(`Failed to fetch campaigns: ${response.statusText}`)
@@ -192,15 +309,16 @@ class AnalyticsApiService {
         params.append('campaign_ids', options.campaign_ids.join(','))
       }
 
-      const url = `${this.baseUrl}/analytics/timeseries${params.toString() ? '?' + params.toString() : ''}`
+      if (options.start_date) {
+        params.append('start_date', options.start_date)
+      }
 
-      const response = await fetch(url, {
-        method: 'GET',
-        headers: {
-          'Authorization': this.getAuthHeader(),
-          'Content-Type': 'application/json',
-        },
-      })
+      if (options.end_date) {
+        params.append('end_date', options.end_date)
+      }
+
+      const url = `${this.baseUrl}/analytics/timeseries${params.toString() ? '?' + params.toString() : ''}`
+      const response = await this.fetchWithAuth(url)
 
       if (!response.ok) {
         throw new Error(`Failed to fetch time series: ${response.statusText}`)
@@ -225,14 +343,7 @@ class AnalyticsApiService {
       params.append('days', days.toString())
 
       const url = `${this.baseUrl}/analytics/campaigns/${campaignId}/details?${params.toString()}`
-
-      const response = await fetch(url, {
-        method: 'GET',
-        headers: {
-          'Authorization': this.getAuthHeader(),
-          'Content-Type': 'application/json',
-        },
-      })
+      const response = await this.fetchWithAuth(url)
 
       if (!response.ok) {
         if (response.status === 404) {
@@ -251,6 +362,107 @@ class AnalyticsApiService {
   /**
    * Export campaigns to CSV
    */
+  // ===========================================================================
+  // Admin Sync Monitor (super admin only)
+  // ===========================================================================
+
+  async getSyncMonitorOverview(): Promise<SyncMonitorOverviewResponse> {
+    const response = await apiFetch(`${this.baseUrl}/admin/sync-monitor/overview`, {
+      headers: {
+        'Authorization': this.getAuthHeader(),
+        'Content-Type': 'application/json',
+      },
+    })
+    if (!response.ok) {
+      throw new Error('Failed to fetch sync monitor overview')
+    }
+    return response.json()
+  }
+
+  async getSyncMonitorOrgStatus(orgId: string): Promise<AdminOrgStatusResponse> {
+    const response = await apiFetch(`${this.baseUrl}/admin/sync-monitor/orgs/${orgId}/status`, {
+      headers: {
+        'Authorization': this.getAuthHeader(),
+        'Content-Type': 'application/json',
+      },
+    })
+    if (!response.ok) {
+      throw new Error('Failed to fetch org sync status')
+    }
+    return response.json()
+  }
+
+  async getSyncMonitorJobs(
+    orgId?: string,
+    platform?: string,
+    status?: string,
+    limit: number = 50
+  ): Promise<AdminSyncJobSummary[]> {
+    const params = new URLSearchParams()
+    if (orgId) params.set('org_id', orgId)
+    if (platform) params.set('platform', platform)
+    if (status) params.set('status_filter', status)
+    params.set('limit', String(limit))
+    const response = await apiFetch(`${this.baseUrl}/admin/sync-monitor/jobs?${params}`, {
+      headers: {
+        'Authorization': this.getAuthHeader(),
+        'Content-Type': 'application/json',
+      },
+    })
+    if (!response.ok) {
+      throw new Error('Failed to fetch sync monitor jobs')
+    }
+    return response.json()
+  }
+
+  async getSyncMonitorMetrics(orgId?: string): Promise<AdminSyncMetrics> {
+    const params = new URLSearchParams()
+    if (orgId) params.set('org_id', orgId)
+    const response = await apiFetch(`${this.baseUrl}/admin/sync-monitor/metrics?${params}`, {
+      headers: {
+        'Authorization': this.getAuthHeader(),
+        'Content-Type': 'application/json',
+      },
+    })
+    if (!response.ok) {
+      throw new Error('Failed to fetch sync monitor metrics')
+    }
+    return response.json()
+  }
+
+  async getSyncMonitorAccountHistory(
+    orgId: string,
+    accountId: string,
+    limit: number = 20
+  ): Promise<AdminSyncJobSummary[]> {
+    const response = await apiFetch(
+      `${this.baseUrl}/admin/sync-monitor/orgs/${orgId}/accounts/${accountId}/history?limit=${limit}`,
+      {
+        headers: {
+          'Authorization': this.getAuthHeader(),
+          'Content-Type': 'application/json',
+        },
+      }
+    )
+    if (!response.ok) {
+      throw new Error('Failed to fetch account sync history')
+    }
+    return response.json()
+  }
+
+  async getConnectionHealth(): Promise<ConnectionHealthResponse> {
+    const response = await apiFetch(`${this.baseUrl}/admin/sync-monitor/health`, {
+      headers: {
+        'Authorization': this.getAuthHeader(),
+        'Content-Type': 'application/json',
+      },
+    })
+    if (!response.ok) {
+      throw new Error('Failed to fetch connection health')
+    }
+    return response.json()
+  }
+
   exportCampaignsToCSV(campaigns: CampaignSummary[], filename: string = 'campaigns'): void {
     if (!campaigns || campaigns.length === 0) {
       console.warn('No campaigns to export')

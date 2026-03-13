@@ -4,6 +4,7 @@
  */
 import { API_URL } from '../config'
 import { authApi } from './authApi'
+import { apiFetch } from './apiFetch'
 
 const API_BASE_URL = `${API_URL}/prospector`
 
@@ -181,7 +182,7 @@ class ProspectorApiService {
    * Run a new prospector search
    */
   async search(request: SearchRequest): Promise<SearchResult> {
-    const response = await fetch(`${API_BASE_URL}/search`, {
+    const response = await apiFetch(`${API_BASE_URL}/search`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify({
@@ -206,7 +207,7 @@ class ProspectorApiService {
    * Run an enhanced prospector search with grid coverage and keyword variations
    */
   async enhancedSearch(request: EnhancedSearchRequest): Promise<EnhancedSearchResult> {
-    const response = await fetch(`${API_BASE_URL}/enhanced-search`, {
+    const response = await apiFetch(`${API_BASE_URL}/enhanced-search`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify({
@@ -234,7 +235,7 @@ class ProspectorApiService {
    * Get keyword variations for a business type
    */
   async getKeywordVariations(businessType: string): Promise<KeywordVariations> {
-    const response = await fetch(
+    const response = await apiFetch(
       `${API_BASE_URL}/keyword-variations/${encodeURIComponent(businessType)}`,
       { headers: this.getHeaders() }
     )
@@ -250,7 +251,7 @@ class ProspectorApiService {
    * Get list of all searches
    */
   async getSearches(limit = 20, offset = 0): Promise<SearchSummary[]> {
-    const response = await fetch(
+    const response = await apiFetch(
       `${API_BASE_URL}/searches?limit=${limit}&offset=${offset}`,
       { headers: this.getHeaders() }
     )
@@ -266,7 +267,7 @@ class ProspectorApiService {
    * Get a specific search with all prospects
    */
   async getSearch(searchId: number, filterNoWebsite = false): Promise<SearchResult> {
-    const response = await fetch(
+    const response = await apiFetch(
       `${API_BASE_URL}/searches/${searchId}?filter_no_website=${filterNoWebsite}`,
       { headers: this.getHeaders() }
     )
@@ -282,7 +283,7 @@ class ProspectorApiService {
    * Delete a search
    */
   async deleteSearch(searchId: number): Promise<void> {
-    const response = await fetch(`${API_BASE_URL}/searches/${searchId}`, {
+    const response = await apiFetch(`${API_BASE_URL}/searches/${searchId}`, {
       method: 'DELETE',
       headers: this.getHeaders(),
     })
@@ -296,7 +297,7 @@ class ProspectorApiService {
    * Update a prospect's status or notes
    */
   async updateProspect(prospectId: number, data: UpdateProspectRequest): Promise<Prospect> {
-    const response = await fetch(`${API_BASE_URL}/prospects/${prospectId}`, {
+    const response = await apiFetch(`${API_BASE_URL}/prospects/${prospectId}`, {
       method: 'PATCH',
       headers: this.getHeaders(),
       body: JSON.stringify(data),
@@ -314,7 +315,7 @@ class ProspectorApiService {
    * Get overall statistics
    */
   async getStats(): Promise<ProspectorStats> {
-    const response = await fetch(`${API_BASE_URL}/stats`, {
+    const response = await apiFetch(`${API_BASE_URL}/stats`, {
       headers: this.getHeaders(),
     })
 
@@ -329,7 +330,7 @@ class ProspectorApiService {
    * Export search results as CSV
    */
   async exportCsv(searchId: number, filterNoWebsite = true): Promise<Blob> {
-    const response = await fetch(
+    const response = await apiFetch(
       `${API_BASE_URL}/searches/${searchId}/export?filter_no_website=${filterNoWebsite}`,
       { headers: this.getHeaders() }
     )
@@ -369,7 +370,7 @@ class ProspectorApiService {
       url += `&lead_status=${leadStatus}`
     }
 
-    const response = await fetch(url, { headers: this.getHeaders() })
+    const response = await apiFetch(url, { headers: this.getHeaders() })
 
     if (!response.ok) {
       throw new Error('Failed to fetch prospects')
@@ -382,7 +383,7 @@ class ProspectorApiService {
    * Save selected prospects to CRM as leads
    */
   async saveToCRM(prospectIds: number[]): Promise<SaveToCRMResponse> {
-    const response = await fetch(`${API_BASE_URL}/save-to-crm`, {
+    const response = await apiFetch(`${API_BASE_URL}/save-to-crm`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify({ prospect_ids: prospectIds }),
@@ -400,7 +401,7 @@ class ProspectorApiService {
    * Toggle saved/bookmarked status for prospects
    */
   async toggleSaved(prospectIds: number[], isSaved: boolean): Promise<ToggleSavedResponse> {
-    const response = await fetch(`${API_BASE_URL}/toggle-saved`, {
+    const response = await apiFetch(`${API_BASE_URL}/toggle-saved`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify({ prospect_ids: prospectIds, is_saved: isSaved }),
@@ -418,7 +419,7 @@ class ProspectorApiService {
    * Get all saved/bookmarked prospects
    */
   async getSavedProspects(limit = 100, offset = 0): Promise<Prospect[]> {
-    const response = await fetch(
+    const response = await apiFetch(
       `${API_BASE_URL}/saved-prospects?limit=${limit}&offset=${offset}`,
       { headers: this.getHeaders() }
     )
@@ -434,7 +435,7 @@ class ProspectorApiService {
    * Clear all saved/bookmarked prospects
    */
   async clearSavedProspects(): Promise<{ message: string; cleared_count: number }> {
-    const response = await fetch(`${API_BASE_URL}/saved-prospects/clear`, {
+    const response = await apiFetch(`${API_BASE_URL}/saved-prospects/clear`, {
       method: 'DELETE',
       headers: this.getHeaders(),
     })
@@ -454,7 +455,7 @@ class ProspectorApiService {
    * Get website leads statistics
    */
   async getWebsiteLeadsStats(): Promise<WebsiteLeadsStats> {
-    const response = await fetch(`${API_BASE_URL}/website-leads/stats`, {
+    const response = await apiFetch(`${API_BASE_URL}/website-leads/stats`, {
       headers: this.getHeaders(),
     })
 
@@ -478,7 +479,7 @@ class ProspectorApiService {
       url += `&search=${encodeURIComponent(search)}`
     }
 
-    const response = await fetch(url, { headers: this.getHeaders() })
+    const response = await apiFetch(url, { headers: this.getHeaders() })
 
     if (!response.ok) {
       throw new Error('Failed to fetch website contacts')
@@ -504,7 +505,7 @@ class ProspectorApiService {
       url += `&search=${encodeURIComponent(search)}`
     }
 
-    const response = await fetch(url, { headers: this.getHeaders() })
+    const response = await apiFetch(url, { headers: this.getHeaders() })
 
     if (!response.ok) {
       throw new Error('Failed to fetch website assessments')
@@ -517,7 +518,7 @@ class ProspectorApiService {
    * Get a specific website contact
    */
   async getWebsiteContact(contactId: number): Promise<WebsiteContact> {
-    const response = await fetch(`${API_BASE_URL}/website-leads/contacts/${contactId}`, {
+    const response = await apiFetch(`${API_BASE_URL}/website-leads/contacts/${contactId}`, {
       headers: this.getHeaders(),
     })
 
@@ -532,7 +533,7 @@ class ProspectorApiService {
    * Get a specific website assessment
    */
   async getWebsiteAssessment(assessmentId: number): Promise<WebsiteAssessment> {
-    const response = await fetch(`${API_BASE_URL}/website-leads/assessments/${assessmentId}`, {
+    const response = await apiFetch(`${API_BASE_URL}/website-leads/assessments/${assessmentId}`, {
       headers: this.getHeaders(),
     })
 
@@ -547,7 +548,7 @@ class ProspectorApiService {
    * Import a website contact or assessment into My Leads
    */
   async importWebsiteLead(contactId?: number, assessmentId?: number): Promise<ImportWebsiteLeadResponse> {
-    const response = await fetch(`${API_BASE_URL}/website-leads/import`, {
+    const response = await apiFetch(`${API_BASE_URL}/website-leads/import`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify({
@@ -568,7 +569,7 @@ class ProspectorApiService {
    * Create a custom lead manually
    */
   async createCustomLead(data: CreateCustomLeadRequest): Promise<CreateCustomLeadResponse> {
-    const response = await fetch(`${API_BASE_URL}/leads/create`, {
+    const response = await apiFetch(`${API_BASE_URL}/leads/create`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify(data),
@@ -590,7 +591,7 @@ class ProspectorApiService {
    * Get My Leads with server-side pagination and filtering
    */
   async getMyLeads(request: MyLeadsRequest = {}): Promise<MyLeadsResponse> {
-    const response = await fetch(`${API_BASE_URL}/my-leads`, {
+    const response = await apiFetch(`${API_BASE_URL}/my-leads`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify({
@@ -617,7 +618,7 @@ class ProspectorApiService {
    * Bulk update lead status for multiple prospects
    */
   async bulkUpdateStatus(prospectIds: number[], newStatus: string): Promise<BulkStatusUpdateResponse> {
-    const response = await fetch(`${API_BASE_URL}/leads/bulk-status`, {
+    const response = await apiFetch(`${API_BASE_URL}/leads/bulk-status`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify({
@@ -638,7 +639,7 @@ class ProspectorApiService {
    * Bulk delete (unsave) leads
    */
   async bulkDeleteLeads(prospectIds: number[]): Promise<BulkDeleteResponse> {
-    const response = await fetch(`${API_BASE_URL}/leads/bulk-delete`, {
+    const response = await apiFetch(`${API_BASE_URL}/leads/bulk-delete`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify({
@@ -658,7 +659,7 @@ class ProspectorApiService {
    * Export leads to CSV
    */
   async exportLeads(prospectIds?: number[]): Promise<Blob> {
-    const response = await fetch(`${API_BASE_URL}/leads/bulk-export`, {
+    const response = await apiFetch(`${API_BASE_URL}/leads/bulk-export`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify({
@@ -677,7 +678,7 @@ class ProspectorApiService {
    * Check for duplicate leads
    */
   async checkDuplicates(data: DuplicateCheckRequest): Promise<DuplicateCheckResponse> {
-    const response = await fetch(`${API_BASE_URL}/leads/check-duplicates`, {
+    const response = await apiFetch(`${API_BASE_URL}/leads/check-duplicates`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify(data),
@@ -698,7 +699,7 @@ class ProspectorApiService {
    * Get all custom columns and their values for the current user
    */
   async getCustomColumns(): Promise<CustomColumnsWithValues> {
-    const response = await fetch(`${API_BASE_URL}/custom-columns`, {
+    const response = await apiFetch(`${API_BASE_URL}/custom-columns`, {
       headers: this.getHeaders(),
     })
 
@@ -713,7 +714,7 @@ class ProspectorApiService {
    * Create a new custom column
    */
   async createCustomColumn(name: string): Promise<CustomColumn> {
-    const response = await fetch(`${API_BASE_URL}/custom-columns`, {
+    const response = await apiFetch(`${API_BASE_URL}/custom-columns`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify({ name }),
@@ -731,7 +732,7 @@ class ProspectorApiService {
    * Delete a custom column
    */
   async deleteCustomColumn(columnId: number): Promise<{ success: boolean; message: string }> {
-    const response = await fetch(`${API_BASE_URL}/custom-columns/${columnId}`, {
+    const response = await apiFetch(`${API_BASE_URL}/custom-columns/${columnId}`, {
       method: 'DELETE',
       headers: this.getHeaders(),
     })
@@ -751,7 +752,7 @@ class ProspectorApiService {
     prospectId: number,
     value: string
   ): Promise<CustomColumnValue> {
-    const response = await fetch(`${API_BASE_URL}/custom-columns/${columnId}/value`, {
+    const response = await apiFetch(`${API_BASE_URL}/custom-columns/${columnId}/value`, {
       method: 'PUT',
       headers: this.getHeaders(),
       body: JSON.stringify({ prospect_id: prospectId, value }),
@@ -772,7 +773,7 @@ class ProspectorApiService {
    * Get all folders for the current user
    */
   async getFolders(): Promise<FoldersListResponse> {
-    const response = await fetch(`${API_BASE_URL}/folders`, {
+    const response = await apiFetch(`${API_BASE_URL}/folders`, {
       headers: this.getHeaders(),
     })
 
@@ -787,7 +788,7 @@ class ProspectorApiService {
    * Get a specific folder with prospect IDs
    */
   async getFolder(folderId: number): Promise<FolderWithProspects> {
-    const response = await fetch(`${API_BASE_URL}/folders/${folderId}`, {
+    const response = await apiFetch(`${API_BASE_URL}/folders/${folderId}`, {
       headers: this.getHeaders(),
     })
 
@@ -802,7 +803,7 @@ class ProspectorApiService {
    * Create a new folder
    */
   async createFolder(name: string, color: string = 'gray'): Promise<Folder> {
-    const response = await fetch(`${API_BASE_URL}/folders`, {
+    const response = await apiFetch(`${API_BASE_URL}/folders`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify({ name, color }),
@@ -820,7 +821,7 @@ class ProspectorApiService {
    * Update a folder
    */
   async updateFolder(folderId: number, data: { name?: string; color?: string }): Promise<Folder> {
-    const response = await fetch(`${API_BASE_URL}/folders/${folderId}`, {
+    const response = await apiFetch(`${API_BASE_URL}/folders/${folderId}`, {
       method: 'PUT',
       headers: this.getHeaders(),
       body: JSON.stringify(data),
@@ -838,7 +839,7 @@ class ProspectorApiService {
    * Delete a folder
    */
   async deleteFolder(folderId: number): Promise<{ success: boolean; message: string }> {
-    const response = await fetch(`${API_BASE_URL}/folders/${folderId}`, {
+    const response = await apiFetch(`${API_BASE_URL}/folders/${folderId}`, {
       method: 'DELETE',
       headers: this.getHeaders(),
     })
@@ -854,7 +855,7 @@ class ProspectorApiService {
    * Assign prospects to a folder
    */
   async assignToFolder(prospectIds: number[], folderId: number): Promise<AssignToFolderResponse> {
-    const response = await fetch(`${API_BASE_URL}/folders/assign`, {
+    const response = await apiFetch(`${API_BASE_URL}/folders/assign`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify({ prospect_ids: prospectIds, folder_id: folderId }),
@@ -872,7 +873,7 @@ class ProspectorApiService {
    * Remove prospects from a folder
    */
   async removeFromFolder(prospectIds: number[], folderId: number): Promise<RemoveFromFolderResponse> {
-    const response = await fetch(`${API_BASE_URL}/folders/remove`, {
+    const response = await apiFetch(`${API_BASE_URL}/folders/remove`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify({ prospect_ids: prospectIds, folder_id: folderId }),
@@ -889,7 +890,7 @@ class ProspectorApiService {
    * Get all prospects in a folder
    */
   async getFolderProspects(folderId: number, limit = 100, offset = 0): Promise<Prospect[]> {
-    const response = await fetch(
+    const response = await apiFetch(
       `${API_BASE_URL}/folders/${folderId}/prospects?limit=${limit}&offset=${offset}`,
       { headers: this.getHeaders() }
     )
