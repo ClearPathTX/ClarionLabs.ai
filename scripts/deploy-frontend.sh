@@ -64,7 +64,7 @@ aws s3 sync dist/ "s3://$S3_BUCKET" --delete --region us-east-1
 echo "--- Invalidating CloudFront cache ---"
 aws cloudfront create-invalidation \
   --distribution-id "$CF_DISTRIBUTION" \
-  --paths "/index.html" \
+  --paths "/*" \
   --region us-east-1
 
 cd ../..
