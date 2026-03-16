@@ -917,7 +917,13 @@ search_term_analysis
         conv_context = self.context_extractor.extract_context(conversation_history)
         if last_data_summary:
             conv_context.last_data_summary = last_data_summary
-            logger.info(f"Previous turn data summary attached ({len(last_data_summary)} keys)")
+            # Populate Google Ads scope from previous turn's data summary
+            if last_data_summary.get("campaign_ids"):
+                conv_context.last_campaign_ids = [int(i) for i in last_data_summary["campaign_ids"] if i]
+            if last_data_summary.get("customer_ids"):
+                conv_context.last_customer_ids = list(last_data_summary["customer_ids"])
+            logger.info(f"Previous turn data summary attached ({len(last_data_summary)} keys), "
+                        f"campaign_ids={conv_context.last_campaign_ids}, customer_ids={conv_context.last_customer_ids}")
         if conv_context.has_context():
             logger.info(f"Conversation context: {self.context_extractor.get_context_summary(conv_context)}")
 
@@ -1096,6 +1102,18 @@ search_term_analysis
                     effective_customer_ids.extend(facility_mapping.google_customer_ids)
             logger.info(f"Matched from facilities: campaigns={effective_campaign_ids}, customers={effective_customer_ids}")
 
+        # Follow-up context fallback: if no facilities or IDs resolved but the previous
+        # turn had Google Ads campaign/customer scope, re-use it so follow-up queries like
+        # "what about the keywords?" stay scoped to the same campaigns.
+        if not effective_campaign_ids and not effective_customer_ids:
+            if conv_context.last_campaign_ids:
+                effective_campaign_ids = list(conv_context.last_campaign_ids)
+                logger.info(f"[context] Applied campaign_ids from previous turn: {effective_campaign_ids}")
+            if conv_context.last_customer_ids:
+                effective_customer_ids = list(conv_context.last_customer_ids)
+                logger.info(f"[context] Applied customer_ids from previous turn: {effective_customer_ids}")
+
+        # Org-level safety net: if no customer_ids resolved, constrain to org's own accounts.
         if not effective_customer_ids and not effective_campaign_ids:
             org_allowed = self._get_org_allowed_customer_ids(organization_id)
             if org_allowed:

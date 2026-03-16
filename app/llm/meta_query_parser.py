@@ -8,7 +8,6 @@ import re
 from typing import Dict, List, Optional, Set, Tuple
 from dataclasses import dataclass
 from enum import Enum
-from difflib import SequenceMatcher
 
 
 class Platform(Enum):
@@ -47,7 +46,6 @@ class MetaQueryContext:
     placements: List[MetaPlacement]
     creative_analysis_requested: bool
     demographic_breakdown_requested: bool
-    audience_interests: List[str]
     age_ranges: List[str]
     genders: List[str]
     compare_creatives: bool
@@ -161,50 +159,6 @@ METRIC_SYNONYMS: Dict[str, List[str]] = {
     "clicks": ["link clicks", "ad clicks", "click count"]
 }
 
-# Common facility name variations (for fuzzy matching)
-FACILITY_NAME_VARIATIONS: Dict[str, List[str]] = {
-    "forward_recovery": [
-        "forward recovery", "forwardrecovery", "forward-recovery",
-        "forward reovery", "fwd recovery", "fr"
-    ],
-    "flagler": [
-        "flagler", "flaggler", "flager", "flaglar", "fhw",
-        "flagler health", "flagler wellness"
-    ],
-    "golden_road": [
-        "golden road", "goldenroad", "golden-road", "gr recovery",
-        "golden road recovery"
-    ],
-    "maple_moon": [
-        "maple moon", "maplemoon", "maple-moon", "mm recovery"
-    ],
-    "spark_to_recovery": [
-        "spark to recovery", "sparktorecovery", "spark recovery",
-        "s2r", "spark"
-    ],
-    "stone_river": [
-        "stone river", "stoneriver", "stone-river", "sr recovery"
-    ],
-    "crossroads": [
-        "crossroads", "cross roads", "cross-roads", "crossroad"
-    ],
-    "new_beginnings": [
-        "new beginnings", "newbeginnings", "new-beginnings", "nb recovery"
-    ],
-    "quest": [
-        "quest", "quest behavioral", "quest health"
-    ],
-    "la_wellness": [
-        "la wellness", "lawellness", "la wellness haven", "wellness haven la"
-    ],
-    "cliffside": [
-        "cliffside", "cliff side", "cliff-side", "cliffside ad"
-    ],
-    "better_health": [
-        "better health", "betterhealth", "better-health", "bhc"
-    ]
-}
-
 
 class MetaQueryParser:
     """
@@ -263,7 +217,6 @@ class MetaQueryParser:
             placements=self._extract_placements(query_lower),
             creative_analysis_requested=self._wants_creative_analysis(query_lower),
             demographic_breakdown_requested=self._wants_demographics(query_lower),
-            audience_interests=self._extract_interests(query_lower),
             age_ranges=self._extract_age_ranges(query_lower),
             genders=self._extract_genders(query_lower),
             compare_creatives=self._wants_creative_comparison(query_lower),
@@ -332,16 +285,6 @@ class MetaQueryParser:
         ]
         return any(kw in query for kw in demo_keywords)
 
-    def _extract_interests(self, query: str) -> List[str]:
-        """Extract audience interest mentions."""
-        # Placeholder - would use NLP extraction for more complex queries
-        interests = []
-        interest_patterns = [
-            "interested in", "interest:", "targeting", "audience:"
-        ]
-        # Simple extraction - could be enhanced with NER
-        return interests
-
     def _extract_age_ranges(self, query: str) -> List[str]:
         """Extract age range specifications."""
         age_ranges = []
@@ -375,51 +318,6 @@ class MetaQueryParser:
             "25%", "50%", "75%", "100%", "watched"
         ]
         return any(kw in query for kw in video_keywords)
-
-    def extract_facility_names(self, query: str) -> List[Dict[str, any]]:
-        """
-        Extract facility names from query using fuzzy matching.
-
-        Returns:
-            List of dicts with 'canonical_name', 'matched_term', 'confidence'
-        """
-        query_lower = query.lower()
-        facilities = []
-
-        for canonical, variations in FACILITY_NAME_VARIATIONS.items():
-            for variation in variations:
-                # Check for word boundary match
-                pattern = r'\b' + re.escape(variation) + r'\b'
-                if re.search(pattern, query_lower):
-                    facilities.append({
-                        "canonical_name": canonical,
-                        "matched_term": variation,
-                        "confidence": 1.0
-                    })
-                    break
-            else:
-                # Try fuzzy matching for potential typos
-                words = query_lower.split()
-                for word in words:
-                    if len(word) >= 4:  # Only check words 4+ chars
-                        for variation in variations:
-                            ratio = SequenceMatcher(None, word, variation).ratio()
-                            if ratio >= 0.8:  # 80% similarity threshold
-                                facilities.append({
-                                    "canonical_name": canonical,
-                                    "matched_term": word,
-                                    "confidence": ratio
-                                })
-                                break
-
-        # Deduplicate by canonical name, keeping highest confidence
-        seen = {}
-        for f in facilities:
-            name = f["canonical_name"]
-            if name not in seen or f["confidence"] > seen[name]["confidence"]:
-                seen[name] = f
-
-        return list(seen.values())
 
     def detect_query_intent(self, query: str) -> List[str]:
         """
@@ -510,30 +408,3 @@ class MetaQueryParser:
 
         return None
 
-    def get_full_context(self, query: str) -> Dict:
-        """
-        Extract comprehensive context from the query for AI analysis.
-
-        Returns:
-            Dict with all extracted information
-        """
-        query_lower = query.lower()
-
-        meta_context = self.extract_meta_context(query)
-
-        return {
-            "platform": meta_context.platform.value,
-            "intents": self.detect_query_intent(query),
-            "facilities": self.extract_facility_names(query),
-            "metrics": self.extract_metrics_with_synonyms(query),
-            "ad_types": [at.value for at in meta_context.ad_types],
-            "placements": [p.value for p in meta_context.placements],
-            "wants_creative_analysis": meta_context.creative_analysis_requested,
-            "wants_demographics": meta_context.demographic_breakdown_requested,
-            "age_ranges": meta_context.age_ranges,
-            "genders": meta_context.genders,
-            "time_comparison": self.extract_time_comparison(query),
-            "wants_video_metrics": meta_context.video_metrics_requested,
-            "compare_creatives": meta_context.compare_creatives,
-            "raw_query": query
-        }
