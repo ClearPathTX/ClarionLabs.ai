@@ -21,15 +21,17 @@ from app.llm.prompt_security import sanitize_context_data
 class CreativeAnalyzer:
     """
     Analyzes Meta ad creatives using Claude Vision for marketing insights.
-    Specialized for behavioral health/addiction treatment facility advertising.
+    Industry context is injected per-organization; falls back to "behavioral health"
+    for backwards compatibility.
     """
 
-    def __init__(self):
+    def __init__(self, industry: str = "behavioral health"):
         self.client = Anthropic(
             api_key=os.getenv("ANTHROPIC_API_KEY"),
             timeout=httpx.Timeout(25.0, connect=5.0),
         )
         self.model = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-6")
+        self.industry = industry
 
     def analyze_creative(
         self,
@@ -96,7 +98,7 @@ class CreativeAnalyzer:
 
         context = "\n".join(context_parts) if context_parts else "No additional context provided."
 
-        prompt = f"""Analyze this Meta (Facebook/Instagram) ad creative for a behavioral health/addiction treatment facility.
+        prompt = f"""Analyze this Meta (Facebook/Instagram) ad creative for a {self.industry} facility.
 
 ## Ad Context
 {context}
@@ -291,9 +293,9 @@ Format your response as structured sections with clear headings."""
             }
 
         # Add comparison prompt
-        prompt = """## Creative Comparison Analysis
+        prompt = f"""## Creative Comparison Analysis
 
-Compare these Meta ad creatives for a behavioral health/addiction treatment facility.
+Compare these Meta ad creatives for a {self.industry} facility.
 
 ### Required Analysis:
 
@@ -400,7 +402,7 @@ Be specific about visual elements, messaging, colors, and emotional appeal. Refe
 
         context = f'Headline: "{headline}"' if headline else "No headline provided."
 
-        prompt = f"""Score this Meta ad creative for a behavioral health facility.
+        prompt = f"""Score this Meta ad creative for a {self.industry} facility.
 
 {context}
 
