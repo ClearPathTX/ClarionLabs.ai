@@ -161,33 +161,6 @@ class MetaCreativeFetcherMixin:
             logger.error(f"Error fetching video details: {e}")
             return []
 
-    def _get_creative_leads(
-        self,
-        creative_id: str,
-        start_date: datetime,
-        end_date: datetime
-    ) -> int:
-        """Get lead count for a specific creative."""
-        try:
-            insights = self.db.query(MetaAdsInsightsDaily).join(
-                MetaAdsAd, MetaAdsAd.ad_id == MetaAdsInsightsDaily.ad_id
-            ).filter(
-                and_(
-                    MetaAdsAd.creative_id == creative_id,
-                    MetaAdsInsightsDaily.date >= start_date.date(),
-                    MetaAdsInsightsDaily.date <= end_date.date()
-                )
-            ).all()
-
-            total_leads = 0
-            for insight in insights:
-                total_leads += self._extract_leads_from_actions(insight.actions)
-
-            return total_leads
-        except Exception as e:
-            logger.error(f"Error getting creative leads: {e}")
-            return 0
-
     def _fetch_ad_performance(
         self,
         account_ids: Optional[List[str]],
@@ -280,31 +253,6 @@ class MetaCreativeFetcherMixin:
         except Exception as e:
             logger.error(f"Error fetching ad performance: {e}")
             return []
-
-    def _get_ad_leads(
-        self,
-        ad_id: str,
-        start_date: datetime,
-        end_date: datetime
-    ) -> int:
-        """Get lead count for a specific ad."""
-        try:
-            insights = self.db.query(MetaAdsInsightsDaily).filter(
-                and_(
-                    MetaAdsInsightsDaily.ad_id == ad_id,
-                    MetaAdsInsightsDaily.date >= start_date.date(),
-                    MetaAdsInsightsDaily.date <= end_date.date()
-                )
-            ).all()
-
-            total_leads = 0
-            for insight in insights:
-                total_leads += self._extract_leads_from_actions(insight.actions)
-
-            return total_leads
-        except Exception as e:
-            logger.error(f"Error getting ad leads: {e}")
-            return 0
 
     def _batch_fetch_leads_by_ad(
         self,

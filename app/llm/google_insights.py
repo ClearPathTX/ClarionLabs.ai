@@ -10,7 +10,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from typing import AsyncGenerator, Optional, Dict, Any, List, Union
-from datetime import datetime, date as date_type, timedelta
+from datetime import datetime, date as date_type, timedelta, timezone
 from zoneinfo import ZoneInfo
 from loguru import logger
 
@@ -217,7 +217,7 @@ class GoogleInsightsMixin:
                         "data_freshness": data_freshness,
                         "data_blocked": True,
                     },
-                    "timestamp": datetime.utcnow().isoformat(),
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
                 }
 
             # Build system prompt — append freshness warning for 7–30 day stale data
@@ -268,7 +268,7 @@ class GoogleInsightsMixin:
                     "anomaly_detection_available": False,
                     "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
                 },
-                "timestamp": datetime.utcnow().isoformat()
+                "timestamp": datetime.now(timezone.utc).isoformat()
             }
 
         except Exception as e:
@@ -338,7 +338,7 @@ class GoogleInsightsMixin:
                         "data_freshness": data_freshness,
                         "data_blocked": True,
                     },
-                    "timestamp": datetime.utcnow().isoformat(),
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
                 }
 
             # Build system prompt — append freshness warning for 7–30 day stale data
@@ -384,7 +384,7 @@ class GoogleInsightsMixin:
                     "anomaly_detection_available": False,
                     "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
                 },
-                "timestamp": datetime.utcnow().isoformat()
+                "timestamp": datetime.now(timezone.utc).isoformat()
             }
 
         except Exception as e:
@@ -727,7 +727,7 @@ search_term_analysis
                 "keyword_opportunities_found": len(keyword_recs),
                 "negative_keywords_found": len(negative_recs),
                 "search_term_performance_records": len(search_term_perf),
-                "timestamp": datetime.utcnow().isoformat()
+                "timestamp": datetime.now(timezone.utc).isoformat()
             }
 
             # Add top opportunities to summary
@@ -751,7 +751,7 @@ search_term_analysis
             return {
                 "response": response,
                 "data_summary": data_summary,
-                "timestamp": datetime.utcnow().isoformat()
+                "timestamp": datetime.now(timezone.utc).isoformat()
             }
 
         except Exception as e:
@@ -810,7 +810,7 @@ search_term_analysis
                     "anomaly_detection_available": False,
                     "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
                 },
-                "timestamp": datetime.utcnow().isoformat()
+                "timestamp": datetime.now(timezone.utc).isoformat()
             }
 
         except Exception as e:
@@ -863,7 +863,7 @@ search_term_analysis
                     "anomaly_detection_available": False,
                     "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
                 },
-                "timestamp": datetime.utcnow().isoformat()
+                "timestamp": datetime.now(timezone.utc).isoformat()
             }
 
         except Exception as e:
@@ -910,7 +910,7 @@ search_term_analysis
                 "needs_clarification": False,
                 "error": "no_accounts_connected",
                 "data_summary": None,
-                "timestamp": datetime.utcnow().isoformat()
+                "timestamp": datetime.now(timezone.utc).isoformat()
             }
 
         # 2. Extract conversation context for follow-up queries
@@ -1053,7 +1053,7 @@ search_term_analysis
                     "needs_clarification": False,
                     "clarification": None,
                     "data_summary": None,
-                    "timestamp": datetime.utcnow().isoformat(),
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
                 }
 
         # 6. Check if clarification is needed
@@ -1072,7 +1072,7 @@ search_term_analysis
                         "needs_clarification": False,
                         "clarification": None,
                         "data_summary": None,
-                        "timestamp": datetime.utcnow().isoformat(),
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
                     }
                 parsed.ambiguity = None
                 parsed.facilities = [own_name]
@@ -1265,7 +1265,7 @@ search_term_analysis
                 "clarification": None,
                 "data_summary": None,
                 "parsed_query": parsed.to_dict(),
-                "timestamp": datetime.utcnow().isoformat()
+                "timestamp": datetime.now(timezone.utc).isoformat()
             }
 
         # 11. Fetch comprehensive Google data
@@ -1409,7 +1409,7 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                     "data_blocked": True,
                     "block_reason": f"Data is {days_old} days old (threshold: 30 days)",
                 },
-                "timestamp": datetime.utcnow().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
             }
 
         global_freshness_warning = data_freshness.get("freshness_warning")
@@ -1783,7 +1783,7 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                 "clarification": None,
                 "data_summary": data_summary,
                 "parsed_query": ctx.parsed.to_dict(),
-                "timestamp": datetime.utcnow().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
             }
 
         except Exception as e:
@@ -1999,7 +1999,7 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                 "error": "no_accounts_connected",
                 "data_summary": None,
                 "parsed_query": parsed.to_dict(),
-                "timestamp": datetime.utcnow().isoformat()
+                "timestamp": datetime.now(timezone.utc).isoformat()
             }
 
         return {
@@ -2008,7 +2008,7 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
             "clarification": clarification,
             "data_summary": None,
             "parsed_query": parsed.to_dict(),
-            "timestamp": datetime.utcnow().isoformat()
+            "timestamp": datetime.now(timezone.utc).isoformat()
         }
 
     async def _fetch_campaign_data(
@@ -2030,7 +2030,7 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
         from app.models.sqlalchemy_models import CampaignPerformance
 
         try:
-            cutoff_date = datetime.utcnow() - timedelta(days=days)
+            cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
 
             query = self.db.query(CampaignPerformance).filter(
                 CampaignPerformance.date >= cutoff_date
@@ -2086,7 +2086,7 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
         from app.models.sqlalchemy_models import KeywordPerformance
 
         try:
-            cutoff_date = datetime.utcnow() - timedelta(days=days)
+            cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
 
             query = self.db.query(KeywordPerformance).filter(
                 KeywordPerformance.date >= cutoff_date
@@ -2141,7 +2141,7 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
         from sqlalchemy import func
 
         try:
-            cutoff_date = datetime.utcnow() - timedelta(days=days)
+            cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
 
             query = self.db.query(
                 AdGroupPerformance.day_of_week,
