@@ -8,7 +8,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = '081_create_google_ads_campaigns'
-down_revision = 'c4d5e6f7a8b9'
+down_revision = '080_add_manual_actions_organization_id'
 branch_labels = None
 depends_on = None
 
