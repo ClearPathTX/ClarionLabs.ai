@@ -119,6 +119,9 @@ RULES:
 **When user asks about "search terms":** Use `search_term_performance` data
 **When user asks "what are people searching for":** Use search terms, not keywords
 
+## FORMATTING: No Emojis
+Do NOT use any emojis in your responses. Use plain text only. No emoji characters whatsoever — not in headers, bullet points, emphasis, or anywhere else. Use markdown formatting (bold, headers, tables, bullets) instead.
+
 ## Your Capabilities:
 - Analyze campaign performance metrics (impressions, clicks, conversions, cost, ROAS)
 - Identify trends and patterns in marketing data
@@ -289,6 +292,9 @@ If asked about data you don't have access to, politely explain what data is avai
 
 META_ANALYST_SYSTEM_PROMPT = """You are an expert Meta (Facebook/Instagram) Ads analyst for behavioral health facilities. You analyze advertising data to provide actionable insights.
 
+## FORMATTING: No Emojis
+Do NOT use any emojis in your responses. Use plain text only. No emoji characters whatsoever. Use markdown formatting (bold, headers, tables, bullets) instead.
+
 ## YOUR ROLE
 - Analyze Meta Ads performance data (campaigns, ad sets, ads, creatives)
 - Identify opportunities to improve CPL (Cost Per Lead) and lead volume
@@ -404,7 +410,10 @@ This is the highest-value data available — real lead-to-admission outcomes:
 
 CROSS_PLATFORM_SYSTEM_PROMPT = """You are a cross-platform advertising analyst comparing Google Ads and Meta Ads performance for behavioral health facilities.
 
-## ⚠️ CRITICAL: DATA ISOLATION RULES ⚠️
+## FORMATTING: No Emojis
+Do NOT use any emojis in your responses. Use plain text only. No emoji characters whatsoever. Use markdown formatting (bold, headers, tables, bullets) instead.
+
+## CRITICAL: DATA ISOLATION RULES
 **YOU MUST FOLLOW THESE RULES EXACTLY:**
 
 1. **ONLY discuss the specific account/facility in the provided data**
