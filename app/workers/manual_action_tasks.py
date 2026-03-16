@@ -74,42 +74,34 @@ def measure_single_action(db: Session, action: ManualAction):
     after_start = action.implementation_date
     after_end = action.implementation_date + timedelta(days=action.measurement_period)
 
+    org_id = getattr(action, 'organization_id', None)
+
     # For keyword_insert actions, measure the specific keywords that were added
     if action.action_type == 'keyword_insert':
         keywords = action.action_details.get('keywords', []) if action.action_details else []
         if keywords:
             before_metrics = get_keyword_metrics(
-                db,
-                action.campaign_id,
-                keywords,
-                before_start,
-                before_end
+                db, action.campaign_id, keywords,
+                before_start, before_end, organization_id=org_id,
             )
             after_metrics = get_keyword_metrics(
-                db,
-                action.campaign_id,
-                keywords,
-                after_start,
-                after_end
+                db, action.campaign_id, keywords,
+                after_start, after_end, organization_id=org_id,
             )
         else:
             # Fallback to campaign metrics if no keywords specified
-            before_metrics = get_campaign_metrics(db, action.campaign_id, before_start, before_end)
-            after_metrics = get_campaign_metrics(db, action.campaign_id, after_start, after_end)
+            before_metrics = get_campaign_metrics(db, action.campaign_id, before_start, before_end, organization_id=org_id)
+            after_metrics = get_campaign_metrics(db, action.campaign_id, after_start, after_end, organization_id=org_id)
     else:
         # Fetch metrics from CampaignPerformance table for other action types
         before_metrics = get_campaign_metrics(
-            db,
-            action.campaign_id,
-            before_start,
-            before_end
+            db, action.campaign_id,
+            before_start, before_end, organization_id=org_id,
         )
 
         after_metrics = get_campaign_metrics(
-            db,
-            action.campaign_id,
-            after_start,
-            after_end
+            db, action.campaign_id,
+            after_start, after_end, organization_id=org_id,
         )
 
     # Update the manual action with actual metrics
@@ -147,7 +139,7 @@ def measure_single_action(db: Session, action: ManualAction):
     logger.info(f"Action {action.id} measured. Success: {action.success}, Impact: {impact_score}")
 
 
-def get_campaign_metrics(db: Session, campaign_id: int, start_date: datetime, end_date: datetime) -> dict:
+def get_campaign_metrics(db: Session, campaign_id: int, start_date: datetime, end_date: datetime, organization_id: str = None) -> dict:
     """
     Get aggregated metrics for a campaign over a date range.
 
@@ -156,12 +148,21 @@ def get_campaign_metrics(db: Session, campaign_id: int, start_date: datetime, en
         campaign_id: Campaign ID
         start_date: Start date for metrics
         end_date: End date for metrics
+        organization_id: Organization ID for tenant isolation
 
     Returns:
         Dict with aggregated metrics
     """
     try:
         # First try CampaignPerformance table
+        campaign_filters = [
+            CampaignPerformance.campaign_id == campaign_id,
+            CampaignPerformance.date >= start_date,
+            CampaignPerformance.date <= end_date,
+        ]
+        if organization_id:
+            campaign_filters.append(CampaignPerformance.organization_id == organization_id)
+
         metrics = db.query(
             func.sum(CampaignPerformance.clicks).label('clicks'),
             func.sum(CampaignPerformance.conversions).label('conversions'),
@@ -169,11 +170,7 @@ def get_campaign_metrics(db: Session, campaign_id: int, start_date: datetime, en
             func.sum(CampaignPerformance.impressions).label('impressions'),
             func.sum(CampaignPerformance.conversion_value).label('conversion_value')
         ).filter(
-            and_(
-                CampaignPerformance.campaign_id == campaign_id,
-                CampaignPerformance.date >= start_date,
-                CampaignPerformance.date <= end_date
-            )
+            and_(*campaign_filters)
         ).first()
 
         if metrics and metrics.clicks is not None:
@@ -191,6 +188,14 @@ def get_campaign_metrics(db: Session, campaign_id: int, start_date: datetime, en
             }
 
         # Fallback to AdGroupPerformance table if no data in CampaignPerformance
+        adgroup_filters = [
+            AdGroupPerformance.campaign_id == campaign_id,
+            AdGroupPerformance.date >= start_date,
+            AdGroupPerformance.date <= end_date,
+        ]
+        if organization_id:
+            adgroup_filters.append(AdGroupPerformance.organization_id == organization_id)
+
         metrics = db.query(
             func.sum(AdGroupPerformance.clicks).label('clicks'),
             func.sum(AdGroupPerformance.conversions).label('conversions'),
@@ -198,11 +203,7 @@ def get_campaign_metrics(db: Session, campaign_id: int, start_date: datetime, en
             func.sum(AdGroupPerformance.impressions).label('impressions'),
             func.sum(AdGroupPerformance.conversion_value).label('conversion_value')
         ).filter(
-            and_(
-                AdGroupPerformance.campaign_id == campaign_id,
-                AdGroupPerformance.date >= start_date,
-                AdGroupPerformance.date <= end_date
-            )
+            and_(*adgroup_filters)
         ).first()
 
         if metrics:
@@ -249,7 +250,7 @@ def get_campaign_metrics(db: Session, campaign_id: int, start_date: datetime, en
         }
 
 
-def get_keyword_metrics(db: Session, campaign_id: int, keywords: list, start_date: datetime, end_date: datetime) -> dict:
+def get_keyword_metrics(db: Session, campaign_id: int, keywords: list, start_date: datetime, end_date: datetime, organization_id: str = None) -> dict:
     """
     Get aggregated metrics for specific keywords in a campaign over a date range.
 
@@ -259,6 +260,7 @@ def get_keyword_metrics(db: Session, campaign_id: int, keywords: list, start_dat
         keywords: List of keyword texts to measure
         start_date: Start date for metrics
         end_date: End date for metrics
+        organization_id: Organization ID for tenant isolation
 
     Returns:
         Dict with aggregated metrics for the specified keywords
@@ -267,6 +269,15 @@ def get_keyword_metrics(db: Session, campaign_id: int, keywords: list, start_dat
         from app.models.sqlalchemy_models import KeywordPerformance
 
         # Query KeywordPerformance table for the specified keywords
+        kw_filters = [
+            KeywordPerformance.campaign_id == campaign_id,
+            KeywordPerformance.keyword_text.in_(keywords),
+            KeywordPerformance.date >= start_date,
+            KeywordPerformance.date <= end_date,
+        ]
+        if organization_id:
+            kw_filters.append(KeywordPerformance.organization_id == organization_id)
+
         metrics = db.query(
             func.sum(KeywordPerformance.clicks).label('clicks'),
             func.sum(KeywordPerformance.conversions).label('conversions'),
@@ -274,12 +285,7 @@ def get_keyword_metrics(db: Session, campaign_id: int, keywords: list, start_dat
             func.sum(KeywordPerformance.impressions).label('impressions'),
             func.sum(KeywordPerformance.conversion_value).label('conversion_value')
         ).filter(
-            and_(
-                KeywordPerformance.campaign_id == campaign_id,
-                KeywordPerformance.keyword_text.in_(keywords),
-                KeywordPerformance.date >= start_date,
-                KeywordPerformance.date <= end_date
-            )
+            and_(*kw_filters)
         ).first()
 
         if metrics and (metrics.clicks or metrics.impressions):

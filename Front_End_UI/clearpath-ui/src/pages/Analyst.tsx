@@ -1438,7 +1438,7 @@ export const Analyst = () => {
                       </div>
                     )}
 
-                    {message.data && !message.error && (
+                    {message.data && !message.error && Object.keys(message.data).some(k => k !== 'context_memory') && (
                       <div className="mt-5 bg-gradient-to-br from-cyan-900/30 to-navy-900/40 rounded-xl p-5 border border-cyan-500/40 backdrop-blur-sm shadow-lg">
                         <div className="flex items-center justify-between gap-2 mb-4">
                           <div className="flex items-center gap-2">
