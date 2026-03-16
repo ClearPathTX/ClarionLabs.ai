@@ -8,8 +8,9 @@ Includes campaign, keyword, search term, smart, and general insights.
 import asyncio
 import json
 import re
-from typing import AsyncGenerator, Optional, Dict, Any, List
-from datetime import datetime, date as date_type, timedelta
+from dataclasses import dataclass, field
+from typing import AsyncGenerator, Optional, Dict, Any, List, Union
+from datetime import datetime, date as date_type, timedelta, timezone
 from zoneinfo import ZoneInfo
 from loguru import logger
 
@@ -187,7 +188,7 @@ class GoogleInsightsMixin:
                         "data_freshness": data_freshness,
                         "data_blocked": True,
                     },
-                    "timestamp": datetime.utcnow().isoformat(),
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
                 }
 
             # Build system prompt — append freshness warning for 7–30 day stale data
@@ -238,7 +239,7 @@ class GoogleInsightsMixin:
                     "anomaly_detection_available": False,
                     "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
                 },
-                "timestamp": datetime.utcnow().isoformat()
+                "timestamp": datetime.now(timezone.utc).isoformat()
             }
 
         except Exception as e:
@@ -308,7 +309,7 @@ class GoogleInsightsMixin:
                         "data_freshness": data_freshness,
                         "data_blocked": True,
                     },
-                    "timestamp": datetime.utcnow().isoformat(),
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
                 }
 
             # Build system prompt — append freshness warning for 7–30 day stale data
@@ -354,7 +355,7 @@ class GoogleInsightsMixin:
                     "anomaly_detection_available": False,
                     "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
                 },
-                "timestamp": datetime.utcnow().isoformat()
+                "timestamp": datetime.now(timezone.utc).isoformat()
             }
 
         except Exception as e:
@@ -672,7 +673,7 @@ search_term_analysis
                 "keyword_opportunities_found": len(keyword_recs),
                 "negative_keywords_found": len(negative_recs),
                 "search_term_performance_records": len(search_term_perf),
-                "timestamp": datetime.utcnow().isoformat()
+                "timestamp": datetime.now(timezone.utc).isoformat()
             }
 
             # Add top opportunities to summary
@@ -696,7 +697,7 @@ search_term_analysis
             return {
                 "response": response,
                 "data_summary": data_summary,
-                "timestamp": datetime.utcnow().isoformat()
+                "timestamp": datetime.now(timezone.utc).isoformat()
             }
 
         except Exception as e:
@@ -755,7 +756,7 @@ search_term_analysis
                     "anomaly_detection_available": False,
                     "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
                 },
-                "timestamp": datetime.utcnow().isoformat()
+                "timestamp": datetime.now(timezone.utc).isoformat()
             }
 
         except Exception as e:
@@ -808,12 +809,825 @@ search_term_analysis
                     "anomaly_detection_available": False,
                     "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
                 },
-                "timestamp": datetime.utcnow().isoformat()
+                "timestamp": datetime.now(timezone.utc).isoformat()
             }
 
         except Exception as e:
             logger.error(f"Error generating comparison insight: {str(e)}")
             raise
+
+    async def _prepare_google_insight_context(
+        self,
+        user_message: str,
+        customer_ids: Optional[List[str]] = None,
+        campaign_ids: Optional[List[int]] = None,
+        days: int = 30,
+        include_keywords: bool = False,
+        include_search_terms: bool = False,
+        include_calls: bool = False,
+        conversation_history: Optional[List[Dict[str, str]]] = None,
+        clarification_response: Optional[Dict[str, Any]] = None,
+        user_id: Optional[int] = None,
+        organization_id: Optional[str] = None,
+        user_tz: str = "America/New_York",
+        last_data_summary: Optional[Dict[str, Any]] = None,
+    ) -> Union[Dict[str, Any], GoogleInsightContext]:
+        """Shared preparation logic for both streaming and non-streaming Google insights.
+
+        Returns either:
+        - Dict: an early return response (clarification, error, conversational, stale data)
+        - GoogleInsightContext: everything needed to call Claude
+        """
+        # 1. Get available Google accounts/campaigns for parsing context.
+        from app.llm.facility_registry import FacilityRegistry, Platform
+        registry = FacilityRegistry.get_instance(self.db, organization_id=organization_id)
+        available_accounts = registry.get_available_accounts_for_parser(Platform.GOOGLE)
+        campaign_map = self._build_campaign_map(registry)
+        logger.info(f"[org-scope] Org {organization_id}: {len(available_accounts)} Google accounts visible")
+
+        # Guard: no accounts linked
+        if not available_accounts and not customer_ids and not campaign_ids:
+            logger.warning(f"[org-scope] Org {organization_id}: no Google Ads accounts connected, returning error")
+            return {
+                "response": (
+                    "No Google Ads accounts are connected to your organization. "
+                    "Please connect a Google Ads account in Settings to use the AI Analyst."
+                ),
+                "needs_clarification": False,
+                "error": "no_accounts_connected",
+                "data_summary": None,
+                "timestamp": datetime.now(timezone.utc).isoformat()
+            }
+
+        # 2. Extract conversation context for follow-up queries
+        conv_context = self.context_extractor.extract_context(conversation_history)
+        if last_data_summary:
+            conv_context.last_data_summary = last_data_summary
+            # Populate Google Ads scope from previous turn's data summary
+            if last_data_summary.get("campaign_ids"):
+                conv_context.last_campaign_ids = [int(i) for i in last_data_summary["campaign_ids"] if i]
+            if last_data_summary.get("customer_ids"):
+                conv_context.last_customer_ids = list(last_data_summary["customer_ids"])
+            logger.info(f"Previous turn data summary attached ({len(last_data_summary)} keys), "
+                        f"campaign_ids={conv_context.last_campaign_ids}, customer_ids={conv_context.last_customer_ids}")
+        if conv_context.has_context():
+            logger.info(f"Conversation context: {self.context_extractor.get_context_summary(conv_context)}")
+
+        # 3. Handle clarification response if provided
+        parsed = None
+        if clarification_response:
+            logger.info(f"Processing clarification response: {clarification_response}")
+            prev_parse_log_id = clarification_response.get("parse_log_id")
+            if prev_parse_log_id:
+                try:
+                    from app.services.parser_accuracy_service import ParserAccuracyService
+                    ParserAccuracyService.mark_correction(prev_parse_log_id)
+                except Exception as e:
+                    logger.warning(f"Could not mark parser correction: {e}")
+            selected_value = clarification_response.get("selected")
+            clarification_type = clarification_response.get("type", "facility")
+
+            if selected_value and clarification_type == "facility":
+                logger.info(f"Clarification resolved: facility selected='{selected_value}'")
+                base = await self.google_smart_parser.parse(
+                    query=user_message,
+                    available_accounts=available_accounts,
+                    conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
+                    campaign_map=campaign_map,
+                    db=self.db,
+                    user_tz=user_tz,
+                )
+                all_aliases = {"all", "all facilities", "all campaigns", "all accounts", "every facility"}
+                if selected_value.lower() in all_aliases:
+                    logger.info("Clarification resolved: all facilities selected")
+                    base.facilities = []
+                    base.account_ids = []
+                else:
+                    matched_facility = None
+                    matched_account_id = None
+                    for acc in available_accounts:
+                        if selected_value == acc["account_id"] or selected_value.lower() == acc["name"].lower():
+                            matched_facility = acc["name"]
+                            matched_account_id = acc["account_id"]
+                            break
+                    if matched_facility:
+                        logger.info(f"Clarification resolved: facility={matched_facility}, account_id={matched_account_id}")
+                        base.facilities = [matched_facility]
+                        base.account_ids = [matched_account_id]
+                    else:
+                        logger.warning(f"Clarification facility value not matched: '{selected_value}', defaulting to all facilities")
+                        base.facilities = []
+                        base.account_ids = []
+                base.ambiguity = None
+                base.confidence = 0.95
+                base.parse_method = "clarification"
+                parsed = base
+
+            elif selected_value and clarification_type == "date":
+                logger.info(f"Clarification resolved: date={selected_value}")
+                base = await self.google_smart_parser.parse(
+                    query=user_message,
+                    available_accounts=available_accounts,
+                    conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
+                    campaign_map=campaign_map,
+                    db=self.db,
+                    user_tz=user_tz,
+                )
+                base.date_range = DateRange(type="relative", value=selected_value)
+                base.confidence = 0.95
+                base.parse_method = "clarification"
+                parsed = base
+
+            elif selected_value and clarification_type == "metric":
+                logger.info(f"Clarification resolved: metric={selected_value}")
+                base = await self.google_smart_parser.parse(
+                    query=user_message,
+                    available_accounts=available_accounts,
+                    conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
+                    campaign_map=campaign_map,
+                    db=self.db,
+                    user_tz=user_tz,
+                )
+                base.metrics = ["performance"] if selected_value == "all" else [selected_value]
+                base.confidence = 0.95
+                base.parse_method = "clarification"
+                parsed = base
+
+            elif selected_value and clarification_type == "intent":
+                logger.info(f"Clarification resolved: intent={selected_value}")
+                # parsed stays None → falls through to the normal parser below
+
+        # 4. Parse query with Claude-powered smart parser
+        if parsed is None:
+            parsed = await self.google_smart_parser.parse(
+                query=user_message,
+                available_accounts=available_accounts,
+                conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
+                user_id=user_id,
+                organization_id=organization_id,
+                campaign_map=campaign_map,
+                db=self.db,
+                user_tz=user_tz,
+            )
+
+        logger.info(f"Smart parser result: confidence={parsed.confidence}, "
+                    f"facilities={parsed.facilities}, intent={parsed.intent}, "
+                    f"method={parsed.parse_method}")
+
+        # 5. Merge with conversation context for follow-up queries
+        if conv_context.has_context():
+            parsed = self.context_extractor.merge_with_parsed_query(
+                parsed_query=parsed,
+                context=conv_context,
+                query=user_message,
+                available_accounts=available_accounts
+            )
+            logger.info(f"After context merge: facilities={parsed.facilities}")
+
+        # 5.5 Pre-emptive cross-org block for single-account SaaS orgs
+        if len(available_accounts) == 1:
+            own_name = available_accounts[0]["name"]
+            if _query_names_different_facility(user_message, own_name):
+                logger.warning(
+                    f"[pre-check] Cross-org query detected for org '{own_name}': '{user_message[:80]}' — blocked"
+                )
+                return {
+                    "response": (
+                        f"Your account only has access to {own_name} data. "
+                        "I'm unable to retrieve data for other organizations."
+                    ),
+                    "needs_clarification": False,
+                    "clarification": None,
+                    "data_summary": None,
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                }
+
+        # 6. Check if clarification is needed
+        if parsed.needs_clarification():
+            if parsed.ambiguity == "facility" and len(available_accounts) == 1:
+                own_name = available_accounts[0]["name"]
+                if _query_names_different_facility(user_message, own_name):
+                    logger.warning(
+                        f"Cross-org query detected for org '{own_name}': '{user_message[:80]}' — blocking auto-resolve"
+                    )
+                    return {
+                        "response": (
+                            f"Your account only has access to {own_name} data. "
+                            "I'm unable to retrieve data for other organizations."
+                        ),
+                        "needs_clarification": False,
+                        "clarification": None,
+                        "data_summary": None,
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                    }
+                parsed.ambiguity = None
+                parsed.facilities = [own_name]
+                logger.info(f"Auto-resolved single-account org to: {parsed.facilities[0]}")
+            elif parsed.ambiguity == "intent" and any(
+                kw in user_message.lower()
+                for kw in ["customer id", "customer_id", "account id", "organization", "what org", "which org",
+                           "what account", "which account", "account name", "my id", "my account"]
+            ):
+                parsed.ambiguity = None
+                parsed.intent = "account_info"
+                logger.info("Auto-resolved account-info query, passing through to Claude")
+            else:
+                logger.info(f"Query needs clarification: {parsed.ambiguity}")
+                return self._build_google_clarification_response(parsed, available_accounts)
+
+        # 7. Map parsed facilities to campaign IDs
+        effective_campaign_ids = list(campaign_ids) if campaign_ids else []
+        effective_customer_ids = list(customer_ids) if customer_ids else []
+
+        if parsed.facilities and not effective_campaign_ids:
+            for facility in parsed.facilities:
+                result = registry.find_facility(facility, Platform.GOOGLE)
+                if result:
+                    facility_mapping, confidence = result
+                    effective_campaign_ids.extend(facility_mapping.google_campaign_ids)
+                    effective_customer_ids.extend(facility_mapping.google_customer_ids)
+            logger.info(f"Matched from facilities: campaigns={effective_campaign_ids}, customers={effective_customer_ids}")
+
+        # Follow-up context fallback: if no facilities or IDs resolved but the previous
+        # turn had Google Ads campaign/customer scope, re-use it so follow-up queries like
+        # "what about the keywords?" stay scoped to the same campaigns.
+        if not effective_campaign_ids and not effective_customer_ids:
+            if conv_context.last_campaign_ids:
+                effective_campaign_ids = list(conv_context.last_campaign_ids)
+                logger.info(f"[context] Applied campaign_ids from previous turn: {effective_campaign_ids}")
+            if conv_context.last_customer_ids:
+                effective_customer_ids = list(conv_context.last_customer_ids)
+                logger.info(f"[context] Applied customer_ids from previous turn: {effective_customer_ids}")
+
+        # Org-level safety net: if no customer_ids resolved, constrain to org's own accounts.
+        if not effective_customer_ids and not effective_campaign_ids:
+            org_allowed = self._get_org_allowed_customer_ids(organization_id)
+            if org_allowed:
+                effective_customer_ids = [int(c) for c in org_allowed]
+                logger.info(f"[org-scope] Applied org-level customer_id constraint: {effective_customer_ids}")
+
+        # 8. Calculate date range from parsed query
+        if parsed.date_range:
+            start_date_dt, end_date_dt = parsed.date_range.to_dates(user_tz=user_tz)
+        else:
+            try:
+                end_date_dt = datetime.now(ZoneInfo(user_tz)).date()
+            except Exception:
+                end_date_dt = datetime.now(ZoneInfo("America/New_York")).date()
+            start_date_dt = end_date_dt - timedelta(days=days)
+
+        # 9. Determine what data to include based on parsed intent
+        should_include_keywords = (
+            include_keywords or
+            getattr(parsed, 'include_keywords', False) or
+            parsed.intent in ["keyword_analysis", "recommendation"] or
+            any("keyword" in m for m in parsed.metrics)
+        )
+        should_include_search_terms = (
+            include_search_terms or
+            getattr(parsed, 'include_search_terms', False) or
+            "search_terms" in parsed.metrics
+        )
+        should_include_calls = (
+            include_calls or
+            parsed.intent == "audience_analysis" or
+            "calls" in parsed.metrics
+        )
+
+        # 10. Determine metrics focus
+        metrics_focus = parsed.metrics if parsed.metrics else ['performance']
+        if should_include_keywords:
+            metrics_focus.append('keywords')
+        if should_include_search_terms:
+            metrics_focus.append('search_terms')
+        if should_include_calls:
+            metrics_focus.append('calls')
+
+        if re.search(r'\badmit|admissions?\b', user_message.lower()) and not any(
+            m in metrics_focus for m in ('admits', 'admit', 'admissions', 'cost_per_admit', 'admission_rate')
+        ):
+            metrics_focus.append('admits')
+            logger.info(f"  Added 'admits' to metrics_focus (detected in query but not parsed)")
+
+        if re.search(r'\bkeywords?\b', user_message.lower()) and 'keywords' not in metrics_focus:
+            metrics_focus.append('keywords')
+            logger.info(f"  Added 'keywords' to metrics_focus (detected in query but not parsed)")
+
+        # 10b. Determine if GA4 website data should be included
+        _GA4_METRICS = {
+            'website', 'landing_pages', 'traffic_sources', 'bounce_rate',
+            'sessions', 'page_views', 'referrers', 'scroll_depth', 'events',
+            'user_types', 'hourly_patterns', 'site_search', 'engagement',
+            'acquisition', 'pages',
+        }
+        should_include_ga4 = (
+            getattr(parsed, 'include_ga4', False) or
+            bool(_GA4_METRICS & set(metrics_focus))
+        )
+        if not should_include_ga4 and re.search(
+            r'\b(website|web analytics|ga4|bounce rate|sessions|landing page performance|'
+            r'traffic source|referr|scroll|page views?|site search|engagement rate)\b',
+            user_message.lower()
+        ):
+            should_include_ga4 = True
+            logger.info("  GA4 data enabled (detected website-related terms in query)")
+
+        should_include_change_status = (
+            'changes' in metrics_focus or 'change_status' in metrics_focus or
+            re.search(r'\b(change status|status change|paused|enabled|campaign changes)\b', user_message.lower()) is not None
+        )
+
+        # 10c. Determine if Salesforce data should be included
+        _SF_METRICS = {
+            'salesforce', 'salesforce_leads', 'salesforce_pipeline',
+            'salesforce_campaigns', 'sf_status', 'sf_leads', 'sf_campaigns',
+            'opportunities', 'win_rate', 'revenue', 'forecast', 'deals',
+        }
+        should_include_salesforce = (
+            getattr(parsed, 'include_salesforce', False) or
+            bool(_SF_METRICS & set(metrics_focus))
+        )
+        if not should_include_salesforce and re.search(
+            r'\b(salesforce|sf leads?|pipeline|opportunities?|win rate|'
+            r'deal size|revenue forecast|closed.?won|sf status)\b',
+            user_message.lower()
+        ):
+            should_include_salesforce = True
+            logger.info("  Salesforce data enabled (detected SF-related terms in query)")
+
+        # 10d. Determine if CTM tracking data should be included
+        _CTM_METRICS = {'tracking_sources', 'tracking_numbers', 'call_sources'}
+        should_include_ctm = (
+            getattr(parsed, 'include_ctm', False) or
+            bool(_CTM_METRICS & set(metrics_focus))
+        )
+        if not should_include_ctm and re.search(
+            r'\b(tracking source|tracking number|ctm|call source|'
+            r'first.?call|call attribution)\b',
+            user_message.lower()
+        ):
+            should_include_ctm = True
+            logger.info("  CTM data enabled (detected CTM-related terms in query)")
+
+        # 10e. Determine if cross-system attribution should be included
+        _XATTR_METRICS = {'cross_attribution', 'full_funnel', 'gclid_chain', 'ad_to_revenue'}
+        should_include_cross_attribution = (
+            getattr(parsed, 'include_cross_attribution', False) or
+            bool(_XATTR_METRICS & set(metrics_focus))
+        )
+        if not should_include_cross_attribution and re.search(
+            r'\b(attribution chain|gclid|end.?to.?end|ad.?to.?revenue|'
+            r'cross.?system|full funnel attribution)\b',
+            user_message.lower()
+        ):
+            should_include_cross_attribution = True
+            logger.info("  Cross-attribution data enabled (detected attribution terms in query)")
+
+        if should_include_salesforce and 'salesforce' not in metrics_focus:
+            metrics_focus.append('salesforce')
+        if should_include_ctm and 'tracking_sources' not in metrics_focus:
+            metrics_focus.append('tracking_sources')
+        if should_include_cross_attribution and 'cross_attribution' not in metrics_focus:
+            metrics_focus.append('cross_attribution')
+
+        # --- CONVERSATIONAL GATE ---
+        response_style = detect_response_style(user_message)
+        if is_conversational_query(user_message, parsed, conv_context):
+            logger.info("Conversational query detected — skipping data fetch")
+            conv_prompt = self._build_conversational_system_prompt(conv_context, response_style)
+            conv_response = await self.claude_service.generate_insight(
+                user_message=user_message,
+                system_prompt=conv_prompt,
+                context_data=None,
+                conversation_history=conversation_history,
+                endpoint="/llm/insights/google/smart",
+                user_id=user_id,
+                organization_id=organization_id,
+                request_type="google_insight_conversational",
+            )
+            return {
+                "response": conv_response,
+                "needs_clarification": False,
+                "clarification": None,
+                "data_summary": None,
+                "parsed_query": parsed.to_dict(),
+                "timestamp": datetime.now(timezone.utc).isoformat()
+            }
+
+        # 11. Fetch comprehensive Google data
+        comprehensive_data = await self.data_fetcher.fetch_comprehensive_data(
+            campaign_ids=effective_campaign_ids if effective_campaign_ids else None,
+            customer_ids=effective_customer_ids if effective_customer_ids else None,
+            start_date=start_date_dt,
+            end_date=end_date_dt,
+            metrics_focus=metrics_focus
+        )
+        logger.info(f"Google data fetched: campaigns={len(comprehensive_data.get('campaign_performance', []))}")
+
+        # 11b. Fetch GA4 website analytics data (if needed)
+        ga4_data = {}
+        if should_include_ga4:
+            ga4_tables = _determine_ga4_tables(metrics_focus)
+            ga4_data = self.ga4_fetcher.fetch_comprehensive_ga4_data(
+                customer_ids=effective_customer_ids if effective_customer_ids else None,
+                start_date=start_date_dt,
+                end_date=end_date_dt,
+                tables_needed=ga4_tables,
+            )
+            if ga4_data:
+                logger.info(f"GA4 data fetched: {list(ga4_data.keys())}")
+            else:
+                logger.info("GA4 data fetch returned empty — no GA4 data available")
+
+        # 11c. Fetch change status data (if needed)
+        change_status_data = []
+        if should_include_change_status:
+            try:
+                change_status_data = await self.data_fetcher.fetch_change_status(
+                    campaign_ids=effective_campaign_ids if effective_campaign_ids else None,
+                    start_date=start_date_dt.date() if hasattr(start_date_dt, 'date') else start_date_dt,
+                    end_date=end_date_dt.date() if hasattr(end_date_dt, 'date') else end_date_dt,
+                    customer_ids=effective_customer_ids if effective_customer_ids else None,
+                )
+                if change_status_data:
+                    logger.info(f"Change status: {len(change_status_data)} records fetched")
+            except Exception as e:
+                logger.warning(f"Change status fetch failed (non-fatal): {e}")
+
+        # 12. Build context for Claude
+        context = {
+            **comprehensive_data,
+            "account_info": [
+                {"name": acc.get("name"), "customer_id": acc.get("account_id")}
+                for acc in available_accounts
+            ],
+            "query_understanding": {
+                "original_query": user_message,
+                "parsed_intent": parsed.intent,
+                "facilities_requested": parsed.facilities,
+                "metrics_requested": parsed.metrics,
+                "date_range": {
+                    "start": str(start_date_dt),
+                    "end": str(end_date_dt)
+                },
+                "is_follow_up": conv_context.turn_count > 0,
+                "parse_confidence": parsed.confidence,
+                "parse_method": parsed.parse_method
+            }
+        }
+
+        if ga4_data:
+            context.update(ga4_data)
+        if change_status_data:
+            context["google_ads_change_status"] = change_status_data
+
+        _budget = comprehensive_data.get('_data_budget')
+        _truncation_warnings = _budget.get_truncation_warnings() if _budget else []
+        if _truncation_warnings:
+            context['data_truncation_notes'] = _truncation_warnings
+            logger.info(f"[DataBudget] {len(_truncation_warnings)} truncation warning(s) injected into context")
+
+        # 12b. Build system prompt
+        campaign_perf = comprehensive_data.get("campaign_performance", [])
+        smart_system_prompt = MARKETING_ANALYST_SYSTEM_PROMPT
+        if not campaign_perf:
+            smart_system_prompt += (
+                f"\n\n## ⚠️ NO DATA AVAILABLE FOR THIS DATE RANGE — MANDATORY\n"
+                f"No campaign performance records were found for {start_date_dt} to {end_date_dt}.\n"
+                f"You MUST NOT report $0.00 spend or any zeroed metrics.\n"
+                f"Instead, tell the user that data for this period is not yet available.\n"
+                f"Explain that Google Ads data typically syncs within a few hours after the day ends.\n"
+                f"Suggest they check back later or ask about a confirmed past date range."
+            )
+        smart_system_prompt += (
+            "\n\n## ⚠️ KEYWORD STATUS RULES — MANDATORY\n"
+            "Each keyword in the data includes a [STATUS] tag: ENABLED, PAUSED, or REMOVED.\n"
+            "- ENABLED: actively running. Only recommend pausing, bidding changes, or optimization for these.\n"
+            "- PAUSED: already stopped by the advertiser. Do NOT recommend pausing, enabling, or modifying these.\n"
+            "- REMOVED: deleted. Do NOT reference these in recommendations.\n"
+            "- Quality score analysis references ENABLED keywords only (Google stops updating QS when paused).\n"
+            "- When asked 'which keywords are wasting money' or similar, report ENABLED zero-conversion keywords only."
+        )
+        if campaign_perf:
+            enabled = [c["campaign_name"] for c in campaign_perf if c.get("campaign_status") == "ENABLED"]
+            paused = [c["campaign_name"] for c in campaign_perf if c.get("campaign_status") == "PAUSED"]
+            if paused:
+                enabled_list = "\n".join(f"  - {n}" for n in enabled)
+                paused_list = "\n".join(f"  - {n}" for n in paused)
+                smart_system_prompt += f"""
+
+## ⚠️ CAMPAIGN STATUS FOR THIS RESPONSE — MANDATORY:
+The data includes {len(campaign_perf)} campaigns total, but their statuses differ:
+
+ENABLED (actively running — count these as "active" or "running"):
+{enabled_list}
+
+PAUSED (NOT running — do NOT call these active or running):
+{paused_list}
+
+RULE: When asked "what's running" or "what's active", say "{len(enabled)} active campaigns" (ENABLED only).
+Do NOT say "{len(campaign_perf)} campaigns" as if all are running.
+You MAY mention the {len(paused)} paused campaigns separately as context."""
+
+        # 12c. Check data freshness
+        data_freshness = self._get_google_data_freshness(
+            campaign_ids=effective_campaign_ids if effective_campaign_ids else None,
+            customer_ids=effective_customer_ids if effective_customer_ids else None,
+        )
+        data_age_hours = data_freshness.get("data_age_hours") or 0
+
+        # Hard block: data older than 30 days
+        if data_age_hours >= 720:
+            days_old = round(data_age_hours / 24)
+            return {
+                "response": (
+                    f"⚠️ **Data Too Stale to Answer Reliably**\n\n"
+                    f"The Google Ads data for the requested account(s) is **{days_old} days old** "
+                    f"(last synced: {data_freshness.get('latest_data_date', 'unknown')}).\n\n"
+                    f"Answering this question with {days_old}-day-old data would likely produce "
+                    f"misleading recommendations. Please contact support to trigger a data sync "
+                    f"before using the AI Analyst for this account."
+                ),
+                "needs_clarification": False,
+                "clarification": None,
+                "data_summary": {
+                    "data_freshness": data_freshness,
+                    "data_blocked": True,
+                    "block_reason": f"Data is {days_old} days old (threshold: 30 days)",
+                },
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+
+        global_freshness_warning = data_freshness.get("freshness_warning")
+        if global_freshness_warning:
+            days_old = round(data_age_hours / 24)
+            smart_system_prompt += (
+                f"\n\n## ⚠️ DATA FRESHNESS WARNING\n"
+                f"IMPORTANT: You MUST start your response with this exact notice:\n"
+                f"\"⚠️ Note: This data is {days_old} days old (last synced: "
+                f"{data_freshness.get('latest_data_date', 'unknown')}). "
+                f"Recommendations reflect the most recent available data but may not "
+                f"represent current performance.\"\n"
+                f"Do not skip or paraphrase this warning.\n"
+            )
+
+        per_account = data_freshness.get("per_account", {})
+        stale_accounts = [
+            (cust_id, info)
+            for cust_id, info in per_account.items()
+            if (info.get("data_age_hours") or 0) > 48
+        ]
+        if stale_accounts:
+            stale_lines = "\n".join(
+                f"- Account {cust_id}: last synced {info.get('latest_data_date', 'unknown')} "
+                f"({round((info.get('data_age_hours') or 0) / 24, 1)} days ago)"
+                for cust_id, info in stale_accounts
+            )
+            logger.warning(
+                f"[Freshness] {len(stale_accounts)} stale account(s) detected: "
+                + ", ".join(str(c) for c, _ in stale_accounts)
+            )
+            smart_system_prompt += (
+                f"\n\n## ⚠️ PER-ACCOUNT DATA STALENESS WARNING\n"
+                f"The following Google Ads accounts have not synced recently. "
+                f"Any metrics you report for these accounts reflect OLD data — "
+                f"you MUST warn the user explicitly:\n"
+                f"{stale_lines}\n"
+                f"Begin your response by naming these accounts and their last sync date "
+                f"so the user knows their data is outdated before reading your analysis.\n"
+            )
+
+        context["data_freshness"] = data_freshness
+
+        ga4_freshness = self._get_ga4_data_freshness(organization_id=organization_id)
+        if ga4_freshness:
+            context["ga4_data_freshness"] = ga4_freshness
+
+        # 12d. GA4 system prompt instructions
+        if ga4_data:
+            ga4_keys = [k for k in ga4_data.keys() if not k.startswith("_")]
+            ga4_row_counts = {k: len(v) for k, v in ga4_data.items() if isinstance(v, list) and not k.startswith("_")}
+            smart_system_prompt += (
+                "\n\n## WEBSITE ANALYTICS DATA (GA4)\n"
+                "The following data comes from Google Analytics 4 (GA4) — these are WEBSITE metrics, "
+                "NOT Google Ads metrics. Do not confuse them.\n"
+                "- **Sessions, page views, bounce rate, engagement rate** = website visitor behavior\n"
+                "- **Impressions, clicks, cost, conversions** = Google Ads campaign performance\n"
+                "Keep these domains clearly separated in your analysis.\n\n"
+                f"GA4 data sections included: {', '.join(ga4_keys)}\n"
+                f"Row counts: {ga4_row_counts}\n\n"
+                "Available GA4 dimensions you can reference:\n"
+                "- Traffic sources: source, medium, campaign (acquisition channels)\n"
+                "- Pages: page_path, page_title (content performance)\n"
+                "- Geography: country, region, city\n"
+                "- Devices: device_category, browser, operating_system\n"
+                "- Time: date, hour, day_of_week\n"
+                "- Events: event_name, is_key_event\n"
+                "- User types: new_vs_returning\n"
+            )
+            try:
+                connections = self.ga4_fetcher.resolver.get_account_connections()
+                if connections:
+                    conn_lines = "\n".join(
+                        f"- GA4 Property {c.get('ga4_property_id', '?')} → "
+                        f"Google Ads {c.get('google_ads_customer_id', 'N/A')}"
+                        for c in connections[:10]
+                    )
+                    smart_system_prompt += (
+                        f"\nGA4 ↔ Google Ads Account Mapping:\n{conn_lines}\n"
+                        "Use this mapping to correlate website metrics with ad performance "
+                        "when both data types are available.\n"
+                    )
+            except Exception as e:
+                logger.debug(f"Could not fetch account connections for prompt: {e}")
+
+        # 12e. Salesforce system prompt instructions
+        sf_leads = comprehensive_data.get('salesforce_leads', {})
+        sf_opps = comprehensive_data.get('salesforce_opportunities', {})
+        sf_pipeline = comprehensive_data.get('salesforce_pipeline', {})
+        if sf_leads or sf_opps or sf_pipeline:
+            sf_sections = []
+            if sf_leads:
+                sf_sections.append(f"leads ({sf_leads.get('total_leads', 0)} total)")
+            if sf_opps:
+                sf_sections.append(f"opportunities ({sf_opps.get('total_opportunities', 0)} total)")
+            if sf_pipeline:
+                sf_sections.append("pipeline summary")
+            smart_system_prompt += (
+                "\n\n## SALESFORCE CRM DATA\n"
+                "The following Salesforce data is available for this organization. "
+                "This is OPERATIONAL CRM data, distinct from the marketing CRM (crm_enhancement).\n"
+                f"Sections included: {', '.join(sf_sections)}\n\n"
+                "**Rules:**\n"
+                "- Pipeline values and win rates come from Salesforce opportunities\n"
+                "- Lead status distribution shows the current SF lead funnel\n"
+                "- When the user asks about 'pipeline', 'deals', or 'revenue forecast', "
+                "use Salesforce data (not Google Ads conversions)\n"
+                "- Do NOT expose PII (emails, phone numbers, full names) from SF records\n"
+                "- Revenue figures are from SF opportunity amounts — these are actual/projected revenue, "
+                "not ad spend\n"
+            )
+            try:
+                from app.llm.account_resolver import AccountResolver
+                resolver = AccountResolver(self.db, organization_id)
+                sf_links = resolver.get_salesforce_campaign_links()
+                if sf_links:
+                    link_lines = "\n".join(
+                        f"- SF Campaign '{l['name']}' → Google Ads Campaign {l['google_ads_campaign_id']}"
+                        for l in sf_links[:10]
+                    )
+                    smart_system_prompt += (
+                        f"\nSalesforce ↔ Google Ads Campaign Mapping:\n{link_lines}\n"
+                        "Use this mapping to correlate ad spend with SF pipeline/revenue.\n"
+                    )
+            except Exception as e:
+                logger.debug(f"Could not fetch SF campaign links for prompt: {e}")
+
+        # 12f. CTM tracking data system prompt
+        tracking_sources = comprehensive_data.get('tracking_source_performance', [])
+        tracking_numbers = comprehensive_data.get('tracking_number_performance', [])
+        first_call = comprehensive_data.get('first_call_analysis', {})
+        if tracking_sources or tracking_numbers or first_call:
+            ctm_sections = []
+            if tracking_sources:
+                ctm_sections.append(f"tracking sources ({len(tracking_sources)} sources)")
+            if tracking_numbers:
+                ctm_sections.append(f"tracking numbers ({len(tracking_numbers)} numbers)")
+            if first_call and first_call.get('total_calls', 0) > 0:
+                ctm_sections.append("first-call analysis")
+            smart_system_prompt += (
+                "\n\n## CALL TRACKING (CTM) DATA\n"
+                "CTM (Call Tracking Metrics) data shows which marketing sources drive phone calls.\n"
+                f"Sections included: {', '.join(ctm_sections)}\n\n"
+                "**Rules:**\n"
+                "- tracking_source = the marketing channel that drove the call (e.g. Google Ads, Direct)\n"
+                "- tracking_number = the phone number the caller dialed (used for source attribution)\n"
+                "- first_call_rate = percentage of calls from new callers (higher = more new leads)\n"
+                "- These metrics complement Google Ads conversion data — calls are a separate signal\n"
+            )
+
+        # 12g. Cross-attribution system prompt
+        xattr_data = comprehensive_data.get('google_ads_sf_attribution', [])
+        gclid_chain = comprehensive_data.get('gclid_attribution_chain', [])
+        funnel_data = comprehensive_data.get('full_funnel_attribution', {})
+        if xattr_data or gclid_chain or funnel_data:
+            smart_system_prompt += (
+                "\n\n## CROSS-SYSTEM ATTRIBUTION DATA\n"
+                "This data bridges Google Ads spend → CTM calls → CRM leads → Salesforce pipeline.\n\n"
+                "**Rules:**\n"
+                "- google_ads_sf_attribution: per-campaign ad spend matched to SF lead/opportunity counts\n"
+                "- gclid_attribution_chain: individual click-to-lead-to-opportunity chains via gclid\n"
+                "- full_funnel_attribution: end-to-end metrics from ad spend to closed-won revenue\n"
+                "- Use this data to answer ROI, ROAS, and 'ad to revenue' questions\n"
+                "- Attribution is based on gclid matching — not all conversions have gclids\n"
+            )
+
+        # 12h. Connected data sources summary
+        try:
+            from app.llm.account_resolver import AccountResolver
+            resolver = AccountResolver(self.db, organization_id)
+            account_map = resolver.get_full_account_map()
+            source_lines = []
+            if account_map.get('has_google_ads'):
+                source_lines.append(f"Google Ads + GA4: {len(account_map['google_ads_ga4'])} connected properties")
+            if account_map.get('has_ctm'):
+                source_lines.append(f"CTM: {len(account_map['ctm_accounts'])} account(s)")
+            if account_map.get('has_salesforce'):
+                source_lines.append(f"Salesforce: {len(account_map['salesforce_campaign_links'])} linked campaigns")
+            if source_lines:
+                smart_system_prompt += (
+                    "\n\n## CONNECTED DATA SOURCES\n"
+                    + "\n".join(f"- {s}" for s in source_lines) + "\n"
+                )
+        except Exception as e:
+            logger.debug(f"Could not build connected sources summary: {e}")
+
+        # 13. Account info + date range + previous turn context + response style
+        if parsed.intent == "account_info":
+            account_info_ids = effective_customer_ids or [
+                acc.get("account_id", "") for acc in available_accounts if acc.get("account_id")
+            ]
+            if account_info_ids:
+                smart_system_prompt += (
+                    f"\n\n## ACCOUNT INFORMATION\n"
+                    f"Google Ads Customer ID(s): {', '.join(str(c) for c in account_info_ids)}\n"
+                    f"Organization: {available_accounts[0]['name'] if available_accounts else 'unknown'}\n"
+                    f"Answer account-info questions ONLY using the exact Customer ID(s) listed above. "
+                    f"Do NOT make up or guess any IDs."
+                )
+        smart_system_prompt += (
+            f"\n\n## REQUESTED DATE RANGE (MANDATORY)\n"
+            f"The user asked about: {start_date_dt} to {end_date_dt} (year {start_date_dt.year}).\n"
+            f"You MUST use this exact date range and year in your response header."
+        )
+
+        if conv_context.last_data_summary and conv_context.turn_count > 0:
+            prev_context = ConversationContextExtractor.format_data_summary_for_prompt(
+                conv_context.last_data_summary
+            )
+            if prev_context:
+                smart_system_prompt += "\n" + prev_context + "\n"
+                logger.info("Injected previous turn data context for follow-up")
+
+        if response_style["length"] == "brief":
+            smart_system_prompt += "\n\n## RESPONSE STYLE\nBe concise. Answer in 3-5 sentences or less."
+        if response_style["format"] == "bullets":
+            smart_system_prompt += "\n\n## RESPONSE STYLE\nRespond using bullet points only. No prose paragraphs."
+        if response_style["tone"] == "simple":
+            smart_system_prompt += "\n\n## RESPONSE STYLE\nExplain in plain English. Avoid jargon."
+
+        return GoogleInsightContext(
+            parsed=parsed,
+            context=context,
+            system_prompt=smart_system_prompt,
+            comprehensive_data=comprehensive_data,
+            start_date=start_date_dt,
+            end_date=end_date_dt,
+            effective_campaign_ids=effective_campaign_ids,
+            effective_customer_ids=effective_customer_ids,
+            should_include_keywords=should_include_keywords,
+            should_include_search_terms=should_include_search_terms,
+            should_include_calls=should_include_calls,
+            data_freshness=data_freshness,
+            truncation_warnings=_truncation_warnings,
+            conversation_history=conversation_history,
+            available_accounts=available_accounts,
+            response_style=response_style,
+            user_message=user_message,
+            user_id=user_id,
+            organization_id=organization_id,
+        )
+
+    def _build_google_data_summary(self, ctx: GoogleInsightContext) -> Dict[str, Any]:
+        """Build the data_summary dict from a prepared GoogleInsightContext."""
+        _smart_campaigns = ctx.comprehensive_data.get("campaign_performance", [])
+        _smart_metrics = ctx.comprehensive_data.get("summary", {})
+        _smart_days = (ctx.end_date - ctx.start_date).days
+        _smart_unique_campaigns = len(set(
+            c.get("campaign_id") for c in _smart_campaigns if c.get("campaign_id")
+        ))
+        return {
+            "time_period_days": _smart_days,
+            "date_range": {"start": str(ctx.start_date), "end": str(ctx.end_date)},
+            "campaigns_analyzed": _smart_unique_campaigns,
+            "keywords_analyzed": len(ctx.comprehensive_data.get("keyword_performance", [])) if ctx.should_include_keywords else 0,
+            "search_terms_analyzed": len(ctx.comprehensive_data.get("search_term_performance", [])) if ctx.should_include_search_terms else 0,
+            "calls_analyzed": len(ctx.comprehensive_data.get("call_data", {}).get("calls", [])) if ctx.should_include_calls else 0,
+            "data_sources": ctx.comprehensive_data.get("data_sources", []),
+            "summary_metrics": _smart_metrics,
+            "confidence_score": self._calculate_confidence_score(
+                data_points=len(_smart_campaigns),
+                campaigns_analyzed=_smart_unique_campaigns,
+                days=_smart_days,
+                has_cost_data=bool(_smart_metrics.get("total_cost") or _smart_metrics.get("total_spend")),
+                has_conversion_data=bool(_smart_metrics.get("total_conversions") or _smart_metrics.get("total_leads")),
+            ),
+            "anomaly_detection_available": False,
+            "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
+            "context_memory": ConversationContextExtractor.build_data_summary(ctx.comprehensive_data),
+            "data_freshness": ctx.data_freshness,
+            "truncation_warnings": ctx.truncation_warnings,
+        }
 
     async def generate_google_insight_smart(
         self,
@@ -1732,8 +2546,8 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                 "needs_clarification": False,
                 "clarification": None,
                 "data_summary": data_summary,
-                "parsed_query": parsed.to_dict(),
-                "timestamp": datetime.utcnow().isoformat()
+                "parsed_query": ctx.parsed.to_dict(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
             }
 
         except Exception as e:
@@ -2442,7 +3256,7 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                 "error": "no_accounts_connected",
                 "data_summary": None,
                 "parsed_query": parsed.to_dict(),
-                "timestamp": datetime.utcnow().isoformat()
+                "timestamp": datetime.now(timezone.utc).isoformat()
             }
 
         return {
@@ -2451,7 +3265,7 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
             "clarification": clarification,
             "data_summary": None,
             "parsed_query": parsed.to_dict(),
-            "timestamp": datetime.utcnow().isoformat()
+            "timestamp": datetime.now(timezone.utc).isoformat()
         }
 
     async def _fetch_campaign_data(
@@ -2473,7 +3287,7 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
         from app.models.sqlalchemy_models import CampaignPerformance
 
         try:
-            cutoff_date = datetime.utcnow() - timedelta(days=days)
+            cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
 
             query = self.db.query(CampaignPerformance).filter(
                 CampaignPerformance.date >= cutoff_date
@@ -2529,7 +3343,7 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
         from app.models.sqlalchemy_models import KeywordPerformance
 
         try:
-            cutoff_date = datetime.utcnow() - timedelta(days=days)
+            cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
 
             query = self.db.query(KeywordPerformance).filter(
                 KeywordPerformance.date >= cutoff_date
@@ -2584,7 +3398,7 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
         from sqlalchemy import func
 
         try:
-            cutoff_date = datetime.utcnow() - timedelta(days=days)
+            cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
 
             query = self.db.query(
                 AdGroupPerformance.day_of_week,
