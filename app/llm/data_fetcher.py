@@ -538,7 +538,7 @@ class EnhancedDataFetcher(
         # Keyword metrics
         if 'keyword_performance' in data and data['keyword_performance']:
             keywords = data['keyword_performance']
-            quality_scores = [k.get('quality_score') for k in keywords if k.get('quality_score')]
+            quality_scores = [k['quality_score'] for k in keywords if k.get('quality_score')]
             if quality_scores:
                 summary['avg_quality_score'] = round(sum(quality_scores) / len(quality_scores), 1)
 

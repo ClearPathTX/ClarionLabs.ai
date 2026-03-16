@@ -571,7 +571,10 @@ export const Analyst = () => {
       setError(null)
     } catch (err) {
       console.error('Error loading conversation:', err)
-      setError('Failed to load conversation')
+      // If conversation not found (deleted or wrong user), clear stale state and start fresh
+      setCurrentConversationId(null)
+      localStorage.removeItem('currentConversationId')
+      setMessages([WELCOME_MESSAGE])
     }
   }
 

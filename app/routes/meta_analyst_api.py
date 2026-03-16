@@ -1283,7 +1283,8 @@ async def analyze_creative(
     try:
         logger.info(f"Creative analysis request from user {current_user.id} ({current_user.user_type})")
 
-        analyzer = CreativeAnalyzer()
+        industry = ctx.organization.industry or "behavioral health"
+        analyzer = CreativeAnalyzer(industry=industry)
         result = await asyncio.to_thread(
             analyzer.analyze_creative,
             s3_path=request.s3_path,
@@ -1343,7 +1344,8 @@ async def compare_creatives(
     try:
         logger.info(f"Creative comparison request from user {current_user.id}: {len(request.creatives)} creatives")
 
-        analyzer = CreativeAnalyzer()
+        industry = ctx.organization.industry or "behavioral health"
+        analyzer = CreativeAnalyzer(industry=industry)
         result = await asyncio.to_thread(analyzer.compare_creatives, request.creatives)
 
         if "error" in result:
@@ -1392,7 +1394,8 @@ async def quick_score_creative(
     try:
         logger.info(f"Quick score request for {request.account_id}/{request.image_hash}")
 
-        analyzer = CreativeAnalyzer()
+        industry = ctx.organization.industry or "behavioral health"
+        analyzer = CreativeAnalyzer(industry=industry)
         result = await asyncio.to_thread(
             analyzer.quick_score,
             account_id=request.account_id,
