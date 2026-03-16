@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.encryption import encrypt_token, decrypt_token
+from app.core.security import validate_path_segment
 from app.db.session import get_db, activate_rls
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember, OrganizationOAuthConnection,
@@ -1890,6 +1891,7 @@ async def connect_ctm(
             # Try agency endpoint first
             url = "https://api.calltrackingmetrics.com/api/v1/accounts.json"
             if request.account_id:
+                validate_path_segment(request.account_id, "account_id")
                 url = f"https://api.calltrackingmetrics.com/api/v1/accounts/{request.account_id}.json"
             resp = await client.get(url, headers={"Authorization": f"Basic {auth_token}"})
             if resp.status_code not in (200, 201):

@@ -1,11 +1,16 @@
 from datetime import datetime, timedelta
 from typing import Optional
 import uuid
+import re
+import ipaddress
+import socket
+from urllib.parse import urlparse
 from fastapi import HTTPException, Security, Depends, Query, Request
 from fastapi.security import APIKeyHeader, HTTPBearer, HTTPAuthorizationCredentials
 from jose import JWTError, jwt
 import bcrypt
 from sqlalchemy.orm import Session
+from loguru import logger
 
 from app.core.config import settings
 from app.db.session import get_db
@@ -480,6 +485,155 @@ async def verify_salesforce_webhook(
     raise HTTPException(
         status_code=403,
         detail="Invalid Salesforce webhook credentials. Provide ?secret= query param, X-Webhook-Secret, or X-API-Key header."
+    )
+
+
+# =============================================================================
+# SSRF Protection
+# =============================================================================
+
+BLOCKED_IP_RANGES = [
+    ipaddress.ip_network("0.0.0.0/8"),
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("169.254.0.0/16"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("fc00::/7"),
+    ipaddress.ip_network("fe80::/10"),
+]
+
+
+def validate_url_safe(url: str) -> str:
+    """
+    Validate a URL is safe from SSRF attacks.
+    Rejects non-HTTP(S) schemes and URLs that resolve to private/internal IPs.
+    Returns the validated URL or raises HTTPException(400).
+    """
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"URL scheme '{parsed.scheme}' not allowed. Use http or https.",
+        )
+
+    hostname = parsed.hostname
+    if not hostname:
+        raise HTTPException(status_code=400, detail="Invalid URL: no hostname found.")
+
+    try:
+        resolved = socket.getaddrinfo(hostname, None)
+    except socket.gaierror:
+        raise HTTPException(
+            status_code=400, detail=f"Cannot resolve hostname: {hostname}"
+        )
+
+    for _family, _type, _proto, _canonname, sockaddr in resolved:
+        ip = ipaddress.ip_address(sockaddr[0])
+        for blocked in BLOCKED_IP_RANGES:
+            if ip in blocked:
+                raise HTTPException(
+                    status_code=400,
+                    detail="URL resolves to a blocked IP range. Internal/private addresses are not allowed.",
+                )
+
+    return url
+
+
+def validate_path_segment(
+    value: str, field_name: str, pattern: str = r"^[a-zA-Z0-9_\-]+$"
+) -> str:
+    """
+    Validate a value that will be interpolated into a URL path segment.
+    Prevents path traversal and injection via user-supplied IDs.
+    """
+    if not re.match(pattern, value):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid {field_name}: contains disallowed characters.",
+        )
+    return value
+
+
+# =============================================================================
+# Twilio Webhook Signature Verification
+# =============================================================================
+
+async def verify_twilio_signature(request: Request) -> None:
+    """
+    FastAPI dependency to verify Twilio webhook X-Twilio-Signature.
+    Skips validation when TWILIO_WEBHOOK_VALIDATION_ENABLED is false,
+    or when TWILIO_AUTH_TOKEN is not configured.
+    """
+    if not settings.TWILIO_WEBHOOK_VALIDATION_ENABLED:
+        return
+
+    auth_token = settings.TWILIO_AUTH_TOKEN
+    if not auth_token:
+        return
+
+    signature = request.headers.get("X-Twilio-Signature", "")
+    if not signature:
+        raise HTTPException(status_code=403, detail="Missing Twilio signature")
+
+    from twilio.request_validator import RequestValidator
+
+    validator = RequestValidator(auth_token)
+
+    # Reconstruct URL as Twilio sees it (public-facing, not internal ECS hostname)
+    base_url = settings.TWILIO_WEBHOOK_BASE_URL.rstrip("/")
+    path = request.url.path
+    query = str(request.url.query)
+    full_url = f"{base_url}{path}"
+    if query:
+        full_url = f"{full_url}?{query}"
+
+    # Twilio signs POST bodies using form parameters
+    form_data = await request.form()
+    params = {k: v for k, v in form_data.items() if isinstance(v, str)}
+
+    if not validator.validate(full_url, params, signature):
+        logger.warning(f"Invalid Twilio signature for {path}")
+        raise HTTPException(status_code=403, detail="Invalid Twilio signature")
+
+
+# =============================================================================
+# CTM Webhook Authentication
+# =============================================================================
+
+ctm_webhook_header = APIKeyHeader(name="X-CTM-Webhook-Secret", auto_error=False)
+
+
+async def verify_ctm_webhook(
+    secret: Optional[str] = Query(None),
+    webhook_secret: Optional[str] = Security(ctm_webhook_header),
+    x_api_key: Optional[str] = Security(x_api_key_header),
+) -> str:
+    """
+    Verify CTM webhook request.
+    Accepts ?secret= query param, X-CTM-Webhook-Secret header, or X-API-Key fallback.
+    Skips validation when CTM_WEBHOOK_VALIDATION_ENABLED is false,
+    or when CTM_WEBHOOK_SECRET is not configured.
+    """
+    if not settings.CTM_WEBHOOK_VALIDATION_ENABLED:
+        return "validation-disabled"
+
+    expected = settings.CTM_WEBHOOK_SECRET
+
+    if not expected:
+        return "dev-mode-no-secret"
+
+    if secret and secret == expected:
+        return secret
+    if webhook_secret and webhook_secret == expected:
+        return webhook_secret
+    if x_api_key and x_api_key == settings.API_KEY:
+        return x_api_key
+
+    raise HTTPException(
+        status_code=403,
+        detail="Invalid CTM webhook credentials.",
     )
 
 
