@@ -14,6 +14,30 @@ from datetime import datetime, date as date_type, timedelta, timezone
 from zoneinfo import ZoneInfo
 from loguru import logger
 
+@dataclass
+class GoogleInsightContext:
+    """Shared preparation context for generate_google_insight_smart and stream_google_insight_smart."""
+    parsed: Any
+    context: Dict[str, Any]
+    system_prompt: str
+    comprehensive_data: Dict[str, Any]
+    start_date: Any
+    end_date: Any
+    effective_campaign_ids: List[int]
+    effective_customer_ids: List[int]
+    should_include_keywords: bool
+    should_include_search_terms: bool
+    should_include_calls: bool
+    data_freshness: Dict[str, Any]
+    truncation_warnings: List[str]
+    conversation_history: Optional[List[Dict[str, str]]]
+    available_accounts: List[Dict[str, Any]]
+    response_style: Dict[str, Any]
+    user_message: str
+    user_id: Optional[int] = None
+    organization_id: Optional[str] = None
+
+
 def _to_dt(d):
     """Convert a date to datetime (midnight) if needed; pass datetime through unchanged."""
     return datetime.combine(d, datetime.min.time()) if isinstance(d, date_type) else d
@@ -55,7 +79,10 @@ def _query_names_different_facility(query: str, own_account_name: str) -> bool:
             "google", "meta", "facebook", "instagram", "youtube", "bing",
             "tiktok", "linkedin", "twitter", "ads", "adwords",
             # Common account/query terms
-            "id", "customer", "account", "campaign", "keyword", "report"}
+            "id", "customer", "account", "campaign", "keyword", "report",
+            # Ad structure terms — never a facility name
+            "ad", "group", "adgroup", "adset", "creative", "headline",
+            "description", "sitelink", "extension", "bidding", "targeting"}
     for match in re.finditer(r"\b([A-Z][a-zA-Z]+(?: [A-Z][a-zA-Z]+){1,4})\b", query):
         words = match.group(1).split()
         # Drop leading skip words (e.g. "Show" in "Show Golden Road Recovery")
@@ -1981,6 +2008,14 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                 parsed.intent == "audience_analysis" or
                 "calls" in parsed.metrics
             )
+            should_include_ad_groups = (
+                getattr(parsed, 'include_ad_groups', False) or
+                any(m in ("ad_groups", "ad_group") for m in parsed.metrics)
+            )
+            # Safety net: if query mentions "ad group", ensure ad group data is fetched
+            if not should_include_ad_groups and re.search(r'\bad\s*group', user_message.lower()):
+                should_include_ad_groups = True
+                logger.info("  Ad group data enabled (detected 'ad group' in query)")
 
             # 10. Determine metrics focus
             metrics_focus = parsed.metrics if parsed.metrics else ['performance']
@@ -1990,6 +2025,8 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                 metrics_focus.append('search_terms')
             if should_include_calls:
                 metrics_focus.append('calls')
+            if should_include_ad_groups and 'ad_groups' not in metrics_focus:
+                metrics_focus.append('ad_groups')
 
             # Safety net: if query mentions admits/admissions, ensure admit metric is included
             if re.search(r'\badmit|admissions?\b', user_message.lower()) and not any(
@@ -2546,7 +2583,7 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                 "needs_clarification": False,
                 "clarification": None,
                 "data_summary": data_summary,
-                "parsed_query": ctx.parsed.to_dict(),
+                "parsed_query": parsed.to_dict() if parsed else None,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
 
@@ -2791,6 +2828,12 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                 parsed.intent == "audience_analysis" or
                 "calls" in parsed.metrics
             )
+            should_include_ad_groups = (
+                getattr(parsed, 'include_ad_groups', False) or
+                any(m in ("ad_groups", "ad_group") for m in parsed.metrics)
+            )
+            if not should_include_ad_groups and re.search(r'\bad\s*group', user_message.lower()):
+                should_include_ad_groups = True
             metrics_focus = parsed.metrics if parsed.metrics else ['performance']
             if should_include_keywords:
                 metrics_focus.append('keywords')
@@ -2798,6 +2841,8 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                 metrics_focus.append('search_terms')
             if should_include_calls:
                 metrics_focus.append('calls')
+            if should_include_ad_groups and 'ad_groups' not in metrics_focus:
+                metrics_focus.append('ad_groups')
             if re.search(r'\badmit|admissions?\b', user_message.lower()) and not any(
                 m in metrics_focus for m in ('admits', 'admit', 'admissions', 'cost_per_admit', 'admission_rate')
             ):

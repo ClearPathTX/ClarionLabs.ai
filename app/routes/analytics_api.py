@@ -25,6 +25,7 @@ from app.services.cache_service import (
     cache_get, cache_set, generate_cache_key,
     CachePrefix, CacheTTL
 )
+from app.llm.ga4_fetcher import GA4DataFetcher
 
 router = APIRouter(prefix="/analytics", tags=["Analytics Dashboard"])
 security = HTTPBearer(auto_error=False)
@@ -1548,3 +1549,33 @@ async def get_dashboard_batch(
     except Exception as e:
         logger.error(f"Error fetching dashboard batch: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Dashboard batch error: {str(e)}")
+
+
+@router.get("/landing-pages")
+async def get_landing_pages(
+    days: int = Query(default=30, description="Number of days to look back"),
+    limit: int = Query(default=50, description="Max number of pages to return"),
+    user: Optional[User] = Depends(get_user_or_api_key),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """
+    GA4 landing page performance — sessions, bounce rate, engagement, conversions.
+    """
+    try:
+        end_date = datetime.utcnow()
+        start_date = end_date - timedelta(days=days)
+
+        fetcher = GA4DataFetcher(db, organization_id=ctx.org_id)
+        pages = fetcher.fetch_landing_page_performance(
+            start_date=start_date,
+            end_date=end_date,
+            limit=limit,
+        )
+
+        return pages
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching landing pages: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Landing pages error: {str(e)}")

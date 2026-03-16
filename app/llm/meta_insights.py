@@ -66,7 +66,10 @@ def _query_names_different_facility(query: str, own_account_name: str) -> bool:
             "google", "meta", "facebook", "instagram", "youtube", "bing",
             "tiktok", "linkedin", "twitter", "ads", "adwords",
             # Common account/query terms
-            "id", "customer", "account", "campaign", "keyword", "report"}
+            "id", "customer", "account", "campaign", "keyword", "report",
+            # Ad structure terms — never a facility name
+            "ad", "group", "adgroup", "adset", "creative", "headline",
+            "description", "sitelink", "extension", "bidding", "targeting"}
     for match in re.finditer(r"\b([A-Z][a-zA-Z]+(?: [A-Z][a-zA-Z]+){1,4})\b", query):
         words = match.group(1).split()
         # Drop leading skip words (e.g. "Show" in "Show Golden Road Recovery")
