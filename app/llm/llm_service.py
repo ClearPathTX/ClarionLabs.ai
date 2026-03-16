@@ -328,18 +328,18 @@ class ClaudeService:
                 if user_id:
                     api_span.set_attribute("llm.user_id", str(user_id))
 
-                with self.client.messages.stream(
+                async with self.client.messages.stream(
                     model=self.model,
                     max_tokens=self.max_tokens,
                     system=enhanced_system_prompt,
                     messages=messages
                 ) as stream:
                     # Yield text chunks as they arrive
-                    for text in stream.text_stream:
+                    async for text in stream.text_stream:
                         yield text
 
                     # After streaming completes, get final message for token counts
-                    final_message = stream.get_final_message()
+                    final_message = await stream.get_final_message()
 
                     api_span.set_attribute("llm.input_tokens", final_message.usage.input_tokens)
                     api_span.set_attribute("llm.output_tokens", final_message.usage.output_tokens)
@@ -398,7 +398,8 @@ class ClaudeService:
             logger.error(f"Anthropic API error during streaming: {str(e)}")
             raise
         except Exception as e:
-            logger.error(f"Error streaming insight: {str(e)}")
+            import traceback
+            logger.error(f"Error streaming insight: {str(e)}\n{traceback.format_exc()}")
             raise
 
     def _format_message_with_context(
@@ -470,8 +471,8 @@ class ClaudeService:
             context_parts.append("⚠️ IMPORTANT: Compute deltas from these exact numbers. Do not estimate.\n")
             context_parts.append("=" * 80 + "\n\n")
 
-        elif any(k.startswith("campaign_") for k in context_data):
-            campaign_keys = [k for k in context_data if k.startswith("campaign_")]
+        elif any(k.startswith("campaign_") and isinstance(context_data[k], dict) for k in context_data):
+            campaign_keys = [k for k in context_data if k.startswith("campaign_") and isinstance(context_data[k], dict)]
             context_parts.append("=" * 80 + "\n")
             context_parts.append("📊 CAMPAIGN COMPARISON DATA — USE THESE EXACT VALUES\n")
             context_parts.append("=" * 80 + "\n\n")

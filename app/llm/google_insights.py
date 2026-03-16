@@ -2317,7 +2317,8 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
             yield json.dumps({"type": "done"})
 
         except Exception as e:
-            logger.error(f"[stream] Error in stream_google_insight_smart: {e}")
+            import traceback
+            logger.error(f"[stream] Error in stream_google_insight_smart: {e}\n{traceback.format_exc()}")
             yield json.dumps({"type": "error", "message": "Failed to generate insight. Please try again."})
 
     def _build_conversational_system_prompt(
