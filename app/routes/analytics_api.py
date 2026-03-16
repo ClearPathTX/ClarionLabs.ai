@@ -175,6 +175,42 @@ class KeywordAnalysis(BaseModel):
     match_type_breakdown: Dict[str, MatchTypeMetrics]
 
 
+class QSDataPoint(BaseModel):
+    """Single date-quality_score data point for trend history"""
+    date: str
+    quality_score: int
+
+
+class KeywordQSTrend(BaseModel):
+    """Quality score trend for a single keyword"""
+    keyword_text: str
+    match_type: str
+    campaign_name: str
+    campaign_id: int
+    current_qs: Optional[int]
+    previous_qs: Optional[int]
+    qs_change: int
+    trend: str  # IMPROVING | DECLINING | STABLE | NO_DATA
+    history: List[QSDataPoint]
+
+
+class QSTrendsSummary(BaseModel):
+    """Aggregate summary of quality score trends"""
+    total_keywords: int
+    improving_count: int
+    declining_count: int
+    stable_count: int
+    avg_qs_change: float
+
+
+class KeywordQSTrendsResponse(BaseModel):
+    """Full quality score trends response"""
+    summary: QSTrendsSummary
+    improving: List[KeywordQSTrend]
+    declining: List[KeywordQSTrend]
+    stable: List[KeywordQSTrend]
+
+
 class AdGroupPerformanceDetail(BaseModel):
     """Individual ad group performance"""
     ad_group_id: int
@@ -1500,6 +1536,176 @@ async def get_campaign_details(
         raise
     except Exception as e:
         logger.error(f"Error fetching campaign details: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
+
+
+@router.get("/keywords/quality-trends", response_model=KeywordQSTrendsResponse)
+async def get_keyword_quality_trends(
+    days: int = Query(default=30, description="Number of days to look back"),
+    campaign_ids: Optional[str] = Query(None, description="Comma-separated campaign IDs"),
+    start_date: Optional[str] = Query(None, description="Custom start date (YYYY-MM-DD)"),
+    end_date: Optional[str] = Query(None, description="Custom end date (YYYY-MM-DD)"),
+    min_impressions: int = Query(default=0, description="Minimum impressions to include keyword"),
+    user: Optional[User] = Depends(get_user_or_api_key),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """
+    Get quality score trends for keywords over time.
+    Returns keywords bucketed as IMPROVING, DECLINING, or STABLE based on
+    QS change from first to last data point in the requested date range.
+    Cached for 10 minutes.
+    """
+    logger.info(f"Fetching keyword QS trends for org={ctx.org_id}, days={days}")
+
+    try:
+        campaign_id_list = None
+        if campaign_ids:
+            campaign_id_list = [int(cid.strip()) for cid in campaign_ids.split(",")]
+
+        cache_key = generate_cache_key(
+            CachePrefix.ANALYTICS_QS_TRENDS,
+            org=ctx.org_id,
+            days=days,
+            start=start_date if isinstance(start_date, str) else None,
+            end=end_date if isinstance(end_date, str) else None,
+            campaigns=",".join(map(str, sorted(campaign_id_list))) if campaign_id_list else "all",
+            min_imp=min_impressions
+        )
+        cached = cache_get(cache_key)
+        if cached:
+            logger.debug(f"QS trends cache hit: {cache_key}")
+            return cached
+
+        # Date range — same pattern as /timeseries
+        if start_date and end_date:
+            start_dt = datetime.strptime(start_date, "%Y-%m-%d")
+            end_dt = datetime.strptime(end_date, "%Y-%m-%d").replace(hour=23, minute=59, second=59)
+        else:
+            end_dt = datetime.now().replace(hour=23, minute=59, second=59, microsecond=999999)
+            start_dt = (end_dt - timedelta(days=days)).replace(hour=0, minute=0, second=0, microsecond=0)
+
+        # Single query — all rows in range, ordered by date ASC for chronological history
+        query = db.query(KeywordPerformance).filter(
+            KeywordPerformance.organization_id == ctx.org_id,
+            KeywordPerformance.date >= start_dt,
+            KeywordPerformance.date <= end_dt,
+            KeywordPerformance.quality_score.isnot(None)
+        )
+        if campaign_id_list:
+            query = query.filter(KeywordPerformance.campaign_id.in_(campaign_id_list))
+        query = query.order_by(KeywordPerformance.date.asc())
+        rows = query.all()
+
+        logger.info(f"  Retrieved {len(rows)} QS rows for trend analysis")
+
+        # Group by (keyword_text, match_type, campaign_id)
+        groups: Dict[tuple, dict] = {}
+        for row in rows:
+            key = (row.keyword_text, row.match_type, row.campaign_id)
+            if key not in groups:
+                groups[key] = {
+                    "keyword_text": row.keyword_text,
+                    "match_type": row.match_type,
+                    "campaign_name": row.campaign_name or "",
+                    "campaign_id": row.campaign_id,
+                    "total_impressions": 0,
+                    "history": []
+                }
+            groups[key]["total_impressions"] += row.impressions or 0
+            date_str = row.date.date().isoformat() if hasattr(row.date, "date") else str(row.date)[:10]
+            groups[key]["history"].append({"date": date_str, "quality_score": row.quality_score})
+
+        improving, declining, stable = [], [], []
+
+        for data in groups.values():
+            if min_impressions > 0 and data["total_impressions"] < min_impressions:
+                continue
+
+            history = data["history"]
+
+            if len(history) < 2:
+                trend_entry = KeywordQSTrend(
+                    keyword_text=data["keyword_text"],
+                    match_type=data["match_type"],
+                    campaign_name=data["campaign_name"],
+                    campaign_id=data["campaign_id"],
+                    current_qs=history[0]["quality_score"] if history else None,
+                    previous_qs=None,
+                    qs_change=0,
+                    trend="NO_DATA",
+                    history=[QSDataPoint(**p) for p in history]
+                )
+                stable.append(trend_entry)
+                continue
+
+            previous_qs = history[0]["quality_score"]
+            current_qs = history[-1]["quality_score"]
+            qs_change = current_qs - previous_qs
+
+            if qs_change > 0:
+                trend = "IMPROVING"
+            elif qs_change < 0:
+                trend = "DECLINING"
+            else:
+                trend = "STABLE"
+
+            trend_entry = KeywordQSTrend(
+                keyword_text=data["keyword_text"],
+                match_type=data["match_type"],
+                campaign_name=data["campaign_name"],
+                campaign_id=data["campaign_id"],
+                current_qs=current_qs,
+                previous_qs=previous_qs,
+                qs_change=qs_change,
+                trend=trend,
+                history=[QSDataPoint(**p) for p in history]
+            )
+
+            if trend == "IMPROVING":
+                improving.append(trend_entry)
+            elif trend == "DECLINING":
+                declining.append(trend_entry)
+            else:
+                stable.append(trend_entry)
+
+        # Sort and cap each bucket
+        improving.sort(key=lambda x: x.qs_change, reverse=True)
+        declining.sort(key=lambda x: x.qs_change)
+        stable.sort(key=lambda x: (x.current_qs or 0), reverse=True)
+
+        improving = improving[:20]
+        declining = declining[:20]
+        stable = stable[:20]
+
+        all_changes = [k.qs_change for k in improving + declining + stable if k.trend != "NO_DATA"]
+        avg_qs_change = sum(all_changes) / len(all_changes) if all_changes else 0.0
+
+        total_keywords = len(groups)
+        summary = QSTrendsSummary(
+            total_keywords=total_keywords,
+            improving_count=len(improving),
+            declining_count=len(declining),
+            stable_count=len(stable),
+            avg_qs_change=round(avg_qs_change, 2)
+        )
+
+        result = KeywordQSTrendsResponse(
+            summary=summary,
+            improving=improving,
+            declining=declining,
+            stable=stable
+        )
+
+        cache_set(cache_key, result.model_dump(), CacheTTL.ANALYTICS)
+        logger.success(
+            f"QS trends: {len(improving)} improving, {len(declining)} declining, "
+            f"{len(stable)} stable (of {total_keywords} total keywords)"
+        )
+        return result
+
+    except Exception as e:
+        logger.error(f"Error fetching keyword QS trends: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
 
 

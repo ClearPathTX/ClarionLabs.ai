@@ -128,6 +128,34 @@ def _determine_ga4_tables(metrics_focus: list) -> list:
     return list(tables)
 
 
+@dataclass
+class GoogleInsightContext:
+    """Everything needed to call Claude for a Google insight.
+
+    Returned by _prepare_google_insight_context() when preparation succeeds.
+    Both streaming and non-streaming paths use this to avoid duplicating shared logic.
+    """
+    parsed: Any
+    context: Dict[str, Any]
+    system_prompt: str
+    comprehensive_data: Dict[str, Any]
+    start_date: Any  # date
+    end_date: Any  # date
+    effective_campaign_ids: List[int]
+    effective_customer_ids: List[str]
+    should_include_keywords: bool = False
+    should_include_search_terms: bool = False
+    should_include_calls: bool = False
+    data_freshness: Dict[str, Any] = field(default_factory=dict)
+    truncation_warnings: List[str] = field(default_factory=list)
+    conversation_history: Optional[List[Dict[str, str]]] = None
+    available_accounts: List[Dict[str, Any]] = field(default_factory=list)
+    response_style: Dict[str, str] = field(default_factory=dict)
+    user_message: str = ""
+    user_id: Optional[int] = None
+    organization_id: Optional[str] = None
+
+
 class GoogleInsightsMixin:
     """Mixin providing Google Ads insight generation methods for InsightsGenerator."""
 
