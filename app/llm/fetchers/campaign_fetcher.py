@@ -43,52 +43,77 @@ class CampaignFetcherMixin:
             logger.info(f"  Customer IDs (Accounts): {customer_ids}")
             logger.info(f"  Date Range: {start_date} to {end_date}")
 
-            # Use aggregation query to get totals per campaign
-            query = self.db.query(
-                CampaignPerformance.customer_id,
-                CampaignPerformance.campaign_id,
-                CampaignPerformance.campaign_name,
-                func.max(CampaignPerformance.campaign_status).label('campaign_status'),
-                func.max(CampaignPerformance.campaign_type).label('campaign_type'),
-                func.max(CampaignPerformance.campaign_budget_amount).label('budget_amount'),
-                func.max(CampaignPerformance.campaign_budget_type).label('budget_type'),
-                func.max(CampaignPerformance.bidding_strategy_type).label('bid_strategy_type'),
-                func.sum(CampaignPerformance.impressions).label('total_impressions'),
-                func.sum(CampaignPerformance.clicks).label('total_clicks'),
-                func.sum(CampaignPerformance.cost_micros).label('total_cost_micros'),
-                func.sum(CampaignPerformance.conversions).label('total_conversions'),
-                func.sum(CampaignPerformance.conversion_value).label('total_conversion_value'),
-                func.avg(CampaignPerformance.search_impression_share).label('avg_search_impression_share'),
-                func.avg(CampaignPerformance.search_top_impression_share).label('avg_search_top_impression_share'),
-                func.avg(CampaignPerformance.search_absolute_top_impression_share).label('avg_search_absolute_top_impression_share'),
-                func.avg(CampaignPerformance.top_impression_percentage).label('avg_top_impression_percentage'),
-                func.avg(CampaignPerformance.absolute_top_impression_percentage).label('avg_absolute_top_impression_percentage'),
-                func.avg(CampaignPerformance.optimization_score).label('avg_optimization_score'),
-                func.sum(CampaignPerformance.interactions).label('total_interactions'),
-                func.avg(CampaignPerformance.value_per_conversion).label('avg_value_per_conversion'),
-            ).filter(
+            # Step 1: Deduplication subquery — DISTINCT ON (campaign_id, date).
+            #
+            # Root cause: CPTS sync creates one row per (campaign_id, date) per
+            # organization_id it syncs for. The same (campaign_id, date) can exist
+            # with different organization_ids, and sometimes multiple rows under
+            # the same org_id (split rows from incremental syncs). Filtering by
+            # organization_id == self.organization_id returns an incomplete, sometimes
+            # duplicated subset — causing the AI Analyst to report wrong spend totals.
+            #
+            # Fix: customer_id is the correct isolation boundary (already org-scoped
+            # via FacilityRegistry). We query all rows for the customer/campaign,
+            # deduplicate to one row per (campaign_id, date) by picking the row
+            # with the highest cost_micros (most complete data), then aggregate.
+            dedup_q = self.db.query(CampaignPerformance).filter(
                 CampaignPerformance.date >= start_date,
-                CampaignPerformance.date <= end_date
+                CampaignPerformance.date <= end_date,
             )
 
-            # Tenant isolation — defense-in-depth alongside RLS
-            if getattr(self, 'organization_id', None):
-                query = query.filter(CampaignPerformance.organization_id == self.organization_id)
-
-            # Filter by customer_id (account) if specified
             if customer_ids:
-                query = query.filter(CampaignPerformance.customer_id.in_(customer_ids))
+                dedup_q = dedup_q.filter(CampaignPerformance.customer_id.in_(customer_ids))
                 logger.info(f"  ✅ Applied customer_id filter: {customer_ids}")
-
             if campaign_ids:
-                query = query.filter(CampaignPerformance.campaign_id.in_(campaign_ids))
+                dedup_q = dedup_q.filter(CampaignPerformance.campaign_id.in_(campaign_ids))
 
-            # Group by campaign
-            query = query.group_by(
-                CampaignPerformance.customer_id,
+            # Fallback: if no customer/campaign IDs, use org_id to prevent cross-org
+            # exposure (e.g. global/admin fetches with no account scoping).
+            if not customer_ids and not campaign_ids and getattr(self, 'organization_id', None):
+                dedup_q = dedup_q.filter(
+                    CampaignPerformance.organization_id == self.organization_id
+                )
+
+            # DISTINCT ON (campaign_id, date) — PostgreSQL picks the first row per
+            # group after ORDER BY, so cost_micros DESC gives the highest-value row.
+            dedup_q = dedup_q.order_by(
                 CampaignPerformance.campaign_id,
-                CampaignPerformance.campaign_name
-            ).order_by(func.sum(CampaignPerformance.cost_micros).desc()).limit(limit)
+                CampaignPerformance.date,
+                CampaignPerformance.cost_micros.desc(),
+            ).distinct(
+                CampaignPerformance.campaign_id,
+                CampaignPerformance.date,
+            )
+            deduped = dedup_q.subquery()
+
+            # Step 2: Aggregate the deduplicated rows to one row per campaign.
+            query = self.db.query(
+                deduped.c.customer_id,
+                deduped.c.campaign_id,
+                deduped.c.campaign_name,
+                func.max(deduped.c.campaign_status).label('campaign_status'),
+                func.max(deduped.c.campaign_type).label('campaign_type'),
+                func.max(deduped.c.campaign_budget_amount).label('budget_amount'),
+                func.max(deduped.c.campaign_budget_type).label('budget_type'),
+                func.max(deduped.c.bidding_strategy_type).label('bid_strategy_type'),
+                func.sum(deduped.c.impressions).label('total_impressions'),
+                func.sum(deduped.c.clicks).label('total_clicks'),
+                func.sum(deduped.c.cost_micros).label('total_cost_micros'),
+                func.sum(deduped.c.conversions).label('total_conversions'),
+                func.sum(deduped.c.conversion_value).label('total_conversion_value'),
+                func.avg(deduped.c.search_impression_share).label('avg_search_impression_share'),
+                func.avg(deduped.c.search_top_impression_share).label('avg_search_top_impression_share'),
+                func.avg(deduped.c.search_absolute_top_impression_share).label('avg_search_absolute_top_impression_share'),
+                func.avg(deduped.c.top_impression_percentage).label('avg_top_impression_percentage'),
+                func.avg(deduped.c.absolute_top_impression_percentage).label('avg_absolute_top_impression_percentage'),
+                func.avg(deduped.c.optimization_score).label('avg_optimization_score'),
+                func.sum(deduped.c.interactions).label('total_interactions'),
+                func.avg(deduped.c.value_per_conversion).label('avg_value_per_conversion'),
+            ).group_by(
+                deduped.c.customer_id,
+                deduped.c.campaign_id,
+                deduped.c.campaign_name,
+            ).order_by(func.sum(deduped.c.cost_micros).desc()).limit(limit)
 
             results = query.all()
 
