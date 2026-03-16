@@ -4,6 +4,8 @@ LLM API Routes
 FastAPI endpoints for AI-powered marketing insights using Claude.
 """
 
+import json
+
 from fastapi import APIRouter, Depends, HTTPException, status, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
@@ -84,33 +86,34 @@ def _bypass_rls_for_internal_user(db: Session, current_user: User):
 
 
 @router.get("/health", response_model=HealthCheckResponse)
-async def health_check():
+async def health_check(
+    request: Request,
+    _: None = Depends(rate_limit(10, 60)),  # 10 req/min — prevents budget drain from unauthenticated callers
+):
     """
     Check the health status of the LLM service.
 
-    Returns connection status, model information, and — on failure — a
-    machine-readable error_category so monitoring can distinguish a transient
-    slowdown (timeout/rate_limited → degraded) from a real outage
-    (auth_error/connection_error → unhealthy).
+    Returns configuration readiness without making a billable Anthropic API call.
+    Rate-limited to prevent abuse.
     """
-    try:
-        claude_service = ClaudeService()
-        result = await claude_service.validate_connection()
+    from app.core.config import settings as _settings
+    api_key = _settings.ANTHROPIC_API_KEY
+    model = _settings.ANTHROPIC_MODEL or "unknown"
 
-        return HealthCheckResponse(
-            status=result["status"],
-            claude_api_connected=result["status"] == "healthy",
-            model=claude_service.model,
-            error_category=result["error_category"],
-        )
-    except Exception as e:
-        logger.error(f"Health check failed during service init: {str(e)}")
+    if not api_key:
         return HealthCheckResponse(
             status="unhealthy",
             claude_api_connected=False,
-            model="unknown",
-            error_category="unknown",
+            model=model,
+            error_category="auth_error",
         )
+
+    return HealthCheckResponse(
+        status="healthy",
+        claude_api_connected=True,
+        model=model,
+        error_category=None,
+    )
 
 
 @router.post("/insights", response_model=InsightResponse)
@@ -580,30 +583,50 @@ async def stream_chat_with_assistant(
             app_db.commit()
             user_message_committed = True  # flag: early commit done
 
-            # Generate AI insight through the smart pipeline (SmartQueryParser + facility
-            # resolution + intent-based data fetching) — same path as /chat and /insights/smart.
+            # Stream real Claude response via stream_smart_insight — same smart
+            # pipeline as /chat but with true token-by-token streaming.
             insights_gen = InsightsGenerator(marketing_db, organization_id=ctx.org_id)
-            result = await insights_gen.generate_smart_insight(
+            accumulated_text = ""
+            data_summary = None
+
+            async for line in insights_gen.stream_smart_insight(
                 user_message=message,
                 conversation_history=conversation_history,
                 user_id=current_user.id,
                 last_data_summary=last_context_memory if conversation_id else None,
-            )
+            ):
+                try:
+                    event = json.loads(line)
+                except (json.JSONDecodeError, TypeError):
+                    continue
 
-            response_text = result["response"]
-
-            # Stream response text in chunks
-            chunk_size = 100
-            for i in range(0, len(response_text), chunk_size):
-                yield response_text[i:i + chunk_size]
+                event_type = event.get("type")
+                if event_type == "content":
+                    text = event.get("text", "")
+                    accumulated_text += text
+                    yield text
+                elif event_type == "data_summary":
+                    data_summary = event.get("data")
+                elif event_type == "early_return":
+                    # Clarification, error, or conversational — yield as full response
+                    early = event.get("data", {})
+                    accumulated_text = early.get("response", "")
+                    data_summary = early.get("data_summary")
+                    if accumulated_text:
+                        yield accumulated_text
+                elif event_type == "error":
+                    error_text = event.get("message", "An error occurred.")
+                    accumulated_text += error_text
+                    yield error_text
+                # "done" type — streaming complete, nothing to yield
 
             # Save assistant response after streaming completes
             assistant_message = Message(
                 conversation_id=conversation.id,
                 organization_id=ctx.org_id,
                 role="assistant",
-                content=response_text,
-                data_summary=result.get("data_summary"),
+                content=accumulated_text,
+                data_summary=data_summary,
                 error=False
             )
             app_db.add(assistant_message)

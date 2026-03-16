@@ -236,8 +236,8 @@ async def generate_meta_insights(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error generating Meta insight: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error generating insight: {str(e)}")
+        logger.exception("Error generating Meta insight")
+        raise HTTPException(status_code=500, detail="Error generating insight")
 
 
 # =============================================================================
@@ -369,8 +369,8 @@ async def generate_smart_meta_insights(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error generating smart Meta insight: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error generating insight: {str(e)}")
+        logger.exception("Error generating smart Meta insight")
+        raise HTTPException(status_code=500, detail="Error generating insight")
 
 
 @router.post("/insights/smart/stream")
@@ -937,8 +937,8 @@ async def analyze_call_notes(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error analyzing call notes: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error analyzing call notes: {str(e)}")
+        logger.exception("Error analyzing call notes")
+        raise HTTPException(status_code=500, detail="Error analyzing call notes")
 
 
 @router.post("/insights/stream")
@@ -1024,8 +1024,8 @@ async def stream_meta_insights(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error streaming Meta insight: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error generating insight: {str(e)}")
+        logger.exception("Error streaming Meta insight")
+        raise HTTPException(status_code=500, detail="Error generating insight")
 
 
 @router.get("/accounts", response_model=List[MetaAccountResponse])
@@ -1108,8 +1108,8 @@ async def list_meta_accounts(
         return all_accounts
 
     except Exception as e:
-        logger.error(f"Error listing Meta accounts: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error listing accounts: {str(e)}")
+        logger.exception("Error listing Meta accounts")
+        raise HTTPException(status_code=500, detail="Error listing accounts")
 
 
 @router.get("/accounts/{account_id}/summary")
@@ -1170,8 +1170,8 @@ async def get_account_summary(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error getting account summary: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error getting summary: {str(e)}")
+        logger.exception("Error getting account summary")
+        raise HTTPException(status_code=500, detail="Error getting summary")
 
 
 # =============================================================================
@@ -1307,8 +1307,8 @@ async def analyze_creative(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error analyzing creative: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Analysis failed: {str(e)}")
+        logger.exception("Error analyzing creative")
+        raise HTTPException(status_code=500, detail="Analysis failed")
 
 
 @router.post("/creatives/compare")
@@ -1358,8 +1358,8 @@ async def compare_creatives(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error comparing creatives: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Comparison failed: {str(e)}")
+        logger.exception("Error comparing creatives")
+        raise HTTPException(status_code=500, detail="Comparison failed")
 
 
 @router.post("/creatives/quick-score")
@@ -1411,8 +1411,8 @@ async def quick_score_creative(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error quick scoring: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Scoring failed: {str(e)}")
+        logger.exception("Error quick scoring")
+        raise HTTPException(status_code=500, detail="Scoring failed")
 
 
 @router.get("/creatives/{ad_id}")
@@ -1527,8 +1527,8 @@ async def get_creative_info(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error getting creative info: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error getting creative: {str(e)}")
+        logger.exception("Error getting creative info")
+        raise HTTPException(status_code=500, detail="Error getting creative")
 
 
 # =============================================================================
@@ -1667,8 +1667,8 @@ async def compare_platforms(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error generating cross-platform comparison: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error generating comparison: {str(e)}")
+        logger.exception("Error generating cross-platform comparison")
+        raise HTTPException(status_code=500, detail="Error generating comparison")
 
 
 @router.get("/compare/summary")
@@ -1840,6 +1840,6 @@ async def get_cross_platform_summary(
         return summary
 
     except Exception as e:
-        logger.error(f"Error getting cross-platform summary: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error getting summary: {str(e)}")
+        logger.exception("Error getting cross-platform summary")
+        raise HTTPException(status_code=500, detail="Error getting summary")
 

@@ -1,7 +1,7 @@
 """
 API routes for conversation history management
 """
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
@@ -141,8 +141,8 @@ async def get_conversations(
         return result
 
     except Exception as e:
-        logger.error(f"Error fetching conversations: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.exception("Error fetching conversations")
+        raise HTTPException(status_code=500, detail="Error fetching conversations")
 
 
 @router.get("/{conversation_id}", response_model=ConversationDetailResponse)
@@ -190,8 +190,8 @@ async def get_conversation(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error fetching conversation {conversation_id}: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.exception(f"Error fetching conversation {conversation_id}")
+        raise HTTPException(status_code=500, detail="Error fetching conversation")
 
 
 @router.post("/", response_model=ConversationDetailResponse)
@@ -272,8 +272,8 @@ async def create_conversation(
 
     except Exception as e:
         db.rollback()
-        logger.error(f"Error creating conversation: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.exception("Error creating conversation")
+        raise HTTPException(status_code=500, detail="Error creating conversation")
 
 
 @router.patch("/{conversation_id}", response_model=ConversationResponse)
@@ -308,7 +308,7 @@ async def update_conversation(
         if update_data.tags is not None:
             conversation.tags = update_data.tags
 
-        conversation.updated_at = datetime.utcnow()
+        conversation.updated_at = datetime.now(timezone.utc)
 
         # Capture values before commit (db.refresh fails with RLS after commit)
         conv_snapshot = {
@@ -339,8 +339,8 @@ async def update_conversation(
         raise
     except Exception as e:
         db.rollback()
-        logger.error(f"Error updating conversation {conversation_id}: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.exception(f"Error updating conversation {conversation_id}")
+        raise HTTPException(status_code=500, detail="Error updating conversation")
 
 
 @router.delete("/{conversation_id}")
@@ -377,8 +377,8 @@ async def delete_conversation(
         raise
     except Exception as e:
         db.rollback()
-        logger.error(f"Error deleting conversation {conversation_id}: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.exception(f"Error deleting conversation {conversation_id}")
+        raise HTTPException(status_code=500, detail="Error deleting conversation")
 
 
 @router.post("/{conversation_id}/messages", response_model=MessageResponse)
@@ -417,7 +417,7 @@ async def add_message(
         db.flush()  # Get the ID without committing
 
         # Update conversation timestamp
-        conversation.updated_at = datetime.utcnow()
+        conversation.updated_at = datetime.now(timezone.utc)
 
         # Capture values before commit (db.refresh fails with RLS after commit)
         msg_response = MessageResponse.from_orm(message)
@@ -429,8 +429,8 @@ async def add_message(
         raise
     except Exception as e:
         db.rollback()
-        logger.error(f"Error adding message to conversation {conversation_id}: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.exception(f"Error adding message to conversation {conversation_id}")
+        raise HTTPException(status_code=500, detail="Error adding message to conversation")
 
 
 @router.get("/search/messages")
@@ -452,6 +452,9 @@ async def search_messages(
             Message.content.ilike(f"%{query}%"),
             Conversation.user_id == current_user.id  # Enforce user isolation
         )
+
+        # Enforce org isolation (consistent with all other endpoints in this file)
+        search_query = apply_org_filter(search_query, Conversation, ctx.org_id)
 
         # Exclude archived conversations
         search_query = search_query.filter(Conversation.is_archived == False)
@@ -476,5 +479,5 @@ async def search_messages(
         return formatted_results
 
     except Exception as e:
-        logger.error(f"Error searching messages: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.exception("Error searching messages")
+        raise HTTPException(status_code=500, detail="Error searching messages")
