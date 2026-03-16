@@ -7,6 +7,7 @@ Revises: 079_add_ml_video_features
 Create Date: 2026-03-16
 """
 from alembic import op
+import sqlalchemy as sa
 from sqlalchemy import text
 
 revision = '080_add_manual_actions_organization_id'
@@ -31,11 +32,11 @@ def upgrade():
     # Add column with default
     op.add_column(
         'manual_actions',
-        op.Column('organization_id', op.String(36), nullable=False, server_default=SENTINEL_ORG),
+        sa.Column('organization_id', sa.String(36), nullable=False, server_default=SENTINEL_ORG),
     )
 
     # Backfill existing rows
-    op.execute(text(
+    conn.execute(text(
         f"UPDATE manual_actions SET organization_id = '{SENTINEL_ORG}' WHERE organization_id IS NULL"
     ))
 
