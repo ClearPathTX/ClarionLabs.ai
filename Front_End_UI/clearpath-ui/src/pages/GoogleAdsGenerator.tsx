@@ -248,64 +248,45 @@ export const GoogleAdsGenerator = () => {
     await navigator.clipboard.writeText(text)
   }
 
+  const downloadCsv = (rows: string[][], filename: string) => {
+    const escape = (val: string) => `"${val.replace(/"/g, '""')}"`
+    const content = rows.map(row => row.map(escape).join(',')).join('\n')
+    const blob = new Blob([content], { type: 'text/csv' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    URL.revokeObjectURL(url)
+  }
+
   const handleDownloadHeadlines = () => {
-    if (generatedHeadlines.length > 0) {
-      const content = generatedHeadlines
-        .map((headline, i) =>
-          `${i + 1}. ${headline.text} (${headline.charCount} chars)`
-        )
-        .join('\n')
-      const blob = new Blob([content], { type: 'text/plain' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `${facilityName.replace(/\s+/g, '_')}_headlines.txt`
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      URL.revokeObjectURL(url)
-    }
+    if (generatedHeadlines.length === 0) return
+    const rows = [
+      ['Headline', 'Char Count'],
+      ...generatedHeadlines.map(h => [h.text, String(h.charCount)])
+    ]
+    downloadCsv(rows, `${facilityName.replace(/\s+/g, '_')}_headlines.csv`)
   }
 
   const handleDownloadDescriptions = () => {
-    if (generatedDescriptions.length > 0) {
-      const content = generatedDescriptions
-        .map((desc, i) =>
-          `${i + 1}. ${desc.text} (${desc.charCount} chars)`
-        )
-        .join('\n')
-      const blob = new Blob([content], { type: 'text/plain' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `${facilityName.replace(/\s+/g, '_')}_descriptions.txt`
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      URL.revokeObjectURL(url)
-    }
+    if (generatedDescriptions.length === 0) return
+    const rows = [
+      ['Description', 'Char Count'],
+      ...generatedDescriptions.map(d => [d.text, String(d.charCount)])
+    ]
+    downloadCsv(rows, `${facilityName.replace(/\s+/g, '_')}_descriptions.csv`)
   }
 
   const handleDownloadSitelinks = () => {
-    if (generatedSitelinks.length > 0) {
-      const content = generatedSitelinks
-        .map((link, i) =>
-          `${i + 1}. Title: ${link.title} (${link.title.length})\n` +
-          `Description 1: ${link.description1} (${link.description1.length})\n` +
-          `Description 2: ${link.description2} (${link.description2.length})\n` +
-          `URL: ${link.url}\n`
-        )
-        .join('\n')
-      const blob = new Blob([content], { type: 'text/plain' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `${facilityName.replace(/\s+/g, '_')}_sitelinks.txt`
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      URL.revokeObjectURL(url)
-    }
+    if (generatedSitelinks.length === 0) return
+    const rows = [
+      ['Sitelink Text', 'Description Line 1', 'Description Line 2', 'Final URL'],
+      ...generatedSitelinks.map(l => [l.title, l.description1, l.description2, l.url])
+    ]
+    downloadCsv(rows, `${facilityName.replace(/\s+/g, '_')}_sitelinks.csv`)
   }
 
   const renderHeadlinesOutput = () => {
