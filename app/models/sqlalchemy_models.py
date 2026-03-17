@@ -503,6 +503,35 @@ class ConversionAction(Base):
     )
 
 
+class GoogleAdsCampaign(Base):
+    __tablename__ = 'google_ads_campaigns'
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
+    customer_id = Column(BigInteger, nullable=False, index=True)
+    campaign_id = Column(BigInteger, nullable=False, index=True)
+    campaign_name = Column(String(500), nullable=True)
+    campaign_status = Column(String(50), nullable=True)
+    serving_status = Column(String(50), nullable=True)
+    advertising_channel_type = Column(String(100), nullable=True)
+    bidding_strategy_type = Column(String(100), nullable=True)
+    campaign_budget_amount_micros = Column(BigInteger, nullable=True)
+    campaign_budget_type = Column(String(50), nullable=True)
+    start_date = Column(String(20), nullable=True)
+    end_date = Column(String(20), nullable=True)
+    campaign_resource_name = Column(String(500), nullable=True)
+    target_roas = Column(Double, nullable=True)
+    optimization_score = Column(Double, nullable=True)
+    tracking_url_template = Column(Text, nullable=True)
+    final_url_suffix = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'customer_id', 'campaign_id', name='uq_google_ads_campaigns_org_cust_camp'),
+    )
+
+
 class CampaignPerformance(Base):
     __tablename__ = 'campaign_performance'
 

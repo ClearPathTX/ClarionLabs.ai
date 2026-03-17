@@ -218,7 +218,10 @@ class MetaDataFetcher(
                 MetaAdsInsightsDemographics.clicks,
                 MetaAdsInsightsDemographics.actions,
             ).join(
-                MetaAdsAd, MetaAdsAd.ad_id == MetaAdsInsightsDemographics.ad_id
+                MetaAdsAd, and_(
+                    MetaAdsAd.ad_id == MetaAdsInsightsDemographics.ad_id,
+                    MetaAdsAd.organization_id == MetaAdsInsightsDemographics.organization_id,
+                )
             ).filter(
                 and_(
                     MetaAdsInsightsDemographics.date >= start_date.date(),
@@ -226,6 +229,8 @@ class MetaDataFetcher(
                 )
             )
 
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsInsightsDemographics.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsAd.account_id.in_(account_ids))
             if campaign_ids:
@@ -354,11 +359,20 @@ class MetaDataFetcher(
                 func.sum(MetaAdsInsightsDaily.impressions).label("total_impressions"),
                 func.sum(MetaAdsInsightsDaily.clicks).label("total_clicks"),
             ).join(
-                MetaAdsCreative, MetaAdsCreative.video_id == MetaAdsVideo.video_id
+                MetaAdsCreative, and_(
+                    MetaAdsCreative.video_id == MetaAdsVideo.video_id,
+                    MetaAdsCreative.organization_id == MetaAdsVideo.organization_id,
+                )
             ).join(
-                MetaAdsAd, MetaAdsAd.creative_id == MetaAdsCreative.creative_id
+                MetaAdsAd, and_(
+                    MetaAdsAd.creative_id == MetaAdsCreative.creative_id,
+                    MetaAdsAd.organization_id == MetaAdsCreative.organization_id,
+                )
             ).join(
-                MetaAdsInsightsDaily, MetaAdsInsightsDaily.ad_id == MetaAdsAd.ad_id
+                MetaAdsInsightsDaily, and_(
+                    MetaAdsInsightsDaily.ad_id == MetaAdsAd.ad_id,
+                    MetaAdsInsightsDaily.organization_id == MetaAdsAd.organization_id,
+                )
             ).filter(
                 and_(
                     MetaAdsInsightsDaily.date >= start_date.date(),
@@ -366,6 +380,8 @@ class MetaDataFetcher(
                 )
             )
 
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsVideo.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsVideo.account_id.in_(account_ids))
 
@@ -413,7 +429,10 @@ class MetaDataFetcher(
                 func.max(MetaAdsInsightsDaily.created_at).label("latest_sync_time"),
                 func.min(MetaAdsInsightsDaily.date).label("earliest_data_date")
             ).join(
-                MetaAdsAd, MetaAdsAd.ad_id == MetaAdsInsightsDaily.ad_id
+                MetaAdsAd, and_(
+                    MetaAdsAd.ad_id == MetaAdsInsightsDaily.ad_id,
+                    MetaAdsAd.organization_id == MetaAdsInsightsDaily.organization_id,
+                )
             ).filter(
                 and_(
                     MetaAdsInsightsDaily.date >= start_date.date(),
@@ -421,6 +440,8 @@ class MetaDataFetcher(
                 )
             )
 
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsInsightsDaily.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsAd.account_id.in_(account_ids))
 
