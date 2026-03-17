@@ -1151,9 +1151,9 @@ async def activate_google_ads_accounts(
         if len(activated) == 1:
             conn.account_id = str(activated[0]["customer_id"])
             conn.account_name = activated[0]["customer_name"]
+            conn.label = activated[0]["customer_name"]
         elif len(activated) > 1:
             conn.account_name = f"{len(activated)} accounts selected"
-        if not conn.label or conn.label in [conn.account_name, f"{len(all_accounts)} accounts"]:
             conn.label = conn.account_name
 
     db.commit()
