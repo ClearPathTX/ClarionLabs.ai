@@ -2447,23 +2447,66 @@ async def get_meta_ad_accounts(
             detail="No Meta Ads connection found. Please connect your Meta Ads account."
         )
 
-    # Fetch current ad accounts from Meta API
+    # Fetch Business Managers and their ad accounts from Meta API
     try:
-        # Get valid token (decrypts and refreshes if needed)
         access_token = await get_valid_token(connection, db)
 
-        async with httpx.AsyncClient() as client:
-            response = await client.get(
+        # Get previously selected account IDs for this org
+        selected_meta_accounts = db.query(OrganizationMetaAdsAccount.account_id).filter(
+            OrganizationMetaAdsAccount.organization_id == org_id,
+            OrganizationMetaAdsAccount.is_active == True,
+        ).all()
+        selected_ids = {row[0] for row in selected_meta_accounts}
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            # Step 1: Fetch all Business Managers the user belongs to
+            businesses = []
+            bm_response = await client.get(
+                "https://graph.facebook.com/v18.0/me/businesses",
+                params={
+                    "access_token": access_token,
+                    "fields": "id,name",
+                    "limit": 100,
+                }
+            )
+            if bm_response.status_code == 200:
+                businesses = bm_response.json().get("data", [])
+            else:
+                logger.warning(f"Failed to fetch Meta businesses: {bm_response.text}")
+
+            # Step 2: For each BM, fetch its owned ad accounts
+            bm_accounts = {}  # bm_id -> list of accounts
+            bm_account_ids = set()  # Track all accounts found via BMs
+            for biz in businesses:
+                bm_id = biz["id"]
+                bm_accounts[bm_id] = []
+                accts_response = await client.get(
+                    f"https://graph.facebook.com/v18.0/{bm_id}/owned_ad_accounts",
+                    params={
+                        "access_token": access_token,
+                        "fields": "id,name,account_status,currency,business_name",
+                        "limit": 200,
+                    }
+                )
+                if accts_response.status_code == 200:
+                    for acc in accts_response.json().get("data", []):
+                        bm_accounts[bm_id].append(acc)
+                        bm_account_ids.add(acc["id"])
+                else:
+                    logger.warning(f"Failed to fetch accounts for BM {bm_id}: {accts_response.text}")
+
+            # Step 3: Fetch all ad accounts via /me/adaccounts to find standalone ones
+            all_response = await client.get(
                 "https://graph.facebook.com/v18.0/me/adaccounts",
                 params={
                     "access_token": access_token,
-                    "fields": "id,name,account_status,currency,business_name"
+                    "fields": "id,name,account_status,currency,business_name",
+                    "limit": 200,
                 }
             )
 
-            if response.status_code != 200:
-                logger.error(f"Failed to fetch Meta ad accounts: {response.text}")
-                # Mark connection as unhealthy
+            if all_response.status_code != 200:
+                logger.error(f"Failed to fetch Meta ad accounts: {all_response.text}")
                 connection.is_healthy = False
                 connection.error_message = "Failed to fetch ad accounts"
                 db.commit()
@@ -2472,21 +2515,44 @@ async def get_meta_ad_accounts(
                     detail="Failed to fetch ad accounts from Meta. Please reconnect."
                 )
 
-            accounts_data = response.json().get("data", [])
+            all_accounts_data = all_response.json().get("data", [])
+            standalone_accounts = [
+                acc for acc in all_accounts_data
+                if acc["id"] not in bm_account_ids
+            ]
+
+            # Build response with grouping
+            def format_account(acc, business_id=None):
+                return {
+                    "id": acc["id"],
+                    "name": acc.get("name", "Unknown"),
+                    "business_name": acc.get("business_name"),
+                    "business_id": business_id,
+                    "currency": acc.get("currency"),
+                    "status": "active" if acc.get("account_status") == 1 else "inactive",
+                    "is_selected": acc["id"] in selected_ids,
+                }
+
+            formatted_accounts = []
+            # Add BM-grouped accounts
+            for biz in businesses:
+                for acc in bm_accounts.get(biz["id"], []):
+                    formatted_accounts.append(format_account(acc, business_id=biz["id"]))
+            # Add standalone accounts
+            for acc in standalone_accounts:
+                formatted_accounts.append(format_account(acc, business_id=None))
 
             return {
-                "accounts": [
+                "accounts": formatted_accounts,
+                "businesses": [
                     {
-                        "id": acc["id"],
-                        "name": acc.get("name", "Unknown"),
-                        "business_name": acc.get("business_name"),
-                        "currency": acc.get("currency"),
-                        "status": "active" if acc.get("account_status") == 1 else "inactive",
-                        "is_selected": acc["id"] == connection.account_id
+                        "id": biz["id"],
+                        "name": biz.get("name", "Unknown Business"),
+                        "accounts_count": len(bm_accounts.get(biz["id"], [])),
                     }
-                    for acc in accounts_data
+                    for biz in businesses
                 ],
-                "selected_account_id": connection.account_id
+                "selected_account_id": connection.account_id,
             }
 
     except HTTPException:
