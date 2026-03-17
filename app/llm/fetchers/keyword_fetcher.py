@@ -88,6 +88,7 @@ class KeywordFetcherMixin:
                         'keyword_text': k.keyword_text,
                         'match_type': k.match_type,
                         'quality_score': k.quality_score,  # Use most recent
+                        'first_quality_score': k.quality_score,  # Track first non-null for trend
                         'keyword_status': k.keyword_status,
                         'impressions': 0,
                         'clicks': 0,
@@ -103,9 +104,11 @@ class KeywordFetcherMixin:
                 keyword_aggregates[key]['cost_micros'] += k.cost_micros or 0
                 keyword_aggregates[key]['conversion_value'] += float(k.conversion_value) if k.conversion_value else 0
 
-                # Update quality score to most recent non-null value
+                # Track first and last non-null QS for trend computation
                 if k.quality_score:
-                    keyword_aggregates[key]['quality_score'] = k.quality_score
+                    if keyword_aggregates[key]['first_quality_score'] is None:
+                        keyword_aggregates[key]['first_quality_score'] = k.quality_score
+                    keyword_aggregates[key]['quality_score'] = k.quality_score  # stays as most recent
 
             # Calculate derived metrics and format results
             results = []
@@ -143,6 +146,16 @@ class KeywordFetcherMixin:
                         f"({data['match_type']}): ${avg_cpc:.2f}. Flagging."
                     )
 
+                # Compute QS trend from first → last non-null value
+                first_qs = data.get('first_quality_score')
+                last_qs = data['quality_score']
+                if first_qs and last_qs:
+                    qs_change = last_qs - first_qs
+                    qs_trend = "IMPROVING" if qs_change > 0 else "DECLINING" if qs_change < 0 else "STABLE"
+                else:
+                    qs_change = 0
+                    qs_trend = "STABLE"
+
                 results.append({
                     'campaign_id': data['campaign_id'],
                     'campaign_name': data['campaign_name'],
@@ -150,6 +163,8 @@ class KeywordFetcherMixin:
                     'keyword_text': data['keyword_text'],
                     'match_type': data['match_type'],
                     'quality_score': data['quality_score'],
+                    'qs_trend': qs_trend,
+                    'qs_change': qs_change,
                     'keyword_status': data['keyword_status'],
                     'impressions': impressions,
                     'clicks': clicks,
