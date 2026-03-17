@@ -482,6 +482,7 @@ class ConversionAction(Base):
     id = Column(Integer, primary_key=True, index=True)
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     customer_id = Column(BigInteger, index=True)
+    campaign_id = Column(BigInteger, nullable=True, index=True)
     conversion_action_id = Column(BigInteger, index=True)
     conversion_action_name = Column(String, index=True)
     conversion_action_category = Column(String, index=True)

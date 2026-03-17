@@ -392,7 +392,7 @@ GOOGLE_ADS_RETAG_CONFIG = [
     {
         "table": "conversion_actions",
         "match_key": "customer_id",
-        "dedup_cols": ["customer_id", "conversion_action_id", "date"],
+        "dedup_cols": ["customer_id", "campaign_id", "conversion_action_id", "date"],
     },
     {
         "table": "google_ads_change_events",
