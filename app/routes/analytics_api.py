@@ -176,6 +176,34 @@ class KeywordAnalysis(BaseModel):
     match_type_breakdown: Dict[str, MatchTypeMetrics]
 
 
+class QualityScoreDataPoint(BaseModel):
+    """Single quality score observation on a date"""
+    date: str
+    quality_score: int
+
+
+class KeywordQualityTrend(BaseModel):
+    """Quality score trend for a single keyword"""
+    keyword_text: str
+    match_type: str
+    current_qs: Optional[int]
+    first_qs: Optional[int]
+    qs_delta: Optional[int]
+    trend: str  # "improving" | "declining" | "stable" | "insufficient_data"
+    data_points: List[QualityScoreDataPoint]
+
+
+class KeywordQualityTrendsResponse(BaseModel):
+    """Response for keyword quality score trends endpoint"""
+    campaign_id: int
+    days: int
+    total_keywords: int
+    improving: int
+    declining: int
+    stable: int
+    keywords: List[KeywordQualityTrend]
+
+
 class AdGroupPerformanceDetail(BaseModel):
     """Individual ad group performance"""
     ad_group_id: int
@@ -1520,6 +1548,135 @@ async def get_campaign_details(
     except Exception as e:
         logger.error(f"Error fetching campaign details: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
+
+
+@router.get(
+    "/campaigns/{campaign_id}/keyword-quality-trends",
+    response_model=KeywordQualityTrendsResponse,
+)
+async def get_keyword_quality_trends(
+    campaign_id: int = Path(..., description="Campaign ID"),
+    days: int = Query(default=30, description="Number of days to look back"),
+    min_data_points: int = Query(default=2, description="Minimum data points required to compute trend"),
+    user: Optional[User] = Depends(get_user_or_api_key),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """
+    Return per-keyword quality score history and trend direction for a campaign.
+
+    Trend rules:
+    - improving  : last_qs - first_qs >= 2
+    - declining  : last_qs - first_qs <= -2
+    - stable     : abs(delta) < 2
+    - insufficient_data: fewer than min_data_points non-null observations
+    """
+    cache_key = generate_cache_key(
+        CachePrefix.ANALYTICS_CAMPAIGNS,
+        f"qs_trends:{campaign_id}:{days}:{ctx.org_id}",
+    )
+    cached = cache_get(cache_key)
+    if cached:
+        return cached
+
+    end_date = datetime.now().replace(hour=23, minute=59, second=59, microsecond=999999)
+    start_date = (end_date - timedelta(days=days)).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+
+    rows = (
+        db.query(
+            KeywordPerformance.keyword_text,
+            KeywordPerformance.match_type,
+            func.date(KeywordPerformance.date).label("day"),
+            func.max(KeywordPerformance.quality_score).label("quality_score"),
+        )
+        .filter(
+            KeywordPerformance.organization_id == ctx.org_id,
+            KeywordPerformance.campaign_id == campaign_id,
+            KeywordPerformance.date >= start_date,
+            KeywordPerformance.date <= end_date,
+            KeywordPerformance.quality_score.isnot(None),
+        )
+        .group_by(
+            KeywordPerformance.keyword_text,
+            KeywordPerformance.match_type,
+            func.date(KeywordPerformance.date),
+        )
+        .order_by(
+            KeywordPerformance.keyword_text,
+            KeywordPerformance.match_type,
+            func.date(KeywordPerformance.date),
+        )
+        .all()
+    )
+
+    # Group by (keyword_text, match_type)
+    keyword_map: Dict[tuple, List[QualityScoreDataPoint]] = {}
+    for row in rows:
+        key = (row.keyword_text or "Unknown", row.match_type or "Unknown")
+        if key not in keyword_map:
+            keyword_map[key] = []
+        keyword_map[key].append(
+            QualityScoreDataPoint(
+                date=str(row.day),
+                quality_score=int(row.quality_score),
+            )
+        )
+
+    trends: List[KeywordQualityTrend] = []
+    improving_count = 0
+    declining_count = 0
+    stable_count = 0
+
+    for (keyword_text, match_type), points in keyword_map.items():
+        if len(points) < min_data_points:
+            trend_dir = "insufficient_data"
+            delta = None
+            current_qs = points[-1].quality_score if points else None
+            first_qs = points[0].quality_score if points else None
+        else:
+            first_qs = points[0].quality_score
+            current_qs = points[-1].quality_score
+            delta = current_qs - first_qs
+            if delta >= 2:
+                trend_dir = "improving"
+                improving_count += 1
+            elif delta <= -2:
+                trend_dir = "declining"
+                declining_count += 1
+            else:
+                trend_dir = "stable"
+                stable_count += 1
+
+        trends.append(
+            KeywordQualityTrend(
+                keyword_text=keyword_text,
+                match_type=match_type,
+                current_qs=current_qs,
+                first_qs=first_qs,
+                qs_delta=delta,
+                trend=trend_dir,
+                data_points=points,
+            )
+        )
+
+    # Sort: declining first (highest urgency), then stable, then improving
+    trend_order = {"declining": 0, "stable": 1, "improving": 2, "insufficient_data": 3}
+    trends.sort(key=lambda t: (trend_order.get(t.trend, 3), -(t.current_qs or 0)))
+
+    result = KeywordQualityTrendsResponse(
+        campaign_id=campaign_id,
+        days=days,
+        total_keywords=len(trends),
+        improving=improving_count,
+        declining=declining_count,
+        stable=stable_count,
+        keywords=trends,
+    )
+
+    cache_set(cache_key, result, CacheTTL.ANALYTICS)
+    return result
 
 
 @router.get("/dashboard")
