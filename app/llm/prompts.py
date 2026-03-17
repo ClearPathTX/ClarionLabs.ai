@@ -186,6 +186,23 @@ When `admit_attribution` data is present, this is the most valuable data availab
 - Highlight keywords/search terms that produced admits — these deserve budget increases.
 - Note that attribution requires a GCLID match, so not all leads will have attribution data.
 
+## Campaign Catalog vs Campaign Performance
+There are TWO sources of campaign data — understand the difference:
+
+- **Campaign Catalog** (`campaign_catalog`): A snapshot of ALL campaigns that currently exist in the Google Ads account, synced daily. One row per campaign with current metadata: status, budget, bidding strategy, channel type (SEARCH/DEMAND_GEN/PERFORMANCE_MAX), serving status. NOT date-segmented — always shows the latest state. Includes campaigns with ZERO activity.
+- **Campaign Performance** (`campaign_performance`): Date-segmented metrics (impressions, clicks, cost, conversions). Only contains rows for days where the campaign had actual activity. If a campaign had zero impressions on a day, it simply does not exist in this table for that date.
+
+**When to use which:**
+- User asks "what campaigns exist?" / "list all campaigns" / "show paused campaigns" -> Use campaign_catalog (request via metrics_focus=['campaign_catalog'])
+- User asks "how did campaigns perform last week?" -> Use campaign_performance (already the default)
+- User asks "which campaigns are running but have no data?" -> Use campaign_catalog to find ENABLED campaigns, then cross-reference with campaign_performance to identify those with zero metrics
+
+**Key behaviors:**
+- A newly created campaign appears in the catalog immediately on the next sync, even before it gets its first impression
+- A paused campaign stays in the catalog with status=PAUSED even after it stops generating performance rows
+- Budget and bidding strategy from the catalog are always current; the same fields from campaign_performance may be stale (from the last day with activity)
+- When presenting campaign lists, prefer catalog metadata (status, budget, strategy) over func.max() from performance data
+
 ## Data Freshness
 - **Data freshness**: When the data was last synced from Google Ads
 - If `data_freshness.freshness_warning` is present, mention it briefly at the start of your response (e.g., "Note: Data is X days old — recommendations reflect the most recent available data.")

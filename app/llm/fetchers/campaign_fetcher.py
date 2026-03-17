@@ -12,6 +12,7 @@ from loguru import logger
 
 from app.models.sqlalchemy_models import (
     CampaignPerformance,
+    GoogleAdsCampaign,
 )
 from app.llm.fetchers._outlier_thresholds import (
     CPA_OUTLIER_THRESHOLD as _CPA_OUTLIER_THRESHOLD,
@@ -275,6 +276,92 @@ class CampaignFetcherMixin:
 
         except Exception as e:
             logger.error(f"Error fetching day-of-week performance: {str(e)}")
+            self.db.rollback()
+            return []
+
+    async def fetch_campaign_catalog(
+        self,
+        customer_ids: Optional[List[int]] = None,
+    ) -> List[Dict]:
+        """
+        Fetch the campaign catalog from google_ads_campaigns table.
+
+        Returns one row per campaign with current metadata (status, budget,
+        bidding strategy, channel type, serving status). This is NOT date-
+        segmented — it reflects the latest state of every campaign in the
+        account regardless of whether the campaign had any recent activity.
+
+        Use this to answer "what campaigns exist?" or to enrich performance
+        data with always-current metadata.
+        """
+        try:
+            logger.info("=" * 80)
+            logger.info("FETCHING CAMPAIGN CATALOG (google_ads_campaigns)")
+            logger.info(f"  Customer IDs: {customer_ids}")
+
+            query = self.db.query(GoogleAdsCampaign)
+
+            # Tenant isolation
+            if getattr(self, 'organization_id', None):
+                query = query.filter(
+                    GoogleAdsCampaign.organization_id == self.organization_id
+                )
+
+            if customer_ids:
+                query = query.filter(GoogleAdsCampaign.customer_id.in_(customer_ids))
+                logger.info(f"  Applied customer_id filter: {customer_ids}")
+
+            query = query.order_by(GoogleAdsCampaign.campaign_name)
+            results = query.all()
+
+            logger.info(f"  Retrieved {len(results)} campaigns from catalog")
+            logger.info("=" * 80)
+
+            campaigns = []
+            for r in results:
+                budget_dollars = (
+                    float(r.campaign_budget_amount_micros) / 1_000_000
+                    if r.campaign_budget_amount_micros
+                    else 0
+                )
+                campaigns.append({
+                    'customer_id': r.customer_id,
+                    'campaign_id': r.campaign_id,
+                    'campaign_name': r.campaign_name,
+                    'campaign_status': r.campaign_status,
+                    'serving_status': r.serving_status,
+                    'advertising_channel_type': r.advertising_channel_type,
+                    'bidding_strategy_type': r.bidding_strategy_type,
+                    'daily_budget': budget_dollars,
+                    'budget_type': r.campaign_budget_type,
+                    'start_date': r.start_date,
+                    'end_date': r.end_date,
+                    'target_roas': r.target_roas,
+                    'optimization_score': r.optimization_score,
+                    'last_synced': (
+                        r.updated_at.isoformat() if r.updated_at else None
+                    ),
+                })
+
+            # Log summary
+            enabled = sum(
+                1 for c in campaigns if c['campaign_status'] == 'ENABLED'
+            )
+            paused = sum(
+                1 for c in campaigns if c['campaign_status'] == 'PAUSED'
+            )
+            removed = sum(
+                1 for c in campaigns if c['campaign_status'] == 'REMOVED'
+            )
+            logger.info(
+                f"  Campaign catalog: {enabled} ENABLED, "
+                f"{paused} PAUSED, {removed} REMOVED"
+            )
+
+            return campaigns
+
+        except Exception as e:
+            logger.error(f"Error fetching campaign catalog: {str(e)}")
             self.db.rollback()
             return []
 

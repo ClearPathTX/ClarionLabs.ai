@@ -159,6 +159,12 @@ class EnhancedDataFetcher(
         if comparisons:
             logger.info(f"Comparisons: {comparisons}")
 
+        # Fetch campaign catalog (not date-dependent)
+        if 'campaign_catalog' in tables_needed:
+            result['campaign_catalog'] = await self.fetch_campaign_catalog(
+                customer_ids=customer_ids,
+            )
+
         # Fetch from each table
         if 'campaign_performance' in tables_needed:
             result['campaign_performance'] = await self.fetch_campaign_performance(
@@ -469,6 +475,8 @@ class EnhancedDataFetcher(
             'full_funnel': ['cross_attribution', 'salesforce_data', 'call_data', 'crm_data', 'campaign_performance'],
             'gclid_chain': ['cross_attribution', 'call_data', 'crm_data'],
             'ad_to_revenue': ['cross_attribution', 'salesforce_data', 'campaign_performance'],
+            # Campaign catalog (all campaigns regardless of activity)
+            'campaign_catalog': ['campaign_catalog'],
         }
 
         for metric in metrics_focus:
@@ -486,6 +494,8 @@ class EnhancedDataFetcher(
             'opportunities', 'win_rate', 'forecast', 'deals',
             # CTM-only queries
             'tracking_sources', 'tracking_numbers', 'call_sources',
+            # Campaign catalog is metadata-only, no performance tables needed
+            'campaign_catalog',
         }
         is_narrow = all(m in narrow_intents for m in metrics_focus)
 
