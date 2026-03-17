@@ -235,6 +235,7 @@ class CachePrefix:
     ANALYTICS_FACILITIES = "analytics:facilities"
     ANALYTICS_GEOGRAPHIC = "analytics:geographic"
     ANALYTICS_CALLS = "analytics:calls"
+    ANALYTICS_LANDING_PAGES = "analytics:landing_pages"
 
     # CRM
     CRM_ANALYTICS = "crm:analytics"

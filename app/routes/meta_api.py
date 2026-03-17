@@ -256,11 +256,15 @@ async def get_meta_accounts(
             OrganizationMetaAdsAccount.organization_id == ctx.org_id,
             OrganizationMetaAdsAccount.is_active == True
         ).outerjoin(
-            MetaAdsCampaign,
-            OrganizationMetaAdsAccount.account_id == MetaAdsCampaign.account_id
+            MetaAdsCampaign, and_(
+                OrganizationMetaAdsAccount.account_id == MetaAdsCampaign.account_id,
+                MetaAdsCampaign.organization_id == OrganizationMetaAdsAccount.organization_id,
+            )
         ).outerjoin(
-            MetaAdsInsightsDaily,
-            MetaAdsCampaign.campaign_id == MetaAdsInsightsDaily.campaign_id
+            MetaAdsInsightsDaily, and_(
+                MetaAdsCampaign.campaign_id == MetaAdsInsightsDaily.campaign_id,
+                MetaAdsInsightsDaily.organization_id == MetaAdsCampaign.organization_id,
+            )
         ).group_by(
             OrganizationMetaAdsAccount.account_id,
             OrganizationMetaAdsAccount.account_name,

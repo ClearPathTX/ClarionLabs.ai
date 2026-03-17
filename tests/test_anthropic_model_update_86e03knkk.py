@@ -46,7 +46,6 @@ LEGACY_PRICING_FILES = [
 
 # Models intentionally using a different Claude variant
 INTENTIONAL_SPECIALIST_MODELS = {
-    "app/llm/smart_query_parser.py": "claude-haiku-4-5-20251001",
     "app/services/vision_analyzer.py": "claude-sonnet-4-20250514",
 }
 
