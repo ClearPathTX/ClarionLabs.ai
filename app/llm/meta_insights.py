@@ -23,6 +23,7 @@ from app.llm.smart_query_parser import SmartQueryParser, ParsedQuery, DateRange
 from app.llm.conversation_context import (
     ConversationContext, ConversationContextExtractor,
     detect_response_style, is_conversational_query,
+    is_general_conversational_followup,
 )
 from app.llm.facility_registry import FacilityRegistry
 from app.llm.proven_patterns import fetch_proven_patterns, format_patterns_for_prompt
@@ -708,6 +709,32 @@ class MetaInsightsMixin:
                 )
                 logger.info(f"After context merge: facilities={parsed.facilities}")
 
+            # --- CONVERSATIONAL GATE (before clarification to catch follow-ups) ---
+            response_style = detect_response_style(user_message)
+            if (is_conversational_query(user_message, parsed, conv_context) or
+                    is_general_conversational_followup(user_message, conv_context)):
+                logger.info("Conversational query detected (meta) — skipping data fetch")
+                conv_prompt = self._build_conversational_system_prompt(conv_context, response_style)
+                conv_response = await self.claude_service.generate_insight(
+                    user_message=user_message,
+                    system_prompt=conv_prompt,
+                    context_data=None,
+                    conversation_history=conversation_history,
+                    endpoint="/meta-analyst/insights/smart",
+                    user_id=user_id,
+                    organization_id=organization_id,
+                    request_type="meta_insight_conversational",
+                )
+                return {
+                    "response": conv_response,
+                    "needs_clarification": False,
+                    "clarification": None,
+                    "data_summary": None,
+                    "parsed_query": parsed.to_dict(),
+                    "timestamp": datetime.now(timezone.utc).isoformat()
+                }
+            # --- END CONVERSATIONAL GATE ---
+
             # 5.5 Pre-emptive cross-org block for single-facility SaaS orgs.
             # Fires regardless of what Claude parsed — catches the case where Claude
             # substituted the org's own facility name instead of flagging ambiguity.
@@ -756,6 +783,29 @@ class MetaInsightsMixin:
                     parsed.ambiguity = None
                     parsed.facilities = [own_name]
                     logger.info(f"Auto-resolved single-account org to: {parsed.facilities[0]}")
+                # Fallback: parse errors/timeouts with conversation history → let Claude answer
+                elif parsed.ambiguity in ("error", "timeout", "parse_error") and conv_context.last_data_summary:
+                    logger.info(f"Parse {parsed.ambiguity} with data history — falling back to conversational path")
+                    response_style = detect_response_style(user_message)
+                    conv_prompt = self._build_conversational_system_prompt(conv_context, response_style)
+                    conv_response = await self.claude_service.generate_insight(
+                        user_message=user_message,
+                        system_prompt=conv_prompt,
+                        context_data=None,
+                        conversation_history=conversation_history,
+                        endpoint="/meta-analyst/insights/smart",
+                        user_id=user_id,
+                        organization_id=organization_id,
+                        request_type="meta_insight_conversational_fallback",
+                    )
+                    return {
+                        "response": conv_response,
+                        "needs_clarification": False,
+                        "clarification": None,
+                        "data_summary": None,
+                        "parsed_query": parsed.to_dict(),
+                        "timestamp": datetime.now(timezone.utc).isoformat()
+                    }
                 else:
                     logger.info(f"Query needs clarification: {parsed.ambiguity}")
                     return self._build_clarification_response(parsed, available_accounts)
@@ -810,31 +860,6 @@ class MetaInsightsMixin:
                 parsed.include_creatives or
                 parsed.intent == "creative_analysis"
             )
-
-            # --- CONVERSATIONAL GATE ---
-            response_style = detect_response_style(user_message)
-            if is_conversational_query(user_message, parsed, conv_context):
-                logger.info("Conversational query detected (meta) — skipping data fetch")
-                conv_prompt = self._build_conversational_system_prompt(conv_context, response_style)
-                conv_response = await self.claude_service.generate_insight(
-                    user_message=user_message,
-                    system_prompt=conv_prompt,
-                    context_data=None,
-                    conversation_history=conversation_history,
-                    endpoint="/meta-analyst/insights/smart",
-                    user_id=user_id,
-                    organization_id=organization_id,
-                    request_type="meta_insight_conversational",
-                )
-                return {
-                    "response": conv_response,
-                    "needs_clarification": False,
-                    "clarification": None,
-                    "data_summary": None,
-                    "parsed_query": parsed.to_dict(),
-                    "timestamp": datetime.now(timezone.utc).isoformat()
-                }
-            # --- END CONVERSATIONAL GATE ---
 
             # 10. Fetch Meta data
             with llm_tracer.start_as_current_span("llm.fetch_data") as fetch_span:
@@ -1193,6 +1218,28 @@ class MetaInsightsMixin:
                     available_accounts=available_accounts
                 )
 
+            # --- CONVERSATIONAL GATE (before clarification to catch follow-ups) ---
+            response_style = detect_response_style(user_message)
+            if (is_conversational_query(user_message, parsed, conv_context) or
+                    is_general_conversational_followup(user_message, conv_context)):
+                logger.info("Conversational query (meta stream) — skipping data fetch")
+                conv_prompt = self._build_conversational_system_prompt(conv_context, response_style)
+                yield json.dumps({"type": "data_summary", "data": None})
+                async for chunk in self.claude_service.stream_insight(
+                    user_message=user_message,
+                    system_prompt=conv_prompt,
+                    context_data=None,
+                    conversation_history=conversation_history,
+                    endpoint="/meta-analyst/insights/smart/stream",
+                    user_id=user_id,
+                    organization_id=organization_id,
+                    request_type="meta_insight_conversational_stream",
+                ):
+                    yield json.dumps({"type": "content", "text": chunk})
+                yield json.dumps({"type": "done"})
+                return
+            # --- END CONVERSATIONAL GATE ---
+
             # 5.5 Pre-emptive cross-org block
             if len(_distinct_facility_names) == 1:
                 own_name = next(iter(_distinct_facility_names))
@@ -1232,6 +1279,25 @@ class MetaInsightsMixin:
                     parsed.ambiguity = None
                     parsed.facilities = [own_name]
                     logger.info(f"Auto-resolved single-account org to: {parsed.facilities[0]}")
+                # Fallback: parse errors/timeouts with conversation history → let Claude answer
+                elif parsed.ambiguity in ("error", "timeout", "parse_error") and conv_context.last_data_summary:
+                    logger.info(f"Parse {parsed.ambiguity} with data history (stream) — falling back to conversational path")
+                    response_style = detect_response_style(user_message)
+                    conv_prompt = self._build_conversational_system_prompt(conv_context, response_style)
+                    yield json.dumps({"type": "data_summary", "data": None})
+                    async for chunk in self.claude_service.stream_insight(
+                        user_message=user_message,
+                        system_prompt=conv_prompt,
+                        context_data=None,
+                        conversation_history=conversation_history,
+                        endpoint="/meta-analyst/insights/smart/stream",
+                        user_id=user_id,
+                        organization_id=organization_id,
+                        request_type="meta_insight_conversational_fallback_stream",
+                    ):
+                        yield json.dumps({"type": "content", "text": chunk})
+                    yield json.dumps({"type": "done"})
+                    return
                 else:
                     logger.info(f"Query needs clarification (stream): {parsed.ambiguity}")
                     clarification_resp = self._build_clarification_response(parsed, available_accounts)
@@ -1286,27 +1352,6 @@ class MetaInsightsMixin:
                 parsed.include_creatives or
                 parsed.intent == "creative_analysis"
             )
-
-            # --- CONVERSATIONAL GATE ---
-            response_style = detect_response_style(user_message)
-            if is_conversational_query(user_message, parsed, conv_context):
-                logger.info("Conversational query (meta stream) — skipping data fetch")
-                conv_prompt = self._build_conversational_system_prompt(conv_context, response_style)
-                yield json.dumps({"type": "data_summary", "data": None})
-                async for chunk in self.claude_service.stream_insight(
-                    user_message=user_message,
-                    system_prompt=conv_prompt,
-                    context_data=None,
-                    conversation_history=conversation_history,
-                    endpoint="/meta-analyst/insights/smart/stream",
-                    user_id=user_id,
-                    organization_id=organization_id,
-                    request_type="meta_insight_conversational_stream",
-                ):
-                    yield json.dumps({"type": "content", "text": chunk})
-                yield json.dumps({"type": "done"})
-                return
-            # --- END CONVERSATIONAL GATE ---
 
             # 10. Fetch Meta data
             with llm_tracer.start_as_current_span("llm.fetch_data") as fetch_span:

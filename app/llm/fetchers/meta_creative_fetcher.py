@@ -192,7 +192,10 @@ class MetaCreativeFetcherMixin:
                 func.max(MetaAdsInsightsDaily.engagement_rate_ranking).label("engagement_ranking"),
                 func.max(MetaAdsInsightsDaily.conversion_rate_ranking).label("conversion_ranking")
             ).join(
-                MetaAdsInsightsDaily, MetaAdsInsightsDaily.ad_id == MetaAdsAd.ad_id
+                MetaAdsInsightsDaily, and_(
+                    MetaAdsInsightsDaily.ad_id == MetaAdsAd.ad_id,
+                    MetaAdsInsightsDaily.organization_id == MetaAdsAd.organization_id,
+                )
             ).filter(
                 and_(
                     MetaAdsInsightsDaily.date >= start_date.date(),
@@ -270,7 +273,10 @@ class MetaCreativeFetcherMixin:
                 MetaAdsInsightsDaily.ad_id,
                 MetaAdsInsightsDaily.actions
             ).join(
-                MetaAdsAd, MetaAdsAd.ad_id == MetaAdsInsightsDaily.ad_id
+                MetaAdsAd, and_(
+                    MetaAdsAd.ad_id == MetaAdsInsightsDaily.ad_id,
+                    MetaAdsAd.organization_id == MetaAdsInsightsDaily.organization_id,
+                )
             ).filter(
                 and_(
                     MetaAdsInsightsDaily.date >= start_date.date(),
@@ -278,7 +284,7 @@ class MetaCreativeFetcherMixin:
                 )
             )
             if getattr(self, 'organization_id', None):
-                query = query.filter(MetaAdsAd.organization_id == self.organization_id)
+                query = query.filter(MetaAdsInsightsDaily.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsAd.account_id.in_(account_ids))
             if campaign_ids:

@@ -14,7 +14,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from loguru import logger
 from pydantic import BaseModel
-from sqlalchemy import func
+from sqlalchemy import func, and_
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
@@ -967,8 +967,10 @@ async def get_demographics_platform(
         MetaAdsInsightsDemographics.actions,
         MetaAdsAdSet.targeting,
     ).outerjoin(
-        MetaAdsAdSet,
-        MetaAdsInsightsDemographics.adset_id == MetaAdsAdSet.adset_id,
+        MetaAdsAdSet, and_(
+            MetaAdsInsightsDemographics.adset_id == MetaAdsAdSet.adset_id,
+            MetaAdsInsightsDemographics.organization_id == MetaAdsAdSet.organization_id,
+        )
     ).filter(
         MetaAdsInsightsDemographics.organization_id == org_id,
         MetaAdsInsightsDemographics.date >= dt_start,
@@ -1370,8 +1372,14 @@ async def get_day_of_week_heatmap(
             MetaAdsAd.media_type,
             MetaAdsCreative.creative_type,
         )
-        .outerjoin(MetaAdsAd, MetaAdsInsightsDaily.ad_id == MetaAdsAd.ad_id)
-        .outerjoin(MetaAdsCreative, MetaAdsAd.creative_id == MetaAdsCreative.creative_id)
+        .outerjoin(MetaAdsAd, and_(
+            MetaAdsInsightsDaily.ad_id == MetaAdsAd.ad_id,
+            MetaAdsInsightsDaily.organization_id == MetaAdsAd.organization_id,
+        ))
+        .outerjoin(MetaAdsCreative, and_(
+            MetaAdsAd.creative_id == MetaAdsCreative.creative_id,
+            MetaAdsAd.organization_id == MetaAdsCreative.organization_id,
+        ))
         .filter(
             MetaAdsInsightsDaily.organization_id == org_id,
             MetaAdsInsightsDaily.date >= dt_start,

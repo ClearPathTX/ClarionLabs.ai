@@ -34,6 +34,9 @@ class GeographicFetcherMixin:
             filters = ["g.date >= :start_date", "g.date <= :end_date"]
             params: dict = {"start_date": start_date, "end_date": end_date}
 
+            if getattr(self, 'organization_id', None):
+                filters.append("g.organization_id = :org_id")
+                params["org_id"] = self.organization_id
             if campaign_ids:
                 filters.append("g.campaign_id = ANY(:campaign_ids)")
                 params["campaign_ids"] = campaign_ids

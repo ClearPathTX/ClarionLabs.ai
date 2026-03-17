@@ -81,6 +81,7 @@ from app.llm.smart_query_parser import ParsedQuery, DateRange
 from app.llm.conversation_context import (
     ConversationContextExtractor, ConversationContext,
     detect_response_style, is_conversational_query,
+    is_general_conversational_followup,
 )
 from app.llm.proven_patterns import fetch_proven_patterns, format_patterns_for_prompt
 from app.llm.facility_registry import FacilityRegistry
@@ -135,7 +136,7 @@ class GoogleInsightContext:
     Returned by _prepare_google_insight_context() when preparation succeeds.
     Both streaming and non-streaming paths use this to avoid duplicating shared logic.
     """
-    parsed: Any
+    parsed: Any  # ParsedQuery
     context: Dict[str, Any]
     system_prompt: str
     comprehensive_data: Dict[str, Any]
@@ -1012,6 +1013,32 @@ search_term_analysis
             )
             logger.info(f"After context merge: facilities={parsed.facilities}")
 
+        # --- CONVERSATIONAL GATE (before clarification to catch follow-ups) ---
+        response_style = detect_response_style(user_message)
+        if (is_conversational_query(user_message, parsed, conv_context) or
+                is_general_conversational_followup(user_message, conv_context)):
+            logger.info("Conversational query detected (google) — skipping data fetch")
+            conv_prompt = self._build_conversational_system_prompt(conv_context, response_style)
+            conv_response = await self.claude_service.generate_insight(
+                user_message=user_message,
+                system_prompt=conv_prompt,
+                context_data=None,
+                conversation_history=conversation_history,
+                endpoint="/llm/insights/google/smart",
+                user_id=user_id,
+                organization_id=organization_id,
+                request_type="google_insight_conversational",
+            )
+            return {
+                "response": conv_response,
+                "needs_clarification": False,
+                "clarification": None,
+                "data_summary": None,
+                "parsed_query": parsed.to_dict(),
+                "timestamp": datetime.now(timezone.utc).isoformat()
+            }
+        # --- END CONVERSATIONAL GATE ---
+
         # 5.5 Pre-emptive cross-org block for single-account SaaS orgs
         if len(available_accounts) == 1:
             own_name = available_accounts[0]["name"]
@@ -1059,6 +1086,29 @@ search_term_analysis
                 parsed.ambiguity = None
                 parsed.intent = "account_info"
                 logger.info("Auto-resolved account-info query, passing through to Claude")
+            # Fallback: parse errors/timeouts with conversation history → let Claude answer
+            elif parsed.ambiguity in ("error", "timeout", "parse_error") and conv_context.last_data_summary:
+                logger.info(f"Parse {parsed.ambiguity} with data history — falling back to conversational path")
+                response_style = detect_response_style(user_message)
+                conv_prompt = self._build_conversational_system_prompt(conv_context, response_style)
+                conv_response = await self.claude_service.generate_insight(
+                    user_message=user_message,
+                    system_prompt=conv_prompt,
+                    context_data=None,
+                    conversation_history=conversation_history,
+                    endpoint="/llm/insights/google/smart",
+                    user_id=user_id,
+                    organization_id=organization_id,
+                    request_type="google_insight_conversational_fallback",
+                )
+                return {
+                    "response": conv_response,
+                    "needs_clarification": False,
+                    "clarification": None,
+                    "data_summary": None,
+                    "parsed_query": parsed.to_dict(),
+                    "timestamp": datetime.now(timezone.utc).isoformat()
+                }
             else:
                 logger.info(f"Query needs clarification: {parsed.ambiguity}")
                 return self._build_google_clarification_response(parsed, available_accounts)
@@ -1217,30 +1267,6 @@ search_term_analysis
             metrics_focus.append('tracking_sources')
         if should_include_cross_attribution and 'cross_attribution' not in metrics_focus:
             metrics_focus.append('cross_attribution')
-
-        # --- CONVERSATIONAL GATE ---
-        response_style = detect_response_style(user_message)
-        if is_conversational_query(user_message, parsed, conv_context):
-            logger.info("Conversational query detected — skipping data fetch")
-            conv_prompt = self._build_conversational_system_prompt(conv_context, response_style)
-            conv_response = await self.claude_service.generate_insight(
-                user_message=user_message,
-                system_prompt=conv_prompt,
-                context_data=None,
-                conversation_history=conversation_history,
-                endpoint="/llm/insights/google/smart",
-                user_id=user_id,
-                organization_id=organization_id,
-                request_type="google_insight_conversational",
-            )
-            return {
-                "response": conv_response,
-                "needs_clarification": False,
-                "clarification": None,
-                "data_summary": None,
-                "parsed_query": parsed.to_dict(),
-                "timestamp": datetime.now(timezone.utc).isoformat()
-            }
 
         # 11. Fetch comprehensive Google data
         comprehensive_data = await self.data_fetcher.fetch_comprehensive_data(
@@ -1626,6 +1652,45 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
             organization_id=organization_id,
         )
 
+    @staticmethod
+    def _get_relevant_summary_sections(intent: str) -> set:
+        """Return the set of data_summary field names relevant to this query intent."""
+        # Always included — needed for conversation continuity (not rendered in UI)
+        ALWAYS = {"context_memory"}
+
+        # Core data fields shown for any data-backed analytical query
+        DATA_CORE = {
+            "time_period_days", "date_range", "campaigns_analyzed",
+            "data_sources", "data_freshness", "truncation_warnings",
+            "confidence_score",
+        }
+
+        INTENT_SECTIONS = {
+            "performance":       DATA_CORE | {"keywords_analyzed", "search_terms_analyzed", "summary_metrics"},
+            "comparison":        DATA_CORE | {"summary_metrics"},
+            "troubleshooting":   DATA_CORE | {"keywords_analyzed", "search_terms_analyzed",
+                                               "calls_analyzed", "summary_metrics",
+                                               "anomaly_detection_available", "anomaly_detection_warning"},
+            "recommendation":    DATA_CORE | {"keywords_analyzed", "search_terms_analyzed", "summary_metrics"},
+            "cost_analysis":     DATA_CORE | {"summary_metrics"},
+            "audience_analysis": DATA_CORE | {"calls_analyzed"},
+            "creative_analysis": DATA_CORE,
+            "search":            set(),         # Simple lookups — no data card needed
+            "account_info":      set(),         # Account info — no data card needed
+        }
+
+        return ALWAYS | INTENT_SECTIONS.get(intent, DATA_CORE | {"summary_metrics"})
+
+    @staticmethod
+    def _filter_data_summary(summary: Dict[str, Any], relevant_sections: set) -> Dict[str, Any]:
+        """Remove data_summary fields that aren't relevant to the current query intent.
+
+        Always preserves context_memory (needed for conversation continuity).
+        The frontend uses null/undefined checks on each field, so omitted
+        fields simply won't render.
+        """
+        return {k: v for k, v in summary.items() if k in relevant_sections}
+
     def _build_google_data_summary(self, ctx: GoogleInsightContext) -> Dict[str, Any]:
         """Build the data_summary dict from a prepared GoogleInsightContext."""
         _smart_campaigns = ctx.comprehensive_data.get("campaign_performance", [])
@@ -1634,7 +1699,7 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
         _smart_unique_campaigns = len(set(
             c.get("campaign_id") for c in _smart_campaigns if c.get("campaign_id")
         ))
-        return {
+        full_summary = {
             "time_period_days": _smart_days,
             "date_range": {"start": str(ctx.start_date), "end": str(ctx.end_date)},
             "campaigns_analyzed": _smart_unique_campaigns,
@@ -1656,6 +1721,11 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
             "data_freshness": ctx.data_freshness,
             "truncation_warnings": ctx.truncation_warnings,
         }
+
+        # Filter to only intent-relevant sections
+        intent = ctx.parsed.intent if ctx.parsed else "performance"
+        relevant = self._get_relevant_summary_sections(intent)
+        return self._filter_data_summary(full_summary, relevant)
 
     async def generate_google_insight_smart(
         self,
@@ -1945,6 +2015,29 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                     parsed.ambiguity = None
                     parsed.intent = "account_info"
                     logger.info("Auto-resolved account-info query, passing through to Claude")
+                # Fallback: parse errors/timeouts with conversation history → let Claude answer
+                elif parsed.ambiguity in ("error", "timeout", "parse_error") and conv_context.last_data_summary:
+                    logger.info(f"Parse {parsed.ambiguity} with data history — falling back to conversational path")
+                    response_style = detect_response_style(user_message)
+                    conv_prompt = self._build_conversational_system_prompt(conv_context, response_style)
+                    conv_response = await self.claude_service.generate_insight(
+                        user_message=user_message,
+                        system_prompt=conv_prompt,
+                        context_data=None,
+                        conversation_history=conversation_history,
+                        endpoint="/llm/insights/google/smart",
+                        user_id=user_id,
+                        organization_id=organization_id,
+                        request_type="google_insight_conversational_fallback",
+                    )
+                    return {
+                        "response": conv_response,
+                        "needs_clarification": False,
+                        "clarification": None,
+                        "data_summary": None,
+                        "parsed_query": parsed.to_dict(),
+                        "timestamp": datetime.now(timezone.utc).isoformat()
+                    }
                 else:
                     logger.info(f"Query needs clarification: {parsed.ambiguity}")
                     return self._build_google_clarification_response(parsed, available_accounts)
@@ -2569,6 +2662,10 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                 "truncation_warnings": _truncation_warnings,
             }
 
+            # Filter to only intent-relevant sections
+            _relevant = self._get_relevant_summary_sections(parsed.intent)
+            data_summary = self._filter_data_summary(data_summary, _relevant)
+
             return {
                 "response": response,
                 "needs_clarification": False,
@@ -2727,6 +2824,28 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                     query=user_message, available_accounts=available_accounts
                 )
 
+            # --- CONVERSATIONAL GATE (before clarification to catch follow-ups) ---
+            response_style = detect_response_style(user_message)
+            if (is_conversational_query(user_message, parsed, conv_context) or
+                    is_general_conversational_followup(user_message, conv_context)):
+                logger.info("[stream] Conversational query detected (google) — skipping data fetch")
+                conv_prompt = self._build_conversational_system_prompt(conv_context, response_style)
+                yield json.dumps({"type": "data_summary", "data": None})
+                async for chunk in self.claude_service.stream_insight(
+                    user_message=user_message,
+                    system_prompt=conv_prompt,
+                    context_data=None,
+                    conversation_history=conversation_history,
+                    endpoint="/llm/insights/google/smart/stream",
+                    user_id=user_id,
+                    organization_id=organization_id,
+                    request_type="google_insight_conversational_stream",
+                ):
+                    yield json.dumps({"type": "content", "text": chunk})
+                yield json.dumps({"type": "done"})
+                return
+            # --- END CONVERSATIONAL GATE ---
+
             # Cross-org pre-check for single-account orgs
             if len(available_accounts) == 1:
                 own_name = available_accounts[0]["name"]
@@ -2761,6 +2880,25 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                 ):
                     parsed.ambiguity = None
                     parsed.intent = "account_info"
+                # Fallback: parse errors/timeouts with conversation history → let Claude answer
+                elif parsed.ambiguity in ("error", "timeout", "parse_error") and conv_context.last_data_summary:
+                    logger.info(f"Parse {parsed.ambiguity} with data history (stream) — falling back to conversational path")
+                    response_style = detect_response_style(user_message)
+                    conv_prompt = self._build_conversational_system_prompt(conv_context, response_style)
+                    yield json.dumps({"type": "data_summary", "data": None})
+                    async for chunk in self.claude_service.stream_insight(
+                        user_message=user_message,
+                        system_prompt=conv_prompt,
+                        context_data=None,
+                        conversation_history=conversation_history,
+                        endpoint="/llm/insights/google/smart/stream",
+                        user_id=user_id,
+                        organization_id=organization_id,
+                        request_type="google_insight_conversational_fallback_stream",
+                    ):
+                        yield json.dumps({"type": "content", "text": chunk})
+                    yield json.dumps({"type": "done"})
+                    return
                 else:
                     clarification_response_data = self._build_google_clarification_response(parsed, available_accounts)
                     yield json.dumps({"type": "early_return", "data": clarification_response_data})
@@ -2869,27 +3007,6 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                 metrics_focus.append('tracking_sources')
             if should_include_cross_attribution and 'cross_attribution' not in metrics_focus:
                 metrics_focus.append('cross_attribution')
-
-            # --- CONVERSATIONAL GATE (streaming) ---
-            response_style = detect_response_style(user_message)
-            if is_conversational_query(user_message, parsed, conv_context):
-                logger.info("[stream] Conversational query detected — skipping data fetch")
-                conv_prompt = self._build_conversational_system_prompt(conv_context, response_style)
-                yield json.dumps({"type": "data_summary", "data": None})
-                async for chunk in self.claude_service.stream_insight(
-                    user_message=user_message,
-                    system_prompt=conv_prompt,
-                    context_data=None,
-                    conversation_history=conversation_history,
-                    endpoint="/llm/insights/google/smart/stream",
-                    user_id=user_id,
-                    organization_id=organization_id,
-                    request_type="google_insight_conversational_stream",
-                ):
-                    yield json.dumps({"type": "content", "text": chunk})
-                yield json.dumps({"type": "done"})
-                return
-            # --- END CONVERSATIONAL GATE ---
 
             # Fetch data
             comprehensive_data = await self.data_fetcher.fetch_comprehensive_data(
@@ -3138,6 +3255,10 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                 "data_freshness": data_freshness,
                 "truncation_warnings": _truncation_warnings,
             }
+
+            # Filter to only intent-relevant sections
+            _relevant = self._get_relevant_summary_sections(parsed.intent)
+            data_summary = self._filter_data_summary(data_summary, _relevant)
 
             # Yield data_summary first so the frontend can render metadata immediately
             yield json.dumps({"type": "data_summary", "data": data_summary})

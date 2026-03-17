@@ -451,3 +451,93 @@ class TestDetectResponseStyle:
         result = self._call("Give me a brief bullet point summary")
         assert result["length"] == "brief"
         assert result["format"] == "bullets"
+
+
+# ---------------------------------------------------------------------------
+# 8. is_general_conversational_followup
+# ---------------------------------------------------------------------------
+
+class TestIsGeneralConversationalFollowup:
+    """Tests for the broad conversational follow-up detector."""
+
+    def _ctx_with_data(self):
+        from app.llm.conversation_context import ConversationContext
+        return ConversationContext(
+            last_facilities=["Wellness Haven"],
+            last_campaign_ids=[22396777377],
+            last_data_summary={"campaigns_shown": ["Campaign A", "Campaign B"], "campaign_count": 3},
+        )
+
+    def _ctx_no_data_summary(self):
+        from app.llm.conversation_context import ConversationContext
+        return ConversationContext(
+            last_facilities=["Wellness Haven"],
+            last_campaign_ids=[22396777377],
+        )
+
+    def _empty_ctx(self):
+        from app.llm.conversation_context import ConversationContext
+        return ConversationContext()
+
+    def _call(self, message, ctx):
+        from app.llm.conversation_context import is_general_conversational_followup
+        return is_general_conversational_followup(message, ctx)
+
+    # --- True positives: should be detected as conversational follow-ups ---
+
+    def test_what_campaigns_followup(self):
+        assert self._call("what campaigns did you get this information from?", self._ctx_with_data()) is True
+
+    def test_which_ones_performing_worst(self):
+        assert self._call("which ones are performing the worst?", self._ctx_with_data()) is True
+
+    def test_can_you_break_that_down(self):
+        assert self._call("can you break that down?", self._ctx_with_data()) is True
+
+    def test_break_down_with_campaign_keyword_blocked(self):
+        """'campaign' is a data signal, so this gets blocked — correct behavior."""
+        assert self._call("can you break that down by campaign?", self._ctx_with_data()) is False
+
+    def test_why_is_that_high(self):
+        assert self._call("why is that so high?", self._ctx_with_data()) is True
+
+    def test_what_would_you_recommend(self):
+        assert self._call("what would you recommend based on that?", self._ctx_with_data()) is True
+
+    def test_thanks(self):
+        assert self._call("thanks, that helps", self._ctx_with_data()) is True
+
+    def test_explain_that(self):
+        assert self._call("can you explain that differently?", self._ctx_with_data()) is True
+
+    def test_where_did_you_get_that(self):
+        assert self._call("where did you get that data?", self._ctx_with_data()) is True
+
+    def test_tell_me_more(self):
+        assert self._call("tell me more about those campaigns", self._ctx_with_data()) is True
+
+    def test_based_on_this(self):
+        assert self._call("based on this, what should we do?", self._ctx_with_data()) is True
+
+    # --- False negatives: data signals should block conversational path ---
+
+    def test_data_signal_blocks_spend(self):
+        """Query with data signal 'spend' + 'last week' should NOT be conversational."""
+        assert self._call("can you break that down by campaign spend last week?", self._ctx_with_data()) is False
+
+    def test_data_signal_blocks_yesterday(self):
+        assert self._call("what campaigns did you see yesterday?", self._ctx_with_data()) is False
+
+    # --- Cold start: no data summary → False ---
+
+    def test_no_data_summary_returns_false(self):
+        assert self._call("what campaigns did you get this from?", self._ctx_no_data_summary()) is False
+
+    def test_empty_context_returns_false(self):
+        assert self._call("what campaigns did you get this from?", self._empty_ctx()) is False
+
+    # --- Non-matching messages ---
+
+    def test_plain_data_query_not_matched(self):
+        """A plain data query with no follow-up signals should not match."""
+        assert self._call("How are my Meta ads performing?", self._ctx_with_data()) is False
