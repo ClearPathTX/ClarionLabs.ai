@@ -133,9 +133,8 @@ def _determine_ga4_tables(metrics_focus: list) -> list:
 class GoogleInsightContext:
     """Everything needed to call Claude for a Google insight.
 
-    Returned by _prepare_google_insight_context() when preparation succeeds
-    (no early return needed). Both streaming and non-streaming paths use this
-    to avoid duplicating ~800 lines of shared logic.
+    Returned by _prepare_google_insight_context() when preparation succeeds.
+    Both streaming and non-streaming paths use this to avoid duplicating shared logic.
     """
     parsed: Any  # ParsedQuery
     context: Dict[str, Any]
