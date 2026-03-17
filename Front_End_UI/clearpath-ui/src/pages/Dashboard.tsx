@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { TrendingUp, TrendingDown, Download, AlertCircle, ArrowUp, ArrowDown } from 'lucide-react'
+import { TrendingUp, TrendingDown, Download, AlertCircle, ArrowUp, ArrowDown, Globe } from 'lucide-react'
 import { LineChart, Line, ResponsiveContainer } from 'recharts'
 import { Button } from '../components/ui/Button'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
@@ -8,7 +8,7 @@ import { ProfileButton } from '../components/ProfileButton'
 import { formatCurrency, formatNumber, formatPercent } from '../lib/utils'
 import { analyticsApi } from '../services/analyticsApi'
 import { authApi } from '../services/authApi'
-import type { KPIResponse, CampaignSummary } from '../services/analyticsApi'
+import type { KPIResponse, CampaignSummary, LandingPageRow } from '../services/analyticsApi'
 
 export const Dashboard = () => {
   const navigate = useNavigate()
@@ -16,6 +16,9 @@ export const Dashboard = () => {
   // State
   const [kpis, setKpis] = useState<KPIResponse | null>(null)
   const [campaigns, setCampaigns] = useState<CampaignSummary[]>([])
+  const [landingPages, setLandingPages] = useState<LandingPageRow[]>([])
+  const [lpSortColumn, setLpSortColumn] = useState<keyof LandingPageRow>('total_calls')
+  const [lpSortDirection, setLpSortDirection] = useState<'asc' | 'desc'>('desc')
   const [dateRange, setDateRange] = useState<number>(30)
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -89,13 +92,15 @@ export const Dashboard = () => {
       }
 
       // Load all data in parallel - no campaign_ids filter to get ALL campaigns
-      const [kpisData, campaignsData] = await Promise.all([
+      const [kpisData, campaignsData, landingPagesData] = await Promise.all([
         analyticsApi.getKPIs(options),
-        analyticsApi.getCampaigns(options)
+        analyticsApi.getCampaigns(options),
+        analyticsApi.getLandingPages(options),
       ])
 
       setKpis(kpisData)
       setCampaigns(campaignsData)
+      setLandingPages(landingPagesData)
     } catch (err) {
       console.error('Error loading dashboard data:', err)
       setError('Failed to load dashboard data')
@@ -136,6 +141,32 @@ export const Dashboard = () => {
     // Compare values
     if (aVal < bVal) return sortDirection === 'asc' ? -1 : 1
     if (aVal > bVal) return sortDirection === 'asc' ? 1 : -1
+    return 0
+  })
+
+  const fmtTalkTime = (secs: number | null): string => {
+    if (!secs || secs <= 0) return '—'
+    const m = Math.floor(secs / 60)
+    const s = Math.round(secs % 60)
+    return `${m}:${s.toString().padStart(2, '0')}`
+  }
+
+  const handleLpSort = (column: keyof LandingPageRow) => {
+    if (lpSortColumn === column) {
+      setLpSortDirection(lpSortDirection === 'asc' ? 'desc' : 'asc')
+    } else {
+      setLpSortColumn(column)
+      setLpSortDirection('desc')
+    }
+  }
+
+  const sortedLandingPages = [...landingPages].sort((a, b) => {
+    const aVal = a[lpSortColumn]
+    const bVal = b[lpSortColumn]
+    if (aVal === null || aVal === undefined) return 1
+    if (bVal === null || bVal === undefined) return -1
+    if (aVal < bVal) return lpSortDirection === 'asc' ? -1 : 1
+    if (aVal > bVal) return lpSortDirection === 'asc' ? 1 : -1
     return 0
   })
 
@@ -553,6 +584,117 @@ export const Dashboard = () => {
                   </tbody>
                 </table>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* Landing Page Performance */}
+        {sortedLandingPages.length > 0 && (
+          <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-cyan-500/30 shadow-lg shadow-cyan-500/5 mb-6 overflow-hidden">
+            <div className="px-6 py-4 border-b border-cyan-500/20">
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded-xl bg-gradient-to-br from-cyan-500/20 to-blue-500/20 border border-cyan-500/30">
+                  <Globe className="w-5 h-5 text-cyan-400" />
+                </div>
+                <div>
+                  <h3 className="text-2xl font-bold bg-gradient-to-r from-white to-cyan-100 bg-clip-text text-transparent">
+                    Landing Page Performance
+                  </h3>
+                  <p className="text-sm text-gray-400 mt-0.5">Call & lead funnel by landing page — top {sortedLandingPages.length} pages</p>
+                </div>
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead>
+                  <tr className="bg-gradient-to-r from-cyan-500/10 to-blue-500/10 border-b border-cyan-500/30">
+                    <th className="px-6 py-4 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider">Landing Page</th>
+                    {(
+                      [
+                        { col: 'total_calls' as const, label: 'Calls' },
+                        { col: 'total_leads' as const, label: 'Leads' },
+                        { col: 'vob_count' as const, label: 'VOB' },
+                        { col: 'admissions_count' as const, label: 'Admissions' },
+                        { col: 'call_to_lead_rate' as const, label: 'Call→Lead %' },
+                        { col: 'lead_to_vob_rate' as const, label: 'Lead→VOB %' },
+                        { col: 'vob_to_admission_rate' as const, label: 'VOB→Admit %' },
+                        { col: 'avg_talk_time_seconds' as const, label: 'Avg Talk' },
+                        { col: 'top_search_term' as const, label: 'Top Keyword' },
+                        { col: 'est_cost_per_lead' as const, label: 'Est. Cost/Lead' },
+                      ] as { col: keyof LandingPageRow; label: string }[]
+                    ).map(({ col, label }) => (
+                      <th
+                        key={col}
+                        className="px-6 py-4 text-right text-xs font-bold text-cyan-400 uppercase tracking-wider cursor-pointer hover:text-cyan-300 transition-colors select-none"
+                        onClick={() => handleLpSort(col)}
+                      >
+                        <div className="flex items-center justify-end gap-2">
+                          <span>{label}</span>
+                          {lpSortColumn === col && (
+                            lpSortDirection === 'asc'
+                              ? <ArrowUp className="w-4 h-4" />
+                              : <ArrowDown className="w-4 h-4" />
+                          )}
+                        </div>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-navy-500/20">
+                  {sortedLandingPages.map((lp, index) => (
+                    <tr key={lp.landing_page_url} className="group hover:bg-cyan-500/5 transition-all duration-200">
+                      <td className="px-6 py-4">
+                        <div className="flex items-center gap-3">
+                          <div className="flex items-center justify-center w-7 h-7 rounded-lg bg-gradient-to-br from-cyan-500/20 to-blue-500/20 border border-cyan-500/30 text-cyan-400 font-bold text-xs shrink-0">
+                            {index + 1}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-white truncate max-w-xs group-hover:text-cyan-400 transition-colors" title={lp.landing_page_url}>
+                              {lp.display_url}
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-6 py-4 text-sm text-right font-bold text-white">{lp.total_calls.toLocaleString()}</td>
+                      <td className="px-6 py-4 text-sm text-right font-medium text-green-400">{lp.total_leads.toLocaleString()}</td>
+                      <td className="px-6 py-4 text-sm text-right font-medium text-blue-400">{lp.vob_count.toLocaleString()}</td>
+                      <td className="px-6 py-4 text-sm text-right font-medium text-purple-400">{lp.admissions_count.toLocaleString()}</td>
+                      <td className="px-6 py-4 text-sm text-right font-semibold text-cyan-400">
+                        {lp.call_to_lead_rate > 0 ? `${lp.call_to_lead_rate}%` : '—'}
+                      </td>
+                      <td className="px-6 py-4 text-sm text-right font-semibold text-yellow-400">
+                        {lp.lead_to_vob_rate > 0 ? `${lp.lead_to_vob_rate}%` : '—'}
+                      </td>
+                      <td className="px-6 py-4 text-sm text-right">
+                        <span className={`inline-flex items-center justify-center px-3 py-1 rounded-full text-xs font-bold border ${
+                          lp.vob_to_admission_rate >= 50
+                            ? 'bg-green-500/10 text-green-400 border-green-500/30'
+                            : lp.vob_to_admission_rate > 0
+                              ? 'bg-yellow-500/10 text-yellow-400 border-yellow-500/30'
+                              : 'bg-gray-500/10 text-gray-500 border-gray-500/20'
+                        }`}>
+                          {lp.vob_to_admission_rate > 0 ? `${lp.vob_to_admission_rate}%` : '—'}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4 text-sm text-right font-medium text-gray-300">
+                        {fmtTalkTime(lp.avg_talk_time_seconds)}
+                      </td>
+                      <td className="px-6 py-4 text-sm text-right max-w-[140px]">
+                        {lp.top_search_term
+                          ? <span className="inline-block px-2 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/20 text-cyan-300 text-xs truncate max-w-full" title={lp.top_search_term}>{lp.top_search_term}</span>
+                          : <span className="text-gray-600">—</span>
+                        }
+                      </td>
+                      <td className="px-6 py-4 text-sm text-right font-semibold text-yellow-400">
+                        {lp.est_cost_per_lead != null && lp.est_cost_per_lead > 0
+                          ? formatCurrency(lp.est_cost_per_lead)
+                          : '—'
+                        }
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </div>
         )}

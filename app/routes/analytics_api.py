@@ -5,7 +5,8 @@ from collections import defaultdict
 from fastapi import APIRouter, Depends, HTTPException, Query, Path, Request
 from loguru import logger
 from pydantic import BaseModel
-from sqlalchemy import func, distinct, Integer, case, cast, Date, extract
+from sqlalchemy import func, distinct, Integer, case, cast, Date, extract, and_
+from urllib.parse import urlparse
 from sqlalchemy.orm import Session
 
 from app.core.security import get_api_key, get_current_user
@@ -250,6 +251,24 @@ class LeadFunnelMetrics(BaseModel):
     lead_to_vob_rate: float
     vob_to_admission_rate: float
     overall_conversion_rate: float
+
+
+class LandingPagePerformance(BaseModel):
+    """Landing page performance aggregated from call tracking data"""
+    landing_page_url: str        # normalized: scheme+host+path, no query params
+    display_url: str             # host+path for display
+    total_calls: int
+    total_leads: int
+    vob_count: int
+    admissions_count: int
+    call_to_lead_rate: float
+    lead_to_vob_rate: float
+    vob_to_admission_rate: float
+    avg_talk_time_seconds: Optional[float] = None   # avg engaged talk time (non-zero)
+    top_search_term: Optional[str] = None           # most frequent search query for this page
+    avg_lead_score: Optional[float] = None          # avg CRM lead score via gclid
+    est_cost: Optional[float] = None                # proportional spend estimate ($)
+    est_cost_per_lead: Optional[float] = None       # est_cost / total_leads
 
 
 class CampaignTimeSeriesPoint(BaseModel):
@@ -1548,3 +1567,207 @@ async def get_dashboard_batch(
     except Exception as e:
         logger.error(f"Error fetching dashboard batch: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Dashboard batch error: {str(e)}")
+
+
+@router.get("/landing-pages", response_model=List[LandingPagePerformance])
+async def get_landing_pages(
+    days: int = Query(default=30, description="Number of days to look back"),
+    campaign_ids: Optional[str] = Query(None, description="Comma-separated campaign IDs"),
+    start_date: Optional[str] = Query(None, description="Custom start date (YYYY-MM-DD)"),
+    end_date: Optional[str] = Query(None, description="Custom end date (YYYY-MM-DD)"),
+    user: Optional[User] = Depends(get_user_or_api_key),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """
+    Landing page performance aggregated from call_level_data.
+    Groups by landing_page_url and joins crm_enhancement via gclid to surface
+    lead funnel metrics (leads, VOB, admissions) per landing page.
+    Top 25 by call volume. Cached for 5 minutes.
+    """
+    logger.info(f"Fetching landing page performance for org={ctx.org_id}, days={days}")
+
+    try:
+        campaign_id_list = None
+        if campaign_ids:
+            campaign_id_list = [int(i.strip()) for i in campaign_ids.split(',')]
+
+        cache_key = generate_cache_key(
+            CachePrefix.ANALYTICS_LANDING_PAGES,
+            org=ctx.org_id,
+            days=days,
+            start=start_date,
+            end=end_date,
+            campaigns=",".join(map(str, sorted(campaign_id_list))) if campaign_id_list else "all"
+        )
+        cached = cache_get(cache_key)
+        if cached:
+            return cached
+
+        # Resolve date range
+        if start_date and end_date:
+            start_dt = datetime.strptime(start_date, "%Y-%m-%d")
+            end_dt = datetime.strptime(end_date, "%Y-%m-%d").replace(hour=23, minute=59, second=59)
+        else:
+            end_dt = datetime.now()
+            start_dt = end_dt - timedelta(days=days)
+
+        # Normalize URL: strip query params + fragment so all traffic to the same
+        # page path is grouped together regardless of gclid/utm variations.
+        base_url_expr = func.split_part(
+            func.split_part(CallLevelData.landing_page_url, '?', 1), '#', 1
+        )
+
+        # Main query: call_level_data LEFT JOIN crm_enhancement on gclid
+        q = (
+            db.query(
+                base_url_expr.label("base_url"),
+                func.count(distinct(CallLevelData.call_id)).label("total_calls"),
+                func.count(distinct(CRMEnhancement.id)).label("total_leads"),
+                func.count(
+                    case((CRMEnhancement.vob_verified == True, CRMEnhancement.id), else_=None)
+                ).label("vob_count"),
+                func.count(
+                    case((CRMEnhancement.admitted == True, CRMEnhancement.id), else_=None)
+                ).label("admissions_count"),
+                # Avg talk time — only non-zero (unanswered calls skew the avg)
+                func.avg(
+                    case((CallLevelData.talk_time > 0, CallLevelData.talk_time), else_=None)
+                ).label("avg_talk_time"),
+                # Most frequent search term that landed on this page
+                func.mode().within_group(CallLevelData.search_term).label("top_search_term"),
+                # Avg CRM lead score for linked leads
+                func.avg(CRMEnhancement.lead_score).label("avg_lead_score"),
+            )
+            .outerjoin(
+                CRMEnhancement,
+                and_(
+                    CallLevelData.gclid == CRMEnhancement.gclid,
+                    CallLevelData.gclid.isnot(None),
+                    CRMEnhancement.organization_id == ctx.org_id,
+                )
+            )
+            .filter(
+                CallLevelData.organization_id == ctx.org_id,
+                CallLevelData.call_datetime >= start_dt,
+                CallLevelData.call_datetime <= end_dt,
+                CallLevelData.landing_page_url.isnot(None),
+                CallLevelData.landing_page_url != "",
+            )
+        )
+
+        if campaign_id_list:
+            q = q.filter(CallLevelData.campaign_id.in_(campaign_id_list))
+
+        rows = (
+            q.group_by(base_url_expr)
+            .order_by(func.count(distinct(CallLevelData.call_id)).desc())
+            .limit(25)
+            .all()
+        )
+
+        # --- Proportional cost estimation ---
+        # Cost lives in campaign_performance (campaign+date level), not per landing page.
+        # We apportion it: each landing page gets (its calls on campaign X / total calls on X) * cost_X.
+
+        # Total spend per campaign in the date range
+        camp_costs: Dict[int, float] = {
+            row.campaign_id: float(row.total_cost or 0) / 1_000_000
+            for row in db.query(
+                CampaignPerformance.campaign_id,
+                func.sum(CampaignPerformance.cost_micros).label("total_cost"),
+            )
+            .filter(
+                CampaignPerformance.organization_id == ctx.org_id,
+                CampaignPerformance.date >= start_dt,
+                CampaignPerformance.date <= end_dt,
+            )
+            .group_by(CampaignPerformance.campaign_id)
+            .all()
+        }
+
+        # Total calls per campaign (denominator for apportionment)
+        camp_call_totals: Dict[int, int] = {
+            row.campaign_id: int(row.total_calls or 0)
+            for row in db.query(
+                CallLevelData.campaign_id,
+                func.count(distinct(CallLevelData.call_id)).label("total_calls"),
+            )
+            .filter(
+                CallLevelData.organization_id == ctx.org_id,
+                CallLevelData.call_datetime >= start_dt,
+                CallLevelData.call_datetime <= end_dt,
+                CallLevelData.landing_page_url.isnot(None),
+                CallLevelData.landing_page_url != "",
+            )
+            .group_by(CallLevelData.campaign_id)
+            .all()
+        }
+
+        # Calls per (base_url, campaign_id) for apportionment numerator
+        lp_camp_rows = (
+            db.query(
+                base_url_expr.label("base_url"),
+                CallLevelData.campaign_id,
+                func.count(distinct(CallLevelData.call_id)).label("calls"),
+            )
+            .filter(
+                CallLevelData.organization_id == ctx.org_id,
+                CallLevelData.call_datetime >= start_dt,
+                CallLevelData.call_datetime <= end_dt,
+                CallLevelData.landing_page_url.isnot(None),
+                CallLevelData.landing_page_url != "",
+            )
+            .group_by(base_url_expr, CallLevelData.campaign_id)
+            .all()
+        )
+
+        lp_est_cost: Dict[str, float] = {}
+        for lp_url, camp_id, lp_calls in lp_camp_rows:
+            denom = camp_call_totals.get(camp_id, 0)
+            if denom > 0 and camp_id in camp_costs:
+                share = lp_calls / denom
+                lp_est_cost[lp_url] = lp_est_cost.get(lp_url, 0.0) + share * camp_costs[camp_id]
+
+        # --- Build result ---
+        def _display_url(url: str) -> str:
+            try:
+                p = urlparse(url)
+                path = p.path.rstrip("/") or "/"
+                return (p.netloc + path) or url
+            except Exception:
+                return url
+
+        result = []
+        for row in rows:
+            calls = row.total_calls or 0
+            leads = row.total_leads or 0
+            vob = row.vob_count or 0
+            admits = row.admissions_count or 0
+            est_cost = round(lp_est_cost.get(row.base_url, 0.0), 2)
+            result.append(LandingPagePerformance(
+                landing_page_url=row.base_url,
+                display_url=_display_url(row.base_url),
+                total_calls=calls,
+                total_leads=leads,
+                vob_count=vob,
+                admissions_count=admits,
+                call_to_lead_rate=round(leads / calls * 100, 1) if calls > 0 else 0.0,
+                lead_to_vob_rate=round(vob / leads * 100, 1) if leads > 0 else 0.0,
+                vob_to_admission_rate=round(admits / vob * 100, 1) if vob > 0 else 0.0,
+                avg_talk_time_seconds=round(float(row.avg_talk_time), 1) if row.avg_talk_time else None,
+                top_search_term=row.top_search_term or None,
+                avg_lead_score=round(float(row.avg_lead_score), 1) if row.avg_lead_score else None,
+                est_cost=est_cost if est_cost > 0 else None,
+                est_cost_per_lead=round(est_cost / leads, 2) if leads > 0 and est_cost > 0 else None,
+            ))
+
+        cache_set(cache_key, [r.model_dump() for r in result], CacheTTL.DASHBOARD)
+        logger.success(f"Landing pages: {len(result)} normalized URLs for org={ctx.org_id}")
+        return result
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching landing pages: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
