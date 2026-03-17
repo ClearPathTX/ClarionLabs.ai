@@ -20,16 +20,58 @@ interface Sitelink {
   description1: string
   description2: string
   url: string
+  relevanceScore: number
+  matchedKeywords: string[]
 }
 
 interface AdDescription {
   text: string
   charCount: number
+  relevanceScore: number
+  matchedKeywords: string[]
 }
 
 interface AdHeadline {
   text: string
   charCount: number
+  relevanceScore: number
+  matchedKeywords: string[]
+}
+
+/**
+ * Parse a keyword list from raw text (textarea or file upload).
+ * - Splits on newlines first (primary separator in the textarea UX)
+ * - For lines that contain commas but no surrounding quotes, also splits on commas
+ *   so comma-pasted lists still work
+ * - Handles CSV-style quoted fields: "compound keyword, with comma" stays as one item
+ */
+function parseKeywordText(text: string): string[] {
+  const keywords: string[] = []
+
+  // Process line by line
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.trim()
+    if (!line) continue
+
+    // If line contains a quoted field, use CSV-aware parsing
+    if (line.includes('"')) {
+      const matches = line.match(/"([^"]*)"|([^,]+)/g) ?? []
+      for (const m of matches) {
+        const kw = m.replace(/^"|"$/g, '').trim()
+        if (kw) keywords.push(kw)
+      }
+    } else if (line.includes(',')) {
+      // No quotes — comma-separated values on one line
+      for (const part of line.split(',')) {
+        const kw = part.trim()
+        if (kw) keywords.push(kw)
+      }
+    } else {
+      keywords.push(line)
+    }
+  }
+
+  return keywords
 }
 
 export const GoogleAdsGenerator = () => {
@@ -67,11 +109,8 @@ export const GoogleAdsGenerator = () => {
     const reader = new FileReader()
     reader.onload = (e) => {
       const text = e.target?.result as string
-      const keywords = text
-        .split(/[,\n]/)
-        .map(k => k.trim())
-        .filter(k => k && k.length > 0)
-      setKeywords(keywords.join('\n'))
+      const parsed = parseKeywordText(text)
+      setKeywords(parsed.join('\n'))
     }
     reader.readAsText(file)
   }
@@ -88,7 +127,7 @@ export const GoogleAdsGenerator = () => {
     setGeneratedHeadlines([])
 
     try {
-      const keywordList = keywords.split(/[,\n]/).map(k => k.trim()).filter(k => k)
+      const keywordList = parseKeywordText(keywords)
 
       const response = await fetch(`${API_URL}/googleads/generate-headlines`, {
         method: 'POST',
@@ -127,7 +166,7 @@ export const GoogleAdsGenerator = () => {
     setGeneratedDescriptions([])
 
     try {
-      const keywordList = keywords.split(/[,\n]/).map(k => k.trim()).filter(k => k)
+      const keywordList = parseKeywordText(keywords)
 
       const response = await fetch(`${API_URL}/googleads/generate-uplifting-descriptions`, {
         method: 'POST',
@@ -170,7 +209,7 @@ export const GoogleAdsGenerator = () => {
     setGeneratedSitelinks([])
 
     try {
-      const keywordList = keywords.split(/[,\n]/).map(k => k.trim()).filter(k => k)
+      const keywordList = parseKeywordText(keywords)
       console.log('Sending request with:', { facilityName, landingPageUrl, keywords: keywordList, count: sitelinkCount })
 
       const response = await fetch(`${API_URL}/googleads/generate-sitelinks`, {
@@ -279,6 +318,14 @@ export const GoogleAdsGenerator = () => {
                 }`}>
                   {headline.charCount}/30
                 </span>
+                {(headline.matchedKeywords.length > 0 || headline.relevanceScore === 0) && headline.relevanceScore !== 1 && (
+                  <span className={`text-xs px-2 py-0.5 rounded ${
+                    headline.relevanceScore === 0 ? 'bg-red-500/20 text-red-400' : 'bg-blue-500/20 text-blue-300'
+                  }`}
+                    title={headline.matchedKeywords.length > 0 ? `Matched: ${headline.matchedKeywords.join(', ')}` : 'No keywords matched'}>
+                    {Math.round(headline.relevanceScore * 100)}% kw
+                  </span>
+                )}
                 <Button
                   variant="secondary"
                   size="sm"
@@ -325,6 +372,14 @@ export const GoogleAdsGenerator = () => {
                 }`}>
                   {desc.charCount}/90
                 </span>
+                {(desc.matchedKeywords.length > 0 || desc.relevanceScore === 0) && desc.relevanceScore !== 1 && (
+                  <span className={`text-xs px-2 py-0.5 rounded ${
+                    desc.relevanceScore === 0 ? 'bg-red-500/20 text-red-400' : 'bg-blue-500/20 text-blue-300'
+                  }`}
+                    title={desc.matchedKeywords.length > 0 ? `Matched: ${desc.matchedKeywords.join(', ')}` : 'No keywords matched'}>
+                    {Math.round(desc.relevanceScore * 100)}% kw
+                  </span>
+                )}
                 <Button
                   variant="secondary"
                   size="sm"
@@ -396,15 +451,25 @@ export const GoogleAdsGenerator = () => {
               <span className="text-sm font-semibold text-cyan-400">
                 Sitelink {index + 1}
               </span>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => handleCopy(
-                  `${link.title}\n${link.description1}\n${link.description2}\n${link.url}`
+              <div className="flex gap-2">
+                {(link.matchedKeywords.length > 0 || link.relevanceScore === 0) && link.relevanceScore !== 1 && (
+                  <span className={`text-xs px-2 py-0.5 rounded ${
+                    link.relevanceScore === 0 ? 'bg-red-500/20 text-red-400' : 'bg-blue-500/20 text-blue-300'
+                  }`}
+                    title={link.matchedKeywords.length > 0 ? `Matched: ${link.matchedKeywords.join(', ')}` : 'No keywords matched'}>
+                    {Math.round(link.relevanceScore * 100)}% kw
+                  </span>
                 )}
-              >
-                <Copy className="w-3 h-3" />
-              </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => handleCopy(
+                    `${link.title}\n${link.description1}\n${link.description2}\n${link.url}`
+                  )}
+                >
+                  <Copy className="w-3 h-3" />
+                </Button>
+              </div>
             </div>
             <div className="space-y-1 text-sm font-mono">
               <div className="flex items-center justify-between">
