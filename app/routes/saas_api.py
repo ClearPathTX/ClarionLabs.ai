@@ -267,9 +267,11 @@ def _send_verification_email_bg(email: str, verification_token: str, first_name:
             verification_token=verification_token,
             user_name=first_name,
         )
-        logger.info(f"Verification email sent to: {email}")
+        from app.core.pii_masking import mask_email
+        logger.info(f"Verification email sent to: {mask_email(email)}")
     except Exception as e:
-        logger.error(f"Failed to send verification email to {email}: {e}")
+        from app.core.pii_masking import mask_email
+        logger.error(f"Failed to send verification email to {mask_email(email)}: {e}")
 
 
 def _send_welcome_email_bg(email: str, first_name: str, company_name: str, org_id: int):
@@ -295,9 +297,11 @@ def _send_welcome_email_bg(email: str, first_name: str, company_name: str, org_i
                 db.commit()
         finally:
             db.close()
-        logger.info(f"Welcome email sent to: {email}")
+        from app.core.pii_masking import mask_email
+        logger.info(f"Welcome email sent to: {mask_email(email)}")
     except Exception as e:
-        logger.error(f"Failed to send welcome email to {email}: {e}")
+        from app.core.pii_masking import mask_email
+        logger.error(f"Failed to send welcome email to {mask_email(email)}: {e}")
 
 
 # =============================================================================
@@ -324,12 +328,14 @@ async def register(
     import uuid as uuid_mod
     from app.services import invitation_service
 
-    logger.info(f"SaaS registration attempt: {request.email}")
+    from app.core.pii_masking import mask_email as _me
+    logger.info(f"SaaS registration attempt: {_me(request.email)}")
 
     # Check if email already exists in unified users table
-    existing_user = db.query(User).filter(User.email == request.email).first()
+    from app.core.pii_encryption import compute_pii_hash
+    existing_user = db.query(User).filter(User.email_hash == compute_pii_hash(request.email, "email")).first()
     if existing_user:
-        logger.warning(f"SaaS registration failed - email exists: {request.email}")
+        logger.warning(f"SaaS registration failed - email exists: {_me(request.email)}")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Email already registered"
@@ -368,7 +374,8 @@ async def register(
         user_type='saas',
         role='client',
         is_active=True,
-        is_email_verified=False
+        is_email_verified=False,
+        email_hash=compute_pii_hash(request.email, "email"),
     )
     db.add(user)
     db.flush()  # Get user.id
@@ -431,7 +438,7 @@ async def register(
             )
             db.add(baa)
 
-        logger.info(f"SaaS user registered: {user.id} ({user.email}), org: {org_id}")
+        logger.info(f"SaaS user registered: {user.id}, org: {org_id}")
 
     db.commit()
     db.refresh(user)
@@ -488,16 +495,18 @@ async def login(
 
     Returns JWT access token and refresh token.
     """
-    logger.info(f"SaaS login attempt: {request.email}")
+    from app.core.pii_masking import mask_email as _me
+    logger.info(f"SaaS login attempt: {_me(request.email)}")
 
     # Find user in unified table
+    from app.core.pii_encryption import compute_pii_hash
     user = db.query(User).filter(
-        User.email == request.email,
+        User.email_hash == compute_pii_hash(request.email, "email"),
         User.user_type == 'saas'
     ).first()
 
     if not user:
-        logger.warning(f"SaaS login failed - user not found: {request.email}")
+        logger.warning(f"SaaS login failed - user not found: {_me(request.email)}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password"
@@ -505,7 +514,7 @@ async def login(
 
     # Verify password
     if not verify_password(request.password, user.hashed_password):
-        logger.warning(f"SaaS login failed - invalid password: {request.email}")
+        logger.warning(f"SaaS login failed - invalid password: {_me(request.email)}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password"
@@ -517,7 +526,7 @@ async def login(
         logger.info(f"Upgraded legacy password hash for SaaS user {user.id}")
 
     if not user.is_active:
-        logger.warning(f"SaaS login failed - inactive user: {request.email}")
+        logger.warning(f"SaaS login failed - inactive user: {_me(request.email)}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Account is disabled"
@@ -527,7 +536,7 @@ async def login(
     user.last_login = datetime.utcnow()
     db.commit()
 
-    logger.info(f"SaaS login successful: {user.id} ({user.email})")
+    logger.info(f"SaaS login successful: user_id={user.id}")
 
     # Generate tokens
     access_token = create_saas_access_token(user.id, user.email)
@@ -587,7 +596,7 @@ async def verify_email(
 
     # Check if token is expired
     if user.email_verification_token_expires and datetime.utcnow() > user.email_verification_token_expires:
-        logger.warning(f"Email verification failed - token expired for user: {user.email}")
+        logger.warning(f"Email verification failed - token expired for user_id={user.id}")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Verification token has expired. Please request a new verification email."
@@ -595,7 +604,7 @@ async def verify_email(
 
     # Check if already verified
     if user.is_email_verified:
-        logger.info(f"Email already verified for user: {user.email}")
+        logger.info(f"Email already verified for user_id={user.id}")
         return {"message": "Email already verified", "verified": True}
 
     # Mark email as verified
@@ -604,7 +613,7 @@ async def verify_email(
     user.email_verification_token_expires = None
     db.commit()
 
-    logger.info(f"Email verified successfully for user: {user.id} ({user.email})")
+    logger.info(f"Email verified successfully for user_id={user.id}")
 
     return {
         "message": "Email verified successfully",
@@ -623,20 +632,22 @@ async def resend_verification_email(
 
     Rate limited to prevent abuse. Generates a new token.
     """
-    logger.info(f"Resend verification email request for: {request.email}")
+    from app.core.pii_masking import mask_email as _me
+    logger.info(f"Resend verification email request for: {_me(request.email)}")
 
     # Find user in unified table
+    from app.core.pii_encryption import compute_pii_hash
     user = db.query(User).filter(
-        User.email == request.email,
+        User.email_hash == compute_pii_hash(request.email, "email"),
         User.user_type == 'saas'
     ).first()
 
     if not user:
-        logger.info(f"Resend verification - email not found (silent): {request.email}")
+        logger.info(f"Resend verification - email not found (silent)")
         return {"message": "If the email exists, a verification link has been sent"}
 
     if user.is_email_verified:
-        logger.info(f"Resend verification - already verified: {request.email}")
+        logger.info(f"Resend verification - already verified: {_me(request.email)}")
         return {"message": "Email is already verified"}
 
     # Generate new verification token
@@ -652,9 +663,9 @@ async def resend_verification_email(
             verification_token=verification_token,
             user_name=user_name
         )
-        logger.info(f"Verification email resent to: {user.email}")
+        logger.info(f"Verification email resent to user_id={user.id}")
     except Exception as e:
-        logger.error(f"Failed to resend verification email to {user.email}: {e}")
+        logger.error(f"Failed to resend verification email to user_id={user.id}: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to send verification email. Please try again later."
@@ -3552,8 +3563,9 @@ async def demo_login(db: Session = Depends(get_db)):
     from app.services.demo_service import DEMO_ORG_ID, DEMO_USER_EMAIL, seed_all_demo_data
     from app.models.sqlalchemy_models import CampaignPerformance
 
+    from app.core.pii_encryption import compute_pii_hash
     user = db.query(User).filter(
-        User.email == DEMO_USER_EMAIL,
+        User.email_hash == compute_pii_hash(DEMO_USER_EMAIL, "email"),
         User.user_type == "saas",
     ).first()
 

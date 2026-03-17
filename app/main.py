@@ -150,6 +150,18 @@ if os.getenv("ENABLE_INTERNAL_METRICS", "false").lower() in ("true", "1"):
 
 
 @app.on_event("startup")
+async def startup_pii_encryption_check():
+    """Validate PII encryption keys are configured in production."""
+    try:
+        from app.core.pii_encryption import require_pii_encryption_in_production
+        require_pii_encryption_in_production()
+        logger.info("[STARTUP] PII encryption configuration validated")
+    except RuntimeError as e:
+        logger.critical(f"[STARTUP] PII encryption check FAILED: {e}")
+        raise
+
+
+@app.on_event("startup")
 async def startup_dialer_recovery():
     """
     On startup, check for orphaned dialer sessions in Redis whose owner instance

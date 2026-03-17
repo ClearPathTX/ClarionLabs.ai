@@ -292,7 +292,7 @@ async def get_current_user(
     user.last_login = datetime.utcnow()
     db.commit()
 
-    logger.debug(f"Authentication successful for user: {user.email} (ID: {user.id}, type: {user.user_type})")
+    logger.debug(f"Authentication successful for user ID: {user.id} (type: {user.user_type})")
     return user
 
 

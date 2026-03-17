@@ -72,7 +72,8 @@ def create_invitation(
     db.add(invitation)
     db.flush()
 
-    logger.info(f"Created invitation {invitation.id} for {email} to org {org_id}")
+    from app.core.pii_masking import mask_email
+    logger.info(f"Created invitation {invitation.id} for {mask_email(email)} to org {org_id}")
     return invitation
 
 

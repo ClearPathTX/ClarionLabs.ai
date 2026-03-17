@@ -492,6 +492,8 @@ async def bulk_sync_all_leads(
                     auto_queue = has_auto_queue_insurance(lead_form_responses)
 
                     # Create lead
+                    from app.core.pii_encryption import compute_pii_hash
+                    raw_phone = field_data.get("phone_number") or field_data.get("phone")
                     new_lead = PowerDialerLead(
                         organization_id=sync_org_id,
                         meta_lead_id=lead_id,
@@ -503,7 +505,7 @@ async def bulk_sync_all_leads(
                         form_name=form_name,
                         full_name=full_name or None,
                         phone_number=phone,
-                        phone_raw=field_data.get("phone_number") or field_data.get("phone"),
+                        phone_raw=raw_phone,
                         state=normalize_state(field_data.get("state")),
                         created_time=parse_iso_datetime(lead_data.get("created_time")),
                         platform=lead_data.get("platform", "fb"),
@@ -517,6 +519,8 @@ async def bulk_sync_all_leads(
                         form_responses=lead_form_responses,
                         is_duplicate=False,
                         keep_in_dialer=auto_queue,
+                        phone_number_hash=compute_pii_hash(phone, "phone"),
+                        phone_raw_hash=compute_pii_hash(raw_phone, "phone") if raw_phone else None,
                     )
 
                     # Use savepoint so a duplicate doesn't roll back the entire batch

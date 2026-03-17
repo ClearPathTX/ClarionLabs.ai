@@ -1492,7 +1492,7 @@ async def confirm_recommendation_change_match(
         ConfirmMatchResponse with success status and updated match method
     """
     try:
-        logger.info(f"User {current_user.email} confirming match between recommendation {recommendation_id} and change {change_id}")
+        logger.info(f"User user_id={current_user.id} confirming match between recommendation {recommendation_id} and change {change_id}")
 
         # Verify the change exists in marketing_db and belongs to same org
         change_query = """

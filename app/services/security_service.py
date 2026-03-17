@@ -365,7 +365,8 @@ class SecurityService:
             db.refresh(event)
 
             if is_blocked:
-                logger.warning(f"IP {ip_address} blocked after {new_count} failed login attempts for {email}")
+                from app.core.pii_masking import mask_email
+                logger.warning(f"IP {ip_address} blocked after {new_count} failed login attempts for {mask_email(email)}")
 
             return event
         except Exception as e:

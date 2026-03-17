@@ -399,7 +399,7 @@ def send_direct_message(
     db.commit()
     db.refresh(message)
 
-    logger.info(f"User {current_user.email} sent DM to user {recipient.email}")
+    logger.info(f"User user_id={current_user.id} sent DM to user_id={recipient.id}")
 
     return DirectMessageResponse(
         id=message.id,
@@ -658,7 +658,7 @@ def share_conversation(
     for share in shares:
         db.refresh(share)
 
-    logger.info(f"User {current_user.email} shared conversation {conversation.id} with {len(users)} users")
+    logger.info(f"User user_id={current_user.id} shared conversation {conversation.id} with {len(users)} users")
 
     return [
         ConversationShareResponse(
@@ -892,7 +892,7 @@ def create_room(
     db.commit()
     db.refresh(room)
 
-    logger.info(f"User {current_user.email} created chat room: {room.name}")
+    logger.info(f"User user_id={current_user.id} created chat room: {room.name}")
 
     return ChatRoomDetailResponse(
         id=room.id,

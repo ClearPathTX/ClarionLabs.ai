@@ -15,6 +15,8 @@ from app.db.session import get_db
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from app.services.audit_service import log_audit, compute_changes, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
 from app.models.sqlalchemy_models import BenPatient, BenInsurancePolicy
+from app.core.pii_encryption import compute_pii_hash
+from app.core.pii_masking import mask_name
 from app.models.ben_schemas import (
     PatientCreate,
     PatientUpdate,
@@ -58,6 +60,13 @@ async def create_patient(
         city=patient.city,
         state=patient.state,
         zip_code=patient.zip_code,
+        # PII hash columns for searchability
+        first_name_hash=compute_pii_hash(patient.first_name, "name"),
+        last_name_hash=compute_pii_hash(patient.last_name, "name"),
+        dob_hash=compute_pii_hash(str(patient.date_of_birth), "default"),
+        phone_hash=compute_pii_hash(patient.phone, "phone") if patient.phone else None,
+        email_hash=compute_pii_hash(patient.email, "email") if patient.email else None,
+        ssn_last_four_hash=compute_pii_hash(patient.ssn_last_four, "default") if patient.ssn_last_four else None,
     )
 
     db.add(db_patient)
@@ -66,7 +75,7 @@ async def create_patient(
     db.commit()
     db.refresh(db_patient)
 
-    logger.info(f"Created patient: {db_patient.id} - {db_patient.last_name}, {db_patient.first_name}")
+    logger.info(f"Created patient: {db_patient.id} - {mask_name(db_patient.last_name)}")
 
     return PatientResponse.model_validate(db_patient)
 
@@ -85,13 +94,27 @@ async def list_patients(
     query = org_query(db, BenPatient, ctx.org_id)
 
     if search:
-        search_term = f"%{search}%"
-        query = query.filter(
-            (BenPatient.first_name.ilike(search_term)) |
-            (BenPatient.last_name.ilike(search_term))
-        )
+        # Try exact-match via hash first (e.g. full last name)
+        name_hash = compute_pii_hash(search.strip(), "name")
+        if name_hash:
+            hash_matches = query.filter(
+                (BenPatient.first_name_hash == name_hash) |
+                (BenPatient.last_name_hash == name_hash)
+            ).all()
+            if hash_matches:
+                return [PatientResponse.model_validate(p) for p in hash_matches]
 
-    patients = query.order_by(BenPatient.last_name, BenPatient.first_name).offset(offset).limit(limit).all()
+        # Fallback: decrypt-and-filter (org-scoped, manageable row count)
+        all_patients = query.all()
+        search_lower = search.strip().lower()
+        patients = [
+            p for p in all_patients
+            if (p.first_name and search_lower in p.first_name.lower())
+            or (p.last_name and search_lower in p.last_name.lower())
+        ]
+        patients = patients[offset:offset + limit]
+    else:
+        patients = query.offset(offset).limit(limit).all()
 
     return [PatientResponse.model_validate(p) for p in patients]
 
@@ -141,6 +164,21 @@ async def update_patient(
     original = {k: getattr(patient, k) for k in update_data}
     for field, value in update_data.items():
         setattr(patient, field, value)
+
+    # Recompute PII hashes for changed fields
+    _hash_map = {
+        "first_name": ("first_name_hash", "name"),
+        "last_name": ("last_name_hash", "name"),
+        "date_of_birth": ("dob_hash", "default"),
+        "phone": ("phone_hash", "phone"),
+        "email": ("email_hash", "email"),
+        "ssn_last_four": ("ssn_last_four_hash", "default"),
+    }
+    for field, (hash_col, hash_type) in _hash_map.items():
+        if field in update_data:
+            val = update_data[field]
+            setattr(patient, hash_col,
+                    compute_pii_hash(str(val) if val else None, hash_type))
 
     patient.updated_at = datetime.utcnow()
     log_audit(db, ctx.org_id, ctx.user.id, ACTION_UPDATE, "BenPatient",
@@ -216,6 +254,7 @@ async def create_policy(
         policy_start_date=policy.policy_start_date,
         policy_end_date=policy.policy_end_date,
         is_primary=policy.is_primary,
+        member_id_hash=compute_pii_hash(policy.member_id, "default"),
     )
 
     db.add(db_policy)
@@ -276,6 +315,10 @@ async def update_policy(
     original = {k: getattr(policy, k) for k in update_data}
     for field, value in update_data.items():
         setattr(policy, field, value)
+
+    # Recompute member_id hash if changed
+    if "member_id" in update_data:
+        policy.member_id_hash = compute_pii_hash(update_data["member_id"], "default")
 
     policy.updated_at = datetime.utcnow()
     log_audit(db, ctx.org_id, ctx.user.id, ACTION_UPDATE, "BenInsurancePolicy",

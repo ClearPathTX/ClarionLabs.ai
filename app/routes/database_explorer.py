@@ -412,7 +412,7 @@ async def list_tables(
     """
     Get list of all available tables with row counts (cached for 5 minutes)
     """
-    logger.info(f"User {current_user.email} fetching table list with row counts")
+    logger.info(f"User user_id={current_user.id} fetching table list with row counts")
 
     try:
         tables = []

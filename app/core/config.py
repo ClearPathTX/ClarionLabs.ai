@@ -102,6 +102,12 @@ class Settings(BaseSettings):
     # Set this when rotating keys to allow decryption of old tokens
     ENCRYPTION_KEY_PREVIOUS: Optional[str] = os.getenv("ENCRYPTION_KEY_PREVIOUS")
 
+    # PII/PHI Encryption (HIPAA)
+    # Separate key lifecycle from OAuth encryption above
+    PII_ENCRYPTION_KEY: Optional[str] = os.getenv("PII_ENCRYPTION_KEY")
+    PII_ENCRYPTION_KEY_PREVIOUS: Optional[str] = os.getenv("PII_ENCRYPTION_KEY_PREVIOUS")
+    PII_HASH_KEY: Optional[str] = os.getenv("PII_HASH_KEY")
+
     # Celery settings
     REDIS_URL: Optional[str] = os.getenv("REDIS_URL", "redis://localhost:6379/0")
     CELERY_BROKER_URL: Optional[str] = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")

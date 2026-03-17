@@ -301,7 +301,7 @@ def _send_inbound_message_notifications(app_db, new_messages):
                     body_text=f"{lead_name} ({lead_phone}) replied: {content}\n\nView: {conversation_url}",
                 )
             except Exception as e:
-                logger.error(f"Failed to notify {user.email} about lead {lead_id}: {e}")
+                logger.error(f"Failed to notify user_id={user.id} about lead {lead_id}: {e}")
 
         # Commit all in-app notifications
         try:
@@ -523,7 +523,8 @@ def send_welcome_message(
                     confidence=0.8,
                     source="phone_number",
                 )
-                logger.info(f"Detected lead location: {state} from phone {phone_number}")
+                from app.core.pii_masking import mask_phone
+                logger.info(f"Detected lead location: {state} from phone {mask_phone(phone_number)}")
 
         # Extract first name from full name
         first_name = (full_name or "").split()[0] if full_name else ""

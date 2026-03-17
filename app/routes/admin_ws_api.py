@@ -254,7 +254,7 @@ async def admin_dashboard_websocket(
 
     try:
         await manager.connect(websocket)
-        logger.info(f"Admin {user.email} connected to dashboard WebSocket")
+        logger.info(f"Admin user_id={user.id} connected to dashboard WebSocket")
 
         # Send initial state
         await manager.send_initial_state(websocket)
@@ -289,7 +289,7 @@ async def admin_dashboard_websocket(
                     break
 
     except WebSocketDisconnect:
-        logger.info(f"Admin {user.email} disconnected from dashboard WebSocket")
+        logger.info(f"Admin user_id={user.id} disconnected from dashboard WebSocket")
     except Exception as e:
         logger.error(f"WebSocket error: {e}")
     finally:
@@ -397,7 +397,7 @@ async def rep_calls_websocket(
 
     try:
         await manager.connect(user.id, websocket)
-        logger.info(f"Rep {user.email} (id={user.id}) connected to calls WebSocket")
+        logger.info(f"Rep id={user.id} connected to calls WebSocket")
 
         # Keep connection alive with heartbeat
         while True:
@@ -426,7 +426,7 @@ async def rep_calls_websocket(
                     break
 
     except WebSocketDisconnect:
-        logger.info(f"Rep {user.email} disconnected from calls WebSocket")
+        logger.info(f"Rep id={user.id} disconnected from calls WebSocket")
     except Exception as e:
         logger.error(f"Rep WebSocket error: {e}")
     finally:

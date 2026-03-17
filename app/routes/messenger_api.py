@@ -111,13 +111,23 @@ async def list_conversations(
         query = query.filter(PowerDialerLead.facility_name == facility_name)
 
     if search:
-        search_term = f"%{search}%"
-        query = query.filter(
-            or_(
-                PowerDialerLead.full_name.ilike(search_term),
-                PowerDialerLead.phone_number.ilike(search_term)
-            )
-        )
+        from app.core.pii_encryption import compute_pii_hash
+        digits_only = ''.join(filter(str.isdigit, search))
+        phone_hash = compute_pii_hash(digits_only, "phone") if len(digits_only) >= 7 else None
+        if phone_hash:
+            # Exact phone match via hash
+            query = query.filter(PowerDialerLead.phone_number_hash == phone_hash)
+        else:
+            # Name search: load org leads, decrypt-and-filter, then constrain by IDs
+            org_leads = db.query(PowerDialerLead).filter(
+                PowerDialerLead.organization_id == org_id
+            ).all()
+            search_lower = search.strip().lower()
+            matching_ids = [
+                l.id for l in org_leads
+                if l.full_name and search_lower in l.full_name.lower()
+            ]
+            query = query.filter(PowerDialerLead.id.in_(matching_ids) if matching_ids else PowerDialerLead.id == -1)
 
     if has_unread:
         query = query.filter(unread_count_subq.c.unread_count > 0)
@@ -645,10 +655,12 @@ async def send_direct_message(
                 phone_clean = '+' + phone_clean
 
         # Find or create lead in marketing database
+        from app.core.pii_encryption import compute_pii_hash
+        phone_hash = compute_pii_hash(phone_clean, "phone")
         lead = (
             db.query(PowerDialerLead)
             .filter(
-                PowerDialerLead.phone_number == phone_clean,
+                PowerDialerLead.phone_number_hash == phone_hash,
                 PowerDialerLead.organization_id == ctx.org_id,
             )
             .first()
@@ -666,11 +678,13 @@ async def send_direct_message(
                 max_attempts=5,
                 organization_id=ctx.org_id,
                 created_at=datetime.utcnow(),
+                phone_number_hash=phone_hash,
+                phone_raw_hash=compute_pii_hash(phone_number, "phone"),
             )
             db.add(lead)
             db.commit()
             db.refresh(lead)
-            logger.info(f"Created test lead for phone {phone_clean} at facility {facility_name}")
+            logger.info(f"Created test lead for phone {mask_phone(phone_clean)} at facility {facility_name}")
 
         # Create message record in app database
         db_message = LeadMessage(

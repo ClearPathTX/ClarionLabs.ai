@@ -516,9 +516,11 @@ def _email_digest_to_admins(db, org_id, org_name, digest_text, digest_data):
                     user_name=name or "Team",
                     summary_data=summary_for_email,
                 )
-                logger.info(f"Digest email sent to {email} for {org_name}")
+                from app.core.pii_masking import mask_email
+                logger.info(f"Digest email sent to {mask_email(email)} for {org_name}")
             except Exception as e:
-                logger.warning(f"Failed to send digest email to {email}: {e}")
+                from app.core.pii_masking import mask_email
+                logger.warning(f"Failed to send digest email to {mask_email(email)}: {e}")
 
     except Exception as e:
         logger.warning(f"Email digest delivery failed for {org_name}: {e}")

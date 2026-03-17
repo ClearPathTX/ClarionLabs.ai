@@ -94,7 +94,8 @@ async def create_invitation(
                 accept_url=accept_url,
             )
         except Exception as e:
-            logger.error(f"Failed to send invitation email to {invitation.email}: {e}")
+            from app.core.pii_masking import mask_email
+            logger.error(f"Failed to send invitation email to {mask_email(invitation.email)}: {e}")
 
         return InvitationResponse(
             id=invitation.id,
@@ -181,8 +182,9 @@ async def accept_invitation(
     if not invitation:
         raise HTTPException(status_code=404, detail="Invalid invitation token")
 
-    # Find or require the user by email
-    user = db.query(User).filter(User.email == invitation.email).first()
+    # Find or require the user by email hash
+    from app.core.pii_encryption import compute_pii_hash
+    user = db.query(User).filter(User.email_hash == compute_pii_hash(invitation.email, "email")).first()
     if not user:
         raise HTTPException(
             status_code=400,
