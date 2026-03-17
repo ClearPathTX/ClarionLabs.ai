@@ -303,6 +303,7 @@ export interface DiscoveredGoogleAdsAccount {
   is_active: boolean
   sync_enabled: boolean
   is_manager_account: boolean
+  access_level: string | null  // "standalone", "mcc", or "mcc_child:<mcc_id>"
   historical_sync_status: string | null
 }
 

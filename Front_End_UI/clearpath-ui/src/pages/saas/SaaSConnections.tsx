@@ -1314,80 +1314,124 @@ export const ConnectionsPanel = () => {
               </div>
             </div>
 
-            {/* Account list */}
+            {/* Account list — grouped by MCC / Standalone */}
             <div className="flex-1 overflow-y-auto space-y-1.5 mb-5">
               {discoveredGoogleAdsAccounts.length === 0 ? (
                 <div className="text-center py-8">
                   <p className="text-sm text-gray-500">No accounts discovered</p>
                 </div>
-              ) : (
-                <>
-                  {/* Select all / none */}
-                  <div className="flex items-center justify-between mb-3 pb-3 border-b border-navy-700/30">
-                    <span className="text-xs text-gray-500">
-                      {selectedAccountIds.size} of {discoveredGoogleAdsAccounts.length} selected
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => setSelectedAccountIds(new Set(discoveredGoogleAdsAccounts.map(a => a.customer_id)))}
-                        className="text-xs text-cyan-500 hover:text-cyan-400 transition-colors"
-                      >
-                        Select all
-                      </button>
-                      <span className="text-gray-700">|</span>
-                      <button
-                        onClick={() => setSelectedAccountIds(new Set())}
-                        className="text-xs text-gray-500 hover:text-gray-400 transition-colors"
-                      >
-                        Clear
-                      </button>
-                    </div>
-                  </div>
+              ) : (() => {
+                // Group accounts: MCC headers + their children, then standalone
+                const mccAccounts = discoveredGoogleAdsAccounts.filter(a => a.is_manager_account)
+                const standaloneAccounts = discoveredGoogleAdsAccounts.filter(a => !a.is_manager_account && a.access_level === 'standalone')
+                const selectableAccounts = discoveredGoogleAdsAccounts.filter(a => !a.is_manager_account)
+                const getChildrenForMcc = (mccId: number) =>
+                  discoveredGoogleAdsAccounts.filter(a => a.access_level === `mcc_child:${mccId}`)
 
-                  {discoveredGoogleAdsAccounts.map(acct => {
-                    const isSelected = selectedAccountIds.has(acct.customer_id)
-                    return (
-                      <button
-                        key={acct.customer_id}
-                        onClick={() => toggleAccountSelection(acct.customer_id)}
-                        className={`w-full flex items-center gap-3 p-3 rounded-xl border-2 transition-all text-left ${
-                          isSelected
-                            ? 'border-blue-500/50 bg-blue-500/5'
-                            : 'border-navy-600/30 bg-navy-900/20 hover:border-navy-500/40'
-                        }`}
-                      >
-                        {/* Checkbox */}
-                        <div className={`w-5 h-5 rounded flex-shrink-0 flex items-center justify-center border-2 transition-colors ${
-                          isSelected
-                            ? 'bg-blue-500 border-blue-500'
-                            : 'border-gray-600 bg-transparent'
-                        }`}>
-                          {isSelected && (
-                            <CheckCircle2 className="w-3.5 h-3.5 text-white" />
+                const renderAccountRow = (acct: DiscoveredGoogleAdsAccount, indent = false) => {
+                  const isSelected = selectedAccountIds.has(acct.customer_id)
+                  return (
+                    <button
+                      key={acct.customer_id}
+                      onClick={() => toggleAccountSelection(acct.customer_id)}
+                      className={`w-full flex items-center gap-3 p-3 rounded-xl border-2 transition-all text-left ${indent ? 'ml-4' : ''} ${
+                        isSelected
+                          ? 'border-blue-500/50 bg-blue-500/5'
+                          : 'border-navy-600/30 bg-navy-900/20 hover:border-navy-500/40'
+                      }`}
+                    >
+                      <div className={`w-5 h-5 rounded flex-shrink-0 flex items-center justify-center border-2 transition-colors ${
+                        isSelected ? 'bg-blue-500 border-blue-500' : 'border-gray-600 bg-transparent'
+                      }`}>
+                        {isSelected && <CheckCircle2 className="w-3.5 h-3.5 text-white" />}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-white truncate">
+                          {acct.customer_name || `Account ${acct.customer_id}`}
+                        </p>
+                        <p className="text-[11px] font-mono text-gray-500 mt-0.5">
+                          {String(acct.customer_id).replace(/(\d{3})(\d{3})(\d{4})/, '$1-$2-$3')}
+                        </p>
+                      </div>
+                    </button>
+                  )
+                }
+
+                return (
+                  <>
+                    {/* Select all / none */}
+                    <div className="flex items-center justify-between mb-3 pb-3 border-b border-navy-700/30">
+                      <span className="text-xs text-gray-500">
+                        {selectedAccountIds.size} of {selectableAccounts.length} selected
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => setSelectedAccountIds(new Set(selectableAccounts.map(a => a.customer_id)))}
+                          className="text-xs text-cyan-500 hover:text-cyan-400 transition-colors"
+                        >
+                          Select all
+                        </button>
+                        <span className="text-gray-700">|</span>
+                        <button
+                          onClick={() => setSelectedAccountIds(new Set())}
+                          className="text-xs text-gray-500 hover:text-gray-400 transition-colors"
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* MCC groups */}
+                    {mccAccounts.map(mcc => {
+                      const children = getChildrenForMcc(mcc.customer_id)
+                      return (
+                        <div key={mcc.customer_id} className="space-y-1.5">
+                          {/* MCC header */}
+                          <div className="flex items-center gap-2 px-3 py-2">
+                            <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-purple-500/10 text-purple-400 border border-purple-500/20">
+                              MCC
+                            </span>
+                            <span className="text-xs font-medium text-gray-300">
+                              {mcc.customer_name || `Manager ${mcc.customer_id}`}
+                            </span>
+                            <span className="text-[10px] font-mono text-gray-600">
+                              {String(mcc.customer_id).replace(/(\d{3})(\d{3})(\d{4})/, '$1-$2-$3')}
+                            </span>
+                            <span className="text-[10px] text-gray-600 ml-auto">
+                              {children.length} account{children.length !== 1 ? 's' : ''}
+                            </span>
+                          </div>
+                          {/* Child accounts */}
+                          {children.map(acct => renderAccountRow(acct, true))}
+                          {children.length === 0 && (
+                            <p className="text-xs text-gray-600 ml-7 py-1">No child accounts found</p>
                           )}
                         </div>
+                      )
+                    })}
 
-                        {/* Account info */}
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-white truncate">
-                            {acct.customer_name || `Account ${acct.customer_id}`}
-                          </p>
-                          <p className="text-[11px] font-mono text-gray-500 mt-0.5">
-                            {String(acct.customer_id).replace(/(\d{3})(\d{3})(\d{4})/, '$1-$2-$3')}
-                          </p>
-                        </div>
-
-                        {/* Status badge */}
-                        {acct.is_manager_account && (
-                          <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-purple-500/10 text-purple-400 border border-purple-500/20 flex-shrink-0">
-                            MCC
-                          </span>
+                    {/* Standalone accounts */}
+                    {standaloneAccounts.length > 0 && (
+                      <div className="space-y-1.5">
+                        {mccAccounts.length > 0 && (
+                          <div className="flex items-center gap-2 px-3 py-2 mt-2">
+                            <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                              Standalone
+                            </span>
+                            <span className="text-xs font-medium text-gray-300">
+                              Direct access accounts
+                            </span>
+                            <span className="text-[10px] text-gray-600 ml-auto">
+                              {standaloneAccounts.length} account{standaloneAccounts.length !== 1 ? 's' : ''}
+                            </span>
+                          </div>
                         )}
-                      </button>
-                    )
-                  })}
-                </>
-              )}
+                        {standaloneAccounts.map(acct => renderAccountRow(acct, mccAccounts.length > 0))}
+                      </div>
+                    )}
+                  </>
+                )
+              })()}
             </div>
 
             {/* Actions */}

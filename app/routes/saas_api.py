@@ -1065,7 +1065,8 @@ async def get_discovered_google_ads_accounts(
             "customer_name": acct.customer_name,
             "is_active": acct.is_active,
             "sync_enabled": acct.sync_enabled,
-            "is_manager_account": acct.is_manager_account if hasattr(acct, 'is_manager_account') else False,
+            "is_manager_account": acct.is_manager_account or False,
+            "access_level": acct.access_level,
             "historical_sync_status": acct.historical_sync_status,
         }
         for acct in accounts
@@ -1088,9 +1089,10 @@ async def activate_google_ads_accounts(
     if not request.account_ids:
         raise HTTPException(status_code=400, detail="No accounts selected")
 
-    # Get all discovered accounts for this org
+    # Get all discovered non-MCC accounts for this org
     all_accounts = db.query(OrganizationGoogleAdsAccount).filter(
         OrganizationGoogleAdsAccount.organization_id == org_id,
+        OrganizationGoogleAdsAccount.is_manager_account == False,
     ).all()
 
     activated = []
@@ -1641,7 +1643,7 @@ async def get_connection_status(
     # Build discovered accounts lists per connection
     discovered_accounts_map: dict[str, list[DiscoveredAccount]] = {}
 
-    # Google Ads accounts
+    # Google Ads accounts (only active, non-MCC accounts)
     gads_rows = db.query(
         OrganizationGoogleAdsAccount.oauth_connection_id,
         OrganizationGoogleAdsAccount.customer_id,
@@ -1649,6 +1651,8 @@ async def get_connection_status(
     ).filter(
         OrganizationGoogleAdsAccount.organization_id == org_id,
         OrganizationGoogleAdsAccount.oauth_connection_id.isnot(None),
+        OrganizationGoogleAdsAccount.is_active == True,
+        OrganizationGoogleAdsAccount.is_manager_account == False,
     ).all()
     for conn_id, cust_id, cust_name in gads_rows:
         discovered_accounts_map.setdefault(conn_id, []).append(
@@ -2727,10 +2731,10 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
         resource_names = accessible.resource_names
         logger.info(f"Google Ads discovery: {len(resource_names)} accessible customers for org {organization_id}")
 
-        # Step 2: For each, check if MCC or regular account
-        mcc_id = None
-        mcc_name = None
-        regular_accounts = []
+        # Step 2: For each accessible customer, check if MCC or regular account
+        mcc_accounts = []  # List of {id, name} for MCCs
+        standalone_accounts = []  # Directly accessible non-MCC accounts
+        mcc_children = {}  # mcc_id -> list of {customer_id, customer_name}
 
         for resource_name in resource_names:
             customer_id = resource_name.split("/")[-1]
@@ -2748,11 +2752,13 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
                 response = ga_service.search(customer_id=customer_id, query=query)
                 for row in response:
                     if row.customer.manager:
-                        mcc_id = str(row.customer.id)
-                        mcc_name = row.customer.descriptive_name
-                        logger.info(f"Found MCC account: {mcc_id} ({mcc_name})")
+                        mcc_accounts.append({
+                            "customer_id": row.customer.id,
+                            "customer_name": row.customer.descriptive_name,
+                        })
+                        logger.info(f"Found MCC account: {row.customer.id} ({row.customer.descriptive_name})")
                     elif row.customer.status.name == "ENABLED":
-                        regular_accounts.append({
+                        standalone_accounts.append({
                             "customer_id": row.customer.id,
                             "customer_name": row.customer.descriptive_name,
                         })
@@ -2760,11 +2766,13 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
                 logger.warning(f"Google Ads discovery: error checking customer {customer_id}: {e}")
                 continue
 
-        # Step 3: If MCC found, discover child accounts
-        if mcc_id:
+        # Step 3: For each MCC, discover child accounts
+        for mcc in mcc_accounts:
+            mcc_id_str = str(mcc["customer_id"])
+            mcc_children[mcc_id_str] = []
             try:
                 mcc_config = dict(client_config)
-                mcc_config["login_customer_id"] = mcc_id
+                mcc_config["login_customer_id"] = mcc_id_str
                 mcc_client = GoogleAdsClient.load_from_dict(mcc_config, version="v22")
                 ga_service = mcc_client.get_service("GoogleAdsService")
 
@@ -2775,28 +2783,67 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
                     FROM customer_client
                     WHERE customer_client.level > 0
                 """
-                response = ga_service.search(customer_id=mcc_id, query=query)
+                response = ga_service.search(customer_id=mcc_id_str, query=query)
                 for row in response:
                     cc = row.customer_client
                     if not cc.manager and not cc.test_account and cc.status.name == "ENABLED":
                         cid = int(cc.client_customer.split("/")[-1])
-                        if not any(a["customer_id"] == cid for a in regular_accounts):
-                            regular_accounts.append({
+                        # Don't duplicate if also listed as standalone
+                        standalone_ids = [a["customer_id"] for a in standalone_accounts]
+                        if cid not in standalone_ids:
+                            mcc_children[mcc_id_str].append({
                                 "customer_id": cid,
                                 "customer_name": cc.descriptive_name,
                             })
             except Exception as e:
-                logger.warning(f"Google Ads discovery: MCC child query error: {e}")
+                logger.warning(f"Google Ads discovery: MCC {mcc_id_str} child query error: {e}")
+
+        # Build flat list of all accounts with grouping metadata
+        # access_level stores: "standalone" or "mcc_child:<mcc_customer_id>"
+        regular_accounts = []
+        for acct in standalone_accounts:
+            acct["access_level"] = "standalone"
+            regular_accounts.append(acct)
+        for mcc_id_str, children in mcc_children.items():
+            for acct in children:
+                acct["access_level"] = f"mcc_child:{mcc_id_str}"
+                regular_accounts.append(acct)
+
+        # Use first MCC for connection display (backwards compat)
+        mcc_id = str(mcc_accounts[0]["customer_id"]) if mcc_accounts else None
+        mcc_name = mcc_accounts[0]["customer_name"] if mcc_accounts else None
 
         logger.info(f"Google Ads discovery: found {len(regular_accounts)} accounts for org {organization_id}")
 
         # Step 4: Upsert accounts — store as inactive for user selection
-        # Also store MCC info for display on the connection record
-        all_top_level = []  # Track top-level accessible accounts (MCCs + standalone)
-        for resource_name in resource_names:
-            cid = resource_name.split("/")[-1]
-            all_top_level.append(cid)
+        # First, store MCC rows so the picker can group accounts
+        for mcc in mcc_accounts:
+            mcc_cid = mcc["customer_id"]
+            existing_mcc = db.query(OrganizationGoogleAdsAccount).filter(
+                OrganizationGoogleAdsAccount.organization_id == organization_id,
+                OrganizationGoogleAdsAccount.customer_id == mcc_cid,
+            ).first()
+            if not existing_mcc:
+                existing_mcc = OrganizationGoogleAdsAccount(
+                    organization_id=organization_id,
+                    customer_id=mcc_cid,
+                    customer_name=mcc["customer_name"],
+                    is_active=False,
+                    sync_enabled=False,
+                    is_manager_account=True,
+                    access_level="mcc",
+                    historical_sync_status="awaiting_selection",
+                    oauth_connection_id=connection_id,
+                )
+                db.add(existing_mcc)
+            else:
+                existing_mcc.customer_name = mcc["customer_name"]
+                existing_mcc.is_manager_account = True
+                existing_mcc.access_level = "mcc"
+                existing_mcc.oauth_connection_id = connection_id
+            db.flush()
 
+        # Store connection display info
         if oauth_conn and mcc_id:
             oauth_conn.account_id = mcc_id
             oauth_conn.account_name = mcc_name or f"MCC {mcc_id}"
@@ -2831,12 +2878,14 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
                     customer_name=acct["customer_name"],
                     is_active=False,
                     sync_enabled=False,
+                    access_level=acct.get("access_level", "standalone"),
                     historical_sync_status="awaiting_selection",
                     oauth_connection_id=connection_id,
                 )
                 db.add(existing)
             else:
                 existing.customer_name = acct["customer_name"]
+                existing.access_level = acct.get("access_level", "standalone")
                 existing.oauth_connection_id = connection_id
                 # Preserve existing is_active/sync_enabled for reconnections
 
