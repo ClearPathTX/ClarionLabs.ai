@@ -115,21 +115,13 @@ export interface MetaAdAccount {
   id: string
   name: string
   business_name?: string
-  business_id?: string | null
   currency?: string
   status: 'active' | 'inactive'
   is_selected: boolean
 }
 
-export interface MetaBusiness {
-  id: string
-  name: string
-  accounts_count: number
-}
-
 export interface MetaAccountsResponse {
   accounts: MetaAdAccount[]
-  businesses: MetaBusiness[]
   selected_account_id: string | null
 }
 
