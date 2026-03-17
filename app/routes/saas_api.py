@@ -15,7 +15,6 @@ from datetime import datetime, timedelta
 from typing import Optional, List
 
 import base64
-from datetime import date
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, Request, Response
@@ -1082,7 +1081,7 @@ async def activate_google_ads_accounts(
     """
     Activate selected Google Ads accounts for data syncing.
     Called after the user picks which accounts to connect from the discovery results.
-    Creates DataSyncJob backfill records for each activated account.
+    Sets historical_sync_status=NULL so the CPTS backend creates chunked backfill jobs.
     """
     org_id = _get_user_org_id(current_user.id, db)
 
@@ -1102,28 +1101,7 @@ async def activate_google_ads_accounts(
             acct.is_active = True
             acct.sync_enabled = True
             if acct.historical_sync_status == "awaiting_selection":
-                acct.historical_sync_status = "pending"
-
-            # Create backfill job if none exists
-            existing_job = db.query(DataSyncJob).filter(
-                DataSyncJob.organization_id == org_id,
-                DataSyncJob.platform == "google_ads",
-                DataSyncJob.account_id == str(acct.customer_id),
-                DataSyncJob.status.in_(["pending", "running"]),
-            ).first()
-
-            if not existing_job:
-                job = DataSyncJob(
-                    organization_id=org_id,
-                    platform="google_ads",
-                    job_type="historical_backfill",
-                    account_id=str(acct.customer_id),
-                    status="pending",
-                    date_start=date.today() - timedelta(days=3 * 365),
-                    date_end=date.today(),
-                    worker_codebase="cpts",
-                )
-                db.add(job)
+                acct.historical_sync_status = None  # CPTS backend detects NULL and creates chunked backfill
 
             activated.append({
                 "customer_id": acct.customer_id,
@@ -1568,25 +1546,8 @@ async def salesforce_callback(
 
     logger.info(f"Salesforce OAuth connected for org {org_id}: {instance_url}")
 
-    # Create backfill job for Salesforce data pull
-    existing_job = db.query(DataSyncJob).filter(
-        DataSyncJob.organization_id == org_id,
-        DataSyncJob.platform == "salesforce",
-        DataSyncJob.status.in_(["pending", "running"]),
-    ).first()
-    if not existing_job:
-        sf_job = DataSyncJob(
-            organization_id=org_id,
-            platform="salesforce",
-            job_type="historical_backfill",
-            account_id=instance_url,
-            status="pending",
-            date_start=date.today() - timedelta(days=3 * 365),
-            date_end=date.today(),
-            worker_codebase="cpts",
-        )
-        db.add(sf_job)
-        db.commit()
+    # CPTS backend detects accounts with historical_sync_status IS NULL
+    # and creates properly chunked backfill jobs with dynamic date detection
 
     # Redirect to connections page with success
     return RedirectResponse(
@@ -2011,24 +1972,8 @@ async def connect_ctm(
         conn.set_access_token(auth_token)
         db.add(conn)
 
-    # Create backfill job
-    existing_job = db.query(DataSyncJob).filter(
-        DataSyncJob.organization_id == org_id,
-        DataSyncJob.platform == "ctm",
-        DataSyncJob.status.in_(["pending", "running"]),
-    ).first()
-    if not existing_job:
-        job = DataSyncJob(
-            organization_id=org_id,
-            platform="ctm",
-            job_type="historical_backfill",
-            account_id=effective_account_id,
-            status="pending",
-            date_start=date.today() - timedelta(days=2 * 365),
-            date_end=date.today(),
-            worker_codebase="cpts",
-        )
-        db.add(job)
+    # CPTS backend detects accounts with historical_sync_status IS NULL
+    # and creates properly chunked backfill jobs with dynamic date detection
 
     db.commit()
     logger.info(f"CTM connected for user: {current_user.id}, org: {org_id}")
@@ -2622,34 +2567,12 @@ async def select_meta_ad_account(
             meta_account.is_active = True
             meta_account.sync_enabled = True
 
-        # Create DataSyncJob for historical backfill
-        existing_job = db.query(DataSyncJob).filter(
-            DataSyncJob.organization_id == org_id,
-            DataSyncJob.platform == "meta_ads",
-            DataSyncJob.account_id == account_id,
-            DataSyncJob.status.in_(["pending", "running"]),
-        ).first()
-
-        backfill_created = False
-        if not existing_job:
-            backfill_job = DataSyncJob(
-                organization_id=org_id,
-                platform="meta_ads",
-                job_type="historical_backfill",
-                account_id=account_id,
-                status="pending",
-                date_start=date.today() - timedelta(days=37 * 30),
-                date_end=date.today(),
-                worker_codebase="meta_pipeline",
-            )
-            db.add(backfill_job)
-            backfill_created = True
-            logger.info(f"Created historical backfill job for Meta account {account_id}, org {org_id}")
+        # Meta pipeline detects accounts with historical_sync_status IS NULL
+        # and creates properly chunked backfill jobs with dynamic date detection
 
         results.append({
             "account_id": account_id,
             "account_name": account_name,
-            "backfill_triggered": backfill_created,
         })
 
     db.commit()
@@ -2671,8 +2594,8 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
     Background task: discover Google Ads accounts via MCC hierarchy traversal.
 
     After OAuth, lists all accessible customer accounts and stores them
-    in organization_google_ads_accounts. Creates data_sync_jobs for
-    historical backfill of each discovered account.
+    in organization_google_ads_accounts. For reconnected active accounts,
+    resets historical_sync_status so CPTS backend re-creates backfill jobs.
 
     Args:
         organization_id: The org to discover accounts for.
@@ -2891,27 +2814,10 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
 
             db.flush()
 
-            # Only create backfill jobs for already-activated accounts (reconnect)
+            # For reconnected active accounts, reset historical_sync_status so
+            # CPTS backend re-detects and creates properly chunked backfill jobs
             if existing.is_active:
-                existing_job = db.query(DataSyncJob).filter(
-                    DataSyncJob.organization_id == organization_id,
-                    DataSyncJob.platform == "google_ads",
-                    DataSyncJob.account_id == str(acct["customer_id"]),
-                    DataSyncJob.status.in_(["pending", "running"]),
-                ).first()
-
-                if not existing_job:
-                    job = DataSyncJob(
-                        organization_id=organization_id,
-                        platform="google_ads",
-                        job_type="historical_backfill",
-                        account_id=str(acct["customer_id"]),
-                        status="pending",
-                        date_start=date.today() - timedelta(days=3 * 365),
-                        date_end=date.today(),
-                        worker_codebase="cpts",
-                    )
-                    db.add(job)
+                existing.historical_sync_status = None
 
         db.commit()
         logger.info(f"Google Ads discovery complete for org {organization_id}: {len(regular_accounts)} accounts stored")
@@ -3047,7 +2953,7 @@ def _discover_ga4_properties(organization_id: str, connection_id: str = None) ->
                     account_name=prop["account_name"],
                     is_active=True,
                     sync_enabled=True,
-                    historical_sync_status="pending",
+                    historical_sync_status=None,  # CPTS backend detects NULL and creates chunked backfill
                     oauth_connection_id=connection_id,
                 )
                 db.add(existing)
@@ -3058,27 +2964,6 @@ def _discover_ga4_properties(organization_id: str, connection_id: str = None) ->
                 existing.oauth_connection_id = connection_id
 
             db.flush()
-
-            # Create backfill job if none exists
-            existing_job = db.query(DataSyncJob).filter(
-                DataSyncJob.organization_id == organization_id,
-                DataSyncJob.platform == "ga4",
-                DataSyncJob.account_id == prop["property_id"],
-                DataSyncJob.status.in_(["pending", "running"]),
-            ).first()
-
-            if not existing_job:
-                job = DataSyncJob(
-                    organization_id=organization_id,
-                    platform="ga4",
-                    job_type="historical_backfill",
-                    account_id=prop["property_id"],
-                    status="pending",
-                    date_start=date.today() - timedelta(days=14 * 30),  # ~14 months
-                    date_end=date.today(),
-                    worker_codebase="cpts",
-                )
-                db.add(job)
 
         db.commit()
         logger.info(f"GA4 discovery complete for org {organization_id}: {len(discovered_properties)} properties stored")
