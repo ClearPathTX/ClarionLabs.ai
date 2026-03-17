@@ -183,6 +183,7 @@ class SaaSProfileResponse(BaseModel):
     first_name: Optional[str] = None
     last_name: Optional[str] = None
     role: str = "member"
+    is_email_verified: bool = True
     subscription_tier: str
     subscription_status: str
     trial_ends_at: Optional[datetime] = None
@@ -529,6 +530,14 @@ async def login(
             detail="Account is disabled"
         )
 
+    # Enforce email verification (HIPAA compliance)
+    if not user.is_email_verified:
+        logger.warning(f"SaaS login blocked - email not verified: user_id={user.id}")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Please verify your email address before logging in. Check your inbox for a verification link, or request a new one."
+        )
+
     # Update last login
     user.last_login = datetime.utcnow()
     db.commit()
@@ -627,9 +636,9 @@ async def resend_verification_email(
     """
     Resend email verification link.
 
-    Rate limited to prevent abuse. Generates a new token.
+    Rate limited to 3 per hour per email to prevent abuse. Generates a new token.
     """
-    logger.info(f"Resend verification email request for: {request.email}")
+    logger.info(f"Resend verification email request")
 
     # Find user in unified table
     user = db.query(User).filter(
@@ -638,12 +647,32 @@ async def resend_verification_email(
     ).first()
 
     if not user:
-        logger.info(f"Resend verification - email not found (silent): {request.email}")
+        logger.info(f"Resend verification - email not found (silent)")
         return {"message": "If the email exists, a verification link has been sent"}
 
     if user.is_email_verified:
-        logger.info(f"Resend verification - already verified: {request.email}")
         return {"message": "Email is already verified"}
+
+    # Rate limit: max 3 resend requests per hour per user (via Redis)
+    try:
+        import redis as _redis
+        from app.core.config import settings as _settings
+        _rc = _redis.from_url(_settings.REDIS_URL, socket_connect_timeout=2, socket_timeout=2)
+        rate_key = f"resend_verify:{user.id}"
+        count = _rc.incr(rate_key)
+        if count == 1:
+            _rc.expire(rate_key, 3600)  # 1 hour TTL
+        if count > 3:
+            logger.warning(f"Resend verification rate limited: user_id={user.id} ({count} attempts)")
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many verification email requests. Please try again in an hour.",
+                headers={"Retry-After": str(_rc.ttl(rate_key))},
+            )
+    except HTTPException:
+        raise
+    except Exception:
+        pass  # Redis unavailable — allow the request (don't block verification)
 
     # Generate new verification token
     verification_token = secrets.token_urlsafe(32)
@@ -726,6 +755,7 @@ async def get_profile(
         first_name=current_user.first_name,
         last_name=current_user.last_name,
         role=user_role,
+        is_email_verified=current_user.is_email_verified,
         subscription_tier=org.subscription_tier if org else 'free',
         subscription_status=org.subscription_status if org else 'active',
         trial_ends_at=org.trial_ends_at if org else None,
