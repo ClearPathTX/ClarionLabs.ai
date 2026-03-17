@@ -98,7 +98,7 @@ if [[ "$SKIP_BUILD" == "false" ]]; then
     npm ci
     VITE_API_URL=$VITE_API_URL VITE_API_KEY=$VITE_API_KEY npm run build
     aws s3 sync dist/ "s3://$S3_BUCKET" --delete --region us-east-1
-    aws cloudfront create-invalidation --distribution-id "$CF_DISTRIBUTION" --paths "/index.html" --region us-east-1
+    aws cloudfront create-invalidation --distribution-id "$CF_DISTRIBUTION" --paths "/*" --region us-east-1
     cd ../..
     echo "--- Frontend deployed to S3 + CloudFront invalidated ---"
   fi

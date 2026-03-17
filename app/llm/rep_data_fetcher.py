@@ -5,7 +5,7 @@ Queries rep_daily_stats and dialer_call_attempts tables to provide
 rep performance data for Claude analysis. Follows GA4DataFetcher pattern.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -39,7 +39,7 @@ class RepDataFetcher:
         """
         try:
             if not end_date:
-                end_date = datetime.utcnow()
+                end_date = datetime.now(timezone.utc)
             if not start_date:
                 start_date = end_date - timedelta(days=30)
 
@@ -159,7 +159,7 @@ class RepDataFetcher:
         """
         try:
             if not end_date:
-                end_date = datetime.utcnow()
+                end_date = datetime.now(timezone.utc)
             if not start_date:
                 start_date = end_date - timedelta(days=30)
 
@@ -231,7 +231,7 @@ class RepDataFetcher:
         """
         try:
             if not end_date:
-                end_date = datetime.utcnow()
+                end_date = datetime.now(timezone.utc)
             if not start_date:
                 start_date = end_date - timedelta(days=30)
 
@@ -343,7 +343,7 @@ class RepDataFetcher:
         """
         try:
             if not end_date:
-                end_date = datetime.utcnow()
+                end_date = datetime.now(timezone.utc)
             if not start_date:
                 start_date = end_date - timedelta(days=30)
 

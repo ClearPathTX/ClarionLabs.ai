@@ -1,7 +1,7 @@
 """
 Smart Query Parser - Claude-powered query parsing for advertising analytics.
 
-Uses Claude (haiku model for speed) to extract structured data from natural language
+Uses Claude (sonnet model via settings.ANTHROPIC_MODEL) to extract structured data from natural language
 queries with high accuracy, including handling typos, slang, and complex patterns.
 
 Platform-agnostic: Works for both Google Ads and Meta Ads queries.
@@ -559,8 +559,8 @@ class SmartQueryParser:
         """
         self.client = anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY)
         self.platform = platform.lower()
-        # Use haiku for speed (claude-haiku-4-5 replaces deprecated claude-3-5-haiku)
-        self.model = "claude-haiku-4-5-20251001"
+        # Use the project's default model (sonnet) for better conversational query understanding
+        self.model = settings.ANTHROPIC_MODEL
 
     @property
     def timeout(self) -> float:

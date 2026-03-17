@@ -100,6 +100,10 @@ class MetaAttributionFetcherMixin:
                 MetaAdsInsightsDaily.date <= end_date,
                 MetaAdsInsightsDaily.campaign_id.in_(lead_campaign_ids),
             )
+            if getattr(self, 'organization_id', None):
+                spend_query = spend_query.filter(
+                    MetaAdsInsightsDaily.organization_id == self.organization_id
+                )
             spend_query = spend_query.group_by(MetaAdsInsightsDaily.campaign_id)
             spend_map = {r[0]: r for r in spend_query.all()}
 
@@ -217,6 +221,10 @@ class MetaAttributionFetcherMixin:
                 MetaAdsInsightsDaily.date <= end_date,
                 MetaAdsInsightsDaily.ad_id.in_(ad_ids),
             )
+            if getattr(self, 'organization_id', None):
+                spend_query = spend_query.filter(
+                    MetaAdsInsightsDaily.organization_id == self.organization_id
+                )
             spend_query = spend_query.group_by(MetaAdsInsightsDaily.ad_id)
             spend_map = {r[0]: float(r[1]) for r in spend_query.all()}
 

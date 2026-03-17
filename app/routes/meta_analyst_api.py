@@ -14,7 +14,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
 from typing import Optional, List, Dict, Any, Tuple
-from datetime import datetime
+from datetime import datetime, timezone
 from loguru import logger
 import json
 import re
@@ -726,8 +726,8 @@ async def _fetch_call_notes_insights(
             )
             logger.info(f"✓ Found {len(rag_clusters)} semantic clusters")
 
-        except Exception as e:
-            logger.warning(f"RAG enrichment failed (non-fatal): {str(e)}")
+        except Exception:
+            logger.exception("RAG enrichment failed (non-fatal)")
             # Continue without RAG results if they fail
 
         # Build context for Claude - include comprehensive call notes analytics data
@@ -879,13 +879,11 @@ NEVER:
                 "time_period_days": days,
                 "analysis_type": "call_notes"
             },
-            "timestamp": datetime.utcnow().isoformat()
+            "timestamp": datetime.now(timezone.utc).isoformat()
         }
 
-    except Exception as e:
-        logger.error(f"Error fetching call notes insights: {type(e).__name__}: {str(e)}")
-        import traceback
-        logger.error(f"Traceback: {traceback.format_exc()}")
+    except Exception:
+        logger.exception("Error fetching call notes insights")
         raise
 
 
@@ -1144,7 +1142,7 @@ async def get_account_summary(
 
         fetcher = MetaDataFetcher(marketing_db)
 
-        end_date = datetime.utcnow()
+        end_date = datetime.now(timezone.utc)
         start_date = end_date - timedelta(days=days)
 
         data = fetcher.fetch_comprehensive_data(
@@ -1285,7 +1283,8 @@ async def analyze_creative(
     try:
         logger.info(f"Creative analysis request from user {current_user.id} ({current_user.user_type})")
 
-        analyzer = CreativeAnalyzer()
+        industry = ctx.organization.industry or "behavioral health"
+        analyzer = CreativeAnalyzer(industry=industry)
         result = await asyncio.to_thread(
             analyzer.analyze_creative,
             s3_path=request.s3_path,
@@ -1345,7 +1344,8 @@ async def compare_creatives(
     try:
         logger.info(f"Creative comparison request from user {current_user.id}: {len(request.creatives)} creatives")
 
-        analyzer = CreativeAnalyzer()
+        industry = ctx.organization.industry or "behavioral health"
+        analyzer = CreativeAnalyzer(industry=industry)
         result = await asyncio.to_thread(analyzer.compare_creatives, request.creatives)
 
         if "error" in result:
@@ -1394,7 +1394,8 @@ async def quick_score_creative(
     try:
         logger.info(f"Quick score request for {request.account_id}/{request.image_hash}")
 
-        analyzer = CreativeAnalyzer()
+        industry = ctx.organization.industry or "behavioral health"
+        analyzer = CreativeAnalyzer(industry=industry)
         result = await asyncio.to_thread(
             analyzer.quick_score,
             account_id=request.account_id,
@@ -1713,7 +1714,7 @@ async def get_cross_platform_summary(
         fetcher_meta = MetaDataFetcher(marketing_db)
         matcher = FacilityMatcher(marketing_db)
 
-        end_date = datetime.utcnow()
+        end_date = datetime.now(timezone.utc)
         start_date = end_date - timedelta(days=days)
 
         # For SaaS users, get their connected Meta accounts
