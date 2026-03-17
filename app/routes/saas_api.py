@@ -256,6 +256,12 @@ class OAuthUrlResponse(BaseModel):
     auth_url: str
 
 
+class GoogleAdsAccountSelectionRequest(BaseModel):
+    """Request to activate selected Google Ads accounts for syncing."""
+    account_ids: List[int]  # Google Ads customer_id values to activate
+    connection_id: Optional[str] = None
+
+
 # =============================================================================
 # Background Email Helpers
 # =============================================================================
@@ -1035,6 +1041,130 @@ async def google_ads_callback(
     return RedirectResponse(
         url=f"{settings.FRONTEND_URL}/saas/connections?google_ads=connected"
     )
+
+
+@router.get("/google-ads/accounts/discovered")
+async def get_discovered_google_ads_accounts(
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Return all discovered Google Ads accounts for the user's organization.
+    Used by the frontend account picker after OAuth discovery completes.
+    """
+    org_id = _get_user_org_id(current_user.id, db)
+
+    accounts = db.query(OrganizationGoogleAdsAccount).filter(
+        OrganizationGoogleAdsAccount.organization_id == org_id,
+    ).order_by(OrganizationGoogleAdsAccount.customer_name).all()
+
+    return [
+        {
+            "id": str(acct.id),
+            "customer_id": acct.customer_id,
+            "customer_name": acct.customer_name,
+            "is_active": acct.is_active,
+            "sync_enabled": acct.sync_enabled,
+            "is_manager_account": acct.is_manager_account if hasattr(acct, 'is_manager_account') else False,
+            "historical_sync_status": acct.historical_sync_status,
+        }
+        for acct in accounts
+    ]
+
+
+@router.post("/google-ads/accounts/activate")
+async def activate_google_ads_accounts(
+    request: GoogleAdsAccountSelectionRequest,
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Activate selected Google Ads accounts for data syncing.
+    Called after the user picks which accounts to connect from the discovery results.
+    Creates DataSyncJob backfill records for each activated account.
+    """
+    org_id = _get_user_org_id(current_user.id, db)
+
+    if not request.account_ids:
+        raise HTTPException(status_code=400, detail="No accounts selected")
+
+    # Get all discovered accounts for this org
+    all_accounts = db.query(OrganizationGoogleAdsAccount).filter(
+        OrganizationGoogleAdsAccount.organization_id == org_id,
+    ).all()
+
+    activated = []
+    for acct in all_accounts:
+        if acct.customer_id in request.account_ids:
+            # Activate selected accounts
+            acct.is_active = True
+            acct.sync_enabled = True
+            if acct.historical_sync_status == "awaiting_selection":
+                acct.historical_sync_status = "pending"
+
+            # Create backfill job if none exists
+            existing_job = db.query(DataSyncJob).filter(
+                DataSyncJob.organization_id == org_id,
+                DataSyncJob.platform == "google_ads",
+                DataSyncJob.account_id == str(acct.customer_id),
+                DataSyncJob.status.in_(["pending", "running"]),
+            ).first()
+
+            if not existing_job:
+                job = DataSyncJob(
+                    organization_id=org_id,
+                    platform="google_ads",
+                    job_type="historical_backfill",
+                    account_id=str(acct.customer_id),
+                    status="pending",
+                    date_start=date.today() - timedelta(days=3 * 365),
+                    date_end=date.today(),
+                    worker_codebase="cpts",
+                )
+                db.add(job)
+
+            activated.append({
+                "customer_id": acct.customer_id,
+                "customer_name": acct.customer_name,
+            })
+        else:
+            # Deactivate unselected accounts
+            acct.is_active = False
+            acct.sync_enabled = False
+
+    # Update the connection display info
+    if request.connection_id:
+        conn = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.id == request.connection_id,
+            OrganizationOAuthConnection.organization_id == org_id,
+        ).first()
+    else:
+        conn = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.organization_id == org_id,
+            OrganizationOAuthConnection.service == "google_ads",
+            OrganizationOAuthConnection.is_connected == True,
+        ).first()
+
+    if conn:
+        if len(activated) == 1:
+            conn.account_id = str(activated[0]["customer_id"])
+            conn.account_name = activated[0]["customer_name"]
+        elif len(activated) > 1:
+            conn.account_name = f"{len(activated)} accounts selected"
+        if not conn.label or conn.label in [conn.account_name, f"{len(all_accounts)} accounts"]:
+            conn.label = conn.account_name
+
+    db.commit()
+
+    # Update discovery status to completed
+    _set_discovery_status(org_id, "google_ads", "completed", accounts_found=len(activated))
+
+    logger.info(f"Google Ads accounts activated for org {org_id}: {len(activated)} accounts")
+    return {
+        "message": f"{len(activated)} account(s) activated for syncing",
+        "activated": len(activated),
+        "accounts": activated,
+    }
 
 
 @router.get("/oauth/ga4/authorize", response_model=OAuthUrlResponse)
@@ -2660,15 +2790,19 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
 
         logger.info(f"Google Ads discovery: found {len(regular_accounts)} accounts for org {organization_id}")
 
-        # Step 4: Upsert accounts and create backfill jobs
-        # Store account info on the connection record for display
+        # Step 4: Upsert accounts — store as inactive for user selection
+        # Also store MCC info for display on the connection record
+        all_top_level = []  # Track top-level accessible accounts (MCCs + standalone)
+        for resource_name in resource_names:
+            cid = resource_name.split("/")[-1]
+            all_top_level.append(cid)
+
         if oauth_conn and mcc_id:
             oauth_conn.account_id = mcc_id
             oauth_conn.account_name = mcc_name or f"MCC {mcc_id}"
             if not oauth_conn.label:
                 oauth_conn.label = oauth_conn.account_name
         elif oauth_conn and len(regular_accounts) == 1:
-            # Single regular account (no MCC) — use it for display
             oauth_conn.account_id = str(regular_accounts[0]["customer_id"])
             oauth_conn.account_name = regular_accounts[0]["customer_name"]
             if not oauth_conn.label:
@@ -2677,6 +2811,12 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
             oauth_conn.account_name = f"{len(regular_accounts)} accounts"
             if not oauth_conn.label:
                 oauth_conn.label = oauth_conn.account_name
+
+        # Check if any accounts were previously activated (reconnect scenario)
+        has_previously_activated = db.query(OrganizationGoogleAdsAccount).filter(
+            OrganizationGoogleAdsAccount.organization_id == organization_id,
+            OrganizationGoogleAdsAccount.is_active == True,
+        ).count() > 0
 
         for acct in regular_accounts:
             existing = db.query(OrganizationGoogleAdsAccount).filter(
@@ -2689,43 +2829,50 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
                     organization_id=organization_id,
                     customer_id=acct["customer_id"],
                     customer_name=acct["customer_name"],
-                    is_active=True,
-                    sync_enabled=True,
-                    historical_sync_status="pending",
+                    is_active=False,
+                    sync_enabled=False,
+                    historical_sync_status="awaiting_selection",
                     oauth_connection_id=connection_id,
                 )
                 db.add(existing)
             else:
                 existing.customer_name = acct["customer_name"]
-                existing.is_active = True
                 existing.oauth_connection_id = connection_id
+                # Preserve existing is_active/sync_enabled for reconnections
 
             db.flush()
 
-            # Create backfill job if none exists
-            existing_job = db.query(DataSyncJob).filter(
-                DataSyncJob.organization_id == organization_id,
-                DataSyncJob.platform == "google_ads",
-                DataSyncJob.account_id == str(acct["customer_id"]),
-                DataSyncJob.status.in_(["pending", "running"]),
-            ).first()
+            # Only create backfill jobs for already-activated accounts (reconnect)
+            if existing.is_active:
+                existing_job = db.query(DataSyncJob).filter(
+                    DataSyncJob.organization_id == organization_id,
+                    DataSyncJob.platform == "google_ads",
+                    DataSyncJob.account_id == str(acct["customer_id"]),
+                    DataSyncJob.status.in_(["pending", "running"]),
+                ).first()
 
-            if not existing_job:
-                job = DataSyncJob(
-                    organization_id=organization_id,
-                    platform="google_ads",
-                    job_type="historical_backfill",
-                    account_id=str(acct["customer_id"]),
-                    status="pending",
-                    date_start=date.today() - timedelta(days=3 * 365),
-                    date_end=date.today(),
-                    worker_codebase="cpts",
-                )
-                db.add(job)
+                if not existing_job:
+                    job = DataSyncJob(
+                        organization_id=organization_id,
+                        platform="google_ads",
+                        job_type="historical_backfill",
+                        account_id=str(acct["customer_id"]),
+                        status="pending",
+                        date_start=date.today() - timedelta(days=3 * 365),
+                        date_end=date.today(),
+                        worker_codebase="cpts",
+                    )
+                    db.add(job)
 
         db.commit()
         logger.info(f"Google Ads discovery complete for org {organization_id}: {len(regular_accounts)} accounts stored")
-        _set_discovery_status(organization_id, "google_ads", "completed", accounts_found=len(regular_accounts))
+
+        # If reconnecting and accounts were previously activated, go straight to completed
+        # Otherwise, prompt user to select accounts
+        if has_previously_activated:
+            _set_discovery_status(organization_id, "google_ads", "completed", accounts_found=len(regular_accounts))
+        else:
+            _set_discovery_status(organization_id, "google_ads", "pending_selection", accounts_found=len(regular_accounts))
 
     except Exception as e:
         logger.error(f"Google Ads discovery failed for org {organization_id}: {e}", exc_info=True)

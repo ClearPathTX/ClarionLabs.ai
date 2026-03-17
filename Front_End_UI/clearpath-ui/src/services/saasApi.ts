@@ -289,11 +289,21 @@ export interface TenantConnectionHealthResponse {
 }
 
 export interface DiscoveryPlatformStatus {
-  status: 'idle' | 'discovering' | 'completed' | 'failed'
+  status: 'idle' | 'discovering' | 'completed' | 'failed' | 'pending_selection'
   platform: string
   accounts_found?: number
   error?: string
   updated_at?: string
+}
+
+export interface DiscoveredGoogleAdsAccount {
+  id: string
+  customer_id: number
+  customer_name: string | null
+  is_active: boolean
+  sync_enabled: boolean
+  is_manager_account: boolean
+  historical_sync_status: string | null
 }
 
 export interface DiscoveryStatusResponse {
@@ -910,6 +920,43 @@ class SaaSApiService {
     const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/sync/discovery-status${params}`)
     if (!response.ok) {
       throw new Error('Failed to fetch discovery status')
+    }
+    return response.json()
+  }
+
+  // ===========================================================================
+  // Google Ads Account Selection
+  // ===========================================================================
+
+  /**
+   * Get all discovered Google Ads accounts for the org (after OAuth discovery).
+   */
+  async getDiscoveredGoogleAdsAccounts(): Promise<DiscoveredGoogleAdsAccount[]> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/google-ads/accounts/discovered`)
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to fetch discovered accounts' }))
+      throw new Error(error.detail || 'Failed to fetch discovered accounts')
+    }
+    return response.json()
+  }
+
+  /**
+   * Activate selected Google Ads accounts for syncing.
+   */
+  async activateGoogleAdsAccounts(
+    accountIds: number[],
+    connectionId?: string,
+  ): Promise<{ message: string; activated: number; accounts: Array<{ customer_id: number; customer_name: string }> }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/google-ads/accounts/activate`, {
+      method: 'POST',
+      body: JSON.stringify({
+        account_ids: accountIds,
+        connection_id: connectionId,
+      }),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to activate accounts' }))
+      throw new Error(error.detail || 'Failed to activate accounts')
     }
     return response.json()
   }
