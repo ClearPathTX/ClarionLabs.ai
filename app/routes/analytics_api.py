@@ -17,7 +17,8 @@ from app.models.sqlalchemy_models import (
     AdGroupPerformance,
     CallLevelData,
     CampaignPerformance,
-    KeywordPerformance
+    GoogleAdsCampaign,
+    KeywordPerformance,
 )
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -125,6 +126,9 @@ class CampaignInfo(BaseModel):
     bid_strategy_type: Optional[str] = None
     start_date: Optional[str] = None
     optimization_score: Optional[float] = None
+    serving_status: Optional[str] = None
+    advertising_channel_type: Optional[str] = None
+    target_roas: Optional[float] = None
 
 
 class CampaignKPIs(BaseModel):
@@ -750,31 +754,59 @@ async def get_campaigns(
             end_date = (datetime.now() - timedelta(days=1)).replace(hour=23, minute=59, second=59, microsecond=999999)
             start_date = (end_date - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
 
-        # Aggregate from CampaignPerformance (more comprehensive than AdGroupPerformance)
-        query = db.query(
-            CampaignPerformance.campaign_id,
-            func.max(CampaignPerformance.campaign_name).label('campaign_name'),
-            func.max(CampaignPerformance.campaign_status).label('campaign_status'),
+        # Use GoogleAdsCampaign as the base (shows ALL campaigns including
+        # zero-activity ones), LEFT JOIN CampaignPerformance for metrics.
+        # Build a performance subquery first to aggregate metrics per campaign.
+        perf_filters = [
+            CampaignPerformance.organization_id == ctx.org_id,
+        ]
+        if start_date and end_date:
+            perf_filters.append(CampaignPerformance.date >= start_date)
+            perf_filters.append(CampaignPerformance.date <= end_date)
+        if campaign_id_list:
+            perf_filters.append(
+                CampaignPerformance.campaign_id.in_(campaign_id_list)
+            )
+
+        perf_sub = db.query(
+            CampaignPerformance.campaign_id.label('perf_campaign_id'),
             func.sum(CampaignPerformance.impressions).label('impressions'),
             func.sum(CampaignPerformance.clicks).label('clicks'),
             func.sum(CampaignPerformance.cost_micros).label('total_cost_micros'),
             func.sum(CampaignPerformance.conversions).label('conversions'),
-            func.avg(CampaignPerformance.roas).label('roas')
+            func.avg(CampaignPerformance.roas).label('roas'),
         ).filter(
-            CampaignPerformance.organization_id == ctx.org_id
+            *perf_filters
+        ).group_by(
+            CampaignPerformance.campaign_id
+        ).subquery()
+
+        # Main query: catalog LEFT JOIN performance
+        query = db.query(
+            GoogleAdsCampaign.campaign_id,
+            GoogleAdsCampaign.campaign_name,
+            GoogleAdsCampaign.campaign_status,
+            GoogleAdsCampaign.serving_status,
+            GoogleAdsCampaign.advertising_channel_type,
+            GoogleAdsCampaign.bidding_strategy_type,
+            GoogleAdsCampaign.campaign_budget_amount_micros,
+            GoogleAdsCampaign.target_roas,
+            perf_sub.c.impressions,
+            perf_sub.c.clicks,
+            perf_sub.c.total_cost_micros,
+            perf_sub.c.conversions,
+            perf_sub.c.roas,
+        ).outerjoin(
+            perf_sub,
+            GoogleAdsCampaign.campaign_id == perf_sub.c.perf_campaign_id,
+        ).filter(
+            GoogleAdsCampaign.organization_id == ctx.org_id,
         )
 
-        # Only apply date filter if dates are set
-        if start_date and end_date:
-            query = query.filter(
-                CampaignPerformance.date >= start_date,
-                CampaignPerformance.date <= end_date
-            )
-
         if campaign_id_list:
-            query = query.filter(CampaignPerformance.campaign_id.in_(campaign_id_list))
-
-        query = query.group_by(CampaignPerformance.campaign_id)
+            query = query.filter(
+                GoogleAdsCampaign.campaign_id.in_(campaign_id_list)
+            )
 
         campaigns = query.all()
 
@@ -791,10 +823,22 @@ async def get_campaigns(
             # Calculate accurate CTR from totals (not average of daily CTRs)
             accurate_ctr = (clicks / impressions) if impressions > 0 else 0.0
 
+            # Daily budget from catalog (micros -> dollars)
+            daily_budget = (
+                float(campaign.campaign_budget_amount_micros) / 1_000_000.0
+                if campaign.campaign_budget_amount_micros
+                else None
+            )
+
             results.append({
                 "campaign_id": campaign.campaign_id,
                 "campaign_name": campaign.campaign_name or "Unknown",
                 "status": campaign.campaign_status or "UNKNOWN",
+                "serving_status": campaign.serving_status,
+                "advertising_channel_type": campaign.advertising_channel_type,
+                "bidding_strategy_type": campaign.bidding_strategy_type,
+                "daily_budget": daily_budget,
+                "target_roas": campaign.target_roas,
                 "impressions": impressions,
                 "clicks": clicks,
                 "ctr": accurate_ctr,
@@ -802,7 +846,7 @@ async def get_campaigns(
                 "conversions": conversions,
                 "cost_per_conversion": cost_per_conversion,
                 "conversion_rate": (conversions / clicks) if clicks > 0 else 0,
-                "roas": float(campaign.roas or 0)
+                "roas": float(campaign.roas or 0),
             })
 
         # Cache the result for 10 minutes
@@ -948,34 +992,61 @@ async def get_campaign_details(
             start_date = (end_date - timedelta(days=days)).replace(hour=0, minute=0, second=0, microsecond=0)
 
         # ============================================
-        # 1. CAMPAIGN INFO
+        # 1. CAMPAIGN INFO — prefer catalog, fallback to performance tables
         # ============================================
-        # Try CampaignPerformance first (more comprehensive), fallback to AdGroupPerformance
-        campaign_data = db.query(CampaignPerformance).filter(
-            CampaignPerformance.organization_id == ctx.org_id,
-            CampaignPerformance.campaign_id == campaign_id
+        catalog_entry = db.query(GoogleAdsCampaign).filter(
+            GoogleAdsCampaign.organization_id == ctx.org_id,
+            GoogleAdsCampaign.campaign_id == campaign_id,
         ).first()
 
-        if not campaign_data:
-            # Fallback to AdGroupPerformance for older campaigns
-            campaign_data = db.query(AdGroupPerformance).filter(
-                AdGroupPerformance.organization_id == ctx.org_id,
-                AdGroupPerformance.campaign_id == campaign_id
+        if catalog_entry:
+            budget_dollars = (
+                float(catalog_entry.campaign_budget_amount_micros) / 1_000_000
+                if catalog_entry.campaign_budget_amount_micros
+                else None
+            )
+            campaign_info = CampaignInfo(
+                campaign_id=campaign_id,
+                campaign_name=catalog_entry.campaign_name or "Unknown Campaign",
+                status=catalog_entry.campaign_status or "UNKNOWN",
+                campaign_type=catalog_entry.advertising_channel_type,
+                budget_amount=budget_dollars,
+                bid_strategy_type=catalog_entry.bidding_strategy_type,
+                start_date=catalog_entry.start_date,
+                optimization_score=catalog_entry.optimization_score,
+                serving_status=catalog_entry.serving_status,
+                advertising_channel_type=catalog_entry.advertising_channel_type,
+                target_roas=catalog_entry.target_roas,
+            )
+        else:
+            # Fallback: try performance tables for campaigns not yet in catalog
+            campaign_data = db.query(CampaignPerformance).filter(
+                CampaignPerformance.organization_id == ctx.org_id,
+                CampaignPerformance.campaign_id == campaign_id,
             ).first()
 
-        if not campaign_data:
-            raise HTTPException(status_code=404, detail=f"Campaign {campaign_id} not found")
+            if not campaign_data:
+                campaign_data = db.query(AdGroupPerformance).filter(
+                    AdGroupPerformance.organization_id == ctx.org_id,
+                    AdGroupPerformance.campaign_id == campaign_id,
+                ).first()
 
-        campaign_info = CampaignInfo(
-            campaign_id=campaign_id,
-            campaign_name=campaign_data.campaign_name or "Unknown Campaign",
-            status=getattr(campaign_data, 'campaign_status', 'Active'),  # Get status if available
-            campaign_type=getattr(campaign_data, 'campaign_type', None),
-            budget_amount=getattr(campaign_data, 'campaign_budget_amount', None),
-            bid_strategy_type=getattr(campaign_data, 'bidding_strategy_type', None),
-            start_date=None,
-            optimization_score=getattr(campaign_data, 'optimization_score', None)
-        )
+            if not campaign_data:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Campaign {campaign_id} not found",
+                )
+
+            campaign_info = CampaignInfo(
+                campaign_id=campaign_id,
+                campaign_name=campaign_data.campaign_name or "Unknown Campaign",
+                status=getattr(campaign_data, 'campaign_status', 'Active'),
+                campaign_type=getattr(campaign_data, 'campaign_type', None),
+                budget_amount=getattr(campaign_data, 'campaign_budget_amount', None),
+                bid_strategy_type=getattr(campaign_data, 'bidding_strategy_type', None),
+                start_date=None,
+                optimization_score=getattr(campaign_data, 'optimization_score', None),
+            )
 
         # ============================================
         # 2. CAMPAIGN KPIs
