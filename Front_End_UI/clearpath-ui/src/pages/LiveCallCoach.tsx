@@ -97,6 +97,13 @@ export const LiveCallCoach = () => {
   const reconnectAttempts = useRef(0)
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [wsConnected, setWsConnected] = useState(false)
+  // Always-current handler ref — avoids stale closure in ws.onmessage
+  const handleServerMessageRef = useRef<((msg: Record<string, unknown>) => void) | null>(null)
+
+  // Audio capture
+  const audioStreamRef = useRef<MediaStream | null>(null)
+  const stopAudioRef = useRef<(() => void) | null>(null)
+  const currentCallIdRef = useRef<string | null>(null)
 
   // App state
   const [appState, setAppState] = useState<AppState>('idle')
@@ -105,10 +112,13 @@ export const LiveCallCoach = () => {
   const [callStartTime, setCallStartTime] = useState<Date | null>(null)
   const [callDuration, setCallDuration] = useState(0)
   const [endedDuration, setEndedDuration] = useState(0)
+  const [micActive, setMicActive] = useState(false)
+  const [micError, setMicError] = useState<string | null>(null)
 
   // Coaching
   const [coachingCards, setCoachingCards] = useState<CoachingCard[]>([])
   const coachingRef = useRef<HTMLDivElement>(null)
+  const [isProcessingTranscript, setIsProcessingTranscript] = useState(false)
 
   // Transcript
   const [transcript, setTranscript] = useState<TranscriptLine[]>([])
@@ -137,6 +147,81 @@ export const LiveCallCoach = () => {
     }
   }, [transcript])
 
+  // ─── Audio Capture ───────────────────────────────────────────────────────────
+
+  const stopMicCapture = useCallback(() => {
+    stopAudioRef.current?.()
+    stopAudioRef.current = null
+    audioStreamRef.current?.getTracks().forEach(t => t.stop())
+    audioStreamRef.current = null
+    setMicActive(false)
+  }, [])
+
+  const startMicCapture = useCallback((callId: string) => {
+    currentCallIdRef.current = callId
+    stopMicCapture() // clean up any previous session
+    setMicError(null)
+
+    navigator.mediaDevices.getUserMedia({ audio: true, video: false })
+      .then(stream => {
+        audioStreamRef.current = stream
+        setMicActive(true)
+
+        // Stream raw PCM16 at 24kHz via AudioWorklet → backend → OpenAI Realtime API (<1s latency)
+        // AudioWorklet runs on a dedicated audio thread — no main-thread blocking
+        const audioContext = new AudioContext({ sampleRate: 24000 })
+        audioContext.audioWorklet.addModule('/pcm-processor.js').then(() => {
+          const source = audioContext.createMediaStreamSource(stream)
+          const workletNode = new AudioWorkletNode(audioContext, 'pcm-processor')
+          let active = true
+
+          workletNode.port.onmessage = (event: MessageEvent<Float32Array>) => {
+            if (!active || wsRef.current?.readyState !== WebSocket.OPEN) return
+
+            const float32 = event.data
+
+            // Convert Float32 → Int16 PCM (OpenAI Realtime requires PCM16 at 24kHz)
+            const int16 = new Int16Array(float32.length)
+            for (let i = 0; i < float32.length; i++) {
+              const s = Math.max(-1, Math.min(1, float32[i]))
+              int16[i] = s < 0 ? s * 32768 : s * 32767
+            }
+
+            // Base64-encode the raw PCM16 bytes
+            const uint8 = new Uint8Array(int16.buffer)
+            let binary = ''
+            for (let i = 0; i < uint8.length; i++) {
+              binary += String.fromCharCode(uint8[i])
+            }
+
+            wsRef.current!.send(JSON.stringify({
+              type: 'audio_stream',
+              call_id: currentCallIdRef.current,
+              audio: btoa(binary),
+            }))
+          }
+
+          source.connect(workletNode)
+          workletNode.connect(audioContext.destination)
+
+          stopAudioRef.current = () => {
+            active = false
+            workletNode.disconnect()
+            source.disconnect()
+            audioContext.close()
+          }
+        }).catch(err => {
+          console.error('[LiveCoach] AudioWorklet load failed:', err)
+          setMicError('Audio processor failed to load — please refresh.')
+          audioContext.close()
+        })
+      })
+      .catch(err => {
+        console.warn('[LiveCoach] Mic access denied:', err)
+        setMicError('Mic blocked — click the lock icon in the address bar to allow microphone access.')
+      })
+  }, [stopMicCapture])
+
   // ─── WebSocket ──────────────────────────────────────────────────────────────
 
   const connect = useCallback(() => {
@@ -162,7 +247,7 @@ export const LiveCallCoach = () => {
       ws.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data)
-          handleServerMessage(msg)
+          handleServerMessageRef.current?.(msg)
         } catch {
           // ignore
         }
@@ -183,8 +268,7 @@ export const LiveCallCoach = () => {
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const scheduleReconnect = useCallback(() => {
-    if (reconnectAttempts.current >= 10) return
-    const delay = Math.min(1000 * 2 ** reconnectAttempts.current, 30000)
+    const delay = Math.min(1000 * 2 ** Math.min(reconnectAttempts.current, 8), 30000)
     reconnectAttempts.current += 1
     reconnectTimer.current = setTimeout(() => connect(), delay)
   }, [connect])
@@ -207,31 +291,74 @@ export const LiveCallCoach = () => {
     }
   }, [connect])
 
+  // Pre-grant mic permission on page load so no dialog interrupts a live call
+  useEffect(() => {
+    navigator.mediaDevices.getUserMedia({ audio: true, video: false })
+      .then(stream => {
+        // Permission granted — immediately stop the test stream, keep the grant
+        stream.getTracks().forEach(t => t.stop())
+        setMicError(null)
+      })
+      .catch(err => {
+        console.warn('[LiveCoach] Mic pre-grant failed:', err)
+        setMicError('Mic access required. Click the lock icon in the address bar → allow Microphone, then refresh.')
+      })
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
   // ─── Message Handler ────────────────────────────────────────────────────────
 
   const handleServerMessage = (msg: Record<string, unknown>) => {
+    console.log('[LiveCoach] WS message received:', msg.type, msg)
     const type = msg.type as string
 
     if (type === 'call_started') {
-      setCurrentCallId(msg.ctm_call_id as string)
+      const callId = msg.ctm_call_id as string
+      currentCallIdRef.current = callId
+      setCurrentCallId(callId)
       setCurrentLead((msg.lead as LeadInfo) || null)
       setCallStartTime(new Date())
       setCallDuration(0)
       setCoachingCards([])
       setTranscript([])
+      setIsProcessingTranscript(false)
       setAppState('live')
+      startMicCapture(callId)
     }
 
     if (type === 'call_ended') {
+      // Only end the UI for the call we're currently showing
+      if (currentCallIdRef.current && msg.ctm_call_id !== currentCallIdRef.current) {
+        console.log(`[LiveCoach] Ignoring call_ended for ${msg.ctm_call_id} — current call is ${currentCallIdRef.current}`)
+        return
+      }
       setEndedDuration(msg.duration_seconds as number || callDuration)
       setAppState('ended')
+      stopMicCapture()
+    }
+
+    if (type === 'processing_transcript') {
+      setIsProcessingTranscript(true)
+    }
+
+    if (type === 'transcript_ready') {
+      setIsProcessingTranscript(false)
+      const segs = (msg.segments as Array<{ speaker: string; speaker_name?: string; text: string }>) || []
+      const lines: TranscriptLine[] = segs.map((s, i) => ({
+        id: `post-${i}`,
+        speaker: s.speaker,
+        text: s.speaker_name ? `${s.speaker_name}: ${s.text}` : s.text,
+        timestamp: new Date().toISOString(),
+      }))
+      setTranscript(lines)
     }
 
     if (type === 'transcript_chunk') {
+      const speakerName = msg.speaker_name as string | undefined
+      const speaker = msg.speaker as string
       const line: TranscriptLine = {
         id: `${Date.now()}-${Math.random()}`,
-        speaker: msg.speaker as string,
-        text: msg.text as string,
+        speaker,
+        text: speakerName ? `${speakerName}: ${msg.text as string}` : msg.text as string,
         timestamp: msg.timestamp as string,
       }
       setTranscript(prev => [...prev.slice(-200), line])
@@ -252,6 +379,9 @@ export const LiveCallCoach = () => {
       setCoachingCards(prev => [...prev.slice(-19), card])
     }
   }
+
+  // Keep the ref pointing at the latest handler so ws.onmessage never goes stale
+  handleServerMessageRef.current = handleServerMessage
 
   // ─── Render ─────────────────────────────────────────────────────────────────
 
@@ -357,6 +487,14 @@ export const LiveCallCoach = () => {
             </div>
           </div>
 
+          {/* Mic error banner */}
+          {micError && (
+            <div className="flex items-center gap-2 px-6 py-2 bg-red-900/40 border-b border-red-500/30 text-red-300 text-sm">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              {micError}
+            </div>
+          )}
+
           {/* Main panels */}
           <div className="flex-1 flex overflow-hidden">
 
@@ -365,7 +503,14 @@ export const LiveCallCoach = () => {
               <div className="px-4 py-2 border-b border-gray-800 flex items-center gap-2">
                 <Brain className="w-4 h-4 text-cyan-400" />
                 <span className="text-sm font-medium text-gray-300">AI Coaching</span>
-                <span className="ml-auto text-xs text-gray-500">{coachingCards.length} suggestions</span>
+                {isProcessingTranscript ? (
+                  <span className="ml-auto text-xs text-cyan-400 flex items-center gap-1">
+                    <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
+                    Transcribing...
+                  </span>
+                ) : (
+                  <span className="ml-auto text-xs text-gray-500">{coachingCards.length} suggestions</span>
+                )}
               </div>
 
               <div
@@ -416,8 +561,17 @@ export const LiveCallCoach = () => {
             {/* Right — Live transcript */}
             <div className="w-80 flex flex-col shrink-0">
               <div className="px-4 py-2 border-b border-gray-800 flex items-center gap-2">
-                <Mic className="w-4 h-4 text-gray-400" />
+                <Mic className={`w-4 h-4 ${micActive ? 'text-red-400' : 'text-gray-400'}`} />
                 <span className="text-sm font-medium text-gray-300">Live Transcript</span>
+                {micActive && (
+                  <span className="ml-auto flex items-center gap-1 text-xs text-red-400">
+                    <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse" />
+                    Mic on
+                  </span>
+                )}
+                {micError && (
+                  <span className="ml-auto text-xs text-red-400">Mic blocked</span>
+                )}
               </div>
 
               <div
@@ -425,9 +579,10 @@ export const LiveCallCoach = () => {
                 className="flex-1 overflow-y-auto p-3 space-y-2"
               >
                 {transcript.length === 0 ? (
-                  <p className="text-xs text-gray-600 text-center mt-4">
-                    Transcript will appear here...
-                  </p>
+                  <div className="text-center mt-4 space-y-1">
+                    <p className="text-xs text-gray-500">Fetching live transcript from CTM...</p>
+                    <p className="text-xs text-gray-600">Both sides will appear here (~8s delay)</p>
+                  </div>
                 ) : (
                   transcript.map(line => {
                     const isCaller = line.speaker === 'caller' || line.speaker === 'unknown'
@@ -461,9 +616,16 @@ export const LiveCallCoach = () => {
           </div>
           <div>
             <h2 className="text-2xl font-semibold text-gray-200 mb-1">Call Ended</h2>
-            <p className="text-gray-500 text-sm">
-              Duration: {formatDuration(endedDuration)} · {coachingCards.length} coaching tips · {transcript.length} transcript lines
-            </p>
+            {isProcessingTranscript ? (
+              <p className="text-cyan-400 text-sm flex items-center gap-2 justify-center">
+                <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
+                Transcribing call — coaching card coming shortly...
+              </p>
+            ) : (
+              <p className="text-gray-500 text-sm">
+                Duration: {formatDuration(endedDuration)} · {coachingCards.length} coaching tips · {transcript.length} transcript lines
+              </p>
+            )}
           </div>
 
           {/* Summary of coaching cards */}
