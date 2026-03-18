@@ -351,7 +351,7 @@ async def live_coach_ws(websocket: WebSocket, token: str = Query(...)):
 
     # Resolve this rep's CTM agent_id via email lookup
     email = _get_user_email(user_id)
-    ctm_agent_id = _lookup_ctm_agent_id_by_email(email) if email else None
+    ctm_agent_id = await _lookup_ctm_agent_id_by_email(email) if email else None
     if ctm_agent_id:
         _agent_to_rep[ctm_agent_id] = user_id
         logger.info(f"[LiveCoach] Rep {user_id} ({email}) mapped to CTM agent {ctm_agent_id}")

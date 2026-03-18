@@ -152,8 +152,16 @@ if os.getenv("ENABLE_INTERNAL_METRICS", "false").lower() in ("true", "1"):
 
 
 @app.on_event("startup")
-async def startup_pii_encryption_check():
-    """Validate PII encryption keys are configured in production."""
+async def startup_encryption_checks():
+    """Validate encryption keys are configured in production."""
+    try:
+        from app.core.encryption import require_encryption_in_production
+        require_encryption_in_production()
+        logger.info("[STARTUP] OAuth encryption configuration validated")
+    except RuntimeError as e:
+        logger.critical(f"[STARTUP] OAuth encryption check FAILED: {e}")
+        raise
+
     try:
         from app.core.pii_encryption import require_pii_encryption_in_production
         require_pii_encryption_in_production()
@@ -287,6 +295,13 @@ async def health_check():
         health_status["checks"]["redis"] = "healthy"
     except Exception:
         health_status["checks"]["redis"] = "degraded"
+
+    # Encryption check
+    try:
+        from app.core.encryption import is_encryption_enabled
+        health_status["checks"]["encryption"] = "healthy" if is_encryption_enabled() else "degraded"
+    except Exception:
+        health_status["checks"]["encryption"] = "degraded"
 
     # Overall status: degraded if any check is degraded
     if any(v == "degraded" for v in health_status["checks"].values()):

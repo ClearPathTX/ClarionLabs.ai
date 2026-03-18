@@ -100,6 +100,15 @@ _REG_PAYLOAD = {
 }
 
 
+def _extract_verification_token(client):
+    """Extract verification token from the mocked email service's last call."""
+    call_args = client._mock_email.send_verification_email.call_args
+    return call_args.kwargs.get(
+        "verification_token",
+        call_args[1].get("verification_token") if len(call_args) > 1 else None,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
@@ -203,7 +212,18 @@ class TestAuthHappyPath:
         body = resp.json()
         assert body["verified"] is True
 
+    def test_login_blocked_without_verification(self, client, registered_user):
+        """Login should fail with 403 if email is not verified."""
+        resp = client.post("/saas/login", json={
+            "email": registered_user["email"],
+            "password": registered_user["password"],
+        })
+        assert resp.status_code == 403
+        assert "verify your email" in resp.json()["detail"].lower()
+
     def test_login_success(self, client, registered_user):
+        # Must verify email before login
+        client.post("/saas/verify-email", json={"token": registered_user["verification_token"]})
         resp = client.post("/saas/login", json={
             "email": registered_user["email"],
             "password": registered_user["password"],
@@ -472,6 +492,10 @@ class TestAuthSecurity:
         reg = client.post("/saas/register", json=_REG_PAYLOAD)
         assert reg.status_code == 201
         reg_data = reg.json()
+
+        # Verify email before login
+        vtoken = _extract_verification_token(client)
+        client.post("/saas/verify-email", json={"token": vtoken})
 
         # Login again to create a second refresh token
         login = client.post("/saas/login", json={

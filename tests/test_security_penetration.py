@@ -243,6 +243,24 @@ def _register_user(client, email="test@example.com"):
     return resp.json()
 
 
+def _extract_verification_token(client):
+    """Extract verification token from the mocked email service's last call."""
+    call_args = client._mock_email.send_verification_email.call_args
+    return call_args.kwargs.get(
+        "verification_token",
+        call_args[1].get("verification_token") if len(call_args) > 1 else None,
+    )
+
+
+def _register_and_verify(client, email="test@example.com", password="SecurePass123!"):
+    """Register a user, verify email, return response data."""
+    data = _register_user(client, email)
+    token = _extract_verification_token(client)
+    if token:
+        client.post("/saas/verify-email", json={"token": token})
+    return data
+
+
 # =====================================================================
 # 1. SQL Injection Tests
 # =====================================================================
@@ -450,7 +468,7 @@ class TestCSRFProtection:
 
     def test_no_session_cookies_set_on_login(self, client, seed_orgs):
         """API should use Bearer token auth, not cookie-based sessions."""
-        data = _register_user(client, "csrf-test@example.com")
+        data = _register_and_verify(client, "csrf-test@example.com")
         login = client.post("/saas/login", json={
             "email": "csrf-test@example.com",
             "password": "SecurePass123!",
@@ -950,7 +968,7 @@ class TestTokenRevocation:
 
     def test_logout_revokes_all_refresh_tokens(self, client, seed_orgs):
         """Logout should revoke ALL refresh tokens for the user."""
-        data = _register_user(client, "revoke-all@example.com")
+        data = _register_and_verify(client, "revoke-all@example.com")
 
         # Login again to create a second refresh token
         login = client.post("/saas/login", json={
@@ -1037,6 +1055,11 @@ class TestPasswordStrength:
         })
         assert resp.status_code == 201
 
+        # Verify email before login
+        vtoken = _extract_verification_token(client)
+        if vtoken:
+            client.post("/saas/verify-email", json={"token": vtoken})
+
         login = client.post("/saas/login", json={
             "email": "unicode-pw@example.com",
             "password": unicode_pw,
@@ -1088,7 +1111,7 @@ class TestSessionFixation:
 
     def test_each_login_generates_unique_refresh_token(self, client, seed_orgs):
         """Each login must generate a unique refresh token (cryptographically random)."""
-        _register_user(client, "fixation-test@example.com")
+        _register_and_verify(client, "fixation-test@example.com")
 
         refresh_tokens = set()
         for _ in range(3):
