@@ -218,11 +218,9 @@ def poll_incoming_messages():
 def _send_inbound_message_notifications(app_db, new_messages):
     """Send email notifications to @clearpathtx.com users for new inbound messages."""
     domain = settings.INBOUND_MESSAGE_NOTIFY_DOMAIN
-    recipients = (
-        app_db.query(User)
-        .filter(User.is_active == True, User.email.like(f"%@{domain}"))
-        .all()
-    )
+    # Email is encrypted — fetch active users and filter by domain in Python
+    all_active = app_db.query(User).filter(User.is_active == True).all()
+    recipients = [u for u in all_active if u.email and u.email.endswith(f"@{domain}")]
 
     if not recipients:
         logger.info(f"No active @{domain} users to notify")

@@ -42,6 +42,7 @@ from app.models.sqlalchemy_models import (
     User,
 )
 from app.services.organization_service import initialize_organization_settings
+from app.core.pii_encryption import compute_pii_hash
 
 # =============================================================================
 # Demo Constants
@@ -172,7 +173,7 @@ def seed_demo_organization(db: Session) -> tuple:
     existing_org = db.query(Organization).filter(Organization.id == DEMO_ORG_ID).first()
     if existing_org:
         logger.info("Demo organization already exists, skipping org seed")
-        user = db.query(User).filter(User.email == DEMO_USER_EMAIL).first()
+        user = db.query(User).filter(User.email_hash == compute_pii_hash(DEMO_USER_EMAIL, "email")).first()
         return existing_org, user
 
     # Create organization
@@ -1075,7 +1076,7 @@ def _delete_demo_data(db: Session) -> None:
             logger.debug(f"Deleted {count} rows from {model.__tablename__}")
 
     # Delete demo user
-    db.query(User).filter(User.email == DEMO_USER_EMAIL).delete(synchronize_session=False)
+    db.query(User).filter(User.email_hash == compute_pii_hash(DEMO_USER_EMAIL, "email")).delete(synchronize_session=False)
 
     # Delete demo org last
     db.query(Organization).filter(Organization.id == DEMO_ORG_ID).delete(synchronize_session=False)

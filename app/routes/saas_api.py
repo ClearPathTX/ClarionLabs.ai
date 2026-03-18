@@ -3940,7 +3940,7 @@ async def demo_login(db: Session = Depends(get_db)):
             logger.info("Demo environment not found — auto-provisioning...")
             seed_all_demo_data(db)
             user = db.query(User).filter(
-                User.email == DEMO_USER_EMAIL,
+                User.email_hash == compute_pii_hash(DEMO_USER_EMAIL, "email"),
                 User.user_type == "saas",
             ).first()
         except Exception as e:

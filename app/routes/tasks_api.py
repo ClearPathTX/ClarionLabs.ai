@@ -475,14 +475,12 @@ async def get_team_members(
     ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get all team members who can be assigned tasks"""
-    # Get the domain from current user's email
+    # Get the domain from current user's email (decrypted via ORM)
     current_domain = current_user.email.split('@')[-1] if current_user.email else ''
 
-    # Only show users from the same domain (e.g., @clearpathtx.com)
-    users = db.query(User).filter(
-        User.is_active == True,
-        User.email.ilike(f'%@{current_domain}')
-    ).all()
+    # Email is encrypted — fetch active users, filter by domain in Python
+    all_active = db.query(User).filter(User.is_active == True).all()
+    users = [u for u in all_active if u.email and u.email.endswith(f"@{current_domain}")]
 
     return [
         {

@@ -1409,15 +1409,22 @@ def search_users(
         OrganizationMember.organization_id == ctx.org_id,
         OrganizationMember.status == 'active',
     )
-    users = db.query(User).filter(
+    # PII is encrypted — fetch org users, decrypt via ORM, filter in Python
+    candidates = db.query(User).filter(
         User.id != current_user.id,
         User.is_active == True,
         User.id.in_(org_user_ids),
-        or_(
-            User.full_name.ilike(f"%{q}%"),
-            User.email.ilike(f"%{q}%")
-        )
-    ).limit(limit).all()
+    ).all()
+
+    q_lower = q.lower()
+    matched = []
+    for user in candidates:
+        name_match = user.full_name and q_lower in user.full_name.lower()
+        email_match = user.email and q_lower in user.email.lower()
+        if name_match or email_match:
+            matched.append(user)
+            if len(matched) >= limit:
+                break
 
     return [
         UserBrief(
@@ -1425,5 +1432,5 @@ def search_users(
             full_name=user.full_name,
             email=user.email
         )
-        for user in users
+        for user in matched
     ]
