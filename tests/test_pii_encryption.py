@@ -229,7 +229,7 @@ class TestPIIHash:
             __import__("app.core.pii_encryption", fromlist=["settings"]).settings,
             "PII_HASH_KEY",
             None,
-        ):
+        ), patch("app.core.pii_encryption._is_production", return_value=False):
             from app.core.pii_encryption import compute_pii_hash
             assert compute_pii_hash("5551234567", "phone") is None
 
