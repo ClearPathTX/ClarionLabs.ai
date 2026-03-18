@@ -2946,9 +2946,10 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
         db.commit()
         logger.info(f"Google Ads discovery complete for org {organization_id}: {len(regular_accounts)} accounts stored")
 
-        # If reconnecting and accounts were previously activated, go straight to completed
-        # Otherwise, prompt user to select accounts
-        if has_previously_activated:
+        # Always show the account picker when multiple accounts are discovered
+        # (even on reconnect, so users can change their selection).
+        # For single account, auto-activate and go straight to completed.
+        if len(regular_accounts) == 1 and has_previously_activated:
             _set_discovery_status(organization_id, "google_ads", "completed", accounts_found=len(regular_accounts))
         else:
             _set_discovery_status(organization_id, "google_ads", "pending_selection", accounts_found=len(regular_accounts))
