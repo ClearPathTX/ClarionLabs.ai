@@ -184,7 +184,7 @@ class SaaSProfileResponse(BaseModel):
     first_name: Optional[str] = None
     last_name: Optional[str] = None
     role: str = "member"
-    is_email_verified: bool = True
+    is_email_verified: bool = False
     subscription_tier: str
     subscription_status: str
     trial_ends_at: Optional[datetime] = None
@@ -656,24 +656,22 @@ async def resend_verification_email(
 
     # Rate limit: max 3 resend requests per hour per user (via Redis)
     try:
-        import redis as _redis
-        from app.core.config import settings as _settings
-        _rc = _redis.from_url(_settings.REDIS_URL, socket_connect_timeout=2, socket_timeout=2)
-        rate_key = f"resend_verify:{user.id}"
-        count = _rc.incr(rate_key)
-        if count == 1:
-            _rc.expire(rate_key, 3600)  # 1 hour TTL
-        if count > 3:
-            logger.warning(f"Resend verification rate limited: user_id={user.id} ({count} attempts)")
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Too many verification email requests. Please try again in an hour.",
-                headers={"Retry-After": str(_rc.ttl(rate_key))},
-            )
+        from app.services.security_service import redis_client as _rc
+        if _rc:
+            rate_key = f"resend_verify:{user.id}"
+            count = _rc.incr(rate_key)
+            _rc.expire(rate_key, 3600)  # Always set TTL to avoid orphaned keys
+            if count > 3:
+                logger.warning(f"Resend verification rate limited: user_id={user.id} ({count} attempts)")
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Too many verification email requests. Please try again in an hour.",
+                    headers={"Retry-After": str(_rc.ttl(rate_key))},
+                )
     except HTTPException:
         raise
-    except Exception:
-        pass  # Redis unavailable — allow the request (don't block verification)
+    except Exception as e:
+        logger.warning(f"Redis unavailable for resend rate limit, allowing request: {e}")
 
     # Generate new verification token
     verification_token = secrets.token_urlsafe(32)

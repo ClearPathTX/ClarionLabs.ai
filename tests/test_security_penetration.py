@@ -243,15 +243,19 @@ def _register_user(client, email="test@example.com"):
     return resp.json()
 
 
-def _register_and_verify(client, email="test@example.com", password="SecurePass123!"):
-    """Register a user, verify email, return response data."""
-    data = _register_user(client, email)
-    # Extract verification token from the mocked email service
+def _extract_verification_token(client):
+    """Extract verification token from the mocked email service's last call."""
     call_args = client._mock_email.send_verification_email.call_args
-    token = call_args.kwargs.get(
+    return call_args.kwargs.get(
         "verification_token",
         call_args[1].get("verification_token") if len(call_args) > 1 else None,
     )
+
+
+def _register_and_verify(client, email="test@example.com", password="SecurePass123!"):
+    """Register a user, verify email, return response data."""
+    data = _register_user(client, email)
+    token = _extract_verification_token(client)
     if token:
         client.post("/saas/verify-email", json={"token": token})
     return data
@@ -1052,11 +1056,7 @@ class TestPasswordStrength:
         assert resp.status_code == 201
 
         # Verify email before login
-        call_args = client._mock_email.send_verification_email.call_args
-        vtoken = call_args.kwargs.get(
-            "verification_token",
-            call_args[1].get("verification_token") if len(call_args) > 1 else None,
-        )
+        vtoken = _extract_verification_token(client)
         if vtoken:
             client.post("/saas/verify-email", json={"token": vtoken})
 

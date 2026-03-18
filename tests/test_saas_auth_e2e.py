@@ -100,6 +100,15 @@ _REG_PAYLOAD = {
 }
 
 
+def _extract_verification_token(client):
+    """Extract verification token from the mocked email service's last call."""
+    call_args = client._mock_email.send_verification_email.call_args
+    return call_args.kwargs.get(
+        "verification_token",
+        call_args[1].get("verification_token") if len(call_args) > 1 else None,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
@@ -485,11 +494,7 @@ class TestAuthSecurity:
         reg_data = reg.json()
 
         # Verify email before login
-        call_args = client._mock_email.send_verification_email.call_args
-        vtoken = call_args.kwargs.get(
-            "verification_token",
-            call_args[1].get("verification_token") if len(call_args) > 1 else None,
-        )
+        vtoken = _extract_verification_token(client)
         client.post("/saas/verify-email", json={"token": vtoken})
 
         # Login again to create a second refresh token
