@@ -79,6 +79,10 @@ class Settings(BaseSettings):
     # Zapier Webhook Authentication (for Power Dialer lead ingestion)
     ZAPIER_WEBHOOK_SECRET: Optional[str] = os.getenv("ZAPIER_WEBHOOK_SECRET")
 
+    # Webhook signature validation (enabled by default — set to "false" to disable for debugging)
+    TWILIO_WEBHOOK_VALIDATION_ENABLED: bool = os.getenv("TWILIO_WEBHOOK_VALIDATION_ENABLED", "true").lower() == "true"
+    CTM_WEBHOOK_VALIDATION_ENABLED: bool = os.getenv("CTM_WEBHOOK_VALIDATION_ENABLED", "true").lower() == "true"
+
     # CTM (Call Tracking Metrics) Lambda Webhook Authentication
     CTM_WEBHOOK_SECRET: Optional[str] = os.getenv("CTM_WEBHOOK_SECRET")
 
@@ -342,6 +346,9 @@ class Settings(BaseSettings):
     # OpenAI API for Real-Time Voice API
     OPENAI_API_KEY: Optional[str] = os.getenv("OPENAI_API_KEY")
     OPENAI_REALTIME_MODEL: str = os.getenv("OPENAI_REALTIME_MODEL", "gpt-4o-realtime-preview-2024-12-17")
+
+    # Deepgram API for real-time call transcription (Call Coach)
+    DEEPGRAM_API_KEY: Optional[str] = os.getenv("DEEPGRAM_API_KEY")
 
     # ElevenLabs API for high-quality voice synthesis
     ELEVENLABS_API_KEY: Optional[str] = os.getenv("ELEVENLABS_API_KEY")
