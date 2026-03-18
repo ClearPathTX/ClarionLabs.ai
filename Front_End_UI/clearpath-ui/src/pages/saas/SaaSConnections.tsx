@@ -154,6 +154,7 @@ export const ConnectionsPanel = () => {
   const [discoveredGoogleAdsAccounts, setDiscoveredGoogleAdsAccounts] = useState<DiscoveredGoogleAdsAccount[]>([])
   const [selectedAccountIds, setSelectedAccountIds] = useState<Set<number>>(new Set())
   const [activatingAccounts, setActivatingAccounts] = useState(false)
+  const [discoveryConnectionId, setDiscoveryConnectionId] = useState<string | undefined>(undefined)
 
   useEffect(() => {
     loadStatus()
@@ -204,7 +205,8 @@ export const ConnectionsPanel = () => {
 
           // If Google Ads needs account selection, open the picker
           if (discovery['google_ads']?.status === 'pending_selection') {
-            openAccountPicker()
+            setDiscoveryConnectionId(discovery['google_ads']?.connection_id)
+            openAccountPicker(discovery['google_ads']?.connection_id)
           } else {
             // Refresh connections to show newly discovered accounts
             loadStatus()
@@ -389,9 +391,9 @@ export const ConnectionsPanel = () => {
     }
   }
 
-  const openAccountPicker = async () => {
+  const openAccountPicker = async (connId?: string) => {
     try {
-      const accounts = await saasApi.getDiscoveredGoogleAdsAccounts()
+      const accounts = await saasApi.getDiscoveredGoogleAdsAccounts(connId || discoveryConnectionId)
       setDiscoveredGoogleAdsAccounts(accounts)
       // Pre-select accounts that are already active (reconnect scenario)
       const preSelected = new Set(
@@ -421,7 +423,7 @@ export const ConnectionsPanel = () => {
     setError(null)
 
     try {
-      await saasApi.activateGoogleAdsAccounts(Array.from(selectedAccountIds))
+      await saasApi.activateGoogleAdsAccounts(Array.from(selectedAccountIds), discoveryConnectionId)
       setShowAccountPicker(false)
       setDiscoveredGoogleAdsAccounts([])
       setSelectedAccountIds(new Set())
@@ -538,7 +540,7 @@ export const ConnectionsPanel = () => {
                           <p className="text-xs text-blue-400/60 mt-0.5">Choose the accounts you want to connect</p>
                         </div>
                         <button
-                          onClick={openAccountPicker}
+                          onClick={() => openAccountPicker()}
                           className="px-3 py-1.5 text-xs font-medium text-blue-300 bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/30 rounded-lg transition-colors"
                         >
                           Select Accounts

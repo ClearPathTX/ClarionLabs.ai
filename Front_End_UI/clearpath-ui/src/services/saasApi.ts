@@ -298,6 +298,7 @@ export interface DiscoveryPlatformStatus {
   accounts_found?: number
   error?: string
   updated_at?: string
+  connection_id?: string
 }
 
 export interface DiscoveredGoogleAdsAccount {
@@ -968,8 +969,9 @@ class SaaSApiService {
   /**
    * Get all discovered Google Ads accounts for the org (after OAuth discovery).
    */
-  async getDiscoveredGoogleAdsAccounts(): Promise<DiscoveredGoogleAdsAccount[]> {
-    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/google-ads/accounts/discovered`)
+  async getDiscoveredGoogleAdsAccounts(connectionId?: string): Promise<DiscoveredGoogleAdsAccount[]> {
+    const params = connectionId ? `?connection_id=${connectionId}` : ''
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/google-ads/accounts/discovered${params}`)
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: 'Failed to fetch discovered accounts' }))
       throw new Error(error.detail || 'Failed to fetch discovered accounts')

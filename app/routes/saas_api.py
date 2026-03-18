@@ -68,7 +68,7 @@ DISCOVERY_STATUS_TTL = 300  # 5 minutes (discovery should finish well before thi
 
 def _set_discovery_status(
     org_id: str, platform: str, status_val: str,
-    accounts_found: int = 0, error: str = None,
+    accounts_found: int = 0, error: str = None, connection_id: str = None,
 ):
     """Write discovery progress to Redis for frontend polling."""
     try:
@@ -77,13 +77,16 @@ def _set_discovery_status(
             return
         import json
         key = f"{DISCOVERY_STATUS_PREFIX}{org_id}:{platform}"
-        redis_client.setex(key, DISCOVERY_STATUS_TTL, json.dumps({
+        data = {
             "status": status_val,
             "platform": platform,
             "accounts_found": accounts_found,
             "error": error,
             "updated_at": datetime.utcnow().isoformat(),
-        }))
+        }
+        if connection_id:
+            data["connection_id"] = connection_id
+        redis_client.setex(key, DISCOVERY_STATUS_TTL, json.dumps(data))
     except Exception as e:
         logger.warning(f"Failed to set discovery status: {e}")
 
@@ -1078,18 +1081,27 @@ async def google_ads_callback(
 
 @router.get("/google-ads/accounts/discovered")
 async def get_discovered_google_ads_accounts(
+    connection_id: Optional[str] = None,
     current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
     """
-    Return all discovered Google Ads accounts for the user's organization.
-    Used by the frontend account picker after OAuth discovery completes.
+    Return discovered Google Ads accounts for the account picker.
+    If connection_id is provided, only returns accounts from that connection's
+    discovery (excludes accounts already active under other connections).
     """
     org_id = _get_user_org_id(current_user.id, db)
 
-    accounts = db.query(OrganizationGoogleAdsAccount).filter(
+    query = db.query(OrganizationGoogleAdsAccount).filter(
         OrganizationGoogleAdsAccount.organization_id == org_id,
-    ).order_by(OrganizationGoogleAdsAccount.customer_name).all()
+    )
+    if connection_id:
+        # Only show accounts discovered under this connection
+        # (excludes accounts already active under a different connection)
+        query = query.filter(
+            OrganizationGoogleAdsAccount.oauth_connection_id == connection_id,
+        )
+    accounts = query.order_by(OrganizationGoogleAdsAccount.customer_name).all()
 
     return [
         {
@@ -1122,11 +1134,16 @@ async def activate_google_ads_accounts(
     if not request.account_ids:
         raise HTTPException(status_code=400, detail="No accounts selected")
 
-    # Get all discovered non-MCC accounts for this org
-    all_accounts = db.query(OrganizationGoogleAdsAccount).filter(
+    # Get discovered non-MCC accounts — scoped to specific connection if provided
+    acct_query = db.query(OrganizationGoogleAdsAccount).filter(
         OrganizationGoogleAdsAccount.organization_id == org_id,
         OrganizationGoogleAdsAccount.is_manager_account == False,
-    ).all()
+    )
+    if request.connection_id:
+        acct_query = acct_query.filter(
+            OrganizationGoogleAdsAccount.oauth_connection_id == request.connection_id,
+        )
+    all_accounts = acct_query.all()
 
     activated = []
     for acct in all_accounts:
@@ -3116,8 +3133,9 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
             else:
                 existing.customer_name = acct["customer_name"]
                 existing.access_level = acct.get("access_level", "standalone")
-                existing.oauth_connection_id = connection_id
-                # Preserve existing is_active/sync_enabled for reconnections
+                # Don't reassign accounts that are already active under a different connection
+                if not existing.is_active or existing.oauth_connection_id == connection_id:
+                    existing.oauth_connection_id = connection_id
 
             db.flush()
 
@@ -3150,9 +3168,9 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
         # (even on reconnect, so users can change their selection).
         # For single account, auto-activate and go straight to completed.
         if len(regular_accounts) == 1 and has_previously_activated:
-            _set_discovery_status(organization_id, "google_ads", "completed", accounts_found=len(regular_accounts))
+            _set_discovery_status(organization_id, "google_ads", "completed", accounts_found=len(regular_accounts), connection_id=connection_id)
         else:
-            _set_discovery_status(organization_id, "google_ads", "pending_selection", accounts_found=len(regular_accounts))
+            _set_discovery_status(organization_id, "google_ads", "pending_selection", accounts_found=len(regular_accounts), connection_id=connection_id)
 
     except Exception as e:
         logger.error(f"Google Ads discovery failed for org {organization_id}: {e}", exc_info=True)
