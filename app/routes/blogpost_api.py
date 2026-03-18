@@ -11,7 +11,7 @@ from typing import List, Optional, Dict, AsyncGenerator
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
-from app.core.security import get_current_user
+from app.core.security import get_current_user, validate_url_safe
 from app.core.config import settings
 from app.models.sqlalchemy_models import User
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
@@ -140,6 +140,7 @@ def fetch_url_content(url: str, max_length: int = 5000) -> Dict[str, str]:
         Dictionary with 'url', 'title', and 'content' keys
     """
     try:
+        validate_url_safe(url)
         logger.info(f"Fetching content from: {url}")
 
         # Add headers to mimic a browser request
