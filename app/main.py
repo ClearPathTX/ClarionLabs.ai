@@ -152,6 +152,18 @@ if os.getenv("ENABLE_INTERNAL_METRICS", "false").lower() in ("true", "1"):
 
 
 @app.on_event("startup")
+async def startup_encryption_check():
+    """Validate OAuth encryption key is configured in production."""
+    try:
+        from app.core.encryption import require_encryption_in_production
+        require_encryption_in_production()
+        logger.info("[STARTUP] OAuth encryption configuration validated")
+    except RuntimeError as e:
+        logger.critical(f"[STARTUP] OAuth encryption check FAILED: {e}")
+        raise
+
+
+@app.on_event("startup")
 async def startup_dialer_recovery():
     """
     On startup, check for orphaned dialer sessions in Redis whose owner instance
@@ -275,6 +287,13 @@ async def health_check():
         health_status["checks"]["redis"] = "healthy"
     except Exception:
         health_status["checks"]["redis"] = "degraded"
+
+    # Encryption check
+    try:
+        from app.core.encryption import is_encryption_enabled
+        health_status["checks"]["encryption"] = "healthy" if is_encryption_enabled() else "degraded"
+    except Exception:
+        health_status["checks"]["encryption"] = "degraded"
 
     # Overall status: degraded if any check is degraded
     if any(v == "degraded" for v in health_status["checks"].values()):
