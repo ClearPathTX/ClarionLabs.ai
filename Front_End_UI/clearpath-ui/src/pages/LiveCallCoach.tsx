@@ -228,10 +228,12 @@ export const LiveCallCoach = () => {
     const token = authApi.getToken()
     if (!token) return
 
-    // Route through nginx (same origin) so WebSocket upgrade headers are handled correctly.
-    // In dev (Vite :5173), proxy to backend directly. In Docker (:3002), nginx proxies /live-coach/ws.
+    // Production: VITE_API_URL=https://api.clarionlabs.ai → wss://api.clarionlabs.ai
+    // Local dev (Vite :5173): fall back to backend on :8000
     const wsBase = import.meta.env.VITE_WS_BASE_URL ||
-      window.location.origin.replace(/^http/, 'ws').replace(':5173', ':8000')
+      (import.meta.env.VITE_API_URL
+        ? import.meta.env.VITE_API_URL.replace(/^https/, 'wss').replace(/^http/, 'ws')
+        : window.location.origin.replace(/^http/, 'ws').replace(':5173', ':8000'))
 
     const url = `${wsBase}/live-coach/ws?token=${token}`
 
