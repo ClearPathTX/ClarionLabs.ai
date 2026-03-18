@@ -120,12 +120,20 @@ class TestEncryptDecrypt:
             assert decrypt_pii(new_encrypted) == "migrate me"
 
     def test_is_pii_encrypted(self):
-        from app.core.pii_encryption import is_pii_encrypted
+        """Validates Fernet token structure detection."""
+        from app.core.pii_encryption import is_pii_encrypted, encrypt_pii, reset_pii_encryption
         assert is_pii_encrypted("") is False
         assert is_pii_encrypted(None) is False
         assert is_pii_encrypted("plain text") is False
-        assert is_pii_encrypted("gAAAAA" + "x" * 100) is True
+        assert is_pii_encrypted("gAAAAA" + "x" * 100) is False  # Fake prefix, invalid structure
         assert is_pii_encrypted("gAAAAA" + "x" * 10) is False  # Too short
+
+        # Real Fernet token should pass
+        key = Fernet.generate_key().decode()
+        with self._patch_keys(current=key):
+            reset_pii_encryption()
+            real_encrypted = encrypt_pii("test value")
+            assert is_pii_encrypted(real_encrypted) is True
 
 
 class TestEncryptJSON:
@@ -459,3 +467,254 @@ class TestAuditSensitiveFields:
         }
         for field in pii_fields:
             assert field in SENSITIVE_FIELDS, f"{field} missing from SENSITIVE_FIELDS"
+
+
+# ---------------------------------------------------------------------------
+# TypeDecorator integration tests (mock PostgreSQL dialect)
+# ---------------------------------------------------------------------------
+
+class TestTypeDecoratorIntegration:
+    """Test EncryptedString/EncryptedDate/EncryptedJSON TypeDecorators
+    with a mocked PostgreSQL dialect to verify the full encrypt→store→read→decrypt path.
+    """
+
+    def setup_method(self):
+        from app.core.pii_encryption import reset_pii_encryption
+        reset_pii_encryption()
+
+    def _pg_dialect(self):
+        """Create a mock PostgreSQL dialect."""
+        dialect = MagicMock()
+        dialect.name = "postgresql"
+        return dialect
+
+    def _sqlite_dialect(self):
+        dialect = MagicMock()
+        dialect.name = "sqlite"
+        return dialect
+
+    def _patch_keys(self, key):
+        return patch.multiple(
+            "app.core.pii_encryption.settings",
+            PII_ENCRYPTION_KEY=key,
+            PII_ENCRYPTION_KEY_PREVIOUS=None,
+            PII_HASH_KEY="test-hash-key-32-bytes-long-here",
+            ENVIRONMENT="development",
+        )
+
+    def test_encrypted_string_roundtrip(self):
+        """EncryptedString: plaintext → encrypt on bind → decrypt on result."""
+        key = Fernet.generate_key().decode()
+        with self._patch_keys(key):
+            from app.core.pii_encryption import reset_pii_encryption
+            reset_pii_encryption()
+            from app.core.pii_types import EncryptedString
+            td = EncryptedString()
+            pg = self._pg_dialect()
+
+            bound = td.process_bind_param("John Doe", pg)
+            assert bound != "John Doe"
+            assert bound.startswith("gAAAAA")
+
+            result = td.process_result_value(bound, pg)
+            assert result == "John Doe"
+
+    def test_encrypted_string_none(self):
+        from app.core.pii_types import EncryptedString
+        td = EncryptedString()
+        pg = self._pg_dialect()
+        assert td.process_bind_param(None, pg) is None
+        assert td.process_result_value(None, pg) is None
+
+    def test_encrypted_string_sqlite_passthrough(self):
+        """SQLite dialect skips encryption entirely."""
+        from app.core.pii_types import EncryptedString
+        td = EncryptedString()
+        sqlite = self._sqlite_dialect()
+        assert td.process_bind_param("plaintext", sqlite) == "plaintext"
+        assert td.process_result_value("plaintext", sqlite) == "plaintext"
+
+    def test_encrypted_string_double_encryption_guard(self):
+        """Already-encrypted values are not double-encrypted."""
+        key = Fernet.generate_key().decode()
+        with self._patch_keys(key):
+            from app.core.pii_encryption import encrypt_pii, reset_pii_encryption
+            reset_pii_encryption()
+            from app.core.pii_types import EncryptedString
+            td = EncryptedString()
+            pg = self._pg_dialect()
+
+            # Pre-encrypt
+            pre_encrypted = encrypt_pii("secret")
+            # Pass through TypeDecorator — should NOT double-encrypt
+            bound = td.process_bind_param(pre_encrypted, pg)
+            assert bound == pre_encrypted  # Same ciphertext, not wrapped again
+
+            # Should still decrypt to original value
+            result = td.process_result_value(bound, pg)
+            assert result == "secret"
+
+    def test_encrypted_date_roundtrip(self):
+        """EncryptedDate: date → ISO string → encrypt → decrypt → date."""
+        key = Fernet.generate_key().decode()
+        with self._patch_keys(key):
+            from app.core.pii_encryption import reset_pii_encryption
+            reset_pii_encryption()
+            from app.core.pii_types import EncryptedDate
+            td = EncryptedDate()
+            pg = self._pg_dialect()
+
+            test_date = datetime.date(1990, 5, 15)
+            bound = td.process_bind_param(test_date, pg)
+            assert bound != "1990-05-15"
+            assert bound.startswith("gAAAAA")
+
+            result = td.process_result_value(bound, pg)
+            assert result == test_date
+
+    def test_encrypted_date_none(self):
+        from app.core.pii_types import EncryptedDate
+        td = EncryptedDate()
+        pg = self._pg_dialect()
+        assert td.process_bind_param(None, pg) is None
+        assert td.process_result_value(None, pg) is None
+
+    def test_encrypted_json_roundtrip(self):
+        """EncryptedJSON: dict → JSON → encrypt → decrypt → dict."""
+        key = Fernet.generate_key().decode()
+        with self._patch_keys(key):
+            from app.core.pii_encryption import reset_pii_encryption
+            reset_pii_encryption()
+            from app.core.pii_types import EncryptedJSON
+            td = EncryptedJSON()
+            pg = self._pg_dialect()
+
+            test_data = {"name": "John", "codes": [1, 2, 3]}
+            bound = td.process_bind_param(test_data, pg)
+            assert bound.startswith("gAAAAA")
+
+            result = td.process_result_value(bound, pg)
+            assert result == test_data
+
+    def test_encrypted_json_none(self):
+        from app.core.pii_types import EncryptedJSON
+        td = EncryptedJSON()
+        pg = self._pg_dialect()
+        assert td.process_bind_param(None, pg) is None
+        assert td.process_result_value(None, pg) is None
+
+    def test_key_rotation_via_type_decorator(self):
+        """Value encrypted with old key decrypts after key rotation."""
+        old_key = Fernet.generate_key().decode()
+        new_key = Fernet.generate_key().decode()
+
+        # Encrypt with old key
+        with self._patch_keys(old_key):
+            from app.core.pii_encryption import reset_pii_encryption
+            reset_pii_encryption()
+            from app.core.pii_types import EncryptedString
+            td = EncryptedString()
+            pg = self._pg_dialect()
+            bound = td.process_bind_param("secret data", pg)
+
+        # Decrypt with new key (old as previous)
+        with patch.multiple(
+            "app.core.pii_encryption.settings",
+            PII_ENCRYPTION_KEY=new_key,
+            PII_ENCRYPTION_KEY_PREVIOUS=old_key,
+            PII_HASH_KEY="test-hash-key-32-bytes-long-here",
+            ENVIRONMENT="development",
+        ):
+            from app.core.pii_encryption import reset_pii_encryption
+            reset_pii_encryption()
+            result = td.process_result_value(bound, pg)
+            assert result == "secret data"
+
+
+# ---------------------------------------------------------------------------
+# re_encrypt_pii corruption detection tests
+# ---------------------------------------------------------------------------
+
+class TestReEncryptCorruptionDetection:
+    """Verify re_encrypt_pii detects and skips corrupted ciphertext."""
+
+    def setup_method(self):
+        from app.core.pii_encryption import reset_pii_encryption
+        reset_pii_encryption()
+
+    def test_corrupted_ciphertext_not_re_encrypted(self):
+        """Corrupted ciphertext should NOT be re-encrypted (data loss prevention)."""
+        key_a = Fernet.generate_key().decode()
+        key_b = Fernet.generate_key().decode()
+        key_c = Fernet.generate_key().decode()  # Neither current nor previous
+
+        # Encrypt with key_c (unknown to future rotation)
+        with patch.multiple(
+            "app.core.pii_encryption.settings",
+            PII_ENCRYPTION_KEY=key_c,
+            PII_ENCRYPTION_KEY_PREVIOUS=None,
+            ENVIRONMENT="development",
+        ):
+            from app.core.pii_encryption import encrypt_pii, reset_pii_encryption
+            reset_pii_encryption()
+            encrypted_with_unknown_key = encrypt_pii("lost data")
+
+        # Try to re-encrypt with key_a (previous=key_b) — neither can decrypt key_c
+        with patch.multiple(
+            "app.core.pii_encryption.settings",
+            PII_ENCRYPTION_KEY=key_a,
+            PII_ENCRYPTION_KEY_PREVIOUS=key_b,
+            ENVIRONMENT="development",
+        ):
+            from app.core.pii_encryption import re_encrypt_pii, reset_pii_encryption
+            reset_pii_encryption()
+            result, changed = re_encrypt_pii(encrypted_with_unknown_key)
+
+            # Should return original unchanged — not re-encrypt garbage
+            assert changed is False
+            assert result == encrypted_with_unknown_key
+
+
+# ---------------------------------------------------------------------------
+# Phone normalization edge case tests
+# ---------------------------------------------------------------------------
+
+class TestPhoneNormalization:
+    """Verify _normalize_phone handles all phone formats consistently."""
+
+    def test_formats_all_normalize_to_same(self):
+        """All common US phone formats should produce the same hash."""
+        from app.core.pii_encryption import _normalize_phone
+        formats = [
+            "2392706650",         # 10-digit
+            "12392706650",        # 11-digit with country code
+            "+12392706650",       # E.164
+            "(239) 270-6650",     # Formatted
+            "239-270-6650",       # Dashed
+            "239.270.6650",       # Dotted
+            "+1 (239) 270-6650",  # Full formatted E.164
+        ]
+        results = [_normalize_phone(f) for f in formats]
+        assert all(r == "2392706650" for r in results), f"Inconsistent: {results}"
+
+    def test_short_numbers_pass_through(self):
+        from app.core.pii_encryption import _normalize_phone
+        assert _normalize_phone("239") == "239"
+        assert _normalize_phone("") == ""
+
+    def test_hash_consistency_across_formats(self):
+        """compute_pii_hash produces same hash for all phone formats."""
+        with patch.object(
+            __import__("app.core.pii_encryption", fromlist=["settings"]).settings,
+            "PII_HASH_KEY",
+            "test-hash-key-32-bytes-long-here",
+        ):
+            from app.core.pii_encryption import compute_pii_hash
+            formats = [
+                "2392706650",
+                "12392706650",
+                "+12392706650",
+                "(239) 270-6650",
+            ]
+            hashes = [compute_pii_hash(f, "phone") for f in formats]
+            assert len(set(hashes)) == 1, f"Hashes not consistent: {hashes}"

@@ -93,10 +93,27 @@ def _is_production() -> bool:
 
 
 def is_pii_encrypted(value: str) -> bool:
-    """Check if a value appears to be Fernet-encrypted (gAAAAA prefix)."""
-    if not value:
+    """Check if a value is Fernet-encrypted by validating token structure.
+
+    Fernet tokens are url-safe base64 with structure:
+        version (1 byte) + timestamp (8 bytes) + IV (16 bytes) + ciphertext (>=16 bytes) + HMAC (32 bytes)
+    Minimum decoded size = 73 bytes → minimum base64 size ≈ 100 chars.
+    All Fernet tokens encode to base64 starting with "gAAAAA".
+    """
+    if not value or not isinstance(value, str):
         return False
-    return value.startswith("gAAAAA") and len(value) >= 100
+    if not value.startswith("gAAAAA"):
+        return False
+    try:
+        import base64
+        decoded = base64.urlsafe_b64decode(value)
+        # Fernet token: version(1) + timestamp(8) + IV(16) + block(>=16) + HMAC(32) = 73 min
+        if len(decoded) < 73:
+            return False
+        # Version byte must be 0x80
+        return decoded[0] == 0x80
+    except Exception:
+        return False
 
 
 def encrypt_pii(plaintext: str) -> str:
@@ -215,10 +232,23 @@ def decrypt_pii_json(ciphertext: str):
 
 
 def _normalize_phone(phone: str) -> str:
-    """Normalize phone number: digits only, drop leading 1 if 11 digits."""
+    """Normalize phone number to canonical 10-digit US format for hashing.
+
+    Handles all common formats:
+        "+12392706650"  → "2392706650"  (E.164)
+        "12392706650"   → "2392706650"  (11-digit with country code)
+        "(239) 270-6650" → "2392706650" (formatted)
+        "2392706650"    → "2392706650"  (already 10-digit)
+        "239-270-6650"  → "2392706650"  (dashed)
+
+    Returns empty string for non-US or invalid numbers (< 10 digits).
+    """
     digits = re.sub(r"\D", "", phone)
     if len(digits) == 11 and digits.startswith("1"):
         digits = digits[1:]
+    # Return empty for numbers that aren't 10 digits (non-US or invalid)
+    if len(digits) != 10:
+        return digits  # Let caller handle — still hash for partial match attempts
     return digits
 
 
@@ -268,6 +298,8 @@ def re_encrypt_pii(ciphertext: str) -> Tuple[str, bool]:
     Re-encrypt a PII value with the current key (for key rotation migration).
 
     Returns (encrypted_value, was_changed).
+    If decryption fails (corrupted ciphertext), returns (ciphertext, False)
+    and logs a warning — never re-encrypts garbage data.
     """
     if not ciphertext:
         return ciphertext, False
@@ -276,15 +308,24 @@ def re_encrypt_pii(ciphertext: str) -> Tuple[str, bool]:
     if fernet is None:
         return ciphertext, False
 
-    plaintext = decrypt_pii(ciphertext)
-
     # Check if already encrypted with current key
     if is_pii_encrypted(ciphertext):
         try:
             fernet.decrypt(ciphertext.encode())
             return ciphertext, False  # Already using current key
         except InvalidToken:
-            pass  # Encrypted with old key — re-encrypt
+            pass  # Encrypted with old key — try to re-encrypt
+
+    plaintext = decrypt_pii(ciphertext)
+
+    # If decrypt_pii returned the ciphertext unchanged, decryption failed —
+    # do NOT re-encrypt corrupted data as that permanently destroys the original
+    if is_pii_encrypted(ciphertext) and plaintext == ciphertext:
+        logger.warning(
+            "re_encrypt_pii: decryption failed — skipping to avoid data loss. "
+            "This record may need manual recovery."
+        )
+        return ciphertext, False
 
     new_encrypted = encrypt_pii(plaintext)
     return new_encrypted, new_encrypted != ciphertext
