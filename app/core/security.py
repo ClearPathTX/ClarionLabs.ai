@@ -2,6 +2,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 import uuid
 import re
+import hmac
 import ipaddress
 import socket
 from urllib.parse import urlparse
@@ -510,6 +511,11 @@ def validate_url_safe(url: str) -> str:
     Validate a URL is safe from SSRF attacks.
     Rejects non-HTTP(S) schemes and URLs that resolve to private/internal IPs.
     Returns the validated URL or raises HTTPException(400).
+
+    NOTE: TOCTOU / DNS rebinding gap — this resolves the hostname at validation time,
+    but the actual HTTP client resolves it again. A DNS rebinding attack could return
+    a public IP here and a private IP on the second resolution. For higher assurance,
+    pin the resolved IP and pass it to the HTTP client. Tracked as a follow-up.
     """
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
@@ -571,6 +577,7 @@ async def verify_twilio_signature(request: Request) -> None:
 
     auth_token = settings.TWILIO_AUTH_TOKEN
     if not auth_token:
+        logger.warning("TWILIO_WEBHOOK_VALIDATION_ENABLED is true but TWILIO_AUTH_TOKEN is not set — skipping validation")
         return
 
     signature = request.headers.get("X-Twilio-Signature", "")
@@ -624,11 +631,11 @@ async def verify_ctm_webhook(
     if not expected:
         return "dev-mode-no-secret"
 
-    if secret and secret == expected:
+    if secret and hmac.compare_digest(secret, expected):
         return secret
-    if webhook_secret and webhook_secret == expected:
+    if webhook_secret and hmac.compare_digest(webhook_secret, expected):
         return webhook_secret
-    if x_api_key and x_api_key == settings.API_KEY:
+    if x_api_key and hmac.compare_digest(x_api_key, settings.API_KEY):
         return x_api_key
 
     raise HTTPException(

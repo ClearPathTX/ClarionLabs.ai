@@ -79,10 +79,9 @@ class Settings(BaseSettings):
     # Zapier Webhook Authentication (for Power Dialer lead ingestion)
     ZAPIER_WEBHOOK_SECRET: Optional[str] = os.getenv("ZAPIER_WEBHOOK_SECRET")
 
-    # Webhook signature validation feature flags (set to "true" to enforce)
-    # Deploy code first, test in staging, then flip to "true" in production
-    TWILIO_WEBHOOK_VALIDATION_ENABLED: bool = os.getenv("TWILIO_WEBHOOK_VALIDATION_ENABLED", "false").lower() == "true"
-    CTM_WEBHOOK_VALIDATION_ENABLED: bool = os.getenv("CTM_WEBHOOK_VALIDATION_ENABLED", "false").lower() == "true"
+    # Webhook signature validation (enabled by default — set to "false" to disable for debugging)
+    TWILIO_WEBHOOK_VALIDATION_ENABLED: bool = os.getenv("TWILIO_WEBHOOK_VALIDATION_ENABLED", "true").lower() == "true"
+    CTM_WEBHOOK_VALIDATION_ENABLED: bool = os.getenv("CTM_WEBHOOK_VALIDATION_ENABLED", "true").lower() == "true"
 
     # CTM (Call Tracking Metrics) Lambda Webhook Authentication
     CTM_WEBHOOK_SECRET: Optional[str] = os.getenv("CTM_WEBHOOK_SECRET")
