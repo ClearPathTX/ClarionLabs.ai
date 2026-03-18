@@ -211,6 +211,10 @@ class DiscoveredAccount(BaseModel):
     """A single discovered account within a connection"""
     id: str
     name: Optional[str] = None
+    is_active: bool = True
+    access_level: Optional[str] = None
+    parent_id: Optional[str] = None
+    parent_name: Optional[str] = None
 
 
 class ServiceConnectionDetail(BaseModel):
@@ -1159,9 +1163,15 @@ async def activate_google_ads_accounts(
                 "customer_name": acct.customer_name,
             })
         else:
-            # Deactivate unselected accounts
-            acct.is_active = False
-            acct.sync_enabled = False
+            # Delete unselected accounts so CPTS never dispatches jobs for them
+            # Cancel any existing jobs first
+            db.query(DataSyncJob).filter(
+                DataSyncJob.organization_id == org_id,
+                DataSyncJob.platform == "google_ads",
+                DataSyncJob.account_id == str(acct.customer_id),
+                DataSyncJob.status.in_(["pending", "running", "dispatched"]),
+            ).update({"status": "cancelled", "error_message": "Account not selected"}, synchronize_session=False)
+            db.delete(acct)
 
     # Update the connection display info
     if request.connection_id:
@@ -1196,6 +1206,166 @@ async def activate_google_ads_accounts(
         "activated": len(activated),
         "accounts": activated,
     }
+
+
+class AccountActionRequest(BaseModel):
+    """Request to deactivate or reactivate a single account"""
+    service: str  # "google_ads", "meta_ads", "ga4"
+    account_id: str  # customer_id, meta account_id, or GA4 property_id
+
+
+@router.post("/accounts/deactivate")
+async def deactivate_account(
+    request: AccountActionRequest,
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Deactivate a single account and cancel its sync jobs.
+    The account row is deleted so CPTS won't dispatch jobs for it.
+    """
+    org_id = _get_user_org_id(current_user.id, db)
+
+    if request.service == "google_ads":
+        acct = db.query(OrganizationGoogleAdsAccount).filter(
+            OrganizationGoogleAdsAccount.organization_id == org_id,
+            OrganizationGoogleAdsAccount.customer_id == int(request.account_id),
+            OrganizationGoogleAdsAccount.is_manager_account == False,
+        ).first()
+        platform = "google_ads"
+        acct_id_str = request.account_id
+    elif request.service == "meta_ads":
+        acct = db.query(OrganizationMetaAdsAccount).filter(
+            OrganizationMetaAdsAccount.organization_id == org_id,
+            OrganizationMetaAdsAccount.account_id == request.account_id,
+        ).first()
+        platform = "meta_ads"
+        acct_id_str = request.account_id
+    elif request.service == "ga4":
+        acct = db.query(OrganizationGA4Account).filter(
+            OrganizationGA4Account.organization_id == org_id,
+            OrganizationGA4Account.property_id == request.account_id,
+        ).first()
+        platform = "ga4"
+        acct_id_str = request.account_id
+    else:
+        raise HTTPException(status_code=400, detail=f"Unsupported service: {request.service}")
+
+    if not acct:
+        raise HTTPException(status_code=404, detail="Account not found")
+
+    # Cancel pending/running/dispatched sync jobs for this specific account
+    jobs_cancelled = db.query(DataSyncJob).filter(
+        DataSyncJob.organization_id == org_id,
+        DataSyncJob.platform == platform,
+        DataSyncJob.account_id == acct_id_str,
+        DataSyncJob.status.in_(["pending", "running", "dispatched"]),
+    ).update({"status": "cancelled", "error_message": "Account deactivated by user"}, synchronize_session=False)
+
+    # Delete the account row so CPTS won't dispatch for it
+    conn_id = getattr(acct, 'oauth_connection_id', None)
+    db.delete(acct)
+
+    # Update connection label to reflect remaining active accounts
+    if conn_id and request.service == "google_ads":
+        remaining = db.query(OrganizationGoogleAdsAccount).filter(
+            OrganizationGoogleAdsAccount.organization_id == org_id,
+            OrganizationGoogleAdsAccount.oauth_connection_id == conn_id,
+            OrganizationGoogleAdsAccount.is_active == True,
+            OrganizationGoogleAdsAccount.is_manager_account == False,
+        ).all()
+        conn = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.id == conn_id,
+        ).first()
+        if conn:
+            if len(remaining) == 1:
+                conn.account_name = remaining[0].customer_name
+                conn.label = remaining[0].customer_name
+            elif len(remaining) > 1:
+                conn.account_name = f"{len(remaining)} accounts selected"
+                conn.label = conn.account_name
+            elif len(remaining) == 0:
+                conn.account_name = "No accounts selected"
+                conn.label = conn.account_name
+
+    db.commit()
+    logger.info(f"Account {acct_id_str} deactivated for org {org_id}, {jobs_cancelled} jobs cancelled")
+    return {"message": "Account deactivated", "account_id": acct_id_str, "jobs_cancelled": jobs_cancelled}
+
+
+@router.post("/accounts/reactivate")
+async def reactivate_account(
+    request: AccountActionRequest,
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Reactivate a previously deactivated account.
+    For Google Ads, the user must re-do OAuth discovery to re-add deleted accounts.
+    This endpoint handles accounts that still exist in the DB (Meta, GA4).
+    """
+    org_id = _get_user_org_id(current_user.id, db)
+
+    if request.service == "google_ads":
+        acct = db.query(OrganizationGoogleAdsAccount).filter(
+            OrganizationGoogleAdsAccount.organization_id == org_id,
+            OrganizationGoogleAdsAccount.customer_id == int(request.account_id),
+        ).first()
+        if not acct:
+            raise HTTPException(status_code=404, detail="Account not found. Re-connect via OAuth to rediscover accounts.")
+        acct.is_active = True
+        acct.sync_enabled = True
+        platform = "google_ads"
+        acct_id_str = request.account_id
+    elif request.service == "meta_ads":
+        acct = db.query(OrganizationMetaAdsAccount).filter(
+            OrganizationMetaAdsAccount.organization_id == org_id,
+            OrganizationMetaAdsAccount.account_id == request.account_id,
+        ).first()
+        if not acct:
+            raise HTTPException(status_code=404, detail="Account not found")
+        acct.is_active = True
+        acct.sync_enabled = True
+        platform = "meta_ads"
+        acct_id_str = request.account_id
+    elif request.service == "ga4":
+        acct = db.query(OrganizationGA4Account).filter(
+            OrganizationGA4Account.organization_id == org_id,
+            OrganizationGA4Account.property_id == request.account_id,
+        ).first()
+        if not acct:
+            raise HTTPException(status_code=404, detail="Account not found")
+        acct.is_active = True
+        acct.sync_enabled = True
+        platform = "ga4"
+        acct_id_str = request.account_id
+    else:
+        raise HTTPException(status_code=400, detail=f"Unsupported service: {request.service}")
+
+    # Create backfill job if none pending/running
+    existing_job = db.query(DataSyncJob).filter(
+        DataSyncJob.organization_id == org_id,
+        DataSyncJob.platform == platform,
+        DataSyncJob.account_id == acct_id_str,
+        DataSyncJob.status.in_(["pending", "running"]),
+    ).first()
+
+    if not existing_job:
+        job = DataSyncJob(
+            organization_id=org_id,
+            platform=platform,
+            job_type="historical_backfill",
+            account_id=acct_id_str,
+            status="pending",
+            date_start=date.today() - timedelta(days=3 * 365),
+            date_end=date.today(),
+            worker_codebase="cpts" if platform in ("google_ads", "ga4") else "meta_pipeline",
+        )
+        db.add(job)
+
+    db.commit()
+    logger.info(f"Account {acct_id_str} reactivated for org {org_id}")
+    return {"message": "Account reactivated", "account_id": acct_id_str}
 
 
 @router.get("/oauth/ga4/authorize", response_model=OAuthUrlResponse)
@@ -1672,20 +1842,46 @@ async def get_connection_status(
     # Build discovered accounts lists per connection
     discovered_accounts_map: dict[str, list[DiscoveredAccount]] = {}
 
-    # Google Ads accounts (only active, non-MCC accounts)
+    # Google Ads accounts — active non-MCC accounts with grouping data
+    # First build MCC name lookup for parent_name
+    mcc_name_map = {}
+    mcc_rows = db.query(
+        OrganizationGoogleAdsAccount.customer_id,
+        OrganizationGoogleAdsAccount.customer_name,
+    ).filter(
+        OrganizationGoogleAdsAccount.organization_id == org_id,
+        OrganizationGoogleAdsAccount.is_manager_account == True,
+    ).all()
+    for mcc_cid, mcc_name in mcc_rows:
+        mcc_name_map[str(mcc_cid)] = mcc_name
+
     gads_rows = db.query(
         OrganizationGoogleAdsAccount.oauth_connection_id,
         OrganizationGoogleAdsAccount.customer_id,
         OrganizationGoogleAdsAccount.customer_name,
+        OrganizationGoogleAdsAccount.is_active,
+        OrganizationGoogleAdsAccount.access_level,
     ).filter(
         OrganizationGoogleAdsAccount.organization_id == org_id,
         OrganizationGoogleAdsAccount.oauth_connection_id.isnot(None),
         OrganizationGoogleAdsAccount.is_active == True,
         OrganizationGoogleAdsAccount.is_manager_account == False,
     ).all()
-    for conn_id, cust_id, cust_name in gads_rows:
+    for conn_id, cust_id, cust_name, is_active, access_level in gads_rows:
+        parent_id = None
+        parent_name = None
+        if access_level and access_level.startswith("mcc_child:"):
+            parent_id = access_level.split(":", 1)[1]
+            parent_name = mcc_name_map.get(parent_id)
         discovered_accounts_map.setdefault(conn_id, []).append(
-            DiscoveredAccount(id=str(cust_id), name=cust_name)
+            DiscoveredAccount(
+                id=str(cust_id),
+                name=cust_name,
+                is_active=is_active,
+                access_level=access_level,
+                parent_id=parent_id,
+                parent_name=parent_name,
+            )
         )
 
     # Meta Ads accounts
@@ -1693,13 +1889,15 @@ async def get_connection_status(
         OrganizationMetaAdsAccount.oauth_connection_id,
         OrganizationMetaAdsAccount.account_id,
         OrganizationMetaAdsAccount.account_name,
+        OrganizationMetaAdsAccount.is_active,
     ).filter(
         OrganizationMetaAdsAccount.organization_id == org_id,
         OrganizationMetaAdsAccount.oauth_connection_id.isnot(None),
+        OrganizationMetaAdsAccount.is_active == True,
     ).all()
-    for conn_id, acct_id, acct_name in meta_rows:
+    for conn_id, acct_id, acct_name, is_active in meta_rows:
         discovered_accounts_map.setdefault(conn_id, []).append(
-            DiscoveredAccount(id=acct_id, name=acct_name)
+            DiscoveredAccount(id=acct_id, name=acct_name, is_active=is_active)
         )
 
     # GA4 accounts
@@ -1707,13 +1905,15 @@ async def get_connection_status(
         OrganizationGA4Account.oauth_connection_id,
         OrganizationGA4Account.property_id,
         OrganizationGA4Account.property_name,
+        OrganizationGA4Account.is_active,
     ).filter(
         OrganizationGA4Account.organization_id == org_id,
         OrganizationGA4Account.oauth_connection_id.isnot(None),
+        OrganizationGA4Account.is_active == True,
     ).all()
-    for conn_id, prop_id, prop_name in ga4_rows:
+    for conn_id, prop_id, prop_name, is_active in ga4_rows:
         discovered_accounts_map.setdefault(conn_id, []).append(
-            DiscoveredAccount(id=prop_id, name=prop_name)
+            DiscoveredAccount(id=prop_id, name=prop_name, is_active=is_active)
         )
 
     connections_detail = [
