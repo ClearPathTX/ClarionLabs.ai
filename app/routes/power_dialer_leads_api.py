@@ -284,7 +284,7 @@ async def search_leads(
     # If no results from hash/facility, fall back to app-level name filter
     if total == 0:
         base_query = db.query(PowerDialerLead).filter(*base_filter)
-        all_leads = base_query.all()
+        all_leads = base_query.limit(500).all()
         search_lower = search_term.lower()
         matched = [
             l for l in all_leads

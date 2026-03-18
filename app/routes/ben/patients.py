@@ -104,8 +104,8 @@ async def list_patients(
             if hash_matches:
                 return [PatientResponse.model_validate(p) for p in hash_matches]
 
-        # Fallback: decrypt-and-filter (org-scoped, manageable row count)
-        all_patients = query.all()
+        # Fallback: decrypt-and-filter (org-scoped, capped to prevent timeout)
+        all_patients = query.limit(500).all()
         search_lower = search.strip().lower()
         patients = [
             p for p in all_patients

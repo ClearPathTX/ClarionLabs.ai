@@ -24,6 +24,7 @@ from app.core.pii_encryption import (
     decrypt_pii,
     encrypt_pii_json,
     decrypt_pii_json,
+    is_pii_encrypted,
 )
 
 
@@ -38,7 +39,11 @@ class EncryptedString(TypeDecorator):
             return None
         if dialect.name == "sqlite":
             return value
-        return encrypt_pii(str(value))
+        # Guard against double-encryption (e.g., manual encrypt_pii() before assignment)
+        str_value = str(value)
+        if is_pii_encrypted(str_value):
+            return str_value
+        return encrypt_pii(str_value)
 
     def process_result_value(self, value: Optional[str], dialect) -> Optional[str]:
         if value is None:

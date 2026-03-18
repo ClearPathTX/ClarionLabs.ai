@@ -28,7 +28,7 @@ class User(Base):
     __tablename__ = "users"
 
     id = Column(Integer, primary_key=True, index=True)
-    email = Column(EncryptedString, unique=True, nullable=False, index=True)
+    email = Column(EncryptedString, nullable=False)  # uniqueness enforced via email_hash
     hashed_password = Column(String(255), nullable=False)
     full_name = Column(EncryptedString, nullable=True)
     is_active = Column(Boolean, default=True, index=True)
@@ -1436,7 +1436,8 @@ class GoogleAdsChangeEvent(Base):
     asset_resource_name = Column(String(500), nullable=False)
     change_resource_type = Column(String(100), nullable=False, index=True)
     resource_change_operation = Column(String(50), nullable=False, index=True)
-    user_email = Column(String(255), nullable=True, index=True)
+    user_email = Column(EncryptedString, nullable=True)
+    user_email_hash = Column(String(64), nullable=True, index=True)
     client_type = Column(String(100), nullable=True)
     changed_fields = Column(JSONB, nullable=True)
     old_resource_json = Column(JSONB, nullable=True)

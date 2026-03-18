@@ -3,16 +3,16 @@
 Users: add email_hash (unique), widen PII columns to TEXT.
 Prospects: add phone_hash/name_hash, widen PII columns to TEXT.
 
-Revision ID: 081_encrypt_pii_users_prospects
-Revises: 080_encrypt_pii_dialer
+Revision ID: 087_encrypt_pii_users_prospects
+Revises: 086_encrypt_pii_dialer
 Create Date: 2026-03-17
 """
 
 from alembic import op
 import sqlalchemy as sa
 
-revision = '081_encrypt_pii_users_prospects'
-down_revision = '080_encrypt_pii_dialer'
+revision = '087_encrypt_pii_users_prospects'
+down_revision = '086_encrypt_pii_dialer'
 branch_labels = None
 depends_on = None
 
@@ -60,6 +60,15 @@ def upgrade():
         if _column_exists(conn, 'users', col):
             op.alter_column('users', col, type_=sa.Text(),
                             existing_type=sa.String(), existing_nullable=True)
+
+    # Drop unique constraint on encrypted email column (Fernet is non-deterministic,
+    # so unique on ciphertext is meaningless — uniqueness enforced via email_hash)
+    try:
+        op.drop_constraint('users_email_key', 'users', type_='unique')
+    except Exception:
+        pass  # Constraint may not exist or have different name
+    if _index_exists(conn, 'ix_users_email'):
+        op.drop_index('ix_users_email', table_name='users')
 
     # Drop old composite index that references email plaintext
     if _index_exists(conn, 'ix_user_email_active'):

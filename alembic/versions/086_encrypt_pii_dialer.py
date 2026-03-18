@@ -3,16 +3,16 @@
 Adds HMAC-SHA256 hash columns for searchable phone/email fields, widens
 encrypted PII columns to TEXT, converts Date columns to TEXT.
 
-Revision ID: 080_encrypt_pii_dialer
-Revises: 079_encrypt_pii_ben_tables
+Revision ID: 086_encrypt_pii_dialer
+Revises: 085_encrypt_pii_ben_tables
 Create Date: 2026-03-17
 """
 
 from alembic import op
 import sqlalchemy as sa
 
-revision = '080_encrypt_pii_dialer'
-down_revision = '079_encrypt_pii_ben_tables'
+revision = '086_encrypt_pii_dialer'
+down_revision = '085_encrypt_pii_ben_tables'
 branch_labels = None
 depends_on = None
 

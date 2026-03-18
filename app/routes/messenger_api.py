@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, desc, and_, or_, Integer
 from sqlalchemy.sql.expression import cast
 
+from app.core.pii_encryption import decrypt_pii
 from app.db.session import get_db
 from app.models.sqlalchemy_models import LeadMessage, PowerDialerLead
 from app.models.messenger_schemas import (
@@ -595,8 +596,8 @@ async def list_leads_for_messaging(
         conv = ConversationSummary(
             lead=ConversationLead(
                 id=row[0],
-                full_name=row[1],
-                phone_number=row[2],
+                full_name=decrypt_pii(row[1]) if row[1] else None,
+                phone_number=decrypt_pii(row[2]) if row[2] else None,
                 facility_name=row[3],
                 dialer_status=row[4],
                 created_at=row[5],

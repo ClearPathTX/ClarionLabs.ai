@@ -565,9 +565,6 @@ async def bulk_sync_all_leads(
                         # Queue welcome message for new lead
                         send_welcome_message.delay(
                             lead_id=new_lead.id,
-                            phone_number=new_lead.phone_number,
-                            full_name=new_lead.full_name,
-                            facility_name=new_lead.facility_name,
                             organization_id=sync_org_id,
                         )
                     except Exception as e:

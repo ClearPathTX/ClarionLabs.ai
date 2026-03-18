@@ -87,6 +87,11 @@ def _get_all_pii_fernets() -> List[Fernet]:
     return fernets
 
 
+def _is_production() -> bool:
+    """Check if running in production environment."""
+    return getattr(settings, "ENVIRONMENT", "development") == "production"
+
+
 def is_pii_encrypted(value: str) -> bool:
     """Check if a value appears to be Fernet-encrypted (gAAAAA prefix)."""
     if not value:
@@ -112,6 +117,8 @@ def encrypt_pii(plaintext: str) -> str:
         return fernet.encrypt(plaintext.encode()).decode()
     except Exception as e:
         logger.error(f"Failed to encrypt PII value: {e}")
+        if _is_production():
+            raise RuntimeError(f"PII encryption failed in production: {e}")
         return plaintext
 
 
@@ -168,6 +175,8 @@ def encrypt_pii_json(data) -> str:
         return fernet.encrypt(json_str.encode()).decode()
     except Exception as e:
         logger.error(f"Failed to encrypt PII JSON: {e}")
+        if _is_production():
+            raise RuntimeError(f"PII JSON encryption failed in production: {e}")
         return json_str
 
 
@@ -230,6 +239,8 @@ def compute_pii_hash(value: str, field_type: str = "default") -> Optional[str]:
 
     hash_key = getattr(settings, "PII_HASH_KEY", None)
     if not hash_key:
+        if _is_production():
+            raise RuntimeError("PII_HASH_KEY is required in production for PII hash computation")
         return None
 
     # Normalize based on field type

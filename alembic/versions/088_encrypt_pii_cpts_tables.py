@@ -6,16 +6,16 @@ organization_salesforce_contacts. These tables are shared with CPTS Backend.
 IMPORTANT: CPTS Backend must be updated with PII encryption key + write-path
 hashes BEFORE running the data migration script on these tables.
 
-Revision ID: 082_encrypt_pii_cpts_tables
-Revises: 081_encrypt_pii_users_prospects
+Revision ID: 088_encrypt_pii_cpts_tables
+Revises: 087_encrypt_pii_users_prospects
 Create Date: 2026-03-17
 """
 
 from alembic import op
 import sqlalchemy as sa
 
-revision = '082_encrypt_pii_cpts_tables'
-down_revision = '081_encrypt_pii_users_prospects'
+revision = '088_encrypt_pii_cpts_tables'
+down_revision = '087_encrypt_pii_users_prospects'
 branch_labels = None
 depends_on = None
 

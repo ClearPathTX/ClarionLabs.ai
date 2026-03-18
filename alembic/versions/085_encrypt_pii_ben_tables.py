@@ -4,16 +4,16 @@ Adds HMAC-SHA256 hash columns for searchable fields, widens encrypted columns
 to TEXT, converts Date columns to TEXT for encrypted date storage, and converts
 JSONB payloads to TEXT for encrypted blob storage.
 
-Revision ID: 079_encrypt_pii_ben_tables
-Revises: 078_add_ml_model_versioning_ab_testing
+Revision ID: 085_encrypt_pii_ben_tables
+Revises: 084_dedup_audience_performance_unique
 Create Date: 2026-03-17
 """
 
 from alembic import op
 import sqlalchemy as sa
 
-revision = '079_encrypt_pii_ben_tables'
-down_revision = '078_add_ml_model_versioning_ab_testing'
+revision = '085_encrypt_pii_ben_tables'
+down_revision = '084_dedup_audience_performance_unique'
 branch_labels = None
 depends_on = None
 

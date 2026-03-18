@@ -365,9 +365,6 @@ def sync_single_form_task(self, form_id: str, facility_name: str, days_back: int
                 for lead in new_leads:
                     send_welcome_message.delay(
                         lead_id=lead.id,
-                        phone_number=lead.phone_number,
-                        full_name=lead.full_name,
-                        facility_name=lead.facility_name,
                         organization_id=sync_org_id,
                     )
             except Exception as e:

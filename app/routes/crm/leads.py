@@ -128,7 +128,7 @@ async def get_leads(
 
             # Name search: app-level decrypt-and-filter (org-scoped via RLS)
             if not digits_only and "@" not in search_term:
-                org_leads = query.all()  # Already org-filtered
+                org_leads = query.limit(500).all()  # Capped to prevent timeout on large orgs
                 search_lower = search_term.lower()
                 name_matched_ids = [
                     l.id for l in org_leads

@@ -229,6 +229,7 @@ def _handle_failed_login(
             lockout_number = lock_info.get("lockout_number", 1) if lock_info else 1
             duration = lock_info.get("duration_seconds", 60) if lock_info else 60
 
+            from app.core.pii_masking import mask_email
             SecurityService.log_security_event(
                 db=db,
                 event_type="account_locked",
@@ -236,9 +237,9 @@ def _handle_failed_login(
                 ip_address=ip_address,
                 user_agent=user_agent,
                 endpoint="/auth/login",
-                description=f"Account locked (#{lockout_number}) for {email} after {count} failed attempts",
+                description=f"Account locked (#{lockout_number}) for user_id={user_id} after {count} failed attempts",
                 metadata={
-                    "email": email,
+                    "user_id": user_id,
                     "lockout_number": lockout_number,
                     "duration_seconds": duration,
                     "attempt_count": count,
@@ -257,7 +258,7 @@ def _handle_failed_login(
                     lockout_number=lockout_number,
                 )
             except Exception as e:
-                logger.warning(f"Failed to send lockout email to {email}: {e}")
+                logger.warning(f"Failed to send lockout email to user_id={user_id}: {e}")
 
     return detail
 

@@ -352,7 +352,6 @@ class SecurityService:
                 lock_key,
                 duration,
                 json.dumps({
-                    "email": email,
                     "user_id": user_id,
                     "lockout_number": lockout_count,
                     "duration_seconds": duration,
