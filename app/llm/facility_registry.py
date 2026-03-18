@@ -44,6 +44,9 @@ class FacilityMapping:
     # Meta Ads identifiers
     meta_account_ids: List[str] = field(default_factory=list)  # e.g., ["1364220978822205"]
 
+    # GA4 identifiers
+    ga4_property_ids: List[str] = field(default_factory=list)  # GA4 property IDs from organization_ga4_accounts
+
     # Optional metadata
     is_active: bool = True
     notes: Optional[str] = None
@@ -55,6 +58,10 @@ class FacilityMapping:
     def has_meta_data(self) -> bool:
         """Check if this facility has Meta Ads data."""
         return bool(self.meta_account_ids)
+
+    def has_ga4_data(self) -> bool:
+        """Check if this facility has GA4 property connections."""
+        return bool(self.ga4_property_ids)
 
 
 # =============================================================================
@@ -246,14 +253,22 @@ ABBREVIATION_PRIORITY: Dict[str, str] = {
 
 class FacilityRegistry:
     """
-    Per-org registry for facility/account mappings.
+    Per-org registry for ad account mappings.
+
+    NOTE: "Facility" in this class's naming is a historical artifact. It refers
+    to ad account groupings (Google Ads customer IDs, Meta ad account IDs), NOT
+    the power-dialer ``facilities`` table (treatment centers with NPI codes).
+    A rename to AccountRegistry is planned but deferred due to 20+ consumer files.
 
     For SaaS organizations: builds mappings dynamically from
     organization_google_ads_accounts + organization_meta_ads_accounts.
     For internal/admin org: uses hardcoded FACILITY_REGISTRY_DATA fallback.
 
+    The ``organizations`` table is the source of truth for account groupings.
+    The ``facilities`` table is NEVER queried by this class.
+
     Provides:
-    - Facility lookup with fuzzy matching
+    - Account lookup with fuzzy matching
     - Platform-specific ID retrieval
     - Account list generation for query parsers (org-scoped, no data leakage)
     """
@@ -325,6 +340,9 @@ class FacilityRegistry:
         self._registry_data_override = registry_data
         self._facilities: Dict[str, FacilityMapping] = {}
         self._variation_index: Dict[str, str] = {}  # variation -> canonical_name
+        # Maps ad account IDs to their platform-specific display names
+        # (e.g., OrganizationMetaAdsAccount.account_name, OrganizationGoogleAdsAccount.customer_name)
+        self._account_display_names: Dict[str, str] = {}
         self._loaded_at: float = 0  # epoch timestamp of last load
         self._load_facilities()
         logger.info(f"FacilityRegistry initialized with {len(self._facilities)} facilities "
@@ -340,6 +358,7 @@ class FacilityRegistry:
             logger.info("[FacilityRegistry] TTL expired, reloading from DB")
             self._facilities.clear()
             self._variation_index.clear()
+            self._account_display_names.clear()
             self._load_facilities()
 
     def _load_facilities(self) -> None:
@@ -387,9 +406,10 @@ class FacilityRegistry:
         """
         try:
             from app.models.sqlalchemy_models import (
-                Facility as FacilityModel,
+                Organization,
                 OrganizationGoogleAdsAccount,
                 OrganizationMetaAdsAccount,
+                OrganizationGA4Account,
             )
 
             # SaaS org path: build registry from org's linked accounts only
@@ -399,16 +419,18 @@ class FacilityRegistry:
             )
             if _is_saas_org:
                 return self._load_saas_org_from_database(
-                    OrganizationGoogleAdsAccount, OrganizationMetaAdsAccount
+                    OrganizationGoogleAdsAccount, OrganizationMetaAdsAccount, OrganizationGA4Account
                 )
 
-            # Global/internal org path: load all facilities + map by org
-            db_facilities = self.db.query(FacilityModel).filter(
-                FacilityModel.is_active == True
+            # Global/internal org path: load all organizations + map to ad accounts.
+            # Uses the organizations table (NOT the facilities table, which is
+            # power-dialer-only and has no relationship to ad accounts).
+            db_orgs = self.db.query(Organization).filter(
+                Organization.status == 'active'
             ).all()
 
-            if not db_facilities:
-                logger.info("[FacilityRegistry] No facilities in DB, using hardcoded only")
+            if not db_orgs:
+                logger.info("[FacilityRegistry] No active organizations in DB, using hardcoded only")
                 return False
 
             # Build org_id → google customer IDs map, excluding internal org
@@ -419,6 +441,9 @@ class FacilityRegistry:
             org_google: Dict[str, List[str]] = {}
             for row in google_rows:
                 org_google.setdefault(str(row.organization_id), []).append(str(row.customer_id))
+                # Store platform-specific display name for account
+                if row.customer_name:
+                    self._account_display_names[str(row.customer_id)] = row.customer_name
 
             # Build org_id → meta account IDs map (same internal-org exclusion)
             meta_rows = self.db.query(OrganizationMetaAdsAccount).filter(
@@ -428,26 +453,40 @@ class FacilityRegistry:
             org_meta: Dict[str, List[str]] = {}
             for row in meta_rows:
                 org_meta.setdefault(str(row.organization_id), []).append(str(row.account_id))
+                # Store platform-specific display name for account
+                if row.account_name:
+                    self._account_display_names[str(row.account_id)] = row.account_name
 
-            # Create FacilityMapping for each DB facility
-            for fac in db_facilities:
-                canonical_lower = fac.name.lower()
-                google_ids = org_google.get(str(fac.organization_id), [])
-                meta_ids = org_meta.get(str(fac.organization_id), [])
+            # Build org_id → GA4 property IDs map
+            ga4_rows = self.db.query(OrganizationGA4Account).filter(
+                OrganizationGA4Account.is_active == True,
+                OrganizationGA4Account.organization_id != self._INTERNAL_ORG,
+            ).all()
+            org_ga4: Dict[str, List[str]] = {}
+            for row in ga4_rows:
+                org_ga4.setdefault(str(row.organization_id), []).append(str(row.property_id))
+
+            # Create FacilityMapping for each organization (keyed by org name)
+            for org in db_orgs:
+                canonical_lower = org.name.lower().strip()
+                google_ids = org_google.get(str(org.id), [])
+                meta_ids = org_meta.get(str(org.id), [])
+                ga4_ids = org_ga4.get(str(org.id), [])
 
                 mapping = FacilityMapping(
-                    canonical_name=fac.name,
+                    canonical_name=org.name,
                     variations=[canonical_lower],  # minimal — hardcoded merge adds full list
                     google_customer_ids=google_ids,
                     meta_account_ids=meta_ids,
-                    is_active=fac.is_active,
+                    ga4_property_ids=ga4_ids,
+                    is_active=True,
                 )
                 self._facilities[canonical_lower] = mapping
                 self._variation_index[canonical_lower] = canonical_lower
 
             logger.info(
-                f"[FacilityRegistry] Loaded {len(db_facilities)} facilities from DB "
-                f"({len(google_rows)} Google accounts, {len(meta_rows)} Meta accounts)"
+                f"[FacilityRegistry] Loaded {len(db_orgs)} organizations from DB "
+                f"({len(google_rows)} Google accounts, {len(meta_rows)} Meta accounts, {len(ga4_rows)} GA4 properties)"
             )
             return True
 
@@ -459,6 +498,7 @@ class FacilityRegistry:
         self,
         GoogleAdsAccount,
         MetaAdsAccountModel,
+        GA4AccountModel=None,
     ) -> bool:
         """
         Build per-org registry using organizations.name as the canonical
@@ -494,7 +534,14 @@ class FacilityRegistry:
             MetaAdsAccountModel.is_active == True,
         ).all()
 
-        if not google_rows and not meta_rows:
+        ga4_rows = []
+        if GA4AccountModel:
+            ga4_rows = self.db.query(GA4AccountModel).filter(
+                GA4AccountModel.organization_id == self.organization_id,
+                GA4AccountModel.is_active == True,
+            ).all()
+
+        if not google_rows and not meta_rows and not ga4_rows:
             logger.info(
                 f"[FacilityRegistry] No active accounts for org {self.organization_id} ({org.name})"
             )
@@ -504,6 +551,15 @@ class FacilityRegistry:
         canonical_lower = canonical_name.lower().strip()
         google_ids = [str(row.customer_id) for row in google_rows]
         meta_ids = [str(row.account_id) for row in meta_rows]
+        ga4_ids = [str(row.property_id) for row in ga4_rows]
+
+        # Store platform-specific display names for each ad account
+        for row in google_rows:
+            if row.customer_name:
+                self._account_display_names[str(row.customer_id)] = row.customer_name
+        for row in meta_rows:
+            if row.account_name:
+                self._account_display_names[str(row.account_id)] = row.account_name
 
         variations = self._derive_name_variations(canonical_name, org.slug or "")
 
@@ -513,6 +569,7 @@ class FacilityRegistry:
             google_customer_ids=google_ids,
             google_campaign_ids=[],  # campaign IDs resolved at query time from campaign_performance
             meta_account_ids=meta_ids,
+            ga4_property_ids=ga4_ids,
         )
 
         self._facilities[canonical_lower] = mapping
@@ -815,14 +872,17 @@ class FacilityRegistry:
         """
         Get accounts formatted for SmartQueryParser.
 
+        Returns platform-specific ad account names when available
+        (OrganizationMetaAdsAccount.account_name / OrganizationGoogleAdsAccount.customer_name).
+        Falls back to hardcoded canonical names for the internal org, then to org name.
+
         Args:
             platform: Platform to get accounts for (GOOGLE or META)
 
         Returns:
             List of {"name": "...", "account_id": "..."} for the specified platform
         """
-        # Build hardcoded ID → canonical_name maps so user-facing names always win
-        # over internal DB facility names (e.g. "Wellness Haven" over "Quadrant - Seaside Wellness")
+        # Build hardcoded ID → canonical_name maps so hardcoded names win for internal org
         src = self._registry_data_override or FACILITY_REGISTRY_DATA
         hardcoded_google_names: Dict[str, str] = {}  # customer_id → canonical_name
         hardcoded_meta_names: Dict[str, str] = {}    # account_id  → canonical_name
@@ -843,7 +903,12 @@ class FacilityRegistry:
                 for account_id in facility.meta_account_ids:
                     if account_id not in seen_ids:
                         seen_ids.add(account_id)
-                        display_name = hardcoded_meta_names.get(account_id, facility.canonical_name)
+                        # Priority: DB account_name > hardcoded name > org name
+                        display_name = (
+                            self._account_display_names.get(account_id)
+                            or hardcoded_meta_names.get(account_id)
+                            or facility.canonical_name
+                        )
                         accounts.append({
                             "name": display_name,
                             "account_id": account_id
@@ -853,7 +918,12 @@ class FacilityRegistry:
                 for customer_id in facility.google_customer_ids:
                     if customer_id not in seen_ids:
                         seen_ids.add(customer_id)
-                        display_name = hardcoded_google_names.get(customer_id, facility.canonical_name)
+                        # Priority: DB customer_name > hardcoded name > org name
+                        display_name = (
+                            self._account_display_names.get(customer_id)
+                            or hardcoded_google_names.get(customer_id)
+                            or facility.canonical_name
+                        )
                         accounts.append({
                             "name": display_name,
                             "account_id": customer_id

@@ -95,6 +95,23 @@ export interface MetaCampaign {
   clicks: number
 }
 
+export interface CampaignPacingData {
+  campaign_id: string
+  campaign_name: string
+  status: string
+  account_id: string
+  account_name?: string
+  budget_type: 'daily' | 'lifetime' | 'none'
+  budget_amount: number
+  today_spend: number
+  pacing_pct: number
+  expected_pct: number
+  delivery_rate: number
+  pacing_status: 'on_track' | 'underpacing' | 'overpacing' | 'no_budget' | 'paused'
+  data_date: string
+  data_label: string
+}
+
 export interface MetaAd {
   ad_id: string
   ad_name: string
@@ -121,6 +138,15 @@ export interface AgeGenderHeatmap {
   age_group: string
   male_cpl: number
   female_cpl: number
+}
+
+export interface DayOfWeekHeatmapRow {
+  day: string        // Sun, Mon, Tue, Wed, Thu, Fri, Sat
+  dow: number        // 0=Sun … 6=Sat
+  creative_type: string
+  spend: number
+  leads: number
+  cpl: number
 }
 
 export interface CTAPerformance {
@@ -179,6 +205,8 @@ export interface TimeSeriesPoint {
 
 export interface MediaGalleryImage {
   image_hash: string
+  video_id?: string
+  media_type?: 'image' | 'video'
   url: string
   size: number
   last_modified: string
@@ -435,6 +463,18 @@ class MetaAdsApiService {
     return this.fetch<MetaCampaign[]>('/campaigns', options)
   }
 
+  async getPacingData(accountId?: string): Promise<CampaignPacingData[]> {
+    const params = new URLSearchParams()
+    if (accountId) params.append('account_id', accountId)
+    const url = `${this.baseUrl}/meta/campaigns/pacing?${params.toString()}`
+    const response = await apiFetch(url, {
+      method: 'GET',
+      headers: { 'Authorization': this.getAuthHeader(), 'Content-Type': 'application/json' },
+    })
+    if (!response.ok) throw new Error(`Failed to fetch pacing data: ${response.statusText}`)
+    return await response.json()
+  }
+
   async getTopAdsByLeads(options: MetaApiOptions = {}, limit: number = 10): Promise<MetaAd[]> {
     const params = this.buildParams(options)
     params.append('limit', limit.toString())
@@ -496,6 +536,10 @@ class MetaAdsApiService {
     return this.fetch<AgeGenderHeatmap[]>('/demographics/age-gender-heatmap', options)
   }
 
+  async getDayOfWeekHeatmap(options: MetaApiOptions = {}): Promise<DayOfWeekHeatmapRow[]> {
+    return this.fetch<DayOfWeekHeatmapRow[]>('/creative/day-of-week-heatmap', options)
+  }
+
   async getPerformanceByInterest(options: MetaApiOptions = {}): Promise<DemographicPerformance[]> {
     return this.fetch<DemographicPerformance[]>('/demographics/interest', options)
   }
@@ -518,6 +562,10 @@ class MetaAdsApiService {
 
   async getDMAPerformance(options: MetaApiOptions = {}): Promise<DMAPerformance[]> {
     return this.fetch<DMAPerformance[]>('/demographics/dma', options)
+  }
+
+  async getPerformanceByPlatform(options: MetaApiOptions = {}): Promise<DemographicPerformance[]> {
+    return this.fetch<DemographicPerformance[]>('/demographics/platform', options)
   }
 
   async getPerformanceByAudienceType(_options: MetaApiOptions = {}): Promise<DemographicPerformance[]> {

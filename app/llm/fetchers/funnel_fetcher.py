@@ -46,6 +46,8 @@ class FunnelFetcherMixin:
                 CampaignPerformance.date >= start_date,
                 CampaignPerformance.date <= end_date,
             )
+            if getattr(self, 'organization_id', None):
+                ads_query = ads_query.filter(CampaignPerformance.organization_id == self.organization_id)
             if campaign_ids:
                 ads_query = ads_query.filter(CampaignPerformance.campaign_id.in_(campaign_ids))
             ads_row = ads_query.one_or_none()
@@ -64,6 +66,8 @@ class FunnelFetcherMixin:
                 CallLevelData.direction == 'inbound',
                 CallLevelData.call_duration_seconds > 30,
             )
+            if getattr(self, 'organization_id', None):
+                calls_query = calls_query.filter(CallLevelData.organization_id == self.organization_id)
             if campaign_ids:
                 calls_query = calls_query.filter(CallLevelData.campaign_id.in_(campaign_ids))
             calls_row = calls_query.one_or_none()
@@ -78,6 +82,8 @@ class FunnelFetcherMixin:
                 CRMEnhancement.lead_created_at >= start_date,
                 CRMEnhancement.lead_created_at <= end_date,
             )
+            if getattr(self, 'organization_id', None):
+                crm_query = crm_query.filter(CRMEnhancement.organization_id == self.organization_id)
             if campaign_ids:
                 crm_query = crm_query.filter(CRMEnhancement.campaign_id.in_(campaign_ids))
             crm_row = crm_query.one_or_none()

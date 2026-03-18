@@ -76,41 +76,39 @@ class MetaDemographicFeatureEngineer:
 
         filter_clause = " AND ".join(filters)
 
-        query = text(f"""
-            SELECT
-                d.age,
-                d.gender,
-                d.account_id,
-                SUM(d.spend)::float as spend,
-                SUM(d.impressions)::float as impressions,
-                SUM(d.clicks)::float as clicks,
-                SUM(d.reach)::float as reach,
-                -- Calculate CTR, CPC, CPM from raw values
-                CASE WHEN SUM(d.impressions) > 0 THEN (SUM(d.clicks)::float / SUM(d.impressions)::float * 100) ELSE 0 END as avg_ctr,
-                CASE WHEN SUM(d.clicks) > 0 THEN (SUM(d.spend)::float / SUM(d.clicks)::float) ELSE 0 END as avg_cpc,
-                CASE WHEN SUM(d.impressions) > 0 THEN (SUM(d.spend)::float / SUM(d.impressions)::float * 1000) ELSE 0 END as avg_cpm,
-                -- Extract leads from actions JSONB (handle NULL and non-array values)
-                SUM(
-                    CASE
-                        WHEN d.actions IS NOT NULL AND jsonb_typeof(d.actions) = 'array' THEN
-                            COALESCE(
-                                (
-                                    SELECT SUM((elem->>'value')::int)
-                                    FROM jsonb_array_elements(d.actions) AS elem
-                                    WHERE elem->>'action_type' IN ('lead', 'leadgen_grouped', 'onsite_conversion.lead_grouped')
-                                ), 0
-                            )
-                        ELSE 0
-                    END
-                )::float as leads
-            FROM meta_ads_insights_demographics d
-            WHERE {filter_clause}
-                AND d.age IS NOT NULL
-                AND d.gender IS NOT NULL
-            GROUP BY d.age, d.gender, d.account_id
-            HAVING SUM(d.impressions) >= 100
-            ORDER BY d.age, d.gender
-        """)
+        query = text(
+            "SELECT"
+            " d.age,"
+            " d.gender,"
+            " d.account_id,"
+            " SUM(d.spend)::float as spend,"
+            " SUM(d.impressions)::float as impressions,"
+            " SUM(d.clicks)::float as clicks,"
+            " SUM(d.reach)::float as reach,"
+            " CASE WHEN SUM(d.impressions) > 0 THEN (SUM(d.clicks)::float / SUM(d.impressions)::float * 100) ELSE 0 END as avg_ctr,"
+            " CASE WHEN SUM(d.clicks) > 0 THEN (SUM(d.spend)::float / SUM(d.clicks)::float) ELSE 0 END as avg_cpc,"
+            " CASE WHEN SUM(d.impressions) > 0 THEN (SUM(d.spend)::float / SUM(d.impressions)::float * 1000) ELSE 0 END as avg_cpm,"
+            " SUM("
+            " CASE"
+            " WHEN d.actions IS NOT NULL AND jsonb_typeof(d.actions) = 'array' THEN"
+            " COALESCE("
+            " ("
+            " SELECT SUM((elem->>'value')::int)"
+            " FROM jsonb_array_elements(d.actions) AS elem"
+            " WHERE elem->>'action_type' IN ('lead', 'leadgen_grouped', 'onsite_conversion.lead_grouped')"
+            " ), 0"
+            " )"
+            " ELSE 0"
+            " END"
+            " )::float as leads"
+            " FROM meta_ads_insights_demographics d"
+            " WHERE " + filter_clause +
+            " AND d.age IS NOT NULL"
+            " AND d.gender IS NOT NULL"
+            " GROUP BY d.age, d.gender, d.account_id"
+            " HAVING SUM(d.impressions) >= 100"
+            " ORDER BY d.age, d.gender"
+        )
 
         result = self.db.execute(query, params)
         rows = result.fetchall()

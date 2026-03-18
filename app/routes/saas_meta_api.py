@@ -14,18 +14,22 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from loguru import logger
 from pydantic import BaseModel
+from sqlalchemy import func, and_
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     User, OrganizationOAuthConnection, OrganizationMember,
     MetaAdsInsightsDaily, MetaAdsInsightsDemographics, MetaAdsImage, MetaAdsAd,
-    MetaAdsCampaign, MetaAdsAdSet, OrganizationMetaAdsAccount,
+    MetaAdsCampaign, MetaAdsAdSet, OrganizationMetaAdsAccount, MetaAdsCreative, MetaAdsVideo,
 )
+from app.services.s3_meta_media import get_thumbnail_url_cached
 from app.routes.meta_api import (
     StatePerformance, CityPerformance, RadiusBandPerformance, DMAPerformance,
+    DayOfWeekHeatmapRow,
     STATE_CODES, CITY_COORDS, CITY_STATE_TO_DMA, RADIUS_BANDS,
     _get_city_targeting_with_insights,
+    CampaignPacingData,
 )
 from app.core.saas_security import get_current_saas_user
 from app.services.oauth_token_service import get_valid_token, TokenRefreshError, mark_connection_unhealthy
@@ -291,6 +295,7 @@ def _db_campaigns(
     db: Session, org_id: str, days: int,
     start_date: Optional[str], end_date: Optional[str],
     status_filter: Optional[str],
+    account_id: Optional[str] = None,
 ) -> List[SaaSMetaCampaign]:
     """Build campaign list from seeded MetaAdsCampaign + MetaAdsInsightsDaily."""
     if start_date and end_date:
@@ -300,8 +305,14 @@ def _db_campaigns(
         dt_end = datetime.now()
         dt_start = dt_end - timedelta(days=days)
 
+    # Strip act_ prefix — DB stores bare numeric account IDs
+    if account_id and account_id.startswith("act_"):
+        account_id = account_id[4:]
+
     # Get campaigns
     q = db.query(MetaAdsCampaign).filter(MetaAdsCampaign.organization_id == org_id)
+    if account_id:
+        q = q.filter(MetaAdsCampaign.account_id == account_id)
     if status_filter:
         q = q.filter(MetaAdsCampaign.status == status_filter.upper())
     campaigns = q.all()
@@ -518,6 +529,7 @@ async def get_campaigns(
     start_date: Optional[str] = Query(None, description="Start date YYYY-MM-DD (overrides days)"),
     end_date: Optional[str] = Query(None, description="End date YYYY-MM-DD (overrides days)"),
     status_filter: Optional[str] = Query(None, description="Filter by status: ACTIVE, PAUSED, etc."),
+    account_id: Optional[str] = Query(None, description="Filter by Meta ad account ID"),
     current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
@@ -525,7 +537,146 @@ async def get_campaigns(
     ctx = _get_org_meta_context(current_user.id, db)
     if not ctx:
         return []
-    return _db_campaigns(db, ctx["org_id"], days, start_date, end_date, status_filter)
+    return _db_campaigns(db, ctx["org_id"], days, start_date, end_date, status_filter, account_id)
+
+
+@router.get("/campaigns/pacing", response_model=List[CampaignPacingData])
+async def get_campaign_pacing(
+    account_id: Optional[str] = Query(None),
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """Budget pacing for all campaigns — today's spend vs daily/lifetime budget."""
+    ctx = _get_org_meta_context(current_user.id, db)
+    if not ctx:
+        return []
+
+    org_id = ctx["org_id"]
+    now = datetime.utcnow()
+
+    # Strip act_ prefix — DB stores bare numeric account IDs
+    if account_id and account_id.startswith("act_"):
+        account_id = account_id[4:]
+
+    # Find most recent date with data (pipeline may lag 1 day)
+    latest_date_q = db.query(func.max(MetaAdsInsightsDaily.date)).filter(
+        MetaAdsInsightsDaily.organization_id == org_id
+    )
+    if account_id:
+        latest_date_q = latest_date_q.filter(MetaAdsInsightsDaily.account_id == account_id)
+    latest_date = latest_date_q.scalar()
+
+    if not latest_date:
+        return []
+
+    data_date = latest_date.date() if hasattr(latest_date, 'date') else latest_date
+    today = now.date()
+    yesterday = today - timedelta(days=1)
+    if data_date == today:
+        data_label = "Today"
+        hours_elapsed = now.hour + now.minute / 60.0
+    elif data_date == yesterday:
+        data_label = "Yesterday"
+        hours_elapsed = 24.0
+    else:
+        data_label = data_date.strftime("%b %-d")
+        hours_elapsed = 24.0
+
+    day_start = datetime(data_date.year, data_date.month, data_date.day)
+    day_end = day_start + timedelta(days=1)
+
+    campaign_query = db.query(
+        MetaAdsCampaign.campaign_id,
+        MetaAdsCampaign.name,
+        MetaAdsCampaign.status,
+        MetaAdsCampaign.account_id,
+        MetaAdsCampaign.daily_budget,
+        MetaAdsCampaign.lifetime_budget,
+    ).filter(MetaAdsCampaign.organization_id == org_id)
+    if account_id:
+        campaign_query = campaign_query.filter(MetaAdsCampaign.account_id == account_id)
+    campaigns = campaign_query.all()
+
+    spend_q = db.query(
+        MetaAdsInsightsDaily.campaign_id,
+        func.sum(MetaAdsInsightsDaily.spend).label("today_spend")
+    ).filter(
+        MetaAdsInsightsDaily.organization_id == org_id,
+        MetaAdsInsightsDaily.date >= day_start,
+        MetaAdsInsightsDaily.date < day_end,
+    )
+    if account_id:
+        spend_q = spend_q.filter(MetaAdsInsightsDaily.account_id == account_id)
+    today_spend_by_campaign = {
+        row.campaign_id: float(row.today_spend or 0)
+        for row in spend_q.group_by(MetaAdsInsightsDaily.campaign_id).all()
+    }
+
+    account_name_map = {
+        a.account_id: a.account_name
+        for a in db.query(
+            OrganizationMetaAdsAccount.account_id,
+            OrganizationMetaAdsAccount.account_name,
+        ).filter(OrganizationMetaAdsAccount.organization_id == org_id).all()
+    }
+
+    result = []
+    for c in campaigns:
+        today_spend = today_spend_by_campaign.get(c.campaign_id, 0.0)
+
+        if c.daily_budget:
+            budget_type = "daily"
+            budget_amount = c.daily_budget / 100.0
+        elif c.lifetime_budget:
+            budget_type = "lifetime"
+            budget_amount = c.lifetime_budget / 100.0
+        else:
+            budget_type = "none"
+            budget_amount = 0.0
+
+        if c.status not in ("ACTIVE", "active"):
+            pacing_status = "paused"
+            pacing_pct = (today_spend / budget_amount * 100) if budget_amount else 0.0
+            expected_pct = 0.0
+            delivery_rate = 0.0
+        elif budget_type == "none":
+            pacing_status = "no_budget"
+            pacing_pct = expected_pct = delivery_rate = 0.0
+        elif budget_type == "daily":
+            pacing_pct = (today_spend / budget_amount * 100) if budget_amount else 0.0
+            expected_pct = (hours_elapsed / 24.0) * 100.0
+            delivery_rate = (pacing_pct / expected_pct * 100) if expected_pct > 0 else 0.0
+            if delivery_rate >= 110:
+                pacing_status = "overpacing"
+            elif delivery_rate >= 80:
+                pacing_status = "on_track"
+            else:
+                pacing_status = "underpacing"
+        else:
+            pacing_pct = (today_spend / budget_amount * 100) if budget_amount else 0.0
+            expected_pct = delivery_rate = 0.0
+            pacing_status = "on_track"
+
+        result.append(CampaignPacingData(
+            campaign_id=c.campaign_id,
+            campaign_name=c.name,
+            status=c.status,
+            account_id=c.account_id,
+            account_name=account_name_map.get(c.account_id),
+            budget_type=budget_type,
+            budget_amount=budget_amount,
+            today_spend=today_spend,
+            pacing_pct=round(pacing_pct, 1),
+            expected_pct=round(expected_pct, 1),
+            delivery_rate=round(delivery_rate, 1),
+            pacing_status=pacing_status,
+            data_date=data_date.isoformat(),
+            data_label=data_label,
+        ))
+
+    status_order = {"overpacing": 0, "underpacing": 1, "on_track": 2, "no_budget": 3, "paused": 4}
+    result.sort(key=lambda x: (status_order.get(x.pacing_status, 5), -x.today_spend))
+    return result
 
 
 @router.get("/daily-breakdown")
@@ -796,6 +947,74 @@ async def get_age_gender_heatmap(
     return result
 
 
+@router.get("/demographics/platform")
+async def get_demographics_platform(
+    days: int = Query(30, ge=1, le=365),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """Publisher platform breakdown (Facebook vs Instagram) derived from adset targeting config"""
+    org_id = _get_user_org_id(current_user.id, db)
+    if not org_id:
+        return []
+    dt_start, dt_end = _get_date_range(days, start_date, end_date)
+
+    rows = db.query(
+        MetaAdsInsightsDemographics.spend,
+        MetaAdsInsightsDemographics.clicks,
+        MetaAdsInsightsDemographics.actions,
+        MetaAdsAdSet.targeting,
+    ).outerjoin(
+        MetaAdsAdSet, and_(
+            MetaAdsInsightsDemographics.adset_id == MetaAdsAdSet.adset_id,
+            MetaAdsInsightsDemographics.organization_id == MetaAdsAdSet.organization_id,
+        )
+    ).filter(
+        MetaAdsInsightsDemographics.organization_id == org_id,
+        MetaAdsInsightsDemographics.date >= dt_start,
+        MetaAdsInsightsDemographics.date <= dt_end,
+    ).all()
+
+    def _platform_label(targeting) -> str:
+        if not targeting:
+            return "All Platforms (Auto)"
+        platforms = targeting.get("publisher_platforms", []) if isinstance(targeting, dict) else []
+        if not platforms:
+            return "All Platforms (Auto)"
+        s = set(p.lower() for p in platforms)
+        if s == {"facebook"}:
+            return "Facebook"
+        if s == {"instagram"}:
+            return "Instagram"
+        if "facebook" in s and "instagram" in s:
+            return "Facebook + Instagram"
+        return " + ".join(p.capitalize() for p in sorted(s))
+
+    agg: Dict[str, Dict] = {}
+    for r in rows:
+        label = _platform_label(r.targeting)
+        if label not in agg:
+            agg[label] = {"spend": 0.0, "clicks": 0, "leads": 0}
+        agg[label]["spend"] += float(r.spend or 0)
+        agg[label]["clicks"] += int(r.clicks or 0)
+        agg[label]["leads"] += extract_leads_from_actions(r.actions)
+
+    total_leads = sum(v["leads"] for v in agg.values()) or 1
+    return [
+        {
+            "platform": label,
+            "spend": round(v["spend"], 2),
+            "clicks": v["clicks"],
+            "leads": v["leads"],
+            "cpl": round(v["spend"] / v["leads"], 2) if v["leads"] > 0 else 0,
+            "pct_total": round(v["leads"] / total_leads * 100, 1),
+        }
+        for label, v in sorted(agg.items(), key=lambda x: -x[1]["spend"])
+    ]
+
+
 # =============================================================================
 # Geographic Demographics Endpoints (DB-backed — from adset targeting)
 # =============================================================================
@@ -1050,10 +1269,11 @@ async def get_demographics_dma(
 async def get_media_gallery(
     account_id: str,
     limit: int = Query(50, ge=1, le=200),
+    include_videos: bool = Query(True, description="Include video creatives in gallery"),
     current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
-    """Ad creative image gallery from S3-backed meta_ads_images."""
+    """Ad creative gallery from S3-backed meta_ads_images and meta_ads_videos."""
     org_id = _get_user_org_id(current_user.id, db)
     if not org_id:
         return {"account_id": account_id, "total_images": 0, "images": []}
@@ -1075,21 +1295,20 @@ async def get_media_gallery(
             return s3_client.generate_presigned_url(
                 "get_object",
                 Params={"Bucket": "clarion-meta-ads-media", "Key": key},
-                ExpiresIn=3600,  # 1 hour
+                ExpiresIn=3600,
             )
         except (BotoCoreError, ClientError) as e:
             logger.warning(f"Failed to generate presigned URL for {s3_path}: {e}")
             return ""
 
-    image_list = []
+    media_list = []
+
     for img in images:
-        # Use presigned S3 URL (browser-accessible); fall back to original Meta CDN URL
-        if img.s3_path:
-            url = _presign(img.s3_path)
-        else:
-            url = img.original_url or ""
-        image_list.append({
+        url = _presign(img.s3_path) if img.s3_path else (img.original_url or "")
+        media_list.append({
             "image_hash": img.image_hash,
+            "video_id": None,
+            "media_type": "image",
             "account_id": img.account_id,
             "url": url,
             "name": img.name or "Untitled",
@@ -1098,8 +1317,101 @@ async def get_media_gallery(
             "created_time": img.meta_created_time.isoformat() if img.meta_created_time else None,
         })
 
+    if include_videos:
+        videos = db.query(MetaAdsVideo).filter(
+            MetaAdsVideo.organization_id == org_id,
+            MetaAdsVideo.account_id == normalized_account_id,
+            MetaAdsVideo.download_status == "success",
+        ).order_by(MetaAdsVideo.meta_created_time.desc()).limit(limit).all()
+
+        for vid in videos:
+            thumb_url = get_thumbnail_url_cached(normalized_account_id, vid.video_id) or ""
+            if not thumb_url:
+                continue  # Skip videos whose thumbnails haven't been downloaded yet
+            media_list.append({
+                "image_hash": None,
+                "video_id": vid.video_id,
+                "media_type": "video",
+                "account_id": vid.account_id,
+                "url": thumb_url,
+                "name": vid.title or "Untitled Video",
+                "width": vid.width,
+                "height": vid.height,
+                "created_time": vid.meta_created_time.isoformat() if vid.meta_created_time else None,
+            })
+
+    # Sort merged list by created_time descending (most recent first)
+    media_list.sort(key=lambda x: x["created_time"] or "", reverse=True)
+
     return {
         "account_id": account_id,
-        "total_images": len(image_list),
-        "images": image_list,
+        "total_images": len(media_list),
+        "images": media_list,
     }
+
+
+@router.get("/creative/day-of-week-heatmap", response_model=List[DayOfWeekHeatmapRow])
+async def get_day_of_week_heatmap(
+    days: int = Query(30, ge=1, le=365),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """Day-of-week x creative type CPL heatmap. DOW derived from existing date column — no schema changes."""
+    org_id = _get_user_org_id(current_user.id, db)
+    if not org_id:
+        return []
+    dt_start, dt_end = _get_date_range(days, start_date, end_date)
+
+    rows = (
+        db.query(
+            MetaAdsInsightsDaily.date,
+            MetaAdsInsightsDaily.spend,
+            MetaAdsInsightsDaily.actions,
+            MetaAdsAd.media_type,
+            MetaAdsCreative.creative_type,
+        )
+        .outerjoin(MetaAdsAd, and_(
+            MetaAdsInsightsDaily.ad_id == MetaAdsAd.ad_id,
+            MetaAdsInsightsDaily.organization_id == MetaAdsAd.organization_id,
+        ))
+        .outerjoin(MetaAdsCreative, and_(
+            MetaAdsAd.creative_id == MetaAdsCreative.creative_id,
+            MetaAdsAd.organization_id == MetaAdsCreative.organization_id,
+        ))
+        .filter(
+            MetaAdsInsightsDaily.organization_id == org_id,
+            MetaAdsInsightsDaily.date >= dt_start,
+            MetaAdsInsightsDaily.date <= dt_end,
+            MetaAdsInsightsDaily.spend > 0,
+        )
+        .all()
+    )
+
+    DOW_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    agg: Dict[tuple, Dict] = {}
+    for row in rows:
+        dow = row.date.weekday()          # Mon=0…Sun=6
+        dow_sun_first = (dow + 1) % 7    # Sun=0…Sat=6
+        label = DOW_LABELS[dow_sun_first]
+        ctype = row.creative_type or row.media_type or "unknown"
+        key = (dow_sun_first, label, ctype)
+        if key not in agg:
+            agg[key] = {"spend": 0.0, "leads": 0}
+        agg[key]["spend"] += float(row.spend or 0)
+        agg[key]["leads"] += extract_leads_from_actions(row.actions)
+
+    result = []
+    for (dow_val, day_label, ctype), v in sorted(agg.items(), key=lambda x: (x[0][0], x[0][2])):
+        leads = v["leads"]
+        spend = v["spend"]
+        result.append(DayOfWeekHeatmapRow(
+            day=day_label,
+            dow=dow_val,
+            creative_type=ctype,
+            spend=round(spend, 2),
+            leads=leads,
+            cpl=round(spend / leads, 2) if leads > 0 else 0.0,
+        ))
+    return result

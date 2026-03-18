@@ -52,6 +52,29 @@ SOURCE_TOKEN_PROFILES: Dict[str, Dict[str, float]] = {
     "landing_page_attribution": {"tokens_per_row": 75, "avg_columns": 10},
     # Insurance by campaign
     "insurance_by_campaign":   {"tokens_per_row": 70,  "avg_columns": 10},
+    # Google Ads additional tables
+    "change_status":           {"tokens_per_row": 80,  "avg_columns": 10},
+    # GA4 sources
+    "ga4_summary":             {"tokens_per_row": 50,  "avg_columns": 9},
+    "ga4_landing_pages":       {"tokens_per_row": 60,  "avg_columns": 10},
+    "ga4_traffic_sources":     {"tokens_per_row": 55,  "avg_columns": 9},
+    "ga4_devices":             {"tokens_per_row": 50,  "avg_columns": 9},
+    "ga4_site_search":         {"tokens_per_row": 30,  "avg_columns": 3},
+    "ga4_pages":               {"tokens_per_row": 45,  "avg_columns": 8},
+    "ga4_geo":                 {"tokens_per_row": 45,  "avg_columns": 7},
+    "ga4_events":              {"tokens_per_row": 35,  "avg_columns": 5},
+    "ga4_acquisition":         {"tokens_per_row": 50,  "avg_columns": 8},
+    "ga4_user_types":          {"tokens_per_row": 40,  "avg_columns": 7},
+    "ga4_hourly_patterns":     {"tokens_per_row": 30,  "avg_columns": 5},
+    "ga4_scroll_depth":        {"tokens_per_row": 25,  "avg_columns": 4},
+    "ga4_file_downloads":      {"tokens_per_row": 35,  "avg_columns": 5},
+    "ga4_outbound_clicks":     {"tokens_per_row": 35,  "avg_columns": 5},
+    "ga4_video_engagement":    {"tokens_per_row": 40,  "avg_columns": 6},
+    "ga4_content_groups":      {"tokens_per_row": 35,  "avg_columns": 5},
+    "ga4_languages":           {"tokens_per_row": 30,  "avg_columns": 5},
+    "ga4_referrers":           {"tokens_per_row": 35,  "avg_columns": 5},
+    "ga4_google_ads_bridge":   {"tokens_per_row": 60,  "avg_columns": 14},
+    "ga4_landing_page_attribution": {"tokens_per_row": 75, "avg_columns": 11},
 }
 
 # Default total data budget (tokens) — leaves room for system prompt (~10K),
@@ -135,6 +158,32 @@ INTENT_RELEVANCE: Dict[str, Dict[str, float]] = {
         "crm_data": RELEVANCE_PRIMARY,
         "call_data": RELEVANCE_PRIMARY,
         "campaign_performance": RELEVANCE_PRIMARY,
+    },
+    "website_analysis": {
+        "ga4_summary": RELEVANCE_PRIMARY,
+        "ga4_pages": RELEVANCE_PRIMARY,
+        "ga4_landing_pages": RELEVANCE_PRIMARY,
+        "ga4_traffic_sources": RELEVANCE_SECONDARY,
+        "ga4_devices": RELEVANCE_SECONDARY,
+        "ga4_referrers": RELEVANCE_SECONDARY,
+        "ga4_user_types": RELEVANCE_TERTIARY,
+        "ga4_events": RELEVANCE_TERTIARY,
+    },
+    "acquisition_analysis": {
+        "ga4_acquisition": RELEVANCE_PRIMARY,
+        "ga4_traffic_sources": RELEVANCE_PRIMARY,
+        "ga4_referrers": RELEVANCE_SECONDARY,
+        "campaign_performance": RELEVANCE_SECONDARY,
+        "ga4_summary": RELEVANCE_TERTIARY,
+    },
+    "engagement_analysis": {
+        "ga4_summary": RELEVANCE_PRIMARY,
+        "ga4_pages": RELEVANCE_PRIMARY,
+        "ga4_scroll_depth": RELEVANCE_PRIMARY,
+        "ga4_video_engagement": RELEVANCE_SECONDARY,
+        "ga4_events": RELEVANCE_SECONDARY,
+        "ga4_user_types": RELEVANCE_SECONDARY,
+        "ga4_hourly_patterns": RELEVANCE_TERTIARY,
     },
 }
 
@@ -317,6 +366,25 @@ def _infer_intent(metrics_focus: List[str]) -> str:
         "transfer_rate": "rep_analysis",
         "pipeline": "funnel_analysis",
         "spend_to_admit": "funnel_analysis",
+        # GA4 / website intents
+        "website": "website_analysis",
+        "landing_pages": "website_analysis",
+        "traffic_sources": "website_analysis",
+        "bounce_rate": "website_analysis",
+        "sessions": "website_analysis",
+        "page_views": "website_analysis",
+        "pages": "website_analysis",
+        "referrers": "website_analysis",
+        "scroll_depth": "engagement_analysis",
+        "events": "engagement_analysis",
+        "user_types": "website_analysis",
+        "hourly_patterns": "engagement_analysis",
+        "engagement": "engagement_analysis",
+        "acquisition": "acquisition_analysis",
+        "new_users": "acquisition_analysis",
+        "site_search": "website_analysis",
+        "video": "engagement_analysis",
+        "downloads": "engagement_analysis",
     }
     for metric in metrics_focus:
         if metric in intent_keywords:

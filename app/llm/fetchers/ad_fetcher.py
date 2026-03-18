@@ -37,6 +37,9 @@ class AdFetcherMixin:
                 AdGroupPerformance.date <= end_date
             )
 
+            if getattr(self, 'organization_id', None):
+                query = query.filter(AdGroupPerformance.organization_id == self.organization_id)
+
             if campaign_ids:
                 query = query.filter(AdGroupPerformance.campaign_id.in_(campaign_ids))
 
@@ -104,6 +107,9 @@ class AdFetcherMixin:
                 AdsPerformance.date >= start_date,
                 AdsPerformance.date <= end_date
             )
+
+            if getattr(self, 'organization_id', None):
+                query = query.filter(AdsPerformance.organization_id == self.organization_id)
 
             if campaign_ids:
                 query = query.filter(AdsPerformance.campaign_id.in_(campaign_ids))

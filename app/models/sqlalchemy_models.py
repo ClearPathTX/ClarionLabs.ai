@@ -448,6 +448,26 @@ class CallLevelData(Base):
     utm_source = Column(String)
     utm_medium = Column(String)
     utm_campaign = Column(String)
+    # CTM metadata columns (exist in DB via CPTS sync, no migration needed)
+    tracking_number = Column(String)
+    tracking_source = Column(String)
+    source = Column(String)
+    ctm_account_id = Column(String(50))
+    call_status = Column(String(50))
+    fbclid = Column(String(255))
+    msclkid = Column(String(255))
+    likelihood = Column(Integer)
+    ring_time = Column(Integer)
+    talk_time = Column(Integer)
+    is_first_call = Column(Boolean)
+    recording_url = Column(String)
+    agent_id = Column(String)
+    agent_name = Column(String)
+    meta_lead_id = Column(String)
+    ga_source = Column(String)
+    ga_medium = Column(String)
+    ga_campaign = Column(String)
+    referrer = Column(String)
 
     __table_args__ = (
         Index('ix_call_org_campaign_datetime', 'organization_id', 'campaign_id', 'call_datetime'),  # Call analytics
@@ -480,6 +500,35 @@ class ConversionAction(Base):
         Index('idx_conversion_action_date', 'conversion_action_id', 'date'),
         Index('idx_conversion_action_name', 'conversion_action_name', 'date'),
         Index('idx_conversion_category', 'conversion_action_category', 'date'),
+    )
+
+
+class GoogleAdsCampaign(Base):
+    __tablename__ = 'google_ads_campaigns'
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
+    customer_id = Column(BigInteger, nullable=False, index=True)
+    campaign_id = Column(BigInteger, nullable=False, index=True)
+    campaign_name = Column(String(500), nullable=True)
+    campaign_status = Column(String(50), nullable=True)
+    serving_status = Column(String(50), nullable=True)
+    advertising_channel_type = Column(String(100), nullable=True)
+    bidding_strategy_type = Column(String(100), nullable=True)
+    campaign_budget_amount_micros = Column(BigInteger, nullable=True)
+    campaign_budget_type = Column(String(50), nullable=True)
+    start_date = Column(String(20), nullable=True)
+    end_date = Column(String(20), nullable=True)
+    campaign_resource_name = Column(String(500), nullable=True)
+    target_roas = Column(Double, nullable=True)
+    optimization_score = Column(Double, nullable=True)
+    tracking_url_template = Column(Text, nullable=True)
+    final_url_suffix = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'customer_id', 'campaign_id', name='uq_google_ads_campaigns_org_cust_camp'),
     )
 
 
@@ -1784,6 +1833,40 @@ class MetaAdsImage(Base):
     meta_created_time = Column(DateTime, nullable=True)
     downloaded_at = Column(DateTime, nullable=True)
     download_status = Column(String(20), nullable=True, index=True)  # 'success', 'failed', 'pending'
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class MetaAdsVideo(Base):
+    """Meta Ads - videos downloaded from Meta and stored in S3.
+
+    Table is owned/populated by the Meta Ads Pipeline codebase.
+    ORM model here for read-only queries from this repo.
+    Thumbnails stored at: thumbnails/{account_id}/{video_id}_thumb.jpg
+    """
+    __tablename__ = "meta_ads_videos"
+
+    organization_id = Column(
+        String(36),
+        ForeignKey('organizations.id'),
+        primary_key=True,
+        nullable=False,
+        server_default='00000000-0000-4000-a000-000000000001',
+        index=True,
+    )
+    video_id = Column(String(50), primary_key=True, index=True)
+    account_id = Column(String(50), nullable=False, index=True)
+    title = Column(String(500), nullable=True)
+    description = Column(Text, nullable=True)
+    length_seconds = Column(Float, nullable=True)
+    format = Column(String(50), nullable=True)
+    width = Column(Integer, nullable=True)
+    height = Column(Integer, nullable=True)
+    s3_thumbnail_path = Column(Text, nullable=True)
+    s3_video_path = Column(Text, nullable=True)
+    thumbnail_url = Column(Text, nullable=True)
+    download_status = Column(String(20), nullable=True, index=True)  # 'success', 'failed', 'pending'
+    meta_created_time = Column(DateTime, nullable=True)
+    downloaded_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 

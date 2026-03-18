@@ -12,7 +12,7 @@ import { ChatRecommendationCard } from '../components/ChatRecommendationCard'
 import { ShareConversationModal } from '../components/messaging/ShareConversationModal'
 import { llmApi } from '../services/llmApi'
 import { callAnalysisApi } from '../services/callAnalysisApi'
-import { metaAnalystApi, detectPlatform } from '../services/metaAnalystApi'
+import { metaAnalystApi, detectPlatform, type SmartMetaInsightResponse } from '../services/metaAnalystApi'
 import { conversationApi, type Message as ApiMessage } from '../services/conversationApi'
 import { authApi } from '../services/authApi'
 import type { InsightResponse, ClarificationRequest, ClarificationOption } from '../services/llmApi'
@@ -571,7 +571,10 @@ export const Analyst = () => {
       setError(null)
     } catch (err) {
       console.error('Error loading conversation:', err)
-      setError('Failed to load conversation')
+      // If conversation not found (deleted or wrong user), clear stale state and start fresh
+      setCurrentConversationId(null)
+      localStorage.removeItem('currentConversationId')
+      setMessages([WELCOME_MESSAGE])
     }
   }
 
@@ -732,6 +735,10 @@ export const Analyst = () => {
       const daysMatch = dateSourceText.match(/(?:last|past)\s+(\d+)\s+days?/i)
       if (daysMatch) {
         lookbackDays = parseInt(daysMatch[1])
+      } else if (dateSourceText.match(/\byesterday\b/i)) {
+        lookbackDays = 1
+      } else if (dateSourceText.match(/\btoday\b|\bright now\b/i)) {
+        lookbackDays = 1
       } else if (dateSourceText.match(/last\s+week/i)) {
         lookbackDays = 7
       } else if (dateSourceText.match(/last\s+month/i)) {
@@ -808,57 +815,93 @@ export const Analyst = () => {
           attributionDisclaimer: response.attribution_disclaimer,
         }
       } else if (platform === 'meta') {
-        // Meta (Facebook/Instagram) Ads analysis — smart endpoint with clarification support
-        console.log('Meta Ads query detected')
-        const response = await metaAnalystApi.generateSmartInsight({
-          message: pendingQuery || messageText,
-          days: lookbackDays,
-          conversation_history: conversationHistory,
-          clarification_response: pendingClarification ? {
-            type: pendingClarification.type,
-            selected: messageText
-          } : undefined,
-        }, abortController.signal)
+        // Meta (Facebook/Instagram) Ads analysis — streaming smart endpoint
+        console.log('Meta Ads query detected — streaming')
+        const streamId = (Date.now() + 1).toString()
+        let streamedContent = ''
+        let streamDataSummary: SmartMetaInsightResponse['data_summary'] | undefined
 
-        // Check if clarification is needed
-        if (response.needs_clarification && response.clarification) {
-          console.log('🤔 Meta clarification needed:', response.clarification.question)
-          setPendingClarification(response.clarification)
-          setPendingQuery(messageText)
+        // Show empty placeholder immediately so the user sees activity
+        setMessages([...updatedMessages, {
+          id: streamId,
+          role: 'assistant' as const,
+          content: '',
+          timestamp: new Date(),
+        }])
 
-          assistantMessage = {
-            id: (Date.now() + 1).toString(),
-            role: 'assistant',
-            content: response.clarification.question,
-            timestamp: new Date(),
-            clarificationOptions: response.clarification.options,
-            clarificationType: response.clarification.type,
-          }
-        } else {
-          // Clear any pending clarification
-          setPendingClarification(null)
-          setPendingQuery(null)
-
-          const ds = response.data_summary
-          assistantMessage = {
-            id: (Date.now() + 1).toString(),
-            role: 'assistant',
-            content: response.response || 'No response generated.',
-            timestamp: new Date(),
-            data: ds ? {
-              date_range: ds.date_range ? `${ds.date_range.start} to ${ds.date_range.end}` : '',
-              days_analyzed: ds.time_period_days,
-              campaigns_analyzed: ds.campaigns_analyzed,
-              total_leads: ds.total_leads,
-              data_sources_used: ['Meta Ads Campaigns', 'Meta Ads Insights', 'Meta Ads Demographics'],
-              metrics: {
-                total_cost: ds.total_spend,
-                total_impressions: ds.total_impressions,
-                total_clicks: ds.total_clicks,
-                overall_ctr: ds.overall_ctr,
+        await metaAnalystApi.streamSmartInsight(
+          {
+            message: pendingQuery || messageText,
+            days: lookbackDays,
+            conversation_history: conversationHistory,
+            clarification_response: pendingClarification ? {
+              type: pendingClarification.type,
+              selected: messageText
+            } : undefined,
+          },
+          {
+            onDataSummary: (data) => {
+              streamDataSummary = data
+            },
+            onChunk: (text) => {
+              streamedContent += text
+              setMessages(prev => prev.map(m =>
+                m.id === streamId ? { ...m, content: streamedContent } : m
+              ))
+            },
+            onEarlyReturn: (data) => {
+              if (data.needs_clarification && data.clarification) {
+                console.log('🤔 Meta clarification needed:', data.clarification.question)
+                setPendingClarification(data.clarification)
+                setPendingQuery(messageText)
+                streamedContent = data.clarification.question
+                setMessages(prev => prev.map(m =>
+                  m.id === streamId ? {
+                    ...m,
+                    content: data.clarification!.question,
+                    clarificationOptions: data.clarification!.options,
+                    clarificationType: data.clarification!.type,
+                  } : m
+                ))
+              } else {
+                setPendingClarification(null)
+                setPendingQuery(null)
+                streamedContent = data.response || 'No response generated.'
+                setMessages(prev => prev.map(m =>
+                  m.id === streamId ? { ...m, content: streamedContent } : m
+                ))
               }
-            } as InsightResponse['data_summary'] : undefined,
-          }
+            },
+            onDone: () => {},
+            onError: (message) => {
+              streamedContent = message
+              setMessages(prev => prev.map(m =>
+                m.id === streamId ? { ...m, content: message, error: true } : m
+              ))
+            },
+          },
+          abortController.signal
+        )
+
+        const ds = streamDataSummary
+        assistantMessage = {
+          id: streamId,
+          role: 'assistant',
+          content: streamedContent,
+          timestamp: new Date(),
+          data: ds ? {
+            date_range: ds.date_range ? `${ds.date_range.start} to ${ds.date_range.end}` : '',
+            days_analyzed: ds.time_period_days,
+            campaigns_analyzed: ds.campaigns_analyzed,
+            total_leads: ds.total_leads,
+            data_sources_used: ['Meta Ads Campaigns', 'Meta Ads Insights', 'Meta Ads Demographics'],
+            metrics: {
+              total_cost: ds.total_spend,
+              total_impressions: ds.total_impressions,
+              total_clicks: ds.total_clicks,
+              overall_ctr: ds.overall_ctr,
+            }
+          } as InsightResponse['data_summary'] : undefined,
         }
       } else {
         // Google Ads analysis (default) — streaming smart endpoint
@@ -1395,7 +1438,7 @@ export const Analyst = () => {
                       </div>
                     )}
 
-                    {message.data && !message.error && (
+                    {message.data && !message.error && Object.keys(message.data).some(k => k !== 'context_memory') && (
                       <div className="mt-5 bg-gradient-to-br from-cyan-900/30 to-navy-900/40 rounded-xl p-5 border border-cyan-500/40 backdrop-blur-sm shadow-lg">
                         <div className="flex items-center justify-between gap-2 mb-4">
                           <div className="flex items-center gap-2">

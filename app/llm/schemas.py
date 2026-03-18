@@ -6,14 +6,14 @@ Request and response models for the LLM insights endpoints.
 
 from typing import Optional, List, Dict, Any
 from pydantic import BaseModel, Field
-from datetime import datetime
+from datetime import datetime, timezone
 
 
 class Message(BaseModel):
     """A single message in the conversation."""
     role: str = Field(..., description="Role: 'user' or 'assistant'")
     content: str = Field(..., description="Message content")
-    timestamp: Optional[datetime] = Field(default_factory=datetime.utcnow)
+    timestamp: Optional[datetime] = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class InsightRequest(BaseModel):
@@ -69,7 +69,7 @@ class InsightResponse(BaseModel):
         description="Conversation ID for follow-up questions"
     )
     timestamp: datetime = Field(
-        default_factory=datetime.utcnow,
+        default_factory=lambda: datetime.now(timezone.utc),
         description="Response timestamp"
     )
     tokens_used: Optional[int] = Field(
@@ -97,7 +97,7 @@ class HealthCheckResponse(BaseModel):
     status: str = Field(..., description="Service status: healthy | degraded | unhealthy")
     claude_api_connected: bool = Field(..., description="Claude API connection status")
     model: str = Field(..., description="Claude model being used")
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     error_category: Optional[str] = Field(
         default=None,
         description="Failure category when not healthy: timeout | rate_limited | auth_error | connection_error | unknown"
@@ -160,11 +160,11 @@ class ClarificationRequest(BaseModel):
         json_schema_extra = {
             "example": {
                 "type": "facility",
-                "question": "Which facility would you like to analyze?",
+                "question": "Which account would you like to analyze?",
                 "options": [
                     {"value": "forward_recovery", "label": "Forward Recovery"},
                     {"value": "flagler", "label": "Flagler Health"},
-                    {"value": "all", "label": "All facilities"}
+                    {"value": "all", "label": "All accounts"}
                 ],
                 "allow_custom": True
             }
@@ -245,7 +245,7 @@ class MetaInsightResponse(BaseModel):
         description="Summary of data analyzed"
     )
     timestamp: datetime = Field(
-        default_factory=datetime.utcnow,
+        default_factory=lambda: datetime.now(timezone.utc),
         description="Response timestamp"
     )
 
@@ -360,7 +360,7 @@ class GoogleSmartInsightResponse(BaseModel):
         description="Summary of data analyzed"
     )
     timestamp: datetime = Field(
-        default_factory=datetime.utcnow,
+        default_factory=lambda: datetime.now(timezone.utc),
         description="Response timestamp"
     )
 

@@ -34,6 +34,9 @@ class GeographicFetcherMixin:
             filters = ["g.date >= :start_date", "g.date <= :end_date"]
             params: dict = {"start_date": start_date, "end_date": end_date}
 
+            if getattr(self, 'organization_id', None):
+                filters.append("g.organization_id = :org_id")
+                params["org_id"] = self.organization_id
             if campaign_ids:
                 filters.append("g.campaign_id = ANY(:campaign_ids)")
                 params["campaign_ids"] = campaign_ids
@@ -43,21 +46,21 @@ class GeographicFetcherMixin:
 
             where_clause = " AND ".join(filters)
 
-            rows = self.db.execute(sa_text(f"""
-                SELECT
-                    g.target_state_name,
-                    g.target_city_name,
-                    SUM(g.impressions) AS impressions,
-                    SUM(g.clicks) AS clicks,
-                    SUM(g.cost_micros) / 1000000.0 AS cost,
-                    SUM(g.conversions) AS conversions,
-                    AVG(g.click_through_rate) AS avg_ctr
-                FROM geographic_performance g
-                WHERE {where_clause}
-                GROUP BY g.target_state_name, g.target_city_name
-                ORDER BY SUM(g.cost_micros) DESC
-                LIMIT 50
-            """), params).fetchall()
+            rows = self.db.execute(sa_text(
+                "SELECT"
+                " g.target_state_name,"
+                " g.target_city_name,"
+                " SUM(g.impressions) AS impressions,"
+                " SUM(g.clicks) AS clicks,"
+                " SUM(g.cost_micros) / 1000000.0 AS cost,"
+                " SUM(g.conversions) AS conversions,"
+                " AVG(g.click_through_rate) AS avg_ctr"
+                " FROM geographic_performance g"
+                " WHERE " + where_clause +
+                " GROUP BY g.target_state_name, g.target_city_name"
+                " ORDER BY SUM(g.cost_micros) DESC"
+                " LIMIT 50"
+            ), params).fetchall()
 
             results = []
             for row in rows:
@@ -83,14 +86,20 @@ class GeographicFetcherMixin:
             if results:
                 call_states = {}
                 try:
-                    call_rows = self.db.execute(sa_text("""
+                    call_params = {"start_date": start_date, "end_date": end_date}
+                    org_filter = ""
+                    if getattr(self, 'organization_id', None):
+                        org_filter = "AND organization_id = :org_id"
+                        call_params["org_id"] = self.organization_id
+                    call_rows = self.db.execute(sa_text(f"""
                         SELECT state, COUNT(*) as call_count
                         FROM call_level_data
                         WHERE call_datetime >= :start_date
                           AND call_datetime <= :end_date
                           AND state IS NOT NULL
+                          {org_filter}
                         GROUP BY state
-                    """), {"start_date": start_date, "end_date": end_date}).fetchall()
+                    """), call_params).fetchall()
                     # Build lookup keyed by both raw value and upper-cased for case-insensitive matching
                     for r in call_rows:
                         call_states[r[0]] = r[1]

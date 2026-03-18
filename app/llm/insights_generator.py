@@ -72,18 +72,18 @@ class InsightsGenerator(
         self.organization_id = organization_id
         self.claude_service = ClaudeService()
         self.facility_matcher = FacilityMatcher(db, organization_id=organization_id)
-        self.data_fetcher = EnhancedDataFetcher(db)
+        self.data_fetcher = EnhancedDataFetcher(db, organization_id=organization_id)
         # Meta Ads integration
         self.meta_query_parser = MetaQueryParser()
-        self.meta_data_fetcher = MetaDataFetcher(db)
+        self.meta_data_fetcher = MetaDataFetcher(db, organization_id=organization_id)
         # Smart parsing with Claude (for 95%+ accuracy) - cached per platform
         self.smart_parser = SmartQueryParser(platform="meta")  # Default for Meta
         self.google_smart_parser = SmartQueryParser(platform="google")  # For Google Ads
         self.context_extractor = ConversationContextExtractor()
         # GA4 website analytics
-        self.ga4_fetcher = GA4DataFetcher(db)
+        self.ga4_fetcher = GA4DataFetcher(db, organization_id=organization_id)
         # Rep/dialer performance analytics
-        self.rep_data_fetcher = RepDataFetcher(db)
+        self.rep_data_fetcher = RepDataFetcher(db, organization_id=organization_id)
         # Cross-platform budget optimizer
         self.budget_optimizer = CrossPlatformBudgetOptimizer()
         # Facility registry for facility name extraction from text (org-scoped)

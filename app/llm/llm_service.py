@@ -328,18 +328,18 @@ class ClaudeService:
                 if user_id:
                     api_span.set_attribute("llm.user_id", str(user_id))
 
-                with self.client.messages.stream(
+                async with self.client.messages.stream(
                     model=self.model,
                     max_tokens=self.max_tokens,
                     system=enhanced_system_prompt,
                     messages=messages
                 ) as stream:
                     # Yield text chunks as they arrive
-                    for text in stream.text_stream:
+                    async for text in stream.text_stream:
                         yield text
 
                     # After streaming completes, get final message for token counts
-                    final_message = stream.get_final_message()
+                    final_message = await stream.get_final_message()
 
                     api_span.set_attribute("llm.input_tokens", final_message.usage.input_tokens)
                     api_span.set_attribute("llm.output_tokens", final_message.usage.output_tokens)
@@ -398,7 +398,8 @@ class ClaudeService:
             logger.error(f"Anthropic API error during streaming: {str(e)}")
             raise
         except Exception as e:
-            logger.error(f"Error streaming insight: {str(e)}")
+            import traceback
+            logger.error(f"Error streaming insight: {str(e)}\n{traceback.format_exc()}")
             raise
 
     def _format_message_with_context(
@@ -435,6 +436,21 @@ class ClaudeService:
             context_parts.append("\n")
 
         # ========================================================================
+        # DATA FRESHNESS WARNINGS (render at top so Claude sees staleness first)
+        # ========================================================================
+        if "data_freshness" in context_data:
+            freshness = context_data["data_freshness"]
+            if freshness.get("freshness_warning"):
+                context_parts.append("⚠️ DATA FRESHNESS WARNING: " + freshness["freshness_warning"] + "\n")
+                context_parts.append(f"Latest data: {freshness.get('latest_data_date', 'unknown')} | "
+                                     f"Status: {freshness.get('freshness_status', 'unknown')}\n\n")
+
+        if "ga4_data_freshness" in context_data:
+            ga4_fresh = context_data["ga4_data_freshness"]
+            if ga4_fresh.get("freshness_warning"):
+                context_parts.append("⚠️ GA4 DATA FRESHNESS: " + ga4_fresh["freshness_warning"] + "\n\n")
+
+        # ========================================================================
         # COMPARISON DATA (time period or campaign side-by-side)
         # ========================================================================
         if "period_1" in context_data and "period_2" in context_data:
@@ -455,8 +471,8 @@ class ClaudeService:
             context_parts.append("⚠️ IMPORTANT: Compute deltas from these exact numbers. Do not estimate.\n")
             context_parts.append("=" * 80 + "\n\n")
 
-        elif any(k.startswith("campaign_") for k in context_data):
-            campaign_keys = [k for k in context_data if k.startswith("campaign_")]
+        elif any(k.startswith("campaign_") and isinstance(context_data[k], dict) for k in context_data):
+            campaign_keys = [k for k in context_data if k.startswith("campaign_") and isinstance(context_data[k], dict)]
             context_parts.append("=" * 80 + "\n")
             context_parts.append("📊 CAMPAIGN COMPARISON DATA — USE THESE EXACT VALUES\n")
             context_parts.append("=" * 80 + "\n\n")
@@ -572,7 +588,6 @@ class ClaudeService:
 
                 context_parts.append("⚠️ IMPORTANT: Use these EXACT metrics when analyzing call notes. These are real data from Salesforce.\n")
                 context_parts.append("=" * 80 + "\n\n")
-                return "".join(context_parts)  # Return early for call notes
 
         # Check for Google Ads data in cross-platform context (google_data key)
         if "google_data" in context_data and context_data["google_data"]:
@@ -623,7 +638,8 @@ class ClaudeService:
             context_parts.append("=" * 80 + "\n\n")
 
         # Check for Google Ads summary (existing behavior - for non-cross-platform queries)
-        elif "summary" in context_data and "meta_data" not in context_data:
+        # Exclude call notes data which also has "summary" but with different keys
+        elif "summary" in context_data and "meta_data" not in context_data and "total_notes" not in context_data.get("summary", {}) and "total_admitted" not in context_data.get("summary", {}):
             summary = context_data["summary"]
             campaign_perf = context_data.get("campaign_performance") or context_data.get("ad_group_performance") or []
 
@@ -932,6 +948,146 @@ class ClaudeService:
                 for outcome, count in calls["call_outcomes"].items():
                     context_parts.append(f"  • {outcome}: {count}\n")
             context_parts.append("\n")
+
+        # ========================================================================
+        # GA4 WEBSITE ANALYTICS DATA
+        # ========================================================================
+
+        # GA4 Summary (aggregate website metrics)
+        if "ga4_summary" in context_data and context_data["ga4_summary"]:
+            ga4_summary = context_data["ga4_summary"]
+            context_parts.append("=" * 80 + "\n")
+            context_parts.append("🌐 GA4 WEBSITE ANALYTICS — SUMMARY\n")
+            context_parts.append("=" * 80 + "\n\n")
+            if isinstance(ga4_summary, list) and ga4_summary:
+                # Aggregate across date rows
+                total_sessions = sum(r.get("total_sessions", 0) for r in ga4_summary)
+                total_users = sum(r.get("active_users", 0) for r in ga4_summary)
+                total_new_users = sum(r.get("new_users", 0) for r in ga4_summary)
+                total_page_views = sum(r.get("total_page_views", 0) for r in ga4_summary)
+                total_conversions = sum(r.get("total_conversions", 0) for r in ga4_summary)
+                avg_engagement = sum(r.get("engagement_rate", 0) for r in ga4_summary) / len(ga4_summary)
+                avg_bounce = sum(r.get("bounce_rate", 0) for r in ga4_summary) / len(ga4_summary)
+                avg_duration = sum(r.get("avg_session_duration", 0) for r in ga4_summary) / len(ga4_summary)
+
+                context_parts.append("**WEBSITE PERFORMANCE:**\n")
+                context_parts.append(f"- Total Sessions: {total_sessions:,}\n")
+                context_parts.append(f"- Active Users: {total_users:,}\n")
+                context_parts.append(f"- New Users: {total_new_users:,}\n")
+                context_parts.append(f"- Total Page Views: {total_page_views:,}\n")
+                context_parts.append(f"- Engagement Rate: {avg_engagement:.1f}%\n")
+                context_parts.append(f"- Bounce Rate: {avg_bounce:.1f}%\n")
+                context_parts.append(f"- Avg Session Duration: {avg_duration:.1f}s\n")
+                context_parts.append(f"- Total Conversions: {total_conversions:,}\n\n")
+
+        # GA4 Traffic Sources
+        if "ga4_traffic_sources" in context_data and context_data["ga4_traffic_sources"]:
+            sources = context_data["ga4_traffic_sources"]
+            if isinstance(sources, list) and sources:
+                context_parts.append("=" * 80 + "\n")
+                context_parts.append("🌐 GA4 WEBSITE ANALYTICS — TRAFFIC SOURCES\n")
+                context_parts.append("=" * 80 + "\n\n")
+                context_parts.append("**TOP TRAFFIC SOURCES (by sessions):**\n")
+                sorted_sources = sorted(sources, key=lambda x: x.get("sessions", 0), reverse=True)
+                for src in sorted_sources[:20]:
+                    source = src.get("source", "unknown")
+                    medium = src.get("medium", "unknown")
+                    channel = src.get("channel", "")
+                    sessions = src.get("sessions", 0)
+                    engagement = src.get("engagement_rate", 0)
+                    bounce = src.get("bounce_rate", 0)
+                    conversions = src.get("conversions", 0)
+                    channel_str = f" [{channel}]" if channel else ""
+                    context_parts.append(
+                        f"- {source} / {medium}{channel_str}: {sessions:,} sessions, "
+                        f"{engagement:.1f}% engagement, {bounce:.1f}% bounce, "
+                        f"{conversions:,} conversions\n"
+                    )
+                context_parts.append("\n")
+
+        # GA4 Landing Pages
+        if "ga4_landing_pages" in context_data and context_data["ga4_landing_pages"]:
+            pages = context_data["ga4_landing_pages"]
+            if isinstance(pages, list) and pages:
+                context_parts.append("=" * 80 + "\n")
+                context_parts.append("🌐 GA4 WEBSITE ANALYTICS — LANDING PAGES\n")
+                context_parts.append("=" * 80 + "\n\n")
+                context_parts.append("**TOP LANDING PAGES (by sessions):**\n")
+                sorted_pages = sorted(pages, key=lambda x: x.get("sessions", 0), reverse=True)
+                for pg in sorted_pages[:20]:
+                    page = pg.get("landing_page", "unknown")
+                    sessions = pg.get("sessions", 0)
+                    bounce = pg.get("bounce_rate", 0)
+                    engagement = pg.get("engagement_rate", 0)
+                    conversions = pg.get("conversions", 0)
+                    conv_rate = pg.get("conversion_rate", 0)
+                    context_parts.append(
+                        f"- {page}: {sessions:,} sessions, {bounce:.1f}% bounce, "
+                        f"{engagement:.1f}% engagement, {conversions:,} conversions "
+                        f"({conv_rate:.1f}% conv rate)\n"
+                    )
+                context_parts.append("\n")
+
+        # GA4 Device Performance
+        if "ga4_devices" in context_data and context_data["ga4_devices"]:
+            devices = context_data["ga4_devices"]
+            if isinstance(devices, list) and devices:
+                context_parts.append("=" * 80 + "\n")
+                context_parts.append("🌐 GA4 WEBSITE ANALYTICS — DEVICE PERFORMANCE\n")
+                context_parts.append("=" * 80 + "\n\n")
+                context_parts.append("**PERFORMANCE BY DEVICE:**\n")
+                for dev in devices:
+                    category = dev.get("device_category", "unknown")
+                    sessions = dev.get("sessions", 0)
+                    engagement = dev.get("engagement_rate", 0)
+                    bounce = dev.get("bounce_rate", 0)
+                    conversions = dev.get("conversions", 0)
+                    conv_rate = dev.get("conversion_rate", 0)
+                    context_parts.append(
+                        f"- {category}: {sessions:,} sessions, {engagement:.1f}% engagement, "
+                        f"{bounce:.1f}% bounce, {conversions:,} conversions ({conv_rate:.1f}% conv rate)\n"
+                    )
+                context_parts.append("\n")
+
+        # GA4 Site Search
+        if "ga4_site_search" in context_data and context_data["ga4_site_search"]:
+            searches = context_data["ga4_site_search"]
+            if isinstance(searches, list) and searches:
+                context_parts.append("=" * 80 + "\n")
+                context_parts.append("🌐 GA4 WEBSITE ANALYTICS — SITE SEARCH\n")
+                context_parts.append("=" * 80 + "\n\n")
+                context_parts.append("**TOP SITE SEARCH TERMS:**\n")
+                sorted_searches = sorted(searches, key=lambda x: x.get("total_searches", 0), reverse=True)
+                for term in sorted_searches[:20]:
+                    search_term = term.get("search_term", "unknown")
+                    total = term.get("total_searches", 0)
+                    users = term.get("unique_users", 0)
+                    context_parts.append(f"- \"{search_term}\": {total:,} searches, {users:,} unique users\n")
+                context_parts.append("\n")
+
+        # Generic handler for extended GA4 tables (pages, geo, events, acquisition, etc.)
+        _ga4_extended_keys = [
+            "ga4_pages", "ga4_geo", "ga4_events", "ga4_acquisition",
+            "ga4_user_types", "ga4_hourly_patterns", "ga4_scroll_depth",
+            "ga4_file_downloads", "ga4_outbound_clicks", "ga4_video_engagement",
+            "ga4_content_groups", "ga4_languages", "ga4_referrers",
+            "ga4_google_ads_bridge",
+        ]
+        for ga4_key in _ga4_extended_keys:
+            if ga4_key in context_data and context_data[ga4_key]:
+                rows = context_data[ga4_key]
+                if isinstance(rows, list) and rows:
+                    label = ga4_key.replace("ga4_", "").replace("_", " ").upper()
+                    context_parts.append("=" * 80 + "\n")
+                    context_parts.append(f"🌐 GA4 WEBSITE ANALYTICS — {label}\n")
+                    context_parts.append("=" * 80 + "\n\n")
+                    # Format as key-value pairs per row
+                    for row in rows[:20]:
+                        parts = [f"{k}: {v}" for k, v in row.items() if v is not None and k != "organization_id"]
+                        context_parts.append("- " + " | ".join(parts) + "\n")
+                    if len(rows) > 20:
+                        context_parts.append(f"... and {len(rows) - 20} more rows\n")
+                    context_parts.append("\n")
 
         # Add search term data if present (what users actually searched for)
         if "search_term_performance" in context_data:

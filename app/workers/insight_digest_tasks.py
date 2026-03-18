@@ -6,7 +6,7 @@ generates a concise digest via Claude, stores as Notification, and emails.
 """
 
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from loguru import logger
 from sqlalchemy import text
 
@@ -73,7 +73,7 @@ def generate_weekly_digests(self):
 
         logger.info(f"Found {len(orgs)} active organizations for digest generation")
 
-        end_date = datetime.utcnow()
+        end_date = datetime.now(timezone.utc)
         start_date = end_date - timedelta(days=7)
         results = {"generated": 0, "failed": 0, "skipped": 0}
 
@@ -125,6 +125,20 @@ def _generate_digest_for_org(
             if org_row[1] in ("trial_expired", "cancelled"):
                 logger.info(f"Skipping {org_name}: subscription status is {org_row[1]}")
                 return
+
+        # Dedup: skip if a digest was already generated this ISO week for this org
+        week_start = datetime.now(timezone.utc) - timedelta(days=datetime.now(timezone.utc).weekday())
+        week_start = week_start.replace(hour=0, minute=0, second=0, microsecond=0)
+        already_sent = db.execute(text("""
+            SELECT 1 FROM notifications
+            WHERE organization_id = :org_id
+              AND notification_type = 'weekly_digest'
+              AND created_at >= :week_start
+            LIMIT 1
+        """), {"org_id": org_id, "week_start": week_start}).fetchone()
+        if already_sent:
+            logger.info(f"Skipping {org_name}: weekly digest already generated this week")
+            return
 
         logger.info(f"Generating digest for {org_name} ({org_id})")
 
@@ -299,7 +313,8 @@ def _fetch_digest_data(
             COUNT(CASE WHEN admitted = true THEN 1 END) AS admit_count
         FROM crm_enhancement
         WHERE lead_created_at >= :start_date AND lead_created_at <= :end_date
-    """), {"start_date": start_date, "end_date": end_date}).fetchone()
+          AND organization_id = :org_id
+    """), {"start_date": start_date, "end_date": end_date, "org_id": org_id}).fetchone()
 
     if crm_row and crm_row[0]:
         data["crm"] = {
@@ -316,7 +331,8 @@ def _fetch_digest_data(
             COUNT(CASE WHEN admitted = true THEN 1 END) AS admit_count
         FROM power_dialer_leads
         WHERE created_time >= :start_date AND created_time <= :end_date
-    """), {"start_date": start_date, "end_date": end_date}).fetchone()
+          AND organization_id = :org_id
+    """), {"start_date": start_date, "end_date": end_date, "org_id": org_id}).fetchone()
 
     if meta_leads_row and meta_leads_row[0]:
         data["meta_leads"] = {
@@ -429,7 +445,7 @@ def _store_digest_notifications(db, org_id, org_name, digest_text, digest_data):
             "title": f"Weekly Performance Digest — {org_name}",
             "message": digest_text,
             "extra_data": json.dumps(digest_data),
-            "created_at": datetime.utcnow(),
+            "created_at": datetime.now(timezone.utc),
         })
 
     logger.info(f"Stored digest notifications for {len(admin_rows)} admins in {org_name}")

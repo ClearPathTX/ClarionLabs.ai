@@ -54,6 +54,23 @@ export interface AnalyticsApiOptions {
   end_date?: string
 }
 
+export interface LandingPageRow {
+  landing_page_url: string
+  display_url: string
+  total_calls: number
+  total_leads: number
+  vob_count: number
+  admissions_count: number
+  call_to_lead_rate: number
+  lead_to_vob_rate: number
+  vob_to_admission_rate: number
+  avg_talk_time_seconds: number | null
+  top_search_term: string | null
+  avg_lead_score: number | null
+  est_cost: number | null
+  est_cost_per_lead: number | null
+}
+
 // Admin Sync Monitor types
 export interface OrgSyncOverview {
   organization_id: string
@@ -362,6 +379,33 @@ class AnalyticsApiService {
   /**
    * Export campaigns to CSV
    */
+  /**
+   * Get landing page performance aggregated from call tracking data
+   */
+  async getLandingPages(options: AnalyticsApiOptions = {}): Promise<LandingPageRow[]> {
+    try {
+      const params = new URLSearchParams()
+      if (options.days) params.append('days', options.days.toString())
+      if (options.campaign_ids && options.campaign_ids.length > 0) {
+        params.append('campaign_ids', options.campaign_ids.join(','))
+      }
+      if (options.start_date) params.append('start_date', options.start_date)
+      if (options.end_date) params.append('end_date', options.end_date)
+
+      const url = `${this.baseUrl}/analytics/landing-pages${params.toString() ? '?' + params.toString() : ''}`
+      const response = await this.fetchWithAuth(url)
+
+      if (!response.ok) {
+        throw new Error(`Failed to fetch landing pages: ${response.statusText}`)
+      }
+
+      return await response.json()
+    } catch (error) {
+      console.error('Error fetching landing pages:', error)
+      throw error
+    }
+  }
+
   // ===========================================================================
   // Admin Sync Monitor (super admin only)
   // ===========================================================================

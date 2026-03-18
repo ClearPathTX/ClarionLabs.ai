@@ -4,14 +4,14 @@ AI Cost Monitoring Module
 Tracks token usage and estimated costs for Claude API calls.
 Provides logging and metrics for AI spend visibility.
 
-Pricing as of January 2025:
-- Claude 3.5 Sonnet: $3/M input, $15/M output
-- Claude 3.5 Haiku: $0.80/M input, $4/M output
-- Claude 3 Opus: $15/M input, $75/M output
+Pricing (Claude 4.x / 3.x — verify at https://www.anthropic.com/pricing):
+- Claude Sonnet 4.x: $3/M input, $15/M output
+- Claude Haiku 3.5: $0.80/M input, $4/M output
+- Claude Opus 3: $15/M input, $75/M output
 """
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, Optional
 from loguru import logger
 import threading
@@ -57,7 +57,7 @@ class UsageMetrics:
     total_estimated_cost: float = 0.0
     calls_by_model: Dict[str, int] = field(default_factory=dict)
     tokens_by_model: Dict[str, Dict[str, int]] = field(default_factory=dict)
-    session_start: datetime = field(default_factory=datetime.utcnow)
+    session_start: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class CostMonitor:
@@ -112,6 +112,11 @@ class CostMonitor:
             Estimated cost in USD
         """
         # Get pricing for the model
+        if model not in MODEL_PRICING:
+            logger.warning(
+                f"Unknown model '{model}' in cost_monitoring — defaulting to Sonnet pricing. "
+                "Add this model to MODEL_PRICING to track costs accurately."
+            )
         pricing = MODEL_PRICING.get(model, {"input": 3.00, "output": 15.00})
 
         # Calculate cost (pricing is per 1M tokens)
