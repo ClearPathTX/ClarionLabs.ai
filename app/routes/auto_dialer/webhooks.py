@@ -7,8 +7,9 @@ including call answered, status updates, queue management, and inbound calls.
 
 import logging
 from typing import Optional
-from fastapi import APIRouter, HTTPException, Request, Form
+from fastapi import APIRouter, Depends, HTTPException, Request, Form
 from fastapi.responses import Response
+from app.core.security import verify_twilio_signature, verify_ctm_webhook
 from app.services.auto_dialer_service import get_service_for_call, get_call_from_redis
 
 logger = logging.getLogger(__name__)
@@ -25,6 +26,7 @@ async def webhook_call_answered(
     request: Request,
     CallSid: str = Form(...),
     AnsweredBy: str = Form(None),  # AMD result: human, machine_start, machine_end_beep, etc.
+    _sig=Depends(verify_twilio_signature),
 ):
     """
     Twilio webhook: Called after SYNC AMD completes detection.
@@ -118,6 +120,7 @@ async def webhook_call_status(
     CallSid: str = Form(...),
     CallStatus: str = Form(...),
     CallDuration: str = Form(None),
+    _sig=Depends(verify_twilio_signature),
 ):
     """
     Twilio webhook: Call status update.
@@ -155,7 +158,7 @@ async def webhook_call_status(
 
 
 @router.post("/webhook/queue-wait")
-async def webhook_queue_wait(request: Request, facility: str = ""):
+async def webhook_queue_wait(request: Request, facility: str = "", _sig=Depends(verify_twilio_signature)):
     """
     Twilio webhook: Called while caller waits in queue.
 
@@ -189,6 +192,7 @@ async def webhook_inbound_call(
     CallSid: str = Form(None),
     From: str = Form(None),
     To: str = Form(None),
+    _sig=Depends(verify_twilio_signature),
 ):
     """
     Twilio webhook: Handle inbound calls to any of our Twilio numbers.
@@ -248,6 +252,7 @@ async def webhook_inbound_status(
     CallSid: str = Form(None),
     DialCallSid: str = Form(None),
     DialCallDuration: str = Form(None),
+    _sig=Depends(verify_twilio_signature),
 ):
     """
     Twilio webhook: Called after inbound call dial completes.
@@ -288,7 +293,7 @@ async def webhook_inbound_status(
 # =============================================================================
 
 @router.post("/webhook/rep-dequeue")
-async def webhook_rep_dequeue(request: Request, queue: str = ""):
+async def webhook_rep_dequeue(request: Request, queue: str = "", _sig=Depends(verify_twilio_signature)):
     """
     Twilio webhook: Called when rep/CTM answers their phone.
 
@@ -327,6 +332,7 @@ async def webhook_rep_dial_status(
     CallSid: str = Form(None),
     CallStatus: str = Form(None),
     CallDuration: str = Form(None),
+    _sig=Depends(verify_twilio_signature),
 ):
     """
     Twilio webhook: Status updates for the rep dial leg.
@@ -361,6 +367,7 @@ async def webhook_enqueue_status(
     QueueResult: str = Form(None),
     QueueSid: str = Form(None),
     QueueTime: str = Form(None),
+    _sig=Depends(verify_twilio_signature),
 ):
     """
     Twilio webhook: Called when the Enqueue action completes.
@@ -402,6 +409,7 @@ async def webhook_transfer_complete(
     DialCallStatus: str = Form(None),
     DialCallSid: str = Form(None),
     DialCallDuration: str = Form(None),
+    _sig=Depends(verify_twilio_signature),
 ):
     """
     Twilio webhook: Called when the <Dial> to CTM completes (action URL).
@@ -476,7 +484,7 @@ async def webhook_transfer_complete(
 
 
 @router.post("/webhook/ctm-call-start")
-async def webhook_ctm_call_start(request: Request):
+async def webhook_ctm_call_start(request: Request, _auth: str = Depends(verify_ctm_webhook)):
     """
     CTM webhook: Fired at the beginning of a call to our tracking number.
 
@@ -536,6 +544,7 @@ async def webhook_dial_status(
     DialCallStatus: str = Form(None),
     DialCallSid: str = Form(None),
     DialCallDuration: str = Form(None),
+    _sig=Depends(verify_twilio_signature),
 ):
     """
     Twilio webhook: Called when the Dial (transfer to rep) completes.

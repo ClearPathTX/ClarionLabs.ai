@@ -24,6 +24,7 @@ from app.routes.prospector import router as prospector_router
 from app.routes.device_api import router as device_router
 from app.routes.crm import router as crm_router
 from app.routes.auto_dialer import router as auto_dialer_router
+from app.routes import live_coach_api
 from app.middleware.activity_tracking import ActivityTrackingMiddleware
 from app.middleware.auth_state import AuthStateMiddleware
 from app.middleware.sticky_session import StickySessionMiddleware
@@ -121,6 +122,7 @@ app.include_router(message_templates_api.router)  # Message Templates - Mac Mini
 app.include_router(messenger_api.router)  # Messenger Dialer - Two-way SMS/iMessage conversations with leads
 app.include_router(fb_messenger_api.router)  # Facebook Messenger - Two-way Messenger conversations with leads
 app.include_router(admin_ws_api.router)  # Admin WebSocket - Real-time dialer dashboard for rep admins
+app.include_router(live_coach_api.router)  # Live Call Coach - Real-time AI coaching for intake reps
 app.include_router(activity_api.router)  # Activity Monitoring - Real-time presence, usage analytics, security events
 app.include_router(token_usage_api.router)  # Token Usage Analytics - LLM token usage tracking and cost analytics
 app.include_router(saas_api.router)  # SaaS Platform - Multi-tenant marketing platform onboarding

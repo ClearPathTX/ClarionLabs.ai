@@ -179,11 +179,12 @@ class CrossPlatformBudgetOptimizer:
                     "note": "Based on cost-per-lead (not admits). Track admits to improve allocation."
                 }
 
-        # Attribution window warning
-        result["warnings"].append(
-            "Meta uses 7-day click / 1-day view attribution (shorter than Google's 30-day). "
-            "Meta CPA may be understated."
-        )
+        # Attribution window warning (only when both platforms have data)
+        if meta_funnel and m_spend > 0 and g_spend > 0:
+            result["warnings"].append(
+                "Meta uses 7-day click / 1-day view attribution (shorter than Google's 30-day). "
+                "Meta CPA may be overstated compared to Google."
+            )
 
         logger.info(
             f"Budget optimizer: confidence={confidence}, "

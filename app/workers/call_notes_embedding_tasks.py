@@ -50,13 +50,13 @@ def embed_all_call_notes():
             logger.info(f"Processing batch {processed // batch_size + 1}...")
 
             # Fetch batch of notes without embeddings
-            result = db.execute(text(f"""
-                SELECT id, call_note FROM crm_enhancement
-                WHERE call_note IS NOT NULL
-                AND call_note != ''
-                AND (call_note_embedding IS NULL OR embedding_generated_at IS NULL)
-                LIMIT {batch_size}
-            """))
+            result = db.execute(text(
+                "SELECT id, call_note FROM crm_enhancement"
+                " WHERE call_note IS NOT NULL"
+                " AND call_note != ''"
+                " AND (call_note_embedding IS NULL OR embedding_generated_at IS NULL)"
+                " LIMIT :batch_size"
+            ), {"batch_size": batch_size})
 
             rows = result.fetchall()
             if not rows:
@@ -74,13 +74,13 @@ def embed_all_call_notes():
             for note_id, embedding in zip(note_ids, embeddings):
                 if embedding:
                     embedding_str = "[" + ",".join(str(x) for x in embedding) + "]"
-                    db.execute(text(f"""
-                        UPDATE crm_enhancement
-                        SET call_note_embedding = '{embedding_str}'::vector,
-                            embedding_generated_at = NOW(),
-                            embedding_model = 'text-embedding-3-small'
-                        WHERE id = {note_id}
-                    """))
+                    db.execute(text(
+                        "UPDATE crm_enhancement"
+                        " SET call_note_embedding = :embedding::vector,"
+                        " embedding_generated_at = NOW(),"
+                        " embedding_model = 'text-embedding-3-small'"
+                        " WHERE id = :note_id"
+                    ), {"embedding": embedding_str, "note_id": note_id})
 
             db.commit()
             processed += len(rows)
@@ -119,12 +119,12 @@ def embed_call_notes_batch(offset: int = 0, limit: int = 1000):
 
     try:
         # Fetch batch
-        result = db.execute(text(f"""
-            SELECT id, call_note FROM crm_enhancement
-            WHERE call_note IS NOT NULL
-            AND call_note != ''
-            OFFSET {offset} LIMIT {limit}
-        """))
+        result = db.execute(text(
+            "SELECT id, call_note FROM crm_enhancement"
+            " WHERE call_note IS NOT NULL"
+            " AND call_note != ''"
+            " OFFSET :offset LIMIT :limit"
+        ), {"offset": offset, "limit": limit})
 
         rows = result.fetchall()
         if not rows:
@@ -144,13 +144,13 @@ def embed_call_notes_batch(offset: int = 0, limit: int = 1000):
         for note_id, embedding in zip(note_ids, embeddings):
             if embedding:
                 embedding_str = "[" + ",".join(str(x) for x in embedding) + "]"
-                db.execute(text(f"""
-                    UPDATE crm_enhancement
-                    SET call_note_embedding = '{embedding_str}'::vector,
-                        embedding_generated_at = NOW(),
-                        embedding_model = 'text-embedding-3-small'
-                    WHERE id = {note_id}
-                """))
+                db.execute(text(
+                    "UPDATE crm_enhancement"
+                    " SET call_note_embedding = :embedding::vector,"
+                    " embedding_generated_at = NOW(),"
+                    " embedding_model = 'text-embedding-3-small'"
+                    " WHERE id = :note_id"
+                ), {"embedding": embedding_str, "note_id": note_id})
                 updated += 1
 
         db.commit()
@@ -219,13 +219,13 @@ def embed_new_call_notes_daily():
         for note_id, embedding in zip(note_ids, embeddings):
             if embedding:
                 embedding_str = "[" + ",".join(str(x) for x in embedding) + "]"
-                db.execute(text(f"""
-                    UPDATE crm_enhancement
-                    SET call_note_embedding = '{embedding_str}'::vector,
-                        embedding_generated_at = NOW(),
-                        embedding_model = 'text-embedding-3-small'
-                    WHERE id = {note_id}
-                """))
+                db.execute(text(
+                    "UPDATE crm_enhancement"
+                    " SET call_note_embedding = :embedding::vector,"
+                    " embedding_generated_at = NOW(),"
+                    " embedding_model = 'text-embedding-3-small'"
+                    " WHERE id = :note_id"
+                ), {"embedding": embedding_str, "note_id": note_id})
                 updated += 1
 
         db.commit()

@@ -336,10 +336,7 @@ async def send_message(
         db.commit()
         db.refresh(db_message)
 
-        logger.info(
-            f"Message queued for lead {lead_id} → Device {selected['device_id']} "
-            f"({selected.get('routing_type')})"
-        )
+        logger.info("Message queued for lead %s → Device %s (%s)", lead_id, selected['device_id'], selected.get('routing_type'))
 
         return SendMessageResponse(
             success=True,
@@ -489,7 +486,7 @@ async def list_leads_for_messaging(
     where_sql_p = " AND ".join(where_clauses_p)
 
     # Get total count (with filter applied)
-    count_sql = f"SELECT COUNT(*) FROM power_dialer_leads WHERE {where_sql}"
+    count_sql = "SELECT COUNT(*) FROM power_dialer_leads WHERE " + where_sql
     total = db.execute(text(count_sql), params).scalar() or 0
 
     # Get leads with pagination — sort by unread replies first, then latest activity
@@ -509,25 +506,25 @@ async def list_leads_for_messaging(
         # "all": unread replies first, then most recent activity
         order_sql = "ORDER BY COALESCE(m.unread, 0) DESC, COALESCE(m.last_msg_at, p.created_time, p.created_at) DESC"
 
-    leads_sql = f"""
-        SELECT p.id, p.full_name, p.phone_number, p.facility_name, p.dialer_status, p.created_at,
-               p.state, p.sheet_name, p.platform, p.campaign_name, p.adset_name, p.ad_name,
-               p.form_name, p.form_responses, p.attempts, p.max_attempts, p.last_outcome, p.last_call_at,
-               p.created_time
-        FROM power_dialer_leads p
-        LEFT JOIN (
-            SELECT lead_id,
-                   MAX(created_at) AS last_msg_at,
-                   MAX(CASE WHEN direction = 'inbound' THEN created_at END) AS last_inbound_at,
-                   SUM(CASE WHEN direction = 'inbound' AND is_read = false THEN 1 ELSE 0 END) AS unread
-            FROM lead_messages
-            WHERE organization_id = :org_id
-            GROUP BY lead_id
-        ) m ON m.lead_id = p.id
-        WHERE {where_sql_p}
-        {order_sql}
-        OFFSET :skip LIMIT :limit
-    """
+    leads_sql = (
+        "SELECT p.id, p.full_name, p.phone_number, p.facility_name, p.dialer_status, p.created_at,"
+        " p.state, p.sheet_name, p.platform, p.campaign_name, p.adset_name, p.ad_name,"
+        " p.form_name, p.form_responses, p.attempts, p.max_attempts, p.last_outcome, p.last_call_at,"
+        " p.created_time"
+        " FROM power_dialer_leads p"
+        " LEFT JOIN ("
+        "   SELECT lead_id,"
+        "          MAX(created_at) AS last_msg_at,"
+        "          MAX(CASE WHEN direction = 'inbound' THEN created_at END) AS last_inbound_at,"
+        "          SUM(CASE WHEN direction = 'inbound' AND is_read = false THEN 1 ELSE 0 END) AS unread"
+        "   FROM lead_messages"
+        "   WHERE organization_id = :org_id"
+        "   GROUP BY lead_id"
+        " ) m ON m.lead_id = p.id"
+        " WHERE " + where_sql_p +
+        " " + order_sql +
+        " OFFSET :skip LIMIT :limit"
+    )
     leads_result = db.execute(text(leads_sql), params).fetchall()
 
     # Get all lead IDs for batch message query

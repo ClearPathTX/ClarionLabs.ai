@@ -5,7 +5,7 @@ Tracks user-initiated actions that are not based on AI recommendations.
 Allows users to measure the outcome of their own decisions.
 """
 
-from sqlalchemy import Column, Integer, BigInteger, String, Float, Boolean, DateTime, JSON, Text
+from sqlalchemy import Column, Integer, BigInteger, String, Float, Boolean, DateTime, JSON, Text, ForeignKey
 from sqlalchemy.sql import func
 from app.db.session import Base
 
@@ -14,6 +14,7 @@ class ManualAction(Base):
     __tablename__ = "manual_actions"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     campaign_id = Column(BigInteger, nullable=False, index=True)
     campaign_name = Column(String(255), nullable=True)
 
@@ -50,6 +51,7 @@ class ManualAction(Base):
         """Convert model to dictionary"""
         return {
             'id': self.id,
+            'organization_id': self.organization_id,
             'campaign_id': self.campaign_id,
             'campaign_name': self.campaign_name,
             'action_type': self.action_type,

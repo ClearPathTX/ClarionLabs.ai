@@ -2,7 +2,7 @@
 from datetime import datetime
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import desc, and_
 from sqlalchemy.orm import Session
 
@@ -19,7 +19,7 @@ router = APIRouter(prefix="/notifications", tags=["notifications"])
 
 # Pydantic schemas
 class EmailPreferenceCreate(BaseModel):
-    email: EmailStr
+    email: EmailStr = Field(..., max_length=254)
     is_primary: bool = False
 
 
@@ -266,6 +266,8 @@ def get_available_campaigns(
         AdGroupPerformance.campaign_id,
         AdGroupPerformance.campaign_name,
         func.count(AdGroupPerformance.id).label('total_records')
+    ).filter(
+        AdGroupPerformance.organization_id == ctx.org_id
     ).group_by(
         AdGroupPerformance.campaign_id,
         AdGroupPerformance.campaign_name
@@ -310,6 +312,8 @@ def get_campaigns_with_details(
         func.avg(AdGroupPerformance.roas).label('avg_roas'),
         func.min(AdGroupPerformance.date).label('first_date'),
         func.max(AdGroupPerformance.date).label('last_date')
+    ).filter(
+        AdGroupPerformance.organization_id == ctx.org_id
     ).group_by(
         AdGroupPerformance.campaign_id,
         AdGroupPerformance.campaign_name
@@ -324,7 +328,8 @@ def get_campaigns_with_details(
         ad_group_count = marketing_db.query(
             func.count(distinct(AdGroupPerformance.ad_group_id))
         ).filter(
-            AdGroupPerformance.campaign_id == camp.campaign_id
+            AdGroupPerformance.campaign_id == camp.campaign_id,
+            AdGroupPerformance.organization_id == ctx.org_id,
         ).scalar()
 
         # Get alerts for this campaign
@@ -394,7 +399,8 @@ def get_campaign_details(
         func.min(AdGroupPerformance.date).label('first_date'),
         func.max(AdGroupPerformance.date).label('last_date')
     ).filter(
-        AdGroupPerformance.campaign_id == campaign_id
+        AdGroupPerformance.campaign_id == campaign_id,
+        AdGroupPerformance.organization_id == ctx.org_id,
     ).group_by(
         AdGroupPerformance.campaign_id,
         AdGroupPerformance.campaign_name
@@ -410,7 +416,8 @@ def get_campaign_details(
     ad_group_count = marketing_db.query(
         func.count(distinct(AdGroupPerformance.ad_group_id))
     ).filter(
-        AdGroupPerformance.campaign_id == campaign_id
+        AdGroupPerformance.campaign_id == campaign_id,
+        AdGroupPerformance.organization_id == ctx.org_id,
     ).scalar()
 
     # Get alerts for this campaign
@@ -464,7 +471,8 @@ def create_campaign_alert(
     """
     # Validate campaign exists in marketing database
     campaign_exists = marketing_db.query(AdGroupPerformance).filter(
-        AdGroupPerformance.campaign_id == alert_data.campaign_id
+        AdGroupPerformance.campaign_id == alert_data.campaign_id,
+        AdGroupPerformance.organization_id == ctx.org_id,
     ).first()
 
     if not campaign_exists:

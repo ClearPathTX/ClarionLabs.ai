@@ -6,7 +6,7 @@ Endpoints for inviting team members, managing invitations, and member roles.
 from typing import Optional, List
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 from loguru import logger
 from sqlalchemy.orm import Session
 
@@ -27,7 +27,7 @@ router = APIRouter(prefix="/saas", tags=["SaaS Team"])
 # =============================================================================
 
 class InvitationCreateRequest(BaseModel):
-    email: str
+    email: EmailStr = Field(..., max_length=254)
     role: str = "member"  # admin, member, viewer
 
 

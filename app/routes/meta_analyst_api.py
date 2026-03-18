@@ -14,7 +14,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
 from typing import Optional, List, Dict, Any, Tuple
-from datetime import datetime
+from datetime import datetime, timezone
 from loguru import logger
 import json
 import re
@@ -236,8 +236,8 @@ async def generate_meta_insights(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error generating Meta insight: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error generating insight: {str(e)}")
+        logger.exception("Error generating Meta insight")
+        raise HTTPException(status_code=500, detail="Error generating insight")
 
 
 # =============================================================================
@@ -317,7 +317,8 @@ async def generate_smart_meta_insights(
             return await _fetch_call_notes_insights(
                 user_message=request.message,
                 marketing_db=marketing_db,
-                days=request.days
+                days=request.days,
+                organization_id=ctx.org_id,
             )
 
         # Validate and get accessible account IDs
@@ -368,8 +369,89 @@ async def generate_smart_meta_insights(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error generating smart Meta insight: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error generating insight: {str(e)}")
+        logger.exception("Error generating smart Meta insight")
+        raise HTTPException(status_code=500, detail="Error generating insight")
+
+
+@router.post("/insights/smart/stream")
+async def stream_smart_meta_insights(
+    request: SmartMetaInsightRequest,
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """
+    Streaming version of /insights/smart.
+
+    The parse + data-fetch phase is identical to the non-streaming endpoint.
+    Once data is ready, Claude's response is streamed back as SSE-compatible JSON lines:
+
+      {"type": "data_summary", "data": {...}}   — first event (metadata)
+      {"type": "content",      "text": "..."}   — Claude text chunks
+      {"type": "done"}                          — stream complete
+      {"type": "early_return", "data": {...}}   — clarification / cross-org block / search
+      {"type": "error",        "message": "..."} — unexpected failure
+
+    Data Isolation:
+    - Internal users: Full access to all Meta accounts
+    - SaaS users: Only see data from their connected Meta accounts
+    """
+    # Internal users bypass RLS to see all Meta data across organizations
+    _bypass_rls_for_internal_user(marketing_db, current_user)
+
+    # Extract plain values from ORM objects NOW, before the async generator closure.
+    # current_user / ctx may become detached instances once the generator runs.
+    _user_id = current_user.id
+    _org_id = ctx.org_id
+    _user_tz = getattr(current_user, "timezone", "America/New_York") or "America/New_York"
+
+    # Validate and get accessible account IDs
+    accessible_account_ids = validate_saas_data_access(
+        current_user, app_db, request.account_ids
+    )
+
+    # Convert conversation history to expected format
+    conversation_history = None
+    if request.conversation_history:
+        conversation_history = [
+            {"role": msg.get("role", "user"), "content": msg.get("content", "")}
+            for msg in request.conversation_history
+        ]
+
+    generator = InsightsGenerator(marketing_db, organization_id=_org_id)
+
+    async def event_stream():
+        try:
+            async for line in generator.stream_meta_insight_smart(
+                user_message=request.message,
+                account_ids=accessible_account_ids,
+                campaign_ids=request.campaign_ids,
+                days=request.days,
+                include_creatives=request.include_creatives,
+                include_demographics=request.include_demographics,
+                compare_with_google=request.compare_with_google,
+                conversation_history=conversation_history,
+                clarification_response=request.clarification_response,
+                user_id=_user_id,
+                organization_id=_org_id,
+                user_tz=_user_tz,
+            ):
+                yield f"data: {line}\n\n"
+        except Exception as e:
+            logger.error(f"Error in Meta smart stream: {e}")
+            yield f"data: {json.dumps({'type': 'error', 'message': 'Stream failed. Please try again.'})}\n\n"
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no"
+        }
+    )
 
 
 # =============================================================================
@@ -445,10 +527,19 @@ def _is_call_notes_query(message: str) -> bool:
 
     # SECONDARY keywords (lower confidence - need context)
     secondary_keywords = [
-        r'\btreatment\b', r'\blead\b', r'\bfacility\b'
+        r'\btreatment\b', r'\bleads?\b', r'\bfacility\b'
     ]
 
     has_secondary = any(re.search(pattern, message_lower) for pattern in secondary_keywords)
+
+    # Meta-safe secondary keywords: "lead/leads" combined with Meta context = Meta Ads metric,
+    # NOT a call notes signal. Only treatment/facility remain as call notes indicators when
+    # Meta keywords are present.
+    meta_safe_secondary_keywords = [
+        r'\btreatment\b', r'\bfacility\b'
+    ]
+
+    has_meta_safe_secondary = any(re.search(pattern, message_lower) for pattern in meta_safe_secondary_keywords)
 
     # Decision logic:
 
@@ -467,11 +558,11 @@ def _is_call_notes_query(message: str) -> bool:
         # Admits alone → Meta ads analyzer (fetches admit attribution by default)
         return False
 
-    # 3. Meta-specific keywords → Meta ads (unless also has secondary treatment keywords without ad context)
+    # 3. Meta-specific keywords → always Meta ads
+    # A query mentioning Meta/Facebook/Instagram is never a call notes query,
+    # regardless of secondary keywords like "lead", "treatment", or "facility".
     if has_meta:
-        if has_ad_performance:
-            return False  # "cost per lead on Meta", "Meta spend", etc. → Meta ads
-        return has_secondary
+        return False
 
     # 4. Secondary keywords without meta → call notes
     if has_secondary:
@@ -573,7 +664,8 @@ Overall Statistics:
 async def _fetch_call_notes_insights(
     user_message: str,
     marketing_db: Session,
-    days: int = 30
+    days: int = 30,
+    organization_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Fetch call notes data and generate insights using Claude.
@@ -618,7 +710,8 @@ async def _fetch_call_notes_insights(
                 top_k=10,
                 similarity_threshold=0.65,
                 days=days,
-                admitted_filter=None  # Include both admitted and non-admitted
+                admitted_filter=None,  # Include both admitted and non-admitted
+                organization_id=organization_id,
             )
             logger.info(f"✓ Found {len(rag_search_results)} semantically similar call notes")
 
@@ -628,12 +721,13 @@ async def _fetch_call_notes_insights(
                 days=days,
                 similarity_threshold=0.75,
                 min_cluster_size=10,
-                admitted_filter=None
+                admitted_filter=None,
+                organization_id=organization_id,
             )
             logger.info(f"✓ Found {len(rag_clusters)} semantic clusters")
 
-        except Exception as e:
-            logger.warning(f"RAG enrichment failed (non-fatal): {str(e)}")
+        except Exception:
+            logger.exception("RAG enrichment failed (non-fatal)")
             # Continue without RAG results if they fail
 
         # Build context for Claude - include comprehensive call notes analytics data
@@ -785,13 +879,11 @@ NEVER:
                 "time_period_days": days,
                 "analysis_type": "call_notes"
             },
-            "timestamp": datetime.utcnow().isoformat()
+            "timestamp": datetime.now(timezone.utc).isoformat()
         }
 
-    except Exception as e:
-        logger.error(f"Error fetching call notes insights: {type(e).__name__}: {str(e)}")
-        import traceback
-        logger.error(f"Traceback: {traceback.format_exc()}")
+    except Exception:
+        logger.exception("Error fetching call notes insights")
         raise
 
 
@@ -822,7 +914,8 @@ async def analyze_call_notes(
         result = await _fetch_call_notes_insights(
             user_message=request.message,
             marketing_db=marketing_db,
-            days=request.days
+            days=request.days,
+            organization_id=ctx.org_id,
         )
 
         logger.info(f"Call notes analysis generated for user {current_user.id}")
@@ -842,8 +935,8 @@ async def analyze_call_notes(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error analyzing call notes: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error analyzing call notes: {str(e)}")
+        logger.exception("Error analyzing call notes")
+        raise HTTPException(status_code=500, detail="Error analyzing call notes")
 
 
 @router.post("/insights/stream")
@@ -929,8 +1022,8 @@ async def stream_meta_insights(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error streaming Meta insight: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error generating insight: {str(e)}")
+        logger.exception("Error streaming Meta insight")
+        raise HTTPException(status_code=500, detail="Error generating insight")
 
 
 @router.get("/accounts", response_model=List[MetaAccountResponse])
@@ -1013,8 +1106,8 @@ async def list_meta_accounts(
         return all_accounts
 
     except Exception as e:
-        logger.error(f"Error listing Meta accounts: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error listing accounts: {str(e)}")
+        logger.exception("Error listing Meta accounts")
+        raise HTTPException(status_code=500, detail="Error listing accounts")
 
 
 @router.get("/accounts/{account_id}/summary")
@@ -1049,7 +1142,7 @@ async def get_account_summary(
 
         fetcher = MetaDataFetcher(marketing_db)
 
-        end_date = datetime.utcnow()
+        end_date = datetime.now(timezone.utc)
         start_date = end_date - timedelta(days=days)
 
         data = fetcher.fetch_comprehensive_data(
@@ -1075,8 +1168,8 @@ async def get_account_summary(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error getting account summary: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error getting summary: {str(e)}")
+        logger.exception("Error getting account summary")
+        raise HTTPException(status_code=500, detail="Error getting summary")
 
 
 # =============================================================================
@@ -1190,7 +1283,8 @@ async def analyze_creative(
     try:
         logger.info(f"Creative analysis request from user {current_user.id} ({current_user.user_type})")
 
-        analyzer = CreativeAnalyzer()
+        industry = ctx.organization.industry or "behavioral health"
+        analyzer = CreativeAnalyzer(industry=industry)
         result = await asyncio.to_thread(
             analyzer.analyze_creative,
             s3_path=request.s3_path,
@@ -1212,8 +1306,8 @@ async def analyze_creative(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error analyzing creative: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Analysis failed: {str(e)}")
+        logger.exception("Error analyzing creative")
+        raise HTTPException(status_code=500, detail="Analysis failed")
 
 
 @router.post("/creatives/compare")
@@ -1236,10 +1330,22 @@ async def compare_creatives(
 
     Each creative should include s3_path OR (account_id + image_hash).
     """
+    # Validate SaaS user access to all accounts referenced in creatives
+    if current_user.user_type == "saas":
+        connected_accounts = get_saas_user_meta_accounts(app_db, current_user.id)
+        for creative in request.creatives:
+            acct = creative.get("account_id")
+            if acct and acct not in connected_accounts:
+                raise HTTPException(
+                    status_code=403,
+                    detail="You don't have access to this Meta Ads account."
+                )
+
     try:
         logger.info(f"Creative comparison request from user {current_user.id}: {len(request.creatives)} creatives")
 
-        analyzer = CreativeAnalyzer()
+        industry = ctx.organization.industry or "behavioral health"
+        analyzer = CreativeAnalyzer(industry=industry)
         result = await asyncio.to_thread(analyzer.compare_creatives, request.creatives)
 
         if "error" in result:
@@ -1252,8 +1358,8 @@ async def compare_creatives(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error comparing creatives: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Comparison failed: {str(e)}")
+        logger.exception("Error comparing creatives")
+        raise HTTPException(status_code=500, detail="Comparison failed")
 
 
 @router.post("/creatives/quick-score")
@@ -1276,10 +1382,20 @@ async def quick_score_creative(
 
     Suitable for batch processing and leaderboards.
     """
+    # Validate SaaS user access to the account
+    if current_user.user_type == "saas":
+        connected_accounts = get_saas_user_meta_accounts(app_db, current_user.id)
+        if request.account_id not in connected_accounts:
+            raise HTTPException(
+                status_code=403,
+                detail="You don't have access to this Meta Ads account."
+            )
+
     try:
         logger.info(f"Quick score request for {request.account_id}/{request.image_hash}")
 
-        analyzer = CreativeAnalyzer()
+        industry = ctx.organization.industry or "behavioral health"
+        analyzer = CreativeAnalyzer(industry=industry)
         result = await asyncio.to_thread(
             analyzer.quick_score,
             account_id=request.account_id,
@@ -1296,8 +1412,8 @@ async def quick_score_creative(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error quick scoring: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Scoring failed: {str(e)}")
+        logger.exception("Error quick scoring")
+        raise HTTPException(status_code=500, detail="Scoring failed")
 
 
 @router.get("/creatives/{ad_id}")
@@ -1412,8 +1528,8 @@ async def get_creative_info(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error getting creative info: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error getting creative: {str(e)}")
+        logger.exception("Error getting creative info")
+        raise HTTPException(status_code=500, detail="Error getting creative")
 
 
 # =============================================================================
@@ -1552,8 +1668,8 @@ async def compare_platforms(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error generating cross-platform comparison: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error generating comparison: {str(e)}")
+        logger.exception("Error generating cross-platform comparison")
+        raise HTTPException(status_code=500, detail="Error generating comparison")
 
 
 @router.get("/compare/summary")
@@ -1598,7 +1714,7 @@ async def get_cross_platform_summary(
         fetcher_meta = MetaDataFetcher(marketing_db)
         matcher = FacilityMatcher(marketing_db)
 
-        end_date = datetime.utcnow()
+        end_date = datetime.now(timezone.utc)
         start_date = end_date - timedelta(days=days)
 
         # For SaaS users, get their connected Meta accounts
@@ -1725,6 +1841,6 @@ async def get_cross_platform_summary(
         return summary
 
     except Exception as e:
-        logger.error(f"Error getting cross-platform summary: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error getting summary: {str(e)}")
+        logger.exception("Error getting cross-platform summary")
+        raise HTTPException(status_code=500, detail="Error getting summary")
 

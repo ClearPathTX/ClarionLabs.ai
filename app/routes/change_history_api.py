@@ -527,7 +527,7 @@ async def get_change_events(
             params["end_date"] = end_date + " 23:59:59"
 
         # Count total
-        count_query = f"SELECT COUNT(*) FROM ({query}) as counted"
+        count_query = "SELECT COUNT(*) FROM (" + query + ") as counted"
         total_result = marketing_db.execute(text(count_query), params).scalar()
         total = total_result or 0
 
@@ -536,7 +536,7 @@ async def get_change_events(
         if sort_by not in valid_sort_fields:
             sort_by = "change_date_time"
         sort_direction = "DESC" if sort_order.lower() == "desc" else "ASC"
-        query += f" ORDER BY ce.{sort_by} {sort_direction}"
+        query += " ORDER BY ce." + sort_by + " " + sort_direction
 
         # Apply pagination
         offset = (page - 1) * page_size
@@ -714,37 +714,37 @@ async def get_change_stats(
             params["end_date"] = end_date + " 23:59:59"
 
         # Total changes
-        total_query = f"SELECT COUNT(*) FROM google_ads_change_events {where_clause}"
+        total_query = "SELECT COUNT(*) FROM google_ads_change_events " + where_clause
         total = marketing_db.execute(text(total_query), params).scalar() or 0
 
         # Changes by type
-        type_query = f"""
-            SELECT change_resource_type, COUNT(*)
-            FROM google_ads_change_events {where_clause}
-            GROUP BY change_resource_type
-            ORDER BY COUNT(*) DESC
-        """
+        type_query = (
+            "SELECT change_resource_type, COUNT(*)"
+            " FROM google_ads_change_events " + where_clause +
+            " GROUP BY change_resource_type"
+            " ORDER BY COUNT(*) DESC"
+        )
         type_result = marketing_db.execute(text(type_query), params)
         changes_by_type = {row[0] or "Unknown": row[1] for row in type_result}
 
         # Changes by user
-        user_query = f"""
-            SELECT user_email, COUNT(*)
-            FROM google_ads_change_events {where_clause}
-            GROUP BY user_email
-            ORDER BY COUNT(*) DESC
-            LIMIT 10
-        """
+        user_query = (
+            "SELECT user_email, COUNT(*)"
+            " FROM google_ads_change_events " + where_clause +
+            " GROUP BY user_email"
+            " ORDER BY COUNT(*) DESC"
+            " LIMIT 10"
+        )
         user_result = marketing_db.execute(text(user_query), params)
         changes_by_user = {row[0] or "Unknown": row[1] for row in user_result}
 
         # Changes by operation
-        op_query = f"""
-            SELECT resource_change_operation, COUNT(*)
-            FROM google_ads_change_events {where_clause}
-            GROUP BY resource_change_operation
-            ORDER BY COUNT(*) DESC
-        """
+        op_query = (
+            "SELECT resource_change_operation, COUNT(*)"
+            " FROM google_ads_change_events " + where_clause +
+            " GROUP BY resource_change_operation"
+            " ORDER BY COUNT(*) DESC"
+        )
         op_result = marketing_db.execute(text(op_query), params)
         changes_by_operation = {row[0] or "Unknown": row[1] for row in op_result}
 

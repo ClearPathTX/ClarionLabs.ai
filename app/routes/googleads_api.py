@@ -24,6 +24,29 @@ from bs4 import BeautifulSoup
 router = APIRouter(prefix="/googleads", tags=["GoogleAds"])
 
 
+def score_keyword_relevance(keywords: List[str], text: str) -> Dict:
+    """
+    Score how well a piece of ad copy incorporates target keywords.
+
+    Returns:
+        score: float 0.0–1.0 (fraction of keywords matched)
+        matched_keywords: list of keywords found in the text
+        coverage_pct: score as a percentage
+    """
+    if not keywords:
+        return {"score": 1.0, "matched_keywords": [], "coverage_pct": 100.0}
+
+    text_lower = text.lower()
+    matched = [kw for kw in keywords if kw.lower() in text_lower]
+    score = len(matched) / len(keywords)
+
+    return {
+        "score": round(score, 2),
+        "matched_keywords": matched,
+        "coverage_pct": round(score * 100, 1),
+    }
+
+
 def fetch_url_content(url: str, max_length: int = 8000) -> Dict[str, str]:
     """
     Fetch and extract text content from a URL.
@@ -213,6 +236,8 @@ class AdHeadline(BaseModel):
     """Model for a single ad headline"""
     text: str = Field(..., description="Ad headline text")
     charCount: int = Field(..., description="Character count including spaces")
+    relevanceScore: float = Field(0.0, description="Keyword relevance score (0.0–1.0)")
+    matchedKeywords: List[str] = Field(default_factory=list, description="Keywords found in this headline")
 
 
 class AdHeadlinesRequest(BaseModel):
@@ -371,9 +396,12 @@ Generate {request.count} unique, compelling headlines NOW. Make them 28-30 chara
                 line = line[:30].rsplit(' ', 1)[0] if ' ' in line[:30] else line[:30]
 
             if line and len(line) >= 15:  # Minimum reasonable length
+                relevance = score_keyword_relevance(request.keywords, line)
                 headlines.append(AdHeadline(
                     text=line,
-                    charCount=len(line)
+                    charCount=len(line),
+                    relevanceScore=relevance["score"],
+                    matchedKeywords=relevance["matched_keywords"],
                 ))
 
         # Ensure we have enough headlines
@@ -470,9 +498,12 @@ Fix ONLY the problematic headlines. For each one:
                     line = line[:30].rsplit(' ', 1)[0] if ' ' in line[:30] else line[:30]
 
                 if line and len(line) >= 15:
+                    relevance = score_keyword_relevance(request.keywords, line)
                     refined_headlines.append(AdHeadline(
                         text=line,
-                        charCount=len(line)
+                        charCount=len(line),
+                        relevanceScore=relevance["score"],
+                        matchedKeywords=relevance["matched_keywords"],
                     ))
 
             # Replace original headlines with refined ones (up to the count we have)
@@ -481,14 +512,26 @@ Fix ONLY the problematic headlines. For each one:
 
         logger.info(f"Generated {len(headlines)} treatment ad headlines")
 
+        final_headlines = headlines[:request.count]
+        keyword_coverage = {}
+        if request.keywords:
+            for kw in request.keywords:
+                kw_lower = kw.lower()
+                count = sum(1 for h in final_headlines if kw_lower in h.text.lower())
+                keyword_coverage[kw] = {
+                    "headlines_with_keyword": count,
+                    "coverage_pct": round(count / len(final_headlines) * 100, 1) if final_headlines else 0.0,
+                }
+
         return AdHeadlinesResponse(
-            headlines=headlines[:request.count],
+            headlines=final_headlines,
             metadata={
                 "facility": request.facilityName,
                 "facilityWebsite": request.facilityWebsite,
                 "keywords": request.keywords,
+                "keyword_coverage": keyword_coverage,
                 "style": "recovery_focused",
-                "model": settings.ANTHROPIC_MODEL
+                "model": settings.ANTHROPIC_MODEL,
             }
         )
 
@@ -508,6 +551,8 @@ class AdDescription(BaseModel):
     """Model for a single ad description"""
     text: str = Field(..., description="Ad description text")
     charCount: int = Field(..., description="Character count including spaces")
+    relevanceScore: float = Field(0.0, description="Keyword relevance score (0.0–1.0)")
+    matchedKeywords: List[str] = Field(default_factory=list, description="Keywords found in this description")
 
 
 class AdDescriptionsRequest(BaseModel):
@@ -633,9 +678,15 @@ Generate {request.count} unique, compelling descriptions now. COUNT EVERY CHARAC
                 # Try to pad naturally or just note the actual count
                 pass  # We'll keep it as-is and report actual count
 
+            relevance = score_keyword_relevance(request.keywords, line)
+            if request.keywords and relevance["score"] == 0.0:
+                logger.warning(f"Description missing all keywords ({relevance['score']}): {line}")
+
             descriptions.append(AdDescription(
                 text=line,
-                charCount=len(line)
+                charCount=len(line),
+                relevanceScore=relevance["score"],
+                matchedKeywords=relevance["matched_keywords"],
             ))
 
         # Ensure we have enough descriptions
@@ -644,14 +695,26 @@ Generate {request.count} unique, compelling descriptions now. COUNT EVERY CHARAC
 
         logger.info(f"Generated {len(descriptions)} uplifting treatment descriptions")
 
+        final_descriptions = descriptions[:request.count]
+        keyword_coverage = {}
+        if request.keywords:
+            for kw in request.keywords:
+                kw_lower = kw.lower()
+                count = sum(1 for d in final_descriptions if kw_lower in d.text.lower())
+                keyword_coverage[kw] = {
+                    "descriptions_with_keyword": count,
+                    "coverage_pct": round(count / len(final_descriptions) * 100, 1) if final_descriptions else 0.0,
+                }
+
         return AdDescriptionsResponse(
-            descriptions=descriptions[:request.count],
+            descriptions=final_descriptions,
             metadata={
                 "facility": request.facilityName,
                 "keywords": request.keywords,
+                "keyword_coverage": keyword_coverage,
                 "style": "uplifting_treatment_focused",
                 "sentiment": "hopeful",
-                "model": settings.ANTHROPIC_MODEL
+                "model": settings.ANTHROPIC_MODEL,
             }
         )
 
@@ -746,9 +809,12 @@ Make each description as close to 90 characters as possible while maintaining qu
                 text = text[:87] + "..."
 
             if text:
+                relevance = score_keyword_relevance(request.keywords, text)
                 descriptions.append(AdDescription(
                     text=text,
-                    charCount=len(text)
+                    charCount=len(text),
+                    relevanceScore=relevance["score"],
+                    matchedKeywords=relevance["matched_keywords"],
                 ))
 
         # Ensure we have the requested count
@@ -757,13 +823,25 @@ Make each description as close to 90 characters as possible while maintaining qu
 
         logger.info(f"Generated {len(descriptions)} ad descriptions")
 
+        final_descriptions = descriptions[:request.count]
+        keyword_coverage = {}
+        if request.keywords:
+            for kw in request.keywords:
+                kw_lower = kw.lower()
+                count = sum(1 for d in final_descriptions if kw_lower in d.text.lower())
+                keyword_coverage[kw] = {
+                    "descriptions_with_keyword": count,
+                    "coverage_pct": round(count / len(final_descriptions) * 100, 1) if final_descriptions else 0.0,
+                }
+
         return AdDescriptionsResponse(
-            descriptions=descriptions[:request.count],
+            descriptions=final_descriptions,
             metadata={
                 "facility": request.facilityName,
                 "landingPageUrl": request.landingPageUrl,
                 "keywords": request.keywords,
-                "model": settings.ANTHROPIC_MODEL
+                "keyword_coverage": keyword_coverage,
+                "model": settings.ANTHROPIC_MODEL,
             }
         )
 
@@ -785,6 +863,9 @@ class Sitelink(BaseModel):
     description1: str = Field(..., description="First description (max 35 chars)")
     description2: str = Field(..., description="Second description (max 35 chars)")
     url: str = Field(..., description="Destination URL with anchor")
+
+    relevanceScore: float = Field(0.0, description="Keyword relevance score (0.0–1.0)")
+    matchedKeywords: List[str] = Field(default_factory=list, description="Keywords found in this sitelink")
 
     @validator('title')
     def validate_title_length(cls, v):
@@ -954,11 +1035,15 @@ Generate {request.count} unique sitelinks now."""
                     url = request.landingPageUrl + ('' if '#' in url else '#') + url.lstrip('#')
 
                 try:
+                    combined_text = f"{title} {desc1} {desc2}"
+                    relevance = score_keyword_relevance(request.keywords, combined_text)
                     sitelink = Sitelink(
                         title=title,
                         description1=desc1,
                         description2=desc2,
-                        url=url
+                        url=url,
+                        relevanceScore=relevance["score"],
+                        matchedKeywords=relevance["matched_keywords"],
                     )
                     sitelinks.append(sitelink)
                     logger.info(f"Added sitelink: {title}")
@@ -974,13 +1059,28 @@ Generate {request.count} unique sitelinks now."""
 
         logger.info(f"Generated {len(sitelinks)} sitelinks")
 
+        final_sitelinks = sitelinks[:request.count]
+        keyword_coverage = {}
+        if request.keywords:
+            for kw in request.keywords:
+                kw_lower = kw.lower()
+                count = sum(
+                    1 for s in final_sitelinks
+                    if kw_lower in f"{s.title} {s.description1} {s.description2}".lower()
+                )
+                keyword_coverage[kw] = {
+                    "sitelinks_with_keyword": count,
+                    "coverage_pct": round(count / len(final_sitelinks) * 100, 1) if final_sitelinks else 0.0,
+                }
+
         return SitelinksResponse(
-            sitelinks=sitelinks[:request.count],
+            sitelinks=final_sitelinks,
             metadata={
                 "facility": request.facilityName,
                 "landingPageUrl": request.landingPageUrl,
                 "keywords": request.keywords,
-                "model": settings.ANTHROPIC_MODEL
+                "keyword_coverage": keyword_coverage,
+                "model": settings.ANTHROPIC_MODEL,
             }
         )
 

@@ -108,25 +108,27 @@ def _perform_call_note_analysis(db, days=180, subtract_days=0):
     }
     
     # Get notes
-    query = text(f"""
-        SELECT call_note, admitted
-        FROM crm_enhancement
-        WHERE call_note IS NOT NULL 
-            AND call_note != ''
-            AND lead_created_at >= NOW() - INTERVAL '{days} days'
-    """)
-    
+    query = text(
+        "SELECT call_note, admitted"
+        " FROM crm_enhancement"
+        " WHERE call_note IS NOT NULL"
+        " AND call_note != ''"
+        " AND lead_created_at >= NOW() - :days_interval * INTERVAL '1 day'"
+    )
+    params = {"days_interval": days}
+
     if subtract_days > 0:
-        query = text(f"""
-            SELECT call_note, admitted
-            FROM crm_enhancement
-            WHERE call_note IS NOT NULL 
-                AND call_note != ''
-                AND lead_created_at >= NOW() - INTERVAL '{subtract_days + days} days'
-                AND lead_created_at < NOW() - INTERVAL '{subtract_days} days'
-        """)
-    
-    result = db.execute(query)
+        query = text(
+            "SELECT call_note, admitted"
+            " FROM crm_enhancement"
+            " WHERE call_note IS NOT NULL"
+            " AND call_note != ''"
+            " AND lead_created_at >= NOW() - :total_days * INTERVAL '1 day'"
+            " AND lead_created_at < NOW() - :subtract_days * INTERVAL '1 day'"
+        )
+        params = {"total_days": subtract_days + days, "subtract_days": subtract_days}
+
+    result = db.execute(query, params)
     notes = result.fetchall()
     
     # Analyze patterns

@@ -59,6 +59,9 @@ class ConversationContext:
     """Extracted context from conversation history."""
     last_facilities: List[str] = field(default_factory=list)
     last_account_ids: List[str] = field(default_factory=list)
+    # Google Ads-specific context for follow-up queries
+    last_customer_ids: List[str] = field(default_factory=list)
+    last_campaign_ids: List[int] = field(default_factory=list)
     last_date_range: Optional[Dict] = None  # {type, value, start_date, end_date}
     last_metrics: List[str] = field(default_factory=list)
     last_intent: Optional[str] = None
@@ -72,6 +75,8 @@ class ConversationContext:
         return {
             "last_facilities": self.last_facilities,
             "last_account_ids": self.last_account_ids,
+            "last_customer_ids": self.last_customer_ids,
+            "last_campaign_ids": self.last_campaign_ids,
             "last_date_range": self.last_date_range,
             "last_metrics": self.last_metrics,
             "last_intent": self.last_intent,
@@ -86,6 +91,8 @@ class ConversationContext:
         return (
             bool(self.last_facilities) or
             bool(self.last_account_ids) or
+            bool(self.last_customer_ids) or
+            bool(self.last_campaign_ids) or
             self.last_date_range is not None or
             self.last_intent is not None
         )
@@ -548,7 +555,7 @@ class ConversationContextExtractor:
         """
         summary: Dict[str, Any] = {}
 
-        # Campaign names shown
+        # Campaign names, IDs, and customer IDs shown (Google Ads context for follow-up queries)
         for key in ("campaign_performance", "ad_group_performance"):
             if key in comprehensive_data and comprehensive_data[key]:
                 campaigns = comprehensive_data[key]
@@ -556,6 +563,17 @@ class ConversationContextExtractor:
                     names = list({c.get("campaign_name", "Unknown") for c in campaigns if c.get("campaign_name")})
                     summary["campaigns_shown"] = names[:20]
                     summary["campaign_count"] = len(campaigns)
+                    # Capture Google Ads IDs for follow-up query scoping.
+                    # Only set if not already populated — campaign_performance is the
+                    # authoritative source; ad_group_performance must not overwrite it.
+                    if "campaign_ids" not in summary:
+                        cids = list({c["campaign_id"] for c in campaigns if c.get("campaign_id")})
+                        if cids:
+                            summary["campaign_ids"] = cids
+                    if "customer_ids" not in summary:
+                        cuids = list({str(c["customer_id"]) for c in campaigns if c.get("customer_id")})
+                        if cuids:
+                            summary["customer_ids"] = cuids
 
         # Keywords shown
         if "keyword_performance" in comprehensive_data and comprehensive_data["keyword_performance"]:
@@ -756,6 +774,75 @@ _DATA_SIGNALS = _re.compile(
     r')\b',
     _re.IGNORECASE,
 )
+
+
+# Patterns that indicate a conversational follow-up referencing prior data/response.
+# Broader than _CONVERSATIONAL_SIGNALS (which only catches reformatting requests).
+# Catches questions about previous results, drill-downs, gratitude, and explanations.
+_FOLLOWUP_REFERENCE_SIGNALS = _re.compile(
+    r'(?:'
+    # Questions referencing prior data: "what campaigns did you...", "which ones are..."
+    r'(?:what|which|where|who)\s+(?:campaigns?|ads?|keywords?|ones?|accounts?|facilities?|creatives?)\s+(?:did|do|does|were|are|was|is|had|have)'
+    r'|(?:what|which)\s+(?:did you|were those|are those|was that|is that|about those|of those)'
+    # Drill-down requests: "can you break/drill/expand/explain..."
+    r'|(?:can you|could you)\s+(?:break|drill|dig|dive|elaborate|go deeper|expand|explain|clarify|list|detail|specify)'
+    # "tell me more about..." / "say more about..."
+    r'|(?:tell|say)\s+(?:me\s+)?more\s+(?:about|on)'
+    # Causal follow-ups: "why is that...", "how come..."
+    r'|(?:why|how come)\s+(?:is|are|was|were|did|does|do)\s+(?:that|it|the|this|they)'
+    # Recommendation requests referencing prior context
+    r'|(?:what would you|what do you|what should)\s+(?:recommend|suggest|advise|do)'
+    r'|(?:based on|given)\s+(?:that|this|the above|what you|these)'
+    # Ordinal/demonstrative references: "the first one", "those top campaigns"
+    r'|(?:which|what)\s+(?:ones?|of\s+(?:those|them|these))'
+    r'|(?:the|that|those|these|this)\s+(?:first|second|third|last|top|bottom|worst|best|highest|lowest)\s+(?:one|campaign|ad|keyword|account)'
+    # Gratitude / acknowledgment (conversation continues naturally)
+    r'|(?:thanks|thank you|great|perfect|got it|okay|makes sense|understood|good to know|helpful|nice|awesome)'
+    # General explanation requests about prior response
+    r'|(?:can you|could you)\s+(?:explain\s+(?:that|this|it|why|how|what)|clarify\s+(?:that|this|it))'
+    r'|what\s+(?:does|did)\s+(?:that|this)\s+mean'
+    r'|(?:where|how)\s+did\s+(?:you|that)\s+(?:get|come|pull|find)'
+    r')',
+    _re.IGNORECASE,
+)
+
+
+def is_general_conversational_followup(
+    message: str,
+    conv_context: "ConversationContext",
+) -> bool:
+    """
+    Returns True if the query is a general conversational follow-up that
+    references the previous response/data but does NOT need new data fetched.
+
+    This is broader than is_conversational_query() which only catches
+    reformatting requests (e.g., "make it shorter"). This catches:
+    - "what campaigns did you get this information from?"
+    - "can you break that down by campaign?"
+    - "why is that CPL so high?"
+    - "which ones are performing the worst?"
+    - "thanks, that helps"
+
+    Requirements:
+    - Conversation context must exist with data (last_data_summary)
+    - Message must contain a follow-up reference signal
+    - Message must NOT contain strong data signals indicating a new query
+    """
+    # Must have prior context WITH data to reference
+    if not conv_context.has_context():
+        return False
+    if not conv_context.last_data_summary:
+        return False
+
+    # Check for follow-up reference signals
+    if not _FOLLOWUP_REFERENCE_SIGNALS.search(message):
+        return False
+
+    # If message contains strong data signals, it's a new query, not a follow-up
+    if _DATA_SIGNALS.search(message):
+        return False
+
+    return True
 
 
 def detect_response_style(message: str) -> dict:

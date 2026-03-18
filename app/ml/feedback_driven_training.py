@@ -60,13 +60,13 @@ def _fetch_tiered_learnings(db, organization_id: Optional[str], industry: Option
 
     where_tiers = " OR ".join(clauses)
 
-    rows = db.execute(text(f"""
-        SELECT pattern, success_count, avg_impact_score, confidence, learning_tier
-        FROM ml_change_learnings
-        WHERE confidence >= :min_confidence
-          AND ({where_tiers})
-        ORDER BY learning_tier, avg_impact_score DESC
-    """), params).fetchall()
+    rows = db.execute(text(
+        "SELECT pattern, success_count, avg_impact_score, confidence, learning_tier"
+        " FROM ml_change_learnings"
+        " WHERE confidence >= :min_confidence"
+        " AND (" + where_tiers + ")"
+        " ORDER BY learning_tier, avg_impact_score DESC"
+    ), params).fetchall()
 
     by_tier: Dict[str, list] = {}
     for pattern, success_count, avg_impact, confidence, tier in rows:
@@ -204,14 +204,14 @@ def boost_feature_importance(model_trained, learnings_db,
 
     where_tiers = " OR ".join(clauses)
 
-    learnings = learnings_db.execute(text(f"""
-        SELECT learning_data, learning_tier
-        FROM ml_change_learnings
-        WHERE confidence >= :min_confidence
-          AND ({where_tiers})
-        ORDER BY avg_impact_score DESC
-        LIMIT :limit
-    """), params).fetchall()
+    learnings = learnings_db.execute(text(
+        "SELECT learning_data, learning_tier"
+        " FROM ml_change_learnings"
+        " WHERE confidence >= :min_confidence"
+        " AND (" + where_tiers + ")"
+        " ORDER BY avg_impact_score DESC"
+        " LIMIT :limit"
+    ), params).fetchall()
 
     if not learnings:
         logger.info("No high-confidence learnings found, using model importances")

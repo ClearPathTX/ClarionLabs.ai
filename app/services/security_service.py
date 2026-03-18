@@ -38,13 +38,18 @@ def get_redis_client():
 redis_client = get_redis_client()
 
 
-# Redis key prefixes
+# Redis key prefixes — IP-based
 FAILED_LOGIN_PREFIX = "failed_login:"
 BLOCKED_IP_PREFIX = "blocked_ip:"
 ACCOUNT_LOCKOUT_PREFIX = "account_lockout:"
 LOCKOUT_TIER_PREFIX = "lockout_tier:"
 
-# TTL settings
+# Redis key prefixes — per-user account lockout
+ACCOUNT_FAILED_PREFIX = "account_failed:"
+ACCOUNT_LOCKED_PREFIX = "account_locked:"
+ACCOUNT_LOCKOUT_COUNT_PREFIX = "account_lockout_count:"
+
+# TTL settings — IP-based
 FAILED_LOGIN_TTL = 900  # 15 minutes
 BLOCKED_IP_TTL = 900  # 15 minutes
 
@@ -63,6 +68,20 @@ LOCKOUT_TIERS = [
     3600,  # Tier 3+: 1 hour
 ]
 LOCKOUT_TIER_TTL = 86400  # Tier memory lasts 24 hours
+
+# Account lockout settings
+MAX_ACCOUNT_FAILED_LOGINS = 5  # Lock account after 5 failed attempts
+ACCOUNT_FAILED_LOGIN_TTL = 900  # 15-minute window for counting failures
+ACCOUNT_LOCKOUT_COUNT_TTL = 86400  # 24 hours — reset progressive escalation after 24h of no lockouts
+CAPTCHA_THRESHOLD = 3  # Require CAPTCHA after 3 failed attempts
+
+# Progressive lockout durations (seconds) — indexed by lockout count (0-based)
+PROGRESSIVE_LOCKOUT_DURATIONS = [
+    60,    # 1st lockout: 1 minute
+    300,   # 2nd lockout: 5 minutes
+    900,   # 3rd lockout: 15 minutes
+    3600,  # 4th+ lockout: 1 hour
+]
 
 
 class SecurityService:
@@ -274,6 +293,150 @@ class SecurityService:
             return False
 
     # =========================================================================
+    # PER-USER ACCOUNT LOCKOUT (Redis)
+    # =========================================================================
+
+    @staticmethod
+    def record_failed_login_for_user(
+        user_id: int,
+        email: Optional[str] = None,
+    ) -> tuple[int, bool, bool]:
+        """
+        Record a failed login attempt against a specific user account.
+
+        Returns:
+            Tuple of (attempt_count, is_locked, captcha_required)
+        """
+        if not redis_client:
+            return 1, False, False
+
+        key = f"{ACCOUNT_FAILED_PREFIX}{user_id}"
+
+        try:
+            count = redis_client.incr(key)
+
+            # Set expiry on first attempt
+            if count == 1:
+                redis_client.expire(key, ACCOUNT_FAILED_LOGIN_TTL)
+
+            captcha_required = count >= CAPTCHA_THRESHOLD
+            is_locked = count >= MAX_ACCOUNT_FAILED_LOGINS
+
+            if is_locked:
+                SecurityService._lock_account(user_id, email)
+
+            return count, is_locked, captcha_required
+        except Exception as e:
+            logger.warning(f"Failed to record user failed login: {e}")
+            return 1, False, False
+
+    @staticmethod
+    def _lock_account(user_id: int, email: Optional[str] = None) -> None:
+        """Lock an account with progressive duration."""
+        if not redis_client:
+            return
+
+        try:
+            # Get current lockout count (how many times previously locked)
+            count_key = f"{ACCOUNT_LOCKOUT_COUNT_PREFIX}{user_id}"
+            lockout_count = redis_client.incr(count_key)
+            redis_client.expire(count_key, ACCOUNT_LOCKOUT_COUNT_TTL)
+
+            # Calculate duration based on lockout count (1-indexed from incr)
+            idx = min(lockout_count - 1, len(PROGRESSIVE_LOCKOUT_DURATIONS) - 1)
+            duration = PROGRESSIVE_LOCKOUT_DURATIONS[idx]
+
+            # Set lockout flag with TTL
+            lock_key = f"{ACCOUNT_LOCKED_PREFIX}{user_id}"
+            redis_client.setex(
+                lock_key,
+                duration,
+                json.dumps({
+                    "email": email,
+                    "user_id": user_id,
+                    "lockout_number": lockout_count,
+                    "duration_seconds": duration,
+                    "locked_at": datetime.utcnow().isoformat(),
+                })
+            )
+
+            # Clear the failed attempt counter (it served its purpose)
+            redis_client.delete(f"{ACCOUNT_FAILED_PREFIX}{user_id}")
+
+            logger.warning(
+                f"Account locked: user_id={user_id} email={email} "
+                f"lockout #{lockout_count} for {duration}s"
+            )
+        except Exception as e:
+            logger.error(f"Failed to lock account {user_id}: {e}")
+
+    @staticmethod
+    def is_account_locked(user_id: int) -> tuple[bool, Optional[Dict[str, Any]]]:
+        """
+        Check if a user account is locked.
+
+        Returns:
+            Tuple of (is_locked, lock_info_dict_or_None)
+        """
+        if not redis_client:
+            return False, None
+
+        try:
+            data = redis_client.get(f"{ACCOUNT_LOCKED_PREFIX}{user_id}")
+            if data:
+                lock_info = json.loads(data)
+                ttl = redis_client.ttl(f"{ACCOUNT_LOCKED_PREFIX}{user_id}")
+                lock_info["seconds_remaining"] = max(ttl, 0)
+                return True, lock_info
+            return False, None
+        except Exception:
+            return False, None
+
+    @staticmethod
+    def get_user_failed_login_count(user_id: int) -> int:
+        """Get current per-user failed login count."""
+        if not redis_client:
+            return 0
+        try:
+            count = redis_client.get(f"{ACCOUNT_FAILED_PREFIX}{user_id}")
+            return int(count) if count else 0
+        except Exception:
+            return 0
+
+    @staticmethod
+    def requires_captcha(user_id: int) -> bool:
+        """Check if CAPTCHA is required for this user based on failed attempts."""
+        return SecurityService.get_user_failed_login_count(user_id) >= CAPTCHA_THRESHOLD
+
+    @staticmethod
+    def clear_user_failed_logins(user_id: int) -> bool:
+        """Clear per-user failed login count and lockout (on successful login)."""
+        if not redis_client:
+            return False
+        try:
+            redis_client.delete(f"{ACCOUNT_FAILED_PREFIX}{user_id}")
+            redis_client.delete(f"{ACCOUNT_LOCKED_PREFIX}{user_id}")
+            # Note: lockout_count is NOT cleared — progressive escalation persists for 24h
+            return True
+        except Exception:
+            return False
+
+    @staticmethod
+    def unlock_account(user_id: int) -> bool:
+        """Admin: manually unlock an account and reset all lockout state."""
+        if not redis_client:
+            return False
+        try:
+            redis_client.delete(f"{ACCOUNT_FAILED_PREFIX}{user_id}")
+            redis_client.delete(f"{ACCOUNT_LOCKED_PREFIX}{user_id}")
+            redis_client.delete(f"{ACCOUNT_LOCKOUT_COUNT_PREFIX}{user_id}")
+            logger.info(f"Account unlocked by admin: user_id={user_id}")
+            return True
+        except Exception as e:
+            logger.error(f"Failed to unlock account {user_id}: {e}")
+            return False
+
+    # =========================================================================
     # SECURITY EVENT LOGGING (PostgreSQL)
     # =========================================================================
 
@@ -317,7 +480,7 @@ class SecurityService:
                 user_agent=user_agent[:500] if user_agent else None,
                 endpoint=endpoint,
                 description=description,
-                metadata=metadata,
+                event_metadata=metadata,
             )
             db.add(event)
             db.commit()

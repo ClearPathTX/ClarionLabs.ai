@@ -455,7 +455,8 @@ class TestQueryParserTokenTracking:
                 asyncio.run(parser._call_claude("show keyword data"))
 
         kwargs = mock_track.call_args.kwargs
-        assert kwargs["model"] == "claude-haiku-4-5-20251001"
+        from app.core.config import settings
+        assert kwargs["model"] == settings.ANTHROPIC_MODEL
 
     def test_call_claude_populates_response_time_ms(self):
         """response_time_ms must be a positive integer in the tracker call."""

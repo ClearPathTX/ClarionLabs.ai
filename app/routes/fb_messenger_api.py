@@ -167,10 +167,7 @@ async def receive_messenger_webhook(request: Request):
                 lead.messenger_opted_in = True
 
                 received += 1
-                logger.info(
-                    f"Received Messenger message from PSID {sender_psid} "
-                    f"for lead {lead.id} ({lead.full_name})"
-                )
+                logger.info("Received Messenger message from PSID %s for lead %s (%s)", sender_psid, lead.id, lead.full_name)
 
         if received > 0:
             db.commit()
@@ -645,29 +642,29 @@ async def list_messenger_leads(
     where_sql = " AND ".join(where_clauses)
 
     # Total count
-    count_sql = f"SELECT COUNT(*) FROM power_dialer_leads p WHERE {where_sql}"
+    count_sql = "SELECT COUNT(*) FROM power_dialer_leads p WHERE " + where_sql
     total = db.execute(text(count_sql), params).scalar() or 0
 
     # Get leads with pagination
     params["skip"] = skip
     params["limit"] = limit
-    leads_sql = f"""
-        SELECT p.id, p.full_name, p.phone_number, p.facility_name, p.dialer_status, p.created_at,
-               p.state, p.sheet_name, p.platform, p.campaign_name, p.adset_name, p.ad_name,
-               p.form_name, p.form_responses, p.attempts, p.max_attempts, p.last_outcome, p.last_call_at
-        FROM power_dialer_leads p
-        LEFT JOIN (
-            SELECT lead_id,
-                   MAX(created_at) AS last_msg_at,
-                   SUM(CASE WHEN direction = 'inbound' AND is_read = false THEN 1 ELSE 0 END) AS unread
-            FROM lead_messages
-            WHERE message_provider = 'messenger'
-            GROUP BY lead_id
-        ) m ON m.lead_id = p.id
-        WHERE {where_sql}
-        ORDER BY COALESCE(m.unread, 0) DESC, COALESCE(m.last_msg_at, p.created_at) DESC
-        OFFSET :skip LIMIT :limit
-    """
+    leads_sql = (
+        "SELECT p.id, p.full_name, p.phone_number, p.facility_name, p.dialer_status, p.created_at,"
+        " p.state, p.sheet_name, p.platform, p.campaign_name, p.adset_name, p.ad_name,"
+        " p.form_name, p.form_responses, p.attempts, p.max_attempts, p.last_outcome, p.last_call_at"
+        " FROM power_dialer_leads p"
+        " LEFT JOIN ("
+        "   SELECT lead_id,"
+        "          MAX(created_at) AS last_msg_at,"
+        "          SUM(CASE WHEN direction = 'inbound' AND is_read = false THEN 1 ELSE 0 END) AS unread"
+        "   FROM lead_messages"
+        "   WHERE message_provider = 'messenger'"
+        "   GROUP BY lead_id"
+        " ) m ON m.lead_id = p.id"
+        " WHERE " + where_sql +
+        " ORDER BY COALESCE(m.unread, 0) DESC, COALESCE(m.last_msg_at, p.created_at) DESC"
+        " OFFSET :skip LIMIT :limit"
+    )
     leads_result = db.execute(text(leads_sql), params).fetchall()
 
     lead_ids = [row[0] for row in leads_result]

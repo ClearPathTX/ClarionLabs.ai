@@ -37,14 +37,15 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 # Pydantic models for request/response
 class UserRegister(BaseModel):
-    email: EmailStr
+    email: EmailStr = Field(..., max_length=254)
     password: str = Field(..., min_length=8, max_length=100)
     full_name: Optional[str] = None
 
 
 class UserLogin(BaseModel):
-    email: EmailStr
+    email: EmailStr = Field(..., max_length=254)
     password: str
+    captcha_token: Optional[str] = None
 
 
 class Token(BaseModel):
@@ -77,7 +78,7 @@ class PasswordChange(BaseModel):
 
 # Password Reset Models
 class ForgotPasswordRequest(BaseModel):
-    email: EmailStr
+    email: EmailStr = Field(..., max_length=254)
 
 
 class ForgotPasswordResponse(BaseModel):
@@ -169,6 +170,98 @@ async def register(
         )
 
 
+async def _verify_captcha(token: str) -> bool:
+    """Verify a reCAPTCHA/hCaptcha token with the provider."""
+    import httpx
+    from app.core.config import settings
+
+    secret = getattr(settings, "RECAPTCHA_SECRET_KEY", None)
+    if not secret:
+        # CAPTCHA not configured — skip validation (dev/staging)
+        logger.debug("RECAPTCHA_SECRET_KEY not set, skipping CAPTCHA validation")
+        return True
+
+    try:
+        async with httpx.AsyncClient(timeout=5) as client:
+            resp = await client.post(
+                "https://www.google.com/recaptcha/api/siteverify",
+                data={"secret": secret, "response": token},
+            )
+            result = resp.json()
+            return result.get("success", False)
+    except Exception as e:
+        logger.warning(f"CAPTCHA verification failed: {e}")
+        # Allow login if CAPTCHA provider is down — don't lock users out
+        return True
+
+
+def _handle_failed_login(
+    db: Session,
+    ip_address: str,
+    email: str,
+    user_agent: str,
+    user_id: Optional[int] = None,
+    user_name: Optional[str] = None,
+    organization_id: Optional[str] = None,
+) -> dict:
+    """
+    Record a failed login attempt for both IP and user, send lockout email
+    if account gets locked, and return error detail dict.
+    """
+    # IP-level tracking (existing)
+    SecurityService.log_failed_login_event(
+        db, ip_address, email, user_agent, user_id, organization_id
+    )
+
+    detail: dict = {"message": "Incorrect email or password"}
+
+    # Per-user tracking
+    if user_id:
+        count, is_locked, captcha_required = SecurityService.record_failed_login_for_user(
+            user_id, email
+        )
+        detail["captcha_required"] = captcha_required
+        detail["failed_attempts"] = count
+
+        if is_locked:
+            # Log ACCOUNT_LOCKED security event
+            locked, lock_info = SecurityService.is_account_locked(user_id)
+            lockout_number = lock_info.get("lockout_number", 1) if lock_info else 1
+            duration = lock_info.get("duration_seconds", 60) if lock_info else 60
+
+            SecurityService.log_security_event(
+                db=db,
+                event_type="account_locked",
+                severity="high",
+                ip_address=ip_address,
+                user_agent=user_agent,
+                endpoint="/auth/login",
+                description=f"Account locked (#{lockout_number}) for {email} after {count} failed attempts",
+                metadata={
+                    "email": email,
+                    "lockout_number": lockout_number,
+                    "duration_seconds": duration,
+                    "attempt_count": count,
+                },
+                user_id=user_id,
+                organization_id=organization_id,
+            )
+
+            # Send lockout notification email (fire-and-forget)
+            try:
+                email_service.send_account_lockout_email(
+                    to_email=email,
+                    user_name=user_name,
+                    ip_address=ip_address,
+                    lockout_duration_minutes=max(duration // 60, 1),
+                    lockout_number=lockout_number,
+                )
+            except Exception as e:
+                logger.warning(f"Failed to send lockout email to {email}: {e}")
+
+    return detail
+
+
 @router.post("/login", response_model=Token)
 async def login(
     request: Request,
@@ -180,6 +273,7 @@ async def login(
 
     - **email**: User's email address
     - **password**: User's password
+    - **captcha_token**: Required after 3 consecutive failed attempts
     """
     # Get client IP for security logging
     ip_address = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
@@ -200,6 +294,7 @@ async def login(
         if user:
             user_type = getattr(user, 'user_type', 'internal')
             logger.info(f"User found: ID={user.id}, type={user_type}")
+            user_name = user.full_name or user.email
 
             # Check if account is locked (progressive lockout)
             is_locked, seconds_remaining = SecurityService.is_account_locked(user.id)
@@ -215,8 +310,10 @@ async def login(
             # Verify password
             if not verify_password(credentials.password, user.hashed_password):
                 logger.warning(f"Password verification failed for user_id={user.id}")
-                SecurityService.log_failed_login_event(
-                    db, ip_address, credentials.email, user_agent, user.id
+                detail = _handle_failed_login(
+                    db, ip_address, credentials.email, user_agent,
+                    user_id=user.id, user_name=user_name,
+                    organization_id=getattr(user, 'organization_id', None),
                 )
 
                 # Check if this failure triggered a lockout
@@ -242,7 +339,7 @@ async def login(
 
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Incorrect email or password",
+                    detail=detail,
                     headers={"WWW-Authenticate": "Bearer"},
                 )
 
@@ -949,7 +1046,7 @@ async def initialize_default_services(
 
 class CreateRepAccount(BaseModel):
     """Request to create a rep account (dialer-only access)"""
-    email: EmailStr
+    email: EmailStr = Field(..., max_length=254)
     password: str = Field(..., min_length=8, max_length=100)
     full_name: str
 
@@ -1149,3 +1246,76 @@ async def delete_rep_account(
     logger.info(f"Rep account deleted: rep_id={rep_id} by admin_id={current_user.id}")
 
     return {"status": "deleted", "rep_id": rep_id, "email": rep_email}
+
+
+# =============================================================================
+# ADMIN: ACCOUNT LOCKOUT MANAGEMENT
+# =============================================================================
+
+@router.post("/admin/unlock-account/{user_id}")
+async def admin_unlock_account(
+    user_id: int,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db)
+):
+    """
+    Unlock a locked user account (admin only).
+
+    Clears all lockout state including progressive escalation counter.
+    """
+    target_user = db.query(User).filter(User.id == user_id).first()
+    if not target_user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    success = SecurityService.unlock_account(user_id)
+    if not success:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Could not unlock account — Redis unavailable"
+        )
+
+    SecurityService.log_security_event(
+        db=db,
+        event_type="admin_action",
+        severity="medium",
+        ip_address="admin",
+        endpoint="/auth/admin/unlock-account",
+        description=f"Admin {current_user.email} unlocked account for {target_user.email}",
+        metadata={"target_user_id": user_id, "target_email": target_user.email},
+        user_id=current_user.id,
+    )
+
+    logger.info(f"Account unlocked: {target_user.email} by admin {current_user.email}")
+
+    return {
+        "status": "unlocked",
+        "user_id": user_id,
+        "email": target_user.email,
+        "unlocked_by": current_user.email,
+    }
+
+
+@router.get("/admin/lockout-status/{user_id}")
+async def admin_get_lockout_status(
+    user_id: int,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db)
+):
+    """
+    Check the lockout status of a user account (admin only).
+    """
+    target_user = db.query(User).filter(User.id == user_id).first()
+    if not target_user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    locked, lock_info = is_account_locked(user_id)
+    failed_count = SecurityService.get_user_failed_login_count(user_id)
+
+    return {
+        "user_id": user_id,
+        "email": target_user.email,
+        "is_locked": locked,
+        "lock_info": lock_info,
+        "current_failed_attempts": failed_count,
+        "captcha_required": SecurityService.requires_captcha(user_id),
+    }

@@ -13,10 +13,11 @@ organizations.name + its linked organization_google_ads_accounts /
 organization_meta_ads_accounts rows — no migration or code change required.
 
 Tasks:
-  backfill_google_ads_for_org  — 8 Google Ads performance tables (by customer_id)
+  backfill_google_ads_for_org  — 7 Google Ads performance tables (by customer_id)
   backfill_crm_for_org         — power_dialer_leads + crm_enhancement (by facility_name)
+  retag_sentinel_data          — DAILY: copies all Google Ads (7 tables) + GA4 (19 tables)
+                                 from sentinel → SaaS orgs. Scheduled via Celery Beat.
 
-GA4: no data tables exist in this codebase — handled by CPTS Backend.
 Meta: Meta Pipeline writes directly to the SaaS org once account is linked — no backfill needed.
 
 Usage (Celery CLI):
@@ -80,8 +81,8 @@ def backfill_google_ads_for_org(self, saas_org_id: str, customer_id: str, custom
             # Idempotency: if any rows already exist for this org+customer, skip the table.
             existing = db.execute(
                 text(
-                    f"SELECT COUNT(*) FROM {table} "
-                    f"WHERE organization_id = :org_id AND customer_id::text = :cid"
+                    "SELECT COUNT(*) FROM " + table +
+                    " WHERE organization_id = :org_id AND customer_id::text = :cid"
                 ),
                 {"org_id": saas_org_id, "cid": customer_id},
             ).scalar()
@@ -117,12 +118,12 @@ def backfill_google_ads_for_org(self, saas_org_id: str, customer_id: str, custom
 
             result = db.execute(
                 text(
-                    f"INSERT INTO {table} ({insert_cols}) "
-                    f"SELECT {select_cols} "
-                    f"FROM {table} "
-                    f"WHERE organization_id = :internal_org_id "
-                    f"  AND customer_id::text = :cid "
-                    f"ON CONFLICT DO NOTHING"
+                    "INSERT INTO " + table + " (" + insert_cols + ")"
+                    " SELECT " + select_cols +
+                    " FROM " + table +
+                    " WHERE organization_id = :internal_org_id"
+                    " AND customer_id::text = :cid"
+                    " ON CONFLICT DO NOTHING"
                 ),
                 {"internal_org_id": INTERNAL_ORG_ID, "cid": customer_id},
             )
@@ -239,11 +240,11 @@ def backfill_crm_for_org(self, saas_org_id: str, facility_name: str):
 
             result = db.execute(
                 text(
-                    f"INSERT INTO power_dialer_leads ({insert_cols}) "
-                    f"SELECT {select_cols} FROM power_dialer_leads "
-                    f"WHERE organization_id = :internal_org_id "
-                    f"  AND facility_name = :fname "
-                    f"ON CONFLICT DO NOTHING"
+                    "INSERT INTO power_dialer_leads (" + insert_cols + ")"
+                    " SELECT " + select_cols + " FROM power_dialer_leads"
+                    " WHERE organization_id = :internal_org_id"
+                    " AND facility_name = :fname"
+                    " ON CONFLICT DO NOTHING"
                 ),
                 {"internal_org_id": INTERNAL_ORG_ID, "fname": facility_name},
             )
@@ -301,22 +302,22 @@ def backfill_crm_for_org(self, saas_org_id: str, facility_name: str):
             if org_campaign_ids:
                 result = db.execute(
                     text(
-                        f"INSERT INTO crm_enhancement ({insert_cols}) "
-                        f"SELECT {select_cols} FROM crm_enhancement "
-                        f"WHERE organization_id = :internal_org_id "
-                        f"  AND (facility_name = :fname OR campaign_id = ANY(:cids)) "
-                        f"ON CONFLICT DO NOTHING"
+                        "INSERT INTO crm_enhancement (" + insert_cols + ")"
+                        " SELECT " + select_cols + " FROM crm_enhancement"
+                        " WHERE organization_id = :internal_org_id"
+                        " AND (facility_name = :fname OR campaign_id = ANY(:cids))"
+                        " ON CONFLICT DO NOTHING"
                     ),
                     {"internal_org_id": INTERNAL_ORG_ID, "fname": facility_name, "cids": org_campaign_ids},
                 )
             else:
                 result = db.execute(
                     text(
-                        f"INSERT INTO crm_enhancement ({insert_cols}) "
-                        f"SELECT {select_cols} FROM crm_enhancement "
-                        f"WHERE organization_id = :internal_org_id "
-                        f"  AND facility_name = :fname "
-                        f"ON CONFLICT DO NOTHING"
+                        "INSERT INTO crm_enhancement (" + insert_cols + ")"
+                        " SELECT " + select_cols + " FROM crm_enhancement"
+                        " WHERE organization_id = :internal_org_id"
+                        " AND facility_name = :fname"
+                        " ON CONFLICT DO NOTHING"
                     ),
                     {"internal_org_id": INTERNAL_ORG_ID, "fname": facility_name},
                 )
@@ -355,111 +356,281 @@ def backfill_crm_for_org(self, saas_org_id: str, facility_name: str):
     time_limit=600,        # 10 min hard limit
 )
 def retag_sentinel_campaign_performance(self):
-    """
-    Periodic task: copy campaign_performance rows that CPTS Backend wrote under
-    the internal sentinel org (00000000-0000-4000-a000-000000000001) to the
-    real SaaS org so they're visible through RLS.
+    """Legacy alias — calls retag_sentinel_data."""
+    return retag_sentinel_data(self)
 
-    The internal org keeps its data — this task only duplicates rows into the
-    SaaS org. Rows that already exist for the SaaS org are skipped via a
-    NOT EXISTS check (campaign_performance has no unique constraint, so we
-    match on customer_id + campaign_id + date to avoid duplicates).
 
-    Strategy: for each customer_id that maps to exactly one non-sentinel org in
-    organization_google_ads_accounts, copy any sentinel rows for that customer_id
-    that don't already exist under the SaaS org.
-    Customer_ids with ambiguous multi-org mappings are skipped (safe by default).
+# ---------------------------------------------------------------------------
+# Google Ads tables + dedup keys (no unique constraints, so we use NOT EXISTS)
+# ---------------------------------------------------------------------------
+GOOGLE_ADS_RETAG_CONFIG = [
+    {
+        "table": "campaign_performance",
+        "match_key": "customer_id",
+        "dedup_cols": ["customer_id", "campaign_id", "date"],
+    },
+    {
+        "table": "keyword_performance",
+        "match_key": "customer_id",
+        "dedup_cols": ["customer_id", "campaign_id", "ad_group_id", "keyword_text", "match_type", "date"],
+    },
+    {
+        "table": "search_term_performance",
+        "match_key": "customer_id",
+        "dedup_cols": ["customer_id", "campaign_id", "ad_group_id", "search_term", "date"],
+    },
+    {
+        "table": "ad_group_performance",
+        "match_key": "customer_id",
+        "dedup_cols": ["customer_id", "campaign_id", "ad_group_id", "date"],
+    },
+    {
+        "table": "ads_performance",
+        "match_key": "customer_id",
+        "dedup_cols": ["customer_id", "campaign_id", "ad_id", "date"],
+    },
+    {
+        "table": "conversion_actions",
+        "match_key": "customer_id",
+        "dedup_cols": ["customer_id", "conversion_action_id", "date"],
+    },
+    {
+        "table": "google_ads_change_events",
+        "match_key": "customer_id",
+        "dedup_cols": ["customer_id", "resource_name", "change_date_time"],
+        "date_col": "change_date_time",
+    },
+]
 
-    Idempotent — safe to run repeatedly.
-    """
-    logger.info("Starting retag_sentinel_campaign_performance task")
-    db = get_unscoped_session()
+# GA4 daily data tables to retag.  All keyed by property_mapping_id.
+GA4_RETAG_TABLES = [
+    "ga4_summary_daily",
+    "ga4_traffic_daily",
+    "ga4_pages_daily",
+    "ga4_geo_daily",
+    "ga4_devices_daily",
+    "ga4_events_daily",
+    "ga4_acquisition_daily",
+    "ga4_user_types_daily",
+    "ga4_hourly_patterns_daily",
+    "ga4_google_ads_daily",
+    "ga4_site_search_daily",
+    "ga4_scroll_depth_daily",
+    "ga4_file_downloads_daily",
+    "ga4_outbound_clicks_daily",
+    "ga4_video_engagement_daily",
+    "ga4_landing_pages_extended_daily",
+    "ga4_content_groups_daily",
+    "ga4_languages_daily",
+    "ga4_referrers_daily",
+]
+
+
+def _get_table_cols(db, table_name: str, exclude=("id",)):
+    """Return ordered column names for a table, excluding given columns."""
+    rows = db.execute(
+        text(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_name = :tname AND column_name != ALL(:excl) "
+            "ORDER BY ordinal_position"
+        ),
+        {"tname": table_name, "excl": list(exclude)},
+    ).fetchall()
+    return [r[0] for r in rows]
+
+
+def _retag_google_ads(db):
+    """Copy Google Ads rows from sentinel → SaaS orgs. Returns (copied, skipped)."""
     total_copied = 0
     total_skipped = 0
-    try:
-        # Find customer_ids that map to EXACTLY ONE non-sentinel org.
-        # Multi-org customer_ids are skipped to avoid incorrect tagging.
-        unique_mappings = db.execute(text("""
-            SELECT customer_id, MAX(organization_id) AS org_id
-            FROM organization_google_ads_accounts
-            WHERE organization_id != :sentinel
-              AND is_active = true
-            GROUP BY customer_id
-            HAVING COUNT(DISTINCT organization_id) = 1
-        """), {"sentinel": INTERNAL_ORG_ID}).fetchall()
 
-        if not unique_mappings:
-            logger.info("No unambiguous customer_id→org mappings found — nothing to copy")
-            return {"status": "success", "copied": 0, "skipped": 0}
+    # Find all (customer_id, org_id) pairs for non-sentinel orgs.
+    # A customer_id may map to multiple orgs — copy sentinel data to all of them.
+    mappings = db.execute(text("""
+        SELECT DISTINCT customer_id, organization_id AS org_id
+        FROM organization_google_ads_accounts
+        WHERE organization_id != :sentinel
+          AND is_active = true
+    """), {"sentinel": INTERNAL_ORG_ID}).fetchall()
 
-        # Get column names (excluding 'id' — auto-generated serial PK)
-        cols = [
-            row[0]
-            for row in db.execute(
-                text(
-                    "SELECT column_name FROM information_schema.columns "
-                    "WHERE table_name = 'campaign_performance' AND column_name != 'id' "
-                    "ORDER BY ordinal_position"
-                )
-            ).fetchall()
-        ]
+    if not mappings:
+        logger.info("[retag] No Google Ads customer_id→org mappings found")
+        return 0, 0
 
+    for cfg in GOOGLE_ADS_RETAG_CONFIG:
+        table = cfg["table"]
+        dedup_cols = cfg["dedup_cols"]
+        date_col = cfg.get("date_col", "date")
+
+        cols = _get_table_cols(db, table)
         if not cols:
-            logger.error("campaign_performance: no columns found")
-            return {"status": "error", "message": "no columns found"}
+            logger.warning(f"[retag] {table}: no columns found — skipping")
+            continue
 
-        for row in unique_mappings:
-            customer_id = row.customer_id
-            org_id = row.org_id
+        insert_cols = ", ".join(cols)
 
-            insert_cols = ", ".join(cols)
+        for mapping in mappings:
+            customer_id = mapping.customer_id
+            org_id = mapping.org_id
+
+            # Find the latest date already present for this org+customer to
+            # narrow the scan.  Only sentinel rows newer than this need copying.
+            latest = db.execute(text(
+                f"SELECT MAX({date_col}) FROM {table}"
+                f" WHERE organization_id = :org_id"
+                f"   AND {cfg['match_key']}::text = :cid"
+            ), {"org_id": org_id, "cid": str(customer_id)}).scalar()
+
             select_cols = ", ".join(
                 f"'{org_id}'" if c == "organization_id" else f"src.{c}"
                 for c in cols
             )
 
-            # Copy sentinel rows that don't already exist under the SaaS org.
-            result = db.execute(text(f"""
-                INSERT INTO campaign_performance ({insert_cols})
-                SELECT {select_cols}
-                FROM campaign_performance src
-                WHERE src.customer_id = :cid
-                  AND src.organization_id = :sentinel
-                  AND NOT EXISTS (
-                      SELECT 1 FROM campaign_performance dst
-                      WHERE dst.customer_id = src.customer_id
-                        AND dst.campaign_id = src.campaign_id
-                        AND dst.date = src.date
-                        AND dst.organization_id = :org_id
-                  )
-            """), {"cid": customer_id, "sentinel": INTERNAL_ORG_ID, "org_id": org_id})
-            total_copied += result.rowcount
+            # NOT EXISTS dedup: match on natural key columns
+            dedup_where = " AND ".join(
+                f"dst.{c} = src.{c}" for c in dedup_cols
+            )
 
-            # Count how many sentinel rows were already duplicated (for logging)
-            already = db.execute(text("""
-                SELECT COUNT(*) FROM campaign_performance src
-                WHERE src.customer_id = :cid
-                  AND src.organization_id = :sentinel
-                  AND EXISTS (
-                      SELECT 1 FROM campaign_performance dst
-                      WHERE dst.customer_id = src.customer_id
-                        AND dst.campaign_id = src.campaign_id
-                        AND dst.date = src.date
-                        AND dst.organization_id = :org_id
-                  )
-            """), {"cid": customer_id, "sentinel": INTERNAL_ORG_ID, "org_id": org_id}).scalar()
-            total_skipped += already
+            # Build date filter — only scan rows after the latest existing date
+            # (with 1-day overlap for safety).  On first run latest is None so
+            # we copy everything.
+            date_filter = ""
+            params = {"cid": str(customer_id), "sentinel": INTERNAL_ORG_ID, "org_id": org_id}
+            if latest is not None:
+                date_filter = f" AND src.{date_col} >= :since"
+                params["since"] = latest
+
+            result = db.execute(text(
+                f"INSERT INTO {table} ({insert_cols})"
+                f" SELECT {select_cols}"
+                f" FROM {table} src"
+                f" WHERE src.{cfg['match_key']}::text = :cid"
+                f" AND src.organization_id = :sentinel"
+                f"{date_filter}"
+                f" AND NOT EXISTS ("
+                f"   SELECT 1 FROM {table} dst"
+                f"   WHERE {dedup_where}"
+                f"   AND dst.organization_id = :org_id"
+                f" )"
+            ), params)
+
+            copied = result.rowcount
+            total_copied += copied
+
+            if copied:
+                logger.info(f"[retag] {table}: copied {copied} rows for customer {customer_id} → org {org_id}")
+
+    return total_copied, total_skipped
+
+
+def _retag_ga4(db):
+    """Copy GA4 daily rows from sentinel → SaaS orgs. Returns (copied, skipped)."""
+    total_copied = 0
+
+    # Resolve: for each property_mapping_id under the sentinel, find the SaaS org
+    # that owns the same GA4 property via organization_ga4_accounts.
+    # Chain: ga4_property_mapping.ga4_property_id → organization_ga4_accounts.property_id
+    property_map = db.execute(text("""
+        SELECT pm.id AS mapping_id, oga.organization_id AS org_id
+        FROM ga4_property_mapping pm
+        JOIN organization_ga4_accounts oga
+          ON pm.ga4_property_id = oga.property_id
+        WHERE oga.organization_id != :sentinel
+          AND oga.is_active = true
+          AND pm.is_active = true
+    """), {"sentinel": INTERNAL_ORG_ID}).fetchall()
+
+    if not property_map:
+        logger.info("[retag] No GA4 property→org mappings found")
+        return 0, 0
+
+    for table in GA4_RETAG_TABLES:
+        cols = _get_table_cols(db, table)
+        if not cols:
+            logger.warning(f"[retag] {table}: no columns found — skipping")
+            continue
+
+        # Verify table has both property_mapping_id and organization_id
+        if "property_mapping_id" not in cols or "organization_id" not in cols:
+            logger.warning(f"[retag] {table}: missing expected columns — skipping")
+            continue
+
+        insert_cols = ", ".join(cols)
+
+        for pm in property_map:
+            mapping_id = pm.mapping_id
+            org_id = pm.org_id
+
+            select_cols = ", ".join(
+                f"'{org_id}'" if c == "organization_id" else f"src.{c}"
+                for c in cols
+            )
+
+            # GA4 tables have unique constraints (from migration 059) that include
+            # organization_id, so ON CONFLICT DO NOTHING handles dedup correctly.
+            result = db.execute(text(
+                f"INSERT INTO {table} ({insert_cols})"
+                f" SELECT {select_cols}"
+                f" FROM {table} src"
+                f" WHERE src.property_mapping_id = :pm_id"
+                f"   AND src.organization_id = :sentinel"
+                f" ON CONFLICT DO NOTHING"
+            ), {"pm_id": mapping_id, "sentinel": INTERNAL_ORG_ID, "org_id": org_id})
+
+            copied = result.rowcount
+            total_copied += copied
+
+            if copied:
+                logger.info(f"[retag] {table}: copied {copied} rows for mapping {mapping_id} → org {org_id}")
+
+    return total_copied, 0
+
+
+@celery_app.task(
+    name="app.workers.org_data_backfill_tasks.retag_sentinel_data",
+    bind=True,
+    max_retries=1,
+    soft_time_limit=900,   # 15 min (more tables now)
+    time_limit=1200,        # 20 min hard limit
+)
+def retag_sentinel_data(self):
+    """
+    Periodic task: copy Google Ads + GA4 rows written by CPTS Backend under
+    the internal sentinel org (00000000-0000-4000-a000-000000000001) to real
+    SaaS orgs so they're visible through RLS.
+
+    Google Ads tables (7): campaign_performance, keyword_performance,
+        search_term_performance, ad_group_performance, ads_performance,
+        conversion_actions, google_ads_change_events.
+    GA4 tables (19): all ga4_*_daily tables.
+
+    The internal org keeps its data — this task only duplicates rows.
+    Idempotent — safe to run repeatedly.
+    """
+    logger.info("Starting retag_sentinel_data task (Google Ads + GA4)")
+    db = get_unscoped_session()
+    try:
+        # Allow up to 5 min per statement (default is often 30s)
+        db.execute(text("SET LOCAL statement_timeout = '300000'"))
+        gads_copied, gads_skipped = _retag_google_ads(db)
+        ga4_copied, _ = _retag_ga4(db)
 
         db.commit()
         logger.info(
-            f"retag_sentinel_campaign_performance complete — "
-            f"copied {total_copied} rows, skipped {total_skipped} already-present rows"
+            f"retag_sentinel_data complete — "
+            f"Google Ads: copied {gads_copied}, skipped ~{gads_skipped}; "
+            f"GA4: copied {ga4_copied}"
         )
-        return {"status": "success", "copied": total_copied, "skipped": total_skipped}
+        return {
+            "status": "success",
+            "google_ads_copied": gads_copied,
+            "google_ads_skipped": gads_skipped,
+            "ga4_copied": ga4_copied,
+        }
 
     except Exception as e:
         db.rollback()
-        logger.error(f"retag_sentinel_campaign_performance failed: {e}")
+        logger.error(f"retag_sentinel_data failed: {e}")
         raise
 
     finally:

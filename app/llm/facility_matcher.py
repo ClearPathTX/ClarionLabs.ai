@@ -655,3 +655,31 @@ class FacilityMatcher:
                     "name": data["name"]
                 })
         return accounts
+
+    def get_available_google_accounts(self) -> List[Dict]:
+        """
+        Get list of all known Google Ads accounts for this org.
+
+        Uses FacilityRegistry as the primary source, with database fallback.
+
+        Returns:
+            List of Google account dicts with 'account_id' and 'name'.
+        """
+        try:
+            from app.llm.facility_registry import Platform
+            return self.registry.get_available_accounts_for_parser(Platform.GOOGLE)
+        except Exception as e:
+            logger.warning(f"Error getting Google accounts from registry: {e}")
+
+        # Fallback: query OrganizationGoogleAdsAccount directly
+        try:
+            rows = self.db.query(
+                OrganizationGoogleAdsAccount.customer_id,
+                OrganizationGoogleAdsAccount.customer_name,
+            ).filter(OrganizationGoogleAdsAccount.is_active == True).all()
+            if rows:
+                return [{"account_id": str(r.customer_id), "name": r.customer_name or str(r.customer_id)} for r in rows]
+        except Exception as e:
+            logger.warning(f"Error fetching Google accounts from DB: {e}")
+
+        return []

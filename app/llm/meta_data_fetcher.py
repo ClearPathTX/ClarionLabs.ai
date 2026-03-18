@@ -9,7 +9,7 @@ Thin facade that inherits domain-specific methods from mixins:
 """
 
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Any
 from sqlalchemy import select, func, and_, or_, desc, Integer
 from sqlalchemy.orm import Session
@@ -18,7 +18,7 @@ from loguru import logger
 from app.models.sqlalchemy_models import (
     OrganizationMetaAdsAccount, MetaAdsCampaign, MetaAdsAdSet,
     MetaAdsAd, MetaAdsCreative, MetaAdsInsightsDaily,
-    MetaAdsInsightsDemographics, MetaAdsImage,
+    MetaAdsInsightsDemographics, MetaAdsImage, MetaAdsVideo,
     PowerDialerLead,
 )
 from app.llm.data_budget import DataBudget
@@ -42,8 +42,9 @@ class MetaDataFetcher(
     orchestration and summary logic in this facade.
     """
 
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, organization_id: Optional[str] = None):
         self.db = db
+        self.organization_id = organization_id
 
     def fetch_comprehensive_data(
         self,
@@ -72,21 +73,29 @@ class MetaDataFetcher(
         Returns:
             Structured data dict for Claude to analyze
         """
-        # Default to last 30 days if no date range
+        # Default to last 30 days if no date range.
+        # Use UTC-aware datetime so the fallback is consistent with callers that
+        # pass datetime.now(timezone.utc).
         if not end_date:
-            end_date = datetime.now()
+            end_date = datetime.now(timezone.utc)
         if not start_date:
             start_date = end_date - timedelta(days=30)
 
-        # Check cache first
+        # Cache key uses .date() (day-level granularity) so that repeated queries
+        # within the same UTC day share a cache entry regardless of intra-day
+        # microsecond differences in end_date.  include_media is included so a
+        # request with media=True doesn't get a cache hit on a result that has no
+        # media data.
         cache_key = make_cache_key(
             "meta_comprehensive",
             account_ids=account_ids,
             campaign_ids=campaign_ids,
             start_date=start_date.date(),
             end_date=end_date.date(),
+            organization_id=self.organization_id,
             demographics=include_demographics,
             creatives=include_creatives,
+            media=include_media,
         )
         cached = cache_get(cache_key)
         if cached is not None:
@@ -209,7 +218,10 @@ class MetaDataFetcher(
                 MetaAdsInsightsDemographics.clicks,
                 MetaAdsInsightsDemographics.actions,
             ).join(
-                MetaAdsAd, MetaAdsAd.ad_id == MetaAdsInsightsDemographics.ad_id
+                MetaAdsAd, and_(
+                    MetaAdsAd.ad_id == MetaAdsInsightsDemographics.ad_id,
+                    MetaAdsAd.organization_id == MetaAdsInsightsDemographics.organization_id,
+                )
             ).filter(
                 and_(
                     MetaAdsInsightsDemographics.date >= start_date.date(),
@@ -217,6 +229,8 @@ class MetaDataFetcher(
                 )
             )
 
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsInsightsDemographics.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsAd.account_id.in_(account_ids))
             if campaign_ids:
@@ -327,6 +341,75 @@ class MetaDataFetcher(
             "demographic_segments": len(demographics) if demographics else 0
         }
 
+    def _fetch_video_performance(
+        self,
+        account_ids: Optional[List[str]],
+        start_date: datetime,
+        end_date: datetime,
+        limit: int = 20,
+    ) -> List[Dict]:
+        """Aggregate video usage across ads/creatives with performance metrics."""
+        try:
+            query = self.db.query(
+                MetaAdsVideo.video_id,
+                MetaAdsVideo.title,
+                MetaAdsVideo.duration_seconds,
+                func.count(func.distinct(MetaAdsCreative.creative_id)).label("creative_count"),
+                func.sum(MetaAdsInsightsDaily.spend).label("total_spend"),
+                func.sum(MetaAdsInsightsDaily.impressions).label("total_impressions"),
+                func.sum(MetaAdsInsightsDaily.clicks).label("total_clicks"),
+            ).join(
+                MetaAdsCreative, and_(
+                    MetaAdsCreative.video_id == MetaAdsVideo.video_id,
+                    MetaAdsCreative.organization_id == MetaAdsVideo.organization_id,
+                )
+            ).join(
+                MetaAdsAd, and_(
+                    MetaAdsAd.creative_id == MetaAdsCreative.creative_id,
+                    MetaAdsAd.organization_id == MetaAdsCreative.organization_id,
+                )
+            ).join(
+                MetaAdsInsightsDaily, and_(
+                    MetaAdsInsightsDaily.ad_id == MetaAdsAd.ad_id,
+                    MetaAdsInsightsDaily.organization_id == MetaAdsAd.organization_id,
+                )
+            ).filter(
+                and_(
+                    MetaAdsInsightsDaily.date >= start_date.date(),
+                    MetaAdsInsightsDaily.date <= end_date.date(),
+                )
+            )
+
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsVideo.organization_id == self.organization_id)
+            if account_ids:
+                query = query.filter(MetaAdsVideo.account_id.in_(account_ids))
+
+            query = query.group_by(
+                MetaAdsVideo.video_id,
+                MetaAdsVideo.title,
+                MetaAdsVideo.duration_seconds,
+            ).order_by(desc(func.sum(MetaAdsInsightsDaily.spend))).limit(limit)
+
+            rows = query.all()
+            return [
+                {
+                    "video_id": row.video_id,
+                    "title": row.title,
+                    "duration_seconds": float(row.duration_seconds) if row.duration_seconds else None,
+                    "creative_count": row.creative_count,
+                    "spend": round(float(row.total_spend or 0), 2),
+                    "impressions": int(row.total_impressions or 0),
+                    "clicks": int(row.total_clicks or 0),
+                    "ctr": round(int(row.total_clicks or 0) / int(row.total_impressions or 1) * 100, 2)
+                        if int(row.total_impressions or 0) > 0 else 0,
+                }
+                for row in rows
+            ]
+        except Exception as e:
+            logger.error(f"Error fetching video performance: {e}")
+            return []
+
     def _get_data_freshness(
         self,
         account_ids: Optional[List[str]],
@@ -346,7 +429,10 @@ class MetaDataFetcher(
                 func.max(MetaAdsInsightsDaily.created_at).label("latest_sync_time"),
                 func.min(MetaAdsInsightsDaily.date).label("earliest_data_date")
             ).join(
-                MetaAdsAd, MetaAdsAd.ad_id == MetaAdsInsightsDaily.ad_id
+                MetaAdsAd, and_(
+                    MetaAdsAd.ad_id == MetaAdsInsightsDaily.ad_id,
+                    MetaAdsAd.organization_id == MetaAdsInsightsDaily.organization_id,
+                )
             ).filter(
                 and_(
                     MetaAdsInsightsDaily.date >= start_date.date(),
@@ -354,6 +440,8 @@ class MetaDataFetcher(
                 )
             )
 
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsInsightsDaily.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsAd.account_id.in_(account_ids))
 

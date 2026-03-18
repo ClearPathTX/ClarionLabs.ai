@@ -41,6 +41,11 @@ if [[ -z "${VITE_API_KEY:-}" ]]; then
   VITE_API_KEY=$(grep '^API_KEY=' .env 2>/dev/null | cut -d'=' -f2 || echo "")
 fi
 
+# Read VITE_STRIPE_PUBLISHABLE_KEY from environment or .env file
+if [[ -z "${VITE_STRIPE_PUBLISHABLE_KEY:-}" ]]; then
+  VITE_STRIPE_PUBLISHABLE_KEY=$(grep '^VITE_STRIPE_PUBLISHABLE_KEY=' .env 2>/dev/null | cut -d'=' -f2 || echo "")
+fi
+
 echo "=== Deploying frontend to $ENV ==="
 echo "    API URL: $VITE_API_URL"
 echo "    S3 bucket: $S3_BUCKET"
@@ -51,7 +56,7 @@ echo "--- Installing dependencies ---"
 npm ci
 
 echo "--- Building React app ---"
-VITE_API_URL=$VITE_API_URL VITE_API_KEY=$VITE_API_KEY npm run build
+VITE_API_URL=$VITE_API_URL VITE_API_KEY=$VITE_API_KEY VITE_STRIPE_PUBLISHABLE_KEY=$VITE_STRIPE_PUBLISHABLE_KEY npm run build
 
 echo "--- Syncing to S3 ---"
 aws s3 sync dist/ "s3://$S3_BUCKET" --delete --region us-east-1
@@ -59,7 +64,7 @@ aws s3 sync dist/ "s3://$S3_BUCKET" --delete --region us-east-1
 echo "--- Invalidating CloudFront cache ---"
 aws cloudfront create-invalidation \
   --distribution-id "$CF_DISTRIBUTION" \
-  --paths "/index.html" \
+  --paths "/*" \
   --region us-east-1
 
 cd ../..

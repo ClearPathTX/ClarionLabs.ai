@@ -40,6 +40,8 @@ class MetaCampaignFetcherMixin:
             query = self.db.query(OrganizationMetaAdsAccount).filter(
                 OrganizationMetaAdsAccount.is_active == True
             )
+            if getattr(self, 'organization_id', None):
+                query = query.filter(OrganizationMetaAdsAccount.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(OrganizationMetaAdsAccount.account_id.in_(account_ids))
 
@@ -75,13 +77,18 @@ class MetaCampaignFetcherMixin:
                 MetaAdsAd.campaign_id,
                 MetaAdsInsightsDaily.actions
             ).join(
-                MetaAdsInsightsDaily, MetaAdsInsightsDaily.ad_id == MetaAdsAd.ad_id
+                MetaAdsInsightsDaily, and_(
+                    MetaAdsInsightsDaily.ad_id == MetaAdsAd.ad_id,
+                    MetaAdsInsightsDaily.organization_id == MetaAdsAd.organization_id,
+                )
             ).filter(
                 and_(
                     MetaAdsInsightsDaily.date >= start_date.date(),
                     MetaAdsInsightsDaily.date <= end_date.date()
                 )
             )
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsAd.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsAd.account_id.in_(account_ids))
             if campaign_ids:
@@ -111,6 +118,10 @@ class MetaCampaignFetcherMixin:
             )
 
             # Join campaigns with daily insights
+            # NOTE: org_id filter must be on ALL joined tables to prevent
+            # cross-org cartesian products (campaign_id/ad_id are shared across orgs).
+            org_id = getattr(self, 'organization_id', None)
+
             query = self.db.query(
                 MetaAdsCampaign.campaign_id,
                 MetaAdsCampaign.name,
@@ -124,9 +135,15 @@ class MetaCampaignFetcherMixin:
                 func.sum(MetaAdsInsightsDaily.reach).label("reach"),
                 func.avg(MetaAdsInsightsDaily.frequency).label("avg_frequency")
             ).join(
-                MetaAdsAd, MetaAdsAd.campaign_id == MetaAdsCampaign.campaign_id
+                MetaAdsAd, and_(
+                    MetaAdsAd.campaign_id == MetaAdsCampaign.campaign_id,
+                    MetaAdsAd.organization_id == MetaAdsCampaign.organization_id,
+                )
             ).join(
-                MetaAdsInsightsDaily, MetaAdsInsightsDaily.ad_id == MetaAdsAd.ad_id
+                MetaAdsInsightsDaily, and_(
+                    MetaAdsInsightsDaily.ad_id == MetaAdsAd.ad_id,
+                    MetaAdsInsightsDaily.organization_id == MetaAdsAd.organization_id,
+                )
             ).filter(
                 and_(
                     MetaAdsInsightsDaily.date >= start_date.date(),
@@ -141,6 +158,8 @@ class MetaCampaignFetcherMixin:
                 MetaAdsCampaign.lifetime_budget
             ).order_by(desc(func.sum(MetaAdsInsightsDaily.spend)))
 
+            if org_id:
+                query = query.filter(MetaAdsCampaign.organization_id == org_id)
             if account_ids:
                 query = query.filter(MetaAdsCampaign.account_id.in_(account_ids))
             if campaign_ids:
@@ -233,9 +252,15 @@ class MetaCampaignFetcherMixin:
                 func.sum(MetaAdsInsightsDaily.clicks).label("clicks"),
                 func.sum(MetaAdsInsightsDaily.reach).label("reach")
             ).join(
-                MetaAdsAd, MetaAdsAd.adset_id == MetaAdsAdSet.adset_id
+                MetaAdsAd, and_(
+                    MetaAdsAd.adset_id == MetaAdsAdSet.adset_id,
+                    MetaAdsAd.organization_id == MetaAdsAdSet.organization_id,
+                )
             ).join(
-                MetaAdsInsightsDaily, MetaAdsInsightsDaily.ad_id == MetaAdsAd.ad_id
+                MetaAdsInsightsDaily, and_(
+                    MetaAdsInsightsDaily.ad_id == MetaAdsAd.ad_id,
+                    MetaAdsInsightsDaily.organization_id == MetaAdsAd.organization_id,
+                )
             ).filter(
                 and_(
                     MetaAdsInsightsDaily.date >= start_date.date(),
@@ -252,6 +277,8 @@ class MetaCampaignFetcherMixin:
             )
 
             # Apply filters before order_by and limit
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsAdSet.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsAdSet.account_id.in_(account_ids))
             if campaign_ids:
@@ -302,7 +329,10 @@ class MetaCampaignFetcherMixin:
                 func.sum(MetaAdsInsightsDaily.reach).label("reach"),
                 func.avg(MetaAdsInsightsDaily.frequency).label("frequency")
             ).join(
-                MetaAdsAd, MetaAdsAd.ad_id == MetaAdsInsightsDaily.ad_id
+                MetaAdsAd, and_(
+                    MetaAdsAd.ad_id == MetaAdsInsightsDaily.ad_id,
+                    MetaAdsAd.organization_id == MetaAdsInsightsDaily.organization_id,
+                )
             ).filter(
                 and_(
                     MetaAdsInsightsDaily.date >= start_date.date(),
@@ -310,6 +340,8 @@ class MetaCampaignFetcherMixin:
                 )
             ).group_by(MetaAdsInsightsDaily.date).order_by(MetaAdsInsightsDaily.date)
 
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsInsightsDaily.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsAd.account_id.in_(account_ids))
             if campaign_ids:
@@ -361,6 +393,8 @@ class MetaCampaignFetcherMixin:
                 MetaAdsCampaign.name.ilike(f"%{campaign_name}%")
             )
 
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsCampaign.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsCampaign.account_id.in_(account_ids))
 
@@ -410,6 +444,8 @@ class MetaCampaignFetcherMixin:
                 MetaAdsAdSet.name.ilike(f"%{adset_name}%")
             )
 
+            if getattr(self, 'organization_id', None):
+                query = query.filter(MetaAdsAdSet.organization_id == self.organization_id)
             if account_ids:
                 query = query.filter(MetaAdsAdSet.account_id.in_(account_ids))
 

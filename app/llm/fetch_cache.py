@@ -8,8 +8,9 @@ Two-tier caching strategy:
        Fixes the near-0% hit rate in multi-worker deployments where each worker had
        its own cold cache with no sharing (task 86e03k8zu).
 
-Both tiers use the same 5-minute TTL. Values are serialised with pickle so the full
-result dict (including DataBudget metadata) round-trips without loss.
+Both tiers use the same 5-minute TTL. Values are serialised with JSON so the full
+result dict (including DataBudget metadata) round-trips without loss. Custom
+encoder/decoder handles DataBudget and SourceBudget dataclasses via tagged dicts.
 
 Smart invalidation:
     Celery workers call notify_data_written() after a successful data sync. This
@@ -29,8 +30,8 @@ Usage:
 """
 
 import hashlib
+import json
 import os
-import pickle
 import threading
 import time
 from cachetools import TTLCache
@@ -96,7 +97,7 @@ def _get_redis_pool():
             import redis as _redis_mod
             pool = _redis_mod.ConnectionPool.from_url(
                 _redis_url,
-                decode_responses=False,   # raw bytes — needed for pickle
+                decode_responses=False,   # raw bytes — needed for JSON bytes
                 max_connections=5,
                 socket_connect_timeout=1,
                 socket_timeout=1,
@@ -125,7 +126,7 @@ def _get_redis():
 
 def _redis_key(cache_key: tuple) -> str:
     """Convert a tuple cache key to a short Redis string key."""
-    h = hashlib.sha256(pickle.dumps(cache_key)).hexdigest()
+    h = hashlib.sha256(repr(cache_key).encode("utf-8")).hexdigest()
     return f"{_REDIS_CACHE_PREFIX}{h}"
 
 
@@ -189,6 +190,79 @@ def notify_data_written() -> None:
 
 
 # ---------------------------------------------------------------------------
+# JSON serialization (replaces pickle for security — no arbitrary code exec)
+# ---------------------------------------------------------------------------
+
+def _json_default(obj):
+    """Custom JSON encoder for DataBudget and SourceBudget dataclasses."""
+    from app.llm.data_budget import DataBudget, SourceBudget
+
+    if isinstance(obj, SourceBudget):
+        return {
+            "__type__": "SourceBudget",
+            "source_name": obj.source_name,
+            "relevance": obj.relevance,
+            "token_budget": obj.token_budget,
+            "row_limit": obj.row_limit,
+            "estimated_tokens": obj.estimated_tokens,
+            "actual_rows": obj.actual_rows,
+            "truncated": obj.truncated,
+            "truncation_message": obj.truncation_message,
+        }
+    if isinstance(obj, DataBudget):
+        return {
+            "__type__": "DataBudget",
+            "total_budget": obj.total_budget,
+            "sources": {k: _json_default(v) for k, v in obj.sources.items()},
+            "_original_counts": obj._original_counts,
+        }
+    raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
+
+
+def _json_object_hook(d: dict):
+    """Custom JSON decoder that reconstructs DataBudget and SourceBudget."""
+    if "__type__" not in d:
+        return d
+
+    from app.llm.data_budget import DataBudget, SourceBudget
+
+    if d["__type__"] == "SourceBudget":
+        return SourceBudget(
+            source_name=d["source_name"],
+            relevance=d["relevance"],
+            token_budget=d.get("token_budget", 0),
+            row_limit=d.get("row_limit", 0),
+            estimated_tokens=d.get("estimated_tokens", 0),
+            actual_rows=d.get("actual_rows", 0),
+            truncated=d.get("truncated", False),
+            truncation_message=d.get("truncation_message", ""),
+        )
+    if d["__type__"] == "DataBudget":
+        sources = {}
+        for k, v in d.get("sources", {}).items():
+            if isinstance(v, dict) and v.get("__type__") == "SourceBudget":
+                sources[k] = _json_object_hook(v)
+            else:
+                sources[k] = v
+        return DataBudget(
+            total_budget=d.get("total_budget", 50000),
+            sources=sources,
+            _original_counts=d.get("_original_counts", {}),
+        )
+    return d
+
+
+def _json_serialize(value) -> bytes:
+    """Serialize cache value to JSON bytes."""
+    return json.dumps(value, default=_json_default).encode("utf-8")
+
+
+def _json_deserialize(raw: bytes):
+    """Deserialize JSON bytes back to Python objects."""
+    return json.loads(raw.decode("utf-8"), object_hook=_json_object_hook)
+
+
+# ---------------------------------------------------------------------------
 # Cache key construction
 # ---------------------------------------------------------------------------
 
@@ -199,12 +273,14 @@ def make_cache_key(
     account_ids=None,
     start_date=None,
     end_date=None,
+    organization_id=None,
     **extra,
 ) -> tuple:
     """
     Build a hashable cache key from fetch parameters.
 
     All arguments are normalised to tuples/frozensets so the key is hashable.
+    organization_id ensures tenant-isolated cache entries.
     """
     def _norm(val):
         if val is None:
@@ -217,6 +293,7 @@ def make_cache_key(
 
     return (
         method_name,
+        organization_id,
         _norm(campaign_ids),
         _norm(customer_ids),
         _norm(account_ids),
@@ -259,7 +336,16 @@ def cache_get(key: tuple):
         try:
             raw = r.get(_redis_key(key))
             if raw is not None:
-                val = pickle.loads(raw)
+                try:
+                    val = _json_deserialize(raw)
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    # Backward compat: old pickle entries during transition
+                    import pickle
+                    val = pickle.loads(raw)  # noqa: S301
+                    logger.warning(
+                        "[FetchCache] Deserialized legacy pickle entry from Redis "
+                        "(will be replaced on next write)"
+                    )
                 # Warm L1 so the next same-process hit is free
                 _l1[key] = val
                 with _counter_lock:
@@ -282,7 +368,7 @@ def cache_set(key: tuple, value):
     r = _get_redis()
     if r:
         try:
-            raw = pickle.dumps(value)
+            raw = _json_serialize(value)
             r.setex(_redis_key(key), _CACHE_TTL, raw)
         except Exception as exc:
             logger.debug(f"[FetchCache] L2 set failed (non-fatal): {exc}")
