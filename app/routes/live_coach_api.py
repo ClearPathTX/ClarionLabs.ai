@@ -35,7 +35,8 @@ from loguru import logger
 from app.core.config import settings
 from app.core.security import verify_ctm_webhook
 from app.db.session import SessionLocal
-from app.models.sqlalchemy_models import PowerDialerLead, User
+from app.core.pii_encryption import is_pii_encrypted
+from app.models.sqlalchemy_models import PowerDialerLead, User, UserEmailPreference
 
 # ─── Redis client for CTM caching ────────────────────────────────────────────
 _redis_client: Optional[redis.Redis] = None
@@ -428,11 +429,37 @@ async def _lookup_ctm_agent_id_by_email(email: str) -> Optional[str]:
 
 
 def _get_user_email(user_id: int) -> Optional[str]:
-    """Get a Clarion user's email from DB."""
+    """Get a Clarion user's email from DB.
+
+    Falls back to UserEmailPreference (plain-text column) when User.email is
+    still encrypted — happens when PII_ENCRYPTION_KEY is absent from the ECS
+    task definition and decrypt_pii() returns raw ciphertext.
+    """
     try:
         with SessionLocal() as db:
             user = db.query(User).filter(User.id == user_id).first()
-            return user.email if user else None
+            if not user:
+                return None
+            email = user.email
+            if email and is_pii_encrypted(email):
+                logger.warning(
+                    f"[LiveCoach] User {user_id} email is still encrypted "
+                    f"(PII_ENCRYPTION_KEY missing in ECS?) — trying UserEmailPreference"
+                )
+                pref = (
+                    db.query(UserEmailPreference)
+                    .filter(
+                        UserEmailPreference.user_id == user_id,
+                        UserEmailPreference.is_primary.is_(True),
+                    )
+                    .first()
+                ) or (
+                    db.query(UserEmailPreference)
+                    .filter(UserEmailPreference.user_id == user_id)
+                    .first()
+                )
+                return pref.email if pref else None
+            return email
     except Exception as e:
         logger.warning(f"[LiveCoach] DB email lookup failed for user {user_id}: {e}")
         return None
@@ -1074,36 +1101,6 @@ async def live_coach_status():
             }
             for cid, s in _active_calls.items()
         ],
-    }
-
-
-# ─── Debug Endpoint (temporary) ──────────────────────────────────────────────
-
-
-@router.get("/debug/lookup")
-async def debug_lookup(token: str = Query(...)):
-    """Diagnose email→CTM agent_id resolution chain for a given JWT."""
-    user_id = _get_user_id_from_token(token)
-    if not user_id:
-        return {"error": "invalid token"}
-    email = _get_user_email(user_id)
-    ctm_agent_id = await _lookup_ctm_agent_id_by_email(email) if email else None
-    r = await _get_aioredis()
-    redis_ok = False
-    if r:
-        try:
-            await r.ping()
-            redis_ok = True
-        except Exception:
-            pass
-        finally:
-            await r.aclose()
-    return {
-        "user_id": user_id,
-        "email": email,
-        "ctm_agent_id": ctm_agent_id,
-        "redis_ok": redis_ok,
-        "in_agent_map": ctm_agent_id in _agent_to_rep if ctm_agent_id else False,
     }
 
 
