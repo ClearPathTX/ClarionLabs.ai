@@ -13,10 +13,11 @@ organizations.name + its linked organization_google_ads_accounts /
 organization_meta_ads_accounts rows — no migration or code change required.
 
 Tasks:
-  backfill_google_ads_for_org  — 9 Google Ads tables (by customer_id)
-  backfill_crm_for_org         — power_dialer_leads + crm_enhancement (by facility_name)
-  retag_sentinel_data          — DAILY: copies all Google Ads (9 tables) + GA4 (19 tables)
-                                 from sentinel → SaaS orgs. Scheduled via Celery Beat.
+  backfill_google_ads_for_org   — 9 Google Ads tables (by customer_id)
+  backfill_crm_for_org          — power_dialer_leads + crm_enhancement (by facility_name)
+  backfill_salesforce_for_org   — 6 Salesforce CRM tables (org-scoped, no secondary key)
+  retag_sentinel_data           — DAILY: copies all Google Ads (9 tables) + GA4 (19 tables)
+                                  from sentinel → SaaS orgs. Scheduled via Celery Beat.
 
 Meta: Meta Pipeline writes directly to the SaaS org once account is linked — no backfill needed.
 
