@@ -14,6 +14,7 @@ from sqlalchemy import func
 from app.models.sqlalchemy_models import (
     AdGroupPerformance,
     CampaignPerformance,
+    GoogleAdsCampaign,
     KeywordPerformance,
 )
 
@@ -228,6 +229,22 @@ class ContextBuilderMixin:
             if row and row.latest:
                 candidates.append(row.latest)
 
+            # Campaign catalog freshness (google_ads_campaigns.updated_at)
+            cat_q = self.db.query(
+                func.max(GoogleAdsCampaign.updated_at).label("latest")
+            )
+            if camp_ids:
+                cat_q = cat_q.filter(
+                    GoogleAdsCampaign.campaign_id.in_(camp_ids)
+                )
+            elif cust_id is not None:
+                cat_q = cat_q.filter(
+                    GoogleAdsCampaign.customer_id == cust_id
+                )
+            cat_row = cat_q.first()
+            if cat_row and cat_row.latest:
+                candidates.append(cat_row.latest)
+
             if not candidates:
                 return {
                     "latest_data_date": None,
@@ -246,7 +263,7 @@ class ContextBuilderMixin:
             hours_old = (now - sync_time).total_seconds() / 3600
             latest_date = latest.date() if isinstance(latest, datetime) else latest
 
-            return {
+            result = {
                 "latest_data_date": latest_date.isoformat(),
                 "last_synced_at": sync_time.isoformat(),
                 "data_age_hours": round(hours_old, 1),
@@ -260,6 +277,20 @@ class ContextBuilderMixin:
                     else f"Data is {round(hours_old / 24, 1)} days old"
                 ),
             }
+
+            # Add catalog sync timestamp when available
+            if cat_row and cat_row.latest:
+                cat_ts = cat_row.latest
+                cat_time = (
+                    cat_ts
+                    if isinstance(cat_ts, datetime)
+                    else datetime.combine(cat_ts, datetime.min.time())
+                )
+                if cat_time.tzinfo is None:
+                    cat_time = cat_time.replace(tzinfo=timezone.utc)
+                result["catalog_synced_at"] = cat_time.isoformat()
+
+            return result
 
         try:
             # Global result — same as before for backward compatibility.
