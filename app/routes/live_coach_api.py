@@ -1084,6 +1084,65 @@ async def webhook_call_end(request: Request, _auth: str = Depends(verify_ctm_web
 # ─── Status Endpoint ──────────────────────────────────────────────────────────
 
 
+@router.get("/diag")
+async def live_coach_diag(token: str = Query(...)):
+    """
+    Authenticated diagnostic — tests the full resolution chain for the calling rep.
+    Requires a valid JWT. Returns email, CTM lookup result, Redis state, and outbound
+    connectivity so we can pinpoint where the agent_id resolution is breaking in ECS.
+    """
+    user_id = _get_user_id_from_token(token)
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+    email = _get_user_email(user_id)
+
+    # Test CTM outbound HTTP directly
+    ctm_result = None
+    ctm_error = None
+    try:
+        async with httpx.AsyncClient(timeout=8) as client:
+            resp = await client.get(
+                f"https://api.calltrackingmetrics.com/api/v1/accounts/{_CTM_ACCOUNT_ID}/users",
+                headers={"Authorization": f"Basic {_CTM_AUTH}"},
+                params={"page": 1},
+            )
+            ctm_result = {"status_code": resp.status_code, "total_pages": resp.json().get("total_pages"), "user_count_p1": len(resp.json().get("users", []))}
+    except Exception as e:
+        ctm_error = f"{type(e).__name__}: {e}"
+
+    # Test full email→agent_id lookup (uses all pages)
+    ctm_agent_id = await _lookup_ctm_agent_id_by_email(email) if email else None
+
+    # Redis check
+    r = await _get_aioredis()
+    redis_ok = False
+    redis_active_rep_key = None
+    if r:
+        try:
+            await r.ping()
+            redis_ok = True
+            if ctm_agent_id:
+                redis_active_rep_key = await r.get(f"live_coach:active_rep:{ctm_agent_id}")
+        except Exception:
+            pass
+        finally:
+            await r.aclose()
+
+    return {
+        "user_id": user_id,
+        "email": email,
+        "ctm_auth_configured": bool(_CTM_AUTH),
+        "ctm_account_id": _CTM_ACCOUNT_ID,
+        "ctm_outbound_test": ctm_result,
+        "ctm_outbound_error": ctm_error,
+        "ctm_agent_id": ctm_agent_id,
+        "in_agent_map": ctm_agent_id in _agent_to_rep if ctm_agent_id else False,
+        "redis_ok": redis_ok,
+        "redis_active_rep_key": redis_active_rep_key,
+    }
+
+
 @router.get("/status")
 async def live_coach_status():
     """Health check — shows active reps and calls."""
