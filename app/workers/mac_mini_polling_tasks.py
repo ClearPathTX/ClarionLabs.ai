@@ -218,11 +218,9 @@ def poll_incoming_messages():
 def _send_inbound_message_notifications(app_db, new_messages):
     """Send email notifications to @clearpathtx.com users for new inbound messages."""
     domain = settings.INBOUND_MESSAGE_NOTIFY_DOMAIN
-    recipients = (
-        app_db.query(User)
-        .filter(User.is_active == True, User.email.like(f"%@{domain}"))
-        .all()
-    )
+    # Email is encrypted — fetch active users and filter by domain in Python
+    all_active = app_db.query(User).filter(User.is_active == True).all()
+    recipients = [u for u in all_active if u.email and u.email.endswith(f"@{domain}")]
 
     if not recipients:
         logger.info(f"No active @{domain} users to notify")
@@ -301,7 +299,7 @@ def _send_inbound_message_notifications(app_db, new_messages):
                     body_text=f"{lead_name} ({lead_phone}) replied: {content}\n\nView: {conversation_url}",
                 )
             except Exception as e:
-                logger.error(f"Failed to notify {user.email} about lead {lead_id}: {e}")
+                logger.error(f"Failed to notify user_id={user.id} about lead {lead_id}: {e}")
 
         # Commit all in-app notifications
         try:
@@ -479,7 +477,7 @@ def cleanup_old_health_logs(days_to_keep: int = 7):
 )
 def send_welcome_message(
     lead_id: int,
-    phone_number: str,
+    phone_number: str = None,
     full_name: str = None,
     facility_name: str = None,
     organization_id: str = None,
@@ -497,15 +495,27 @@ def send_welcome_message(
 
     Args:
         lead_id: ID of the lead to message
-        phone_number: Lead phone number
-        full_name: Lead name for personalization
-        facility_name: Facility name for personalization
+        phone_number: DEPRECATED — fetched from DB to avoid PII in Redis task queue
+        full_name: DEPRECATED — fetched from DB to avoid PII in Redis task queue
+        facility_name: DEPRECATED — fetched from DB to avoid PII in Redis task queue
         organization_id: Organization ID for tenant isolation
     """
     db = get_unscoped_session()
 
     try:
         logger.info(f"Processing welcome message for lead {lead_id}")
+
+        # Fetch lead from DB to avoid PII leaking through Redis task serialization
+        lead_record = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+        if not lead_record:
+            logger.error(f"Lead {lead_id} not found for welcome message")
+            return {"status": "error", "lead_id": lead_id, "error": "Lead not found"}
+
+        # Use DB values (decrypted via TypeDecorator) instead of task parameters
+        phone_number = lead_record.phone_number
+        full_name = lead_record.full_name
+        facility_name = lead_record.facility_name or facility_name
+        organization_id = organization_id or lead_record.organization_id
 
         # Detect lead location from phone number for geographic routing
         from app.services.location_service import LocationService, LeadLocation
@@ -523,7 +533,8 @@ def send_welcome_message(
                     confidence=0.8,
                     source="phone_number",
                 )
-                logger.info(f"Detected lead location: {state} from phone {phone_number}")
+                from app.core.pii_masking import mask_phone
+                logger.info(f"Detected lead location: {state} from phone {mask_phone(phone_number)}")
 
         # Extract first name from full name
         first_name = (full_name or "").split()[0] if full_name else ""
@@ -542,12 +553,6 @@ def send_welcome_message(
             f"Time={now_eastern.strftime('%I:%M %p %Z')}, "
             f"Template={template_type_used}, Message='{message[:80]}...'"
         )
-
-        # Resolve organization_id from lead if not provided
-        if not organization_id:
-            lead_record = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
-            if lead_record:
-                organization_id = lead_record.organization_id
 
         # Check for conversation pinning (in case welcome message is resent)
         prior_msg = db.query(LeadMessage).filter(

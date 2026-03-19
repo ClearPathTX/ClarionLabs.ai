@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from pydantic import BaseModel
 from app.db.session import get_db
 from app.models.sqlalchemy_models import User, PowerDialerLead, OrganizationMember
-from app.core.security import get_current_user
+from app.core.security import get_current_user, validate_path_segment
 from app.core.config import settings
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
@@ -252,6 +252,8 @@ async def import_from_sheets(
         if not api_key:
             raise HTTPException(status_code=400, detail="Google Sheets API key not configured")
 
+        validate_path_segment(request.sheet_id, "sheet_id")
+        validate_path_segment(request.range, "range", pattern=r"^[a-zA-Z0-9:!_\- ]+$")
         url = f"https://sheets.googleapis.com/v4/spreadsheets/{request.sheet_id}/values/{request.range}"
         params = {"key": api_key}
 

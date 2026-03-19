@@ -36,6 +36,7 @@ import { RepMonitor } from './pages/RepMonitor'
 import { SMSInbox } from './pages/SMSInbox'
 import { AdminSyncDashboard } from './pages/AdminSyncDashboard'
 import { MessengerInbox } from './pages/MessengerInbox'
+import { LiveCallCoach } from './pages/LiveCallCoach'
 import { MLVersioning } from './pages/MLVersioning'
 import { authApi } from './services/authApi'
 
@@ -139,6 +140,9 @@ function App() {
 
         {/* Auto-Dialer - accessible to reps (but still requires auth) */}
         <Route path="/auto-dialer" element={<ProtectedRoute><MediaGeneratorGuard><AutoDialer /></MediaGeneratorGuard></ProtectedRoute>} />
+
+        {/* Live Call Coach - real-time AI coaching during CTM calls */}
+        <Route path="/live-coach" element={<ProtectedRoute><MediaGeneratorGuard><LiveCallCoach /></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* SMS Inbox - SendBlue messaging for Meta leads (accessible to all reps) */}
         <Route path="/sms-inbox" element={<ProtectedRoute><MediaGeneratorGuard><SMSInbox /></MediaGeneratorGuard></ProtectedRoute>} />

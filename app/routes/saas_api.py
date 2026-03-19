@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.encryption import encrypt_token, decrypt_token
+from app.core.security import validate_path_segment
 from app.db.session import get_db, activate_rls
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember, OrganizationOAuthConnection,
@@ -66,7 +67,7 @@ DISCOVERY_STATUS_TTL = 300  # 5 minutes (discovery should finish well before thi
 
 def _set_discovery_status(
     org_id: str, platform: str, status_val: str,
-    accounts_found: int = 0, error: str = None,
+    accounts_found: int = 0, error: str = None, connection_id: str = None,
 ):
     """Write discovery progress to Redis for frontend polling."""
     try:
@@ -75,13 +76,16 @@ def _set_discovery_status(
             return
         import json
         key = f"{DISCOVERY_STATUS_PREFIX}{org_id}:{platform}"
-        redis_client.setex(key, DISCOVERY_STATUS_TTL, json.dumps({
+        data = {
             "status": status_val,
             "platform": platform,
             "accounts_found": accounts_found,
             "error": error,
             "updated_at": datetime.utcnow().isoformat(),
-        }))
+        }
+        if connection_id:
+            data["connection_id"] = connection_id
+        redis_client.setex(key, DISCOVERY_STATUS_TTL, json.dumps(data))
     except Exception as e:
         logger.warning(f"Failed to set discovery status: {e}")
 
@@ -182,6 +186,7 @@ class SaaSProfileResponse(BaseModel):
     first_name: Optional[str] = None
     last_name: Optional[str] = None
     role: str = "member"
+    is_email_verified: bool = False
     subscription_tier: str
     subscription_status: str
     trial_ends_at: Optional[datetime] = None
@@ -208,6 +213,10 @@ class DiscoveredAccount(BaseModel):
     """A single discovered account within a connection"""
     id: str
     name: Optional[str] = None
+    is_active: bool = True
+    access_level: Optional[str] = None
+    parent_id: Optional[str] = None
+    parent_name: Optional[str] = None
 
 
 class ServiceConnectionDetail(BaseModel):
@@ -272,9 +281,11 @@ def _send_verification_email_bg(email: str, verification_token: str, first_name:
             verification_token=verification_token,
             user_name=first_name,
         )
-        logger.info(f"Verification email sent to: {email}")
+        from app.core.pii_masking import mask_email
+        logger.info(f"Verification email sent to: {mask_email(email)}")
     except Exception as e:
-        logger.error(f"Failed to send verification email to {email}: {e}")
+        from app.core.pii_masking import mask_email
+        logger.error(f"Failed to send verification email to {mask_email(email)}: {e}")
 
 
 def _send_welcome_email_bg(email: str, first_name: str, company_name: str, org_id: int):
@@ -300,9 +311,11 @@ def _send_welcome_email_bg(email: str, first_name: str, company_name: str, org_i
                 db.commit()
         finally:
             db.close()
-        logger.info(f"Welcome email sent to: {email}")
+        from app.core.pii_masking import mask_email
+        logger.info(f"Welcome email sent to: {mask_email(email)}")
     except Exception as e:
-        logger.error(f"Failed to send welcome email to {email}: {e}")
+        from app.core.pii_masking import mask_email
+        logger.error(f"Failed to send welcome email to {mask_email(email)}: {e}")
 
 
 # =============================================================================
@@ -329,12 +342,14 @@ async def register(
     import uuid as uuid_mod
     from app.services import invitation_service
 
-    logger.info(f"SaaS registration attempt: {request.email}")
+    from app.core.pii_masking import mask_email as _me
+    logger.info(f"SaaS registration attempt: {_me(request.email)}")
 
     # Check if email already exists in unified users table
-    existing_user = db.query(User).filter(User.email == request.email).first()
+    from app.core.pii_encryption import compute_pii_hash
+    existing_user = db.query(User).filter(User.email_hash == compute_pii_hash(request.email, "email")).first()
     if existing_user:
-        logger.warning(f"SaaS registration failed - email exists: {request.email}")
+        logger.warning(f"SaaS registration failed - email exists: {_me(request.email)}")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Email already registered"
@@ -373,7 +388,8 @@ async def register(
         user_type='saas',
         role='client',
         is_active=True,
-        is_email_verified=False
+        is_email_verified=False,
+        email_hash=compute_pii_hash(request.email, "email"),
     )
     db.add(user)
     db.flush()  # Get user.id
@@ -436,7 +452,7 @@ async def register(
             )
             db.add(baa)
 
-        logger.info(f"SaaS user registered: {user.id} ({user.email}), org: {org_id}")
+        logger.info(f"SaaS user registered: {user.id}, org: {org_id}")
 
     db.commit()
     db.refresh(user)
@@ -493,16 +509,18 @@ async def login(
 
     Returns JWT access token and refresh token.
     """
-    logger.info(f"SaaS login attempt: {request.email}")
+    from app.core.pii_masking import mask_email as _me
+    logger.info(f"SaaS login attempt: {_me(request.email)}")
 
     # Find user in unified table
+    from app.core.pii_encryption import compute_pii_hash
     user = db.query(User).filter(
-        User.email == request.email,
+        User.email_hash == compute_pii_hash(request.email, "email"),
         User.user_type == 'saas'
     ).first()
 
     if not user:
-        logger.warning(f"SaaS login failed - user not found: {request.email}")
+        logger.warning(f"SaaS login failed - user not found: {_me(request.email)}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password"
@@ -510,7 +528,7 @@ async def login(
 
     # Verify password
     if not verify_password(request.password, user.hashed_password):
-        logger.warning(f"SaaS login failed - invalid password: {request.email}")
+        logger.warning(f"SaaS login failed - invalid password: {_me(request.email)}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password"
@@ -522,17 +540,25 @@ async def login(
         logger.info(f"Upgraded legacy password hash for SaaS user {user.id}")
 
     if not user.is_active:
-        logger.warning(f"SaaS login failed - inactive user: {request.email}")
+        logger.warning(f"SaaS login failed - inactive user: {_me(request.email)}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Account is disabled"
+        )
+
+    # Enforce email verification (HIPAA compliance)
+    if not user.is_email_verified:
+        logger.warning(f"SaaS login blocked - email not verified: user_id={user.id}")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Please verify your email address before logging in. Check your inbox for a verification link, or request a new one."
         )
 
     # Update last login
     user.last_login = datetime.utcnow()
     db.commit()
 
-    logger.info(f"SaaS login successful: {user.id} ({user.email})")
+    logger.info(f"SaaS login successful: user_id={user.id}")
 
     # Generate tokens
     access_token = create_saas_access_token(user.id, user.email)
@@ -592,7 +618,7 @@ async def verify_email(
 
     # Check if token is expired
     if user.email_verification_token_expires and datetime.utcnow() > user.email_verification_token_expires:
-        logger.warning(f"Email verification failed - token expired for user: {user.email}")
+        logger.warning(f"Email verification failed - token expired for user_id={user.id}")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Verification token has expired. Please request a new verification email."
@@ -600,7 +626,7 @@ async def verify_email(
 
     # Check if already verified
     if user.is_email_verified:
-        logger.info(f"Email already verified for user: {user.email}")
+        logger.info(f"Email already verified for user_id={user.id}")
         return {"message": "Email already verified", "verified": True}
 
     # Mark email as verified
@@ -609,7 +635,7 @@ async def verify_email(
     user.email_verification_token_expires = None
     db.commit()
 
-    logger.info(f"Email verified successfully for user: {user.id} ({user.email})")
+    logger.info(f"Email verified successfully for user_id={user.id}")
 
     return {
         "message": "Email verified successfully",
@@ -626,23 +652,44 @@ async def resend_verification_email(
     """
     Resend email verification link.
 
-    Rate limited to prevent abuse. Generates a new token.
+    Rate limited to 3 per hour per email to prevent abuse. Generates a new token.
     """
-    logger.info(f"Resend verification email request for: {request.email}")
+    from app.core.pii_masking import mask_email as _me
+    logger.info(f"Resend verification email request for: {_me(request.email)}")
 
     # Find user in unified table
+    from app.core.pii_encryption import compute_pii_hash
     user = db.query(User).filter(
-        User.email == request.email,
+        User.email_hash == compute_pii_hash(request.email, "email"),
         User.user_type == 'saas'
     ).first()
 
     if not user:
-        logger.info(f"Resend verification - email not found (silent): {request.email}")
+        logger.info(f"Resend verification - email not found (silent)")
         return {"message": "If the email exists, a verification link has been sent"}
 
     if user.is_email_verified:
-        logger.info(f"Resend verification - already verified: {request.email}")
+        logger.info(f"Resend verification - already verified: {_me(request.email)}")
         return {"message": "Email is already verified"}
+
+    # Rate limit: max 3 resend requests per hour per user (via Redis)
+    try:
+        from app.services.security_service import redis_client as _rc
+        if _rc:
+            rate_key = f"resend_verify:{user.id}"
+            count = _rc.incr(rate_key)
+            _rc.expire(rate_key, 3600)  # Always set TTL to avoid orphaned keys
+            if count > 3:
+                logger.warning(f"Resend verification rate limited: user_id={user.id} ({count} attempts)")
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Too many verification email requests. Please try again in an hour.",
+                    headers={"Retry-After": str(_rc.ttl(rate_key))},
+                )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.warning(f"Redis unavailable for resend rate limit, allowing request: {e}")
 
     # Generate new verification token
     verification_token = secrets.token_urlsafe(32)
@@ -657,9 +704,9 @@ async def resend_verification_email(
             verification_token=verification_token,
             user_name=user_name
         )
-        logger.info(f"Verification email resent to: {user.email}")
+        logger.info(f"Verification email resent to user_id={user.id}")
     except Exception as e:
-        logger.error(f"Failed to resend verification email to {user.email}: {e}")
+        logger.error(f"Failed to resend verification email to user_id={user.id}: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to send verification email. Please try again later."
@@ -725,6 +772,7 @@ async def get_profile(
         first_name=current_user.first_name,
         last_name=current_user.last_name,
         role=user_role,
+        is_email_verified=current_user.is_email_verified,
         subscription_tier=org.subscription_tier if org else 'free',
         subscription_status=org.subscription_status if org else 'active',
         trial_ends_at=org.trial_ends_at if org else None,
@@ -1044,18 +1092,27 @@ async def google_ads_callback(
 
 @router.get("/google-ads/accounts/discovered")
 async def get_discovered_google_ads_accounts(
+    connection_id: Optional[str] = None,
     current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
     """
-    Return all discovered Google Ads accounts for the user's organization.
-    Used by the frontend account picker after OAuth discovery completes.
+    Return discovered Google Ads accounts for the account picker.
+    If connection_id is provided, only returns accounts from that connection's
+    discovery (excludes accounts already active under other connections).
     """
     org_id = _get_user_org_id(current_user.id, db)
 
-    accounts = db.query(OrganizationGoogleAdsAccount).filter(
+    query = db.query(OrganizationGoogleAdsAccount).filter(
         OrganizationGoogleAdsAccount.organization_id == org_id,
-    ).order_by(OrganizationGoogleAdsAccount.customer_name).all()
+    )
+    if connection_id:
+        # Only show accounts discovered under this connection
+        # (excludes accounts already active under a different connection)
+        query = query.filter(
+            OrganizationGoogleAdsAccount.oauth_connection_id == connection_id,
+        )
+    accounts = query.order_by(OrganizationGoogleAdsAccount.customer_name).all()
 
     return [
         {
@@ -1088,11 +1145,16 @@ async def activate_google_ads_accounts(
     if not request.account_ids:
         raise HTTPException(status_code=400, detail="No accounts selected")
 
-    # Get all discovered non-MCC accounts for this org
-    all_accounts = db.query(OrganizationGoogleAdsAccount).filter(
+    # Get discovered non-MCC accounts — scoped to specific connection if provided
+    acct_query = db.query(OrganizationGoogleAdsAccount).filter(
         OrganizationGoogleAdsAccount.organization_id == org_id,
         OrganizationGoogleAdsAccount.is_manager_account == False,
-    ).all()
+    )
+    if request.connection_id:
+        acct_query = acct_query.filter(
+            OrganizationGoogleAdsAccount.oauth_connection_id == request.connection_id,
+        )
+    all_accounts = acct_query.all()
 
     activated = []
     for acct in all_accounts:
@@ -1108,9 +1170,15 @@ async def activate_google_ads_accounts(
                 "customer_name": acct.customer_name,
             })
         else:
-            # Deactivate unselected accounts
-            acct.is_active = False
-            acct.sync_enabled = False
+            # Delete unselected accounts so CPTS never dispatches jobs for them
+            # Cancel any existing jobs first
+            db.query(DataSyncJob).filter(
+                DataSyncJob.organization_id == org_id,
+                DataSyncJob.platform == "google_ads",
+                DataSyncJob.account_id == str(acct.customer_id),
+                DataSyncJob.status.in_(["pending", "running", "dispatched"]),
+            ).update({"status": "cancelled", "error_message": "Account not selected"}, synchronize_session=False)
+            db.delete(acct)
 
     # Update the connection display info
     if request.connection_id:
@@ -1145,6 +1213,166 @@ async def activate_google_ads_accounts(
         "activated": len(activated),
         "accounts": activated,
     }
+
+
+class AccountActionRequest(BaseModel):
+    """Request to deactivate or reactivate a single account"""
+    service: str  # "google_ads", "meta_ads", "ga4"
+    account_id: str  # customer_id, meta account_id, or GA4 property_id
+
+
+@router.post("/accounts/deactivate")
+async def deactivate_account(
+    request: AccountActionRequest,
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Deactivate a single account and cancel its sync jobs.
+    The account row is deleted so CPTS won't dispatch jobs for it.
+    """
+    org_id = _get_user_org_id(current_user.id, db)
+
+    if request.service == "google_ads":
+        acct = db.query(OrganizationGoogleAdsAccount).filter(
+            OrganizationGoogleAdsAccount.organization_id == org_id,
+            OrganizationGoogleAdsAccount.customer_id == int(request.account_id),
+            OrganizationGoogleAdsAccount.is_manager_account == False,
+        ).first()
+        platform = "google_ads"
+        acct_id_str = request.account_id
+    elif request.service == "meta_ads":
+        acct = db.query(OrganizationMetaAdsAccount).filter(
+            OrganizationMetaAdsAccount.organization_id == org_id,
+            OrganizationMetaAdsAccount.account_id == request.account_id,
+        ).first()
+        platform = "meta_ads"
+        acct_id_str = request.account_id
+    elif request.service == "ga4":
+        acct = db.query(OrganizationGA4Account).filter(
+            OrganizationGA4Account.organization_id == org_id,
+            OrganizationGA4Account.property_id == request.account_id,
+        ).first()
+        platform = "ga4"
+        acct_id_str = request.account_id
+    else:
+        raise HTTPException(status_code=400, detail=f"Unsupported service: {request.service}")
+
+    if not acct:
+        raise HTTPException(status_code=404, detail="Account not found")
+
+    # Cancel pending/running/dispatched sync jobs for this specific account
+    jobs_cancelled = db.query(DataSyncJob).filter(
+        DataSyncJob.organization_id == org_id,
+        DataSyncJob.platform == platform,
+        DataSyncJob.account_id == acct_id_str,
+        DataSyncJob.status.in_(["pending", "running", "dispatched"]),
+    ).update({"status": "cancelled", "error_message": "Account deactivated by user"}, synchronize_session=False)
+
+    # Delete the account row so CPTS won't dispatch for it
+    conn_id = getattr(acct, 'oauth_connection_id', None)
+    db.delete(acct)
+
+    # Update connection label to reflect remaining active accounts
+    if conn_id and request.service == "google_ads":
+        remaining = db.query(OrganizationGoogleAdsAccount).filter(
+            OrganizationGoogleAdsAccount.organization_id == org_id,
+            OrganizationGoogleAdsAccount.oauth_connection_id == conn_id,
+            OrganizationGoogleAdsAccount.is_active == True,
+            OrganizationGoogleAdsAccount.is_manager_account == False,
+        ).all()
+        conn = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.id == conn_id,
+        ).first()
+        if conn:
+            if len(remaining) == 1:
+                conn.account_name = remaining[0].customer_name
+                conn.label = remaining[0].customer_name
+            elif len(remaining) > 1:
+                conn.account_name = f"{len(remaining)} accounts selected"
+                conn.label = conn.account_name
+            elif len(remaining) == 0:
+                conn.account_name = "No accounts selected"
+                conn.label = conn.account_name
+
+    db.commit()
+    logger.info(f"Account {acct_id_str} deactivated for org {org_id}, {jobs_cancelled} jobs cancelled")
+    return {"message": "Account deactivated", "account_id": acct_id_str, "jobs_cancelled": jobs_cancelled}
+
+
+@router.post("/accounts/reactivate")
+async def reactivate_account(
+    request: AccountActionRequest,
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Reactivate a previously deactivated account.
+    For Google Ads, the user must re-do OAuth discovery to re-add deleted accounts.
+    This endpoint handles accounts that still exist in the DB (Meta, GA4).
+    """
+    org_id = _get_user_org_id(current_user.id, db)
+
+    if request.service == "google_ads":
+        acct = db.query(OrganizationGoogleAdsAccount).filter(
+            OrganizationGoogleAdsAccount.organization_id == org_id,
+            OrganizationGoogleAdsAccount.customer_id == int(request.account_id),
+        ).first()
+        if not acct:
+            raise HTTPException(status_code=404, detail="Account not found. Re-connect via OAuth to rediscover accounts.")
+        acct.is_active = True
+        acct.sync_enabled = True
+        platform = "google_ads"
+        acct_id_str = request.account_id
+    elif request.service == "meta_ads":
+        acct = db.query(OrganizationMetaAdsAccount).filter(
+            OrganizationMetaAdsAccount.organization_id == org_id,
+            OrganizationMetaAdsAccount.account_id == request.account_id,
+        ).first()
+        if not acct:
+            raise HTTPException(status_code=404, detail="Account not found")
+        acct.is_active = True
+        acct.sync_enabled = True
+        platform = "meta_ads"
+        acct_id_str = request.account_id
+    elif request.service == "ga4":
+        acct = db.query(OrganizationGA4Account).filter(
+            OrganizationGA4Account.organization_id == org_id,
+            OrganizationGA4Account.property_id == request.account_id,
+        ).first()
+        if not acct:
+            raise HTTPException(status_code=404, detail="Account not found")
+        acct.is_active = True
+        acct.sync_enabled = True
+        platform = "ga4"
+        acct_id_str = request.account_id
+    else:
+        raise HTTPException(status_code=400, detail=f"Unsupported service: {request.service}")
+
+    # Create backfill job if none pending/running
+    existing_job = db.query(DataSyncJob).filter(
+        DataSyncJob.organization_id == org_id,
+        DataSyncJob.platform == platform,
+        DataSyncJob.account_id == acct_id_str,
+        DataSyncJob.status.in_(["pending", "running"]),
+    ).first()
+
+    if not existing_job:
+        job = DataSyncJob(
+            organization_id=org_id,
+            platform=platform,
+            job_type="historical_backfill",
+            account_id=acct_id_str,
+            status="pending",
+            date_start=date.today() - timedelta(days=3 * 365),
+            date_end=date.today(),
+            worker_codebase="cpts" if platform in ("google_ads", "ga4") else "meta_pipeline",
+        )
+        db.add(job)
+
+    db.commit()
+    logger.info(f"Account {acct_id_str} reactivated for org {org_id}")
+    return {"message": "Account reactivated", "account_id": acct_id_str}
 
 
 @router.get("/oauth/ga4/authorize", response_model=OAuthUrlResponse)
@@ -1604,20 +1832,46 @@ async def get_connection_status(
     # Build discovered accounts lists per connection
     discovered_accounts_map: dict[str, list[DiscoveredAccount]] = {}
 
-    # Google Ads accounts (only active, non-MCC accounts)
+    # Google Ads accounts — active non-MCC accounts with grouping data
+    # First build MCC name lookup for parent_name
+    mcc_name_map = {}
+    mcc_rows = db.query(
+        OrganizationGoogleAdsAccount.customer_id,
+        OrganizationGoogleAdsAccount.customer_name,
+    ).filter(
+        OrganizationGoogleAdsAccount.organization_id == org_id,
+        OrganizationGoogleAdsAccount.is_manager_account == True,
+    ).all()
+    for mcc_cid, mcc_name in mcc_rows:
+        mcc_name_map[str(mcc_cid)] = mcc_name
+
     gads_rows = db.query(
         OrganizationGoogleAdsAccount.oauth_connection_id,
         OrganizationGoogleAdsAccount.customer_id,
         OrganizationGoogleAdsAccount.customer_name,
+        OrganizationGoogleAdsAccount.is_active,
+        OrganizationGoogleAdsAccount.access_level,
     ).filter(
         OrganizationGoogleAdsAccount.organization_id == org_id,
         OrganizationGoogleAdsAccount.oauth_connection_id.isnot(None),
         OrganizationGoogleAdsAccount.is_active == True,
         OrganizationGoogleAdsAccount.is_manager_account == False,
     ).all()
-    for conn_id, cust_id, cust_name in gads_rows:
+    for conn_id, cust_id, cust_name, is_active, access_level in gads_rows:
+        parent_id = None
+        parent_name = None
+        if access_level and access_level.startswith("mcc_child:"):
+            parent_id = access_level.split(":", 1)[1]
+            parent_name = mcc_name_map.get(parent_id)
         discovered_accounts_map.setdefault(conn_id, []).append(
-            DiscoveredAccount(id=str(cust_id), name=cust_name)
+            DiscoveredAccount(
+                id=str(cust_id),
+                name=cust_name,
+                is_active=is_active,
+                access_level=access_level,
+                parent_id=parent_id,
+                parent_name=parent_name,
+            )
         )
 
     # Meta Ads accounts
@@ -1625,13 +1879,15 @@ async def get_connection_status(
         OrganizationMetaAdsAccount.oauth_connection_id,
         OrganizationMetaAdsAccount.account_id,
         OrganizationMetaAdsAccount.account_name,
+        OrganizationMetaAdsAccount.is_active,
     ).filter(
         OrganizationMetaAdsAccount.organization_id == org_id,
         OrganizationMetaAdsAccount.oauth_connection_id.isnot(None),
+        OrganizationMetaAdsAccount.is_active == True,
     ).all()
-    for conn_id, acct_id, acct_name in meta_rows:
+    for conn_id, acct_id, acct_name, is_active in meta_rows:
         discovered_accounts_map.setdefault(conn_id, []).append(
-            DiscoveredAccount(id=acct_id, name=acct_name)
+            DiscoveredAccount(id=acct_id, name=acct_name, is_active=is_active)
         )
 
     # GA4 accounts
@@ -1639,13 +1895,15 @@ async def get_connection_status(
         OrganizationGA4Account.oauth_connection_id,
         OrganizationGA4Account.property_id,
         OrganizationGA4Account.property_name,
+        OrganizationGA4Account.is_active,
     ).filter(
         OrganizationGA4Account.organization_id == org_id,
         OrganizationGA4Account.oauth_connection_id.isnot(None),
+        OrganizationGA4Account.is_active == True,
     ).all()
-    for conn_id, prop_id, prop_name in ga4_rows:
+    for conn_id, prop_id, prop_name, is_active in ga4_rows:
         discovered_accounts_map.setdefault(conn_id, []).append(
-            DiscoveredAccount(id=prop_id, name=prop_name)
+            DiscoveredAccount(id=prop_id, name=prop_name, is_active=is_active)
         )
 
     connections_detail = [
@@ -1901,6 +2159,7 @@ async def connect_ctm(
             # Try agency endpoint first
             url = "https://api.calltrackingmetrics.com/api/v1/accounts.json"
             if request.account_id:
+                validate_path_segment(request.account_id, "account_id")
                 url = f"https://api.calltrackingmetrics.com/api/v1/accounts/{request.account_id}.json"
             resp = await client.get(url, headers={"Authorization": f"Basic {auth_token}"})
             if resp.status_code not in (200, 201):
@@ -2875,8 +3134,9 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
             else:
                 existing.customer_name = acct["customer_name"]
                 existing.access_level = acct.get("access_level", "standalone")
-                existing.oauth_connection_id = connection_id
-                # Preserve existing is_active/sync_enabled for reconnections
+                # Don't reassign accounts that are already active under a different connection
+                if not existing.is_active or existing.oauth_connection_id == connection_id:
+                    existing.oauth_connection_id = connection_id
 
             db.flush()
 
@@ -2888,12 +3148,13 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
         db.commit()
         logger.info(f"Google Ads discovery complete for org {organization_id}: {len(regular_accounts)} accounts stored")
 
-        # If reconnecting and accounts were previously activated, go straight to completed
-        # Otherwise, prompt user to select accounts
-        if has_previously_activated:
-            _set_discovery_status(organization_id, "google_ads", "completed", accounts_found=len(regular_accounts))
+        # Always show the account picker when multiple accounts are discovered
+        # (even on reconnect, so users can change their selection).
+        # For single account, auto-activate and go straight to completed.
+        if len(regular_accounts) == 1 and has_previously_activated:
+            _set_discovery_status(organization_id, "google_ads", "completed", accounts_found=len(regular_accounts), connection_id=connection_id)
         else:
-            _set_discovery_status(organization_id, "google_ads", "pending_selection", accounts_found=len(regular_accounts))
+            _set_discovery_status(organization_id, "google_ads", "pending_selection", accounts_found=len(regular_accounts), connection_id=connection_id)
 
     except Exception as e:
         logger.error(f"Google Ads discovery failed for org {organization_id}: {e}", exc_info=True)
@@ -3618,8 +3879,9 @@ async def demo_login(db: Session = Depends(get_db)):
     from app.services.demo_service import DEMO_ORG_ID, DEMO_USER_EMAIL, seed_all_demo_data
     from app.models.sqlalchemy_models import CampaignPerformance
 
+    from app.core.pii_encryption import compute_pii_hash
     user = db.query(User).filter(
-        User.email == DEMO_USER_EMAIL,
+        User.email_hash == compute_pii_hash(DEMO_USER_EMAIL, "email"),
         User.user_type == "saas",
     ).first()
 
@@ -3629,7 +3891,7 @@ async def demo_login(db: Session = Depends(get_db)):
             logger.info("Demo environment not found — auto-provisioning...")
             seed_all_demo_data(db)
             user = db.query(User).filter(
-                User.email == DEMO_USER_EMAIL,
+                User.email_hash == compute_pii_hash(DEMO_USER_EMAIL, "email"),
                 User.user_type == "saas",
             ).first()
         except Exception as e:

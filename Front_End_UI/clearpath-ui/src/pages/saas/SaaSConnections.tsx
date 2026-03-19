@@ -28,6 +28,7 @@ import {
   Plus,
   Circle,
   TrendingUp,
+  X,
 } from 'lucide-react'
 import { SaaSProfileButton } from '../../components/saas/SaaSProfileButton'
 
@@ -121,6 +122,7 @@ export const ConnectionsPanel = () => {
   const [loading, setLoading] = useState(true)
   const [connectingService, setConnectingService] = useState<string | null>(null)
   const [disconnectingId, setDisconnectingId] = useState<string | null>(null)
+  const [deactivatingAccountId, setDeactivatingAccountId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [expandedConnections, setExpandedConnections] = useState<Set<string>>(new Set())
 
@@ -152,6 +154,7 @@ export const ConnectionsPanel = () => {
   const [discoveredGoogleAdsAccounts, setDiscoveredGoogleAdsAccounts] = useState<DiscoveredGoogleAdsAccount[]>([])
   const [selectedAccountIds, setSelectedAccountIds] = useState<Set<number>>(new Set())
   const [activatingAccounts, setActivatingAccounts] = useState(false)
+  const [discoveryConnectionId, setDiscoveryConnectionId] = useState<string | undefined>(undefined)
 
   useEffect(() => {
     loadStatus()
@@ -202,7 +205,8 @@ export const ConnectionsPanel = () => {
 
           // If Google Ads needs account selection, open the picker
           if (discovery['google_ads']?.status === 'pending_selection') {
-            openAccountPicker()
+            setDiscoveryConnectionId(discovery['google_ads']?.connection_id)
+            openAccountPicker(discovery['google_ads']?.connection_id)
           } else {
             // Refresh connections to show newly discovered accounts
             loadStatus()
@@ -301,6 +305,24 @@ export const ConnectionsPanel = () => {
     }
   }
 
+  const handleDeactivateAccount = async (service: string, accountId: string, accountName?: string) => {
+    const displayName = accountName || accountId
+    if (!confirm(`Disconnect "${displayName}"? Syncing will stop for this account.`)) return
+
+    setDeactivatingAccountId(accountId)
+    setError(null)
+
+    try {
+      await saasApi.deactivateAccount(service, accountId)
+      await loadStatus()
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to deactivate account'
+      setError(message)
+    } finally {
+      setDeactivatingAccountId(null)
+    }
+  }
+
   const handleCTMConnect = async () => {
     if (!ctmApiKey || !ctmApiSecret) return
 
@@ -369,9 +391,9 @@ export const ConnectionsPanel = () => {
     }
   }
 
-  const openAccountPicker = async () => {
+  const openAccountPicker = async (connId?: string) => {
     try {
-      const accounts = await saasApi.getDiscoveredGoogleAdsAccounts()
+      const accounts = await saasApi.getDiscoveredGoogleAdsAccounts(connId || discoveryConnectionId)
       setDiscoveredGoogleAdsAccounts(accounts)
       // Pre-select accounts that are already active (reconnect scenario)
       const preSelected = new Set(
@@ -401,7 +423,7 @@ export const ConnectionsPanel = () => {
     setError(null)
 
     try {
-      await saasApi.activateGoogleAdsAccounts(Array.from(selectedAccountIds))
+      await saasApi.activateGoogleAdsAccounts(Array.from(selectedAccountIds), discoveryConnectionId)
       setShowAccountPicker(false)
       setDiscoveredGoogleAdsAccounts([])
       setSelectedAccountIds(new Set())
@@ -518,7 +540,7 @@ export const ConnectionsPanel = () => {
                           <p className="text-xs text-blue-400/60 mt-0.5">Choose the accounts you want to connect</p>
                         </div>
                         <button
-                          onClick={openAccountPicker}
+                          onClick={() => openAccountPicker()}
                           className="px-3 py-1.5 text-xs font-medium text-blue-300 bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/30 rounded-lg transition-colors"
                         >
                           Select Accounts
@@ -708,20 +730,72 @@ export const ConnectionsPanel = () => {
                             )}
                           </div>
 
-                          {/* Expanded accounts list */}
-                          {isExpanded && hasAccounts && (
-                            <div className="mt-3 ml-4 pl-3 border-l-2 border-navy-700/30 space-y-0.5">
-                              {conn.discovered_accounts.map(acct => (
-                                <div key={acct.id} className="flex items-center gap-2 py-1 text-xs">
-                                  <div className="w-1 h-1 rounded-full bg-green-500/60 flex-shrink-0" />
-                                  <span className="text-gray-300">{acct.name || acct.id}</span>
-                                  {acct.name && (
-                                    <span className="text-gray-600 font-mono text-[10px] ml-auto">{acct.id}</span>
+                          {/* Expanded accounts list with MCC grouping */}
+                          {isExpanded && hasAccounts && (() => {
+                            const accounts = conn.discovered_accounts
+                            const formatId = (id: string) => {
+                              if (id.length === 10) return `${id.slice(0,3)}-${id.slice(3,6)}-${id.slice(6)}`
+                              return id
+                            }
+
+                            // Group accounts by parent (MCC) for Google Ads
+                            const isGoogleAds = conn.service === 'google_ads'
+                            const mccGroups: Record<string, { name: string; accounts: typeof accounts }> = {}
+                            const standaloneAccounts: typeof accounts = []
+
+                            if (isGoogleAds) {
+                              for (const acct of accounts) {
+                                if (acct.parent_id && acct.parent_name) {
+                                  if (!mccGroups[acct.parent_id]) {
+                                    mccGroups[acct.parent_id] = { name: acct.parent_name, accounts: [] }
+                                  }
+                                  mccGroups[acct.parent_id].accounts.push(acct)
+                                } else {
+                                  standaloneAccounts.push(acct)
+                                }
+                              }
+                            } else {
+                              standaloneAccounts.push(...accounts)
+                            }
+
+                            const renderAccount = (acct: typeof accounts[0], indented = false) => (
+                              <div key={acct.id} className={`flex items-center gap-2 py-1.5 text-xs group ${indented ? 'ml-4' : ''}`}>
+                                <div className="w-1.5 h-1.5 rounded-full bg-green-500/60 flex-shrink-0" />
+                                <span className="text-gray-300 truncate">{acct.name || `Account ${acct.id}`}</span>
+                                <span className="text-gray-600 font-mono text-[10px] ml-auto flex-shrink-0">{formatId(acct.id)}</span>
+                                <button
+                                  onClick={() => handleDeactivateAccount(conn.service, acct.id, acct.name)}
+                                  disabled={deactivatingAccountId === acct.id}
+                                  className="p-0.5 rounded text-gray-700 hover:text-red-400 hover:bg-red-500/10 transition-colors opacity-0 group-hover:opacity-100 disabled:opacity-40 flex-shrink-0"
+                                  title="Disconnect account"
+                                >
+                                  {deactivatingAccountId === acct.id ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <X className="w-3 h-3" />
                                   )}
-                                </div>
-                              ))}
-                            </div>
-                          )}
+                                </button>
+                              </div>
+                            )
+
+                            return (
+                              <div className="mt-3 ml-4 pl-3 border-l-2 border-navy-700/30 space-y-0.5">
+                                {/* MCC groups */}
+                                {Object.entries(mccGroups).map(([mccId, group]) => (
+                                  <div key={mccId}>
+                                    <div className="flex items-center gap-2 py-1.5 text-xs">
+                                      <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-indigo-500/20 text-indigo-400">MCC</span>
+                                      <span className="text-gray-400 font-medium">{group.name}</span>
+                                      <span className="text-gray-600 font-mono text-[10px]">{formatId(mccId)}</span>
+                                    </div>
+                                    {group.accounts.map(acct => renderAccount(acct, true))}
+                                  </div>
+                                ))}
+                                {/* Standalone accounts */}
+                                {standaloneAccounts.map(acct => renderAccount(acct, false))}
+                              </div>
+                            )
+                          })()}
                         </div>
                       </div>
                     )

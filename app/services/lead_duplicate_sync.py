@@ -58,10 +58,12 @@ def sync_lead_status_to_duplicates(
         return 0
 
     try:
-        # Find all other leads with the same phone number that are NOT already terminal
+        # Find all other leads with the same phone via hash (NOT already terminal)
+        from app.core.pii_encryption import compute_pii_hash
+        phone_hash = compute_pii_hash(phone_number, "phone")
         duplicates = db.query(PowerDialerLead).filter(
             and_(
-                PowerDialerLead.phone_number == phone_number,
+                PowerDialerLead.phone_number_hash == phone_hash,
                 PowerDialerLead.id != lead_id,
                 PowerDialerLead.dialer_status.notin_(TERMINAL_STATUSES),
             )
