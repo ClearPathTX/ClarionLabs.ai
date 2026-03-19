@@ -1077,6 +1077,36 @@ async def live_coach_status():
     }
 
 
+# ─── Debug Endpoint (temporary) ──────────────────────────────────────────────
+
+
+@router.get("/debug/lookup")
+async def debug_lookup(token: str = Query(...)):
+    """Diagnose email→CTM agent_id resolution chain for a given JWT."""
+    user_id = _get_user_id_from_token(token)
+    if not user_id:
+        return {"error": "invalid token"}
+    email = _get_user_email(user_id)
+    ctm_agent_id = await _lookup_ctm_agent_id_by_email(email) if email else None
+    r = await _get_aioredis()
+    redis_ok = False
+    if r:
+        try:
+            await r.ping()
+            redis_ok = True
+        except Exception:
+            pass
+        finally:
+            await r.aclose()
+    return {
+        "user_id": user_id,
+        "email": email,
+        "ctm_agent_id": ctm_agent_id,
+        "redis_ok": redis_ok,
+        "in_agent_map": ctm_agent_id in _agent_to_rep if ctm_agent_id else False,
+    }
+
+
 # ─── CTM Phone Access Proxy ───────────────────────────────────────────────────
 
 
