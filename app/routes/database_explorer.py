@@ -332,6 +332,17 @@ class ColumnSchema(BaseModel):
     description: Optional[str] = None
 
 
+# PII/PHI columns excluded from database explorer API responses (HIPAA)
+PII_EXCLUDED_COLUMNS = {
+    "call_level_data": {"caller_phone", "transcript", "city", "zip_code", "caller_phone_hash"},
+    "crm_enhancement": {
+        "name", "phone", "contact_name", "contact_phone", "contact_email",
+        "contact_address", "contact_city", "contact_zip",
+        "contact_phone_hash", "contact_email_hash", "contact_name_hash",
+    },
+    "google_ads_change_events": {"user_email"},
+}
+
 # Map table names to SQLAlchemy models
 TABLE_MODELS = {
     "keyword_performance": KeywordPerformance,
@@ -412,7 +423,7 @@ async def list_tables(
     """
     Get list of all available tables with row counts (cached for 5 minutes)
     """
-    logger.info(f"User {current_user.email} fetching table list with row counts")
+    logger.info(f"User user_id={current_user.id} fetching table list with row counts")
 
     try:
         tables = []
@@ -545,8 +556,10 @@ async def get_table_data(
         results = query.offset(offset).limit(limit).all()
 
         # Get column names from the model (always, even if no results)
+        # Exclude PII/PHI columns from API responses (HIPAA compliance)
         inspector = inspect(model)
-        columns = [col.name for col in inspector.columns]
+        excluded = PII_EXCLUDED_COLUMNS.get(table_name, set())
+        columns = [col.name for col in inspector.columns if col.name not in excluded]
 
         # Convert to dictionaries
         data = []
@@ -618,11 +631,14 @@ async def get_row_details(
         if not row:
             raise HTTPException(status_code=404, detail=f"Row {row_id} not found")
 
-        # Convert to dictionary
+        # Convert to dictionary (exclude PII/PHI columns)
         inspector = inspect(model)
+        excluded = PII_EXCLUDED_COLUMNS.get(table_name, set())
         row_dict = {}
 
         for column in inspector.columns:
+            if column.name in excluded:
+                continue
             value = getattr(row, column.name, None)
 
             # Convert datetime to string
@@ -769,9 +785,10 @@ async def export_table_data(
             elif hasattr(model, 'call_id'):
                 query = query.order_by(model.call_id.desc())
 
-        # Get column names
+        # Get column names (exclude PII/PHI columns)
         inspector = inspect(model)
-        columns = [col.name for col in inspector.columns]
+        excluded = PII_EXCLUDED_COLUMNS.get(table_name, set())
+        columns = [col.name for col in inspector.columns if col.name not in excluded]
 
         # Stream CSV response
         def generate_csv():

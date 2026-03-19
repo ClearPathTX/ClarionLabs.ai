@@ -29,6 +29,7 @@ from twilio.twiml.voice_response import VoiceResponse, Dial, Enqueue
 import urllib.parse
 
 from app.core.config import settings
+from app.core.pii_masking import mask_phone
 from app.models.auto_dialer_schemas import (
     DialerStatus,
     DialerState,
@@ -126,7 +127,8 @@ async def broadcast_call_transferred(
             salesforce_lead_id=salesforce_lead_id,
             salesforce_instance_url=salesforce_instance_url,
         )
-        logger.info(f"Broadcasted call_transferred for {lead_phone} to rep {rep_id}")
+        from app.core.pii_masking import mask_phone
+        logger.info(f"Broadcasted call_transferred for {mask_phone(lead_phone)} to rep {rep_id}")
     except Exception as e:
         logger.warning(f"Failed to broadcast call_transferred: {e}")
 
@@ -343,7 +345,7 @@ class AutoDialerService:
 
         if self._config.rep_phone_number and self._config.rep_phone_number not in test_numbers:
             self._blocked_numbers[self._config.rep_phone_number] = "rep_number"
-            logger.info(f"Blocked rep number from being called: {self._config.rep_phone_number}")
+            logger.info(f"Blocked rep number from being called: {mask_phone(self._config.rep_phone_number)}")
 
         # Scheduled retries - leads waiting for retry
         self._scheduled_leads: List[DialerLead] = []
@@ -1213,7 +1215,8 @@ class AutoDialerService:
                     # Skip blocked numbers (but don't persist the block - just skip)
                     # This prevents one blocked lead from cascading to block all leads with same phone
                     if db_lead.phone_number in self._blocked_numbers:
-                        logger.debug(f"Skipping blocked number: {db_lead.phone_number} (reason: {self._blocked_numbers.get(db_lead.phone_number)})")
+                        from app.core.pii_masking import mask_phone
+                        logger.debug(f"Skipping blocked number: {mask_phone(db_lead.phone_number)} (reason: {self._blocked_numbers.get(db_lead.phone_number)})")
                         continue
 
                     # Check calling hours compliance
@@ -1349,7 +1352,7 @@ class AutoDialerService:
                     # Check if phone number is blocked (but don't persist - just skip)
                     # This prevents one blocked lead from cascading to block all leads with same phone
                     if candidate.phone_number in self._blocked_numbers:
-                        logger.debug(f"Skipping blocked number from DB: {candidate.phone_number} (reason: {self._blocked_numbers.get(candidate.phone_number)})")
+                        logger.debug(f"Skipping blocked number from DB: {mask_phone(candidate.phone_number)} (reason: {self._blocked_numbers.get(candidate.phone_number)})")
                         continue
 
                     # ========== CALLING HOURS COMPLIANCE CHECK ==========
@@ -1430,7 +1433,7 @@ class AutoDialerService:
         for lead in leads:
             # Skip blocked/DNC numbers
             if lead.phone_number in self._blocked_numbers:
-                logger.info(f"Skipping blocked number: {lead.phone_number}")
+                logger.info(f"Skipping blocked number: {mask_phone(lead.phone_number)}")
                 continue
 
             if not lead.id:
@@ -1494,7 +1497,7 @@ class AutoDialerService:
         for lead in ready_retries:
             lead.status = LeadStatus.PENDING
             self._lead_queue.appendleft(lead)
-            logger.info(f"Lead {lead.phone_number} retry ready, added to queue")
+            logger.info(f"Lead {mask_phone(lead.phone_number)} retry ready, added to queue")
 
         # Now get next lead from queue
         while self._lead_queue:
@@ -1502,7 +1505,7 @@ class AutoDialerService:
 
             # Skip blocked numbers
             if lead.phone_number in self._blocked_numbers:
-                logger.info(f"Skipping blocked number: {lead.phone_number}")
+                logger.info(f"Skipping blocked number: {mask_phone(lead.phone_number)}")
                 continue
 
             if lead.status in [LeadStatus.PENDING, LeadStatus.SCHEDULED]:
@@ -1895,21 +1898,21 @@ class AutoDialerService:
                         f"[QUEUE] Selected lead {lead.id}, last called: {self._last_called_lead_id}, "
                         f"attempts: {lead.attempts}, next_retry_at: {lead.next_retry_at}"
                     )
-                print(f"[DIALER] Placing call to {lead.name or lead.phone_number}...", flush=True)
-                logger.info(f"Placing call to lead {lead.id}: {lead.name or lead.phone_number}")
+                print(f"[DIALER] Placing call to lead {lead.id}...", flush=True)
+                logger.info(f"Placing call to lead {lead.id}: {mask_phone(lead.phone_number)}")
 
                 # Place the call
                 result = await self._place_call(lead)
 
                 if result:
                     print(f"[DIALER] Call placed successfully - waiting for completion...", flush=True)
-                    logger.info(f"Call placed successfully to {lead.phone_number}")
+                    logger.info(f"Call placed successfully to lead {lead.id}")
                     self._consecutive_failures = 0
                 else:
                     self._consecutive_failures = getattr(self, '_consecutive_failures', 0) + 1
                     backoff = min(2 ** self._consecutive_failures, 30)  # Exponential backoff, max 30s
                     print(f"[DIALER] Failed to place call (consecutive failures: {self._consecutive_failures}) - backing off {backoff}s...", flush=True)
-                    logger.warning(f"Failed to place call to {lead.phone_number} (consecutive failures: {self._consecutive_failures})")
+                    logger.warning(f"Failed to place call to lead {lead.id} (consecutive failures: {self._consecutive_failures})")
                     await asyncio.sleep(backoff)
 
                 # Small delay before next iteration
@@ -2013,7 +2016,7 @@ class AutoDialerService:
             if not is_test_call and not self._claim_lead_atomically(lead.id):
                 sys.stderr.write(f"[PLACE_CALL] Lead {lead.id} already claimed by another rep, skipping\n")
                 sys.stderr.flush()
-                logger.info(f"[PLACE_CALL] Lead {lead.id} ({lead.phone_number}) already claimed, skipping")
+                logger.info(f"[PLACE_CALL] Lead {lead.id} already claimed, skipping")
                 return None
             if is_test_call:
                 sys.stderr.write(f"[PLACE_CALL] Test call detected (UUID lead_id), skipping atomic claim\n")
@@ -2224,12 +2227,12 @@ class AutoDialerService:
             sys.stderr.flush()
             logger.info(f"[TIMEOUT] Scheduled 20-second timeout for call {call.sid}")
 
-            logger.info(f"Placed call {call.sid} to {lead.phone_number} (attempt #{lead.attempts})")
+            logger.info(f"Placed call {call.sid} to lead {lead.id} (attempt #{lead.attempts})")
             return call_record
 
         except Exception as e:
             print(f"[PLACE_CALL] EXCEPTION: {type(e).__name__}: {e}")
-            logger.error(f"Failed to place call to {lead.phone_number}: {e}")
+            logger.error(f"Failed to place call to lead {lead.id}: {e}")
             lead.status = LeadStatus.FAILED
             lead.last_outcome = CallOutcome.FAILED
 
@@ -2640,9 +2643,10 @@ class AutoDialerService:
         import sys
         try:
             delay_seconds = delay_minutes * 60
-            sys.stderr.write(f"[DELAYED-RETRY] 🕐 START - Waiting {delay_minutes} minutes ({delay_seconds}s) before retry for {lead.phone_number}\n")
+            _mp = mask_phone(lead.phone_number)
+            sys.stderr.write(f"[DELAYED-RETRY] START - Waiting {delay_minutes} minutes ({delay_seconds}s) before retry for {_mp}\n")
             sys.stderr.flush()
-            logger.info(f"[DELAYED-RETRY] Waiting {delay_minutes} minutes before retry for {lead.phone_number}")
+            logger.info(f"[DELAYED-RETRY] Waiting {delay_minutes} minutes before retry for {_mp}")
 
             # Log progress every 30 seconds so we know the task is alive
             elapsed = 0
@@ -2652,12 +2656,12 @@ class AutoDialerService:
                 elapsed += wait_time
                 remaining = delay_seconds - elapsed
                 if remaining > 0:
-                    sys.stderr.write(f"[DELAYED-RETRY] ⏳ {elapsed}s elapsed, {remaining}s remaining for {lead.phone_number}\n")
+                    sys.stderr.write(f"[DELAYED-RETRY] {elapsed}s elapsed, {remaining}s remaining for {_mp}\n")
                     sys.stderr.flush()
 
-            sys.stderr.write(f"[DELAYED-RETRY] ⏰ Delay complete! Placing retry call to {lead.phone_number}\n")
+            sys.stderr.write(f"[DELAYED-RETRY] Delay complete! Placing retry call to {_mp}\n")
             sys.stderr.flush()
-            logger.info(f"[DELAYED-RETRY] Placing retry call to {lead.phone_number} (attempt #{lead.attempts + 1})")
+            logger.info(f"[DELAYED-RETRY] Placing retry call to {_mp} (attempt #{lead.attempts + 1})")
 
             # Update status and place the call
             lead.status = LeadStatus.PENDING
@@ -2670,7 +2674,7 @@ class AutoDialerService:
             else:
                 sys.stderr.write(f"[DELAYED-RETRY] ❌ Retry call FAILED\n")
                 sys.stderr.flush()
-                logger.error(f"[DELAYED-RETRY] ❌ Retry call FAILED for {lead.phone_number}")
+                logger.error(f"[DELAYED-RETRY] Retry call FAILED for lead {lead.id}")
         except Exception as e:
             sys.stderr.write(f"[DELAYED-RETRY] ❌ EXCEPTION: {type(e).__name__}: {e}\n")
             sys.stderr.flush()
@@ -2742,7 +2746,7 @@ class AutoDialerService:
                     for area_code, phone_number in self._config.area_code_numbers.items():
                         number_state = AREA_CODE_TO_STATE.get(area_code)
                         if number_state == lead_state:
-                            logger.info(f"Local Presence: State match for {lead_area_code} ({lead_state}) -> {phone_number} (area {area_code})")
+                            logger.info(f"Local Presence: State match for area {lead_area_code} ({lead_state}) -> area {area_code}")
                             return phone_number
 
                 # Also check from_numbers pool for state match
@@ -3088,7 +3092,7 @@ class AutoDialerService:
                     ).first()
 
                     if db_lead:
-                        logger.info(f"Found lead in database: {db_lead.id} ({phone_number})")
+                        logger.info(f"Found lead in database: {db_lead.id}")
                         # Create a temporary lead object for processing
                         # IMPORTANT: Include attempts from DB to ensure correct retry cadence
                         lead = DialerLead(
@@ -3108,7 +3112,7 @@ class AutoDialerService:
                             status=CallOutcome.DIALING,
                         )
                     else:
-                        logger.warning(f"Could not find lead for phone {phone_number}")
+                        logger.warning(f"Could not find lead for phone {mask_phone(phone_number)}")
                         return
             except Exception as e:
                 logger.error(f"Failed to lookup call from Twilio: {e}")
@@ -3779,7 +3783,7 @@ class AutoDialerService:
 
                     # Get phone number from database
                     phone_number = db_lead.phone_number
-                    logger.info(f"Found lead {lead_id} in database (not in memory), phone: {phone_number}")
+                    logger.info(f"Found lead {lead_id} in database (not in memory)")
 
             except Exception as e:
                 logger.error(f"Error querying database for lead {lead_id}: {e}")
@@ -3809,7 +3813,7 @@ class AutoDialerService:
             new_status='do_not_call', reason=reason,
         )
 
-        logger.info(f"Blocked lead {phone_number} (ID: {lead_id}, reason: {reason})")
+        logger.info(f"Blocked lead ID: {lead_id} (reason: {reason})")
         return True
 
     def unblock_lead(self, phone_number: str) -> bool:
@@ -3876,18 +3880,18 @@ class AutoDialerService:
 
                     sys.stderr.write(f"[UNBLOCK] Successfully unblocked lead {db_lead.id}, new status: new\n")
                     sys.stderr.flush()
-                    logger.info(f"Unblocked phone: {phone_number} (DB status reset to 'new', cleared blocked fields)")
+                    logger.info(f"Unblocked lead {db_lead.id} (DB status reset to 'new', cleared blocked fields)")
                     return True
                 else:
-                    sys.stderr.write(f"[UNBLOCK] No lead found with phone {phone_number} in any format\n")
+                    sys.stderr.write(f"[UNBLOCK] No lead found with phone {mask_phone(phone_number)} in any format\n")
                     sys.stderr.flush()
-                    logger.warning(f"Unblock: No lead found for phone {phone_number}")
+                    logger.warning(f"Unblock: No lead found for phone {mask_phone(phone_number)}")
                     return True  # Still return True since we may have removed from in-memory
 
         except Exception as e:
-            sys.stderr.write(f"[UNBLOCK] ❌ Exception: {e}\n")
+            sys.stderr.write(f"[UNBLOCK] Exception: {e}\n")
             sys.stderr.flush()
-            logger.error(f"Failed to unblock {phone_number} in database: {e}")
+            logger.error(f"Failed to unblock {mask_phone(phone_number)} in database: {e}")
             # Still return True since we removed from in-memory list
             return True
 

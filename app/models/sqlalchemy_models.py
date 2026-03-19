@@ -20,6 +20,7 @@ except ImportError:
 
 from sqlalchemy.orm import relationship, backref
 from app.db.session import Base
+from app.core.pii_types import EncryptedString, EncryptedDate, EncryptedJSON
 
 
 class User(Base):
@@ -27,9 +28,9 @@ class User(Base):
     __tablename__ = "users"
 
     id = Column(Integer, primary_key=True, index=True)
-    email = Column(String(255), unique=True, nullable=False, index=True)
+    email = Column(EncryptedString, nullable=False)  # uniqueness enforced via email_hash
     hashed_password = Column(String(255), nullable=False)
-    full_name = Column(String(255), nullable=True)
+    full_name = Column(EncryptedString, nullable=True)
     is_active = Column(Boolean, default=True, index=True)
     is_superuser = Column(Boolean, default=False)
     role = Column(String(50), default='client', nullable=False, index=True)  # 'clearpath_employee' or 'client'
@@ -39,24 +40,27 @@ class User(Base):
     # Tokens issued before this time are invalid (set on password change/reset)
     tokens_invalidated_at = Column(DateTime, nullable=True)
 
+    # HMAC-SHA256 hash for email lookup (replaces plaintext email in WHERE clauses)
+    email_hash = Column(String(64), nullable=True, unique=True, index=True)
+
     # SaaS user fields (added for unified auth)
     user_type = Column(String(20), default='internal', nullable=False, index=True)  # 'internal' or 'saas'
     company_name = Column(String(255), nullable=True)
-    first_name = Column(String(100), nullable=True)
-    last_name = Column(String(100), nullable=True)
+    first_name = Column(EncryptedString, nullable=True)
+    last_name = Column(EncryptedString, nullable=True)
     is_email_verified = Column(Boolean, default=True)  # True for internal users by default
     email_verification_token = Column(String(64), nullable=True, index=True)
     email_verification_token_expires = Column(DateTime, nullable=True)
     # Timezone preference for date range calculations in AI Analyst
     timezone = Column(String(50), default="America/New_York", nullable=False)
 
-    # Facility/Provider info for insurance eligibility checks (B.E.N.)
-    facility_name = Column(String(255), nullable=True)  # Legal business name
+    # Facility/Provider info for insurance eligibility checks (B.E.N.) — encrypted at rest
+    facility_name = Column(EncryptedString, nullable=True)  # Legal business name
     facility_npi = Column(String(10), nullable=True)  # 10-digit NPI
     facility_taxonomy = Column(String(20), nullable=True)  # Provider taxonomy code (e.g., 261QR0405X)
-    facility_address = Column(String(500), nullable=True)  # Full address
-    facility_phone = Column(String(20), nullable=True)  # Contact phone
-    facility_tax_id = Column(String(20), nullable=True)  # Tax ID / EIN (optional)
+    facility_address = Column(EncryptedString, nullable=True)  # Full address
+    facility_phone = Column(EncryptedString, nullable=True)  # Contact phone
+    facility_tax_id = Column(EncryptedString, nullable=True)  # Tax ID / EIN (optional)
     facility_service_codes = Column(JSONB, nullable=True)  # Service type codes offered (e.g., ["BJ", "AI", "MH"])
 
     # Relationship to conversations
@@ -66,7 +70,7 @@ class User(Base):
     prospector_folders = relationship("ProspectorFolder", back_populates="user", cascade="all, delete-orphan")
 
     __table_args__ = (
-        Index('ix_user_email_active', 'email', 'is_active'),
+        Index('ix_user_email_hash_active', 'email_hash', 'is_active'),
         Index('ix_user_role', 'role'),
     )
 
@@ -171,9 +175,9 @@ class CRMEnhancement(Base):
     lead_source = Column(String)
     notes = Column(Text)
 
-    # Legacy columns from Salesforce import (used before contact_name/contact_phone were added)
-    name = Column(String(255))  # Legacy: Use contact_name instead
-    phone = Column(String(50))  # Legacy: Use contact_phone instead
+    # Legacy columns from Salesforce import — encrypted at rest
+    name = Column(EncryptedString)  # Legacy: Use contact_name instead
+    phone = Column(EncryptedString)  # Legacy: Use contact_phone instead
 
     # B.E.N. Integration Fields (VOB auto-sync)
     vob_checked_at = Column(DateTime)  # Timestamp of last VOB verification via B.E.N.
@@ -197,14 +201,19 @@ class CRMEnhancement(Base):
     # Custom fields (org-specific SF fields carried from organization_salesforce_leads)
     custom_fields = Column(JSONB, default=dict)
 
-    # Contact Information (Feature 1.7)
-    contact_name = Column(String(255))
-    contact_phone = Column(String(50))
-    contact_email = Column(String(255))
-    contact_address = Column(Text)
-    contact_city = Column(String(100))
-    contact_state = Column(String(50))
-    contact_zip = Column(String(20))
+    # Contact Information (Feature 1.7) — encrypted at rest
+    contact_name = Column(EncryptedString)
+    contact_phone = Column(EncryptedString)
+    contact_email = Column(EncryptedString)
+    contact_address = Column(EncryptedString)
+    contact_city = Column(EncryptedString)
+    contact_state = Column(String(50))  # NOT encrypted (needed for geo queries)
+    contact_zip = Column(EncryptedString)
+
+    # HMAC-SHA256 hash columns for searchable PII
+    contact_phone_hash = Column(String(64), nullable=True)
+    contact_email_hash = Column(String(64), nullable=True)
+    contact_name_hash = Column(String(64), nullable=True)
 
     # Assignment & Follow-up Tracking (Feature 1.7)
     assigned_to_user_id = Column(Integer, index=True)  # References users.id in app_db (cross-db)
@@ -427,16 +436,17 @@ class CallLevelData(Base):
     gclid = Column(String, index=True)
     call_id = Column(BigInteger, primary_key=True, index=True)
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
-    caller_phone = Column(String)
+    caller_phone = Column(EncryptedString)
+    caller_phone_hash = Column(String(64), nullable=True)
     call_datetime = Column(DateTime, index=True)
     call_duration_seconds = Column(Integer)
-    transcript = Column(Text)
+    transcript = Column(EncryptedString)  # May contain PHI
     call_outcome = Column(String)
     caller_age = Column(Integer)
     caller_gender = Column(String)
-    city = Column(String)
-    state = Column(String)
-    zip_code = Column(String)
+    city = Column(EncryptedString)
+    state = Column(String)  # NOT encrypted (needed for geo aggregations)
+    zip_code = Column(EncryptedString)
     campaign_id = Column(BigInteger, index=True)
     ad_group_id = Column(BigInteger, index=True)
     keyword = Column(String)
@@ -1256,9 +1266,13 @@ class Prospect(Base):
 
     # Google Places data
     place_id = Column(String(255), nullable=False, index=True)  # Google Place ID
-    name = Column(String(500), nullable=False)
-    formatted_address = Column(String(1000), nullable=True)
-    phone = Column(String(50), nullable=True)
+    name = Column(EncryptedString, nullable=False)
+    formatted_address = Column(EncryptedString, nullable=True)
+    phone = Column(EncryptedString, nullable=True)
+
+    # HMAC-SHA256 hash columns for search
+    phone_hash = Column(String(64), nullable=True)
+    name_hash = Column(String(64), nullable=True)
     website = Column(String(1000), nullable=True)  # NULL = no website (hot lead!)
     has_website = Column(Boolean, default=False, index=True)
 
@@ -1422,7 +1436,8 @@ class GoogleAdsChangeEvent(Base):
     asset_resource_name = Column(String(500), nullable=False)
     change_resource_type = Column(String(100), nullable=False, index=True)
     resource_change_operation = Column(String(50), nullable=False, index=True)
-    user_email = Column(String(255), nullable=True, index=True)
+    user_email = Column(EncryptedString, nullable=True)
+    user_email_hash = Column(String(64), nullable=True, index=True)
     client_type = Column(String(100), nullable=True)
     changed_fields = Column(JSONB, nullable=True)
     old_resource_json = Column(JSONB, nullable=True)
@@ -2013,10 +2028,10 @@ class PowerDialerLead(Base):
     campaign_name = Column(String(500), nullable=True)
     form_name = Column(String(500), nullable=True)
 
-    # Contact information
-    full_name = Column(String(500), nullable=True)
-    phone_number = Column(String(50), nullable=False, index=True)  # Normalized E.164 format
-    phone_raw = Column(String(100), nullable=True)                 # Original format from sheet (with p: prefix)
+    # Contact information — encrypted at rest
+    full_name = Column(EncryptedString, nullable=True)
+    phone_number = Column(EncryptedString, nullable=False, index=True)  # Normalized E.164 format
+    phone_raw = Column(EncryptedString, nullable=True)                 # Original format from sheet (with p: prefix)
 
     # Location
     state = Column(String(50), nullable=True, index=True)  # Normalized to 2-letter code when possible
@@ -2084,38 +2099,38 @@ class PowerDialerLead(Base):
     # CRM Enhancement Fields (for full lead management like Google Ads leads)
     # =========================================================================
 
-    # Contact Information
-    contact_name = Column(String(255), nullable=True)
-    contact_phone = Column(String(50), nullable=True)
-    contact_email = Column(String(255), nullable=True)
-    contact_address = Column(Text, nullable=True)
-    contact_city = Column(String(100), nullable=True)
-    contact_state = Column(String(50), nullable=True)
-    contact_zip = Column(String(20), nullable=True)
+    # Contact Information — encrypted at rest
+    contact_name = Column(EncryptedString, nullable=True)
+    contact_phone = Column(EncryptedString, nullable=True)
+    contact_email = Column(EncryptedString, nullable=True)
+    contact_address = Column(EncryptedString, nullable=True)
+    contact_city = Column(EncryptedString, nullable=True)
+    contact_state = Column(String(50), nullable=True)  # NOT encrypted (needed for geo queries)
+    contact_zip = Column(EncryptedString, nullable=True)
 
-    # Patient Information
-    patient_name = Column(String(255), nullable=True)
-    patient_dob = Column(Date, nullable=True)
+    # Patient Information — encrypted at rest
+    patient_name = Column(EncryptedString, nullable=True)
+    patient_dob = Column(EncryptedDate, nullable=True)
     patient_gender = Column(String(50), nullable=True)
     patient_age = Column(Integer, nullable=True)
     caller_is_patient = Column(Boolean, default=False, nullable=True)
 
-    # Emergency Contacts
-    ec1_name = Column(String(255), nullable=True)
-    ec1_phone = Column(String(50), nullable=True)
-    ec1_email = Column(String(255), nullable=True)
+    # Emergency Contacts — encrypted at rest
+    ec1_name = Column(EncryptedString, nullable=True)
+    ec1_phone = Column(EncryptedString, nullable=True)
+    ec1_email = Column(EncryptedString, nullable=True)
     ec1_relationship = Column(String(100), nullable=True)
-    ec2_name = Column(String(255), nullable=True)
-    ec2_phone = Column(String(50), nullable=True)
-    ec2_email = Column(String(255), nullable=True)
+    ec2_name = Column(EncryptedString, nullable=True)
+    ec2_phone = Column(EncryptedString, nullable=True)
+    ec2_email = Column(EncryptedString, nullable=True)
     ec2_relationship = Column(String(100), nullable=True)
 
-    # Insurance Information
+    # Insurance Information — encrypted at rest
     insurance_name = Column(String(255), nullable=True)
-    policy_number = Column(String(100), nullable=True)
-    group_id = Column(String(100), nullable=True)
-    primary_subscriber = Column(String(100), nullable=True)
-    subscriber_dob = Column(Date, nullable=True)
+    policy_number = Column(EncryptedString, nullable=True)
+    group_id = Column(EncryptedString, nullable=True)
+    primary_subscriber = Column(EncryptedString, nullable=True)
+    subscriber_dob = Column(EncryptedDate, nullable=True)
     verify_tx_link = Column(String(500), nullable=True)
 
     # VOB Per-Facility Checkboxes
@@ -2215,15 +2230,23 @@ class PowerDialerLead(Base):
     salesforce_link_source = Column(String(20), nullable=True)  # How SF ID was obtained (new)
     salesforce_sync_attempted_at = Column(DateTime(timezone=True), nullable=True, index=True)  # First sync attempt time (for retry logic)
 
+    # HMAC-SHA256 hash columns for exact-match search on encrypted PII
+    phone_number_hash = Column(String(64), nullable=True)
+    phone_raw_hash = Column(String(64), nullable=True)
+    contact_email_hash = Column(String(64), nullable=True)
+
     __table_args__ = (
         # Unique constraint for deduplication (same lead from same form)
         UniqueConstraint('meta_lead_id', 'form_id', name='uq_power_dialer_lead_source'),
         # Composite indexes for common queries
-        Index('ix_power_dialer_lead_phone_facility', 'phone_number', 'facility_name'),
+        Index('ix_pdl_phone_hash_facility', 'phone_number_hash', 'facility_name'),
         Index('ix_power_dialer_lead_status_created', 'dialer_status', 'created_at'),
         Index('ix_power_dialer_lead_sheet_status', 'sheet_name', 'dialer_status'),
         Index('ix_power_dialer_lead_assigned_rep', 'assigned_rep_id', 'dialer_status'),
         Index('ix_power_dialer_lead_keep_age', 'keep_in_dialer', 'created_at', 'dialer_status'),
+        Index('ix_pdl_phone_number_hash', 'phone_number_hash'),
+        Index('ix_pdl_phone_raw_hash', 'phone_raw_hash'),
+        Index('ix_pdl_contact_email_hash', 'contact_email_hash'),
     )
 
 
@@ -2665,25 +2688,33 @@ class BenPatient(Base):
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     lead_id = Column(String(36), nullable=True, index=True)  # FK to CRM leads (optional)
 
-    # Demographics (required for eligibility check)
-    first_name = Column(String(100), nullable=False)
-    last_name = Column(String(100), nullable=False)
-    date_of_birth = Column(Date, nullable=False)
+    # Demographics (required for eligibility check) — encrypted at rest
+    first_name = Column(EncryptedString, nullable=False)
+    last_name = Column(EncryptedString, nullable=False)
+    date_of_birth = Column(EncryptedDate, nullable=False)
     gender = Column(String(10), nullable=True)  # M, F, U
 
-    # Optional identifiers
-    ssn_last_four = Column(String(4), nullable=True)  # Last 4 of SSN
+    # Optional identifiers — encrypted at rest
+    ssn_last_four = Column(EncryptedString, nullable=True)  # Last 4 of SSN
 
-    # Contact info
-    phone = Column(String(20), nullable=True)
-    email = Column(String(255), nullable=True)
+    # Contact info — encrypted at rest
+    phone = Column(EncryptedString, nullable=True)
+    email = Column(EncryptedString, nullable=True)
 
-    # Address
-    address_line1 = Column(String(255), nullable=True)
-    address_line2 = Column(String(255), nullable=True)
-    city = Column(String(100), nullable=True)
-    state = Column(String(2), nullable=True)  # State code (e.g., "FL")
-    zip_code = Column(String(10), nullable=True)
+    # Address — encrypted at rest
+    address_line1 = Column(EncryptedString, nullable=True)
+    address_line2 = Column(EncryptedString, nullable=True)
+    city = Column(EncryptedString, nullable=True)
+    state = Column(String(2), nullable=True)  # State code (e.g., "FL") — NOT encrypted (needed for geo queries)
+    zip_code = Column(EncryptedString, nullable=True)
+
+    # HMAC-SHA256 hash columns for exact-match search
+    first_name_hash = Column(String(64), nullable=True)
+    last_name_hash = Column(String(64), nullable=True)
+    dob_hash = Column(String(64), nullable=True)
+    phone_hash = Column(String(64), nullable=True)
+    email_hash = Column(String(64), nullable=True)
+    ssn_last_four_hash = Column(String(64), nullable=True)
 
     # Metadata
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
@@ -2695,8 +2726,10 @@ class BenPatient(Base):
     eligibility_checks = relationship("BenEligibilityCheck", back_populates="patient", cascade="all, delete-orphan")
 
     __table_args__ = (
-        Index('ix_ben_patient_name', 'last_name', 'first_name'),
-        Index('ix_ben_patient_dob', 'date_of_birth'),
+        Index('ix_ben_patient_first_name_hash', 'first_name_hash'),
+        Index('ix_ben_patient_last_name_hash', 'last_name_hash'),
+        Index('ix_ben_patient_phone_hash', 'phone_hash'),
+        Index('ix_ben_patient_email_hash', 'email_hash'),
     )
 
 
@@ -2712,17 +2745,17 @@ class BenInsurancePolicy(Base):
     payer_id = Column(String(50), ForeignKey('ben_payers.id'), nullable=True)  # Stedi payer ID
     payer_name = Column(String(255), nullable=False)  # Insurance company name
 
-    # Card info (as written on insurance card)
-    member_id = Column(String(100), nullable=False)  # Member/subscriber ID
-    group_number = Column(String(100), nullable=True)
+    # Card info (as written on insurance card) — encrypted at rest
+    member_id = Column(EncryptedString, nullable=False)  # Member/subscriber ID
+    group_number = Column(EncryptedString, nullable=True)
     plan_name = Column(String(255), nullable=True)
     plan_type = Column(String(50), nullable=True)  # PPO, HMO, EPO, POS, etc.
 
-    # Subscriber info (if patient is dependent)
+    # Subscriber info (if patient is dependent) — encrypted at rest
     subscriber_relationship = Column(String(20), default='self')  # self, spouse, child, other
-    subscriber_first_name = Column(String(100), nullable=True)
-    subscriber_last_name = Column(String(100), nullable=True)
-    subscriber_dob = Column(Date, nullable=True)
+    subscriber_first_name = Column(EncryptedString, nullable=True)
+    subscriber_last_name = Column(EncryptedString, nullable=True)
+    subscriber_dob = Column(EncryptedDate, nullable=True)
 
     # Policy dates
     policy_start_date = Column(Date, nullable=True)
@@ -2730,6 +2763,9 @@ class BenInsurancePolicy(Base):
 
     # Priority
     is_primary = Column(Boolean, default=True)  # Primary vs secondary insurance
+
+    # HMAC-SHA256 hash column for exact-match search
+    member_id_hash = Column(String(64), nullable=True)
 
     # Metadata
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -2742,7 +2778,7 @@ class BenInsurancePolicy(Base):
 
     __table_args__ = (
         Index('ix_ben_policy_payer', 'payer_id'),
-        Index('ix_ben_policy_member', 'member_id'),
+        Index('ix_ben_policy_member_hash', 'member_id_hash'),
     )
 
 
@@ -2776,9 +2812,9 @@ class BenEligibilityCheck(Base):
     stedi_eligibility_search_id = Column(String(255), nullable=True, index=True)
     stedi_trace_id = Column(String(255), nullable=True)
 
-    # Raw request/response (never lose data)
-    request_payload = Column(JSONB, nullable=True)  # Raw 270 request JSON
-    response_payload = Column(JSONB, nullable=True)  # Raw 271 response JSON
+    # Raw request/response (never lose data) — encrypted at rest
+    request_payload = Column(EncryptedJSON, nullable=True)  # Raw 270 request JSON
+    response_payload = Column(EncryptedJSON, nullable=True)  # Raw 271 response JSON
 
     # Status
     status = Column(String(20), nullable=False, default='pending', index=True)  # pending, success, error, timeout
@@ -2797,20 +2833,20 @@ class BenEligibilityCheck(Base):
     plan_begin_date = Column(Date, nullable=True)
     plan_end_date = Column(Date, nullable=True)
 
-    # Subscriber info from response
-    subscriber_name = Column(String(255), nullable=True)
-    subscriber_member_id = Column(String(100), nullable=True)
+    # Subscriber info from response — encrypted at rest
+    subscriber_name = Column(EncryptedString, nullable=True)
+    subscriber_member_id = Column(EncryptedString, nullable=True)
     subscriber_group_number = Column(String(100), nullable=True)
     subscriber_address = Column(JSONB, nullable=True)
-    subscriber_dob_from_response = Column(Date, nullable=True)
+    subscriber_dob_from_response = Column(EncryptedDate, nullable=True)
     subscriber_gender_from_response = Column(String(10), nullable=True)
-    subscriber_phone = Column(String(30), nullable=True)  # Phone from 271 response
-    subscriber_email = Column(String(255), nullable=True)  # Email from 271 response
+    subscriber_phone = Column(EncryptedString, nullable=True)  # Phone from 271 response
+    subscriber_email = Column(EncryptedString, nullable=True)  # Email from 271 response
 
-    # Dependent info
-    dependent_name = Column(String(255), nullable=True)
+    # Dependent info — encrypted at rest
+    dependent_name = Column(EncryptedString, nullable=True)
     dependent_relationship = Column(String(50), nullable=True)
-    dependent_dob_from_response = Column(Date, nullable=True)
+    dependent_dob_from_response = Column(EncryptedDate, nullable=True)
 
     # Payer info from response
     payer_name_from_response = Column(String(255), nullable=True)
@@ -3883,11 +3919,11 @@ class OrganizationSalesforceLead(Base):
     salesforce_id = Column(String(18), nullable=False)
     is_deleted = Column(Boolean, default=False)
 
-    # Name fields
+    # Name fields — encrypted at rest
     salutation = Column(String(50))
-    first_name = Column(String(100))
-    last_name = Column(String(100))
-    name = Column(String(255))
+    first_name = Column(EncryptedString)
+    last_name = Column(EncryptedString)
+    name = Column(EncryptedString)
     title = Column(String(255))
 
     # Company info
@@ -3896,18 +3932,23 @@ class OrganizationSalesforceLead(Base):
     annual_revenue = Column(Float)
     number_of_employees = Column(Integer)
 
-    # Contact info
-    email = Column(String(255))
-    phone = Column(String(50))
-    mobile_phone = Column(String(50))
-    fax = Column(String(50))
+    # Contact info — encrypted at rest
+    email = Column(EncryptedString)
+    phone = Column(EncryptedString)
+    mobile_phone = Column(EncryptedString)
+    fax = Column(EncryptedString)
     website = Column(String(255))
 
-    # Address
-    street = Column(Text)
-    city = Column(String(100))
-    state = Column(String(100))
-    postal_code = Column(String(50))
+    # HMAC-SHA256 hash columns for search
+    email_hash = Column(String(64), nullable=True)
+    phone_hash = Column(String(64), nullable=True)
+    name_hash = Column(String(64), nullable=True)
+
+    # Address — encrypted at rest
+    street = Column(EncryptedString)
+    city = Column(EncryptedString)
+    state = Column(String(100))  # NOT encrypted (geo queries)
+    postal_code = Column(EncryptedString)
     country = Column(String(100))
 
     # Lead status and source
@@ -3977,11 +4018,11 @@ class OrganizationSalesforceContact(Base):
     salesforce_id = Column(String(18), nullable=False)
     is_deleted = Column(Boolean, default=False)
 
-    # Name fields
+    # Name fields — encrypted at rest
     salutation = Column(String(50))
-    first_name = Column(String(100))
-    last_name = Column(String(100))
-    name = Column(String(255))
+    first_name = Column(EncryptedString)
+    last_name = Column(EncryptedString)
+    name = Column(EncryptedString)
     title = Column(String(255))
     department = Column(String(255))
 
@@ -3989,32 +4030,37 @@ class OrganizationSalesforceContact(Base):
     account_id = Column(String(18))
     account_name = Column(String(255))
 
-    # Contact info
-    email = Column(String(255))
-    phone = Column(String(50))
-    mobile_phone = Column(String(50))
-    home_phone = Column(String(50))
-    other_phone = Column(String(50))
-    fax = Column(String(50))
-    assistant_name = Column(String(100))
-    assistant_phone = Column(String(50))
+    # Contact info — encrypted at rest
+    email = Column(EncryptedString)
+    phone = Column(EncryptedString)
+    mobile_phone = Column(EncryptedString)
+    home_phone = Column(EncryptedString)
+    other_phone = Column(EncryptedString)
+    fax = Column(EncryptedString)
+    assistant_name = Column(EncryptedString)
+    assistant_phone = Column(EncryptedString)
 
-    # Mailing address
-    mailing_street = Column(Text)
-    mailing_city = Column(String(100))
-    mailing_state = Column(String(100))
-    mailing_postal_code = Column(String(50))
+    # HMAC-SHA256 hash columns for search
+    email_hash = Column(String(64), nullable=True)
+    phone_hash = Column(String(64), nullable=True)
+    name_hash = Column(String(64), nullable=True)
+
+    # Mailing address — encrypted at rest
+    mailing_street = Column(EncryptedString)
+    mailing_city = Column(EncryptedString)
+    mailing_state = Column(String(100))  # NOT encrypted (geo queries)
+    mailing_postal_code = Column(EncryptedString)
     mailing_country = Column(String(100))
 
-    # Other address
-    other_street = Column(Text)
-    other_city = Column(String(100))
-    other_state = Column(String(100))
-    other_postal_code = Column(String(50))
+    # Other address — encrypted at rest
+    other_street = Column(EncryptedString)
+    other_city = Column(EncryptedString)
+    other_state = Column(String(100))  # NOT encrypted
+    other_postal_code = Column(EncryptedString)
     other_country = Column(String(100))
 
-    # Additional
-    birthdate = Column(DateTime(timezone=True))
+    # Additional — encrypted at rest
+    birthdate = Column(EncryptedDate)
     description = Column(Text)
     lead_source = Column(String(255))
     reports_to_id = Column(String(18))

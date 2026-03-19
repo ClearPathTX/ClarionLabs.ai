@@ -112,9 +112,6 @@ def main():
                 from app.workers.mac_mini_polling_tasks import send_welcome_message
                 send_welcome_message.delay(
                     lead_id=lead.id,
-                    phone_number=phone,
-                    full_name=None,
-                    facility_name=FACILITY_NAME,
                     organization_id=ORGANIZATION_ID,
                 )
                 print(f"         -> Welcome message queued for lead #{lead.id}")

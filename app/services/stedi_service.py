@@ -1845,7 +1845,8 @@ class StediService:
                 "postalCode": address.get("zip", ""),
             }
 
-        logger.info(f"Insurance discovery: {first_name} {last_name}, DOB: {date_of_birth}")
+        from app.core.pii_masking import mask_name, mask_dob
+        logger.info(f"Insurance discovery: {mask_name(first_name)} {mask_name(last_name)}, DOB: {mask_dob(date_of_birth)}")
 
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.post(

@@ -72,14 +72,15 @@ def store_pending_transfer(
 
     _cleanup_expired()
 
+    from app.core.pii_masking import mask_phone, mask_name
     sys.stderr.write(
-        f"[CTM] Stored pending transfer: from={normalized}, "
-        f"lead={lead_name} ({lead_phone}), facility={facility}\n"
+        f"[CTM] Stored pending transfer: from={mask_phone(normalized)}, "
+        f"lead={mask_name(lead_name)} ({mask_phone(lead_phone)}), facility={facility}\n"
     )
     sys.stderr.flush()
     logger.info(
-        f"[CTM] Stored pending transfer: from={normalized}, "
-        f"lead={lead_name} ({lead_phone}), facility={facility}"
+        f"[CTM] Stored pending transfer: from={mask_phone(normalized)}, "
+        f"lead={mask_name(lead_name)} ({mask_phone(lead_phone)}), facility={facility}"
     )
 
 
@@ -94,15 +95,16 @@ def match_transfer(caller_number: str) -> Optional[PendingTransfer]:
         age = now - transfer.timestamp
         if age <= MATCH_WINDOW:
             transfer.matched = True
+            from app.core.pii_masking import mask_phone, mask_name
             sys.stderr.write(
-                f"[CTM] Matched transfer: from={normalized} -> "
-                f"lead={transfer.lead_name} ({transfer.lead_phone}), "
+                f"[CTM] Matched transfer: from={mask_phone(normalized)} -> "
+                f"lead={mask_name(transfer.lead_name)} ({mask_phone(transfer.lead_phone)}), "
                 f"age={age:.1f}s\n"
             )
             sys.stderr.flush()
             logger.info(
-                f"[CTM] Matched transfer: from={normalized} -> "
-                f"lead={transfer.lead_name} ({transfer.lead_phone}), "
+                f"[CTM] Matched transfer: from={mask_phone(normalized)} -> "
+                f"lead={mask_name(transfer.lead_name)} ({mask_phone(transfer.lead_phone)}), "
                 f"age={age:.1f}s"
             )
             return transfer

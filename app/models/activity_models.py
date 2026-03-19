@@ -199,9 +199,9 @@ class SecurityEvent(Base):
             ip_address=ip_address,
             user_agent=user_agent,
             endpoint="/auth/login",
-            description=f"Failed login attempt #{attempt_count}" + (f" for {email}" if email else ""),
+            description=f"Failed login attempt #{attempt_count}" + (f" for user_id={user_id}" if user_id else ""),
             event_metadata={
-                "email": email,
+                "user_id": user_id,
                 "attempt_count": attempt_count,
             }
         )

@@ -152,14 +152,22 @@ if os.getenv("ENABLE_INTERNAL_METRICS", "false").lower() in ("true", "1"):
 
 
 @app.on_event("startup")
-async def startup_encryption_check():
-    """Validate OAuth encryption key is configured in production."""
+async def startup_encryption_checks():
+    """Validate encryption keys are configured in production."""
     try:
         from app.core.encryption import require_encryption_in_production
         require_encryption_in_production()
         logger.info("[STARTUP] OAuth encryption configuration validated")
     except RuntimeError as e:
         logger.critical(f"[STARTUP] OAuth encryption check FAILED: {e}")
+        raise
+
+    try:
+        from app.core.pii_encryption import require_pii_encryption_in_production
+        require_pii_encryption_in_production()
+        logger.info("[STARTUP] PII encryption configuration validated")
+    except RuntimeError as e:
+        logger.critical(f"[STARTUP] PII encryption check FAILED: {e}")
         raise
 
 
