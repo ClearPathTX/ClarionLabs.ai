@@ -258,7 +258,9 @@ class Settings(BaseSettings):
     # META (FACEBOOK) ADS OAUTH - For SaaS Client Onboarding
     # ==========================================================================
     # Create app at: https://developers.facebook.com/apps
-    # Required permissions: ads_read, ads_management, business_management
+    # Required permissions: ads_read, ads_management, business_management,
+    #   leads_retrieval, pages_read_engagement, pages_manage_metadata
+    # leads_retrieval + pages_read_engagement + pages_manage_metadata require Advanced Access
     # ==========================================================================
     META_APP_ID: Optional[str] = os.getenv("META_APP_ID")
     META_APP_SECRET: Optional[str] = os.getenv("META_APP_SECRET")
@@ -266,11 +268,13 @@ class Settings(BaseSettings):
         "META_OAUTH_REDIRECT_URI",
         "https://api.clarionlabs.ai/api/saas/oauth/meta-ads/callback"
     )
-    # Scopes for Meta Ads API access
+    # Scopes for Meta Ads API access + lead retrieval
     META_OAUTH_SCOPES: str = os.getenv(
         "META_OAUTH_SCOPES",
-        "ads_read,ads_management,business_management"
+        "ads_read,ads_management,business_management,leads_retrieval,pages_read_engagement,pages_manage_metadata"
     )
+    # Webhook verify token for Meta leadgen subscriptions
+    META_WEBHOOK_VERIFY_TOKEN: Optional[str] = os.getenv("META_WEBHOOK_VERIFY_TOKEN")
 
     # ==========================================================================
     # SALESFORCE OAUTH - For SaaS Client Onboarding

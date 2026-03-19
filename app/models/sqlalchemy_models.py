@@ -3477,6 +3477,8 @@ class Organization(Base):
     billing_events = relationship("OrganizationBillingEvent", back_populates="organization", cascade="all, delete-orphan")
     data_sync_jobs = relationship("DataSyncJob", back_populates="organization", cascade="all, delete-orphan")
     invitations = relationship("OrganizationInvitation", back_populates="organization", cascade="all, delete-orphan")
+    meta_pages = relationship("OrganizationMetaPage", back_populates="organization", cascade="all, delete-orphan")
+    meta_leads = relationship("OrganizationMetaLead", back_populates="organization", cascade="all, delete-orphan")
 
     __table_args__ = (
         Index('ix_organization_status', 'status'),
@@ -3754,6 +3756,7 @@ class OrganizationOAuthConnection(Base):
     google_ads_accounts = relationship("OrganizationGoogleAdsAccount", back_populates="oauth_connection", foreign_keys="[OrganizationGoogleAdsAccount.oauth_connection_id]")
     meta_ads_accounts = relationship("OrganizationMetaAdsAccount", back_populates="oauth_connection", foreign_keys="[OrganizationMetaAdsAccount.oauth_connection_id]")
     ga4_accounts = relationship("OrganizationGA4Account", back_populates="oauth_connection", foreign_keys="[OrganizationGA4Account.oauth_connection_id]")
+    meta_pages = relationship("OrganizationMetaPage", back_populates="oauth_connection", foreign_keys="[OrganizationMetaPage.oauth_connection_id]")
 
     __table_args__ = (
         UniqueConstraint('organization_id', 'service', 'account_id', name='uix_org_oauth_service_account'),
@@ -4650,3 +4653,149 @@ class MLPredictionLog(Base):
 
     def __repr__(self):
         return f"<MLPredictionLog(id={self.id}, version_id={self.model_version_id}, pred={self.prediction_value})>"
+
+
+# =============================================================================
+# ORGANIZATION META PAGES (Facebook Pages connected for lead retrieval)
+# =============================================================================
+
+class OrganizationMetaPage(Base):
+    """
+    Facebook Pages connected by an organization for Meta Lead retrieval.
+
+    Bridges webhook events (which arrive with a page_id) to the owning
+    organization. Each page stores its own encrypted page access token
+    and webhook subscription status.
+    """
+    __tablename__ = "organization_meta_pages"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    oauth_connection_id = Column(String(36), ForeignKey("organization_oauth_connections.id", ondelete="SET NULL"), nullable=True, index=True)
+
+    # Facebook Page identifiers
+    page_id = Column(String(50), nullable=False)
+    page_name = Column(String(255), nullable=True)
+
+    # Page-specific access token (encrypted at rest using Fernet)
+    page_access_token_encrypted = Column(Text, nullable=True)
+
+    # Connection status
+    is_active = Column(Boolean, default=True)
+    is_subscribed = Column(Boolean, default=False)  # Whether leadgen webhook subscription is active
+    subscription_error = Column(Text, nullable=True)
+
+    # Tracking
+    connected_at = Column(DateTime, default=datetime.utcnow)
+    last_lead_received_at = Column(DateTime, nullable=True)
+    leads_count = Column(Integer, default=0)
+
+    # Relationships
+    organization = relationship("Organization", back_populates="meta_pages")
+    oauth_connection = relationship("OrganizationOAuthConnection", back_populates="meta_pages", foreign_keys=[oauth_connection_id])
+    meta_leads = relationship("OrganizationMetaLead", back_populates="page", foreign_keys="[OrganizationMetaLead.page_id_ref]")
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'page_id', name='uq_org_meta_page'),
+        Index('ix_meta_page_page_id', 'page_id'),  # Critical for webhook lookup across all orgs
+    )
+
+    def set_page_access_token(self, token: str) -> None:
+        """Set the page access token with encryption."""
+        from app.core.encryption import encrypt_token
+        self.page_access_token_encrypted = encrypt_token(token) if token else None
+
+    def get_page_access_token(self):
+        """Get the decrypted page access token."""
+        if not self.page_access_token_encrypted:
+            return None
+        from app.core.encryption import decrypt_token
+        return decrypt_token(self.page_access_token_encrypted)
+
+    def __repr__(self):
+        return f"<OrganizationMetaPage(org={self.organization_id}, page_id={self.page_id}, subscribed={self.is_subscribed})>"
+
+
+# =============================================================================
+# ORGANIZATION META LEADS (Leads from Facebook Lead Ads via webhooks)
+# =============================================================================
+
+class OrganizationMetaLead(Base):
+    """
+    Clean CRM-style table for Meta (Facebook) leads retrieved via webhooks.
+
+    Decoupled from the PowerDialerLead table — no dialer-specific fields.
+    Leads can be promoted to the dialer via a separate action that copies
+    data into PowerDialerLead.
+    """
+    __tablename__ = "organization_meta_leads"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+
+    # Meta identifiers
+    meta_lead_id = Column(String(50), nullable=False, index=True)
+    form_id = Column(String(50), nullable=True, index=True)
+    page_id = Column(String(50), nullable=True, index=True)
+
+    # FK to organization_meta_pages for relationship
+    page_id_ref = Column(String(36), ForeignKey("organization_meta_pages.id", ondelete="SET NULL"), nullable=True)
+
+    # Ad attribution
+    ad_id = Column(String(50), nullable=True)
+    ad_name = Column(String(500), nullable=True)
+    adset_id = Column(String(50), nullable=True)
+    adset_name = Column(String(500), nullable=True)
+    campaign_id = Column(String(50), nullable=True)
+    campaign_name = Column(String(500), nullable=True)
+    form_name = Column(String(500), nullable=True)
+
+    # Contact info (encrypted at rest)
+    full_name = Column(EncryptedString, nullable=True)
+    first_name = Column(EncryptedString, nullable=True)
+    last_name = Column(EncryptedString, nullable=True)
+    email = Column(EncryptedString, nullable=True)
+    phone_number = Column(EncryptedString, nullable=True)  # Normalized E.164
+    phone_raw = Column(EncryptedString, nullable=True)      # Original format
+
+    # PII hashes for dedup/search without decryption
+    phone_number_hash = Column(String(64), nullable=True, index=True)
+    email_hash = Column(String(64), nullable=True, index=True)
+
+    # Location
+    city = Column(String(100), nullable=True)
+    state = Column(String(50), nullable=True, index=True)
+    zip_code = Column(String(20), nullable=True)
+    country = Column(String(50), nullable=True)
+
+    # Form responses (custom questions beyond standard fields)
+    form_responses = Column(JSONB, nullable=True)
+
+    # Meta metadata
+    platform = Column(String(20), nullable=True)  # 'fb' or 'ig'
+    is_organic = Column(Boolean, default=False)
+    created_time = Column(DateTime(timezone=True), nullable=True)  # Lead creation time from Meta
+
+    # Status: new, contacted, qualified, promoted, archived
+    status = Column(String(50), default='new', nullable=False, index=True)
+
+    # Promotion to dialer
+    promoted_to_dialer_at = Column(DateTime, nullable=True)
+    promoted_lead_id = Column(Integer, nullable=True)  # ID in power_dialer_leads if promoted
+
+    # Timestamps
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    organization = relationship("Organization", back_populates="meta_leads")
+    page = relationship("OrganizationMetaPage", back_populates="meta_leads", foreign_keys=[page_id_ref])
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'meta_lead_id', name='uq_org_meta_lead_id'),
+        Index('ix_org_meta_leads_org_status', 'organization_id', 'status'),
+        Index('ix_org_meta_leads_org_created', 'organization_id', 'created_at'),
+    )
+
+    def __repr__(self):
+        return f"<OrganizationMetaLead(id={self.id}, org={self.organization_id}, meta_lead_id={self.meta_lead_id}, status={self.status})>"
