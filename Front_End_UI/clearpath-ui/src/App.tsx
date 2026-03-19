@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import ErrorBoundary from './components/ErrorBoundary'
 import { ToastProvider } from './components/ui/Toast'
 import { ProtectedRoute } from './components/ProtectedRoute'
@@ -37,6 +37,9 @@ import { SMSInbox } from './pages/SMSInbox'
 import { AdminSyncDashboard } from './pages/AdminSyncDashboard'
 import { MessengerInbox } from './pages/MessengerInbox'
 import { LiveCallCoach } from './pages/LiveCallCoach'
+import { SynthReport } from './pages/SynthReport'
+import { CtmPhoneWidget } from './components/CtmPhoneWidget'
+import { HelpWidget } from './components/saas/HelpWidget'
 import { MLVersioning } from './pages/MLVersioning'
 import { authApi } from './services/authApi'
 
@@ -60,6 +63,23 @@ import { SaaSVerifyEmail } from './pages/saas/SaaSVerifyEmail'
 import { PrivacyPolicy } from './pages/PrivacyPolicy'
 import { SaaSProtectedRoute } from './components/saas/SaaSProtectedRoute'
 import { SaaSAdminRoute } from './components/saas/SaaSAdminRoute'
+
+const CtmPhoneWidgetGlobal = () => {
+  const location = useLocation()
+  if (location.pathname === '/live-coach') return null
+  if (location.pathname.startsWith('/saas/')) return null
+  if (!authApi.isAuthenticated()) return null
+  if (!authApi.isRep() && !authApi.isRepAdmin() && !authApi.isAdmin()) return null
+  return <CtmPhoneWidget />
+}
+
+const HelpWidgetGlobal = () => {
+  const location = useLocation()
+  // Already rendered by SaaSProtectedRoute on /saas/* routes
+  if (location.pathname.startsWith('/saas/')) return null
+  if (!authApi.isAuthenticated()) return null
+  return <HelpWidget />
+}
 
 // Route guard: Blocks reps from admin-only pages (used inside ProtectedRoute)
 // Allows rep_admin users to access admin pages
@@ -146,6 +166,9 @@ function App() {
         {/* Live Call Coach - real-time AI coaching during CTM calls */}
         <Route path="/live-coach" element={<ProtectedRoute><MediaGeneratorGuard><LiveCallCoach /></MediaGeneratorGuard></ProtectedRoute>} />
 
+        {/* SynthReport - Unified Performance Dashboard (accessible to clients) */}
+        <Route path="/synth-report" element={<ProtectedRoute><MediaGeneratorGuard><SynthReport /></MediaGeneratorGuard></ProtectedRoute>} />
+
         {/* SMS Inbox - SendBlue messaging for Meta leads (accessible to all reps) */}
         <Route path="/sms-inbox" element={<ProtectedRoute><MediaGeneratorGuard><SMSInbox /></MediaGeneratorGuard></ProtectedRoute>} />
 
@@ -184,6 +207,7 @@ function App() {
         <Route path="/saas/campaign/:campaignId" element={<SaaSProtectedRoute><CampaignDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/meta" element={<SaaSProtectedRoute><SaaSMetaDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/sync" element={<SaaSProtectedRoute><SaaSSyncDashboard /></SaaSProtectedRoute>} />
+        <Route path="/saas/synth-report" element={<SaaSProtectedRoute><SynthReport /></SaaSProtectedRoute>} />
         <Route path="/saas/team" element={<SaaSProtectedRoute><SaaSAdminRoute><SaaSTeamManagement /></SaaSAdminRoute></SaaSProtectedRoute>} />
         <Route path="/saas/usage" element={<SaaSProtectedRoute><SaaSUsageDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/admin" element={<SaaSProtectedRoute><SaaSAdminRoute><SaaSAdminConsole /></SaaSAdminRoute></SaaSProtectedRoute>} />
@@ -194,6 +218,8 @@ function App() {
         {/* Fallback - redirect to login */}
         <Route path="*" element={<Navigate to="/login" replace />} />
           </Routes>
+          <CtmPhoneWidgetGlobal />
+          <HelpWidgetGlobal />
         </BrowserRouter>
       </ToastProvider>
     </ErrorBoundary>
