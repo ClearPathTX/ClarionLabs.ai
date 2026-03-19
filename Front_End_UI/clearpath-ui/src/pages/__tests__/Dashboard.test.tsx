@@ -38,10 +38,10 @@ vi.mock('../../components/ui/Select', () => ({
 }))
 
 const mockKpis = {
-  leads: { value: 150, delta: 0.12, trend: [10, 12, 15, 18, 20] },
-  vob: { value: 80, delta: -0.05, trend: [8, 7, 9, 6, 8] },
-  admissions: { value: 40, delta: 0.08, trend: [3, 4, 5, 4, 6] },
-  click_to_lead_rate: { value: 3.5, delta: 0.02, trend: [3, 3.2, 3.5, 3.4, 3.5] },
+  conversions: { value: 150, delta: 0.12, trend: [10, 12, 15, 18, 20] },
+  impressions: { value: 31868, delta: 0.05, trend: [4000, 4200, 4500, 4800, 5000] },
+  clicks: { value: 2001, delta: -0.05, trend: [300, 280, 320, 310, 290] },
+  ctr: { value: 6.28, delta: 0.02, trend: [5.8, 6.0, 6.2, 6.1, 6.3] },
   cost_per_conversion: { value: 250.5, delta: -0.1, trend: [300, 280, 260, 255, 250] },
   roas: { value: 4.2, delta: 0.15, trend: [3.5, 3.8, 4.0, 4.1, 4.2] },
 }
@@ -184,12 +184,12 @@ describe('Dashboard page', () => {
     renderDashboard()
 
     await waitFor(() => {
-      expect(screen.getByText('Leads')).toBeInTheDocument()
-      expect(screen.getByText('Admissions')).toBeInTheDocument()
-      expect(screen.getByText('Click→Lead %')).toBeInTheDocument()
+      expect(screen.getByText('Conversions')).toBeInTheDocument()
+      expect(screen.getByText('Impressions')).toBeInTheDocument()
+      expect(screen.getByText('CTR')).toBeInTheDocument()
       expect(screen.getByText('Cost/Conv')).toBeInTheDocument()
-      // 'ROAS' and 'VOB' appear in both KPI cards and campaign table headers
-      expect(screen.getByText('150')).toBeInTheDocument() // leads value
+      // 'ROAS' and 'Clicks' appear in both KPI cards and campaign table headers
+      expect(screen.getByText('150')).toBeInTheDocument() // conversions value
     })
   })
 

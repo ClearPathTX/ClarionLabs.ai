@@ -12,6 +12,9 @@ export interface CampaignInfo {
   bid_strategy_type: string | null
   start_date: string | null
   optimization_score: number | null
+  serving_status: string | null
+  advertising_channel_type: string | null
+  target_roas: number | null
 }
 
 export interface CampaignKPIs {

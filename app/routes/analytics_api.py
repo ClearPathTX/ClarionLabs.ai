@@ -479,54 +479,51 @@ async def get_kpis(
                 return query.filter(model.campaign_id.in_(campaign_id_list))
             return query
 
-        # Consolidated CRM query: leads + VOB + admissions in one query (current period)
-        # Reduces 6 separate CRM queries to 2 using CASE expressions
-        crm_current_query = db.query(
-            func.count(CRMEnhancement.id).label('total_leads'),
-            func.count(case((CRMEnhancement.vob_verified == True, 1))).label('vob_count'),
-            func.count(case((CRMEnhancement.admitted == True, 1))).label('admissions_count'),
-        ).filter(
-            CRMEnhancement.organization_id == ctx.org_id,
-            CRMEnhancement.lead_created_at >= start_date,
-            CRMEnhancement.lead_created_at <= end_date
-        )
-        crm_current_query = add_campaign_filter(crm_current_query, CRMEnhancement)
-        crm_current = crm_current_query.first()
-
-        leads_current = crm_current.total_leads or 0
-        vob_current = crm_current.vob_count or 0
-        admissions_current = crm_current.admissions_count or 0
-
-        # Consolidated CRM query (previous period)
-        crm_prev_query = db.query(
-            func.count(CRMEnhancement.id).label('total_leads'),
-            func.count(case((CRMEnhancement.vob_verified == True, 1))).label('vob_count'),
-            func.count(case((CRMEnhancement.admitted == True, 1))).label('admissions_count'),
-        ).filter(
-            CRMEnhancement.organization_id == ctx.org_id,
-            CRMEnhancement.lead_created_at >= prev_start_date,
-            CRMEnhancement.lead_created_at < prev_end_date
-        )
-        crm_prev_query = add_campaign_filter(crm_prev_query, CRMEnhancement)
-        crm_prev = crm_prev_query.first()
-
-        leads_prev = crm_prev.total_leads or 0
-        vob_prev = crm_prev.vob_count or 0
-        admissions_prev = crm_prev.admissions_count or 0
-
-        # Consolidated CampaignPerformance: both periods in one query using CASE
-        # CPA = sum(cost_micros)/1e6 / sum(conversions) — never avg(cost_per_conversion).
+        # All KPIs from Google Ads data (campaign_performance) — no CRM dependency
+        # Single query covers both current and previous periods using CASE
         camp_both_query = db.query(
             # Current period
-            func.sum(case((CampaignPerformance.date >= start_date, CampaignPerformance.cost_micros), else_=0)).label('current_cost_micros'),
-            func.sum(case((CampaignPerformance.date >= start_date, CampaignPerformance.conversions), else_=0)).label('current_conversions'),
-            func.sum(case((CampaignPerformance.date >= start_date, CampaignPerformance.clicks), else_=0)).label('current_clicks'),
-            func.avg(case((CampaignPerformance.date >= start_date, CampaignPerformance.roas))).label('current_roas'),
+            func.sum(case((
+                CampaignPerformance.date >= start_date,
+                CampaignPerformance.impressions
+            ), else_=0)).label('current_impressions'),
+            func.sum(case((
+                CampaignPerformance.date >= start_date,
+                CampaignPerformance.clicks
+            ), else_=0)).label('current_clicks'),
+            func.sum(case((
+                CampaignPerformance.date >= start_date,
+                CampaignPerformance.conversions
+            ), else_=0)).label('current_conversions'),
+            func.sum(case((
+                CampaignPerformance.date >= start_date,
+                CampaignPerformance.cost_micros
+            ), else_=0)).label('current_cost_micros'),
+            func.avg(case((
+                CampaignPerformance.date >= start_date,
+                CampaignPerformance.roas
+            ))).label('current_roas'),
             # Previous period
-            func.sum(case((CampaignPerformance.date < start_date, CampaignPerformance.cost_micros), else_=0)).label('prev_cost_micros'),
-            func.sum(case((CampaignPerformance.date < start_date, CampaignPerformance.conversions), else_=0)).label('prev_conversions'),
-            func.sum(case((CampaignPerformance.date < start_date, CampaignPerformance.clicks), else_=0)).label('prev_clicks'),
-            func.avg(case((CampaignPerformance.date < start_date, CampaignPerformance.roas))).label('prev_roas'),
+            func.sum(case((
+                CampaignPerformance.date < start_date,
+                CampaignPerformance.impressions
+            ), else_=0)).label('prev_impressions'),
+            func.sum(case((
+                CampaignPerformance.date < start_date,
+                CampaignPerformance.clicks
+            ), else_=0)).label('prev_clicks'),
+            func.sum(case((
+                CampaignPerformance.date < start_date,
+                CampaignPerformance.conversions
+            ), else_=0)).label('prev_conversions'),
+            func.sum(case((
+                CampaignPerformance.date < start_date,
+                CampaignPerformance.cost_micros
+            ), else_=0)).label('prev_cost_micros'),
+            func.avg(case((
+                CampaignPerformance.date < start_date,
+                CampaignPerformance.roas
+            ))).label('prev_roas'),
         ).filter(
             CampaignPerformance.organization_id == ctx.org_id,
             CampaignPerformance.date >= prev_start_date,
@@ -535,38 +532,39 @@ async def get_kpis(
         camp_both_query = add_campaign_filter(camp_both_query, CampaignPerformance)
         camp_result = camp_both_query.first()
 
-        # Consolidated AdGroupPerformance: both periods in one query (clicks fallback)
-        ads_both_query = db.query(
-            func.sum(case((AdGroupPerformance.date >= start_date, AdGroupPerformance.clicks), else_=0)).label('current_clicks'),
-            func.sum(case((AdGroupPerformance.date < start_date, AdGroupPerformance.clicks), else_=0)).label('prev_clicks'),
-        ).filter(
-            AdGroupPerformance.organization_id == ctx.org_id,
-            AdGroupPerformance.date >= prev_start_date,
-            AdGroupPerformance.date <= end_date,
+        # Extract current period metrics
+        impressions_current = int(camp_result.current_impressions or 0) if camp_result else 0
+        clicks_current = int(camp_result.current_clicks or 0) if camp_result else 0
+        conversions_current = float(camp_result.current_conversions or 0) if camp_result else 0.0
+        spend_current = float(camp_result.current_cost_micros or 0) / 1_000_000 if camp_result else 0.0
+        roas = float(camp_result.current_roas or 0) if camp_result else 0.0
+
+        # Extract previous period metrics
+        impressions_prev = int(camp_result.prev_impressions or 0) if camp_result else 0
+        clicks_prev = int(camp_result.prev_clicks or 0) if camp_result else 0
+        conversions_prev = float(camp_result.prev_conversions or 0) if camp_result else 0.0
+        spend_prev = float(camp_result.prev_cost_micros or 0) / 1_000_000 if camp_result else 0.0
+        roas_prev = float(camp_result.prev_roas or 0) if camp_result else 0.0
+
+        # Calculated metrics
+        cost_per_conversion = (
+            spend_current / conversions_current
+            if conversions_current > 0 else 0.0
         )
-        ads_both_query = add_campaign_filter(ads_both_query, AdGroupPerformance)
-        ads_result = ads_both_query.first()
+        cost_per_conversion_prev = (
+            spend_prev / conversions_prev
+            if conversions_prev > 0 else 0.0
+        )
+        ctr_current = (
+            (clicks_current / impressions_current * 100)
+            if impressions_current > 0 else 0.0
+        )
+        ctr_prev = (
+            (clicks_prev / impressions_prev * 100)
+            if impressions_prev > 0 else 0.0
+        )
 
-        # Calculate metrics using correct formula: total_spend / total_conversions
-        _spend_current = float(camp_result.current_cost_micros or 0) / 1_000_000 if camp_result else 0.0
-        _conv_current = float(camp_result.current_conversions or 0) if camp_result else 0.0
-        cost_per_conversion = _spend_current / _conv_current if _conv_current > 0 else 0.0
-
-        _spend_prev = float(camp_result.prev_cost_micros or 0) / 1_000_000 if camp_result else 0.0
-        _conv_prev = float(camp_result.prev_conversions or 0) if camp_result else 0.0
-        cost_per_conversion_prev = _spend_prev / _conv_prev if _conv_prev > 0 else 0.0
-
-        roas = float(camp_result.current_roas or 0) if camp_result else 0
-        roas_prev = float(camp_result.prev_roas or 0) if camp_result else 0
-
-        # Clicks: prefer CampaignPerformance, fall back to AdGroupPerformance
-        total_clicks_current = int(camp_result.current_clicks or 0) if camp_result and camp_result.current_clicks else int(ads_result.current_clicks or 0) if ads_result else 0
-        click_to_lead_rate_current = (leads_current / total_clicks_current * 100) if total_clicks_current > 0 else 0.0
-
-        total_clicks_prev = int(camp_result.prev_clicks or 0) if camp_result and camp_result.prev_clicks else int(ads_result.prev_clicks or 0) if ads_result else 0
-        click_to_lead_rate_prev = (leads_prev / total_clicks_prev * 100) if total_clicks_prev > 0 else 0.0
-
-        # Get trend data (last 7 days) — batch queries instead of N+1 loop
+        # Get trend data (last 7 days) — batch query
         trend_days = min(days, 7)
         trend_start = end_date - timedelta(days=trend_days)
 
@@ -576,60 +574,40 @@ async def get_kpis(
             for i in range(trend_days)
         ]
 
-        # Single query: leads + vob + admissions grouped by day
-        crm_trend_query = db.query(
-            cast(CRMEnhancement.lead_created_at, Date).label('day'),
-            func.count(CRMEnhancement.id).label('leads'),
-            func.count(case((CRMEnhancement.vob_verified == True, 1))).label('vob'),
-            func.count(case((CRMEnhancement.admitted == True, 1))).label('admissions'),
-        ).filter(
-            CRMEnhancement.organization_id == ctx.org_id,
-            CRMEnhancement.lead_created_at >= trend_start,
-            CRMEnhancement.lead_created_at < end_date,
-        )
-        crm_trend_query = add_campaign_filter(crm_trend_query, CRMEnhancement)
-        crm_trend_rows = crm_trend_query.group_by(
-            cast(CRMEnhancement.lead_created_at, Date)
-        ).all()
-
-        # Index by date for O(1) lookup
-        crm_by_day = {row.day: row for row in crm_trend_rows}
-
-        trends = {
-            'leads': [float(crm_by_day[d].leads) if d in crm_by_day else 0.0 for d in trend_dates],
-            'vob': [float(crm_by_day[d].vob) if d in crm_by_day else 0.0 for d in trend_dates],
-            'admissions': [float(crm_by_day[d].admissions) if d in crm_by_day else 0.0 for d in trend_dates],
-        }
-
-        # Single query: ads metrics grouped by day from CampaignPerformance (has cost_micros)
+        # Single query: all Google Ads metrics grouped by day
         camp_trend_query = db.query(
             CampaignPerformance.date.label('day'),
-            func.sum(CampaignPerformance.cost_micros).label('total_cost_micros'),
-            func.sum(CampaignPerformance.conversions).label('conversions'),
-            func.avg(CampaignPerformance.roas).label('roas'),
+            func.sum(CampaignPerformance.impressions).label('impressions'),
             func.sum(CampaignPerformance.clicks).label('clicks'),
+            func.sum(CampaignPerformance.conversions).label('conversions'),
+            func.sum(CampaignPerformance.cost_micros).label('total_cost_micros'),
+            func.avg(CampaignPerformance.roas).label('roas'),
         ).filter(
             CampaignPerformance.organization_id == ctx.org_id,
             CampaignPerformance.date >= trend_start,
             CampaignPerformance.date < end_date,
         )
         camp_trend_query = add_campaign_filter(camp_trend_query, CampaignPerformance)
-        camp_trend_rows = camp_trend_query.group_by(CampaignPerformance.date).all()
+        camp_trend_rows = camp_trend_query.group_by(
+            CampaignPerformance.date
+        ).all()
 
         camp_by_day = {row.day: row for row in camp_trend_rows}
 
-        # Also keep AdGroupPerformance trend for clicks fallback
-        ads_trend_query = db.query(
-            cast(AdGroupPerformance.date, Date).label('day'),
-            func.sum(AdGroupPerformance.clicks).label('clicks'),
-        ).filter(
-            AdGroupPerformance.organization_id == ctx.org_id,
-            AdGroupPerformance.date >= trend_start,
-            AdGroupPerformance.date < end_date,
-        )
-        ads_trend_query = add_campaign_filter(ads_trend_query, AdGroupPerformance)
-        ads_trend_rows = ads_trend_query.group_by(cast(AdGroupPerformance.date, Date)).all()
-        ads_by_day = {row.day: row for row in ads_trend_rows}
+        trends = {
+            'conversions': [
+                float(camp_by_day[d].conversions or 0) if d in camp_by_day else 0.0
+                for d in trend_dates
+            ],
+            'impressions': [
+                float(camp_by_day[d].impressions or 0) if d in camp_by_day else 0.0
+                for d in trend_dates
+            ],
+            'clicks': [
+                float(camp_by_day[d].clicks or 0) if d in camp_by_day else 0.0
+                for d in trend_dates
+            ],
+        }
 
         trends['cost_per_conversion'] = []
         for d in trend_dates:
@@ -637,7 +615,9 @@ async def get_kpis(
                 row = camp_by_day[d]
                 spend = float(row.total_cost_micros or 0) / 1_000_000
                 conv = float(row.conversions or 0)
-                trends['cost_per_conversion'].append(spend / conv if conv > 0 else 0.0)
+                trends['cost_per_conversion'].append(
+                    spend / conv if conv > 0 else 0.0
+                )
             else:
                 trends['cost_per_conversion'].append(0.0)
 
@@ -646,48 +626,58 @@ async def get_kpis(
             for d in trend_dates
         ]
 
-        # Click-to-lead rate: combine CRM leads per day with ads clicks per day
-        trends['click_to_lead_rate'] = [
-            (
-                (crm_by_day[d].leads / float(ads_by_day[d].clicks) * 100)
-                if d in crm_by_day and d in ads_by_day and ads_by_day[d].clicks
-                else 0.0
-            )
-            for d in trend_dates
-        ]
+        trends['ctr'] = []
+        for d in trend_dates:
+            if d in camp_by_day:
+                row = camp_by_day[d]
+                impr = float(row.impressions or 0)
+                clk = float(row.clicks or 0)
+                trends['ctr'].append(
+                    clk / impr * 100 if impr > 0 else 0.0
+                )
+            else:
+                trends['ctr'].append(0.0)
 
-        # Build response
+        # Helper for delta calculation
+        def calc_delta(current, previous):
+            if previous > 0:
+                return (current - previous) / previous
+            return 0.0
+
+        # Build response — all metrics from Google Ads
         response = {
-            "leads": {
-                "value": float(leads_current),
-                "delta": (leads_current - leads_prev) / leads_prev if leads_prev > 0 else 0,
-                "trend": trends['leads']
+            "conversions": {
+                "value": conversions_current,
+                "delta": calc_delta(conversions_current, conversions_prev),
+                "trend": trends['conversions']
             },
-            "vob": {
-                "value": float(vob_current),
-                "delta": (vob_current - vob_prev) / vob_prev if vob_prev > 0 else 0,
-                "trend": trends['vob']
+            "impressions": {
+                "value": float(impressions_current),
+                "delta": calc_delta(impressions_current, impressions_prev),
+                "trend": trends['impressions']
             },
-            "admissions": {
-                "value": float(admissions_current),
-                "delta": (admissions_current - admissions_prev) / admissions_prev if admissions_prev > 0 else 0,
-                "trend": trends['admissions']
+            "clicks": {
+                "value": float(clicks_current),
+                "delta": calc_delta(clicks_current, clicks_prev),
+                "trend": trends['clicks']
+            },
+            "ctr": {
+                "value": ctr_current,
+                "delta": calc_delta(ctr_current, ctr_prev),
+                "trend": trends['ctr']
             },
             "cost_per_conversion": {
                 "value": cost_per_conversion,
-                "delta": (cost_per_conversion - cost_per_conversion_prev) / cost_per_conversion_prev if cost_per_conversion_prev > 0 else 0,
+                "delta": calc_delta(
+                    cost_per_conversion, cost_per_conversion_prev
+                ),
                 "trend": trends['cost_per_conversion']
             },
             "roas": {
                 "value": roas,
-                "delta": (roas - roas_prev) / roas_prev if roas_prev > 0 else 0,
+                "delta": calc_delta(roas, roas_prev),
                 "trend": trends['roas']
             },
-            "click_to_lead_rate": {
-                "value": click_to_lead_rate_current,
-                "delta": (click_to_lead_rate_current - click_to_lead_rate_prev) / click_to_lead_rate_prev if click_to_lead_rate_prev > 0 else 0,
-                "trend": trends['click_to_lead_rate']
-            }
         }
 
         # Cache the result for 5 minutes
