@@ -48,6 +48,10 @@ export interface ServiceConnection {
 export interface DiscoveredAccount {
   id: string
   name?: string
+  is_active: boolean
+  access_level?: string | null
+  parent_id?: string | null
+  parent_name?: string | null
 }
 
 export interface ServiceConnectionDetail {
@@ -294,6 +298,7 @@ export interface DiscoveryPlatformStatus {
   accounts_found?: number
   error?: string
   updated_at?: string
+  connection_id?: string
 }
 
 export interface DiscoveredGoogleAdsAccount {
@@ -604,6 +609,38 @@ class SaaSApiService {
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: 'Failed to disconnect' }))
       throw new Error(error.detail || 'Failed to disconnect service')
+    }
+  }
+
+  /**
+   * Deactivate a single account (cancels sync jobs, removes account row)
+   */
+  async deactivateAccount(service: string, accountId: string): Promise<{ jobs_cancelled: number }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/accounts/deactivate`, {
+      method: 'POST',
+      body: JSON.stringify({ service, account_id: accountId })
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to deactivate account' }))
+      throw new Error(error.detail || 'Failed to deactivate account')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Reactivate a previously deactivated account
+   */
+  async reactivateAccount(service: string, accountId: string): Promise<void> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/accounts/reactivate`, {
+      method: 'POST',
+      body: JSON.stringify({ service, account_id: accountId })
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to reactivate account' }))
+      throw new Error(error.detail || 'Failed to reactivate account')
     }
   }
 
@@ -932,8 +969,9 @@ class SaaSApiService {
   /**
    * Get all discovered Google Ads accounts for the org (after OAuth discovery).
    */
-  async getDiscoveredGoogleAdsAccounts(): Promise<DiscoveredGoogleAdsAccount[]> {
-    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/google-ads/accounts/discovered`)
+  async getDiscoveredGoogleAdsAccounts(connectionId?: string): Promise<DiscoveredGoogleAdsAccount[]> {
+    const params = connectionId ? `?connection_id=${connectionId}` : ''
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/google-ads/accounts/discovered${params}`)
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: 'Failed to fetch discovered accounts' }))
       throw new Error(error.detail || 'Failed to fetch discovered accounts')
