@@ -801,6 +801,26 @@ export const ConnectionsPanel = () => {
                     )
                   })}
 
+                  {/* Meta Ads: Manage Pages + View Leads links */}
+                  {serviceKey === 'meta_ads' && (
+                    <div className="border-t border-navy-700/20 px-5 py-2.5 flex items-center gap-4">
+                      <button
+                        onClick={() => navigate('/saas/meta-pages')}
+                        className="flex items-center gap-1.5 text-xs text-indigo-400 hover:text-indigo-300 transition-colors"
+                      >
+                        <Settings className="w-3 h-3" />
+                        Manage Pages
+                      </button>
+                      <button
+                        onClick={() => navigate('/saas/meta-leads')}
+                        className="flex items-center gap-1.5 text-xs text-cyan-500 hover:text-cyan-400 transition-colors"
+                      >
+                        <Users className="w-3 h-3" />
+                        View Leads
+                      </button>
+                    </div>
+                  )}
+
                   {/* Add another connection */}
                   {(
                     <div className="border-t border-navy-700/20 px-5 py-2.5">
