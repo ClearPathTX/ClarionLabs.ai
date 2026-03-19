@@ -31,6 +31,7 @@ import {
   type KPIResponse,
   type CampaignRow,
   type LeadsResponse,
+  type WeeklyRow,
 } from '../services/synthReportApi'
 
 // ---------------------------------------------------------------------------
@@ -40,6 +41,14 @@ import {
 function pct(rate: number | null) {
   if (rate === null || rate === undefined) return '—'
   return `${(rate * 100).toFixed(1)}%`
+}
+
+function pct2(rate: number) {
+  return rate === 0 ? '0.00%' : `${(rate * 100).toFixed(2)}%`
+}
+
+function dashIfZero(value: string, raw: number) {
+  return raw === 0 ? '—' : value
 }
 
 function formatDate(iso: string | null) {
@@ -124,6 +133,7 @@ export function SynthReport() {
 
   const [kpis, setKpis] = useState<KPIResponse | null>(null)
   const [campaigns, setCampaigns] = useState<CampaignRow[]>([])
+  const [weekly, setWeekly] = useState<WeeklyRow[]>([])
   const [leadsData, setLeadsData] = useState<LeadsResponse | null>(null)
   const [leadsPage, setLeadsPage] = useState(1)
 
@@ -201,12 +211,14 @@ export function SynthReport() {
     setLoading(true)
     setError(null)
     try {
-      const [kpiData, campaignData] = await Promise.all([
+      const [kpiData, campaignData, weeklyData] = await Promise.all([
         synthReportApi.getKPIs(startDate, endDate),
         synthReportApi.getCampaigns(startDate, endDate, channelFilter),
+        synthReportApi.getWeekly(startDate, endDate, channelFilter),
       ])
       setKpis(kpiData)
       setCampaigns(campaignData)
+      setWeekly(weeklyData)
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Failed to load report data')
     } finally {
@@ -378,13 +390,17 @@ export function SynthReport() {
         )}
 
         {/* ---- Summary KPI Cards ---- */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
           <KPICard label="Total Spend" value={s ? formatCurrency(s.spend) : '—'} icon={<DollarSign className="w-3.5 h-3.5" />} gradient="from-emerald-500 to-teal-600" />
-          <KPICard label="Leads" value={s ? formatNumber(s.leads) : '—'} icon={<Users className="w-3.5 h-3.5" />} gradient="from-cyan-500 to-blue-600" onClick={() => openLeadsFor(undefined, 'lead')} />
+          <KPICard label="Clicks" value={s ? formatNumber(s.clicks) : '—'} sub={s ? `CPC ${formatCurrency(s.cpc)}` : undefined} icon={<TrendingUp className="w-3.5 h-3.5" />} gradient="from-sky-500 to-cyan-600" />
+          <KPICard label="Leads" value={s ? formatNumber(s.leads) : '—'} sub={s ? `CTL ${pct(s.click_to_lead)}` : undefined} icon={<Users className="w-3.5 h-3.5" />} gradient="from-cyan-500 to-blue-600" onClick={() => openLeadsFor(undefined, 'lead')} />
           <KPICard label="VOBs" value={s ? formatNumber(s.vobs) : '—'} sub={s ? pct(s.vob_rate) + ' of leads' : undefined} icon={<ShieldCheck className="w-3.5 h-3.5" />} gradient="from-yellow-500 to-orange-500" onClick={() => openLeadsFor(undefined, 'vob')} />
-          <KPICard label="Admissions" value={s ? formatNumber(s.admissions) : '—'} sub={s ? pct(s.admit_rate) + ' of VOBs' : undefined} icon={<CheckCircle2 className="w-3.5 h-3.5" />} gradient="from-emerald-500 to-green-600" onClick={() => openLeadsFor(undefined, 'admission')} />
+          <KPICard label="Viable VOB" value={s ? formatNumber(s.viable_vobs) : '—'} sub={s ? pct(s.vob_to_viable_rate) + ' of VOBs' : undefined} icon={<ShieldCheck className="w-3.5 h-3.5" />} gradient="from-amber-500 to-yellow-600" />
+          <KPICard label="Pitched" value={s ? formatNumber(s.pitched) : '—'} sub={s ? pct(s.viable_to_pitched_rate) + ' of viable' : undefined} icon={<TrendingUp className="w-3.5 h-3.5" />} gradient="from-violet-500 to-purple-600" />
+          <KPICard label="Admissions" value={s ? formatNumber(s.admissions) : '—'} sub={s ? pct(s.pitched_to_admit_rate) + ' of pitched' : undefined} icon={<CheckCircle2 className="w-3.5 h-3.5" />} gradient="from-emerald-500 to-green-600" onClick={() => openLeadsFor(undefined, 'admission')} />
           <KPICard label="CPL" value={s ? formatCurrency(s.cpl) : '—'} sub="Cost per Lead" icon={<TrendingUp className="w-3.5 h-3.5" />} gradient="from-purple-500 to-fuchsia-600" />
           <KPICard label="CPVOB" value={s ? formatCurrency(s.cpvob) : '—'} sub="Cost per VOB" icon={<TrendingUp className="w-3.5 h-3.5" />} gradient="from-orange-500 to-amber-500" />
+          <KPICard label="CP Viable" value={s ? formatCurrency(s.cost_per_viable) : '—'} sub="Cost per Viable VOB" icon={<TrendingUp className="w-3.5 h-3.5" />} gradient="from-rose-500 to-pink-600" />
           <KPICard label="CPA" value={s ? formatCurrency(s.cpa) : '—'} sub="Cost per Admission" icon={<TrendingUp className="w-3.5 h-3.5" />} gradient="from-red-500 to-rose-600" />
         </div>
 
@@ -398,7 +414,7 @@ export function SynthReport() {
             </h2>
             {g ? (
               <div className="grid grid-cols-2 gap-3 text-sm">
-                {[['Spend', formatCurrency(g.spend)], ['Leads', formatNumber(g.leads)], ['VOBs', formatNumber(g.vobs)], ['Admits', formatNumber(g.admissions)], ['CPL', formatCurrency(g.cpl)], ['CPA', formatCurrency(g.cpa)], ['VOB Rate', pct(g.vob_rate)], ['Admit Rate', pct(g.admit_rate)]].map(([k, v]) => (
+                {[['Spend', formatCurrency(g.spend)], ['Clicks', formatNumber(g.clicks)], ['Leads', formatNumber(g.leads)], ['VOBs', formatNumber(g.vobs)], ['Viable VOB', formatNumber(g.viable_vobs)], ['Pitched', formatNumber(g.pitched)], ['Admits', formatNumber(g.admissions)], ['CPC', formatCurrency(g.cpc)], ['CPL', formatCurrency(g.cpl)], ['CPVOB', formatCurrency(g.cpvob)], ['CP Viable', formatCurrency(g.cost_per_viable)], ['CPA', formatCurrency(g.cpa)], ['Lead→VOB', pct(g.vob_rate)], ['VOB→Viable', pct(g.vob_to_viable_rate)], ['Viable→Pitch', pct(g.viable_to_pitched_rate)], ['Pitch→Admit', pct(g.pitched_to_admit_rate)]].map(([k, v]) => (
                   <div key={k}>
                     <div className="text-gray-500 text-xs">{k}</div>
                     <div className="font-bold text-white">{v}</div>
@@ -418,7 +434,7 @@ export function SynthReport() {
             </h2>
             {m ? (
               <div className="grid grid-cols-2 gap-3 text-sm">
-                {[['Spend', formatCurrency(m.spend)], ['Leads', formatNumber(m.leads)], ['VOBs', formatNumber(m.vobs)], ['Admits', formatNumber(m.admissions)], ['CPL', formatCurrency(m.cpl)], ['CPA', formatCurrency(m.cpa)], ['VOB Rate', pct(m.vob_rate)], ['Admit Rate', pct(m.admit_rate)]].map(([k, v]) => (
+                {[['Spend', formatCurrency(m.spend)], ['Clicks', formatNumber(m.clicks)], ['Leads', formatNumber(m.leads)], ['VOBs', formatNumber(m.vobs)], ['Admits', formatNumber(m.admissions)], ['CPC', formatCurrency(m.cpc)], ['CPL', formatCurrency(m.cpl)], ['CPVOB', formatCurrency(m.cpvob)], ['CPA', formatCurrency(m.cpa)], ['Lead→VOB', pct(m.vob_rate)], ['Admit Rate', pct(m.admit_rate)]].map(([k, v]) => (
                   <div key={k}>
                     <div className="text-gray-500 text-xs">{k}</div>
                     <div className="font-bold text-white">{v}</div>
@@ -438,7 +454,7 @@ export function SynthReport() {
                 {kpis.funnel.map((stage, i) => {
                   const maxCount = kpis.funnel[0]?.count || 1
                   const width = Math.max(8, (stage.count / maxCount) * 100)
-                  const colors = ['bg-cyan-500', 'bg-yellow-500', 'bg-emerald-500']
+                  const colors = ['bg-cyan-500', 'bg-yellow-500', 'bg-amber-500', 'bg-violet-500', 'bg-emerald-500']
                   return (
                     <div
                       key={stage.stage}
@@ -525,11 +541,11 @@ export function SynthReport() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="bg-gradient-to-r from-cyan-500/10 to-blue-500/10 border-b border-cyan-500/20">
-                    {['Campaign', 'Channel', 'Status', 'Spend', 'Impr.', 'Clicks', 'Leads ↗', 'VOBs ↗', 'Admits ↗', 'CPL', 'CPVOB', 'CPA'].map((h, i) => (
+                    {['Campaign', 'Ch.', 'Status', 'Spend', 'Clicks', 'CPC', 'Leads ↗', 'CTL', 'VOBs ↗', 'L→V', 'Viable ↗', 'V→P', 'Pitched', 'P→A', 'Admits ↗', 'CPL', 'CPVOB', 'CP Viable', 'CPA'].map((h, i) => (
                       <th
                         key={h}
-                        className={`px-4 py-3 text-xs font-bold text-cyan-400 uppercase tracking-wider ${i >= 3 ? 'text-right' : i === 1 || i === 2 ? 'text-center' : 'text-left'} ${[6, 7, 8].includes(i) ? 'cursor-pointer hover:text-cyan-300' : ''}`}
-                        onClick={[6, 7, 8].includes(i) ? () => openLeadsFor(undefined, ['lead', 'vob', 'admission'][i - 6]) : undefined}
+                        className={`px-3 py-3 text-xs font-bold text-cyan-400 uppercase tracking-wider ${i >= 3 ? 'text-right' : i === 1 || i === 2 ? 'text-center' : 'text-left'} ${[6, 8, 10, 12, 14].includes(i) ? 'cursor-pointer hover:text-cyan-300' : ''}`}
+                        onClick={[6, 8, 14].includes(i) ? () => openLeadsFor(undefined, ['lead', 'vob', 'admission'][[6, 8, 14].indexOf(i)]) : undefined}
                       >
                         {h}
                       </th>
@@ -542,24 +558,92 @@ export function SynthReport() {
                       key={`${c.channel}-${c.campaign_id}`}
                       className={`border-b border-navy-700/40 transition-colors ${activeCampaignId === c.campaign_id ? 'bg-cyan-500/10' : 'hover:bg-navy-700/30'}`}
                     >
-                      <td className="px-4 py-3 max-w-[200px]">
+                      <td className="px-3 py-3 max-w-[180px]">
                         <div className="truncate font-medium text-gray-200" title={c.campaign_name}>{c.campaign_name}</div>
                       </td>
-                      <td className="px-4 py-3 text-center">{channelBadge(c.channel)}</td>
-                      <td className="px-4 py-3 text-center">
+                      <td className="px-3 py-3 text-center">{channelBadge(c.channel)}</td>
+                      <td className="px-3 py-3 text-center">
                         <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${c.status === 'ENABLED' || c.status === 'ACTIVE' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-gray-500/20 text-gray-400 border border-gray-500/30'}`}>
                           {c.status}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-right font-mono text-white">{formatCurrency(c.spend)}</td>
-                      <td className="px-4 py-3 text-right text-gray-400">{formatNumber(c.impressions)}</td>
-                      <td className="px-4 py-3 text-right text-gray-400">{formatNumber(c.clicks)}</td>
-                      <td className="px-4 py-3 text-right text-cyan-400 cursor-pointer hover:underline" onClick={() => openLeadsFor(c.campaign_id, 'lead')}>{formatNumber(c.leads)}</td>
-                      <td className="px-4 py-3 text-right text-yellow-400 cursor-pointer hover:underline" onClick={() => openLeadsFor(c.campaign_id, 'vob')}>{formatNumber(c.vobs)}</td>
-                      <td className="px-4 py-3 text-right text-emerald-400 cursor-pointer hover:underline" onClick={() => openLeadsFor(c.campaign_id, 'admission')}>{formatNumber(c.admissions)}</td>
-                      <td className="px-4 py-3 text-right font-mono text-gray-300">{formatCurrency(c.cpl)}</td>
-                      <td className="px-4 py-3 text-right font-mono text-gray-300">{formatCurrency(c.cpvob)}</td>
-                      <td className="px-4 py-3 text-right font-mono text-gray-300">{formatCurrency(c.cpa)}</td>
+                      <td className="px-3 py-3 text-right font-mono text-white">{formatCurrency(c.spend)}</td>
+                      <td className="px-3 py-3 text-right text-gray-400">{formatNumber(c.clicks)}</td>
+                      <td className="px-3 py-3 text-right font-mono text-gray-400">{formatCurrency(c.cpc)}</td>
+                      <td className="px-3 py-3 text-right text-cyan-400 cursor-pointer hover:underline" onClick={() => openLeadsFor(c.campaign_id, 'lead')}>{formatNumber(c.leads)}</td>
+                      <td className="px-3 py-3 text-right text-gray-500 text-xs">{pct(c.click_to_lead)}</td>
+                      <td className="px-3 py-3 text-right text-yellow-400 cursor-pointer hover:underline" onClick={() => openLeadsFor(c.campaign_id, 'vob')}>{formatNumber(c.vobs)}</td>
+                      <td className="px-3 py-3 text-right text-gray-500 text-xs">{pct(c.vob_rate)}</td>
+                      <td className="px-3 py-3 text-right text-amber-400">{formatNumber(c.viable_vobs)}</td>
+                      <td className="px-3 py-3 text-right text-gray-500 text-xs">{pct(c.vob_to_viable_rate)}</td>
+                      <td className="px-3 py-3 text-right text-violet-400">{formatNumber(c.pitched)}</td>
+                      <td className="px-3 py-3 text-right text-gray-500 text-xs">{pct(c.viable_to_pitched_rate)}</td>
+                      <td className="px-3 py-3 text-right text-emerald-400 cursor-pointer hover:underline" onClick={() => openLeadsFor(c.campaign_id, 'admission')}>{formatNumber(c.admissions)}</td>
+                      <td className="px-3 py-3 text-right font-mono text-gray-300">{formatCurrency(c.cpl)}</td>
+                      <td className="px-3 py-3 text-right font-mono text-gray-300">{formatCurrency(c.cpvob)}</td>
+                      <td className="px-3 py-3 text-right font-mono text-gray-300">{formatCurrency(c.cost_per_viable)}</td>
+                      <td className="px-3 py-3 text-right font-mono text-gray-300">{formatCurrency(c.cpa)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        {/* ---- Weekly Breakdown Table ---- */}
+        <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-cyan-500/20 shadow-lg shadow-cyan-500/5 overflow-hidden">
+          <div className="px-5 py-4 border-b border-cyan-500/20 flex items-center justify-between">
+            <h2 className="font-semibold text-white">Weekly Breakdown</h2>
+            {weekly.length > 0 && (
+              <span className="px-2.5 py-1 text-xs font-medium bg-cyan-500/10 border border-cyan-500/20 rounded-lg text-cyan-400">
+                {weekly.length} weeks
+              </span>
+            )}
+          </div>
+          {loading ? (
+            <div className="p-6"><div className="h-40 rounded-xl bg-navy-700/40 animate-pulse" /></div>
+          ) : weekly.length === 0 ? (
+            <div className="text-gray-500 text-sm py-10 text-center">No weekly data for this period.</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="bg-gradient-to-r from-cyan-500/10 to-blue-500/10 border-b border-cyan-500/20">
+                    {['Week', 'Cost', 'Clicks', 'CPC', 'Leads', 'Click to Lead', 'VOBs', 'Viable VOB', 'Pitched', 'Admit', 'Lead > VOB', 'VOB > Viable', 'Viable > Pitched', 'Pitched > Admit', 'Cost Per Lead', 'Cost Per VOB', 'Cost Per Viable', 'Cost Per Admit'].map((h, i) => (
+                      <th
+                        key={h}
+                        className={`px-3 py-3 text-xs font-bold text-cyan-400 uppercase tracking-wider whitespace-nowrap ${i === 0 ? 'text-left' : 'text-right'}`}
+                      >
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {weekly.map((w, idx) => (
+                    <tr
+                      key={w.week_start}
+                      className={`border-b border-navy-700/40 transition-colors hover:bg-navy-700/30 ${idx % 2 === 0 ? '' : 'bg-navy-800/20'}`}
+                    >
+                      <td className="px-3 py-3 font-medium text-gray-200 whitespace-nowrap">{w.week_label}</td>
+                      <td className="px-3 py-3 text-right font-mono text-white">{formatCurrency(w.spend)}</td>
+                      <td className="px-3 py-3 text-right text-gray-300">{w.clicks.toLocaleString()}</td>
+                      <td className="px-3 py-3 text-right font-mono text-gray-300">{formatCurrency(w.cpc)}</td>
+                      <td className="px-3 py-3 text-right text-cyan-400 font-semibold">{w.leads}</td>
+                      <td className="px-3 py-3 text-right text-gray-400">{pct2(w.click_to_lead)}</td>
+                      <td className="px-3 py-3 text-right text-yellow-400 font-semibold">{w.vobs}</td>
+                      <td className="px-3 py-3 text-right text-amber-400 font-semibold">{w.viable_vobs}</td>
+                      <td className="px-3 py-3 text-right text-violet-400 font-semibold">{w.pitched}</td>
+                      <td className="px-3 py-3 text-right text-emerald-400 font-semibold">{w.admissions}</td>
+                      <td className="px-3 py-3 text-right text-gray-400">{pct2(w.vob_rate)}</td>
+                      <td className="px-3 py-3 text-right text-gray-400">{w.vobs > 0 ? pct2(w.vob_to_viable_rate) : '—'}</td>
+                      <td className="px-3 py-3 text-right text-gray-400">{w.viable_vobs > 0 ? pct2(w.viable_to_pitched_rate) : '—'}</td>
+                      <td className="px-3 py-3 text-right text-gray-400">{w.pitched > 0 ? pct2(w.pitched_to_admit_rate) : '—'}</td>
+                      <td className="px-3 py-3 text-right font-mono text-gray-300">{formatCurrency(w.cpl)}</td>
+                      <td className="px-3 py-3 text-right font-mono text-gray-300">{dashIfZero(formatCurrency(w.cpvob), w.vobs)}</td>
+                      <td className="px-3 py-3 text-right font-mono text-gray-300">{dashIfZero(formatCurrency(w.cost_per_viable), w.viable_vobs)}</td>
+                      <td className="px-3 py-3 text-right font-mono text-gray-300">{dashIfZero(formatCurrency(w.cpa), w.admissions)}</td>
                     </tr>
                   ))}
                 </tbody>

@@ -6,10 +6,11 @@ reporting view. Salesforce/CRM data is the source of truth for
 VOB and admission attribution.
 
 Data sources:
-- Google Ads spend:   campaign_performance.cost_micros / 1e6
-- Meta Ads spend:     meta_ads_insights_daily.spend
-- Google leads/VOB/admits: crm_enhancement (lead_created_at)
-- Meta leads/VOB/admits:   power_dialer_leads (created_at)
+- Google Ads spend:        campaign_performance.cost_micros / 1e6
+- Meta Ads spend:          meta_ads_insights_daily.spend
+- Google leads/funnel:     organization_salesforce_leads filtered by gclid/lead_source
+- Meta leads/funnel:       organization_salesforce_leads filtered by fbclid/lead_source
+- Meta campaign leads:     power_dialer_leads (has campaign_id for per-campaign attribution)
 """
 
 from collections import defaultdict
@@ -40,10 +41,16 @@ router = APIRouter(prefix="/synth-report", tags=["SynthReport"])
 # (organization_salesforce_leads is the authoritative source for VOB/admit)
 # ---------------------------------------------------------------------------
 
-# Leads at or past the VOB stage — insurance has been verified
-VOB_STAGE_STATUSES = ("Viable VOB", "Viable_VOB", "Admitted", "Pending Admit")
+# VOB: any lead that has had insurance checked (broadest funnel stage)
+VOB_STAGE_STATUSES = ("Pending VOB", "Referred Out", "Viable VOB", "Viable_VOB", "Pitched", "Pending Admit", "Admitted")
 
-# Leads that were actually admitted to treatment
+# Viable VOB: insurance verified as viable (subset of VOBs)
+VIABLE_VOB_STATUSES = ("Viable VOB", "Viable_VOB", "Pitched", "Pending Admit", "Admitted")
+
+# Pitched: facility was pitched to the lead (subset of Viable VOBs)
+PITCHED_STATUSES = ("Pitched", "Pending Admit", "Admitted")
+
+# Admit: lead was admitted to treatment
 ADMIT_STAGE_STATUSES = ("Admitted",)
 
 # ---------------------------------------------------------------------------
@@ -52,25 +59,45 @@ ADMIT_STAGE_STATUSES = ("Admitted",)
 
 class ChannelKPIs(BaseModel):
     spend: float
+    impressions: int
+    clicks: int
     leads: int
     vobs: int
+    viable_vobs: int
+    pitched: int
     admissions: int
+    cpc: float
     cpl: float
     cpvob: float
+    cost_per_viable: float
     cpa: float
+    click_to_lead: float
     vob_rate: float
+    vob_to_viable_rate: float
+    viable_to_pitched_rate: float
+    pitched_to_admit_rate: float
     admit_rate: float
 
 
 class SummaryKPIs(BaseModel):
     spend: float
+    impressions: int
+    clicks: int
     leads: int
     vobs: int
+    viable_vobs: int
+    pitched: int
     admissions: int
+    cpc: float
     cpl: float
     cpvob: float
+    cost_per_viable: float
     cpa: float
+    click_to_lead: float
     vob_rate: float
+    vob_to_viable_rate: float
+    viable_to_pitched_rate: float
+    pitched_to_admit_rate: float
     admit_rate: float
 
 
@@ -106,12 +133,42 @@ class CampaignRow(BaseModel):
     clicks: int
     leads: int
     vobs: int
+    viable_vobs: int
+    pitched: int
     admissions: int
+    cpc: float
     cpl: float
     cpvob: float
+    cost_per_viable: float
     cpa: float
+    click_to_lead: float
     vob_rate: float
+    vob_to_viable_rate: float
+    viable_to_pitched_rate: float
+    pitched_to_admit_rate: float
     admit_rate: float
+
+
+class WeeklyRow(BaseModel):
+    week_label: str
+    week_start: str
+    spend: float
+    clicks: int
+    leads: int
+    vobs: int
+    viable_vobs: int
+    pitched: int
+    admissions: int
+    cpc: float
+    cpl: float
+    cpvob: float
+    cost_per_viable: float
+    cpa: float
+    click_to_lead: float
+    vob_rate: float
+    vob_to_viable_rate: float
+    viable_to_pitched_rate: float
+    pitched_to_admit_rate: float
 
 
 class LeadRow(BaseModel):
@@ -142,28 +199,74 @@ def _safe_div(numerator: float, denominator: float) -> float:
     return round(numerator / denominator, 2) if denominator else 0.0
 
 
-def _channel_kpis(spend: float, leads: int, vobs: int, admissions: int) -> ChannelKPIs:
+def _channel_kpis(
+    spend: float,
+    impressions: int,
+    clicks: int,
+    leads: int,
+    vobs: int,
+    viable_vobs: int,
+    pitched: int,
+    admissions: int,
+) -> ChannelKPIs:
     return ChannelKPIs(
         spend=round(spend, 2),
+        impressions=impressions,
+        clicks=clicks,
         leads=leads,
         vobs=vobs,
+        viable_vobs=viable_vobs,
+        pitched=pitched,
         admissions=admissions,
+        cpc=_safe_div(spend, clicks),
         cpl=_safe_div(spend, leads),
         cpvob=_safe_div(spend, vobs),
+        cost_per_viable=_safe_div(spend, viable_vobs),
         cpa=_safe_div(spend, admissions),
+        click_to_lead=_safe_div(leads, clicks),
         vob_rate=_safe_div(vobs, leads),
+        vob_to_viable_rate=_safe_div(viable_vobs, vobs),
+        viable_to_pitched_rate=_safe_div(pitched, viable_vobs),
+        pitched_to_admit_rate=_safe_div(admissions, pitched),
         admit_rate=_safe_div(admissions, vobs),
     )
 
 
 def _g_vob_case(sf_stage_col):
-    """SQL CASE expression: 1 if the SF stage_status indicates a completed VOB."""
+    """SQL CASE expression: 1 if the SF stage_status indicates any VOB."""
     return case((sf_stage_col.in_(VOB_STAGE_STATUSES), 1), else_=0)
+
+
+def _g_viable_vob_case(sf_stage_col):
+    """SQL CASE expression: 1 if the SF stage_status indicates a viable VOB."""
+    return case((sf_stage_col.in_(VIABLE_VOB_STATUSES), 1), else_=0)
+
+
+def _g_pitched_case(sf_stage_col):
+    """SQL CASE expression: 1 if the SF stage_status indicates pitched."""
+    return case((sf_stage_col.in_(PITCHED_STATUSES), 1), else_=0)
 
 
 def _g_admit_case(sf_stage_col):
     """SQL CASE expression: 1 if the SF stage_status indicates admitted."""
     return case((sf_stage_col.in_(ADMIT_STAGE_STATUSES), 1), else_=0)
+
+
+def _is_google_lead():
+    """Filter: OrganizationSalesforceLead came from Google Ads."""
+    return or_(
+        OrganizationSalesforceLead.gclid.isnot(None),
+        OrganizationSalesforceLead.lead_source.ilike("%google%"),
+    )
+
+
+def _is_meta_lead():
+    """Filter: OrganizationSalesforceLead came from Meta / Facebook Ads."""
+    return or_(
+        OrganizationSalesforceLead.fbclid.isnot(None),
+        OrganizationSalesforceLead.lead_source.ilike("%meta%"),
+        OrganizationSalesforceLead.lead_source.ilike("%facebook%"),
+    )
 
 
 def _m_vob_expr():
@@ -248,11 +351,14 @@ async def get_kpis(
 
     # ---- Google leads + funnel from organization_salesforce_leads ----------
     # Filter by created_date — the authoritative Salesforce lead creation time.
-    # stage_status on the same row drives VOB/admit attribution.
+    # Only Google-attributed leads (gclid or lead_source contains "google").
+    # stage_status on the same row drives the full 4-stage funnel attribution.
     g_leads_agg = (
         db.query(
             func.count(OrganizationSalesforceLead.id),
             func.sum(_g_vob_case(OrganizationSalesforceLead.stage_status)),
+            func.sum(_g_viable_vob_case(OrganizationSalesforceLead.stage_status)),
+            func.sum(_g_pitched_case(OrganizationSalesforceLead.stage_status)),
             func.sum(_g_admit_case(OrganizationSalesforceLead.stage_status)),
         )
         .filter(
@@ -260,12 +366,15 @@ async def get_kpis(
             OrganizationSalesforceLead.is_deleted != True,
             OrganizationSalesforceLead.created_date >= datetime.combine(start, datetime.min.time()),
             OrganizationSalesforceLead.created_date <= end_dt,
+            _is_google_lead(),
         )
         .one()
     )
     g_leads = int(g_leads_agg[0] or 0)
     g_vobs = int(g_leads_agg[1] or 0)
-    g_admits = int(g_leads_agg[2] or 0)
+    g_viable_vobs = int(g_leads_agg[2] or 0)
+    g_pitched = int(g_leads_agg[3] or 0)
+    g_admits = int(g_leads_agg[4] or 0)
 
     # ---- Meta Ads spend --------------------------------------------------
     m_spend = (
@@ -294,29 +403,41 @@ async def get_kpis(
     m_impressions = int(m_clicks_impr[0])
     m_clicks = int(m_clicks_impr[1])
 
-    # ---- Meta leads from PowerDialerLead ---------------------------------
+    # ---- Meta leads + funnel from organization_salesforce_leads -----------
+    # Same SF table as Google, but filtered by Meta attribution signals
+    # (fbclid or lead_source contains "meta"/"facebook").
+    # This gives us the full 4-stage funnel for Meta too.
     m_leads_agg = (
         db.query(
-            func.count(PowerDialerLead.id),
-            func.sum(case((_m_vob_expr(), 1), else_=0)),
-            func.sum(case((_m_admit_expr(), 1), else_=0)),
+            func.count(OrganizationSalesforceLead.id),
+            func.sum(_g_vob_case(OrganizationSalesforceLead.stage_status)),
+            func.sum(_g_viable_vob_case(OrganizationSalesforceLead.stage_status)),
+            func.sum(_g_pitched_case(OrganizationSalesforceLead.stage_status)),
+            func.sum(_g_admit_case(OrganizationSalesforceLead.stage_status)),
         )
         .filter(
-            PowerDialerLead.organization_id == org_id,
-            PowerDialerLead.is_duplicate != True,
-            PowerDialerLead.created_at >= datetime.combine(start, datetime.min.time()),
-            PowerDialerLead.created_at <= end_dt,
+            OrganizationSalesforceLead.organization_id == org_id,
+            OrganizationSalesforceLead.is_deleted != True,
+            OrganizationSalesforceLead.created_date >= datetime.combine(start, datetime.min.time()),
+            OrganizationSalesforceLead.created_date <= end_dt,
+            _is_meta_lead(),
         )
         .one()
     )
     m_leads = int(m_leads_agg[0] or 0)
     m_vobs = int(m_leads_agg[1] or 0)
-    m_admits = int(m_leads_agg[2] or 0)
+    m_viable_vobs = int(m_leads_agg[2] or 0)
+    m_pitched = int(m_leads_agg[3] or 0)
+    m_admits = int(m_leads_agg[4] or 0)
 
     # ---- Totals ----------------------------------------------------------
     total_spend = g_spend + float(m_spend)
+    total_impressions = g_impressions + m_impressions
+    total_clicks = g_clicks + m_clicks
     total_leads = g_leads + m_leads
     total_vobs = g_vobs + m_vobs
+    total_viable_vobs = g_viable_vobs + m_viable_vobs
+    total_pitched = g_pitched + m_pitched
     total_admits = g_admits + m_admits
 
     # ---- Daily trend (Google) -------------------------------------------
@@ -345,6 +466,7 @@ async def get_kpis(
             OrganizationSalesforceLead.is_deleted != True,
             OrganizationSalesforceLead.created_date >= datetime.combine(start, datetime.min.time()),
             OrganizationSalesforceLead.created_date <= end_dt,
+            _is_google_lead(),
         )
         .group_by(cast(OrganizationSalesforceLead.created_date, Date))
         .all()
@@ -364,18 +486,19 @@ async def get_kpis(
     )
     m_daily_leads = (
         db.query(
-            cast(PowerDialerLead.created_at, Date).label("day"),
-            func.count(PowerDialerLead.id).label("leads"),
-            func.sum(case((_m_vob_expr(), 1), else_=0)).label("vobs"),
-            func.sum(case((_m_admit_expr(), 1), else_=0)).label("admits"),
+            cast(OrganizationSalesforceLead.created_date, Date).label("day"),
+            func.count(OrganizationSalesforceLead.id).label("leads"),
+            func.sum(_g_vob_case(OrganizationSalesforceLead.stage_status)).label("vobs"),
+            func.sum(_g_admit_case(OrganizationSalesforceLead.stage_status)).label("admits"),
         )
         .filter(
-            PowerDialerLead.organization_id == org_id,
-            PowerDialerLead.is_duplicate != True,
-            PowerDialerLead.created_at >= datetime.combine(start, datetime.min.time()),
-            PowerDialerLead.created_at <= end_dt,
+            OrganizationSalesforceLead.organization_id == org_id,
+            OrganizationSalesforceLead.is_deleted != True,
+            OrganizationSalesforceLead.created_date >= datetime.combine(start, datetime.min.time()),
+            OrganizationSalesforceLead.created_date <= end_dt,
+            _is_meta_lead(),
         )
-        .group_by(cast(PowerDialerLead.created_at, Date))
+        .group_by(cast(OrganizationSalesforceLead.created_date, Date))
         .all()
     )
 
@@ -413,23 +536,35 @@ async def get_kpis(
         period={"start": str(start), "end": str(end)},
         summary=SummaryKPIs(
             spend=round(total_spend, 2),
+            impressions=total_impressions,
+            clicks=total_clicks,
             leads=total_leads,
             vobs=total_vobs,
+            viable_vobs=total_viable_vobs,
+            pitched=total_pitched,
             admissions=total_admits,
+            cpc=_safe_div(total_spend, total_clicks),
             cpl=_safe_div(total_spend, total_leads),
             cpvob=_safe_div(total_spend, total_vobs),
+            cost_per_viable=_safe_div(total_spend, total_viable_vobs),
             cpa=_safe_div(total_spend, total_admits),
+            click_to_lead=_safe_div(total_leads, total_clicks),
             vob_rate=_safe_div(total_vobs, total_leads),
+            vob_to_viable_rate=_safe_div(total_viable_vobs, total_vobs),
+            viable_to_pitched_rate=_safe_div(total_pitched, total_viable_vobs),
+            pitched_to_admit_rate=_safe_div(total_admits, total_pitched),
             admit_rate=_safe_div(total_admits, total_vobs),
         ),
         channels={
-            "google": _channel_kpis(g_spend, g_leads, g_vobs, g_admits),
-            "meta": _channel_kpis(float(m_spend), m_leads, m_vobs, m_admits),
+            "google": _channel_kpis(g_spend, g_impressions, g_clicks, g_leads, g_vobs, g_viable_vobs, g_pitched, g_admits),
+            "meta": _channel_kpis(float(m_spend), m_impressions, m_clicks, m_leads, m_vobs, m_viable_vobs, m_pitched, m_admits),
         },
         funnel=[
             FunnelStage(stage="Leads", count=total_leads, conversion_rate=None),
             FunnelStage(stage="VOBs", count=total_vobs, conversion_rate=_safe_div(total_vobs, total_leads)),
-            FunnelStage(stage="Admissions", count=total_admits, conversion_rate=_safe_div(total_admits, total_vobs)),
+            FunnelStage(stage="Viable VOB", count=total_viable_vobs, conversion_rate=_safe_div(total_viable_vobs, total_vobs)),
+            FunnelStage(stage="Pitched", count=total_pitched, conversion_rate=_safe_div(total_pitched, total_viable_vobs)),
+            FunnelStage(stage="Admissions", count=total_admits, conversion_rate=_safe_div(total_admits, total_pitched)),
         ],
         daily_trend=trend,
     )
@@ -476,12 +611,15 @@ async def get_campaigns(
         )
 
         # Google: SF leads (date-filtered by created_date), LEFT JOIN crm_enhancement
-        # for campaign attribution. Leads without a CRM match group under campaign_id=None.
+        # for campaign attribution. Only Google-attributed leads.
+        # Leads without a CRM match group under campaign_id=None.
         g_lead_rows = (
             db.query(
                 CRMEnhancement.campaign_id,
                 func.count(OrganizationSalesforceLead.id).label("leads"),
                 func.sum(_g_vob_case(OrganizationSalesforceLead.stage_status)).label("vobs"),
+                func.sum(_g_viable_vob_case(OrganizationSalesforceLead.stage_status)).label("viable_vobs"),
+                func.sum(_g_pitched_case(OrganizationSalesforceLead.stage_status)).label("pitched"),
                 func.sum(_g_admit_case(OrganizationSalesforceLead.stage_status)).label("admits"),
             )
             .select_from(OrganizationSalesforceLead)
@@ -497,18 +635,20 @@ async def get_campaigns(
                 OrganizationSalesforceLead.is_deleted != True,
                 OrganizationSalesforceLead.created_date >= datetime.combine(start, datetime.min.time()),
                 OrganizationSalesforceLead.created_date <= end_dt,
+                _is_google_lead(),
             )
             .group_by(CRMEnhancement.campaign_id)
             .all()
         )
         g_lead_map = {
-            r.campaign_id: (int(r.leads or 0), int(r.vobs or 0), int(r.admits or 0))
+            r.campaign_id: (int(r.leads or 0), int(r.vobs or 0), int(r.viable_vobs or 0), int(r.pitched or 0), int(r.admits or 0))
             for r in g_lead_rows
         }
 
         for r in g_spend_rows:
             spend = (r.spend_micros or 0) / 1_000_000
-            leads, vobs, admits = g_lead_map.get(r.campaign_id, (0, 0, 0))
+            clicks = int(r.clicks or 0)
+            leads, vobs, viable_vobs, pitched, admits = g_lead_map.get(r.campaign_id, (0, 0, 0, 0, 0))
             rows.append(CampaignRow(
                 campaign_id=str(r.campaign_id),
                 campaign_name=r.campaign_name or f"Campaign {r.campaign_id}",
@@ -516,14 +656,22 @@ async def get_campaigns(
                 status=r.campaign_status or "UNKNOWN",
                 spend=round(spend, 2),
                 impressions=int(r.impressions or 0),
-                clicks=int(r.clicks or 0),
+                clicks=clicks,
                 leads=leads,
                 vobs=vobs,
+                viable_vobs=viable_vobs,
+                pitched=pitched,
                 admissions=admits,
+                cpc=_safe_div(spend, clicks),
                 cpl=_safe_div(spend, leads),
                 cpvob=_safe_div(spend, vobs),
+                cost_per_viable=_safe_div(spend, viable_vobs),
                 cpa=_safe_div(spend, admits),
+                click_to_lead=_safe_div(leads, clicks),
                 vob_rate=_safe_div(vobs, leads),
+                vob_to_viable_rate=_safe_div(viable_vobs, vobs),
+                viable_to_pitched_rate=_safe_div(pitched, viable_vobs),
+                pitched_to_admit_rate=_safe_div(admits, pitched),
                 admit_rate=_safe_div(admits, vobs),
             ))
 
@@ -586,6 +734,7 @@ async def get_campaigns(
 
         for r in m_spend_rows:
             spend = float(r.spend or 0)
+            clicks = int(r.clicks or 0)
             leads, vobs, admits = m_lead_map.get(r.campaign_id, (0, 0, 0))
             rows.append(CampaignRow(
                 campaign_id=str(r.campaign_id),
@@ -594,14 +743,22 @@ async def get_campaigns(
                 status=m_campaign_statuses.get(r.campaign_id, "UNKNOWN"),
                 spend=round(spend, 2),
                 impressions=int(r.impressions or 0),
-                clicks=int(r.clicks or 0),
+                clicks=clicks,
                 leads=leads,
                 vobs=vobs,
+                viable_vobs=0,
+                pitched=0,
                 admissions=admits,
+                cpc=_safe_div(spend, clicks),
                 cpl=_safe_div(spend, leads),
                 cpvob=_safe_div(spend, vobs),
+                cost_per_viable=0.0,
                 cpa=_safe_div(spend, admits),
+                click_to_lead=_safe_div(leads, clicks),
                 vob_rate=_safe_div(vobs, leads),
+                vob_to_viable_rate=0.0,
+                viable_to_pitched_rate=0.0,
+                pitched_to_admit_rate=0.0,
                 admit_rate=_safe_div(admits, vobs),
             ))
 
@@ -647,6 +804,7 @@ async def get_leads(
                 OrganizationSalesforceLead.is_deleted != True,
                 OrganizationSalesforceLead.created_date >= datetime.combine(start, datetime.min.time()),
                 OrganizationSalesforceLead.created_date <= end_dt,
+                _is_google_lead(),
             )
         )
         if campaign_id:
@@ -678,37 +836,34 @@ async def get_leads(
             ))
 
     if channel in (None, "meta"):
-        q = db.query(PowerDialerLead).filter(
-            PowerDialerLead.organization_id == org_id,
-            PowerDialerLead.is_duplicate != True,
-            PowerDialerLead.created_at >= datetime.combine(start, datetime.min.time()),
-            PowerDialerLead.created_at <= end_dt,
+        mq = (
+            db.query(OrganizationSalesforceLead)
+            .select_from(OrganizationSalesforceLead)
+            .filter(
+                OrganizationSalesforceLead.organization_id == org_id,
+                OrganizationSalesforceLead.is_deleted != True,
+                OrganizationSalesforceLead.created_date >= datetime.combine(start, datetime.min.time()),
+                OrganizationSalesforceLead.created_date <= end_dt,
+                _is_meta_lead(),
+            )
         )
-        if campaign_id:
-            q = q.filter(PowerDialerLead.campaign_id == campaign_id)
         if stage == "vob":
-            q = q.filter(_m_vob_expr())
+            mq = mq.filter(OrganizationSalesforceLead.stage_status.in_(VOB_STAGE_STATUSES))
         elif stage == "admission":
-            q = q.filter(_m_admit_expr())
+            mq = mq.filter(OrganizationSalesforceLead.stage_status.in_(ADMIT_STAGE_STATUSES))
 
-        for lead in q.order_by(PowerDialerLead.created_at.desc()).all():
+        for sf_lead in mq.order_by(OrganizationSalesforceLead.created_date.desc()).all():
             all_leads.append(LeadRow(
-                id=lead.id,
+                id=sf_lead.id,
                 channel="meta",
-                contact_name=lead.full_name or lead.contact_name,
-                phone=lead.phone_number,
-                campaign_name=lead.campaign_name,
-                created_at=lead.created_at.isoformat() if lead.created_at else None,
-                vob_verified=bool(
-                    lead.vob_verified
-                    or (lead.vob_status and ("approved" in (lead.vob_status or "").lower() or "verified" in (lead.vob_status or "").lower()))
-                ),
-                admitted=bool(
-                    lead.admitted
-                    or ("admitted" in (lead.sf_status_override or "").lower())
-                ),
-                status=lead.dialer_status,
-                crm_url=f"/crm/meta-leads/{lead.id}",
+                contact_name=sf_lead.name,
+                phone=sf_lead.phone or sf_lead.mobile_phone,
+                campaign_name=None,
+                created_at=sf_lead.created_date.isoformat() if sf_lead.created_date else None,
+                vob_verified=bool(sf_lead.stage_status and sf_lead.stage_status in VOB_STAGE_STATUSES),
+                admitted=bool(sf_lead.stage_status and sf_lead.stage_status in ADMIT_STAGE_STATUSES),
+                status=sf_lead.stage_status or sf_lead.status,
+                crm_url=None,
             ))
 
     # Sort combined list by created_at desc
@@ -719,3 +874,178 @@ async def get_leads(
     paginated = all_leads[offset : offset + page_size]
 
     return LeadsResponse(total=total, page=page, page_size=page_size, leads=paginated)
+
+
+@router.get("/weekly", response_model=List[WeeklyRow])
+async def get_weekly(
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    channel: Optional[str] = Query(None, description="google | meta | all"),
+    tenant: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    """
+    Weekly aggregation of spend, clicks, and CRM funnel metrics.
+    Weeks start on Monday (ISO week). Rows are sorted oldest → newest.
+    """
+    start, end = _parse_dates(start_date, end_date)
+    org_id = tenant.org_id
+    end_dt = datetime.combine(end, datetime.max.time())
+    start_dt = datetime.combine(start, datetime.min.time())
+
+    # Accumulator keyed by week-start (Monday) date
+    weekly: Dict[Any, Dict] = defaultdict(lambda: {
+        "g_spend": 0.0, "g_clicks": 0,
+        "m_spend": 0.0, "m_clicks": 0,
+        "g_leads": 0, "g_vobs": 0, "g_viable_vobs": 0, "g_pitched": 0, "g_admits": 0,
+        "m_leads": 0, "m_vobs": 0, "m_viable_vobs": 0, "m_pitched": 0, "m_admits": 0,
+    })
+
+    week_trunc_cp = func.date_trunc("week", CampaignPerformance.date).label("week_start")
+    week_trunc_sf = func.date_trunc("week", OrganizationSalesforceLead.created_date).label("week_start")
+    week_trunc_meta = func.date_trunc("week", MetaAdsInsightsDaily.date).label("week_start")
+
+    if channel in (None, "all", "google"):
+        for row in (
+            db.query(
+                week_trunc_cp,
+                func.sum(CampaignPerformance.cost_micros),
+                func.sum(CampaignPerformance.clicks),
+            )
+            .filter(
+                CampaignPerformance.organization_id == org_id,
+                CampaignPerformance.date >= start_dt,
+                CampaignPerformance.date <= end_dt,
+            )
+            .group_by(week_trunc_cp)
+            .all()
+        ):
+            wk = row[0].date() if hasattr(row[0], "date") else row[0]
+            weekly[wk]["g_spend"] += float(row[1] or 0) / 1_000_000
+            weekly[wk]["g_clicks"] += int(row[2] or 0)
+
+        for row in (
+            db.query(
+                week_trunc_sf,
+                func.count(OrganizationSalesforceLead.id),
+                func.sum(_g_vob_case(OrganizationSalesforceLead.stage_status)),
+                func.sum(_g_viable_vob_case(OrganizationSalesforceLead.stage_status)),
+                func.sum(_g_pitched_case(OrganizationSalesforceLead.stage_status)),
+                func.sum(_g_admit_case(OrganizationSalesforceLead.stage_status)),
+            )
+            .filter(
+                OrganizationSalesforceLead.organization_id == org_id,
+                OrganizationSalesforceLead.is_deleted != True,
+                OrganizationSalesforceLead.created_date >= start_dt,
+                OrganizationSalesforceLead.created_date <= end_dt,
+                _is_google_lead(),
+            )
+            .group_by(week_trunc_sf)
+            .all()
+        ):
+            wk = row[0].date() if hasattr(row[0], "date") else row[0]
+            weekly[wk]["g_leads"] += int(row[1] or 0)
+            weekly[wk]["g_vobs"] += int(row[2] or 0)
+            weekly[wk]["g_viable_vobs"] += int(row[3] or 0)
+            weekly[wk]["g_pitched"] += int(row[4] or 0)
+            weekly[wk]["g_admits"] += int(row[5] or 0)
+
+    if channel in (None, "all", "meta"):
+        for row in (
+            db.query(
+                week_trunc_meta,
+                func.sum(MetaAdsInsightsDaily.spend),
+                func.sum(MetaAdsInsightsDaily.clicks),
+            )
+            .filter(
+                MetaAdsInsightsDaily.organization_id == org_id,
+                MetaAdsInsightsDaily.date >= start_dt,
+                MetaAdsInsightsDaily.date <= end_dt,
+            )
+            .group_by(week_trunc_meta)
+            .all()
+        ):
+            wk = row[0].date() if hasattr(row[0], "date") else row[0]
+            weekly[wk]["m_spend"] += float(row[1] or 0)
+            weekly[wk]["m_clicks"] += int(row[2] or 0)
+
+        for row in (
+            db.query(
+                week_trunc_sf,
+                func.count(OrganizationSalesforceLead.id),
+                func.sum(_g_vob_case(OrganizationSalesforceLead.stage_status)),
+                func.sum(_g_viable_vob_case(OrganizationSalesforceLead.stage_status)),
+                func.sum(_g_pitched_case(OrganizationSalesforceLead.stage_status)),
+                func.sum(_g_admit_case(OrganizationSalesforceLead.stage_status)),
+            )
+            .filter(
+                OrganizationSalesforceLead.organization_id == org_id,
+                OrganizationSalesforceLead.is_deleted != True,
+                OrganizationSalesforceLead.created_date >= start_dt,
+                OrganizationSalesforceLead.created_date <= end_dt,
+                _is_meta_lead(),
+            )
+            .group_by(week_trunc_sf)
+            .all()
+        ):
+            wk = row[0].date() if hasattr(row[0], "date") else row[0]
+            weekly[wk]["m_leads"] += int(row[1] or 0)
+            weekly[wk]["m_vobs"] += int(row[2] or 0)
+            weekly[wk]["m_viable_vobs"] += int(row[3] or 0)
+            weekly[wk]["m_pitched"] += int(row[4] or 0)
+            weekly[wk]["m_admits"] += int(row[5] or 0)
+
+    rows: List[WeeklyRow] = []
+    for wk_start_date, data in sorted(weekly.items()):
+        if channel == "google":
+            spend = data["g_spend"]
+            clicks = data["g_clicks"]
+            leads = data["g_leads"]
+            vobs = data["g_vobs"]
+            viable_vobs = data["g_viable_vobs"]
+            pitched = data["g_pitched"]
+            admits = data["g_admits"]
+        elif channel == "meta":
+            spend = data["m_spend"]
+            clicks = data["m_clicks"]
+            leads = data["m_leads"]
+            vobs = data["m_vobs"]
+            viable_vobs = data["m_viable_vobs"]
+            pitched = data["m_pitched"]
+            admits = data["m_admits"]
+        else:
+            spend = data["g_spend"] + data["m_spend"]
+            clicks = data["g_clicks"] + data["m_clicks"]
+            leads = data["g_leads"] + data["m_leads"]
+            vobs = data["g_vobs"] + data["m_vobs"]
+            viable_vobs = data["g_viable_vobs"] + data["m_viable_vobs"]
+            pitched = data["g_pitched"] + data["m_pitched"]
+            admits = data["g_admits"] + data["m_admits"]
+
+        display_start = max(wk_start_date, start)
+        week_end_date = min(wk_start_date + timedelta(days=6), end)
+        week_label = f"{display_start.strftime('%m/%d')} - {week_end_date.strftime('%m/%d')}"
+
+        rows.append(WeeklyRow(
+            week_label=week_label,
+            week_start=str(wk_start_date),
+            spend=round(spend, 2),
+            clicks=clicks,
+            leads=leads,
+            vobs=vobs,
+            viable_vobs=viable_vobs,
+            pitched=pitched,
+            admissions=admits,
+            cpc=_safe_div(spend, clicks),
+            cpl=_safe_div(spend, leads),
+            cpvob=_safe_div(spend, vobs),
+            cost_per_viable=_safe_div(spend, viable_vobs),
+            cpa=_safe_div(spend, admits),
+            click_to_lead=_safe_div(leads, clicks),
+            vob_rate=_safe_div(vobs, leads),
+            vob_to_viable_rate=_safe_div(viable_vobs, vobs),
+            viable_to_pitched_rate=_safe_div(pitched, viable_vobs),
+            pitched_to_admit_rate=_safe_div(admits, pitched),
+        ))
+
+    return rows

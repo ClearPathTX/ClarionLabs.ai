@@ -39,6 +39,7 @@ services:
       # Security
       - SECRET_KEY=${SECRET_KEY:-please-change-this-secret-key-in-production}
       - API_KEY=${API_KEY}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:3001}
 
       # Redis
