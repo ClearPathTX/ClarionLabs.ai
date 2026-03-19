@@ -26,6 +26,7 @@ from typing import Any, Dict, Optional, Set
 
 import anthropic
 import httpx
+import redis
 import websockets
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from jose import JWTError, jwt
@@ -35,6 +36,26 @@ from app.core.config import settings
 from app.core.security import verify_ctm_webhook
 from app.db.session import SessionLocal
 from app.models.sqlalchemy_models import PowerDialerLead, User
+
+# ─── Redis client for CTM caching ────────────────────────────────────────────
+_redis_client: Optional[redis.Redis] = None
+
+
+def _get_redis() -> Optional[redis.Redis]:
+    global _redis_client
+    if _redis_client is not None:
+        return _redis_client
+    try:
+        client = redis.from_url(settings.REDIS_URL, decode_responses=True)
+        client.ping()
+        _redis_client = client
+        return _redis_client
+    except Exception as e:
+        logger.warning(f"[LiveCoach] Redis unavailable, CTM cache disabled: {e}")
+        return None
+
+
+_CTM_AGENT_CACHE_TTL = 3600  # 1 hour
 
 router = APIRouter(prefix="/live-coach", tags=["Live Call Coach"])
 
@@ -190,6 +211,8 @@ class RealtimeSession:
             if call_state is None:
                 return
             call_state["transcript_segments"].append({"speaker": self.speaker, "text": delta})
+            if len(call_state["transcript_segments"]) > 500:
+                call_state["transcript_segments"] = call_state["transcript_segments"][-500:]
             call_state["segment_count"] += 1
             await coach_manager.send_to_rep(self.rep_id, {
                 "type": "transcript_chunk",
@@ -291,7 +314,18 @@ _CTM_ACCOUNT_ID = settings.CTM_ACCOUNT_ID
 
 
 async def _lookup_ctm_agent_id_by_email(email: str) -> Optional[str]:
-    """Find a CTM user's agent_id by matching their email. Checks all pages."""
+    """Find a CTM user's agent_id by matching their email. Checks Redis cache first, then CTM API."""
+    cache_key = f"live_coach:ctm_agent:{email.lower()}"
+    r = _get_redis()
+    if r:
+        try:
+            cached = r.get(cache_key)
+            if cached:
+                logger.debug(f"[LiveCoach] CTM agent_id cache hit for {email}: {cached}")
+                return cached
+        except Exception as e:
+            logger.warning(f"[LiveCoach] Redis get failed for {cache_key}: {e}")
+
     try:
         page = 1
         async with httpx.AsyncClient(timeout=5) as client:
@@ -305,7 +339,14 @@ async def _lookup_ctm_agent_id_by_email(email: str) -> Optional[str]:
                 users = data.get("users", [])
                 for u in users:
                     if u.get("email", "").lower() == email.lower():
-                        return u.get("id")
+                        agent_id = u.get("id")
+                        if agent_id and r:
+                            try:
+                                r.setex(cache_key, _CTM_AGENT_CACHE_TTL, str(agent_id))
+                                logger.debug(f"[LiveCoach] CTM agent_id cached for {email}: {agent_id}")
+                            except Exception as e:
+                                logger.warning(f"[LiveCoach] Redis set failed for {cache_key}: {e}")
+                        return agent_id
                 if page >= data.get("total_pages", 1):
                     break
                 page += 1
@@ -367,8 +408,10 @@ async def live_coach_ws(websocket: WebSocket, token: str = Query(...)):
     else:
         logger.warning(f"[LiveCoach] Rep {user_id} ({email}) not found in CTM")
 
-    # Catch up: send any active calls already in progress for this rep
-    for call_id, state in _active_calls.items():
+    # Catch up: send any active calls already in progress for this rep.
+    # Snapshot the dict to avoid "dictionary changed size during iteration" if
+    # webhook_call_end() pops an entry while we await send_json inside this loop.
+    for call_id, state in list(_active_calls.items()):
         if state.get("rep_id") == user_id:
             await websocket.send_json({
                 "type": "call_started",
@@ -432,14 +475,14 @@ async def live_coach_ws(websocket: WebSocket, token: str = Query(...)):
 
 async def _poll_rep_calls(rep_id: int, ctm_agent_id: str):
     """
-    Poll CTM every 5s for this rep's active calls.
+    Poll CTM every 15s for this rep's active calls.
     Handles outbound calls (which don't fire the call-start webhook)
     and inbound calls where agent_id wasn't set at call-start time.
     """
     seen_calls: set = set()
     try:
         while True:
-            await asyncio.sleep(5)
+            await asyncio.sleep(15)
             try:
                 async with httpx.AsyncClient(timeout=5) as client:
                     resp = await client.get(
@@ -717,6 +760,8 @@ async def _handle_realtime_chunk(payload: Dict[str, Any]):
 
         segment = {"speaker": speaker, "text": transcript_text}
         call_state["transcript_segments"].append(segment)
+        if len(call_state["transcript_segments"]) > 500:
+            call_state["transcript_segments"] = call_state["transcript_segments"][-500:]
 
         rep_id = call_state.get("rep_id")
 
