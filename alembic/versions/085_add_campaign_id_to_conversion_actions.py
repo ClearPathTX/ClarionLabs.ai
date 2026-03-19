@@ -13,26 +13,46 @@ branch_labels = None
 depends_on = None
 
 
+def _column_exists(connection, table, column):
+    result = connection.execute(sa.text(
+        "SELECT 1 FROM information_schema.columns "
+        "WHERE table_name = :table AND column_name = :column"
+    ), {"table": table, "column": column})
+    return result.fetchone() is not None
+
+
+def _index_exists(connection, index_name):
+    result = connection.execute(sa.text(
+        "SELECT 1 FROM pg_indexes WHERE indexname = :name"
+    ), {"name": index_name})
+    return result.fetchone() is not None
+
+
 def upgrade():
+    conn = op.get_bind()
+
     # Step 1: Add campaign_id column (nullable — existing rows don't have it)
-    op.add_column(
-        'conversion_actions',
-        sa.Column('campaign_id', sa.BigInteger(), nullable=True, index=False)
-    )
+    if not _column_exists(conn, 'conversion_actions', 'campaign_id'):
+        op.add_column(
+            'conversion_actions',
+            sa.Column('campaign_id', sa.BigInteger(), nullable=True, index=False)
+        )
 
     # Step 2: Add index on campaign_id
-    op.create_index(
-        'idx_conversion_actions_campaign_id',
-        'conversion_actions',
-        ['campaign_id']
-    )
+    if not _index_exists(conn, 'idx_conversion_actions_campaign_id'):
+        op.create_index(
+            'idx_conversion_actions_campaign_id',
+            'conversion_actions',
+            ['campaign_id']
+        )
 
     # Step 3: Add composite index for common query pattern
-    op.create_index(
-        'idx_conversion_actions_campaign_date',
-        'conversion_actions',
-        ['campaign_id', 'date']
-    )
+    if not _index_exists(conn, 'idx_conversion_actions_campaign_date'):
+        op.create_index(
+            'idx_conversion_actions_campaign_date',
+            'conversion_actions',
+            ['campaign_id', 'date']
+        )
 
     # Step 4: Drop old unique constraint and create new one that includes campaign_id
     op.execute(
