@@ -44,48 +44,29 @@ class CampaignFetcherMixin:
             logger.info(f"  Customer IDs (Accounts): {customer_ids}")
             logger.info(f"  Date Range: {start_date} to {end_date}")
 
-            # Step 1: Deduplication subquery — DISTINCT ON (campaign_id, date).
+            # Step 1: Filter by organization_id + customer/campaign IDs.
             #
-            # Root cause: CPTS sync creates one row per (campaign_id, date) per
-            # organization_id it syncs for. The same (campaign_id, date) can exist
-            # with different organization_ids, and sometimes multiple rows under
-            # the same org_id (split rows from incremental syncs). Filtering by
-            # organization_id == self.organization_id returns an incomplete, sometimes
-            # duplicated subset — causing the AI Analyst to report wrong spend totals.
-            #
-            # Fix: customer_id is the correct isolation boundary (already org-scoped
-            # via FacilityRegistry). We query all rows for the customer/campaign,
-            # deduplicate to one row per (campaign_id, date) by picking the row
-            # with the highest cost_micros (most complete data), then aggregate.
-            dedup_q = self.db.query(CampaignPerformance).filter(
+            # Data is org-scoped via the retag task which copies sentinel data
+            # into each SaaS org with unique constraints. Filtering by
+            # organization_id is the correct isolation boundary.
+            base_q = self.db.query(CampaignPerformance).filter(
                 CampaignPerformance.date >= start_date,
                 CampaignPerformance.date <= end_date,
             )
 
-            if customer_ids:
-                dedup_q = dedup_q.filter(CampaignPerformance.customer_id.in_(customer_ids))
-                logger.info(f"  ✅ Applied customer_id filter: {customer_ids}")
-            if campaign_ids:
-                dedup_q = dedup_q.filter(CampaignPerformance.campaign_id.in_(campaign_ids))
-
-            # Fallback: if no customer/campaign IDs, use org_id to prevent cross-org
-            # exposure (e.g. global/admin fetches with no account scoping).
-            if not customer_ids and not campaign_ids and getattr(self, 'organization_id', None):
-                dedup_q = dedup_q.filter(
+            # Always filter by org_id for tenant isolation
+            if getattr(self, 'organization_id', None):
+                base_q = base_q.filter(
                     CampaignPerformance.organization_id == self.organization_id
                 )
 
-            # DISTINCT ON (campaign_id, date) — PostgreSQL picks the first row per
-            # group after ORDER BY, so cost_micros DESC gives the highest-value row.
-            dedup_q = dedup_q.order_by(
-                CampaignPerformance.campaign_id,
-                CampaignPerformance.date,
-                CampaignPerformance.cost_micros.desc(),
-            ).distinct(
-                CampaignPerformance.campaign_id,
-                CampaignPerformance.date,
-            )
-            deduped = dedup_q.subquery()
+            if customer_ids:
+                base_q = base_q.filter(CampaignPerformance.customer_id.in_(customer_ids))
+                logger.info(f"  ✅ Applied customer_id filter: {customer_ids}")
+            if campaign_ids:
+                base_q = base_q.filter(CampaignPerformance.campaign_id.in_(campaign_ids))
+
+            deduped = base_q.subquery()
 
             # Step 2: Aggregate the deduplicated rows to one row per campaign.
             query = self.db.query(
@@ -119,6 +100,26 @@ class CampaignFetcherMixin:
             results = query.all()
 
             logger.info(f"  ✅ Retrieved {len(results)} unique campaigns (aggregated)")
+
+            # Build catalog status map from google_ads_campaigns for accurate
+            # current status (campaign_performance stores a snapshot at sync time
+            # which may be stale — e.g. still says ENABLED after a campaign is paused).
+            catalog_status = {}
+            if getattr(self, 'organization_id', None):
+                catalog_q = self.db.query(
+                    GoogleAdsCampaign.campaign_id,
+                    GoogleAdsCampaign.campaign_status,
+                ).filter(
+                    GoogleAdsCampaign.organization_id == self.organization_id,
+                )
+                if customer_ids:
+                    catalog_q = catalog_q.filter(
+                        GoogleAdsCampaign.customer_id.in_(customer_ids)
+                    )
+                for row in catalog_q.all():
+                    catalog_status[row.campaign_id] = row.campaign_status
+                logger.info(f"  Loaded {len(catalog_status)} catalog statuses")
+
             logger.info("=" * 80)
 
             campaigns = []
@@ -151,11 +152,14 @@ class CampaignFetcherMixin:
                         f"(cost=${total_cost:,.2f}, conversions={total_conversions:.1f}). Flagging."
                     )
 
+                # Prefer catalog status (current) over performance-row status (stale snapshot)
+                status = catalog_status.get(r.campaign_id, r.campaign_status)
+
                 campaigns.append({
                     'customer_id': r.customer_id,
                     'campaign_id': r.campaign_id,
                     'campaign_name': r.campaign_name,
-                    'campaign_status': r.campaign_status,
+                    'campaign_status': status,
                     'campaign_type': r.campaign_type,
                     'budget_amount': float(r.budget_amount) if r.budget_amount else 0,
                     'budget_type': r.budget_type,
