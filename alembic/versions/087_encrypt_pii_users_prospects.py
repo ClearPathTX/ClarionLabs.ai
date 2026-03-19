@@ -63,10 +63,8 @@ def upgrade():
 
     # Drop unique constraint on encrypted email column (Fernet is non-deterministic,
     # so unique on ciphertext is meaningless — uniqueness enforced via email_hash)
-    try:
+    if _constraint_exists(conn, 'users_email_key'):
         op.drop_constraint('users_email_key', 'users', type_='unique')
-    except Exception:
-        pass  # Constraint may not exist or have different name
     if _index_exists(conn, 'ix_users_email'):
         op.drop_index('ix_users_email', table_name='users')
 
