@@ -130,7 +130,7 @@ def encrypt_call_level_data(session, dry_run=False, batch_size=500):
     while offset < total:
         batch = (
             session.query(CallLevelData)
-            .order_by(CallLevelData.id)
+            .order_by(CallLevelData.call_id)
             .offset(offset)
             .limit(batch_size)
             .all()
@@ -150,7 +150,7 @@ def encrypt_call_level_data(session, dry_run=False, batch_size=500):
                 record.caller_phone_hash = compute_pii_hash(record.caller_phone, "phone")
 
             if dry_run:
-                logger.info(f"[DRY RUN] Would encrypt call_level_data id={record.id}")
+                logger.info(f"[DRY RUN] Would encrypt call_level_data call_id={record.call_id}")
                 encrypted_count += 1
                 continue
 
