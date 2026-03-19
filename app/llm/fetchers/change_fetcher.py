@@ -90,17 +90,16 @@ class ChangeFetcherMixin:
     ) -> List[Dict]:
         """Fetch conversion actions data.
 
-        NOTE: conversion_actions is an account-level table — there is no campaign_id column.
-        Rows represent conversion action totals for the entire Google Ads account, not
-        individual campaigns. We scope by customer_id to at least restrict to the right
-        account. The campaign_ids param is accepted for interface consistency but unused.
+        Supports campaign-level filtering when campaign_id is populated.
+        Falls back to account-level (customer_id) scoping for legacy rows
+        that don't have campaign_id set.
         """
         try:
             logger.info("=" * 80)
             logger.info("FETCHING CONVERSION_ACTIONS")
+            logger.info(f"  Campaign IDs: {campaign_ids}")
             logger.info(f"  Customer IDs: {customer_ids}")
             logger.info(f"  Date Range: {start_date} to {end_date}")
-            logger.info("  NOTE: conversion_actions is account-level — no campaign_id filter possible")
 
             query = self.db.query(ConversionAction).filter(
                 ConversionAction.date >= start_date,
@@ -110,7 +109,9 @@ class ChangeFetcherMixin:
             if getattr(self, 'organization_id', None):
                 query = query.filter(ConversionAction.organization_id == self.organization_id)
 
-            if customer_ids:
+            if campaign_ids:
+                query = query.filter(ConversionAction.campaign_id.in_(campaign_ids))
+            elif customer_ids:
                 query = query.filter(ConversionAction.customer_id.in_(customer_ids))
 
             conversions = query.all()
@@ -118,8 +119,9 @@ class ChangeFetcherMixin:
             logger.info(f"  Retrieved {len(conversions)} rows from conversion_actions")
             logger.info("=" * 80)
 
-            return [
+            rows = [
                 {
+                    'campaign_id': c.campaign_id,
                     'conversion_action_id': c.conversion_action_id,
                     'conversion_action_name': c.conversion_action_name,
                     'conversion_action_category': c.conversion_action_category,
@@ -134,6 +136,21 @@ class ChangeFetcherMixin:
                 }
                 for c in conversions
             ]
+
+            # Pre-compute totals by conversion action name so Claude doesn't
+            # have to sum daily rows (avoids arithmetic errors).
+            totals: Dict[str, float] = {}
+            for r in rows:
+                name = r['conversion_action_name']
+                totals[name] = totals.get(name, 0) + r['all_conversions']
+
+            if totals:
+                logger.info(f"  Conversion action totals: {totals}")
+
+            return {
+                'totals_by_action': totals,
+                'daily_rows': rows,
+            }
 
         except Exception as e:
             logger.error(f"Error fetching conversion actions: {str(e)}")

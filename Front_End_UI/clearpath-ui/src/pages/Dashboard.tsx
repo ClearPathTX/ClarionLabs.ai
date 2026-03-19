@@ -171,10 +171,10 @@ export const Dashboard = () => {
   })
 
   const kpiCards = [
-    { label: 'Leads', key: 'leads' as const, format: formatNumber },
-    { label: 'VOB', key: 'vob' as const, format: formatNumber },
-    { label: 'Admissions', key: 'admissions' as const, format: formatNumber },
-    { label: 'Click→Lead %', key: 'click_to_lead_rate' as const, format: (v: number) => `${v.toFixed(2)}%` },
+    { label: 'Conversions', key: 'conversions' as const, format: formatNumber },
+    { label: 'Impressions', key: 'impressions' as const, format: formatNumber },
+    { label: 'Clicks', key: 'clicks' as const, format: formatNumber },
+    { label: 'CTR', key: 'ctr' as const, format: (v: number) => `${v.toFixed(2)}%` },
     { label: 'Cost/Conv', key: 'cost_per_conversion' as const, format: formatCurrency },
     { label: 'ROAS', key: 'roas' as const, format: (v: number) => v.toFixed(2) },
   ]

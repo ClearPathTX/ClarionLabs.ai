@@ -12,6 +12,7 @@ from loguru import logger
 
 from app.models.sqlalchemy_models import (
     CampaignPerformance,
+    GoogleAdsCampaign,
 )
 from app.llm.fetchers._outlier_thresholds import (
     CPA_OUTLIER_THRESHOLD as _CPA_OUTLIER_THRESHOLD,
@@ -43,56 +44,82 @@ class CampaignFetcherMixin:
             logger.info(f"  Customer IDs (Accounts): {customer_ids}")
             logger.info(f"  Date Range: {start_date} to {end_date}")
 
-            # Use aggregation query to get totals per campaign
-            query = self.db.query(
-                CampaignPerformance.customer_id,
-                CampaignPerformance.campaign_id,
-                CampaignPerformance.campaign_name,
-                func.max(CampaignPerformance.campaign_status).label('campaign_status'),
-                func.max(CampaignPerformance.campaign_type).label('campaign_type'),
-                func.max(CampaignPerformance.campaign_budget_amount).label('budget_amount'),
-                func.max(CampaignPerformance.campaign_budget_type).label('budget_type'),
-                func.max(CampaignPerformance.bidding_strategy_type).label('bid_strategy_type'),
-                func.sum(CampaignPerformance.impressions).label('total_impressions'),
-                func.sum(CampaignPerformance.clicks).label('total_clicks'),
-                func.sum(CampaignPerformance.cost_micros).label('total_cost_micros'),
-                func.sum(CampaignPerformance.conversions).label('total_conversions'),
-                func.sum(CampaignPerformance.conversion_value).label('total_conversion_value'),
-                func.avg(CampaignPerformance.search_impression_share).label('avg_search_impression_share'),
-                func.avg(CampaignPerformance.search_top_impression_share).label('avg_search_top_impression_share'),
-                func.avg(CampaignPerformance.search_absolute_top_impression_share).label('avg_search_absolute_top_impression_share'),
-                func.avg(CampaignPerformance.top_impression_percentage).label('avg_top_impression_percentage'),
-                func.avg(CampaignPerformance.absolute_top_impression_percentage).label('avg_absolute_top_impression_percentage'),
-                func.avg(CampaignPerformance.optimization_score).label('avg_optimization_score'),
-                func.sum(CampaignPerformance.interactions).label('total_interactions'),
-                func.avg(CampaignPerformance.value_per_conversion).label('avg_value_per_conversion'),
-            ).filter(
+            # Step 1: Filter by organization_id + customer/campaign IDs.
+            #
+            # Data is org-scoped via the retag task which copies sentinel data
+            # into each SaaS org with unique constraints. Filtering by
+            # organization_id is the correct isolation boundary.
+            base_q = self.db.query(CampaignPerformance).filter(
                 CampaignPerformance.date >= start_date,
-                CampaignPerformance.date <= end_date
+                CampaignPerformance.date <= end_date,
             )
 
-            # Tenant isolation — defense-in-depth alongside RLS
+            # Always filter by org_id for tenant isolation
             if getattr(self, 'organization_id', None):
-                query = query.filter(CampaignPerformance.organization_id == self.organization_id)
+                base_q = base_q.filter(
+                    CampaignPerformance.organization_id == self.organization_id
+                )
 
-            # Filter by customer_id (account) if specified
             if customer_ids:
-                query = query.filter(CampaignPerformance.customer_id.in_(customer_ids))
+                base_q = base_q.filter(CampaignPerformance.customer_id.in_(customer_ids))
                 logger.info(f"  ✅ Applied customer_id filter: {customer_ids}")
-
             if campaign_ids:
-                query = query.filter(CampaignPerformance.campaign_id.in_(campaign_ids))
+                base_q = base_q.filter(CampaignPerformance.campaign_id.in_(campaign_ids))
 
-            # Group by campaign
-            query = query.group_by(
-                CampaignPerformance.customer_id,
-                CampaignPerformance.campaign_id,
-                CampaignPerformance.campaign_name
-            ).order_by(func.sum(CampaignPerformance.cost_micros).desc()).limit(limit)
+            deduped = base_q.subquery()
+
+            # Step 2: Aggregate the deduplicated rows to one row per campaign.
+            query = self.db.query(
+                deduped.c.customer_id,
+                deduped.c.campaign_id,
+                deduped.c.campaign_name,
+                func.max(deduped.c.campaign_status).label('campaign_status'),
+                func.max(deduped.c.campaign_type).label('campaign_type'),
+                func.max(deduped.c.campaign_budget_amount).label('budget_amount'),
+                func.max(deduped.c.campaign_budget_type).label('budget_type'),
+                func.max(deduped.c.bidding_strategy_type).label('bid_strategy_type'),
+                func.sum(deduped.c.impressions).label('total_impressions'),
+                func.sum(deduped.c.clicks).label('total_clicks'),
+                func.sum(deduped.c.cost_micros).label('total_cost_micros'),
+                func.sum(deduped.c.conversions).label('total_conversions'),
+                func.sum(deduped.c.conversion_value).label('total_conversion_value'),
+                func.avg(deduped.c.search_impression_share).label('avg_search_impression_share'),
+                func.avg(deduped.c.search_top_impression_share).label('avg_search_top_impression_share'),
+                func.avg(deduped.c.search_absolute_top_impression_share).label('avg_search_absolute_top_impression_share'),
+                func.avg(deduped.c.top_impression_percentage).label('avg_top_impression_percentage'),
+                func.avg(deduped.c.absolute_top_impression_percentage).label('avg_absolute_top_impression_percentage'),
+                func.avg(deduped.c.optimization_score).label('avg_optimization_score'),
+                func.sum(deduped.c.interactions).label('total_interactions'),
+                func.avg(deduped.c.value_per_conversion).label('avg_value_per_conversion'),
+            ).group_by(
+                deduped.c.customer_id,
+                deduped.c.campaign_id,
+                deduped.c.campaign_name,
+            ).order_by(func.sum(deduped.c.cost_micros).desc()).limit(limit)
 
             results = query.all()
 
             logger.info(f"  ✅ Retrieved {len(results)} unique campaigns (aggregated)")
+
+            # Build catalog status map from google_ads_campaigns for accurate
+            # current status (campaign_performance stores a snapshot at sync time
+            # which may be stale — e.g. still says ENABLED after a campaign is paused).
+            catalog_status = {}
+            if getattr(self, 'organization_id', None):
+                catalog_q = self.db.query(
+                    GoogleAdsCampaign.campaign_id,
+                    GoogleAdsCampaign.campaign_status,
+                ).filter(
+                    GoogleAdsCampaign.organization_id == self.organization_id,
+                )
+                if customer_ids:
+                    catalog_q = catalog_q.filter(
+                        GoogleAdsCampaign.customer_id.in_(customer_ids)
+                    )
+                for row in catalog_q.all():
+                    catalog_status[row.campaign_id] = row.campaign_status
+                logger.info(f"  Loaded {len(catalog_status)} catalog statuses")
+
             logger.info("=" * 80)
 
             campaigns = []
@@ -125,11 +152,14 @@ class CampaignFetcherMixin:
                         f"(cost=${total_cost:,.2f}, conversions={total_conversions:.1f}). Flagging."
                     )
 
+                # Prefer catalog status (current) over performance-row status (stale snapshot)
+                status = catalog_status.get(r.campaign_id, r.campaign_status)
+
                 campaigns.append({
                     'customer_id': r.customer_id,
                     'campaign_id': r.campaign_id,
                     'campaign_name': r.campaign_name,
-                    'campaign_status': r.campaign_status,
+                    'campaign_status': status,
                     'campaign_type': r.campaign_type,
                     'budget_amount': float(r.budget_amount) if r.budget_amount else 0,
                     'budget_type': r.budget_type,
@@ -250,6 +280,92 @@ class CampaignFetcherMixin:
 
         except Exception as e:
             logger.error(f"Error fetching day-of-week performance: {str(e)}")
+            self.db.rollback()
+            return []
+
+    async def fetch_campaign_catalog(
+        self,
+        customer_ids: Optional[List[int]] = None,
+    ) -> List[Dict]:
+        """
+        Fetch the campaign catalog from google_ads_campaigns table.
+
+        Returns one row per campaign with current metadata (status, budget,
+        bidding strategy, channel type, serving status). This is NOT date-
+        segmented — it reflects the latest state of every campaign in the
+        account regardless of whether the campaign had any recent activity.
+
+        Use this to answer "what campaigns exist?" or to enrich performance
+        data with always-current metadata.
+        """
+        try:
+            logger.info("=" * 80)
+            logger.info("FETCHING CAMPAIGN CATALOG (google_ads_campaigns)")
+            logger.info(f"  Customer IDs: {customer_ids}")
+
+            query = self.db.query(GoogleAdsCampaign)
+
+            # Tenant isolation
+            if getattr(self, 'organization_id', None):
+                query = query.filter(
+                    GoogleAdsCampaign.organization_id == self.organization_id
+                )
+
+            if customer_ids:
+                query = query.filter(GoogleAdsCampaign.customer_id.in_(customer_ids))
+                logger.info(f"  Applied customer_id filter: {customer_ids}")
+
+            query = query.order_by(GoogleAdsCampaign.campaign_name)
+            results = query.all()
+
+            logger.info(f"  Retrieved {len(results)} campaigns from catalog")
+            logger.info("=" * 80)
+
+            campaigns = []
+            for r in results:
+                budget_dollars = (
+                    float(r.campaign_budget_amount_micros) / 1_000_000
+                    if r.campaign_budget_amount_micros
+                    else 0
+                )
+                campaigns.append({
+                    'customer_id': r.customer_id,
+                    'campaign_id': r.campaign_id,
+                    'campaign_name': r.campaign_name,
+                    'campaign_status': r.campaign_status,
+                    'serving_status': r.serving_status,
+                    'advertising_channel_type': r.advertising_channel_type,
+                    'bidding_strategy_type': r.bidding_strategy_type,
+                    'daily_budget': budget_dollars,
+                    'budget_type': r.campaign_budget_type,
+                    'start_date': r.start_date,
+                    'end_date': r.end_date,
+                    'target_roas': r.target_roas,
+                    'optimization_score': r.optimization_score,
+                    'last_synced': (
+                        r.updated_at.isoformat() if r.updated_at else None
+                    ),
+                })
+
+            # Log summary
+            enabled = sum(
+                1 for c in campaigns if c['campaign_status'] == 'ENABLED'
+            )
+            paused = sum(
+                1 for c in campaigns if c['campaign_status'] == 'PAUSED'
+            )
+            removed = sum(
+                1 for c in campaigns if c['campaign_status'] == 'REMOVED'
+            )
+            logger.info(
+                f"  Campaign catalog: {enabled} ENABLED, "
+                f"{paused} PAUSED, {removed} REMOVED"
+            )
+
+            return campaigns
+
+        except Exception as e:
+            logger.error(f"Error fetching campaign catalog: {str(e)}")
             self.db.rollback()
             return []
 

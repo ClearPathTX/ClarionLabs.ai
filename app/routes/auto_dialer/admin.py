@@ -520,7 +520,7 @@ async def assign_leads_to_rep(
                        "assigned_count": assigned_count, "skipped_count": skipped_count})
     mkt_db.commit()
 
-    logger.info(f"Admin {current_user.email} assigned {assigned_count} leads to rep {request.rep_id}")
+    logger.info(f"Admin user_id={current_user.id} assigned {assigned_count} leads to rep {request.rep_id}")
 
     return LeadAssignmentResponse(
         assigned_count=assigned_count,
@@ -575,7 +575,7 @@ async def unassign_leads(
                        "facility_name": request.facility_name, "rep_id": request.rep_id})
     mkt_db.commit()
 
-    logger.info(f"Admin {current_user.email} unassigned {unassigned_count} leads")
+    logger.info(f"Admin user_id={current_user.id} unassigned {unassigned_count} leads")
 
     return UnassignLeadsResponse(unassigned_count=unassigned_count)
 

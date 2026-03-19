@@ -1,0 +1,667 @@
+import { useEffect, useRef, useState, useCallback } from 'react'
+import { useNavigate } from 'react-router-dom'
+import {
+  ArrowLeft,
+  Phone,
+  PhoneOff,
+  Mic,
+  Brain,
+  User,
+  Clock,
+  AlertCircle,
+  Wifi,
+  WifiOff,
+  ChevronRight,
+} from 'lucide-react'
+import { authApi } from '../services/authApi'
+
+// Tell TypeScript about the CTM web component JSX element
+declare global {
+  namespace JSX {
+    interface IntrinsicElements {
+      'ctm-phone-embed': React.DetailedHTMLProps<React.HTMLAttributes<HTMLElement>, HTMLElement> & {
+        access?: string
+      }
+    }
+  }
+}
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+interface LeadInfo {
+  id?: number
+  name: string
+  phone: string
+  status?: string
+  insurance?: string
+  source?: string
+  campaign?: string
+  state?: string
+}
+
+interface CoachingCard {
+  id: string
+  suggestion: string
+  trigger_text: string
+  speaker: string
+  timestamp: string
+  label: string
+  color: string
+}
+
+interface TranscriptLine {
+  id: string
+  speaker: string
+  text: string
+  timestamp: string
+}
+
+type AppState = 'idle' | 'live' | 'ended'
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+
+const LABEL_COLORS: Record<string, string> = {
+  '[Ask]': 'border-cyan-500 bg-cyan-500/10 text-cyan-300',
+  '[Empathy]': 'border-purple-500 bg-purple-500/10 text-purple-300',
+  '[Insurance]': 'border-green-500 bg-green-500/10 text-green-300',
+  '[Objection]': 'border-orange-500 bg-orange-500/10 text-orange-300',
+  '[Close]': 'border-emerald-500 bg-emerald-500/10 text-emerald-300',
+  '[Warning]': 'border-red-500 bg-red-500/10 text-red-300',
+}
+
+const DEFAULT_COLOR = 'border-slate-500 bg-slate-500/10 text-slate-300'
+
+function parseLabel(suggestion: string): { label: string; color: string; body: string } {
+  for (const label of Object.keys(LABEL_COLORS)) {
+    if (suggestion.startsWith(label)) {
+      return {
+        label,
+        color: LABEL_COLORS[label],
+        body: suggestion.slice(label.length).trim(),
+      }
+    }
+  }
+  return { label: '', color: DEFAULT_COLOR, body: suggestion }
+}
+
+function formatDuration(seconds: number): string {
+  const m = Math.floor(seconds / 60)
+  const s = seconds % 60
+  return `${m}:${s.toString().padStart(2, '0')}`
+}
+
+function formatTime(iso: string): string {
+  try {
+    return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  } catch {
+    return ''
+  }
+}
+
+// ─── Component ────────────────────────────────────────────────────────────────
+
+export const LiveCallCoach = () => {
+  const navigate = useNavigate()
+
+  // WebSocket
+  const wsRef = useRef<WebSocket | null>(null)
+  const reconnectAttempts = useRef(0)
+  const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [wsConnected, setWsConnected] = useState(false)
+  const handleServerMessageRef = useRef<((msg: Record<string, unknown>) => void) | null>(null)
+
+  // Audio capture
+  const audioStreamRef = useRef<MediaStream | null>(null)
+  const stopAudioRef = useRef<(() => void) | null>(null)
+  const currentCallIdRef = useRef<string | null>(null)
+
+  // App state
+  const [appState, setAppState] = useState<AppState>('idle')
+  const [, setCurrentCallId] = useState<string | null>(null)
+  const [currentLead, setCurrentLead] = useState<LeadInfo | null>(null)
+  const [callStartTime, setCallStartTime] = useState<Date | null>(null)
+  const [callDuration, setCallDuration] = useState(0)
+  const [endedDuration, setEndedDuration] = useState(0)
+  const [micActive, setMicActive] = useState(false)
+  const [micError, setMicError] = useState<string | null>(null)
+  // Coaching
+  const [coachingCards, setCoachingCards] = useState<CoachingCard[]>([])
+  const coachingRef = useRef<HTMLDivElement>(null)
+  const [isProcessingTranscript, setIsProcessingTranscript] = useState(false)
+
+  // Transcript
+  const [transcript, setTranscript] = useState<TranscriptLine[]>([])
+  const transcriptRef = useRef<HTMLDivElement>(null)
+
+  // Call timer
+  useEffect(() => {
+    if (appState !== 'live' || !callStartTime) return
+    const interval = setInterval(() => {
+      setCallDuration(Math.floor((Date.now() - callStartTime.getTime()) / 1000))
+    }, 1000)
+    return () => clearInterval(interval)
+  }, [appState, callStartTime])
+
+  // Auto-scroll coaching panel
+  useEffect(() => {
+    if (coachingRef.current) {
+      coachingRef.current.scrollTop = coachingRef.current.scrollHeight
+    }
+  }, [coachingCards])
+
+  // Auto-scroll transcript
+  useEffect(() => {
+    if (transcriptRef.current) {
+      transcriptRef.current.scrollTop = transcriptRef.current.scrollHeight
+    }
+  }, [transcript])
+
+  // ─── Audio Capture ───────────────────────────────────────────────────────────
+
+  const stopMicCapture = useCallback(() => {
+    stopAudioRef.current?.()
+    stopAudioRef.current = null
+    audioStreamRef.current?.getTracks().forEach(t => t.stop())
+    audioStreamRef.current = null
+    setMicActive(false)
+  }, [])
+
+  const startMicCapture = useCallback((callId: string) => {
+    currentCallIdRef.current = callId
+    stopMicCapture()
+    setMicError(null)
+
+    navigator.mediaDevices.getUserMedia({ audio: true, video: false })
+      .then(stream => {
+        audioStreamRef.current = stream
+        setMicActive(true)
+
+        const audioContext = new AudioContext({ sampleRate: 24000 })
+        audioContext.audioWorklet.addModule('/pcm-processor.js').then(() => {
+          const source = audioContext.createMediaStreamSource(stream)
+          const workletNode = new AudioWorkletNode(audioContext, 'pcm-processor')
+          let active = true
+
+          workletNode.port.onmessage = (event: MessageEvent<Float32Array>) => {
+            if (!active || wsRef.current?.readyState !== WebSocket.OPEN) return
+
+            const float32 = event.data
+            const int16 = new Int16Array(float32.length)
+            for (let i = 0; i < float32.length; i++) {
+              const s = Math.max(-1, Math.min(1, float32[i]))
+              int16[i] = s < 0 ? s * 32768 : s * 32767
+            }
+
+            const uint8 = new Uint8Array(int16.buffer)
+            let binary = ''
+            for (let i = 0; i < uint8.length; i++) {
+              binary += String.fromCharCode(uint8[i])
+            }
+
+            wsRef.current!.send(JSON.stringify({
+              type: 'audio_stream',
+              call_id: currentCallIdRef.current,
+              audio: btoa(binary),
+            }))
+          }
+
+          source.connect(workletNode)
+          workletNode.connect(audioContext.destination)
+
+          stopAudioRef.current = () => {
+            active = false
+            workletNode.disconnect()
+            source.disconnect()
+            audioContext.close()
+          }
+        }).catch(err => {
+          console.error('[LiveCoach] AudioWorklet load failed:', err)
+          setMicError('Audio processor failed to load — please refresh.')
+          audioContext.close()
+        })
+      })
+      .catch(err => {
+        console.warn('[LiveCoach] Mic access denied:', err)
+        setMicError('Mic blocked — click the lock icon in the address bar to allow microphone access.')
+      })
+  }, [stopMicCapture])
+
+  // ─── Caller audio capture (called from both interception strategies) ──────────
+
+  // ─── WebSocket ──────────────────────────────────────────────────────────────
+
+  const connect = useCallback(() => {
+    const token = authApi.getToken()
+    if (!token) return
+
+    const wsBase = import.meta.env.VITE_WS_BASE_URL ||
+      (import.meta.env.VITE_API_URL
+        ? import.meta.env.VITE_API_URL.replace(/^https/, 'wss').replace(/^http/, 'ws')
+        : window.location.origin.replace(/^http/, 'ws').replace(':5173', ':8000'))
+
+    const url = `${wsBase}/live-coach/ws?token=${token}`
+
+    try {
+      const ws = new WebSocket(url)
+      wsRef.current = ws
+
+      ws.onopen = () => {
+        setWsConnected(true)
+        reconnectAttempts.current = 0
+      }
+
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data)
+          handleServerMessageRef.current?.(msg)
+        } catch {
+          // ignore
+        }
+      }
+
+      ws.onclose = () => {
+        setWsConnected(false)
+        wsRef.current = null
+        scheduleReconnect()
+      }
+
+      ws.onerror = () => {
+        ws.close()
+      }
+    } catch {
+      scheduleReconnect()
+    }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const scheduleReconnect = useCallback(() => {
+    const delay = Math.min(1000 * 2 ** Math.min(reconnectAttempts.current, 8), 30000)
+    reconnectAttempts.current += 1
+    reconnectTimer.current = setTimeout(() => connect(), delay)
+  }, [connect])
+
+  // Heartbeat ping
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (wsRef.current?.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: 'ping' }))
+      }
+    }, 25000)
+    return () => clearInterval(interval)
+  }, [])
+
+  useEffect(() => {
+    connect()
+    return () => {
+      reconnectTimer.current && clearTimeout(reconnectTimer.current)
+      wsRef.current?.close()
+    }
+  }, [connect])
+
+  // Pre-grant mic permission on page load so no dialog interrupts a live call
+  useEffect(() => {
+    navigator.mediaDevices.getUserMedia({ audio: true, video: false })
+      .then(stream => {
+        stream.getTracks().forEach(t => t.stop())
+        setMicError(null)
+      })
+      .catch(err => {
+        console.warn('[LiveCoach] Mic pre-grant failed:', err)
+        setMicError('Mic access required. Click the lock icon in the address bar → allow Microphone, then refresh.')
+      })
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ─── Message Handler ────────────────────────────────────────────────────────
+
+  const handleServerMessage = (msg: Record<string, unknown>) => {
+    console.log('[LiveCoach] WS message received:', msg.type, msg)
+    const type = msg.type as string
+
+    if (type === 'call_started') {
+      const callId = msg.ctm_call_id as string
+      currentCallIdRef.current = callId
+      setCurrentCallId(callId)
+      setCurrentLead((msg.lead as LeadInfo) || null)
+      setCallStartTime(new Date())
+      setCallDuration(0)
+      setCoachingCards([])
+      setTranscript([])
+      setIsProcessingTranscript(false)
+      setAppState('live')
+      startMicCapture(callId)
+    }
+
+    if (type === 'call_ended') {
+      if (currentCallIdRef.current && msg.ctm_call_id !== currentCallIdRef.current) {
+        console.log(`[LiveCoach] Ignoring call_ended for ${msg.ctm_call_id} — current call is ${currentCallIdRef.current}`)
+        return
+      }
+      setEndedDuration(msg.duration_seconds as number || callDuration)
+      setAppState('ended')
+      stopMicCapture()
+    }
+
+    if (type === 'processing_transcript') {
+      setIsProcessingTranscript(true)
+    }
+
+    if (type === 'transcript_ready') {
+      setIsProcessingTranscript(false)
+      const segs = (msg.segments as Array<{ speaker: string; speaker_name?: string; text: string }>) || []
+      const lines: TranscriptLine[] = segs.map((s, i) => ({
+        id: `post-${i}`,
+        speaker: s.speaker,
+        text: s.speaker_name ? `${s.speaker_name}: ${s.text}` : s.text,
+        timestamp: new Date().toISOString(),
+      }))
+      setTranscript(lines)
+    }
+
+    if (type === 'transcript_chunk') {
+      const speakerName = msg.speaker_name as string | undefined
+      const speaker = msg.speaker as string
+      const line: TranscriptLine = {
+        id: `${Date.now()}-${Math.random()}`,
+        speaker,
+        text: speakerName ? `${speakerName}: ${msg.text as string}` : msg.text as string,
+        timestamp: msg.timestamp as string,
+      }
+      setTranscript(prev => [...prev.slice(-200), line])
+    }
+
+    if (type === 'coaching_suggestion') {
+      const { label, color } = parseLabel(msg.suggestion as string)
+      const card: CoachingCard = {
+        id: `${Date.now()}-${Math.random()}`,
+        suggestion: msg.suggestion as string,
+        trigger_text: msg.trigger_text as string,
+        speaker: msg.speaker as string,
+        timestamp: msg.timestamp as string,
+        label,
+        color,
+      }
+      setCoachingCards(prev => [...prev.slice(-19), card])
+    }
+  }
+
+  handleServerMessageRef.current = handleServerMessage
+
+  // ─── Render ─────────────────────────────────────────────────────────────────
+
+  return (
+    <div className="min-h-screen bg-gray-950 text-white flex flex-col">
+
+      {/* Header */}
+      <div className="flex items-center justify-between px-6 py-4 border-b border-gray-800 bg-gray-900">
+        <div className="flex items-center gap-4">
+          <button
+            onClick={() => navigate('/home')}
+            className="text-gray-400 hover:text-white transition-colors"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <div className="flex items-center gap-2">
+            <Brain className="w-5 h-5 text-cyan-400" />
+            <span className="font-semibold text-lg">Live Call Coach</span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3">
+          {/* WS connection status */}
+          <div className={`flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full ${
+            wsConnected
+              ? 'bg-green-500/10 text-green-400 border border-green-500/30'
+              : 'bg-red-500/10 text-red-400 border border-red-500/30'
+          }`}>
+            {wsConnected ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
+            {wsConnected ? 'Connected' : 'Reconnecting...'}
+          </div>
+
+          {/* Call status badge */}
+          {appState === 'live' && (
+            <div className="flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-red-500/10 text-red-400 border border-red-500/30">
+              <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+              LIVE · {formatDuration(callDuration)}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ── IDLE STATE ─────────────────────────────────────────────────────── */}
+      {appState === 'idle' && (
+        <div className="flex-1 flex flex-col items-center justify-center gap-6 text-center px-4">
+          <div className="relative">
+            <div className="w-24 h-24 rounded-full bg-gray-800 flex items-center justify-center">
+              <Phone className="w-10 h-10 text-gray-500" />
+            </div>
+            <span className="absolute inset-0 rounded-full border-2 border-cyan-500/30 animate-ping" />
+          </div>
+          <div>
+            <h2 className="text-2xl font-semibold text-gray-200 mb-2">Waiting for a call...</h2>
+            <p className="text-gray-500 max-w-sm">
+              Use the phone widget below to take calls. Claude will appear here with real-time coaching as you talk.
+            </p>
+          </div>
+          {!wsConnected && (
+            <div className="flex items-center gap-2 text-yellow-400 text-sm bg-yellow-400/10 px-4 py-2 rounded-lg border border-yellow-400/20">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              Connecting to coaching server...
+            </div>
+          )}
+          {micError && (
+            <div className="flex items-center gap-2 text-red-400 text-sm bg-red-400/10 px-4 py-2 rounded-lg border border-red-400/20">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              {micError}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ── LIVE STATE ─────────────────────────────────────────────────────── */}
+      {appState === 'live' && (
+        <div className="flex-1 flex flex-col overflow-hidden">
+          {/* Top row: Lead info + timer */}
+          <div className="flex items-start gap-4 px-6 py-4 border-b border-gray-800 bg-gray-900/50">
+            <div className="w-10 h-10 rounded-full bg-cyan-500/20 flex items-center justify-center shrink-0">
+              <User className="w-5 h-5 text-cyan-400" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-semibold text-white">
+                  {currentLead?.name || 'Unknown Caller'}
+                </span>
+                {currentLead?.status && (
+                  <span className="text-xs px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30">
+                    {currentLead.status}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-x-4 gap-y-1 mt-1 text-xs text-gray-400">
+                {currentLead?.phone && <span>{currentLead.phone}</span>}
+                {currentLead?.insurance && <span>Insurance: <span className="text-gray-300">{currentLead.insurance}</span></span>}
+                {currentLead?.state && <span>State: <span className="text-gray-300">{currentLead.state}</span></span>}
+                {currentLead?.source && <span>Source: <span className="text-gray-300">{currentLead.source}</span></span>}
+                {currentLead?.campaign && <span>Campaign: <span className="text-gray-300">{currentLead.campaign}</span></span>}
+              </div>
+            </div>
+            <div className="flex items-center gap-2 text-sm text-gray-400 shrink-0">
+              <Clock className="w-4 h-4" />
+              <span className="font-mono text-white">{formatDuration(callDuration)}</span>
+            </div>
+          </div>
+
+          {/* Mic error banner */}
+          {micError && (
+            <div className="flex items-center gap-2 px-6 py-2 bg-red-900/40 border-b border-red-500/30 text-red-300 text-sm">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              {micError}
+            </div>
+          )}
+
+          {/* Main panels */}
+          <div className="flex-1 flex overflow-hidden">
+
+            {/* Left — Coaching cards */}
+            <div className="flex-1 flex flex-col border-r border-gray-800 min-w-0">
+              <div className="px-4 py-2 border-b border-gray-800 flex items-center gap-2">
+                <Brain className="w-4 h-4 text-cyan-400" />
+                <span className="text-sm font-medium text-gray-300">AI Coaching</span>
+                {isProcessingTranscript ? (
+                  <span className="ml-auto text-xs text-cyan-400 flex items-center gap-1">
+                    <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
+                    Transcribing...
+                  </span>
+                ) : (
+                  <span className="ml-auto text-xs text-gray-500">{coachingCards.length} suggestions</span>
+                )}
+              </div>
+
+              <div
+                ref={coachingRef}
+                className="flex-1 overflow-y-auto p-4 space-y-3"
+              >
+                {coachingCards.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center h-full text-center text-gray-600 gap-2">
+                    <Mic className="w-8 h-8" />
+                    <p className="text-sm">Listening to the conversation...</p>
+                    <p className="text-xs">Coaching tips will appear as the patient speaks</p>
+                  </div>
+                ) : (
+                  coachingCards.map((card, idx) => {
+                    const { label, color, body } = parseLabel(card.suggestion)
+                    const isLatest = idx === coachingCards.length - 1
+                    return (
+                      <div
+                        key={card.id}
+                        className={`rounded-xl border p-4 transition-all duration-300 ${color} ${
+                          isLatest ? 'scale-100 opacity-100' : 'opacity-60 scale-[0.98]'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2 mb-1">
+                          {label && (
+                            <span className="text-xs font-bold uppercase tracking-wider opacity-80">
+                              {label.replace(/\[|\]/g, '')}
+                            </span>
+                          )}
+                          <span className="text-xs opacity-50 ml-auto shrink-0">
+                            {formatTime(card.timestamp)}
+                          </span>
+                        </div>
+                        <p className="text-sm leading-relaxed">{body || card.suggestion}</p>
+                        {card.trigger_text && (
+                          <div className="mt-2 pt-2 border-t border-white/10 flex items-start gap-1.5 text-xs opacity-50">
+                            <ChevronRight className="w-3 h-3 mt-0.5 shrink-0" />
+                            <span className="italic truncate">{card.trigger_text}</span>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* Right — Live transcript */}
+            <div className="w-80 flex flex-col shrink-0">
+              <div className="px-4 py-2 border-b border-gray-800 flex items-center gap-2">
+                <Mic className={`w-4 h-4 ${micActive ? 'text-red-400' : 'text-gray-400'}`} />
+                <span className="text-sm font-medium text-gray-300">Live Transcript</span>
+                <div className="ml-auto flex items-center gap-2">
+                  {micActive && (
+                    <span className="flex items-center gap-1 text-xs text-red-400">
+                      <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse" />
+                      Rep
+                    </span>
+                  )}
+                  {micError && (
+                    <span className="text-xs text-red-400">Mic blocked</span>
+                  )}
+                </div>
+              </div>
+
+              <div
+                ref={transcriptRef}
+                className="flex-1 overflow-y-auto p-3 space-y-2"
+              >
+                {transcript.length === 0 ? (
+                  <div className="text-center mt-4 space-y-1">
+                    <p className="text-xs text-gray-500">Listening to conversation...</p>
+                  </div>
+                ) : (
+                  transcript.map(line => {
+                    const isCaller = line.speaker === 'caller' || line.speaker === 'unknown'
+                    return (
+                      <div key={line.id} className={`flex flex-col ${isCaller ? 'items-start' : 'items-end'}`}>
+                        <span className={`text-xs mb-0.5 ${isCaller ? 'text-cyan-500' : 'text-gray-500'}`}>
+                          {isCaller ? 'Patient' : 'Rep'}
+                        </span>
+                        <div className={`max-w-[90%] px-3 py-2 rounded-xl text-xs leading-relaxed ${
+                          isCaller
+                            ? 'bg-gray-800 text-gray-200'
+                            : 'bg-gray-700 text-gray-300'
+                        }`}>
+                          {line.text}
+                        </div>
+                      </div>
+                    )
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── ENDED STATE ────────────────────────────────────────────────────── */}
+      {appState === 'ended' && (
+        <div className="flex-1 flex flex-col items-center justify-center gap-6 text-center px-4">
+          <div className="w-20 h-20 rounded-full bg-gray-800 flex items-center justify-center">
+            <PhoneOff className="w-9 h-9 text-gray-500" />
+          </div>
+          <div>
+            <h2 className="text-2xl font-semibold text-gray-200 mb-1">Call Ended</h2>
+            {isProcessingTranscript ? (
+              <p className="text-cyan-400 text-sm flex items-center gap-2 justify-center">
+                <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
+                Transcribing call — coaching card coming shortly...
+              </p>
+            ) : (
+              <p className="text-gray-500 text-sm">
+                Duration: {formatDuration(endedDuration)} · {coachingCards.length} coaching tips · {transcript.length} transcript lines
+              </p>
+            )}
+          </div>
+
+          {coachingCards.length > 0 && (
+            <div className="w-full max-w-lg text-left space-y-2 max-h-64 overflow-y-auto">
+              <p className="text-xs text-gray-500 uppercase tracking-wider mb-3">Session recap</p>
+              {coachingCards.map(card => {
+                const { label, color, body } = parseLabel(card.suggestion)
+                return (
+                  <div key={card.id} className={`rounded-lg border px-3 py-2 text-xs ${color}`}>
+                    {label && <span className="font-bold mr-2">{label.replace(/\[|\]/g, '')}</span>}
+                    {body || card.suggestion}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+
+          <button
+            onClick={() => {
+              setAppState('idle')
+              setCurrentCallId(null)
+              setCurrentLead(null)
+              setCoachingCards([])
+              setTranscript([])
+              setCallDuration(0)
+            }}
+            className="mt-2 px-6 py-2.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg text-sm font-medium transition-colors"
+          >
+            Ready for next call
+          </button>
+        </div>
+      )}
+
+    </div>
+  )
+}

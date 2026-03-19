@@ -568,8 +568,8 @@ class SmartQueryParser:
         if not self._shared_response_times:
             return self._timeout_base
 
-        # Calculate average of last 10 response times
-        recent = self._shared_response_times[-10:]
+        # Calculate average of last 10 response times (convert deque to list first — deque doesn't support slicing)
+        recent = list(self._shared_response_times)[-10:]
         avg_time = sum(recent) / len(recent)
 
         # Set timeout to 2x average, bounded by min/max

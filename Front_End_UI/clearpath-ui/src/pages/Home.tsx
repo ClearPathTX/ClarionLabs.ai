@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Database, BarChart3, MessageSquare, Zap, Calendar, Clock, FileText, Megaphone, Users, MessagesSquare, Search, CheckSquare, Globe, Video, Facebook, Shield, Phone, Activity, Send, RefreshCw } from 'lucide-react'
+import { Database, BarChart3, MessageSquare, Zap, Calendar, Clock, FileText, Megaphone, Users, MessagesSquare, Search, CheckSquare, Globe, Video, Facebook, Shield, Phone, Activity, Send, RefreshCw, Brain, TrendingUp } from 'lucide-react'
 import { ProfileButton } from '../components/ProfileButton'
 import NotificationBell from '../components/NotificationBell'
 import { authApi } from '../services/authApi'
@@ -95,6 +95,15 @@ export const Home = () => {
           path: '/meta-dashboard',
           gradient: 'from-blue-600 to-indigo-700',
           requiresAdmin: true,
+        },
+        {
+          id: 'synth-report',
+          title: 'SynthReport',
+          description: 'Unified performance dashboard',
+          icon: TrendingUp,
+          path: '/synth-report',
+          gradient: 'from-violet-500 to-purple-700',
+          requiresAdmin: false,
         },
         {
           id: 'ben',
@@ -219,6 +228,16 @@ export const Home = () => {
           gradient: 'from-orange-500 to-red-600',
           requiresAdmin: false,
           repAccessible: true, // Reps can only see this module
+        },
+        {
+          id: 'live-coach',
+          title: 'Live Call Coach',
+          description: 'Real-time AI coaching during calls',
+          icon: Brain,
+          path: '/live-coach',
+          gradient: 'from-cyan-500 to-blue-600',
+          requiresAdmin: false,
+          repAccessible: true,
         },
         {
           id: 'sms-inbox',

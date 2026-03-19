@@ -10,6 +10,7 @@ from loguru import logger
 
 from app.db.session import get_db
 from app.models.sqlalchemy_models import User, FacilityService
+from app.core.pii_encryption import compute_pii_hash
 
 from app.core.saas_security import (
     verify_password as verify_saas_password,
@@ -111,8 +112,9 @@ async def register(
     - **full_name**: Optional display name
     """
     try:
-        # Check if user already exists
-        existing_user = db.query(User).filter(User.email == user_data.email).first()
+        # Check if user already exists (via email hash)
+        email_hash = compute_pii_hash(user_data.email, "email")
+        existing_user = db.query(User).filter(User.email_hash == email_hash).first()
         if existing_user:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -126,14 +128,16 @@ async def register(
             hashed_password=hashed_password,
             full_name=user_data.full_name,
             is_active=True,
-            is_superuser=False
+            is_superuser=False,
+            email_hash=email_hash,
         )
 
         db.add(new_user)
         db.commit()
         db.refresh(new_user)
 
-        logger.info(f"New user registered: {new_user.email} (ID: {new_user.id})")
+        from app.core.pii_masking import mask_email
+        logger.info(f"New user registered: {mask_email(new_user.email)} (ID: {new_user.id})")
 
         # Create access token
         access_token_expires = timedelta(days=7)
@@ -225,6 +229,7 @@ def _handle_failed_login(
             lockout_number = lock_info.get("lockout_number", 1) if lock_info else 1
             duration = lock_info.get("duration_seconds", 60) if lock_info else 60
 
+            from app.core.pii_masking import mask_email
             SecurityService.log_security_event(
                 db=db,
                 event_type="account_locked",
@@ -232,9 +237,9 @@ def _handle_failed_login(
                 ip_address=ip_address,
                 user_agent=user_agent,
                 endpoint="/auth/login",
-                description=f"Account locked (#{lockout_number}) for {email} after {count} failed attempts",
+                description=f"Account locked (#{lockout_number}) for user_id={user_id} after {count} failed attempts",
                 metadata={
-                    "email": email,
+                    "user_id": user_id,
                     "lockout_number": lockout_number,
                     "duration_seconds": duration,
                     "attempt_count": count,
@@ -253,7 +258,7 @@ def _handle_failed_login(
                     lockout_number=lockout_number,
                 )
             except Exception as e:
-                logger.warning(f"Failed to send lockout email to {email}: {e}")
+                logger.warning(f"Failed to send lockout email to user_id={user_id}: {e}")
 
     return detail
 
@@ -280,21 +285,23 @@ async def login(
     user_agent = request.headers.get("user-agent", "")
 
     try:
-        logger.info(f"Login attempt for email: {credentials.email}")
+        from app.core.pii_masking import mask_email
+        logger.info(f"Login attempt for email: {mask_email(credentials.email)}")
 
-        # Look up user in unified users table (handles both internal and SaaS users)
-        user = db.query(User).filter(User.email == credentials.email).first()
+        # Look up user via email hash (handles both internal and SaaS users)
+        email_hash = compute_pii_hash(credentials.email, "email")
+        user = db.query(User).filter(User.email_hash == email_hash).first()
 
         if user:
             user_type = getattr(user, 'user_type', 'internal')
-            logger.info(f"User found: {user.email} (ID: {user.id}, type: {user_type})")
+            logger.info(f"User found: ID={user.id}, type={user_type}")
             user_name = user.full_name or user.email
 
             # Check if account is locked (progressive lockout)
             is_locked, seconds_remaining = SecurityService.is_account_locked(user.id)
             if is_locked:
                 minutes = max(1, seconds_remaining // 60)
-                logger.warning(f"Login attempt for locked account: {credentials.email} ({seconds_remaining}s remaining)")
+                logger.warning(f"Login attempt for locked account: user_id={user.id} ({seconds_remaining}s remaining)")
                 raise HTTPException(
                     status_code=status.HTTP_423_LOCKED,
                     detail=f"Account temporarily locked. Try again in {minutes} minute{'s' if minutes != 1 else ''}.",
@@ -303,7 +310,7 @@ async def login(
 
             # Verify password
             if not verify_password(credentials.password, user.hashed_password):
-                logger.warning(f"Password verification failed for user: {credentials.email}")
+                logger.warning(f"Password verification failed for user_id={user.id}")
                 detail = _handle_failed_login(
                     db, ip_address, credentials.email, user_agent,
                     user_id=user.id, user_name=user_name,
@@ -353,7 +360,7 @@ async def login(
 
             if user_type == 'saas':
                 # SaaS user — 30-minute token with type: saas_access
-                logger.info(f"SaaS user logged in: {user.email} (ID: {user.id})")
+                logger.info(f"SaaS user logged in: ID={user.id}")
                 access_token = create_saas_access_token(
                     user_id=user.id,
                     email=user.email
@@ -379,7 +386,7 @@ async def login(
                 )
             else:
                 # Internal user — 7-day token
-                logger.info(f"Internal user logged in: {user.email} (ID: {user.id})")
+                logger.info(f"Internal user logged in: ID={user.id}")
                 access_token_expires = timedelta(days=7)
                 access_token = create_access_token(
                     data={"sub": user.id, "email": user.email},
@@ -401,7 +408,7 @@ async def login(
                 )
 
         # User not found
-        logger.warning(f"User not found in any table: {credentials.email}")
+        logger.warning(f"User not found for login attempt")
         SecurityService.log_failed_login_event(
             db, ip_address, credentials.email, user_agent
         )
@@ -447,7 +454,7 @@ async def update_current_user(
             current_user.updated_at = datetime.utcnow()
             db.commit()
             db.refresh(current_user)
-            logger.info(f"User profile updated: {current_user.email}")
+            logger.info(f"User profile updated: user_id={current_user.id}")
 
         return UserResponse.from_orm(current_user)
 
@@ -483,7 +490,7 @@ async def change_password(
         current_user.tokens_invalidated_at = datetime.utcnow()  # Invalidate all previous tokens
         db.commit()
 
-        logger.info(f"Password changed for user: {current_user.email} - all tokens invalidated")
+        logger.info(f"Password changed for user_id={current_user.id} - all tokens invalidated")
 
         # Return a new token so current session stays logged in
         new_token = create_access_token(data={"sub": current_user.id})
@@ -529,13 +536,13 @@ async def logout(
                 # Convert exp timestamp to datetime
                 expires_at = datetime.utcfromtimestamp(exp) if exp else datetime.utcnow()
                 revoke_token(db, jti, current_user.id, expires_at, reason="logout")
-                logger.info(f"User logged out and token revoked: {current_user.email} (jti: {jti})")
+                logger.info(f"User logged out and token revoked: user_id={current_user.id} (jti: {jti})")
             else:
                 # Legacy token without jti - just log the logout
-                logger.info(f"User logged out (legacy token, no jti): {current_user.email}")
+                logger.info(f"User logged out (legacy token, no jti): user_id={current_user.id}")
         except Exception as e:
             # If we can't decode, still log the logout
-            logger.warning(f"User logged out but couldn't revoke token: {current_user.email}, error: {e}")
+            logger.warning(f"User logged out but couldn't revoke token: user_id={current_user.id}, error: {e}")
 
     return {"message": "Successfully logged out"}
 
@@ -554,8 +561,9 @@ async def forgot_password(
     Always returns success to prevent email enumeration attacks.
     """
     try:
-        # Look up user by email
-        user = db.query(User).filter(User.email == request.email).first()
+        # Look up user by email hash
+        email_hash = compute_pii_hash(request.email, "email")
+        user = db.query(User).filter(User.email_hash == email_hash).first()
 
         if user and user.is_active:
             # Create password reset token (1 hour expiry)
@@ -568,10 +576,10 @@ async def forgot_password(
                 reset_token=reset_token
             )
 
-            logger.info(f"Password reset email sent to: {user.email}")
+            logger.info(f"Password reset email sent to user_id={user.id}")
         else:
             # Log for monitoring but don't reveal if user exists
-            logger.info(f"Password reset requested for non-existent/inactive email: {request.email}")
+            logger.info(f"Password reset requested for non-existent/inactive email")
 
         # Always return success to prevent email enumeration
         return ForgotPasswordResponse(
@@ -652,7 +660,7 @@ async def reset_password(
         user.tokens_invalidated_at = datetime.utcnow()  # Invalidate all previous tokens
         db.commit()
 
-        logger.info(f"Password reset successful for user: {user.email} - all tokens invalidated")
+        logger.info(f"Password reset successful for user_id={user.id} - all tokens invalidated")
 
         # Send confirmation email
         email_service.send_password_changed_email(user.email, user.full_name)
@@ -684,7 +692,7 @@ async def delete_account(
         db.delete(current_user)
         db.commit()
 
-        logger.warning(f"User account deleted: {user_email}")
+        logger.warning(f"User account deleted: user_id={current_user.id}")
 
         return {"message": "Account deleted successfully"}
 
@@ -786,7 +794,7 @@ async def update_facility_settings(
         db.commit()
         db.refresh(current_user)
 
-        logger.info(f"Facility settings updated for user: {current_user.email}")
+        logger.info(f"Facility settings updated for user_id={current_user.id}")
 
         return FacilitySettingsResponse(
             facility_name=current_user.facility_name,
@@ -921,7 +929,7 @@ async def create_facility_service(
     db.commit()
     db.refresh(new_service)
 
-    logger.info(f"Facility service created: {service.service_code} for user {current_user.email}")
+    logger.info(f"Facility service created: {service.service_code} for user_id={current_user.id}")
 
     return FacilityServiceResponse.model_validate(new_service)
 
@@ -1028,7 +1036,7 @@ async def initialize_default_services(
 
     db.commit()
 
-    logger.info(f"Initialized {len(created)} default services for user {current_user.email}")
+    logger.info(f"Initialized {len(created)} default services for user_id={current_user.id}")
 
     return {"message": f"Created {len(created)} default services", "created": created}
 
@@ -1088,8 +1096,9 @@ async def create_rep_account(
     Rep accounts can only access the Auto-Dialer page.
     """
     try:
-        # Check if email already exists
-        existing_user = db.query(User).filter(User.email == rep_data.email).first()
+        # Check if email already exists (via hash)
+        rep_email_hash = compute_pii_hash(rep_data.email, "email")
+        existing_user = db.query(User).filter(User.email_hash == rep_email_hash).first()
         if existing_user:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -1104,14 +1113,15 @@ async def create_rep_account(
             full_name=rep_data.full_name,
             is_active=True,
             is_superuser=False,
-            role='rep'  # Rep role - only sees Auto-Dialer
+            role='rep',  # Rep role - only sees Auto-Dialer
+            email_hash=rep_email_hash,
         )
 
         db.add(new_rep)
         db.commit()
         db.refresh(new_rep)
 
-        logger.info(f"Rep account created: {new_rep.email} (ID: {new_rep.id}) by admin {current_user.email}")
+        logger.info(f"Rep account created: ID={new_rep.id} by admin ID={current_user.id}")
 
         return RepAccountResponse(
             id=new_rep.id,
@@ -1205,7 +1215,7 @@ async def update_rep_account(
     db.commit()
     db.refresh(rep)
 
-    logger.info(f"Rep account updated: {rep.email} by admin {current_user.email}")
+    logger.info(f"Rep account updated: rep_id={rep.id} by admin_id={current_user.id}")
 
     return RepAccountResponse(
         id=rep.id,
@@ -1234,7 +1244,7 @@ async def delete_rep_account(
     db.delete(rep)
     db.commit()
 
-    logger.info(f"Rep account deleted: {rep_email} by admin {current_user.email}")
+    logger.info(f"Rep account deleted: rep_id={rep_id} by admin_id={current_user.id}")
 
     return {"status": "deleted", "rep_id": rep_id, "email": rep_email}
 

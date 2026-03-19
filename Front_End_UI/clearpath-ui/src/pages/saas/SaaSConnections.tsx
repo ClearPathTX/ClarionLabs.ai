@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Button } from '../../components/ui/Button'
 import { saasApi } from '../../services/saasApi'
-import type { ConnectionStatus, ServiceConnectionDetail, DiscoveryPlatformStatus } from '../../services/saasApi'
+import type { ConnectionStatus, ServiceConnectionDetail, DiscoveryPlatformStatus, DiscoveredGoogleAdsAccount } from '../../services/saasApi'
 import { ProductTour, getConnectionsTourSteps } from '../../components/saas/ProductTour'
 import {
   CheckCircle2,
@@ -28,6 +28,7 @@ import {
   Plus,
   Circle,
   TrendingUp,
+  X,
 } from 'lucide-react'
 import { SaaSProfileButton } from '../../components/saas/SaaSProfileButton'
 
@@ -121,6 +122,7 @@ export const ConnectionsPanel = () => {
   const [loading, setLoading] = useState(true)
   const [connectingService, setConnectingService] = useState<string | null>(null)
   const [disconnectingId, setDisconnectingId] = useState<string | null>(null)
+  const [deactivatingAccountId, setDeactivatingAccountId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [expandedConnections, setExpandedConnections] = useState<Set<string>>(new Set())
 
@@ -146,6 +148,13 @@ export const ConnectionsPanel = () => {
   const [searchParams, setSearchParams] = useSearchParams()
   const [discoveryStatus, setDiscoveryStatus] = useState<Record<string, DiscoveryPlatformStatus>>({})
   const discoveryPollRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  // Google Ads account picker state
+  const [showAccountPicker, setShowAccountPicker] = useState(false)
+  const [discoveredGoogleAdsAccounts, setDiscoveredGoogleAdsAccounts] = useState<DiscoveredGoogleAdsAccount[]>([])
+  const [selectedAccountIds, setSelectedAccountIds] = useState<Set<number>>(new Set())
+  const [activatingAccounts, setActivatingAccounts] = useState(false)
+  const [discoveryConnectionId, setDiscoveryConnectionId] = useState<string | undefined>(undefined)
 
   useEffect(() => {
     loadStatus()
@@ -185,18 +194,25 @@ export const ConnectionsPanel = () => {
         const discovery = resp.discovery
         setDiscoveryStatus(discovery)
 
-        // Check if all tracked platforms are done
+        // Check if all tracked platforms are done (including pending_selection)
         const allDone = platforms.every(
-          p => discovery[p]?.status === 'completed' || discovery[p]?.status === 'failed' || discovery[p]?.status === 'idle'
+          p => discovery[p]?.status === 'completed' || discovery[p]?.status === 'failed' || discovery[p]?.status === 'idle' || discovery[p]?.status === 'pending_selection'
         )
 
         if (allDone) {
           if (discoveryPollRef.current) clearInterval(discoveryPollRef.current)
           discoveryPollRef.current = null
-          // Refresh connections to show newly discovered accounts
-          loadStatus()
-          // Clear discovery banners after a few seconds
-          setTimeout(() => setDiscoveryStatus({}), 5000)
+
+          // If Google Ads needs account selection, open the picker
+          if (discovery['google_ads']?.status === 'pending_selection') {
+            setDiscoveryConnectionId(discovery['google_ads']?.connection_id)
+            openAccountPicker(discovery['google_ads']?.connection_id)
+          } else {
+            // Refresh connections to show newly discovered accounts
+            loadStatus()
+            // Clear discovery banners after a few seconds
+            setTimeout(() => setDiscoveryStatus({}), 5000)
+          }
         }
       } catch {
         // Silently ignore polling errors
@@ -289,6 +305,24 @@ export const ConnectionsPanel = () => {
     }
   }
 
+  const handleDeactivateAccount = async (service: string, accountId: string, accountName?: string) => {
+    const displayName = accountName || accountId
+    if (!confirm(`Disconnect "${displayName}"? Syncing will stop for this account.`)) return
+
+    setDeactivatingAccountId(accountId)
+    setError(null)
+
+    try {
+      await saasApi.deactivateAccount(service, accountId)
+      await loadStatus()
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to deactivate account'
+      setError(message)
+    } finally {
+      setDeactivatingAccountId(null)
+    }
+  }
+
   const handleCTMConnect = async () => {
     if (!ctmApiKey || !ctmApiSecret) return
 
@@ -354,6 +388,57 @@ export const ConnectionsPanel = () => {
       setError(message)
     } finally {
       setMetaConnecting(false)
+    }
+  }
+
+  const openAccountPicker = async (connId?: string) => {
+    try {
+      const accounts = await saasApi.getDiscoveredGoogleAdsAccounts(connId || discoveryConnectionId)
+      setDiscoveredGoogleAdsAccounts(accounts)
+      // Pre-select accounts that are already active (reconnect scenario)
+      const preSelected = new Set(
+        accounts.filter(a => a.is_active).map(a => a.customer_id)
+      )
+      setSelectedAccountIds(preSelected)
+      setShowAccountPicker(true)
+    } catch (err) {
+      console.error('Failed to load discovered accounts:', err)
+      setError('Failed to load discovered accounts')
+    }
+  }
+
+  const toggleAccountSelection = (customerId: number) => {
+    setSelectedAccountIds(prev => {
+      const next = new Set(prev)
+      if (next.has(customerId)) next.delete(customerId)
+      else next.add(customerId)
+      return next
+    })
+  }
+
+  const handleActivateAccounts = async () => {
+    if (selectedAccountIds.size === 0) return
+
+    setActivatingAccounts(true)
+    setError(null)
+
+    try {
+      await saasApi.activateGoogleAdsAccounts(Array.from(selectedAccountIds), discoveryConnectionId)
+      setShowAccountPicker(false)
+      setDiscoveredGoogleAdsAccounts([])
+      setSelectedAccountIds(new Set())
+      // Clear the pending_selection banner and refresh
+      setDiscoveryStatus(prev => {
+        const next = { ...prev }
+        delete next['google_ads']
+        return next
+      })
+      await loadStatus()
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to activate accounts'
+      setError(message)
+    } finally {
+      setActivatingAccounts(false)
     }
   }
 
@@ -432,7 +517,9 @@ export const ConnectionsPanel = () => {
                       ? 'bg-cyan-500/5 border-cyan-500/20'
                       : discoveryStatus[serviceKey].status === 'completed'
                         ? 'bg-green-500/5 border-green-500/20'
-                        : 'bg-red-500/5 border-red-500/20'
+                        : discoveryStatus[serviceKey].status === 'pending_selection'
+                          ? 'bg-blue-500/5 border-blue-500/20'
+                          : 'bg-red-500/5 border-red-500/20'
                   }`}>
                     {discoveryStatus[serviceKey].status === 'discovering' && (
                       <>
@@ -441,6 +528,23 @@ export const ConnectionsPanel = () => {
                           <p className="text-sm text-cyan-300 font-medium">Discovering accounts...</p>
                           <p className="text-xs text-cyan-400/60 mt-0.5">Scanning for available accounts to sync</p>
                         </div>
+                      </>
+                    )}
+                    {discoveryStatus[serviceKey].status === 'pending_selection' && (
+                      <>
+                        <BarChart3 className="w-4 h-4 text-blue-400 flex-shrink-0" />
+                        <div className="flex-1">
+                          <p className="text-sm text-blue-300 font-medium">
+                            {discoveryStatus[serviceKey].accounts_found || 0} account{discoveryStatus[serviceKey].accounts_found !== 1 ? 's' : ''} found — select which to sync
+                          </p>
+                          <p className="text-xs text-blue-400/60 mt-0.5">Choose the accounts you want to connect</p>
+                        </div>
+                        <button
+                          onClick={() => openAccountPicker()}
+                          className="px-3 py-1.5 text-xs font-medium text-blue-300 bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/30 rounded-lg transition-colors"
+                        >
+                          Select Accounts
+                        </button>
                       </>
                     )}
                     {discoveryStatus[serviceKey].status === 'completed' && (
@@ -626,20 +730,72 @@ export const ConnectionsPanel = () => {
                             )}
                           </div>
 
-                          {/* Expanded accounts list */}
-                          {isExpanded && hasAccounts && (
-                            <div className="mt-3 ml-4 pl-3 border-l-2 border-navy-700/30 space-y-0.5">
-                              {conn.discovered_accounts.map(acct => (
-                                <div key={acct.id} className="flex items-center gap-2 py-1 text-xs">
-                                  <div className="w-1 h-1 rounded-full bg-green-500/60 flex-shrink-0" />
-                                  <span className="text-gray-300">{acct.name || acct.id}</span>
-                                  {acct.name && (
-                                    <span className="text-gray-600 font-mono text-[10px] ml-auto">{acct.id}</span>
+                          {/* Expanded accounts list with MCC grouping */}
+                          {isExpanded && hasAccounts && (() => {
+                            const accounts = conn.discovered_accounts
+                            const formatId = (id: string) => {
+                              if (id.length === 10) return `${id.slice(0,3)}-${id.slice(3,6)}-${id.slice(6)}`
+                              return id
+                            }
+
+                            // Group accounts by parent (MCC) for Google Ads
+                            const isGoogleAds = conn.service === 'google_ads'
+                            const mccGroups: Record<string, { name: string; accounts: typeof accounts }> = {}
+                            const standaloneAccounts: typeof accounts = []
+
+                            if (isGoogleAds) {
+                              for (const acct of accounts) {
+                                if (acct.parent_id && acct.parent_name) {
+                                  if (!mccGroups[acct.parent_id]) {
+                                    mccGroups[acct.parent_id] = { name: acct.parent_name, accounts: [] }
+                                  }
+                                  mccGroups[acct.parent_id].accounts.push(acct)
+                                } else {
+                                  standaloneAccounts.push(acct)
+                                }
+                              }
+                            } else {
+                              standaloneAccounts.push(...accounts)
+                            }
+
+                            const renderAccount = (acct: typeof accounts[0], indented = false) => (
+                              <div key={acct.id} className={`flex items-center gap-2 py-1.5 text-xs group ${indented ? 'ml-4' : ''}`}>
+                                <div className="w-1.5 h-1.5 rounded-full bg-green-500/60 flex-shrink-0" />
+                                <span className="text-gray-300 truncate">{acct.name || `Account ${acct.id}`}</span>
+                                <span className="text-gray-600 font-mono text-[10px] ml-auto flex-shrink-0">{formatId(acct.id)}</span>
+                                <button
+                                  onClick={() => handleDeactivateAccount(conn.service, acct.id, acct.name)}
+                                  disabled={deactivatingAccountId === acct.id}
+                                  className="p-0.5 rounded text-gray-700 hover:text-red-400 hover:bg-red-500/10 transition-colors opacity-0 group-hover:opacity-100 disabled:opacity-40 flex-shrink-0"
+                                  title="Disconnect account"
+                                >
+                                  {deactivatingAccountId === acct.id ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <X className="w-3 h-3" />
                                   )}
-                                </div>
-                              ))}
-                            </div>
-                          )}
+                                </button>
+                              </div>
+                            )
+
+                            return (
+                              <div className="mt-3 ml-4 pl-3 border-l-2 border-navy-700/30 space-y-0.5">
+                                {/* MCC groups */}
+                                {Object.entries(mccGroups).map(([mccId, group]) => (
+                                  <div key={mccId}>
+                                    <div className="flex items-center gap-2 py-1.5 text-xs">
+                                      <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-indigo-500/20 text-indigo-400">MCC</span>
+                                      <span className="text-gray-400 font-medium">{group.name}</span>
+                                      <span className="text-gray-600 font-mono text-[10px]">{formatId(mccId)}</span>
+                                    </div>
+                                    {group.accounts.map(acct => renderAccount(acct, true))}
+                                  </div>
+                                ))}
+                                {/* Standalone accounts */}
+                                {standaloneAccounts.map(acct => renderAccount(acct, false))}
+                              </div>
+                            )
+                          })()}
                         </div>
                       </div>
                     )
@@ -1213,6 +1369,168 @@ export const ConnectionsPanel = () => {
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Google Ads Account Picker Modal */}
+      {showAccountPicker && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-lg max-h-[80vh] flex flex-col p-6 rounded-2xl bg-navy-800 border border-navy-700/50 shadow-2xl">
+            {/* Header */}
+            <div className="flex items-center gap-3 mb-5">
+              <div className="p-2.5 rounded-xl bg-blue-500/10">
+                <BarChart3 className="w-5 h-5 text-blue-400" />
+              </div>
+              <div>
+                <h3 className="text-base font-semibold text-white">Select Google Ads Accounts</h3>
+                <p className="text-xs text-gray-500">Choose which accounts to sync data from</p>
+              </div>
+            </div>
+
+            {/* Account list — grouped by MCC / Standalone */}
+            <div className="flex-1 overflow-y-auto space-y-1.5 mb-5">
+              {discoveredGoogleAdsAccounts.length === 0 ? (
+                <div className="text-center py-8">
+                  <p className="text-sm text-gray-500">No accounts discovered</p>
+                </div>
+              ) : (() => {
+                // Group accounts: MCC headers + their children, then standalone
+                const mccAccounts = discoveredGoogleAdsAccounts.filter(a => a.is_manager_account)
+                const standaloneAccounts = discoveredGoogleAdsAccounts.filter(a => !a.is_manager_account && a.access_level === 'standalone')
+                const selectableAccounts = discoveredGoogleAdsAccounts.filter(a => !a.is_manager_account)
+                const getChildrenForMcc = (mccId: number) =>
+                  discoveredGoogleAdsAccounts.filter(a => a.access_level === `mcc_child:${mccId}`)
+
+                const renderAccountRow = (acct: DiscoveredGoogleAdsAccount, indent = false) => {
+                  const isSelected = selectedAccountIds.has(acct.customer_id)
+                  return (
+                    <button
+                      key={acct.customer_id}
+                      onClick={() => toggleAccountSelection(acct.customer_id)}
+                      className={`w-full flex items-center gap-3 p-3 rounded-xl border-2 transition-all text-left ${indent ? 'ml-4' : ''} ${
+                        isSelected
+                          ? 'border-blue-500/50 bg-blue-500/5'
+                          : 'border-navy-600/30 bg-navy-900/20 hover:border-navy-500/40'
+                      }`}
+                    >
+                      <div className={`w-5 h-5 rounded flex-shrink-0 flex items-center justify-center border-2 transition-colors ${
+                        isSelected ? 'bg-blue-500 border-blue-500' : 'border-gray-600 bg-transparent'
+                      }`}>
+                        {isSelected && <CheckCircle2 className="w-3.5 h-3.5 text-white" />}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-white truncate">
+                          {acct.customer_name || `Account ${acct.customer_id}`}
+                        </p>
+                        <p className="text-[11px] font-mono text-gray-500 mt-0.5">
+                          {String(acct.customer_id).replace(/(\d{3})(\d{3})(\d{4})/, '$1-$2-$3')}
+                        </p>
+                      </div>
+                    </button>
+                  )
+                }
+
+                return (
+                  <>
+                    {/* Select all / none */}
+                    <div className="flex items-center justify-between mb-3 pb-3 border-b border-navy-700/30">
+                      <span className="text-xs text-gray-500">
+                        {selectedAccountIds.size} of {selectableAccounts.length} selected
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => setSelectedAccountIds(new Set(selectableAccounts.map(a => a.customer_id)))}
+                          className="text-xs text-cyan-500 hover:text-cyan-400 transition-colors"
+                        >
+                          Select all
+                        </button>
+                        <span className="text-gray-700">|</span>
+                        <button
+                          onClick={() => setSelectedAccountIds(new Set())}
+                          className="text-xs text-gray-500 hover:text-gray-400 transition-colors"
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* MCC groups */}
+                    {mccAccounts.map(mcc => {
+                      const children = getChildrenForMcc(mcc.customer_id)
+                      return (
+                        <div key={mcc.customer_id} className="space-y-1.5">
+                          {/* MCC header */}
+                          <div className="flex items-center gap-2 px-3 py-2">
+                            <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-purple-500/10 text-purple-400 border border-purple-500/20">
+                              MCC
+                            </span>
+                            <span className="text-xs font-medium text-gray-300">
+                              {mcc.customer_name || `Manager ${mcc.customer_id}`}
+                            </span>
+                            <span className="text-[10px] font-mono text-gray-600">
+                              {String(mcc.customer_id).replace(/(\d{3})(\d{3})(\d{4})/, '$1-$2-$3')}
+                            </span>
+                            <span className="text-[10px] text-gray-600 ml-auto">
+                              {children.length} account{children.length !== 1 ? 's' : ''}
+                            </span>
+                          </div>
+                          {/* Child accounts */}
+                          {children.map(acct => renderAccountRow(acct, true))}
+                          {children.length === 0 && (
+                            <p className="text-xs text-gray-600 ml-7 py-1">No child accounts found</p>
+                          )}
+                        </div>
+                      )
+                    })}
+
+                    {/* Standalone accounts */}
+                    {standaloneAccounts.length > 0 && (
+                      <div className="space-y-1.5">
+                        {mccAccounts.length > 0 && (
+                          <div className="flex items-center gap-2 px-3 py-2 mt-2">
+                            <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                              Standalone
+                            </span>
+                            <span className="text-xs font-medium text-gray-300">
+                              Direct access accounts
+                            </span>
+                            <span className="text-[10px] text-gray-600 ml-auto">
+                              {standaloneAccounts.length} account{standaloneAccounts.length !== 1 ? 's' : ''}
+                            </span>
+                          </div>
+                        )}
+                        {standaloneAccounts.map(acct => renderAccountRow(acct, mccAccounts.length > 0))}
+                      </div>
+                    )}
+                  </>
+                )
+              })()}
+            </div>
+
+            {/* Actions */}
+            <div className="flex gap-2.5">
+              <button
+                className="flex-1 px-4 py-2.5 text-sm text-gray-400 hover:text-white rounded-lg hover:bg-navy-700/50 transition-colors"
+                onClick={() => {
+                  setShowAccountPicker(false)
+                  setDiscoveredGoogleAdsAccounts([])
+                  setSelectedAccountIds(new Set())
+                }}
+              >
+                Cancel
+              </button>
+              <Button
+                variant="glow"
+                size="sm"
+                className="flex-1"
+                onClick={handleActivateAccounts}
+                disabled={selectedAccountIds.size === 0 || activatingAccounts}
+                isLoading={activatingAccounts}
+              >
+                {activatingAccounts ? 'Activating...' : `Activate ${selectedAccountIds.size} Account${selectedAccountIds.size !== 1 ? 's' : ''}`}
+              </Button>
+            </div>
           </div>
         </div>
       )}

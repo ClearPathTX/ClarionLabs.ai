@@ -44,7 +44,7 @@ def sync_fireflies_for_all_users(self):
 
         for user in users:
             try:
-                logger.info(f"Syncing Fireflies for user: {user.email}")
+                logger.info(f"Syncing Fireflies for user_id={user.id}")
 
                 # Run async sync in event loop
                 loop = asyncio.new_event_loop()
@@ -55,7 +55,7 @@ def sync_fireflies_for_all_users(self):
                     )
                     results["successful"] += 1
                     results["tasks_created"] += sync_result.get("tasks_created", 0)
-                    logger.info(f"Synced {sync_result.get('tasks_created', 0)} tasks for {user.email}")
+                    logger.info(f"Synced {sync_result.get('tasks_created', 0)} tasks for user_id={user.id}")
                 finally:
                     loop.close()
 
@@ -65,7 +65,7 @@ def sync_fireflies_for_all_users(self):
                     "user": user.email,
                     "error": e.user_msg
                 })
-                logger.warning(f"Fireflies sync failed for {user.email}: {e.technical_msg}")
+                logger.warning(f"Fireflies sync failed for user_id={user.id}: {e.technical_msg}")
 
             except Exception as e:
                 results["failed"] += 1
@@ -73,7 +73,7 @@ def sync_fireflies_for_all_users(self):
                     "user": user.email,
                     "error": str(e)
                 })
-                logger.error(f"Unexpected error syncing for {user.email}: {e}")
+                logger.error(f"Unexpected error syncing for user_id={user.id}: {e}")
 
         logger.info(
             f"Fireflies sync complete: {results['successful']} users synced, "

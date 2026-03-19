@@ -23,9 +23,26 @@ ACTION_EXPORT = "export"
 
 # Sensitive fields to mask in change diffs
 SENSITIVE_FIELDS = {
+    # Auth / OAuth
     "ssn", "social_security", "password", "password_hash",
     "access_token", "refresh_token", "api_key", "secret",
     "access_token_encrypted", "refresh_token_encrypted",
+    # PII/PHI (HIPAA)
+    "phone", "phone_number", "phone_raw", "contact_phone", "caller_phone",
+    "ec1_phone", "ec2_phone", "facility_phone", "subscriber_phone",
+    "email", "contact_email", "ec1_email", "ec2_email", "subscriber_email",
+    "full_name", "contact_name", "patient_name", "first_name", "last_name",
+    "ec1_name", "ec2_name", "subscriber_first_name", "subscriber_last_name",
+    "subscriber_name", "dependent_name", "assistant_name",
+    "date_of_birth", "patient_dob", "subscriber_dob", "dependent_dob_from_response", "birthdate",
+    "ssn_last_four", "subscriber_ssn_encrypted",
+    "member_id", "subscriber_member_id", "policy_number", "group_number", "group_id",
+    "address_line1", "address_line2", "contact_address", "formatted_address",
+    "facility_address", "facility_tax_id",
+    "substance_usage", "prior_treatment", "medical_issues", "psych_issues",
+    "current_medications", "current_legal_issues",
+    "mailing_street", "mailing_city", "mailing_postal_code",
+    "other_street", "other_city", "other_postal_code",
 }
 
 

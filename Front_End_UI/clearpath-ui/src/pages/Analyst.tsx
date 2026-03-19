@@ -13,10 +13,16 @@ import { ShareConversationModal } from '../components/messaging/ShareConversatio
 import { llmApi } from '../services/llmApi'
 import { callAnalysisApi } from '../services/callAnalysisApi'
 import { metaAnalystApi, detectPlatform, type SmartMetaInsightResponse } from '../services/metaAnalystApi'
+import { analystApi, type AnalystDataSummary } from '../services/analystApi'
 import { conversationApi, type Message as ApiMessage } from '../services/conversationApi'
 import { authApi } from '../services/authApi'
 import type { InsightResponse, ClarificationRequest, ClarificationOption } from '../services/llmApi'
 import { API_URL } from '../config'
+
+// Feature flag: when true, uses the agentic analyst endpoint where Claude
+// decides when to fetch data via tools. When false, uses the legacy
+// gate-based Google/Meta routing.
+const USE_AGENTIC_ANALYST = true
 
 interface Recommendation {
   id?: number
@@ -756,7 +762,74 @@ export const Analyst = () => {
 
       let assistantMessage: Message
 
-      if (isCallNotesQuestion) {
+      if (USE_AGENTIC_ANALYST) {
+        // Agentic path: Claude decides when to fetch data via tools.
+        // No platform detection needed — single unified endpoint.
+        console.log('Agentic analyst — Claude decides tool usage')
+        const streamId = (Date.now() + 1).toString()
+        let streamedContent = ''
+        let streamDataSummary: AnalystDataSummary | undefined
+
+        // Show empty placeholder immediately
+        setMessages([...updatedMessages, {
+          id: streamId,
+          role: 'assistant' as const,
+          content: '',
+          timestamp: new Date(),
+        }])
+
+        await analystApi.streamChat(
+          {
+            message: pendingQuery || messageText,
+            conversation_history: conversationHistory,
+            conversation_id: currentConversationId || undefined,
+          },
+          {
+            onToolCall: (toolName) => {
+              // Show a status indicator while tools execute
+              const toolLabel = toolName.replace(/_/g, ' ').replace('fetch ', '')
+              setMessages(prev => prev.map(m =>
+                m.id === streamId ? { ...m, content: `Analyzing ${toolLabel} data...` } : m
+              ))
+            },
+            onDataSummary: (data) => {
+              streamDataSummary = data
+            },
+            onChunk: (text) => {
+              streamedContent += text
+              setMessages(prev => prev.map(m =>
+                m.id === streamId ? { ...m, content: streamedContent } : m
+              ))
+            },
+            onDone: () => {},
+            onError: (message) => {
+              streamedContent = message
+              setMessages(prev => prev.map(m =>
+                m.id === streamId ? { ...m, content: message, error: true } : m
+              ))
+            },
+          },
+          abortController.signal
+        )
+
+        // Clear any pending clarification state (agentic endpoint handles this naturally)
+        setPendingClarification(null)
+        setPendingQuery(null)
+
+        assistantMessage = {
+          id: streamId,
+          role: 'assistant',
+          content: streamedContent,
+          timestamp: new Date(),
+          data: streamDataSummary ? {
+            date_range: streamDataSummary.date_ranges?.[0]
+              ? `${streamDataSummary.date_ranges[0].start} to ${streamDataSummary.date_ranges[0].end}`
+              : '',
+            data_sources_used: streamDataSummary.platforms_queried,
+            metrics: streamDataSummary.platform_summaries?.[streamDataSummary.platforms_queried?.[0]] as Record<string, unknown> || {},
+          } as InsightResponse['data_summary'] : undefined,
+        }
+      } else if (isCallNotesQuestion) {
         // Use RAG-powered call notes analyzer for barriers and admission insights
         console.log('Call notes/barriers question detected - using RAG')
         const response = await metaAnalystApi.generateSmartInsight({

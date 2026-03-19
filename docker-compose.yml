@@ -39,6 +39,7 @@ services:
       # Security
       - SECRET_KEY=${SECRET_KEY:-please-change-this-secret-key-in-production}
       - API_KEY=${API_KEY}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:3001}
 
       # Redis
@@ -104,6 +105,7 @@ services:
       # Security - Additional
       - ZAPIER_WEBHOOK_SECRET=${ZAPIER_WEBHOOK_SECRET}
       - CTM_WEBHOOK_SECRET=${CTM_WEBHOOK_SECRET}
+      - CTM_WEBHOOK_VALIDATION_ENABLED=${CTM_WEBHOOK_VALIDATION_ENABLED:-true}
       - SALESFORCE_WEBHOOK_SECRET=${SALESFORCE_WEBHOOK_SECRET}
       - SALESFORCE_DNC_STATUSES=${SALESFORCE_DNC_STATUSES:-Do Not Call,Not Valid,Deceased}
       - SALESFORCE_DIALABLE_STATUSES=${SALESFORCE_DIALABLE_STATUSES}

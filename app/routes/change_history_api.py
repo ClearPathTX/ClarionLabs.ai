@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from pydantic import BaseModel
 from loguru import logger
 
+from app.core.pii_encryption import decrypt_pii, compute_pii_hash
 from app.db.session import get_db
 from app.core.security import get_current_active_user
 from app.models.sqlalchemy_models import User
@@ -507,8 +508,12 @@ async def get_change_events(
             params["customer_id"] = int(customer_id)
 
         if user_email:
-            query += " AND ce.user_email ILIKE :user_email"
-            params["user_email"] = f"%{user_email}%"
+            email_hash = compute_pii_hash(user_email, "email")
+            if email_hash:
+                query += " AND ce.user_email_hash = :user_email_hash"
+                params["user_email_hash"] = email_hash
+            else:
+                query += " AND 1=0"  # No hash key = no results
 
         if change_type:
             query += " AND ce.change_resource_type = :change_type"
@@ -532,7 +537,7 @@ async def get_change_events(
         total = total_result or 0
 
         # Apply sorting
-        valid_sort_fields = ["change_date_time", "user_email", "change_resource_type", "resource_change_operation", "customer_id", "campaign_name"]
+        valid_sort_fields = ["change_date_time", "user_email_hash", "change_resource_type", "resource_change_operation", "customer_id", "campaign_name"]
         if sort_by not in valid_sort_fields:
             sort_by = "change_date_time"
         sort_direction = "DESC" if sort_order.lower() == "desc" else "ASC"
@@ -634,7 +639,7 @@ async def get_change_events(
                 "id": row[0],
                 "resource_name": row[1],
                 "change_date_time": row[2],
-                "user_email": row[3],
+                "user_email": decrypt_pii(row[3]) if row[3] else None,
                 "client_type": row[4],
                 "change_resource_type": change_resource_type,
                 "change_resource_name": change_resource_name,
@@ -727,16 +732,19 @@ async def get_change_stats(
         type_result = marketing_db.execute(text(type_query), params)
         changes_by_type = {row[0] or "Unknown": row[1] for row in type_result}
 
-        # Changes by user
+        # Changes by user (group by hash, decrypt for display)
         user_query = (
-            "SELECT user_email, COUNT(*)"
+            "SELECT user_email_hash, user_email, COUNT(*)"
             " FROM google_ads_change_events " + where_clause +
-            " GROUP BY user_email"
+            " GROUP BY user_email_hash, user_email"
             " ORDER BY COUNT(*) DESC"
             " LIMIT 10"
         )
         user_result = marketing_db.execute(text(user_query), params)
-        changes_by_user = {row[0] or "Unknown": row[1] for row in user_result}
+        changes_by_user = {
+            (decrypt_pii(row[1]) if row[1] else "Unknown"): row[2]
+            for row in user_result
+        }
 
         # Changes by operation
         op_query = (
@@ -798,14 +806,15 @@ async def get_change_users(
     """
     try:
         query = """
-            SELECT DISTINCT user_email
+            SELECT DISTINCT user_email_hash, user_email
             FROM google_ads_change_events
             WHERE user_email IS NOT NULL
             AND organization_id = :org_id
-            ORDER BY user_email
+            ORDER BY user_email_hash
         """
         result = marketing_db.execute(text(query), {"org_id": str(ctx.org_id)})
-        users = [row[0] for row in result]
+        users = [decrypt_pii(row[1]) if row[1] else None for row in result]
+        users = [u for u in users if u]  # Filter out any None values
         return users
 
     except Exception as e:
@@ -1109,7 +1118,7 @@ async def measure_change_impact(
             changed_fields = []
         old_text = result[7] or ""
         new_text = result[8] or ""
-        user_email = result[9]
+        user_email = decrypt_pii(result[9]) if result[9] else None
         campaign_name = result[10]
         ad_group_name = result[11]
 
@@ -1492,7 +1501,7 @@ async def confirm_recommendation_change_match(
         ConfirmMatchResponse with success status and updated match method
     """
     try:
-        logger.info(f"User {current_user.email} confirming match between recommendation {recommendation_id} and change {change_id}")
+        logger.info(f"User user_id={current_user.id} confirming match between recommendation {recommendation_id} and change {change_id}")
 
         # Verify the change exists in marketing_db and belongs to same org
         change_query = """

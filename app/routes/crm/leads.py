@@ -106,15 +106,38 @@ async def get_leads(
             query = query.filter(CRMEnhancement.assigned_to_user_id == assigned_to)
 
         if search:
+            from app.core.pii_encryption import compute_pii_hash
             search_term = search.strip()
-            search_filter = or_(
-                CRMEnhancement.lead_id.ilike(f"{search_term}%"),        # prefix match (uses index)
-                CRMEnhancement.gclid.ilike(f"{search_term}%"),          # prefix match (uses index)
-                CRMEnhancement.contact_name.ilike(f"%{search_term}%"),  # wildcard for names
-                CRMEnhancement.contact_phone.ilike(f"%{search_term}%"),
-                CRMEnhancement.contact_email.ilike(f"%{search_term}%"),
-            )
-            query = query.filter(search_filter)
+
+            # Non-PII fields: lead_id and gclid (not encrypted, use prefix match)
+            search_conditions = [
+                CRMEnhancement.lead_id.ilike(f"{search_term}%"),
+                CRMEnhancement.gclid.ilike(f"{search_term}%"),
+            ]
+
+            # PII fields: try exact match via hash
+            digits_only = ''.join(filter(str.isdigit, search_term))
+            if len(digits_only) >= 7:
+                phone_hash = compute_pii_hash(digits_only, "phone")
+                if phone_hash:
+                    search_conditions.append(CRMEnhancement.contact_phone_hash == phone_hash)
+            if "@" in search_term:
+                email_hash = compute_pii_hash(search_term, "email")
+                if email_hash:
+                    search_conditions.append(CRMEnhancement.contact_email_hash == email_hash)
+
+            # Name search: app-level decrypt-and-filter (org-scoped via RLS)
+            if not digits_only and "@" not in search_term:
+                org_leads = query.limit(500).all()  # Capped to prevent timeout on large orgs
+                search_lower = search_term.lower()
+                name_matched_ids = [
+                    l.id for l in org_leads
+                    if l.contact_name and search_lower in l.contact_name.lower()
+                ]
+                if name_matched_ids:
+                    search_conditions.append(CRMEnhancement.id.in_(name_matched_ids))
+
+            query = query.filter(or_(*search_conditions))
 
         if date_from:
             query = query.filter(CRMEnhancement.lead_created_at >= date_from)
@@ -255,7 +278,7 @@ async def get_lead_by_id(
 
         if hasattr(lead, 'phone') and lead.phone and not lead_data.get('contact_phone'):
             lead_data['contact_phone'] = lead.phone
-            logger.info(f"Lead {lead_id}: Using legacy 'phone' column: {lead.phone}")
+            logger.info(f"Lead {lead_id}: Using legacy 'phone' column")
 
         # If still no contact info, try to enrich from power_dialer_leads
         if not lead_data.get('contact_name') and not lead_data.get('patient_name'):
@@ -321,6 +344,7 @@ async def create_lead(
         lead_id = f"MANUAL-{uuid.uuid4().hex[:12].upper()}"
 
         # Create the new lead
+        from app.core.pii_encryption import compute_pii_hash
         new_lead = CRMEnhancement(
             organization_id=org_id,
             lead_id=lead_id,
@@ -335,6 +359,10 @@ async def create_lead(
             contact_city=lead_data.contact_city,
             contact_state=lead_data.contact_state,
             contact_zip=lead_data.contact_zip,
+            # PII hash columns for search
+            contact_phone_hash=compute_pii_hash(lead_data.contact_phone, "phone") if lead_data.contact_phone else None,
+            contact_email_hash=compute_pii_hash(lead_data.contact_email, "email") if lead_data.contact_email else None,
+            contact_name_hash=compute_pii_hash(lead_data.contact_name, "name") if lead_data.contact_name else None,
             notes=lead_data.notes,
             is_manual_entry=True,
             created_by_user_id=user.id if user else None,
@@ -669,13 +697,17 @@ async def update_lead_status(
         if update_data.notes is not None:
             lead.notes = update_data.notes
 
-        # Update contact information (Feature 1.7)
+        # Update contact information (Feature 1.7) — recompute hashes on PII change
+        from app.core.pii_encryption import compute_pii_hash
         if update_data.contact_name is not None:
             lead.contact_name = update_data.contact_name
+            lead.contact_name_hash = compute_pii_hash(update_data.contact_name, "name")
         if update_data.contact_phone is not None:
             lead.contact_phone = update_data.contact_phone
+            lead.contact_phone_hash = compute_pii_hash(update_data.contact_phone, "phone")
         if update_data.contact_email is not None:
             lead.contact_email = update_data.contact_email
+            lead.contact_email_hash = compute_pii_hash(update_data.contact_email, "email")
         if update_data.contact_address is not None:
             lead.contact_address = update_data.contact_address
         if update_data.contact_city is not None:

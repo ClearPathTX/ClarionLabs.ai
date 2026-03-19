@@ -24,6 +24,9 @@ from app.routes.prospector import router as prospector_router
 from app.routes.device_api import router as device_router
 from app.routes.crm import router as crm_router
 from app.routes.auto_dialer import router as auto_dialer_router
+from app.routes.analyst_api import router as analyst_router
+from app.routes import live_coach_api
+from app.routes import synth_report_api
 from app.middleware.activity_tracking import ActivityTrackingMiddleware
 from app.middleware.auth_state import AuthStateMiddleware
 from app.middleware.sticky_session import StickySessionMiddleware
@@ -110,6 +113,7 @@ app.include_router(media_api.router)  # Media Generator - AI-powered ad creative
 app.include_router(job_status_api.router)  # Job Status Tracking - Real-time media generation progress
 app.include_router(meta_api.router)  # Meta (Facebook/Instagram) Ads Dashboard
 app.include_router(meta_analyst_api.router)  # Meta Ads AI Analyst
+app.include_router(analyst_router, prefix="/analyst", tags=["AI Analyst v2"])  # Agentic AI Analyst
 app.include_router(meta_ml_api.router)  # Meta Ads ML - Lead prediction, fatigue detection, demographics, anomalies
 app.include_router(ben_router)  # B.E.N. - Benefits Eligibility Navigator (modular)
 app.include_router(ai_analytics_api.router)  # AI Analytics - Visual pattern analysis with Claude Vision
@@ -121,6 +125,8 @@ app.include_router(message_templates_api.router)  # Message Templates - Mac Mini
 app.include_router(messenger_api.router)  # Messenger Dialer - Two-way SMS/iMessage conversations with leads
 app.include_router(fb_messenger_api.router)  # Facebook Messenger - Two-way Messenger conversations with leads
 app.include_router(admin_ws_api.router)  # Admin WebSocket - Real-time dialer dashboard for rep admins
+app.include_router(live_coach_api.router)  # Live Call Coach - Real-time AI coaching for intake reps
+app.include_router(synth_report_api.router)  # SynthReport - Unified Performance Dashboard + Attribution
 app.include_router(activity_api.router)  # Activity Monitoring - Real-time presence, usage analytics, security events
 app.include_router(token_usage_api.router)  # Token Usage Analytics - LLM token usage tracking and cost analytics
 app.include_router(saas_api.router)  # SaaS Platform - Multi-tenant marketing platform onboarding
@@ -147,6 +153,26 @@ if os.getenv("ENABLE_INTERNAL_METRICS", "false").lower() in ("true", "1"):
     app.include_router(internal_metrics_api.router)
     from app.routes import prometheus_metrics_api
     app.include_router(prometheus_metrics_api.router)
+
+
+@app.on_event("startup")
+async def startup_encryption_checks():
+    """Validate encryption keys are configured in production."""
+    try:
+        from app.core.encryption import require_encryption_in_production
+        require_encryption_in_production()
+        logger.info("[STARTUP] OAuth encryption configuration validated")
+    except RuntimeError as e:
+        logger.critical(f"[STARTUP] OAuth encryption check FAILED: {e}")
+        raise
+
+    try:
+        from app.core.pii_encryption import require_pii_encryption_in_production
+        require_pii_encryption_in_production()
+        logger.info("[STARTUP] PII encryption configuration validated")
+    except RuntimeError as e:
+        logger.critical(f"[STARTUP] PII encryption check FAILED: {e}")
+        raise
 
 
 @app.on_event("startup")
@@ -273,6 +299,13 @@ async def health_check():
         health_status["checks"]["redis"] = "healthy"
     except Exception:
         health_status["checks"]["redis"] = "degraded"
+
+    # Encryption check
+    try:
+        from app.core.encryption import is_encryption_enabled
+        health_status["checks"]["encryption"] = "healthy" if is_encryption_enabled() else "degraded"
+    except Exception:
+        health_status["checks"]["encryption"] = "degraded"
 
     # Overall status: degraded if any check is degraded
     if any(v == "degraded" for v in health_status["checks"].values()):
