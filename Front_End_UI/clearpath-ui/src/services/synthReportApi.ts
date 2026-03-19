@@ -3,25 +3,45 @@ import { apiFetch } from './apiFetch'
 
 export interface ChannelKPIs {
   spend: number
+  impressions: number
+  clicks: number
   leads: number
   vobs: number
+  viable_vobs: number
+  pitched: number
   admissions: number
+  cpc: number
   cpl: number
   cpvob: number
+  cost_per_viable: number
   cpa: number
+  click_to_lead: number
   vob_rate: number
+  vob_to_viable_rate: number
+  viable_to_pitched_rate: number
+  pitched_to_admit_rate: number
   admit_rate: number
 }
 
 export interface SummaryKPIs {
   spend: number
+  impressions: number
+  clicks: number
   leads: number
   vobs: number
+  viable_vobs: number
+  pitched: number
   admissions: number
+  cpc: number
   cpl: number
   cpvob: number
+  cost_per_viable: number
   cpa: number
+  click_to_lead: number
   vob_rate: number
+  vob_to_viable_rate: number
+  viable_to_pitched_rate: number
+  pitched_to_admit_rate: number
   admit_rate: number
 }
 
@@ -57,11 +77,19 @@ export interface CampaignRow {
   clicks: number
   leads: number
   vobs: number
+  viable_vobs: number
+  pitched: number
   admissions: number
+  cpc: number
   cpl: number
   cpvob: number
+  cost_per_viable: number
   cpa: number
+  click_to_lead: number
   vob_rate: number
+  vob_to_viable_rate: number
+  viable_to_pitched_rate: number
+  pitched_to_admit_rate: number
   admit_rate: number
 }
 
@@ -83,6 +111,28 @@ export interface LeadsResponse {
   page: number
   page_size: number
   leads: LeadRow[]
+}
+
+export interface WeeklyRow {
+  week_label: string
+  week_start: string
+  spend: number
+  clicks: number
+  leads: number
+  vobs: number
+  viable_vobs: number
+  pitched: number
+  admissions: number
+  cpc: number
+  cpl: number
+  cpvob: number
+  cost_per_viable: number
+  cpa: number
+  click_to_lead: number
+  vob_rate: number
+  vob_to_viable_rate: number
+  viable_to_pitched_rate: number
+  pitched_to_admit_rate: number
 }
 
 function authHeader(): Record<string, string> {
@@ -139,6 +189,18 @@ export const synthReportApi = {
       headers: authHeader(),
     })
     if (!res.ok) throw new Error(`SynthReport leads failed: ${res.status}`)
+    return res.json()
+  },
+
+  async getWeekly(startDate?: string, endDate?: string, channel?: string): Promise<WeeklyRow[]> {
+    const params = new URLSearchParams()
+    if (startDate) params.append('start_date', startDate)
+    if (endDate) params.append('end_date', endDate)
+    if (channel && channel !== 'all') params.append('channel', channel)
+    const res = await apiFetch(`/synth-report/weekly?${params}`, {
+      headers: authHeader(),
+    })
+    if (!res.ok) throw new Error(`SynthReport weekly failed: ${res.status}`)
     return res.json()
   },
 }
