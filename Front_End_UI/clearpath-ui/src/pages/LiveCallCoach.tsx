@@ -12,6 +12,7 @@ import {
   Wifi,
   WifiOff,
   ChevronRight,
+  Headphones,
 } from 'lucide-react'
 import { authApi } from '../services/authApi'
 
@@ -110,10 +111,16 @@ export const LiveCallCoach = () => {
   const [wsConnected, setWsConnected] = useState(false)
   const handleServerMessageRef = useRef<((msg: Record<string, unknown>) => void) | null>(null)
 
-  // Audio capture
+  // Audio capture — rep mic
   const audioStreamRef = useRef<MediaStream | null>(null)
   const stopAudioRef = useRef<(() => void) | null>(null)
   const currentCallIdRef = useRef<string | null>(null)
+
+  // Audio capture — caller (system audio via getDisplayMedia)
+  const callerAudioStreamRef = useRef<MediaStream | null>(null)
+  const stopCallerAudioRef = useRef<(() => void) | null>(null)
+  const [callerMicActive, setCallerMicActive] = useState(false)
+  const [callerMicError, setCallerMicError] = useState<string | null>(null)
 
   // App state
   const [appState, setAppState] = useState<AppState>('idle')
@@ -165,6 +172,81 @@ export const LiveCallCoach = () => {
     audioStreamRef.current = null
     setMicActive(false)
   }, [])
+
+  const stopCallerCapture = useCallback(() => {
+    stopCallerAudioRef.current?.()
+    stopCallerAudioRef.current = null
+    callerAudioStreamRef.current?.getTracks().forEach(t => t.stop())
+    callerAudioStreamRef.current = null
+    setCallerMicActive(false)
+  }, [])
+
+  const startCallerAudioCapture = useCallback((callId: string) => {
+    stopCallerCapture()
+    setCallerMicError(null)
+
+    // video: true required on Chrome/Mac — we drop the video tracks immediately
+    navigator.mediaDevices.getDisplayMedia({ audio: true, video: true })
+      .then(stream => {
+        stream.getVideoTracks().forEach(t => t.stop())
+        const audioTracks = stream.getAudioTracks()
+        if (audioTracks.length === 0) {
+          setCallerMicError('No audio captured — make sure to check "Share audio" in the dialog.')
+          stream.getTracks().forEach(t => t.stop())
+          return
+        }
+
+        callerAudioStreamRef.current = stream
+        setCallerMicActive(true)
+
+        const audioContext = new AudioContext({ sampleRate: 24000 })
+        audioContext.audioWorklet.addModule('/pcm-processor.js').then(() => {
+          const source = audioContext.createMediaStreamSource(stream)
+          const workletNode = new AudioWorkletNode(audioContext, 'pcm-processor')
+          let active = true
+
+          workletNode.port.onmessage = (event: MessageEvent<Float32Array>) => {
+            if (!active || wsRef.current?.readyState !== WebSocket.OPEN) return
+            const float32 = event.data
+            const int16 = new Int16Array(float32.length)
+            for (let i = 0; i < float32.length; i++) {
+              const s = Math.max(-1, Math.min(1, float32[i]))
+              int16[i] = s < 0 ? s * 32768 : s * 32767
+            }
+            const uint8 = new Uint8Array(int16.buffer)
+            let binary = ''
+            for (let i = 0; i < uint8.length; i++) binary += String.fromCharCode(uint8[i])
+            wsRef.current!.send(JSON.stringify({
+              type: 'caller_audio_stream',
+              call_id: callId,
+              audio: btoa(binary),
+            }))
+          }
+
+          source.connect(workletNode)
+          workletNode.connect(audioContext.destination)
+
+          // Handle user stopping the share via browser UI
+          audioTracks[0].addEventListener('ended', () => {
+            setCallerMicActive(false)
+            stopCallerAudioRef.current = null
+          })
+
+          stopCallerAudioRef.current = () => {
+            active = false
+            workletNode.disconnect()
+            source.disconnect()
+            audioContext.close()
+          }
+        }).catch(() => {
+          setCallerMicError('Audio processor failed to load.')
+          audioContext.close()
+        })
+      })
+      .catch(() => {
+        setCallerMicError('Audio sharing cancelled.')
+      })
+  }, [stopCallerCapture])
 
   const startMicCapture = useCallback((callId: string) => {
     currentCallIdRef.current = callId
@@ -338,6 +420,7 @@ export const LiveCallCoach = () => {
       setEndedDuration(msg.duration_seconds as number || callDuration)
       setAppState('ended')
       stopMicCapture()
+      stopCallerCapture()
     }
 
     if (type === 'processing_transcript') {
@@ -572,11 +655,32 @@ export const LiveCallCoach = () => {
                       Rep
                     </span>
                   )}
+                  {callerMicActive ? (
+                    <span className="flex items-center gap-1 text-xs text-green-400">
+                      <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse" />
+                      Both
+                    </span>
+                  ) : (
+                    <button
+                      onClick={() => startCallerAudioCapture(currentCallIdRef.current!)}
+                      className="flex items-center gap-1 text-xs px-2 py-0.5 rounded bg-gray-700 hover:bg-gray-600 text-gray-300 hover:text-white transition-colors"
+                      title="Share your system audio to capture the caller's voice"
+                    >
+                      <Headphones className="w-3 h-3" />
+                      Caller
+                    </button>
+                  )}
                   {micError && (
                     <span className="text-xs text-red-400">Mic blocked</span>
                   )}
                 </div>
               </div>
+              {callerMicError && (
+                <div className="px-3 py-1.5 bg-yellow-900/40 border-b border-yellow-500/30 text-yellow-300 text-xs flex items-center gap-1.5">
+                  <AlertCircle className="w-3 h-3 shrink-0" />
+                  {callerMicError}
+                </div>
+              )}
 
               <div
                 ref={transcriptRef}
@@ -654,6 +758,8 @@ export const LiveCallCoach = () => {
               setCoachingCards([])
               setTranscript([])
               setCallDuration(0)
+              stopCallerCapture()
+              setCallerMicError(null)
             }}
             className="mt-2 px-6 py-2.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg text-sm font-medium transition-colors"
           >
