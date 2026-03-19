@@ -69,7 +69,8 @@ class LocationService:
         digits = re.sub(r'[^\d]', '', phone_number)
 
         if len(digits) < 3:
-            logger.warning(f"Phone number too short: {phone_number}")
+            from app.core.pii_masking import mask_phone
+            logger.warning(f"Phone number too short: {mask_phone(phone_number)}")
             return None
 
         # Area code is first 3 digits (or digits[1:4] if includes +1)
@@ -81,9 +82,9 @@ class LocationService:
         state = LocationService.AREA_CODE_TO_STATE.get(area_code)
 
         if state:
-            logger.debug(f"Extracted state {state} from phone {phone_number} (area code {area_code})")
+            logger.debug(f"Extracted state {state} from area code {area_code}")
         else:
-            logger.debug(f"Unknown area code {area_code} from phone {phone_number}")
+            logger.debug(f"Unknown area code {area_code}")
 
         return state
 

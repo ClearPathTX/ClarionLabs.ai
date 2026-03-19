@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { ArrowLeft, AlertCircle, ArrowUp, ArrowDown } from 'lucide-react'
+import { ArrowLeft, AlertCircle, ArrowUp, ArrowDown, Info } from 'lucide-react'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 import { authApi } from '../services/authApi'
 import {
@@ -196,11 +196,38 @@ export const CampaignDetail = () => {
             <h1 className="text-2xl font-bold bg-gradient-to-r from-white via-cyan-100 to-blue-100 bg-clip-text text-transparent">
               {data.campaign_info.campaign_name}
             </h1>
-            <div className="flex items-center gap-3 mt-2">
+            <div className="flex items-center gap-3 mt-2 flex-wrap">
               <Badge variant={data.campaign_info.status === 'Active' ? 'success' : 'default'} className="shadow-lg">
                 {data.campaign_info.status}
               </Badge>
+              {data.campaign_info.serving_status && data.campaign_info.serving_status !== data.campaign_info.status && (
+                <Badge
+                  variant="default"
+                  className={`shadow-lg ${
+                    data.campaign_info.serving_status === 'SERVING'
+                      ? 'bg-green-500/20 text-green-400 border-green-500/30'
+                      : 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30'
+                  }`}
+                >
+                  {data.campaign_info.serving_status}
+                </Badge>
+              )}
+              {data.campaign_info.advertising_channel_type && (
+                <Badge variant="default" className="shadow-lg bg-blue-500/20 text-blue-400 border-blue-500/30">
+                  {data.campaign_info.advertising_channel_type}
+                </Badge>
+              )}
               <span className="text-sm text-gray-400">Campaign ID: {data.campaign_info.campaign_id}</span>
+              {data.campaign_info.start_date && (
+                <span className="text-sm text-gray-500">
+                  Started: {new Date(data.campaign_info.start_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                </span>
+              )}
+              {data.campaign_info.target_roas != null && (
+                <span className="text-sm text-gray-500">
+                  Target ROAS: {data.campaign_info.target_roas.toFixed(2)}
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -211,6 +238,31 @@ export const CampaignDetail = () => {
 
       {/* Main Content */}
       <main className="max-w-app mx-auto px-6 py-6">
+
+        {/* Zero-activity banner for campaigns with no performance data */}
+        {data.kpis.total_spend === 0 && data.kpis.total_impressions === 0 && (
+          <div className="mb-6 rounded-2xl bg-gradient-to-br from-blue-500/10 via-indigo-500/5 to-navy-900/50 border-2 border-blue-500/20 p-5">
+            <div className="flex items-start gap-4">
+              <div className="p-2.5 rounded-xl bg-blue-500/20 border border-blue-500/30">
+                <Info className="w-5 h-5 text-blue-400" />
+              </div>
+              <div>
+                <p className="text-blue-300 font-semibold">No Performance Data Yet</p>
+                <p className="text-blue-300/70 text-sm mt-1">
+                  This campaign exists in Google Ads but has no recorded impressions or spend
+                  for the selected date range. This is normal for newly created, paused, or
+                  budget-limited campaigns.
+                </p>
+                {data.campaign_info.budget_amount != null && (
+                  <p className="text-sm text-gray-400 mt-2">
+                    Daily Budget: {formatCurrency(data.campaign_info.budget_amount)}
+                    {data.campaign_info.bid_strategy_type && ` | Bid Strategy: ${data.campaign_info.bid_strategy_type}`}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* KPI Cards Grid */}
         <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4 mb-6">
@@ -291,7 +343,7 @@ export const CampaignDetail = () => {
         </div>
 
         {/* Performance Time Series */}
-        <Card className="mb-6 hover:border-cyan-500/30 hover:shadow-2xl hover:shadow-cyan-400/10 transition-all duration-300">
+        {data.time_series.length > 0 && <Card className="mb-6 hover:border-cyan-500/30 hover:shadow-2xl hover:shadow-cyan-400/10 transition-all duration-300">
           <CardHeader>
             <CardTitle>Performance Over Time</CardTitle>
           </CardHeader>
@@ -322,10 +374,10 @@ export const CampaignDetail = () => {
               </LineChart>
             </ResponsiveContainer>
           </CardContent>
-        </Card>
+        </Card>}
 
         {/* Daily Performance Breakdown */}
-        <Card className="mb-6 hover:border-cyan-500/30 hover:shadow-2xl hover:shadow-cyan-400/10 transition-all duration-300">
+        {data.time_series.length > 0 && <Card className="mb-6 hover:border-cyan-500/30 hover:shadow-2xl hover:shadow-cyan-400/10 transition-all duration-300">
           <CardHeader>
             <CardTitle>Daily Performance Breakdown</CardTitle>
           </CardHeader>
@@ -370,7 +422,7 @@ export const CampaignDetail = () => {
               </table>
             </div>
           </CardContent>
-        </Card>
+        </Card>}
 
         {/* Keyword Analysis */}
         <Card className="mb-6 hover:border-cyan-500/30 hover:shadow-2xl hover:shadow-cyan-400/10 transition-all duration-300">

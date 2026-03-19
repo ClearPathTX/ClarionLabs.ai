@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.models.sqlalchemy_models import (
     Organization, OrganizationMember, OrganizationInvitation, User
 )
+from app.core.pii_encryption import compute_pii_hash
 
 
 INVITATION_EXPIRY_DAYS = 7
@@ -37,8 +38,9 @@ def create_invitation(
     """
     email = email.strip().lower()
 
-    # Check if already a member
-    existing_user = db.query(User).filter(User.email == email).first()
+    # Check if already a member (use hash for encrypted email lookup)
+    email_hash = compute_pii_hash(email, "email")
+    existing_user = db.query(User).filter(User.email_hash == email_hash).first()
     if existing_user:
         existing_member = db.query(OrganizationMember).filter(
             OrganizationMember.organization_id == org_id,
@@ -72,7 +74,8 @@ def create_invitation(
     db.add(invitation)
     db.flush()
 
-    logger.info(f"Created invitation {invitation.id} for {email} to org {org_id}")
+    from app.core.pii_masking import mask_email
+    logger.info(f"Created invitation {invitation.id} for {mask_email(email)} to org {org_id}")
     return invitation
 
 

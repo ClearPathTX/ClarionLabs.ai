@@ -249,7 +249,7 @@ async def salesforce_dnc_webhook(
             name = f"{record.get('FirstName', '') or ''} {record.get('LastName', '') or ''}".strip()
             meta_lead_id = record.get('meta_lead_id')
 
-            logger.info(f"[SF-WEBHOOK] Processing SF Lead {sf_id} ({name}): status='{status}', meta_lead_id={meta_lead_id}")
+            logger.info(f"[SF-WEBHOOK] Processing SF Lead {sf_id}: status='{status}', meta_lead_id={meta_lead_id}")
 
             # Build match filter (shared across all tiers)
             if meta_lead_id:
@@ -257,25 +257,24 @@ async def salesforce_dnc_webhook(
                 match_filter = PowerDialerLead.meta_lead_id.in_(id_variants)
                 match_desc = f"meta_lead_id={meta_lead_id}"
             else:
-                phones_to_check = []
+                from app.core.pii_encryption import compute_pii_hash
+                phone_hashes = []
                 for field in ['Phone', 'MobilePhone']:
                     raw_phone = record.get(field)
                     if raw_phone:
                         normalized = normalize_phone_to_e164(raw_phone)
                         if normalized:
-                            if normalized not in phones_to_check:
-                                phones_to_check.append(normalized)
-                            ten_digit = normalized.replace('+1', '')
-                            if ten_digit not in phones_to_check:
-                                phones_to_check.append(ten_digit)
+                            h = compute_pii_hash(normalized, "phone")
+                            if h and h not in phone_hashes:
+                                phone_hashes.append(h)
 
-                if not phones_to_check:
+                if not phone_hashes:
                     logger.warning(f"[SF-WEBHOOK] No meta_lead_id or valid phone for SF Lead {sf_id}, skipping")
                     continue
 
-                match_filter = PowerDialerLead.phone_number.in_(phones_to_check)
-                match_desc = f"phones={phones_to_check}"
-                logger.warning(f"[SF-WEBHOOK] No meta_lead_id for SF Lead {sf_id}, falling back to phone matching")
+                match_filter = PowerDialerLead.phone_number_hash.in_(phone_hashes)
+                match_desc = f"phone_hashes={len(phone_hashes)}"
+                logger.warning(f"[SF-WEBHOOK] No meta_lead_id for SF Lead {sf_id}, falling back to phone hash matching")
 
             # ================================================================
             # SPECIAL CASE: "Attempted Contact" → schedule for dialer in 24h
@@ -303,7 +302,7 @@ async def salesforce_dnc_webhook(
                     lead.attempts = 0
                     activated_count += 1
                     logger.info(
-                        f"[SF-WEBHOOK] SCHEDULED lead {lead.id} ({lead.phone_number}) - "
+                        f"[SF-WEBHOOK] SCHEDULED lead {lead.id} - "
                         f"'Attempted Contact' → will enter queue at {activate_at.isoformat()}, SF ID: {sf_id}"
                     )
 
@@ -350,7 +349,7 @@ async def salesforce_dnc_webhook(
                     lead.sf_status_override = raw_status
                     hard_blocked_count += 1
                     logger.info(
-                        f"[SF-WEBHOOK] HARD BLOCK lead {lead.id} ({lead.phone_number}, meta_lead_id={lead.meta_lead_id}) - "
+                        f"[SF-WEBHOOK] HARD BLOCK lead {lead.id} (meta_lead_id={lead.meta_lead_id}) - "
                         f"SF status: '{status}', SF ID: {sf_id}"
                     )
                     if lead.phone_number:
@@ -387,7 +386,7 @@ async def salesforce_dnc_webhook(
                 lead.sf_status_override = raw_status
                 soft_removed_count += 1
                 logger.info(
-                    f"[SF-WEBHOOK] SOFT REMOVE lead {lead.id} ({lead.phone_number}, meta_lead_id={lead.meta_lead_id}) - "
+                    f"[SF-WEBHOOK] SOFT REMOVE lead {lead.id} (meta_lead_id={lead.meta_lead_id}) - "
                     f"SF status: '{status}', SF ID: {sf_id}"
                 )
                 if lead.phone_number:
@@ -457,21 +456,16 @@ async def salesforce_keep_in_dialer_toggle(
             ).all()
             match_desc = f"meta_lead_id={request.meta_lead_id}"
         elif request.phone:
-            phones_to_check = []
+            from app.core.pii_encryption import compute_pii_hash
             normalized = normalize_phone_to_e164(request.phone)
-            if normalized:
-                phones_to_check.append(normalized)
-                ten_digit = normalized.replace('+1', '')
-                phones_to_check.append(ten_digit)
-            else:
-                phones_to_check.append(request.phone)
+            phone_hash = compute_pii_hash(normalized if normalized else request.phone, "phone")
 
             matching_leads = db.query(PowerDialerLead).filter(
-                PowerDialerLead.phone_number.in_(phones_to_check),
+                PowerDialerLead.phone_number_hash == phone_hash,
                 PowerDialerLead.organization_id == CLEARPATH_ORG_ID,
             ).all()
-            match_desc = f"phone={request.phone}"
-            logger.warning(f"[SF-KEEP-IN-DIALER] No meta_lead_id provided, falling back to phone matching")
+            match_desc = f"phone_hash={request.phone}"
+            logger.warning(f"[SF-KEEP-IN-DIALER] No meta_lead_id provided, falling back to phone hash matching")
         else:
             return KeepInDialerResponse(
                 success=False,

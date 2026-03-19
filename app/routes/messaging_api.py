@@ -399,7 +399,7 @@ def send_direct_message(
     db.commit()
     db.refresh(message)
 
-    logger.info(f"User {current_user.email} sent DM to user {recipient.email}")
+    logger.info(f"User user_id={current_user.id} sent DM to user_id={recipient.id}")
 
     return DirectMessageResponse(
         id=message.id,
@@ -658,7 +658,7 @@ def share_conversation(
     for share in shares:
         db.refresh(share)
 
-    logger.info(f"User {current_user.email} shared conversation {conversation.id} with {len(users)} users")
+    logger.info(f"User user_id={current_user.id} shared conversation {conversation.id} with {len(users)} users")
 
     return [
         ConversationShareResponse(
@@ -892,7 +892,7 @@ def create_room(
     db.commit()
     db.refresh(room)
 
-    logger.info(f"User {current_user.email} created chat room: {room.name}")
+    logger.info(f"User user_id={current_user.id} created chat room: {room.name}")
 
     return ChatRoomDetailResponse(
         id=room.id,
@@ -1409,15 +1409,22 @@ def search_users(
         OrganizationMember.organization_id == ctx.org_id,
         OrganizationMember.status == 'active',
     )
-    users = db.query(User).filter(
+    # PII is encrypted — fetch org users, decrypt via ORM, filter in Python
+    candidates = db.query(User).filter(
         User.id != current_user.id,
         User.is_active == True,
         User.id.in_(org_user_ids),
-        or_(
-            User.full_name.ilike(f"%{q}%"),
-            User.email.ilike(f"%{q}%")
-        )
-    ).limit(limit).all()
+    ).all()
+
+    q_lower = q.lower()
+    matched = []
+    for user in candidates:
+        name_match = user.full_name and q_lower in user.full_name.lower()
+        email_match = user.email and q_lower in user.email.lower()
+        if name_match or email_match:
+            matched.append(user)
+            if len(matched) >= limit:
+                break
 
     return [
         UserBrief(
@@ -1425,5 +1432,5 @@ def search_users(
             full_name=user.full_name,
             email=user.email
         )
-        for user in users
+        for user in matched
     ]

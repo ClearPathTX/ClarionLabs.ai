@@ -24,6 +24,7 @@ from app.routes.prospector import router as prospector_router
 from app.routes.device_api import router as device_router
 from app.routes.crm import router as crm_router
 from app.routes.auto_dialer import router as auto_dialer_router
+from app.routes.analyst_api import router as analyst_router
 from app.routes import live_coach_api
 from app.routes import synth_report_api
 from app.middleware.activity_tracking import ActivityTrackingMiddleware
@@ -112,6 +113,7 @@ app.include_router(media_api.router)  # Media Generator - AI-powered ad creative
 app.include_router(job_status_api.router)  # Job Status Tracking - Real-time media generation progress
 app.include_router(meta_api.router)  # Meta (Facebook/Instagram) Ads Dashboard
 app.include_router(meta_analyst_api.router)  # Meta Ads AI Analyst
+app.include_router(analyst_router, prefix="/analyst", tags=["AI Analyst v2"])  # Agentic AI Analyst
 app.include_router(meta_ml_api.router)  # Meta Ads ML - Lead prediction, fatigue detection, demographics, anomalies
 app.include_router(ben_router)  # B.E.N. - Benefits Eligibility Navigator (modular)
 app.include_router(ai_analytics_api.router)  # AI Analytics - Visual pattern analysis with Claude Vision
@@ -154,14 +156,22 @@ if os.getenv("ENABLE_INTERNAL_METRICS", "false").lower() in ("true", "1"):
 
 
 @app.on_event("startup")
-async def startup_encryption_check():
-    """Validate OAuth encryption key is configured in production."""
+async def startup_encryption_checks():
+    """Validate encryption keys are configured in production."""
     try:
         from app.core.encryption import require_encryption_in_production
         require_encryption_in_production()
         logger.info("[STARTUP] OAuth encryption configuration validated")
     except RuntimeError as e:
         logger.critical(f"[STARTUP] OAuth encryption check FAILED: {e}")
+        raise
+
+    try:
+        from app.core.pii_encryption import require_pii_encryption_in_production
+        require_pii_encryption_in_production()
+        logger.info("[STARTUP] PII encryption configuration validated")
+    except RuntimeError as e:
+        logger.critical(f"[STARTUP] PII encryption check FAILED: {e}")
         raise
 
 

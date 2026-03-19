@@ -172,7 +172,7 @@ async def list_leads(
     if not is_admin_user(current_user):
         assigned_facilities = get_rep_facility_names(current_user.id, db)
         if not assigned_facilities:
-            logger.warning(f"Rep {current_user.id} ({current_user.email}) has no facility assignments")
+            logger.warning(f"Rep user_id={current_user.id} has no facility assignments")
             return []
         query = query.filter(PowerDialerLead.facility_name.in_(assigned_facilities))
         logger.debug(f"Rep {current_user.id} filtered to facilities: {assigned_facilities}")
@@ -253,27 +253,27 @@ async def search_leads(
         PowerDialerLead.is_duplicate == False,
     ]
 
+    from app.core.pii_encryption import compute_pii_hash
+
     search_term = q.strip()
     digits_only = ''.join(filter(str.isdigit, search_term))
 
     search_conditions = []
 
-    # Phone number search: match on digit substring
-    if len(digits_only) >= 3:
-        search_conditions.append(
-            PowerDialerLead.phone_number.like(f"%{digits_only}%")
-        )
+    # Phone number search: exact match via hash
+    if len(digits_only) >= 7:
+        phone_hash = compute_pii_hash(digits_only, "phone")
+        if phone_hash:
+            search_conditions.append(
+                PowerDialerLead.phone_number_hash == phone_hash
+            )
 
-    # Name search: ILIKE substring (uses pg_trgm GIN index)
-    search_conditions.append(
-        PowerDialerLead.full_name.ilike(f"%{search_term}%")
-    )
-
-    # Facility name search: ILIKE substring
+    # Facility name search: ILIKE substring (not PII, not encrypted)
     search_conditions.append(
         PowerDialerLead.facility_name.ilike(f"%{search_term}%")
     )
 
+    # First try hash + facility search
     query = db.query(PowerDialerLead).filter(
         *base_filter,
         or_(*search_conditions)
@@ -281,8 +281,20 @@ async def search_leads(
 
     total = query.count()
 
-    effective_created = func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
-    leads = query.order_by(effective_created.desc()).offset(offset).limit(limit).all()
+    # If no results from hash/facility, fall back to app-level name filter
+    if total == 0:
+        base_query = db.query(PowerDialerLead).filter(*base_filter)
+        all_leads = base_query.limit(500).all()
+        search_lower = search_term.lower()
+        matched = [
+            l for l in all_leads
+            if l.full_name and search_lower in l.full_name.lower()
+        ]
+        total = len(matched)
+        leads = matched[offset:offset + limit]
+    else:
+        effective_created = func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
+        leads = query.order_by(effective_created.desc()).offset(offset).limit(limit).all()
 
     results = []
     for lead in leads:
@@ -504,20 +516,16 @@ async def toggle_keep_in_dialer_by_phone(
     """
     from app.routes.salesforce_webhook_api import normalize_phone_to_e164
 
-    # Normalize phone to both E.164 and 10-digit formats for matching
-    phones_to_check = []
-    normalized = normalize_phone_to_e164(phone_number)
-    if normalized:
-        phones_to_check.append(normalized)
-        ten_digit = normalized.replace('+1', '')
-        phones_to_check.append(ten_digit)
-    else:
-        # Try as-is if normalization fails
-        phones_to_check.append(phone_number)
+    from app.core.pii_encryption import compute_pii_hash
 
-    # Find all matching leads
+    # Normalize phone and compute hash for matching
+    normalized = normalize_phone_to_e164(phone_number)
+    phone_for_hash = normalized if normalized else phone_number
+    phone_hash = compute_pii_hash(phone_for_hash, "phone")
+
+    # Find all matching leads via hash
     matching_leads = db.query(PowerDialerLead).filter(
-        PowerDialerLead.phone_number.in_(phones_to_check),
+        PowerDialerLead.phone_number_hash == phone_hash,
         PowerDialerLead.organization_id == ctx.org_id
     ).all()
 

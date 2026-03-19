@@ -26,6 +26,7 @@ from typing import Any, Dict, Optional, Set
 
 import anthropic
 import httpx
+import redis
 import websockets
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from jose import JWTError, jwt
@@ -34,7 +35,100 @@ from loguru import logger
 from app.core.config import settings
 from app.core.security import verify_ctm_webhook
 from app.db.session import SessionLocal
-from app.models.sqlalchemy_models import PowerDialerLead, User
+from app.core.pii_encryption import is_pii_encrypted
+from app.models.sqlalchemy_models import PowerDialerLead, User, UserEmailPreference
+
+# ─── Redis client for CTM caching ────────────────────────────────────────────
+_redis_client: Optional[redis.Redis] = None
+
+
+def _get_redis() -> Optional[redis.Redis]:
+    global _redis_client
+    if _redis_client is not None:
+        return _redis_client
+    try:
+        client = redis.from_url(settings.REDIS_URL, decode_responses=True)
+        client.ping()
+        _redis_client = client
+        return _redis_client
+    except Exception as e:
+        logger.warning(f"[LiveCoach] Redis unavailable, CTM cache disabled: {e}")
+        return None
+
+
+_CTM_AGENT_CACHE_TTL = 3600  # 1 hour
+
+# ─── Async Redis client for cross-task pub/sub ────────────────────────────────
+_ACTIVE_REP_TTL = 7200  # 2 hours — how long to keep agent_id→rep_id in Redis
+
+
+async def _get_aioredis():
+    """Return a fresh async Redis connection (each caller owns it)."""
+    try:
+        import redis.asyncio as aioredis
+        r = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
+        await r.ping()
+        return r
+    except Exception as e:
+        logger.warning(f"[LiveCoach] Async Redis unavailable: {e}")
+        return None
+
+
+async def _redis_publish(user_id: int, message: dict):
+    """
+    Publish event to this rep's pub/sub channel so ANY ECS task can deliver it.
+    Falls back to direct same-task send if Redis is unavailable.
+    """
+    r = await _get_aioredis()
+    if r:
+        try:
+            await r.publish(f"live_coach:ch:{user_id}", json.dumps(message))
+            await r.aclose()
+            return
+        except Exception as e:
+            logger.warning(f"[LiveCoach] Redis publish failed for rep {user_id}: {e}")
+            try:
+                await r.aclose()
+            except Exception:
+                pass
+    # Fallback: direct send (works only if WS is on this task)
+    await coach_manager.send_to_rep(user_id, message)
+
+
+async def _ws_pubsub_task(user_id: int, websocket: WebSocket):
+    """
+    Subscribe to this rep's Redis pub/sub channel and forward messages to their WS.
+    Runs as a concurrent task alongside the WS receive loop so the rep receives
+    events published by ANY ECS task, not just the one their WS is connected to.
+    """
+    r = None
+    pubsub = None
+    try:
+        import redis.asyncio as aioredis
+        r = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
+        pubsub = r.pubsub()
+        channel = f"live_coach:ch:{user_id}"
+        await pubsub.subscribe(channel)
+        logger.info(f"[LiveCoach] Rep {user_id} subscribed to Redis channel {channel}")
+        async for message in pubsub.listen():
+            if message["type"] == "message":
+                try:
+                    await websocket.send_json(json.loads(message["data"]))
+                except Exception:
+                    break
+    except asyncio.CancelledError:
+        pass
+    except Exception as e:
+        logger.warning(f"[LiveCoach] Pub/sub error for rep {user_id}: {e}")
+    finally:
+        try:
+            if pubsub:
+                await pubsub.unsubscribe()
+                await pubsub.aclose()
+            if r:
+                await r.aclose()
+        except Exception:
+            pass
 
 router = APIRouter(prefix="/live-coach", tags=["Live Call Coach"])
 
@@ -190,8 +284,10 @@ class RealtimeSession:
             if call_state is None:
                 return
             call_state["transcript_segments"].append({"speaker": self.speaker, "text": delta})
+            if len(call_state["transcript_segments"]) > 500:
+                call_state["transcript_segments"] = call_state["transcript_segments"][-500:]
             call_state["segment_count"] += 1
-            await coach_manager.send_to_rep(self.rep_id, {
+            await _redis_publish(self.rep_id, {
                 "type": "transcript_chunk",
                 "ctm_call_id": self.call_id,
                 "speaker": self.speaker,
@@ -213,7 +309,7 @@ class RealtimeSession:
                 lead_info=call_state.get("lead_info"),
             )
             if coaching:
-                await coach_manager.send_to_rep(self.rep_id, {
+                await _redis_publish(self.rep_id, {
                     "type": "coaching_suggestion",
                     "ctm_call_id": self.call_id,
                     "suggestion": coaching,
@@ -291,7 +387,18 @@ _CTM_ACCOUNT_ID = settings.CTM_ACCOUNT_ID
 
 
 async def _lookup_ctm_agent_id_by_email(email: str) -> Optional[str]:
-    """Find a CTM user's agent_id by matching their email. Checks all pages."""
+    """Find a CTM user's agent_id by matching their email. Checks Redis cache first, then CTM API."""
+    cache_key = f"live_coach:ctm_agent:{email.lower()}"
+    r = _get_redis()
+    if r:
+        try:
+            cached = r.get(cache_key)
+            if cached:
+                logger.debug(f"[LiveCoach] CTM agent_id cache hit for {email}: {cached}")
+                return cached
+        except Exception as e:
+            logger.warning(f"[LiveCoach] Redis get failed for {cache_key}: {e}")
+
     try:
         page = 1
         async with httpx.AsyncClient(timeout=5) as client:
@@ -304,8 +411,15 @@ async def _lookup_ctm_agent_id_by_email(email: str) -> Optional[str]:
                 data = resp.json()
                 users = data.get("users", [])
                 for u in users:
-                    if u.get("email", "").lower() == email.lower():
-                        return u.get("id")
+                    if (u.get("email") or "").lower() == email.lower():
+                        agent_id = u.get("id")
+                        if agent_id and r:
+                            try:
+                                r.setex(cache_key, _CTM_AGENT_CACHE_TTL, str(agent_id))
+                                logger.debug(f"[LiveCoach] CTM agent_id cached for {email}: {agent_id}")
+                            except Exception as e:
+                                logger.warning(f"[LiveCoach] Redis set failed for {cache_key}: {e}")
+                        return agent_id
                 if page >= data.get("total_pages", 1):
                     break
                 page += 1
@@ -315,11 +429,37 @@ async def _lookup_ctm_agent_id_by_email(email: str) -> Optional[str]:
 
 
 def _get_user_email(user_id: int) -> Optional[str]:
-    """Get a Clarion user's email from DB."""
+    """Get a Clarion user's email from DB.
+
+    Falls back to UserEmailPreference (plain-text column) when User.email is
+    still encrypted — happens when PII_ENCRYPTION_KEY is absent from the ECS
+    task definition and decrypt_pii() returns raw ciphertext.
+    """
     try:
         with SessionLocal() as db:
             user = db.query(User).filter(User.id == user_id).first()
-            return user.email if user else None
+            if not user:
+                return None
+            email = user.email
+            if email and is_pii_encrypted(email):
+                logger.warning(
+                    f"[LiveCoach] User {user_id} email is still encrypted "
+                    f"(PII_ENCRYPTION_KEY missing in ECS?) — trying UserEmailPreference"
+                )
+                pref = (
+                    db.query(UserEmailPreference)
+                    .filter(
+                        UserEmailPreference.user_id == user_id,
+                        UserEmailPreference.is_primary.is_(True),
+                    )
+                    .first()
+                ) or (
+                    db.query(UserEmailPreference)
+                    .filter(UserEmailPreference.user_id == user_id)
+                    .first()
+                )
+                return pref.email if pref else None
+            return email
     except Exception as e:
         logger.warning(f"[LiveCoach] DB email lookup failed for user {user_id}: {e}")
         return None
@@ -363,12 +503,23 @@ async def live_coach_ws(websocket: WebSocket, token: str = Query(...)):
     ctm_agent_id = await _lookup_ctm_agent_id_by_email(email) if email else None
     if ctm_agent_id:
         _agent_to_rep[ctm_agent_id] = user_id
+        # Store in Redis so other ECS tasks can route webhooks to this rep
+        r = await _get_aioredis()
+        if r:
+            try:
+                await r.setex(f"live_coach:active_rep:{ctm_agent_id}", _ACTIVE_REP_TTL, str(user_id))
+            except Exception as e:
+                logger.warning(f"[LiveCoach] Redis store failed for agent {ctm_agent_id}: {e}")
+            finally:
+                await r.aclose()
         logger.info(f"[LiveCoach] Rep {user_id} ({email}) mapped to CTM agent {ctm_agent_id}")
     else:
         logger.warning(f"[LiveCoach] Rep {user_id} ({email}) not found in CTM")
 
-    # Catch up: send any active calls already in progress for this rep
-    for call_id, state in _active_calls.items():
+    # Catch up: send any active calls already in progress for this rep.
+    # Snapshot the dict to avoid "dictionary changed size during iteration" if
+    # webhook_call_end() pops an entry while we await send_json inside this loop.
+    for call_id, state in list(_active_calls.items()):
         if state.get("rep_id") == user_id:
             await websocket.send_json({
                 "type": "call_started",
@@ -382,6 +533,9 @@ async def live_coach_ws(websocket: WebSocket, token: str = Query(...)):
     poll_task = None
     if ctm_agent_id:
         poll_task = asyncio.create_task(_poll_rep_calls(user_id, ctm_agent_id))
+
+    # Subscribe to this rep's Redis pub/sub channel so events from any ECS task are delivered
+    pubsub_task = asyncio.create_task(_ws_pubsub_task(user_id, websocket))
 
     try:
         await websocket.send_json({
@@ -424,22 +578,32 @@ async def live_coach_ws(websocket: WebSocket, token: str = Query(...)):
     finally:
         if poll_task:
             poll_task.cancel()
+        pubsub_task.cancel()
         await coach_manager.disconnect(websocket, user_id)
         if ctm_agent_id and _agent_to_rep.get(ctm_agent_id) == user_id:
             _agent_to_rep.pop(ctm_agent_id, None)
+            # Remove from Redis so other tasks stop routing to this rep
+            r = await _get_aioredis()
+            if r:
+                try:
+                    await r.delete(f"live_coach:active_rep:{ctm_agent_id}")
+                except Exception:
+                    pass
+                finally:
+                    await r.aclose()
 
 
 
 async def _poll_rep_calls(rep_id: int, ctm_agent_id: str):
     """
-    Poll CTM every 5s for this rep's active calls.
+    Poll CTM every 15s for this rep's active calls.
     Handles outbound calls (which don't fire the call-start webhook)
     and inbound calls where agent_id wasn't set at call-start time.
     """
     seen_calls: set = set()
     try:
         while True:
-            await asyncio.sleep(5)
+            await asyncio.sleep(15)
             try:
                 async with httpx.AsyncClient(timeout=5) as client:
                     resp = await client.get(
@@ -477,7 +641,7 @@ async def _poll_rep_calls(rep_id: int, ctm_agent_id: str):
                             "rep_id": rep_id,
                             "rep_display_name": rep_display_name,
                         }
-                        await coach_manager.send_to_rep(rep_id, {
+                        await _redis_publish(rep_id, {
                             "type": "call_started",
                             "ctm_call_id": call_id,
                             "caller_number": caller_number,
@@ -555,7 +719,7 @@ async def _resolve_and_notify_call(
         _active_calls[ctm_call_id]["rep_id"] = rep_id
         if agent_name:
             _active_calls[ctm_call_id]["rep_display_name"] = agent_name
-        await coach_manager.send_to_rep(rep_id, {
+        await _redis_publish(rep_id, {
             "type": "call_started",
             "ctm_call_id": ctm_call_id,
             "caller_number": caller_number,
@@ -565,13 +729,30 @@ async def _resolve_and_notify_call(
         asyncio.create_task(_start_realtime_session(ctm_call_id, rep_id))
         logger.info(f"[LiveCoach] Call {ctm_call_id} routed to rep {rep_id} (agent {agent_id}) on attempt {attempt}")
 
+    async def _redis_lookup_rep(agent_id: str) -> Optional[int]:
+        """Look up rep_id from in-memory map first, then Redis (cross-task)."""
+        rep_id = _agent_to_rep.get(agent_id)
+        if rep_id:
+            return rep_id
+        r = await _get_aioredis()
+        if r:
+            try:
+                val = await r.get(f"live_coach:active_rep:{agent_id}")
+                if val:
+                    return int(val)
+            except Exception as e:
+                logger.warning(f"[LiveCoach] Redis rep lookup failed for agent {agent_id}: {e}")
+            finally:
+                await r.aclose()
+        return None
+
     # Fast path: agent_id already in the webhook payload
     if webhook_agent_id:
-        rep_id = _agent_to_rep.get(webhook_agent_id)
+        rep_id = await _redis_lookup_rep(webhook_agent_id)
         if rep_id:
             await _notify(webhook_agent_id, "", rep_id, 0)
             return
-        logger.debug(f"[LiveCoach] Webhook agent_id {webhook_agent_id} not yet in _agent_to_rep — falling through to CTM API")
+        logger.debug(f"[LiveCoach] Webhook agent_id {webhook_agent_id} not in _agent_to_rep or Redis — falling through to CTM API")
 
     # Slow path: poll CTM API to get agent_id (CTM sometimes omits it at call-start)
     for attempt in range(1, 4):
@@ -580,7 +761,7 @@ async def _resolve_and_notify_call(
             return
 
         agent_id, agent_name = await _fetch_ctm_call_agent_id(ctm_call_id)
-        rep_id = _agent_to_rep.get(agent_id) if agent_id else None
+        rep_id = await _redis_lookup_rep(agent_id) if agent_id else None
 
         if rep_id:
             await _notify(agent_id, agent_name, rep_id, attempt)
@@ -666,7 +847,7 @@ async def _handle_ctm_postback(payload: Dict[str, Any]):
             return {"status": "ok", "skipped": "no_connected_rep"}
 
         # Notify rep that transcription is in progress
-        await coach_manager.send_to_rep(rep_id, {
+        await _redis_publish(rep_id, {
             "type": "processing_transcript",
             "ctm_call_id": ctm_call_id,
             "message": "Transcribing call... coaching card coming shortly.",
@@ -717,12 +898,14 @@ async def _handle_realtime_chunk(payload: Dict[str, Any]):
 
         segment = {"speaker": speaker, "text": transcript_text}
         call_state["transcript_segments"].append(segment)
+        if len(call_state["transcript_segments"]) > 500:
+            call_state["transcript_segments"] = call_state["transcript_segments"][-500:]
 
         rep_id = call_state.get("rep_id")
 
         async def _send(msg: Dict[str, Any]):
             if rep_id:
-                await coach_manager.send_to_rep(rep_id, msg)
+                await _redis_publish(rep_id, msg)
             else:
                 await coach_manager.broadcast(msg)
 
@@ -833,7 +1016,7 @@ async def _transcribe_and_coach_recording(
         logger.info(f"[LiveCoach] CTM transcript ready for {ctm_call_id}: {len(segments)} segments")
 
         # Push transcript to rep
-        await coach_manager.send_to_rep(rep_id, {
+        await _redis_publish(rep_id, {
             "type": "transcript_ready",
             "ctm_call_id": ctm_call_id,
             "segments": segments,
@@ -847,7 +1030,7 @@ async def _transcribe_and_coach_recording(
         coaching = await _generate_coaching(transcript_segments=segments, lead_info=lead_info)
 
         if coaching:
-            await coach_manager.send_to_rep(rep_id, {
+            await _redis_publish(rep_id, {
                 "type": "coaching_suggestion",
                 "ctm_call_id": ctm_call_id,
                 "suggestion": coaching,
@@ -886,7 +1069,7 @@ async def webhook_call_end(request: Request, _auth: str = Depends(verify_ctm_web
         }
 
         if rep_id:
-            await coach_manager.send_to_rep(rep_id, event)
+            await _redis_publish(rep_id, event)
         else:
             logger.debug(f"[LiveCoach] Call {ctm_call_id} ended with no matched rep — not broadcasting")
 
@@ -899,6 +1082,65 @@ async def webhook_call_end(request: Request, _auth: str = Depends(verify_ctm_web
 
 
 # ─── Status Endpoint ──────────────────────────────────────────────────────────
+
+
+@router.get("/diag")
+async def live_coach_diag(token: str = Query(...)):
+    """
+    Authenticated diagnostic — tests the full resolution chain for the calling rep.
+    Requires a valid JWT. Returns email, CTM lookup result, Redis state, and outbound
+    connectivity so we can pinpoint where the agent_id resolution is breaking in ECS.
+    """
+    user_id = _get_user_id_from_token(token)
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+    email = _get_user_email(user_id)
+
+    # Test CTM outbound HTTP directly
+    ctm_result = None
+    ctm_error = None
+    try:
+        async with httpx.AsyncClient(timeout=8) as client:
+            resp = await client.get(
+                f"https://api.calltrackingmetrics.com/api/v1/accounts/{_CTM_ACCOUNT_ID}/users",
+                headers={"Authorization": f"Basic {_CTM_AUTH}"},
+                params={"page": 1},
+            )
+            ctm_result = {"status_code": resp.status_code, "total_pages": resp.json().get("total_pages"), "user_count_p1": len(resp.json().get("users", []))}
+    except Exception as e:
+        ctm_error = f"{type(e).__name__}: {e}"
+
+    # Test full email→agent_id lookup (uses all pages)
+    ctm_agent_id = await _lookup_ctm_agent_id_by_email(email) if email else None
+
+    # Redis check
+    r = await _get_aioredis()
+    redis_ok = False
+    redis_active_rep_key = None
+    if r:
+        try:
+            await r.ping()
+            redis_ok = True
+            if ctm_agent_id:
+                redis_active_rep_key = await r.get(f"live_coach:active_rep:{ctm_agent_id}")
+        except Exception:
+            pass
+        finally:
+            await r.aclose()
+
+    return {
+        "user_id": user_id,
+        "email": email,
+        "ctm_auth_configured": bool(_CTM_AUTH),
+        "ctm_account_id": _CTM_ACCOUNT_ID,
+        "ctm_outbound_test": ctm_result,
+        "ctm_outbound_error": ctm_error,
+        "ctm_agent_id": ctm_agent_id,
+        "in_agent_map": ctm_agent_id in _agent_to_rep if ctm_agent_id else False,
+        "redis_ok": redis_ok,
+        "redis_active_rep_key": redis_active_rep_key,
+    }
 
 
 @router.get("/status")

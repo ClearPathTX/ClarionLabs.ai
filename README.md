@@ -333,13 +333,37 @@ docker-compose -f docker-compose.prod.yml up -d
 
 ### AWS ECS Deployment (Production)
 
-Production runs on **AWS ECS Fargate** cluster `clearpath-prod` (`arn:aws:ecs:us-east-2:101248947959:cluster/clearpath-prod`).
+Production runs on **AWS ECS Fargate** cluster `clearpath-prod`. Always deploy using `scripts/deploy-ecs.sh` — never invoke `aws ecs update-service` directly.
 
-See [docs/aws-infrastructure/AWS_ECS_MIGRATION_PLAN.md](docs/aws-infrastructure/AWS_ECS_MIGRATION_PLAN.md) for full architecture.
+#### Step 1 — Authenticate to AWS
+
+**Option A: AWS SSO (preferred)**
+```bash
+aws sso login --profile AdministratorAccess-101248947959
+# Follow the browser prompt to complete login
+```
+
+**Option B: Default IAM profile (fallback if SSO is broken)**
+The `default` profile in `~/.aws/credentials` holds the `github-actions-clarion-ecs-deployer` IAM user key.
+It has ECR push + ECS update-service permissions and works without SSO:
+```bash
+AWS_PROFILE=default ./scripts/deploy-ecs.sh --env production --service backend
+```
+
+#### Step 2 — Deploy
 
 ```bash
-# Force new deployment of a service
-aws ecs update-service --cluster clearpath-prod --service clearpath-backend --force-new-deployment
+# Deploy everything to production (builds + pushes Docker image + updates ECS)
+AWS_PROFILE=AdministratorAccess-101248947959 ./scripts/deploy-ecs.sh --env production
+
+# Deploy only the backend (fastest for Python-only changes)
+AWS_PROFILE=AdministratorAccess-101248947959 ./scripts/deploy-ecs.sh --env production --service backend
+
+# Skip Docker build — just force a new ECS deployment with the existing image
+AWS_PROFILE=AdministratorAccess-101248947959 ./scripts/deploy-ecs.sh --env production --skip-build
+
+# Deploy and wait for ECS tasks to stabilize before returning
+AWS_PROFILE=AdministratorAccess-101248947959 ./scripts/deploy-ecs.sh --env production --wait
 ```
 
 ---
@@ -463,9 +487,12 @@ git push origin feature/your-feature-name
 ```bash
 git checkout main
 git pull origin main
-# Build and push images to ECR, then update ECS services
-# See docs/aws-infrastructure/AWS_ECS_MIGRATION_PLAN.md for details
-aws ecs update-service --cluster clearpath-prod --service clearpath-backend --force-new-deployment
+
+# Authenticate (SSO preferred; use default profile if SSO is broken — see Deployment section)
+aws sso login --profile AdministratorAccess-101248947959
+
+# Build, push to ECR, and update ECS
+AWS_PROFILE=AdministratorAccess-101248947959 ./scripts/deploy-ecs.sh --env production --service backend
 ```
 
 ### Before Every Deployment
@@ -481,9 +508,26 @@ git pull origin main
 # 3. Check for any uncommitted changes
 git status  # Should be clean
 
-# 4. Deploy to ECS
-aws ecs update-service --cluster clearpath-prod --service clearpath-backend --force-new-deployment
+# 4. Authenticate
+aws sso login --profile AdministratorAccess-101248947959
+# If SSO fails: AWS_PROFILE=default works for ECR + ECS deploy (IAM key in ~/.aws/credentials)
+
+# 5. Deploy backend only (or omit --service to deploy everything)
+AWS_PROFILE=AdministratorAccess-101248947959 ./scripts/deploy-ecs.sh --env production --service backend
 ```
+
+### Live Call Coach — CTM Webhook URLs
+
+CTM webhook validation is **enabled in production**. The CTM dashboard webhook URLs must include `?secret=<CTM_WEBHOOK_SECRET>` or all incoming webhooks will return 403.
+
+In the CTM dashboard, set:
+- **Call Start webhook:** `https://api.clarionlabs.ai/live-coach/webhook/call-start?secret=<CTM_WEBHOOK_SECRET>`
+- **Call End webhook:** `https://api.clarionlabs.ai/live-coach/webhook/call-end?secret=<CTM_WEBHOOK_SECRET>`
+- **Post-call transcription (post_back_url):** `https://api.clarionlabs.ai/live-coach/webhook/transcription`
+
+The secret value is in `.env` under `CTM_WEBHOOK_SECRET`.
+
+---
 
 ### Common Mistakes to Avoid
 
@@ -493,6 +537,7 @@ aws ecs update-service --cluster clearpath-prod --service clearpath-backend --fo
 | Deploy without pulling | Always `git pull origin main` first |
 | Skip the PR process | Create PR even for small changes |
 | Deploy without checking branch | Run `git branch` before deploying |
+| Use `aws ecs update-service` directly | Use `./scripts/deploy-ecs.sh` |
 
 ### Emergency Hotfix Process
 
