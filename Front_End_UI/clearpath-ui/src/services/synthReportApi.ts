@@ -1,5 +1,6 @@
 import { authApi } from './authApi'
 import { apiFetch } from './apiFetch'
+import { API_URL } from '../config'
 
 export interface ChannelKPIs {
   spend: number
@@ -145,7 +146,7 @@ export const synthReportApi = {
     const params = new URLSearchParams()
     if (startDate) params.append('start_date', startDate)
     if (endDate) params.append('end_date', endDate)
-    const res = await apiFetch(`/synth-report/kpis?${params}`, {
+    const res = await apiFetch(`${API_URL}/synth-report/kpis?${params}`, {
       headers: authHeader(),
     })
     if (!res.ok) throw new Error(`SynthReport KPIs failed: ${res.status}`)
@@ -161,7 +162,7 @@ export const synthReportApi = {
     if (startDate) params.append('start_date', startDate)
     if (endDate) params.append('end_date', endDate)
     if (channel && channel !== 'all') params.append('channel', channel)
-    const res = await apiFetch(`/synth-report/campaigns?${params}`, {
+    const res = await apiFetch(`${API_URL}/synth-report/campaigns?${params}`, {
       headers: authHeader(),
     })
     if (!res.ok) throw new Error(`SynthReport campaigns failed: ${res.status}`)
@@ -185,7 +186,7 @@ export const synthReportApi = {
     if (opts.stage && opts.stage !== 'all') params.append('stage', opts.stage)
     if (opts.page) params.append('page', String(opts.page))
     if (opts.pageSize) params.append('page_size', String(opts.pageSize))
-    const res = await apiFetch(`/synth-report/leads?${params}`, {
+    const res = await apiFetch(`${API_URL}/synth-report/leads?${params}`, {
       headers: authHeader(),
     })
     if (!res.ok) throw new Error(`SynthReport leads failed: ${res.status}`)
@@ -197,7 +198,7 @@ export const synthReportApi = {
     if (startDate) params.append('start_date', startDate)
     if (endDate) params.append('end_date', endDate)
     if (channel && channel !== 'all') params.append('channel', channel)
-    const res = await apiFetch(`/synth-report/weekly?${params}`, {
+    const res = await apiFetch(`${API_URL}/synth-report/weekly?${params}`, {
       headers: authHeader(),
     })
     if (!res.ok) throw new Error(`SynthReport weekly failed: ${res.status}`)
