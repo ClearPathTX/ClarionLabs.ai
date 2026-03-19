@@ -534,6 +534,18 @@
         {
           "name": "API_BASE_URL",
           "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:API_BASE_URL::"
+        },
+        {
+          "name": "ENCRYPTION_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:ENCRYPTION_KEY::"
+        },
+        {
+          "name": "PII_ENCRYPTION_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:PII_ENCRYPTION_KEY::"
+        },
+        {
+          "name": "PII_HASH_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:PII_HASH_KEY::"
         }
       ],
       "logConfiguration": {
