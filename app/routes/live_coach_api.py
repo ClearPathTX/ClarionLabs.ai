@@ -411,7 +411,7 @@ async def _lookup_ctm_agent_id_by_email(email: str) -> Optional[str]:
                 data = resp.json()
                 users = data.get("users", [])
                 for u in users:
-                    if u.get("email", "").lower() == email.lower():
+                    if (u.get("email") or "").lower() == email.lower():
                         agent_id = u.get("id")
                         if agent_id and r:
                             try:
