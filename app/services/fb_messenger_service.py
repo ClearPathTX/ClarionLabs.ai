@@ -46,7 +46,7 @@ class FacebookMessengerService:
 
     def __init__(self):
         self.default_token = os.getenv("META_PAGE_ACCESS_TOKEN", "")
-        self.app_secret = os.getenv("META_APP_SECRET", "")
+        self.app_secret = os.getenv("META_APP_SECRET") or None
 
     @property
     def is_configured(self) -> bool:

@@ -197,6 +197,30 @@ async def startup_encryption_checks():
 
 
 @app.on_event("startup")
+async def startup_meta_webhook_check():
+    """Validate Meta webhook secrets are configured in production."""
+    env = os.getenv("ENVIRONMENT", "development")
+    if env != "production":
+        return
+
+    missing = []
+    if not os.getenv("META_WEBHOOK_VERIFY_TOKEN"):
+        missing.append("META_WEBHOOK_VERIFY_TOKEN")
+    if not os.getenv("META_APP_SECRET"):
+        missing.append("META_APP_SECRET")
+
+    if missing:
+        msg = (
+            f"[STARTUP] Meta webhook security check FAILED: "
+            f"missing required env vars: {', '.join(missing)}"
+        )
+        logger.critical(msg)
+        raise RuntimeError(msg)
+
+    logger.info("[STARTUP] Meta webhook security configuration validated")
+
+
+@app.on_event("startup")
 async def startup_dialer_recovery():
     """
     On startup, check for orphaned dialer sessions in Redis whose owner instance
