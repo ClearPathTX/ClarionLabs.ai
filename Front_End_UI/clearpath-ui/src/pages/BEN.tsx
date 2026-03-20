@@ -512,6 +512,16 @@ export const BEN = () => {
   const [discoveryResults, setDiscoveryResults] = useState<DiscoveredCoverage[] | null>(null)
   const [discoveryError, setDiscoveryError] = useState<string | null>(null)
 
+  // Smart Verify state
+  const [showSmartVerifyModal, setShowSmartVerifyModal] = useState(false)
+  const [smartVerifyLoading, setSmartVerifyLoading] = useState(false)
+  const [smartVerifyResult, setSmartVerifyResult] = useState<any | null>(null)
+  const [smartVerifyError, setSmartVerifyError] = useState<string | null>(null)
+  const [smartVerifyForm, setSmartVerifyForm] = useState({
+    first_name: '', last_name: '', date_of_birth: '', member_id: '', gender: '',
+    state: '', payer_stedi_id: '', payer_name: '',
+  })
+
   // Batch upload state
   const [showBatchModal, setShowBatchModal] = useState(false)
   const [batchLoading, setBatchLoading] = useState(false)
@@ -786,6 +796,55 @@ export const BEN = () => {
     }, 300)
     return () => clearTimeout(timer)
   }, [payerSearch, formData.state, showPayerDropdown])
+
+  // When member_id or state changes while a BCBS payer is searched but not yet
+  // precisely identified: re-run the search so the backend can use the alpha prefix
+  // or state to resolve the correct home plan (e.g. VMY → Florida Blue).
+  useEffect(() => {
+    if (!payerSearch) return
+    const isBcbsSearch = ['blue cross', 'bcbs', 'bluecross', 'blue shield'].some(kw =>
+      payerSearch.toLowerCase().includes(kw)
+    )
+    const isUnresolved = !formData.payer_id || formData.payer_id === ''
+    if (isBcbsSearch && isUnresolved && (formData.member_id?.length >= 6 || formData.state)) {
+      searchPayers(payerSearch, formData.state, true)
+    }
+  }, [formData.member_id, formData.state])
+
+  const runSmartVerify = async () => {
+    const { first_name, last_name, date_of_birth, member_id } = smartVerifyForm
+    if (!first_name || !last_name || !date_of_birth || !member_id) return
+    setSmartVerifyLoading(true)
+    setSmartVerifyError(null)
+    setSmartVerifyResult(null)
+    try {
+      const res = await fetch(`${API_BASE}/ben/smart-verify`, {
+        method: 'POST',
+        headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          first_name: first_name.trim(),
+          last_name: last_name.trim(),
+          date_of_birth,
+          member_id: member_id.trim(),
+          gender: smartVerifyForm.gender || undefined,
+          state: smartVerifyForm.state || undefined,
+          payer_stedi_id: smartVerifyForm.payer_stedi_id || undefined,
+          payer_name: smartVerifyForm.payer_name || undefined,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.detail || 'Smart verify failed')
+      setSmartVerifyResult(data)
+      if (data.status === 'verified') {
+        // Refresh checks list so new check appears if it was saved
+        loadRecentChecks()
+      }
+    } catch (err: any) {
+      setSmartVerifyError(err.message || 'Verification failed')
+    } finally {
+      setSmartVerifyLoading(false)
+    }
+  }
 
   const loadPayers = async () => {
     try {
@@ -2896,6 +2955,19 @@ export const BEN = () => {
                 >
                   <Layers className="w-4 h-4" />
                   <span className="hidden sm:inline">Batch</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setSmartVerifyForm({ first_name: '', last_name: '', date_of_birth: '', member_id: '', gender: '', state: '', payer_stedi_id: '', payer_name: '' })
+                    setSmartVerifyResult(null)
+                    setSmartVerifyError(null)
+                    setShowSmartVerifyModal(true)
+                  }}
+                  className="px-4 py-2.5 bg-gradient-to-r from-violet-600 to-purple-700 hover:from-violet-500 hover:to-purple-600 text-white font-medium rounded-lg flex items-center gap-2 transition-all shadow-lg shadow-purple-500/20"
+                  title="Quick Verify — enter name, DOB, member ID and we'll find & verify automatically"
+                >
+                  <Zap className="w-4 h-4" />
+                  <span className="hidden sm:inline">Quick Verify</span>
                 </button>
                 <button
                   onClick={() => setShowDiscoveryModal(true)}
@@ -5453,6 +5525,152 @@ export const BEN = () => {
       {view === 'dashboard' && renderDashboard()}
       {showModal && renderModal()}
       {showDiscoveryModal && renderDiscoveryModal()}
+      {showSmartVerifyModal && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4 backdrop-blur-sm">
+          <div className="bg-navy-900 border border-navy-700 rounded-2xl w-full max-w-lg shadow-2xl">
+            {/* Header */}
+            <div className="flex items-center justify-between p-6 border-b border-navy-700">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-violet-500/20 rounded-lg"><Zap className="w-5 h-5 text-violet-400" /></div>
+                <div>
+                  <h2 className="text-lg font-semibold text-white">Quick Verify</h2>
+                  <p className="text-xs text-gray-400">We'll find & verify insurance automatically</p>
+                </div>
+              </div>
+              <button onClick={() => setShowSmartVerifyModal(false)} className="text-gray-400 hover:text-white p-1 rounded">✕</button>
+            </div>
+
+            {/* Form */}
+            {!smartVerifyResult && (
+              <div className="p-6 space-y-4">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">First Name *</label>
+                    <input value={smartVerifyForm.first_name} onChange={e => setSmartVerifyForm(p => ({ ...p, first_name: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-violet-500" placeholder="First" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Last Name *</label>
+                    <input value={smartVerifyForm.last_name} onChange={e => setSmartVerifyForm(p => ({ ...p, last_name: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-violet-500" placeholder="Last" />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Date of Birth *</label>
+                    <input type="date" value={smartVerifyForm.date_of_birth} onChange={e => setSmartVerifyForm(p => ({ ...p, date_of_birth: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-violet-500" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Gender</label>
+                    <select value={smartVerifyForm.gender} onChange={e => setSmartVerifyForm(p => ({ ...p, gender: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-violet-500">
+                      <option value="">Unknown</option>
+                      <option value="M">Male</option>
+                      <option value="F">Female</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Member ID *</label>
+                    <input value={smartVerifyForm.member_id} onChange={e => setSmartVerifyForm(p => ({ ...p, member_id: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-violet-500 font-mono" placeholder="e.g. VMYH75857160" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">State <span className="text-gray-600">(optional)</span></label>
+                    <input value={smartVerifyForm.state} onChange={e => setSmartVerifyForm(p => ({ ...p, state: e.target.value.toUpperCase().slice(0, 2) }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-violet-500 uppercase" placeholder="FL" maxLength={2} />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs text-gray-400 mb-1">
+                    Payer <span className="text-gray-600">(optional — leave blank to auto-identify)</span>
+                  </label>
+                  <input value={smartVerifyForm.payer_name} onChange={e => setSmartVerifyForm(p => ({ ...p, payer_name: e.target.value, payer_stedi_id: '' }))}
+                    className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-violet-500" placeholder="e.g. Florida Blue — only if known" />
+                  <p className="text-xs text-gray-500 mt-1">Payer is identified automatically from member ID. State helps when prefix is unknown.</p>
+                </div>
+                {smartVerifyError && (
+                  <div className="bg-red-500/10 border border-red-500/30 rounded-lg p-3 text-sm text-red-400">{smartVerifyError}</div>
+                )}
+                <button
+                  onClick={runSmartVerify}
+                  disabled={smartVerifyLoading || !smartVerifyForm.first_name || !smartVerifyForm.last_name || !smartVerifyForm.date_of_birth || !smartVerifyForm.member_id}
+                  className="w-full py-3 bg-gradient-to-r from-violet-600 to-purple-700 hover:from-violet-500 hover:to-purple-600 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold rounded-lg flex items-center justify-center gap-2 transition-all"
+                >
+                  {smartVerifyLoading ? (
+                    <><div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />Identifying payer & verifying...</>
+                  ) : (
+                    <><Zap className="w-4 h-4" />Verify Insurance</>
+                  )}
+                </button>
+              </div>
+            )}
+
+            {/* Results */}
+            {smartVerifyResult && (
+              <div className="p-6 space-y-4">
+                {smartVerifyResult.status === 'verified' ? (
+                  <>
+                    <div className="flex items-center gap-3 p-3 bg-green-500/10 border border-green-500/30 rounded-lg">
+                      <div className="w-2 h-2 bg-green-400 rounded-full" />
+                      <div>
+                        <p className="text-sm font-medium text-green-400">Coverage Verified — {smartVerifyResult.is_active ? 'Active' : 'Inactive'}</p>
+                        <p className="text-xs text-gray-400">
+                          Identified via {smartVerifyResult.identification_method === 'alpha_prefix' ? 'member ID prefix' : smartVerifyResult.identification_method === 'member_id_pattern' ? 'member ID pattern' : 'insurance discovery'}
+                          {' '}· Confidence {smartVerifyResult.confidence}%
+                        </p>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
+                      <div><p className="text-gray-400 text-xs">Payer</p><p className="text-white font-medium">{smartVerifyResult.payer_name}</p></div>
+                      <div><p className="text-gray-400 text-xs">Plan</p><p className="text-white">{smartVerifyResult.plan_name || '—'}</p></div>
+                      <div><p className="text-gray-400 text-xs">Plan Type</p><p className="text-white">{smartVerifyResult.plan_type || '—'}</p></div>
+                      <div><p className="text-gray-400 text-xs">Group #</p><p className="text-white font-mono text-xs">{smartVerifyResult.group_number || '—'}</p></div>
+                      {smartVerifyResult.ind_deductible_remaining != null && (
+                        <div><p className="text-gray-400 text-xs">Deductible Remaining</p><p className="text-white">${smartVerifyResult.ind_deductible_remaining?.toLocaleString()}</p></div>
+                      )}
+                      {smartVerifyResult.ind_oop_remaining != null && (
+                        <div><p className="text-gray-400 text-xs">OOP Remaining</p><p className="text-white">${smartVerifyResult.ind_oop_remaining?.toLocaleString()}</p></div>
+                      )}
+                      {smartVerifyResult.mh_inpatient_days_remaining != null && (
+                        <div><p className="text-gray-400 text-xs">MH Inpatient Days Left</p><p className="text-white">{smartVerifyResult.mh_inpatient_days_remaining}</p></div>
+                      )}
+                      {smartVerifyResult.sa_detox_days_remaining != null && (
+                        <div><p className="text-gray-400 text-xs">Detox Days Left</p><p className="text-white">{smartVerifyResult.sa_detox_days_remaining}</p></div>
+                      )}
+                    </div>
+                    {smartVerifyResult.prior_auth_required && (
+                      <div className="flex items-center gap-2 p-2 bg-yellow-500/10 border border-yellow-500/30 rounded text-xs text-yellow-400">
+                        Prior authorization required
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="p-4 bg-red-500/10 border border-red-500/30 rounded-lg">
+                    <p className="text-sm font-medium text-red-400 mb-1">
+                      {smartVerifyResult.status === 'not_found' ? 'Payer Not Identified' : 'Verification Failed'}
+                    </p>
+                    <p className="text-xs text-gray-400">{smartVerifyResult.error_message}</p>
+                    <p className="text-xs text-gray-500 mt-2">Try using New Search to select the payer manually.</p>
+                  </div>
+                )}
+                <div className="flex gap-2 pt-2">
+                  <button onClick={() => { setSmartVerifyResult(null); setSmartVerifyError(null) }}
+                    className="flex-1 py-2 bg-navy-800 border border-navy-600 hover:border-violet-500 text-gray-300 text-sm rounded-lg transition-all">
+                    Verify Another
+                  </button>
+                  <button onClick={() => setShowSmartVerifyModal(false)}
+                    className="flex-1 py-2 bg-navy-700 text-gray-300 hover:text-white text-sm rounded-lg transition-all">
+                    Close
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
       {showBatchModal && renderBatchModal()}
     </>
   )
