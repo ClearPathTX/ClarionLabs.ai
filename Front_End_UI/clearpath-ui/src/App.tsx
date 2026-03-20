@@ -51,7 +51,6 @@ import { SaaSProfile } from './pages/saas/SaaSProfile'
 import SaaSCheckoutSuccess from './pages/saas/SaaSCheckoutSuccess'
 import { MetaAccountPicker } from './pages/saas/MetaAccountPicker'
 import { MetaPagePicker } from './pages/saas/MetaPagePicker'
-import { SaaSMetaLeads } from './pages/saas/SaaSMetaLeads'
 import { SaaSMetaDashboard } from './pages/saas/SaaSMetaDashboard'
 import { SaaSSyncDashboard } from './pages/saas/SaaSSyncDashboard'
 import { SaaSTeamManagement } from './pages/saas/SaaSTeamManagement'
@@ -197,7 +196,7 @@ function App() {
         <Route path="/saas/billing/success" element={<SaaSProtectedRoute><SaaSCheckoutSuccess /></SaaSProtectedRoute>} />
         <Route path="/saas/meta-accounts" element={<SaaSProtectedRoute><MetaAccountPicker /></SaaSProtectedRoute>} />
         <Route path="/saas/meta-pages" element={<SaaSProtectedRoute><MetaPagePicker /></SaaSProtectedRoute>} />
-        <Route path="/saas/meta-leads" element={<SaaSProtectedRoute><SaaSMetaLeads /></SaaSProtectedRoute>} />
+        <Route path="/saas/meta-leads" element={<Navigate to="/saas/meta?tab=leads" replace />} />
 
         {/* SaaS App routes - same components but with SaaS auth */}
         <Route path="/saas/analyst" element={<SaaSProtectedRoute><Analyst /></SaaSProtectedRoute>} />
