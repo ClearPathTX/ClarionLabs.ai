@@ -242,6 +242,9 @@ class Settings(BaseSettings):
     # Inbound message notification - email domain to notify
     INBOUND_MESSAGE_NOTIFY_DOMAIN: str = os.getenv("INBOUND_MESSAGE_NOTIFY_DOMAIN", "clearpathtx.com")
 
+    # GDPR/CCPA — grace period before permanent deletion (days)
+    DELETION_GRACE_PERIOD_DAYS: int = int(os.getenv("DELETION_GRACE_PERIOD_DAYS", "30"))
+
     # App settings
     APP_VERSION: str = os.getenv("APP_VERSION", "0.1.0")
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
