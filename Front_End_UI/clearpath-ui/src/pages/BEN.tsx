@@ -814,13 +814,13 @@ export const BEN = () => {
   }, [formData.member_id, formData.state])
 
   // Auto-identify payer from member ID alone — no need to touch the Insurance Payer field.
-  // If member ID looks like a BCBS ID (2-4 alpha prefix + digits) and no payer is set yet,
+  // If member ID looks like a BCBS ID (2-5 alpha prefix + digits) and no payer is set yet,
   // silently search for the payer and auto-fill the field.
   useEffect(() => {
     const mid = formData.member_id
     if (!mid || mid.length < 6) return
     if (formData.payer_id) return
-    if (/^[A-Z]{2,4}\d/i.test(mid)) {
+    if (/^[A-Z]{2,5}\d/i.test(mid)) {
       searchPayers('blue cross', formData.state, true)
       setPayerSearch('blue cross')
     }
