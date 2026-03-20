@@ -2860,6 +2860,21 @@ async def select_meta_ad_account(
 
     # Update connection with first selected account (for display purposes)
     first_id = account_ids_input[0]
+
+    # Check if another connection already holds this account_id (e.g. system user token)
+    existing_conn = db.query(OrganizationOAuthConnection).filter(
+        OrganizationOAuthConnection.organization_id == org_id,
+        OrganizationOAuthConnection.service == "meta_ads",
+        OrganizationOAuthConnection.account_id == first_id,
+        OrganizationOAuthConnection.id != connection.id,
+    ).first()
+
+    if existing_conn:
+        # Clear account_id on the old connection so the new OAuth one can claim it
+        existing_conn.account_id = None
+        existing_conn.updated_at = now
+        db.flush()
+
     connection.account_id = first_id
     connection.account_name = account_name_map.get(first_id, "Unknown")
     connection.label = account_name_map.get(first_id, "Unknown")
