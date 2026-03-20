@@ -998,8 +998,12 @@ async def smart_verify(
 
     parsed = stedi_service.parse_response(response_payload)
 
-    # Use Stedi's authoritative payer name from the 271 response
-    verified_payer_name = parsed.get("payer_name_from_response") or identified_payer_name
+    # Use Stedi's 271 payer name only if it's more descriptive than the Stedi ID
+    payer_name_from_271 = parsed.get("payer_name_from_response")
+    if payer_name_from_271 and payer_name_from_271 != identified_payer_id:
+        verified_payer_name = payer_name_from_271
+    else:
+        verified_payer_name = identified_payer_name
 
     # -------------------------------------------------------------------------
     # Step 4: Optionally save to DB if patient_id provided

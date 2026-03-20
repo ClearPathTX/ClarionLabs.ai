@@ -53,12 +53,20 @@ async def search_payers(
                 # or search for it specifically
                 derived_state = prefix_info.get("state")
                 derived_name = prefix_info["name"]
+                # 1) Name match in current results (most precise)
+                derived_name_lower = derived_name.lower().split("(")[0].strip()
                 match = next(
-                    (p for p in payers if derived_state and derived_state in p.states),
+                    (p for p in payers if derived_name_lower in p.name.lower()),
                     None,
                 )
+                # 2) State-exclusive plan (only operates in that state)
                 if not match and derived_state:
-                    # Not in current results; fetch specifically
+                    match = next(
+                        (p for p in payers if p.states == [derived_state]),
+                        None,
+                    )
+                # 3) Fetch specifically by name+state
+                if not match and derived_state:
                     specific = service.search_payers(derived_name, state=derived_state, limit=5)
                     if specific:
                         match = specific[0]
