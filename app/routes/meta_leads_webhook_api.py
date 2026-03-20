@@ -259,7 +259,7 @@ async def list_meta_leads(
     status: Optional[str] = Query(None, description="Filter by status (comma-separated)"),
     page_id: Optional[str] = Query(None, description="Filter by source page_id"),
     search: Optional[str] = Query(None, description="Search by name"),
-    sort: str = Query("created_at", description="Sort field"),
+    sort: str = Query("created_time", description="Sort field"),
     order: str = Query("desc", description="Sort order: asc or desc"),
     page: int = Query(1, ge=1),
     per_page: int = Query(25, ge=1, le=100),
@@ -290,7 +290,7 @@ async def list_meta_leads(
     total = query.count()
 
     # Sort
-    sort_col = getattr(OrganizationMetaLead, sort, OrganizationMetaLead.created_at)
+    sort_col = getattr(OrganizationMetaLead, sort, OrganizationMetaLead.created_time)
     if order == "asc":
         query = query.order_by(sort_col.asc())
     else:
@@ -467,14 +467,14 @@ async def get_meta_lead_stats(
     )
     by_page = [{"page_id": p, "count": c} for p, c in page_counts]
 
-    # Today
+    # Today (based on Meta's created_time, not DB insert time)
     today_start = datetime.combine(date.today(), datetime.min.time())
-    today_count = base_q.filter(OrganizationMetaLead.created_at >= today_start).count()
+    today_count = base_q.filter(OrganizationMetaLead.created_time >= today_start).count()
 
     # This week (Mon-Sun)
     from datetime import timedelta
     week_start = today_start - timedelta(days=today_start.weekday())
-    week_count = base_q.filter(OrganizationMetaLead.created_at >= week_start).count()
+    week_count = base_q.filter(OrganizationMetaLead.created_time >= week_start).count()
 
     return MetaLeadStatsResponse(
         total=total,
