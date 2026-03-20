@@ -255,6 +255,8 @@ interface EligibilityCheck {
   sa_carveout_name?: string
   sa_carveout_phone?: string
   sa_carveout_member_id?: string
+  administered_by_name?: string
+  administered_by_id?: string
 
   // Lifetime/annual limits
   lifetime_max?: number
@@ -4195,6 +4197,12 @@ export const BEN = () => {
                   <span className="text-gray-400">Plan Type</span>
                   <span className="text-white">{currentCheck.plan_type || '-'}</span>
                 </div>
+                {currentCheck.administered_by_name && (
+                  <div className="flex justify-between py-3 border-b border-navy-700">
+                    <span className="text-gray-400">Administered By</span>
+                    <span className="text-white">{currentCheck.administered_by_name}</span>
+                  </div>
+                )}
                 {currentCheck.plan_network_description && (
                   <div className="flex justify-between py-3 border-b border-navy-700">
                     <span className="text-gray-400">Network</span>

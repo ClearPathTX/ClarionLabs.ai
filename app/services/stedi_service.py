@@ -762,6 +762,10 @@ class StediService:
             "pbm_member_id": None,
             "drug_formulary_number": None,
 
+            # Administered by (BlueCard / delegated plan administrator)
+            "administered_by_name": None,
+            "administered_by_id": None,
+
             # Carve-outs
             "mh_carveout_name": None,
             "mh_carveout_phone": None,
@@ -1110,8 +1114,14 @@ class StediService:
                     entity_phone = c.get("communicationNumber")
                     break
 
+            # Delegated plan administrator (e.g. BlueCard home plan, claims processor)
+            if entity_id in ["Party Performing Verification", "IL", "PR"]:
+                if not parsed["administered_by_name"] and entity_name:
+                    parsed["administered_by_name"] = entity_name
+                    parsed["administered_by_id"] = entity_member_id
+
             # Pharmacy Benefit Manager
-            if entity_id in ["PBM", "P3"]:
+            elif entity_id in ["PBM", "P3"]:
                 if not parsed["pbm_name"]:
                     parsed["pbm_name"] = entity_name
                     parsed["pbm_phone"] = entity_phone

@@ -645,6 +645,10 @@ class EligibilityCheckResponse(BaseModel):
     pbm_member_id: Optional[str] = None
     drug_formulary_number: Optional[str] = None
 
+    # Administered by (BlueCard / delegated plan administrator)
+    administered_by_name: Optional[str] = None
+    administered_by_id: Optional[str] = None
+
     # Carve-outs
     mh_carveout_name: Optional[str] = None
     mh_carveout_phone: Optional[str] = None
