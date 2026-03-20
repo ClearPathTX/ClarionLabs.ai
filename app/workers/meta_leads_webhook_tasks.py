@@ -377,9 +377,13 @@ def backfill_meta_leads_for_page(
         )
 
         # Step 1: Fetch lead forms for this page
+        logger.info(f"Backfill: fetching lead forms for page {page_id}")
         forms = _fetch_page_lead_forms(page_id, page_token)
         if not forms:
-            logger.info(f"Backfill: no lead forms found for page {page_id}")
+            logger.warning(
+                f"Backfill: no lead forms found for page {page_id}. "
+                f"Ensure the token has leads_retrieval Advanced Access permission."
+            )
             return {"forms_processed": 0, "synced": 0, "skipped": 0, "errors": 0}
 
         logger.info(f"Backfill: found {len(forms)} lead form(s) for page {page_name}")
@@ -492,7 +496,10 @@ def _fetch_page_lead_forms(page_id: str, page_token: str) -> List[dict]:
                     response = client.get(url)
 
                 if response.status_code != 200:
-                    logger.error(f"Failed to fetch lead forms for page {page_id}: {response.status_code}")
+                    logger.error(
+                        f"Failed to fetch lead forms for page {page_id}: "
+                        f"status={response.status_code}, body={response.text[:500]}"
+                    )
                     break
 
                 data = response.json()
