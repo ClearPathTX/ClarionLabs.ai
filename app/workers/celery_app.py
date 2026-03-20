@@ -32,6 +32,7 @@ celery_app = Celery(
         'app.workers.call_notes_embedding_tasks',
         'app.workers.mac_mini_polling_tasks',
         'app.workers.meta_leads_sync_tasks',
+        'app.workers.meta_leads_webhook_tasks',
         'app.workers.connection_health_tasks',
         'app.workers.meta_sync_health_tasks',
         'app.workers.learning_quality_tasks',

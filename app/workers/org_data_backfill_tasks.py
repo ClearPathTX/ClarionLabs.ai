@@ -13,10 +13,11 @@ organizations.name + its linked organization_google_ads_accounts /
 organization_meta_ads_accounts rows — no migration or code change required.
 
 Tasks:
-  backfill_google_ads_for_org  — 9 Google Ads tables (by customer_id)
-  backfill_crm_for_org         — power_dialer_leads + crm_enhancement (by facility_name)
-  retag_sentinel_data          — DAILY: copies all Google Ads (9 tables) + GA4 (19 tables)
-                                 from sentinel → SaaS orgs. Scheduled via Celery Beat.
+  backfill_google_ads_for_org   — 9 Google Ads tables (by customer_id)
+  backfill_crm_for_org          — power_dialer_leads + crm_enhancement (by facility_name)
+  backfill_salesforce_for_org   — 6 Salesforce CRM tables (org-scoped, no secondary key)
+  retag_sentinel_data           — DAILY: copies all Google Ads (9 tables) + GA4 (19 tables)
+                                  from sentinel → SaaS orgs. Scheduled via Celery Beat.
 
 Meta: Meta Pipeline writes directly to the SaaS org once account is linked — no backfill needed.
 
@@ -28,6 +29,10 @@ Usage (Celery CLI):
     celery -A app.workers.celery_app call \\
         app.workers.org_data_backfill_tasks.backfill_crm_for_org \\
         --args='["f5229620-1c68-41fc-9b33-2a0ab328bdeb", "Wellness Haven"]'
+
+    celery -A app.workers.celery_app call \\
+        app.workers.org_data_backfill_tasks.backfill_salesforce_for_org \\
+        --args='["f5229620-1c68-41fc-9b33-2a0ab328bdeb"]'
 """
 
 from loguru import logger
@@ -345,6 +350,126 @@ def backfill_crm_for_org(self, saas_org_id: str, facility_name: str):
         logger.error(
             f"CRM backfill failed for org={saas_org_id}, facility='{facility_name}': {e}"
         )
+        raise
+
+    finally:
+        db.close()
+
+
+# All Salesforce CRM tables with (organization_id, salesforce_id) unique constraints.
+# CPTS Backend syncs these under the internal sentinel org; this task copies them
+# to a SaaS org so they're visible through RLS.
+SALESFORCE_TABLES = [
+    # table_name                             unique_constraint_name
+    ("organization_salesforce_leads",        "uq_user_sf_lead"),
+    ("organization_salesforce_contacts",     "uq_user_sf_contact"),
+    ("organization_salesforce_accounts",     "uq_user_sf_account"),
+    ("organization_salesforce_opportunities","uq_user_sf_opportunity"),
+    ("organization_salesforce_campaigns",    "uq_user_sf_campaign"),
+    ("organization_salesforce_campaign_members", "uq_user_sf_campaign_member"),
+]
+
+
+@celery_app.task(
+    name="app.workers.org_data_backfill_tasks.backfill_salesforce_for_org",
+    bind=True,
+    max_retries=1,
+    soft_time_limit=900,   # 15 min
+    time_limit=1200,        # 20 min hard limit
+)
+def backfill_salesforce_for_org(self, saas_org_id: str):
+    """
+    Copy all Salesforce CRM rows from the internal org to saas_org_id.
+
+    Handles 6 tables:
+      organization_salesforce_leads, organization_salesforce_contacts,
+      organization_salesforce_accounts, organization_salesforce_opportunities,
+      organization_salesforce_campaigns, organization_salesforce_campaign_members.
+
+    All tables have a UNIQUE(organization_id, salesforce_id) constraint —
+    ON CONFLICT DO NOTHING ensures idempotency.
+    Skips any table that already has rows for the target org.
+
+    Args:
+        saas_org_id: Target SaaS organization UUID (e.g. Wellness Haven's UUID).
+
+    Usage:
+        celery -A app.workers.celery_app call \\
+            app.workers.org_data_backfill_tasks.backfill_salesforce_for_org \\
+            --args='["f5229620-1c68-41fc-9b33-2a0ab328bdeb"]'
+    """
+    logger.info(f"Starting Salesforce backfill: org={saas_org_id}")
+    db = get_unscoped_session()
+    try:
+        total_copied = 0
+
+        for table, _constraint in SALESFORCE_TABLES:
+            # Idempotency: if any rows already exist for this org, skip the table.
+            existing = db.execute(
+                text(
+                    "SELECT COUNT(*) FROM " + table +
+                    " WHERE organization_id = :org_id"
+                ),
+                {"org_id": saas_org_id},
+            ).scalar()
+
+            if existing:
+                logger.info(f"  {table}: {existing} rows already present — skipping")
+                continue
+
+            # Fetch ordered column names, excluding 'id' (serial — auto-generated).
+            cols = [
+                row[0]
+                for row in db.execute(
+                    text(
+                        "SELECT column_name "
+                        "FROM information_schema.columns "
+                        "WHERE table_name = :tname AND column_name != 'id' "
+                        "ORDER BY ordinal_position"
+                    ),
+                    {"tname": table},
+                ).fetchall()
+            ]
+
+            if not cols:
+                logger.warning(f"  {table}: no columns found — skipping")
+                continue
+
+            # Build INSERT … SELECT, substituting organization_id with the SaaS org.
+            insert_cols = ", ".join(cols)
+            select_cols = ", ".join(
+                f"'{saas_org_id}'" if c == "organization_id" else c
+                for c in cols
+            )
+
+            result = db.execute(
+                text(
+                    "INSERT INTO " + table + " (" + insert_cols + ")"
+                    " SELECT " + select_cols +
+                    " FROM " + table +
+                    " WHERE organization_id = :internal_org_id"
+                    " ON CONFLICT DO NOTHING"
+                ),
+                {"internal_org_id": INTERNAL_ORG_ID},
+            )
+            rows = result.rowcount
+            total_copied += rows
+            logger.info(f"  {table}: copied {rows} rows")
+
+        db.commit()
+        logger.info(
+            f"Salesforce backfill complete — {total_copied} total rows copied "
+            f"to org={saas_org_id}"
+        )
+        return {
+            "status": "success",
+            "rows_copied": total_copied,
+            "org_id": saas_org_id,
+        }
+
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Salesforce backfill failed for org={saas_org_id}: {e}")
         raise
 
     finally:

@@ -17,7 +17,7 @@ from app.db.session import Base, engine, get_db, SessionLocal
 
 # Initialize Sentry before FastAPI app creation
 init_sentry()
-from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, auth_api, notification_api, data_validation, blogpost_api, googleads_api, call_analysis_api, crm_lead_response_metrics, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, change_history_api, tasks_api, media_api, job_status_api, meta_api, meta_analyst_api, meta_ml_api, ai_analytics_api, visual_patterns_api, power_dialer_leads_api, admin_ws_api, activity_api, saas_api, saas_billing_api, saas_meta_api, saas_sync_api, sync_monitor_api, meta_leads_api, message_templates_api, messenger_api, salesforce_webhook_api, legal_api, token_usage_api, call_notes_analytics, fb_messenger_api, saas_invitation_api, saas_usage_api, saas_admin_api, saas_support_api
+from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, auth_api, notification_api, data_validation, blogpost_api, googleads_api, call_analysis_api, crm_lead_response_metrics, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, change_history_api, tasks_api, media_api, job_status_api, meta_api, meta_analyst_api, meta_ml_api, ai_analytics_api, visual_patterns_api, power_dialer_leads_api, admin_ws_api, activity_api, saas_api, saas_billing_api, saas_meta_api, saas_sync_api, sync_monitor_api, meta_leads_api, meta_leads_webhook_api, message_templates_api, messenger_api, salesforce_webhook_api, legal_api, token_usage_api, call_notes_analytics, fb_messenger_api, saas_invitation_api, saas_usage_api, saas_admin_api, saas_support_api
 from app.routes.website_builder import router as website_builder_router
 from app.routes.ben import router as ben_router
 from app.routes.prospector import router as prospector_router
@@ -26,6 +26,7 @@ from app.routes.crm import router as crm_router
 from app.routes.auto_dialer import router as auto_dialer_router
 from app.routes.analyst_api import router as analyst_router
 from app.routes import live_coach_api
+from app.routes import synth_report_api
 from app.middleware.activity_tracking import ActivityTrackingMiddleware
 from app.middleware.auth_state import AuthStateMiddleware
 from app.middleware.sticky_session import StickySessionMiddleware
@@ -133,6 +134,7 @@ app.include_router(messenger_api.router)  # Messenger Dialer - Two-way SMS/iMess
 app.include_router(fb_messenger_api.router)  # Facebook Messenger - Two-way Messenger conversations with leads
 app.include_router(admin_ws_api.router)  # Admin WebSocket - Real-time dialer dashboard for rep admins
 app.include_router(live_coach_api.router)  # Live Call Coach - Real-time AI coaching for intake reps
+app.include_router(synth_report_api.router)  # SynthReport - Unified Performance Dashboard + Attribution
 app.include_router(activity_api.router)  # Activity Monitoring - Real-time presence, usage analytics, security events
 app.include_router(token_usage_api.router)  # Token Usage Analytics - LLM token usage tracking and cost analytics
 app.include_router(saas_api.router)  # SaaS Platform - Multi-tenant marketing platform onboarding
@@ -141,6 +143,7 @@ app.include_router(saas_meta_api.router)  # SaaS Meta Ads - Live Meta API data f
 app.include_router(saas_sync_api.router)  # SaaS Sync Management - Sync status, job tracking, trigger syncs
 app.include_router(sync_monitor_api.router)  # Admin Sync Monitor - Cross-org sync health monitoring
 app.include_router(meta_leads_api.router)  # Meta Lead Ads - Direct webhook from Facebook (replaces Zapier)
+app.include_router(meta_leads_webhook_api.router)  # Meta Leads Webhook - Org-scoped leadgen webhooks + lead management
 app.include_router(salesforce_webhook_api.router)  # Salesforce DNC Webhook - Block leads from SF status changes
 app.include_router(legal_api.router)  # Legal Documents - Terms of Service, Privacy Policy
 app.include_router(call_notes_analytics.router)  # Call Notes Analytics - Barriers and patterns from Salesforce data

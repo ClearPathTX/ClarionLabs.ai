@@ -550,8 +550,8 @@ def _format_data_for_claude(data: Dict[str, Any], platform_label: str) -> str:
     # Use JSON with size limit for structured data
     try:
         text = json.dumps(data, indent=2, default=str)
-        # Truncate if too large (keep ~80K chars ≈ ~20K tokens)
-        max_chars = 80_000
+        # Truncate if too large (keep ~200K chars ≈ ~50K tokens)
+        max_chars = 200_000
         if len(text) > max_chars:
             text = text[:max_chars] + "\n\n... [data truncated for size]"
         return f"## {platform_label} Data\n\n```json\n{text}\n```"
