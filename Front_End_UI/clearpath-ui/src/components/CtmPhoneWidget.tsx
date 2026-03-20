@@ -293,7 +293,7 @@ export const CtmPhoneWidget = () => {
   return (
     <>
     {/* CTM embed anchor — matches LiveCallCoach pattern; CTM renders its own position:fixed widget */}
-    <div ref={containerRef} className="fixed bottom-4 right-4 z-40" style={{ minWidth: 280 }} />
+    <div ref={containerRef} className="fixed bottom-4 right-4 z-40" style={{ width: 0, height: 0, overflow: 'visible' }} />
     <div className="fixed bottom-4 left-4 z-50 flex flex-col items-start gap-2">
       {callActive && (
         <button

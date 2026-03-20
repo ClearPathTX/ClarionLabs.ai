@@ -491,6 +491,7 @@ export const BEN = () => {
   const [view, setView] = useState<'list' | 'results' | 'dashboard'>('list')
   const [payerSearch, setPayerSearch] = useState('')
   const [showPayerDropdown, setShowPayerDropdown] = useState(false)
+  const [payerAutoMatched, setPayerAutoMatched] = useState(false)
 
   // Dashboard state
   const [dashboardData, setDashboardData] = useState<DashboardData | null>(null)
@@ -733,7 +734,7 @@ export const BEN = () => {
   }
 
   // Smart payer search - calls API with search query and patient state
-  const searchPayers = async (query: string, patientState?: string) => {
+  const searchPayers = async (query: string, patientState?: string, autoSelect = false) => {
     try {
       if (!query || query.length < 2) {
         // Load all payers if no search query
@@ -745,7 +746,7 @@ export const BEN = () => {
         return
       }
 
-      // Smart search with state prioritization
+      // Smart search with state prioritization and member ID scoring
       const params = new URLSearchParams({ q: query })
       if (patientState) {
         params.append('state', patientState)
@@ -759,6 +760,18 @@ export const BEN = () => {
       })
       const data = await res.json()
       setPayers(data.payers || [])
+
+      // Auto-select if backend returned a high-confidence best match
+      if (autoSelect && data.best_match && !formData.payer_id) {
+        setFormData(prev => ({
+          ...prev,
+          payer_id: data.best_match.id,
+          payer_name: data.best_match.name,
+        }))
+        setPayerSearch(data.best_match.name)
+        setShowPayerDropdown(false)
+        setPayerAutoMatched(true)
+      }
     } catch (err) {
       console.error('Failed to search payers:', err)
     }
@@ -768,9 +781,9 @@ export const BEN = () => {
   useEffect(() => {
     const timer = setTimeout(() => {
       if (showPayerDropdown) {
-        searchPayers(payerSearch, formData.state)
+        searchPayers(payerSearch, formData.state, true)
       }
-    }, 200) // 200ms debounce
+    }, 300)
     return () => clearTimeout(timer)
   }, [payerSearch, formData.state, showPayerDropdown])
 
@@ -1074,6 +1087,8 @@ export const BEN = () => {
         state: '',
         zip_code: '',
       })
+      setPayerSearch('')
+      setPayerAutoMatched(false)
     } catch (err: unknown) {
       const errorMessage = err instanceof Error ? err.message : 'Verification failed'
       setError(errorMessage)
@@ -1433,9 +1448,10 @@ export const BEN = () => {
                   onChange={(e) => {
                     setPayerSearch(e.target.value)
                     setShowPayerDropdown(true)
-                    // Clear selection if user is typing
+                    // Clear selection if user is typing a different value
                     if (formData.payer_id && e.target.value !== formData.payer_name) {
                       setFormData({ ...formData, payer_id: '', payer_name: '' })
+                      setPayerAutoMatched(false)
                     }
                   }}
                   onFocus={() => setShowPayerDropdown(true)}
@@ -1447,6 +1463,7 @@ export const BEN = () => {
                     onClick={() => {
                       setFormData({ ...formData, payer_id: '', payer_name: '' })
                       setPayerSearch('')
+                      setPayerAutoMatched(false)
                     }}
                     className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white"
                   >
@@ -1527,6 +1544,14 @@ export const BEN = () => {
                     )}
                   </div>
                 </>
+              )}
+              {payerAutoMatched && formData.payer_id && (
+                <div className="mt-1.5 flex items-center gap-1.5 text-xs text-emerald-400">
+                  <svg className="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                  </svg>
+                  Auto-matched — <button type="button" className="underline hover:text-emerald-300" onClick={() => { setPayerAutoMatched(false); setShowPayerDropdown(true) }}>change</button>
+                </div>
               )}
             </div>
 
