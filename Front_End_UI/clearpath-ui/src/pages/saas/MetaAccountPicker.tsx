@@ -297,9 +297,13 @@ export const MetaAccountPicker = () => {
               <Button
                 variant="tertiary"
                 className="flex-1"
-                onClick={() => navigate('/saas/connections')}
+                onClick={() => {
+                  const params = new URLSearchParams()
+                  if (connectionId) params.set('connection_id', connectionId)
+                  navigate(`/saas/meta-pages${params.toString() ? '?' + params.toString() : ''}`)
+                }}
               >
-                Skip for now
+                Skip to Page Selection
               </Button>
               <Button
                 variant="glow"
