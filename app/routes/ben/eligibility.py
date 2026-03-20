@@ -46,8 +46,11 @@ from app.models.ben_schemas import (
     DiagnosisCodeInfo,
     ProcedureCodeInfo,
     ServiceTypeCodeInfo,
+    SmartVerifyRequest,
+    SmartVerifyResponse,
 )
 from app.services.stedi_service import stedi_service
+from app.services.smart_payer_service import get_smart_payer_service
 from app.routes.ben.helpers import build_check_response
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
@@ -197,6 +200,16 @@ async def check_eligibility(
         db_check.payer_name_from_response = parsed.get("payer_name_from_response")
         db_check.payer_id_from_response = parsed.get("payer_id_from_response")
         db_check.payer_contact_info = parsed.get("payer_contact_info")
+
+        # If Stedi returned a payer name that differs from what was stored on the policy,
+        # update the policy — Stedi's 271 response is authoritative (e.g. corrects
+        # "Blue Cross Blue Shield" generic → "Florida Blue (BCBS of Florida)")
+        payer_name_from_stedi = parsed.get("payer_name_from_response")
+        if payer_name_from_stedi and payer_name_from_stedi != policy.payer_name:
+            logger.info(
+                f"Updating policy {policy.id} payer_name: '{policy.payer_name}' → '{payer_name_from_stedi}'"
+            )
+            policy.payer_name = payer_name_from_stedi
 
         # Additional plan details
         db_check.plan_number = parsed.get("plan_number")
@@ -821,6 +834,312 @@ async def discover_insurance(
             status="error",
             error_message=str(e),
         )
+
+
+# =============================================================================
+# SMART VERIFY ENDPOINT
+# =============================================================================
+
+DEFAULT_BH_SERVICE_CODES = ["30", "MH", "A4", "A5", "A7", "A8", "AI", "AJ", "AK", "47", "48", "BH"]
+
+
+@router.post("/smart-verify", response_model=SmartVerifyResponse)
+async def smart_verify(
+    request: SmartVerifyRequest,
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """
+    Universal one-call insurance verification.
+
+    Given first name, last name, DOB, and member ID the system:
+    1. Identifies the payer automatically (BCBS alpha prefix → member ID patterns → discovery fallback)
+    2. Runs the 270/271 eligibility check
+    3. Returns full VOB data
+
+    No manual payer selection needed. If patient_id is provided the check is saved to DB.
+    """
+    payer_service = get_smart_payer_service()
+
+    # -------------------------------------------------------------------------
+    # Step 1: Identify the payer
+    # Priority: explicit payer_stedi_id → alpha prefix → member ID patterns → discovery
+    # -------------------------------------------------------------------------
+    identified_payer_id = None
+    identified_payer_name = None
+    identification_method = "unknown"
+    confidence = 0
+
+    member_id_clean = request.member_id.strip().upper()
+
+    # Short-circuit: caller already knows the exact payer — skip all identification
+    if request.payer_stedi_id:
+        identified_payer_id = request.payer_stedi_id
+        identified_payer_name = request.payer_name or request.payer_stedi_id
+        identification_method = "provided"
+        confidence = 100
+        logger.info(f"Smart verify: payer Stedi ID provided by caller → {identified_payer_name}")
+    elif request.payer_name:
+        # Caller knows the payer name but not the Stedi ID — look it up
+        name_results = payer_service.search_payers(
+            request.payer_name, state=request.state, limit=3
+        )
+        if name_results:
+            identified_payer_id = name_results[0].id
+            identified_payer_name = name_results[0].name
+            identification_method = "provided"
+            confidence = 95
+            logger.info(f"Smart verify: payer name resolved to Stedi ID → {identified_payer_name} ({identified_payer_id})")
+
+    # Try BCBS alpha prefix — uses member ID prefix, no state needed
+    if not identified_payer_id:
+        prefix_info = payer_service.lookup_bcbs_by_prefix(member_id_clean)
+        if prefix_info:
+            plan_payers = payer_service.search_payers(
+                prefix_info["name"],
+                state=prefix_info.get("state"),
+                limit=3,
+            )
+            if plan_payers:
+                identified_payer_id = plan_payers[0].id
+                identified_payer_name = plan_payers[0].name
+                identification_method = "alpha_prefix"
+                confidence = 85
+                logger.info(f"Smart verify: BCBS alpha prefix match → {identified_payer_name}")
+
+    # Try member ID pattern matching (UHC, Aetna, Cigna, Medicare, Humana, generic BCBS)
+    # Pass state as a scoring hint if available — not required
+    if not identified_payer_id:
+        suggestions = payer_service.suggest_payers_for_member_id(
+            member_id_clean, state=request.state
+        )
+        if suggestions and suggestions[0].confidence_score >= 40:
+            identified_payer_id = suggestions[0].id
+            identified_payer_name = suggestions[0].name
+            identification_method = "member_id_pattern"
+            confidence = suggestions[0].confidence_score
+            logger.info(f"Smart verify: member ID pattern match → {identified_payer_name} (score {confidence})")
+
+    # -------------------------------------------------------------------------
+    # Step 2: If payer still unknown, fall back to Stedi insurance discovery
+    # -------------------------------------------------------------------------
+    discovered_coverages = None
+    if not identified_payer_id:
+        logger.info("Smart verify: payer not identified from member ID — trying insurance discovery")
+        try:
+            provider_npi = request.provider_npi or (ctx.user.facility_npi if ctx.user else None)
+            provider_name = request.provider_name or (ctx.user.facility_name if ctx.user else None)
+            discovery_result = await stedi_service.discover_insurance(
+                first_name=request.first_name,
+                last_name=request.last_name,
+                date_of_birth=request.date_of_birth,
+                gender=request.gender,
+                provider_npi=provider_npi,
+                provider_name=provider_name,
+            )
+            coverages = stedi_service.parse_discovery_response(discovery_result)
+            if coverages:
+                discovered_coverages = coverages
+                active = next((c for c in coverages if c.get("is_active")), coverages[0])
+                identified_payer_id = active.get("payer_id")
+                identified_payer_name = active.get("payer_name")
+                # Use discovered member_id if we didn't have one
+                if active.get("member_id"):
+                    member_id_clean = active["member_id"].strip().upper()
+                identification_method = "discovery"
+                confidence = 70
+                logger.info(f"Smart verify: discovery found payer → {identified_payer_name}")
+        except Exception as e:
+            logger.warning(f"Smart verify: insurance discovery failed: {e}")
+
+    if not identified_payer_id:
+        return SmartVerifyResponse(
+            status="not_found",
+            identification_method=identification_method,
+            confidence=0,
+            error_message="Could not identify payer from member ID. Please select manually.",
+            discovered_coverages=discovered_coverages,
+        )
+
+    # -------------------------------------------------------------------------
+    # Step 3: Run the eligibility check
+    # -------------------------------------------------------------------------
+    provider_npi = request.provider_npi or (ctx.user.facility_npi if ctx.user else None)
+    provider_name = request.provider_name or (ctx.user.facility_name if ctx.user else None)
+    provider_taxonomy = ctx.user.facility_taxonomy if ctx.user else None
+    service_codes = (ctx.user.facility_service_codes if ctx.user and ctx.user.facility_service_codes
+                     else DEFAULT_BH_SERVICE_CODES)
+
+    try:
+        _, response_payload = await stedi_service.check_eligibility(
+            payer_id=identified_payer_id,
+            member_id=member_id_clean,
+            first_name=request.first_name,
+            last_name=request.last_name,
+            date_of_birth=request.date_of_birth,
+            gender=request.gender,
+            service_type_codes=service_codes,
+            subscriber_relationship=request.subscriber_relationship or "self",
+            provider_name=provider_name,
+            provider_npi=provider_npi,
+            provider_taxonomy=provider_taxonomy,
+        )
+    except Exception as e:
+        logger.error(f"Smart verify: eligibility check failed for payer {identified_payer_id}: {e}")
+        return SmartVerifyResponse(
+            status="payer_identified",
+            identification_method=identification_method,
+            payer_name=identified_payer_name,
+            payer_stedi_id=identified_payer_id,
+            confidence=confidence,
+            error_message=f"Payer identified but eligibility check failed: {e}",
+            discovered_coverages=discovered_coverages,
+        )
+
+    parsed = stedi_service.parse_response(response_payload)
+
+    # Use Stedi's authoritative payer name from the 271 response
+    verified_payer_name = parsed.get("payer_name_from_response") or identified_payer_name
+
+    # -------------------------------------------------------------------------
+    # Step 4: Optionally save to DB if patient_id provided
+    # -------------------------------------------------------------------------
+    saved_check_id = None
+    if request.patient_id:
+        try:
+            patient = db.query(BenPatient).filter(
+                BenPatient.id == request.patient_id,
+                BenPatient.organization_id == ctx.org_id,
+            ).first()
+
+            if patient:
+                # Find or create a policy for this member_id + payer
+                policy = None
+                if request.policy_id:
+                    policy = db.query(BenInsurancePolicy).filter(
+                        BenInsurancePolicy.id == request.policy_id,
+                        BenInsurancePolicy.organization_id == ctx.org_id,
+                    ).first()
+
+                if not policy:
+                    policy = db.query(BenInsurancePolicy).filter(
+                        BenInsurancePolicy.patient_id == patient.id,
+                        BenInsurancePolicy.member_id == member_id_clean,
+                    ).first()
+
+                if not policy:
+                    policy = BenInsurancePolicy(
+                        patient_id=patient.id,
+                        payer_id=identified_payer_id,
+                        payer_name=verified_payer_name,
+                        member_id=member_id_clean,
+                        subscriber_relationship=request.subscriber_relationship or "Self",
+                        is_primary=True,
+                        organization_id=ctx.org_id,
+                    )
+                    db.add(policy)
+                    db.flush()
+                elif policy.payer_name != verified_payer_name:
+                    policy.payer_name = verified_payer_name
+
+                saved_check_id = str(uuid.uuid4())
+                db_check = BenEligibilityCheck(
+                    id=saved_check_id,
+                    patient_id=patient.id,
+                    policy_id=policy.id,
+                    service_type_codes=service_codes,
+                    status="success" if parsed.get("status") == "success" else "error",
+                    response_received_at=datetime.utcnow(),
+                    provider_npi_used=provider_npi,
+                    provider_name_used=provider_name,
+                    provider_taxonomy_used=provider_taxonomy,
+                    organization_id=ctx.org_id,
+                    is_active=parsed.get("is_active"),
+                    coverage_status=parsed.get("coverage_status"),
+                    plan_name=parsed.get("plan_name"),
+                    plan_type=parsed.get("plan_type"),
+                    plan_begin_date=parsed.get("plan_begin_date"),
+                    plan_end_date=parsed.get("plan_end_date"),
+                    subscriber_name=parsed.get("subscriber_name"),
+                    subscriber_member_id=parsed.get("subscriber_member_id"),
+                    subscriber_group_number=parsed.get("subscriber_group_number"),
+                    group_number_from_response=parsed.get("group_number_from_response"),
+                    group_name=parsed.get("group_name"),
+                    payer_name_from_response=verified_payer_name,
+                    payer_id_from_response=parsed.get("payer_id_from_response"),
+                    payer_contact_info=parsed.get("payer_contact_info"),
+                    ind_deductible_total=parsed.get("ind_deductible_total"),
+                    ind_deductible_met=parsed.get("ind_deductible_met"),
+                    ind_deductible_remaining=parsed.get("ind_deductible_remaining"),
+                    fam_deductible_total=parsed.get("fam_deductible_total"),
+                    fam_deductible_met=parsed.get("fam_deductible_met"),
+                    fam_deductible_remaining=parsed.get("fam_deductible_remaining"),
+                    ind_oop_max=parsed.get("ind_oop_max"),
+                    ind_oop_met=parsed.get("ind_oop_met"),
+                    ind_oop_remaining=parsed.get("ind_oop_remaining"),
+                    fam_oop_max=parsed.get("fam_oop_max"),
+                    fam_oop_met=parsed.get("fam_oop_met"),
+                    fam_oop_remaining=parsed.get("fam_oop_remaining"),
+                    copay_amount=parsed.get("copay_amount"),
+                    coinsurance_percent=parsed.get("coinsurance_percent"),
+                    mh_copay=parsed.get("mh_copay"),
+                    mh_coinsurance_percent=parsed.get("mh_coinsurance_percent"),
+                    mh_inpatient_days_remaining=parsed.get("mh_inpatient_days_remaining"),
+                    mh_outpatient_visits_remaining=parsed.get("mh_outpatient_visits_remaining"),
+                    sa_copay=parsed.get("sa_copay"),
+                    sa_coinsurance_percent=parsed.get("sa_coinsurance_percent"),
+                    sa_inpatient_days_remaining=parsed.get("sa_inpatient_days_remaining"),
+                    sa_detox_days_remaining=parsed.get("sa_detox_days_remaining"),
+                    prior_auth_required=parsed.get("prior_auth_required"),
+                    response_payload=response_payload,
+                )
+                db.add(db_check)
+                db.commit()
+                logger.info(f"Smart verify: saved check {saved_check_id} for patient {patient.id}")
+        except Exception as e:
+            logger.error(f"Smart verify: DB save failed (check still succeeded): {e}")
+            db.rollback()
+
+    # Build payer_phone from contact info
+    payer_contact = parsed.get("payer_contact_info") or {}
+    payer_phone = payer_contact.get("phone") if isinstance(payer_contact, dict) else None
+
+    return SmartVerifyResponse(
+        status="verified",
+        identification_method=identification_method,
+        payer_name=verified_payer_name,
+        payer_stedi_id=identified_payer_id,
+        confidence=confidence,
+        check_id=saved_check_id,
+        is_active=parsed.get("is_active"),
+        coverage_status=parsed.get("coverage_status"),
+        plan_name=parsed.get("plan_name"),
+        plan_type=parsed.get("plan_type"),
+        plan_begin_date=parsed.get("plan_begin_date"),
+        plan_end_date=parsed.get("plan_end_date"),
+        group_number=parsed.get("group_number_from_response"),
+        group_name=parsed.get("group_name"),
+        subscriber_name=parsed.get("subscriber_name"),
+        subscriber_member_id=parsed.get("subscriber_member_id"),
+        ind_deductible_total=parsed.get("ind_deductible_total"),
+        ind_deductible_met=parsed.get("ind_deductible_met"),
+        ind_deductible_remaining=parsed.get("ind_deductible_remaining"),
+        ind_oop_max=parsed.get("ind_oop_max"),
+        ind_oop_met=parsed.get("ind_oop_met"),
+        ind_oop_remaining=parsed.get("ind_oop_remaining"),
+        copay_amount=parsed.get("copay_amount"),
+        coinsurance_percent=parsed.get("coinsurance_percent"),
+        mh_copay=parsed.get("mh_copay"),
+        mh_coinsurance_percent=parsed.get("mh_coinsurance_percent"),
+        mh_inpatient_days_remaining=parsed.get("mh_inpatient_days_remaining"),
+        mh_outpatient_visits_remaining=parsed.get("mh_outpatient_visits_remaining"),
+        sa_copay=parsed.get("sa_copay"),
+        sa_coinsurance_percent=parsed.get("sa_coinsurance_percent"),
+        sa_inpatient_days_remaining=parsed.get("sa_inpatient_days_remaining"),
+        sa_detox_days_remaining=parsed.get("sa_detox_days_remaining"),
+        payer_phone=payer_phone,
+        prior_auth_required=parsed.get("prior_auth_required"),
+    )
 
 
 # =============================================================================

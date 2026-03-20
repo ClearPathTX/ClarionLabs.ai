@@ -312,6 +312,89 @@ class InsuranceDiscoveryResponse(BaseModel):
 
 
 # =============================================================================
+# SMART VERIFY SCHEMAS
+# =============================================================================
+
+class SmartVerifyRequest(BaseModel):
+    """
+    Universal one-call insurance verification.
+
+    Given name + DOB + member_id, the system automatically identifies the payer,
+    runs the eligibility check, and returns full VOB data — no manual payer selection.
+    """
+    first_name: str = Field(..., description="Patient first name")
+    last_name: str = Field(..., description="Patient last name")
+    date_of_birth: date = Field(..., description="Patient date of birth")
+    member_id: str = Field(..., description="Insurance member ID")
+    gender: Optional[str] = Field(None, description="M, F, or U")
+    subscriber_relationship: Optional[str] = Field("self", description="self, spouse, child, etc.")
+    # Optional: if you already know the payer, skip auto-identification
+    payer_stedi_id: Optional[str] = Field(None, description="Known Stedi trading partner ID — skips auto-identification")
+    payer_name: Optional[str] = Field(None, description="Known payer display name — used as label if stedi_id provided")
+    # Optional: patient address state — improves BCBS disambiguation but not required
+    state: Optional[str] = Field(None, max_length=2, description="Patient state (2-letter) — helps when member ID prefix is unknown")
+    # Optional: if patient/policy already exist in DB, saves the check result
+    patient_id: Optional[str] = Field(None, description="Existing patient UUID — if provided, check is saved to DB")
+    policy_id: Optional[str] = Field(None, description="Existing policy UUID — if provided, updates this policy")
+    # Optional: override facility info
+    provider_npi: Optional[str] = Field(None, description="Override facility NPI")
+    provider_name: Optional[str] = Field(None, description="Override facility name")
+
+
+class SmartVerifyResponse(BaseModel):
+    """
+    Result from smart-verify. Contains full eligibility data plus payer identification metadata.
+    """
+    status: str  # "verified" | "payer_identified" | "not_found" | "error"
+    identification_method: str  # "alpha_prefix" | "member_id_pattern" | "discovery" | "unknown"
+    payer_name: Optional[str] = None
+    payer_stedi_id: Optional[str] = None
+    confidence: int = 0  # 0-100
+
+    # Eligibility results (populated on status="verified")
+    check_id: Optional[str] = None  # DB check UUID if saved
+    is_active: Optional[bool] = None
+    coverage_status: Optional[str] = None
+    plan_name: Optional[str] = None
+    plan_type: Optional[str] = None
+    plan_begin_date: Optional[date] = None
+    plan_end_date: Optional[date] = None
+    group_number: Optional[str] = None
+    group_name: Optional[str] = None
+    subscriber_name: Optional[str] = None
+    subscriber_member_id: Optional[str] = None
+
+    # Financial summary
+    ind_deductible_total: Optional[float] = None
+    ind_deductible_met: Optional[float] = None
+    ind_deductible_remaining: Optional[float] = None
+    ind_oop_max: Optional[float] = None
+    ind_oop_met: Optional[float] = None
+    ind_oop_remaining: Optional[float] = None
+    copay_amount: Optional[float] = None
+    coinsurance_percent: Optional[float] = None
+
+    # Behavioral health
+    mh_copay: Optional[float] = None
+    mh_coinsurance_percent: Optional[float] = None
+    mh_inpatient_days_remaining: Optional[int] = None
+    mh_outpatient_visits_remaining: Optional[int] = None
+    sa_copay: Optional[float] = None
+    sa_coinsurance_percent: Optional[float] = None
+    sa_inpatient_days_remaining: Optional[int] = None
+    sa_detox_days_remaining: Optional[int] = None
+
+    # Payer contact
+    payer_phone: Optional[str] = None
+    prior_auth_required: Optional[bool] = None
+
+    # Error info
+    error_message: Optional[str] = None
+    # Raw discovered coverages (when method="discovery" and no eligibility check possible)
+    discovered_coverages: Optional[List[Dict[str, Any]]] = None
+
+
+# =============================================================================
 # CODE REFERENCE SCHEMAS
 # =============================================================================
 
