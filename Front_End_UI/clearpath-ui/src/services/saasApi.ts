@@ -960,6 +960,21 @@ class SaaSApiService {
     return response.json()
   }
 
+  /**
+   * Disconnect a Facebook Page from lead retrieval
+   */
+  async disconnectMetaPage(pageId: string): Promise<{ status: string; page_id: string }> {
+    const response = await this.authenticatedFetch(
+      `${API_URL}/meta-leads-webhook/pages/${pageId}`,
+      { method: 'DELETE' }
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to disconnect page' }))
+      throw new Error(error.detail || 'Failed to disconnect page')
+    }
+    return response.json()
+  }
+
   // ===========================================================================
   // SaaS Meta Dashboard (Live Data)
   // ===========================================================================

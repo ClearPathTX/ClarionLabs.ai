@@ -505,6 +505,45 @@ async def list_connected_pages(
     return [ConnectedPageResponse.model_validate(p) for p in pages]
 
 
+@router.delete("/pages/{page_id}")
+async def disconnect_page(
+    page_id: str,
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """Disconnect a Facebook Page — deactivates it and unsubscribes from webhooks."""
+    page_record = (
+        db.query(OrganizationMetaPage)
+        .filter(
+            OrganizationMetaPage.organization_id == tenant.org_id,
+            OrganizationMetaPage.page_id == page_id,
+        )
+        .first()
+    )
+    if not page_record:
+        raise HTTPException(status_code=404, detail="Page not found")
+
+    # Try to unsubscribe from webhooks
+    if page_record.is_subscribed:
+        try:
+            page_token = page_record.get_page_access_token()
+            import httpx
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                await client.delete(
+                    f"https://graph.facebook.com/v21.0/{page_id}/subscribed_apps",
+                    params={"access_token": page_token},
+                )
+        except Exception as e:
+            logger.warning(f"Failed to unsubscribe page {page_id} from webhooks: {e}")
+
+    page_record.is_active = False
+    page_record.is_subscribed = False
+    db.commit()
+
+    logger.info(f"Page {page_id} disconnected for org {tenant.org_id}")
+    return {"status": "disconnected", "page_id": page_id}
+
+
 # =============================================================================
 # Backfill Endpoint (Authenticated)
 # =============================================================================
