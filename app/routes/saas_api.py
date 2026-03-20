@@ -169,6 +169,27 @@ class SaaSLoginRequest(BaseModel):
     password: str = Field(..., max_length=128)
 
 
+class ForgotPasswordRequest(BaseModel):
+    """Forgot password request schema"""
+    email: EmailStr = Field(..., max_length=254)
+
+
+class ResetPasswordRequest(BaseModel):
+    """Reset password request schema"""
+    token: str = Field(..., min_length=1, description="Password reset token from email")
+    new_password: str = Field(..., min_length=8, max_length=128, description="8-128 characters")
+
+    @field_validator('new_password')
+    @classmethod
+    def validate_password(cls, v: str) -> str:
+        if '\x00' in v:
+            raise ValueError('Password must not contain null bytes')
+        from app.core.common_passwords import COMMON_PASSWORDS
+        if v.lower() in COMMON_PASSWORDS:
+            raise ValueError('This password is too common. Please choose a stronger password.')
+        return v
+
+
 class SaaSTokenResponse(BaseModel):
     """Token response schema (per OnboardingUi.md spec)"""
     access_token: str
@@ -576,6 +597,143 @@ async def login(
         expires_in=ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         refresh_token=refresh_token
     )
+
+
+# =============================================================================
+# Password Reset Endpoints
+# =============================================================================
+
+def _send_password_reset_email_bg(email: str, user_name: str, reset_token: str):
+    """Background task to send password reset email."""
+    try:
+        email_service.send_password_reset_email(
+            to_email=email,
+            user_name=user_name,
+            reset_token=reset_token,
+        )
+        from app.core.pii_masking import mask_email
+        logger.info(f"Password reset email sent to: {mask_email(email)}")
+    except Exception as e:
+        from app.core.pii_masking import mask_email
+        logger.error(f"Failed to send password reset email to {mask_email(email)}: {e}")
+
+
+def _send_password_changed_email_bg(email: str, user_name: str):
+    """Background task to send password changed confirmation email."""
+    try:
+        email_service.send_password_changed_email(
+            to_email=email,
+            user_name=user_name,
+        )
+    except Exception as e:
+        from app.core.pii_masking import mask_email
+        logger.error(f"Failed to send password changed email to {mask_email(email)}: {e}")
+
+
+@router.post("/forgot-password")
+async def forgot_password(
+    request: ForgotPasswordRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db)
+):
+    """
+    Request a password reset email.
+
+    Always returns 200 with a generic message regardless of whether the email
+    exists, to prevent email enumeration attacks.
+    """
+    from app.core.pii_encryption import compute_pii_hash
+    from app.core.security import create_password_reset_token
+    from app.core.pii_masking import mask_email
+
+    logger.info(f"Password reset requested for: {mask_email(request.email)}")
+
+    # Look up the user — but always return the same response
+    user = db.query(User).filter(
+        User.email_hash == compute_pii_hash(request.email, "email"),
+        User.user_type == 'saas',
+        User.is_active == True,
+    ).first()
+
+    if user:
+        reset_token = create_password_reset_token(user.id, request.email)
+        display_name = user.first_name or user.full_name or "there"
+        background_tasks.add_task(
+            _send_password_reset_email_bg,
+            request.email,
+            display_name,
+            reset_token,
+        )
+
+    return {"message": "If an account with that email exists, a password reset link has been sent."}
+
+
+@router.post("/reset-password")
+async def reset_password(
+    request: ResetPasswordRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db)
+):
+    """
+    Reset password using a token from the password reset email.
+
+    Validates the token, updates the password, and invalidates all existing
+    sessions by setting tokens_invalidated_at.
+    """
+    from app.core.security import decode_password_reset_token
+    from app.core.pii_masking import mask_email
+
+    # Decode and validate the reset token
+    payload = decode_password_reset_token(request.token)
+    if not payload:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired password reset token"
+        )
+
+    user_id = payload.get("sub")
+    user = db.query(User).filter(
+        User.id == user_id,
+        User.user_type == 'saas',
+        User.is_active == True,
+    ).first()
+
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired password reset token"
+        )
+
+    # Check that the token was issued after any previous invalidation
+    # (prevents reuse of old reset tokens after a password change)
+    token_iat = payload.get("iat")
+    if token_iat and user.tokens_invalidated_at:
+        from datetime import datetime as _dt
+        issued_at = _dt.utcfromtimestamp(token_iat) if isinstance(token_iat, (int, float)) else token_iat
+        if issued_at < user.tokens_invalidated_at:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid or expired password reset token"
+            )
+
+    # Update the password
+    user.hashed_password = get_password_hash(request.new_password)
+
+    # Invalidate all existing sessions/tokens
+    user.tokens_invalidated_at = datetime.utcnow()
+    db.commit()
+
+    logger.info(f"Password reset successful for user_id={user.id}")
+
+    # Send confirmation email in background
+    display_name = user.first_name or user.full_name or "there"
+    background_tasks.add_task(
+        _send_password_changed_email_bg,
+        user.email,
+        display_name,
+    )
+
+    return {"message": "Password has been reset successfully. You can now log in with your new password."}
 
 
 # =============================================================================
