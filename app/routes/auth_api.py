@@ -31,6 +31,7 @@ from app.core.security import (
 from app.services.email_service import email_service
 from app.services.security_service import SecurityService, clear_failed_logins, is_ip_blocked
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.services.audit_service import log_audit, get_client_ip, ACTION_LOGIN_SUCCESS, ACTION_LOGIN_FAILURE, ACTION_UPDATE
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -213,6 +214,10 @@ def _handle_failed_login(
         db, ip_address, email, user_agent, user_id, organization_id
     )
 
+    # HIPAA audit: log failed login
+    log_audit(db, organization_id or 'system', user_id, ACTION_LOGIN_FAILURE, "auth",
+              ip_address=ip_address, changes={"email": "***"})
+
     detail: dict = {"message": "Incorrect email or password"}
 
     # Per-user tracking
@@ -356,6 +361,13 @@ async def login(
 
             # Update last login
             user.last_login = datetime.utcnow()
+
+            # HIPAA audit: log successful login
+            log_audit(db, getattr(user, 'organization_id', None) or 'system',
+                      user.id, ACTION_LOGIN_SUCCESS, "auth",
+                      ip_address=ip_address,
+                      changes={"user_type": user_type, "method": "password"})
+
             db.commit()
 
             if user_type == 'saas':
@@ -412,6 +424,9 @@ async def login(
         SecurityService.log_failed_login_event(
             db, ip_address, credentials.email, user_agent
         )
+        # HIPAA audit: log failed login (user not found)
+        log_audit(db, 'system', None, ACTION_LOGIN_FAILURE, "auth",
+                  ip_address=ip_address, changes={"email": "***"})
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
@@ -441,6 +456,7 @@ async def get_current_user_info(
 
 @router.patch("/me", response_model=UserResponse)
 async def update_current_user(
+    request: Request,
     full_name: Optional[str] = None,
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db)
@@ -452,6 +468,10 @@ async def update_current_user(
         if full_name is not None:
             current_user.full_name = full_name
             current_user.updated_at = datetime.utcnow()
+            log_audit(db, getattr(current_user, 'organization_id', None) or 'system',
+                      current_user.id, ACTION_UPDATE, "user_profile",
+                      resource_id=str(current_user.id), ip_address=get_client_ip(request),
+                      changes={"full_name": "***"})
             db.commit()
             db.refresh(current_user)
             logger.info(f"User profile updated: user_id={current_user.id}")
@@ -469,6 +489,7 @@ async def update_current_user(
 
 @router.post("/change-password")
 async def change_password(
+    request: Request,
     password_data: PasswordChange,
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db)
@@ -488,6 +509,9 @@ async def change_password(
         current_user.hashed_password = get_password_hash(password_data.new_password)
         current_user.updated_at = datetime.utcnow()
         current_user.tokens_invalidated_at = datetime.utcnow()  # Invalidate all previous tokens
+        log_audit(db, getattr(current_user, 'organization_id', None) or 'system',
+                  current_user.id, ACTION_UPDATE, "password_change",
+                  resource_id=str(current_user.id), ip_address=get_client_ip(request))
         db.commit()
 
         logger.info(f"Password changed for user_id={current_user.id} - all tokens invalidated")

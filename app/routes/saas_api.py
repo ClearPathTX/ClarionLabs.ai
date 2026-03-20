@@ -50,6 +50,7 @@ from app.core.saas_security import (
     ACCESS_TOKEN_EXPIRE_MINUTES
 )
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.services.audit_service import log_audit, get_client_ip, ACTION_LOGIN_SUCCESS, ACTION_LOGIN_FAILURE, ACTION_CREATE, ACTION_DELETE
 from app.services.email_service import email_service
 from app.services.oauth_token_service import (
     get_valid_token,
@@ -457,6 +458,14 @@ async def register(
     db.commit()
     db.refresh(user)
 
+    # HIPAA audit: log registration
+    log_audit(db, org_id, user.id, ACTION_CREATE, "user",
+              resource_id=str(user.id), ip_address=get_client_ip(http_request),
+              changes={"user_type": "saas"})
+    log_audit(db, org_id, user.id, ACTION_CREATE, "organization",
+              resource_id=org_id, ip_address=get_client_ip(http_request))
+    db.commit()
+
     # Generate email verification token
     verification_token = secrets.token_urlsafe(32)
     user.email_verification_token = verification_token
@@ -521,6 +530,8 @@ async def login(
 
     if not user:
         logger.warning(f"SaaS login failed - user not found: {_me(request.email)}")
+        log_audit(db, 'system', None, ACTION_LOGIN_FAILURE, "auth",
+                  ip_address=get_client_ip(http_request), changes={"email": "***"})
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password"
@@ -529,6 +540,9 @@ async def login(
     # Verify password
     if not verify_password(request.password, user.hashed_password):
         logger.warning(f"SaaS login failed - invalid password: {_me(request.email)}")
+        log_audit(db, getattr(user, 'organization_id', None) or 'system',
+                  user.id, ACTION_LOGIN_FAILURE, "auth",
+                  ip_address=get_client_ip(http_request), changes={"email": "***"})
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password"
@@ -541,6 +555,9 @@ async def login(
 
     if not user.is_active:
         logger.warning(f"SaaS login failed - inactive user: {_me(request.email)}")
+        log_audit(db, getattr(user, 'organization_id', None) or 'system',
+                  user.id, ACTION_LOGIN_FAILURE, "auth",
+                  ip_address=get_client_ip(http_request), changes={"reason": "inactive"})
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Account is disabled"
@@ -549,6 +566,9 @@ async def login(
     # Enforce email verification (HIPAA compliance)
     if not user.is_email_verified:
         logger.warning(f"SaaS login blocked - email not verified: user_id={user.id}")
+        log_audit(db, getattr(user, 'organization_id', None) or 'system',
+                  user.id, ACTION_LOGIN_FAILURE, "auth",
+                  ip_address=get_client_ip(http_request), changes={"reason": "email_not_verified"})
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Please verify your email address before logging in. Check your inbox for a verification link, or request a new one."
@@ -556,6 +576,13 @@ async def login(
 
     # Update last login
     user.last_login = datetime.utcnow()
+
+    # HIPAA audit: log successful SaaS login
+    log_audit(db, getattr(user, 'organization_id', None) or 'system',
+              user.id, ACTION_LOGIN_SUCCESS, "auth",
+              ip_address=get_client_ip(http_request),
+              changes={"user_type": "saas", "method": "password"})
+
     db.commit()
 
     logger.info(f"SaaS login successful: user_id={user.id}")
@@ -2099,6 +2126,9 @@ async def disconnect_service(
             )
 
         cleanup = _cleanup_on_disconnect(db, org_id, service, connection_id=connection_id)
+        log_audit(db, org_id, current_user.id, ACTION_DELETE, "oauth_connection",
+                  resource_id=connection_id,
+                  changes={"service": service})
         db.delete(connection)
         db.commit()
         logger.info(
@@ -2126,6 +2156,8 @@ async def disconnect_service(
 
         cleanup = _cleanup_on_disconnect(db, org_id, service)
         count = len(connections)
+        log_audit(db, org_id, current_user.id, ACTION_DELETE, "oauth_connection",
+                  changes={"service": service, "count": count})
         for c in connections:
             db.delete(c)
         db.commit()
@@ -2234,6 +2266,9 @@ async def connect_ctm(
     # CPTS backend detects accounts with historical_sync_status IS NULL
     # and creates properly chunked backfill jobs with dynamic date detection
 
+    log_audit(db, org_id, current_user.id, ACTION_CREATE, "oauth_connection",
+              resource_id=conn.id if hasattr(conn, 'id') else None,
+              changes={"service": "ctm"})
     db.commit()
     logger.info(f"CTM connected for user: {current_user.id}, org: {org_id}")
 
