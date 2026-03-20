@@ -231,13 +231,20 @@ export const CtmPhoneWidget = () => {
     const apiBase = import.meta.env.VITE_API_URL || window.location.origin
 
     const CTM_EMBED_ID = 'ctm-phone-embed-widget'
-    const mountEmbed = () => {
+    const mountEmbed = (attempt = 0) => {
       if (document.getElementById(CTM_EMBED_ID)) return   // already mounted
       if (!containerRef.current) return
-      // Get token fresh at mount time — avoids token=null if auth wasn't ready at effect init
+      // Get token — fall back to either storage key to survive brief SaaS token refresh cycles
       const token = authApi.getToken()
+        || localStorage.getItem('saas_token')
+        || localStorage.getItem('auth_token')
       if (!token) {
-        console.warn('[CtmWidget] No auth token available — skipping CTM embed mount')
+        // Retry up to 3 times with backoff (covers timing window during token refresh)
+        if (attempt < 3) {
+          setTimeout(() => mountEmbed(attempt + 1), 500 * (attempt + 1))
+        } else {
+          console.warn('[CtmWidget] No auth token after retries — CTM embed not mounted')
+        }
         return
       }
       const container = containerRef.current
