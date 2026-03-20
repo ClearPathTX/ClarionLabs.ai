@@ -99,6 +99,37 @@ function formatTime(iso: string): string {
   }
 }
 
+// ─── CoachingCardDisplay ──────────────────────────────────────────────────────
+
+function CoachingCardDisplay({ card, visible }: { card: CoachingCard; visible: boolean }) {
+  const { label, color, body } = parseLabel(card.suggestion)
+  return (
+    <div
+      className={`w-full rounded-xl border p-5 transition-opacity duration-300 ${color} ${
+        visible ? 'opacity-100' : 'opacity-0'
+      }`}
+    >
+      <div className="flex items-start justify-between gap-2 mb-2">
+        {label && (
+          <span className="text-xs font-bold uppercase tracking-wider opacity-80">
+            {label.replace(/\[|\]/g, '')}
+          </span>
+        )}
+        <span className="text-xs opacity-50 ml-auto shrink-0">
+          {formatTime(card.timestamp)}
+        </span>
+      </div>
+      <p className="text-base leading-relaxed">{body || card.suggestion}</p>
+      {card.trigger_text && (
+        <div className="mt-3 pt-3 border-t border-white/10 flex items-start gap-1.5 text-xs opacity-50">
+          <ChevronRight className="w-3 h-3 mt-0.5 shrink-0" />
+          <span className="italic">{card.trigger_text}</span>
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export const LiveCallCoach = () => {
@@ -133,7 +164,9 @@ export const LiveCallCoach = () => {
   const [micError, setMicError] = useState<string | null>(null)
   // Coaching
   const [coachingCards, setCoachingCards] = useState<CoachingCard[]>([])
-  const coachingRef = useRef<HTMLDivElement>(null)
+  const [displayedCard, setDisplayedCard] = useState<CoachingCard | null>(null)
+  const [cardVisible, setCardVisible] = useState(true)
+  const cardSwapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [isProcessingTranscript, setIsProcessingTranscript] = useState(false)
 
   // Transcript
@@ -149,12 +182,20 @@ export const LiveCallCoach = () => {
     return () => clearInterval(interval)
   }, [appState, callStartTime])
 
-  // Auto-scroll coaching panel
+  // Fade-swap coaching card when a new one arrives
   useEffect(() => {
-    if (coachingRef.current) {
-      coachingRef.current.scrollTop = coachingRef.current.scrollHeight
+    const latest = coachingCards[coachingCards.length - 1]
+    if (!latest) return
+    if (cardSwapTimerRef.current) clearTimeout(cardSwapTimerRef.current)
+    setCardVisible(false)
+    cardSwapTimerRef.current = setTimeout(() => {
+      setDisplayedCard(latest)
+      setCardVisible(true)
+    }, 300)
+    return () => {
+      if (cardSwapTimerRef.current) clearTimeout(cardSwapTimerRef.current)
     }
-  }, [coachingCards])
+  }, [coachingCards]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Auto-scroll transcript
   useEffect(() => {
@@ -428,6 +469,8 @@ export const LiveCallCoach = () => {
       setCallStartTime(new Date())
       setCallDuration(0)
       setCoachingCards([])
+      setDisplayedCard(null)
+      setCardVisible(true)
       setTranscript([])
       setIsProcessingTranscript(false)
       setAppState('live')
@@ -620,47 +663,15 @@ export const LiveCallCoach = () => {
                 )}
               </div>
 
-              <div
-                ref={coachingRef}
-                className="flex-1 overflow-y-auto p-4 space-y-3"
-              >
-                {coachingCards.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center h-full text-center text-gray-600 gap-2">
+              <div className="flex-1 flex items-center justify-center p-6">
+                {!displayedCard ? (
+                  <div className="flex flex-col items-center justify-center text-center text-gray-600 gap-2">
                     <Mic className="w-8 h-8" />
                     <p className="text-sm">Listening to the conversation...</p>
                     <p className="text-xs">Coaching tips will appear as the patient speaks</p>
                   </div>
                 ) : (
-                  coachingCards.map((card, idx) => {
-                    const { label, color, body } = parseLabel(card.suggestion)
-                    const isLatest = idx === coachingCards.length - 1
-                    return (
-                      <div
-                        key={card.id}
-                        className={`rounded-xl border p-4 transition-all duration-300 ${color} ${
-                          isLatest ? 'scale-100 opacity-100' : 'opacity-60 scale-[0.98]'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-2 mb-1">
-                          {label && (
-                            <span className="text-xs font-bold uppercase tracking-wider opacity-80">
-                              {label.replace(/\[|\]/g, '')}
-                            </span>
-                          )}
-                          <span className="text-xs opacity-50 ml-auto shrink-0">
-                            {formatTime(card.timestamp)}
-                          </span>
-                        </div>
-                        <p className="text-sm leading-relaxed">{body || card.suggestion}</p>
-                        {card.trigger_text && (
-                          <div className="mt-2 pt-2 border-t border-white/10 flex items-start gap-1.5 text-xs opacity-50">
-                            <ChevronRight className="w-3 h-3 mt-0.5 shrink-0" />
-                            <span className="italic truncate">{card.trigger_text}</span>
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })
+                  <CoachingCardDisplay card={displayedCard} visible={cardVisible} />
                 )}
               </div>
             </div>
