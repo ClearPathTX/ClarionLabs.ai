@@ -30,6 +30,7 @@ from app.routes import synth_report_api
 from app.middleware.activity_tracking import ActivityTrackingMiddleware
 from app.middleware.auth_state import AuthStateMiddleware
 from app.middleware.sticky_session import StickySessionMiddleware
+from app.middleware.security_headers import SecurityHeadersMiddleware
 
 # Create tables
 # TEMPORARILY DISABLED - Enable when database connection is fixed
@@ -42,14 +43,21 @@ app = FastAPI(
     redirect_slashes=False  # Avoid redirect loops with nginx proxy
 )
 
-# Configure CORS
+# Configure CORS — explicit methods and headers instead of wildcards
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.get_allowed_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=[
+        "Authorization", "Content-Type", "X-Requested-With",
+        "X-Webhook-Secret", "X-API-Key", "X-Request-ID",
+        "sentry-trace", "baggage",
+    ],
 )
+
+# Add Security Headers Middleware (defense-in-depth — covers direct-to-backend requests)
+app.add_middleware(SecurityHeadersMiddleware)
 
 # Add Activity Tracking Middleware (after CORS)
 app.add_middleware(ActivityTrackingMiddleware)
@@ -143,6 +151,18 @@ app.include_router(saas_invitation_api.router)  # SaaS Team - Invitations and me
 app.include_router(saas_usage_api.router)  # SaaS Usage - Usage metering dashboard
 app.include_router(saas_admin_api.router)  # SaaS Admin - Org admin console endpoints
 app.include_router(saas_support_api.router)  # SaaS Support - Contact form and feature requests
+
+# Request body size limit — 10 MB for API endpoints (defense-in-depth alongside nginx)
+MAX_BODY_SIZE = 10 * 1024 * 1024  # 10 MB
+
+
+@app.middleware("http")
+async def limit_request_body(request: Request, call_next):
+    content_length = request.headers.get("content-length")
+    if content_length and int(content_length) > MAX_BODY_SIZE:
+        return JSONResponse(status_code=413, content={"detail": "Request body too large"})
+    return await call_next(request)
+
 
 # Prometheus middleware — always active so histogram data is collected for
 # CloudWatch latency metrics. Scrape endpoints remain gated behind the flag.
