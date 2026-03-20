@@ -39,19 +39,51 @@ async def search_payers(
     service = get_smart_payer_service()
     payers = service.search_payers(q, state=state, member_id=member_id, limit=limit)
 
+    # When searching for Blue Cross with no specific state, inject a single
+    # generic "Blue Cross Blue Shield" entry at the top using the first result's
+    # Stedi ID — BlueCard routes eligibility correctly regardless of state plan.
+    BCBS_KEYWORDS = {"blue cross", "bcbs", "bluecross", "blue shield"}
+    q_lower = q.lower()
+    if not state and payers and any(kw in q_lower for kw in BCBS_KEYWORDS):
+        bcbs_results = [p for p in payers if "blue" in p.name.lower()]
+        if len(bcbs_results) > 1:
+            generic = {
+                "id": bcbs_results[0].id,
+                "name": "Blue Cross Blue Shield",
+                "states": [],
+                "aliases": [],
+                "confidence_score": 50,
+            }
+            payer_list = [generic] + [
+                {"id": p.id, "name": p.name, "states": p.states,
+                 "aliases": p.aliases[:3], "confidence_score": p.confidence_score}
+                for p in payers
+            ]
+            best_match = {"id": generic["id"], "name": generic["name"], "confidence_score": 50}
+            return {"payers": payer_list, "total": len(payer_list),
+                    "query": q, "state_filter": state, "best_match": best_match}
+
+    # Auto-select threshold: top result with score ≥ 40 is a confident match
+    best_match = None
+    if payers and payers[0].confidence_score >= 40:
+        p = payers[0]
+        best_match = {"id": p.id, "name": p.name, "confidence_score": p.confidence_score}
+
     return {
         "payers": [
             {
                 "id": p.id,
                 "name": p.name,
                 "states": p.states,
-                "aliases": p.aliases[:3],  # First 3 aliases for display
+                "aliases": p.aliases[:3],
+                "confidence_score": p.confidence_score,
             }
             for p in payers
         ],
         "total": len(payers),
         "query": q,
         "state_filter": state,
+        "best_match": best_match,
     }
 
 

@@ -11,13 +11,35 @@ Features:
 - Caching to reduce API calls
 """
 
-from typing import List, Dict, Optional, Any
+from typing import List, Dict, Optional, Any, Tuple
 from dataclasses import dataclass, field
 from loguru import logger
 import httpx
 import os
+import re
 from datetime import datetime, timedelta
-from functools import lru_cache
+
+
+# Member ID patterns: (regex, payer_name_keyword, confidence_boost)
+# Used to identify likely payer from member ID format alone.
+MEMBER_ID_PATTERNS: List[Tuple[str, str, int]] = [
+    # Medicare MBI: 1 digit, 1 alpha (not S/L/O/I/B/Z), 1 digit, 1 alpha-or-digit, 1 alpha, 1 digit,
+    #               1 alpha-or-digit, 1 alpha-or-digit, 2 digits  (e.g. 1EG4-TE5-MK72)
+    (r"^[1-9][AC-HJ-NP-RT-Y]\d[AC-HJ-NP-RT-Y0-9][AC-HJ-NP-RT-Y]\d[AC-HJ-NP-RT-Y0-9]{2}\d{2}$", "medicare", 60),
+    # UnitedHealthcare: 9-digit all-numeric OR starts with U + alphanumeric
+    (r"^\d{9}$", "united", 40),
+    (r"^U[A-Z0-9]{6,11}$", "united", 50),
+    # Aetna: starts with W
+    (r"^W[A-Z0-9]{7,11}$", "aetna", 55),
+    # Cigna: starts with U (lower priority than UHC)
+    (r"^U\d{9}$", "cigna", 35),
+    # BCBS: alpha prefix (1-3 chars) + 8-12 digits  e.g. EXX60039831201, XYZ123456789
+    (r"^[A-Z]{1,3}\d{8,12}$", "blue cross", 45),
+    # Humana: starts with H
+    (r"^H[0-9]{8,10}$", "humana", 50),
+    # Medicaid: typically all-numeric, 8-14 digits
+    (r"^\d{8,14}$", "medicaid", 25),
+]
 
 
 @dataclass
@@ -29,6 +51,7 @@ class PayerInfo:
     states: List[str] = field(default_factory=list)  # Operating states
     supports_eligibility: bool = True
     primary_payer_id: str = ""  # Primary EDI payer ID (e.g., "G84980")
+    confidence_score: int = 0  # 0-100: how confident we are this is the right payer
 
 
 class StediPayerCache:
@@ -130,6 +153,89 @@ class SmartPayerService:
             logger.error(f"Stedi payer search error: {e}")
             return self._get_fallback_payers(query, state)
 
+    def _score_payers(
+        self,
+        payers: List[PayerInfo],
+        state: Optional[str],
+        member_id: Optional[str],
+    ) -> List[PayerInfo]:
+        """
+        Score and sort payers by confidence. Higher score = better match.
+
+        Scoring:
+          +40  payer operates in the patient's state
+          +25  payer is the only state-specific result (unambiguous)
+          +50  member ID matches payer's known pattern
+        """
+        if not state and not member_id:
+            return payers
+
+        state_upper = state.upper() if state else None
+
+        # Pre-compute member ID pattern match once
+        member_id_boosts: Dict[str, int] = {}
+        if member_id:
+            member_id_clean = member_id.strip().upper()
+            for pattern, keyword, boost in MEMBER_ID_PATTERNS:
+                if re.match(pattern, member_id_clean, re.IGNORECASE):
+                    for payer in payers:
+                        if keyword in payer.name.lower() or any(keyword in a.lower() for a in payer.aliases):
+                            member_id_boosts[payer.id] = max(member_id_boosts.get(payer.id, 0), boost)
+
+        # Count how many state-specific payers exist (for "only one" bonus)
+        state_specific_count = sum(1 for p in payers if state_upper and state_upper in p.states) if state_upper else 0
+
+        scored = []
+        for payer in payers:
+            score = 0
+            if state_upper and state_upper in payer.states:
+                score += 40
+                if state_specific_count == 1:
+                    score += 25  # Unambiguous state match
+            if payer.id in member_id_boosts:
+                score += member_id_boosts[payer.id]
+            payer.confidence_score = score
+            scored.append(payer)
+
+        scored.sort(key=lambda p: p.confidence_score, reverse=True)
+
+        # If member ID was provided and only 1 result came back, it's unambiguous — boost to auto-select
+        if member_id and len(scored) == 1:
+            scored[0].confidence_score = max(scored[0].confidence_score, 70)
+
+        return scored
+
+    def suggest_payers_for_member_id(
+        self,
+        member_id: str,
+        state: Optional[str] = None,
+    ) -> List[PayerInfo]:
+        """
+        Suggest payers based on member ID pattern alone.
+
+        Returns payers whose known member ID patterns match the given ID,
+        optionally filtered/boosted by state.
+        """
+        member_id_clean = member_id.strip().upper()
+        matched_keywords: List[str] = []
+
+        for pattern, keyword, _boost in MEMBER_ID_PATTERNS:
+            if re.match(pattern, member_id_clean, re.IGNORECASE):
+                if keyword not in matched_keywords:
+                    matched_keywords.append(keyword)
+
+        if not matched_keywords:
+            return []
+
+        results: Dict[str, PayerInfo] = {}
+        for keyword in matched_keywords:
+            payers = self.search_payers(keyword, state=state, limit=10)
+            for p in payers:
+                if p.id not in results:
+                    results[p.id] = p
+
+        return self._score_payers(list(results.values()), state, member_id)
+
     def search_payers(
         self,
         query: str,
@@ -140,52 +246,50 @@ class SmartPayerService:
         """
         Search for payers via Stedi API (sync version).
 
-        Args:
-            query: Search term (e.g., "Blue Shield", "Aetna")
-            state: Two-letter state code to filter by
-            member_id: Member ID (currently unused, for future pattern matching)
-            limit: Maximum results (10-100)
+        Results are scored and sorted by confidence when state or member_id provided:
+          - State-specific payers ranked above national ones
+          - Member ID pattern matches ranked highest
 
         Returns:
-            List of PayerInfo with valid Stedi trading partner IDs
+            List of PayerInfo sorted by confidence_score descending
         """
         cache_key = f"{query.lower()}:{state or 'all'}:{limit}"
         cached = self.cache.get(cache_key)
         if cached:
             logger.debug(f"Cache hit for payer search: {query}")
-            return cached
+            payers = cached
+        else:
+            params = {
+                "query": query,
+                "pageSize": min(limit, 100),
+                "eligibilityCheck": "SUPPORTED",
+            }
 
-        params = {
-            "query": query,
-            "pageSize": min(limit, 100),
-            "eligibilityCheck": "SUPPORTED",
-        }
+            if state:
+                params["operatingStates"] = state.upper()
 
-        if state:
-            params["operatingStates"] = state.upper()
+            try:
+                with httpx.Client(timeout=10.0) as client:
+                    response = client.get(
+                        f"{self.STEDI_API_BASE}/payers/search",
+                        headers=self._get_headers(),
+                        params=params,
+                    )
 
-        try:
-            with httpx.Client(timeout=10.0) as client:
-                response = client.get(
-                    f"{self.STEDI_API_BASE}/payers/search",
-                    headers=self._get_headers(),
-                    params=params,
-                )
+                    if response.status_code != 200:
+                        logger.error(f"Stedi payer search failed: {response.status_code} - {response.text}")
+                        payers = self._get_fallback_payers(query, state)
+                    else:
+                        data = response.json()
+                        payers = self._parse_payer_response(data)
+                        self.cache.set(cache_key, payers)
+                        logger.info(f"Stedi payer search: '{query}' returned {len(payers)} results")
 
-                if response.status_code != 200:
-                    logger.error(f"Stedi payer search failed: {response.status_code} - {response.text}")
-                    return self._get_fallback_payers(query, state)
+            except Exception as e:
+                logger.error(f"Stedi payer search error: {e}")
+                payers = self._get_fallback_payers(query, state)
 
-                data = response.json()
-                payers = self._parse_payer_response(data)
-
-                self.cache.set(cache_key, payers)
-                logger.info(f"Stedi payer search: '{query}' returned {len(payers)} results")
-                return payers
-
-        except Exception as e:
-            logger.error(f"Stedi payer search error: {e}")
-            return self._get_fallback_payers(query, state)
+        return self._score_payers(payers, state, member_id)
 
     def _parse_payer_response(self, data: Dict) -> List[PayerInfo]:
         """Parse Stedi API response into PayerInfo objects."""
