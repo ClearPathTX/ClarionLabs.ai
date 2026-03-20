@@ -226,7 +226,7 @@ export const LiveCallCoach = () => {
           }
 
           source.connect(workletNode)
-          workletNode.connect(audioContext.destination)
+          // Do NOT connect to audioContext.destination — would echo caller audio back to speakers
 
           // Handle user stopping the share via browser UI
           audioTracks[0].addEventListener('ended', () => {

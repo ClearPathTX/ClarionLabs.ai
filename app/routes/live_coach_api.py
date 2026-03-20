@@ -223,6 +223,7 @@ class RealtimeSession:
         self._ws = None
         self._task: Optional[asyncio.Task] = None
         self._running = False
+        self._audio_queue: list = []  # Buffer chunks received before WS connects
 
     async def start(self):
         self._running = True
@@ -256,6 +257,13 @@ class RealtimeSession:
                     },
                 }))
                 logger.info(f"[LiveCoach] Realtime session started for call {self.call_id}")
+
+                # Flush any audio that arrived before the WS connected
+                if self._audio_queue:
+                    logger.info(f"[LiveCoach] Flushing {len(self._audio_queue)} queued audio chunks for {self.call_id} ({self.speaker})")
+                    for queued_b64 in self._audio_queue:
+                        await ws.send(json.dumps({"type": "input_audio_buffer.append", "audio": queued_b64}))
+                    self._audio_queue.clear()
 
                 async for raw in ws:
                     if not self._running:
@@ -322,14 +330,19 @@ class RealtimeSession:
             logger.warning(f"[LiveCoach] Realtime API error for call {self.call_id}: {event.get('error')}")
 
     async def send_audio(self, audio_b64: str):
-        if self._ws is not None and self._running:
-            try:
-                await self._ws.send(json.dumps({
-                    "type": "input_audio_buffer.append",
-                    "audio": audio_b64,
-                }))
-            except Exception as e:
-                logger.debug(f"[LiveCoach] Realtime audio send failed for {self.call_id}: {e}")
+        if not self._running:
+            return
+        if self._ws is None:
+            # WS not connected yet — buffer the chunk and flush once connected
+            self._audio_queue.append(audio_b64)
+            return
+        try:
+            await self._ws.send(json.dumps({
+                "type": "input_audio_buffer.append",
+                "audio": audio_b64,
+            }))
+        except Exception as e:
+            logger.debug(f"[LiveCoach] Realtime audio send failed for {self.call_id}: {e}")
 
     async def stop(self):
         self._running = False
