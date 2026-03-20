@@ -57,7 +57,7 @@ BCBS_ALPHA_PREFIX_MAP: Dict[str, Dict[str, str]] = {
     "INQ": {"name": "Blue Cross Blue Shield of Texas", "state": "TX"},
     "TXX": {"name": "Blue Cross Blue Shield of Texas", "state": "TX"},
     "RXX": {"name": "Blue Cross Blue Shield of Texas", "state": "TX"},
-    "BEG": {"name": "Blue Cross Blue Shield of Alabama", "state": "AL"},
+    "BEG": {"name": "Blue Cross Blue Shield of Texas", "state": "TX"},
     # BCBS of Illinois (also Anthem IL)
     "BCX": {"name": "Blue Cross Blue Shield of Illinois", "state": "IL"},
     "VNS": {"name": "Blue Cross Blue Shield of Illinois", "state": "IL"},
