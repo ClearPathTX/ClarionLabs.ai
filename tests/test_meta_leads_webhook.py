@@ -599,3 +599,199 @@ class TestLeadManagement:
 
         response = client.get("/meta-leads-webhook/leads/99999", headers=auth_headers)
         assert response.status_code == 404
+
+
+# =============================================================================
+# Backfill Task Tests
+# =============================================================================
+
+MOCK_FORMS_RESPONSE = {
+    "data": [
+        {"id": "form_bf_1", "name": "Contact Form"},
+        {"id": "form_bf_2", "name": "Quote Request"},
+    ],
+    "paging": {},
+}
+
+MOCK_LEADS_RESPONSE = {
+    "data": [
+        {
+            "id": "lead_bf_1",
+            "created_time": "2026-01-15T10:00:00+0000",
+            "form_id": "form_bf_1",
+            "form_name": "Contact Form",
+            "platform": "fb",
+            "is_organic": False,
+            "field_data": [
+                {"name": "full_name", "values": ["Alice Smith"]},
+                {"name": "phone_number", "values": ["555-111-2222"]},
+                {"name": "email", "values": ["alice@example.com"]},
+            ],
+        },
+        {
+            "id": "lead_bf_2",
+            "created_time": "2026-02-20T14:30:00+0000",
+            "form_id": "form_bf_1",
+            "form_name": "Contact Form",
+            "platform": "fb",
+            "is_organic": False,
+            "field_data": [
+                {"name": "full_name", "values": ["Bob Jones"]},
+                {"name": "phone_number", "values": ["555-333-4444"]},
+            ],
+        },
+    ],
+    "paging": {},
+}
+
+
+class TestBackfillTask:
+    @patch("app.workers.meta_leads_webhook_tasks._fetch_page_lead_forms")
+    @patch("app.workers.meta_leads_webhook_tasks._fetch_form_leads_for_org")
+    @patch("app.workers.meta_leads_webhook_tasks.get_unscoped_session")
+    def test_backfill_stores_leads(self, mock_get_session, mock_fetch_leads, mock_fetch_forms, db):
+        mock_get_session.return_value = db
+        mock_fetch_forms.return_value = MOCK_FORMS_RESPONSE["data"]
+        # First form returns leads, second returns empty
+        mock_fetch_leads.side_effect = [MOCK_LEADS_RESPONSE["data"], []]
+
+        from app.workers.meta_leads_webhook_tasks import backfill_meta_leads_for_page
+
+        result = backfill_meta_leads_for_page(
+            page_record_id=PAGE_RECORD_ID,
+            organization_id=ORG_ID,
+            since_timestamp=None,
+            until_timestamp=None,
+        )
+
+        assert result["synced"] == 2
+        assert result["skipped"] == 0
+        assert result["forms_processed"] == 2
+
+        # Verify leads in DB
+        leads = db.query(OrganizationMetaLead).filter(
+            OrganizationMetaLead.organization_id == ORG_ID,
+            OrganizationMetaLead.meta_lead_id.in_(["lead_bf_1", "lead_bf_2"]),
+        ).all()
+        assert len(leads) == 2
+
+    @patch("app.workers.meta_leads_webhook_tasks._fetch_page_lead_forms")
+    @patch("app.workers.meta_leads_webhook_tasks._fetch_form_leads_for_org")
+    @patch("app.workers.meta_leads_webhook_tasks.get_unscoped_session")
+    def test_backfill_deduplicates(self, mock_get_session, mock_fetch_leads, mock_fetch_forms, db):
+        mock_get_session.return_value = db
+        mock_fetch_forms.return_value = [{"id": "form_dup_1", "name": "Form"}]
+        mock_fetch_leads.return_value = MOCK_LEADS_RESPONSE["data"]
+
+        from app.workers.meta_leads_webhook_tasks import backfill_meta_leads_for_page
+
+        # First run
+        result1 = backfill_meta_leads_for_page(
+            page_record_id=PAGE_RECORD_ID,
+            organization_id=ORG_ID,
+        )
+        assert result1["synced"] == 2
+
+        # Second run — same leads should be skipped
+        mock_fetch_leads.return_value = MOCK_LEADS_RESPONSE["data"]
+        result2 = backfill_meta_leads_for_page(
+            page_record_id=PAGE_RECORD_ID,
+            organization_id=ORG_ID,
+        )
+        assert result2["synced"] == 0
+        assert result2["skipped"] == 2
+
+    @patch("app.workers.meta_leads_webhook_tasks._fetch_form_leads_for_org")
+    @patch("app.workers.meta_leads_webhook_tasks._fetch_page_lead_forms")
+    @patch("app.workers.meta_leads_webhook_tasks.get_unscoped_session")
+    def test_backfill_with_since_timestamp(self, mock_get_session, mock_fetch_forms, mock_fetch_leads, db):
+        mock_get_session.return_value = db
+        mock_fetch_forms.return_value = [{"id": "form_ts_1", "name": "Form"}]
+        mock_fetch_leads.return_value = []
+
+        from app.workers.meta_leads_webhook_tasks import backfill_meta_leads_for_page
+
+        since_ts = 1704067200  # 2024-01-01
+
+        backfill_meta_leads_for_page(
+            page_record_id=PAGE_RECORD_ID,
+            organization_id=ORG_ID,
+            since_timestamp=since_ts,
+        )
+
+        # Verify since_timestamp was passed to the fetch function
+        mock_fetch_leads.assert_called_once_with("form_ts_1", mock_fetch_leads.call_args[0][1], since_ts, None)
+
+    @patch("app.workers.meta_leads_webhook_tasks._fetch_page_lead_forms")
+    @patch("app.workers.meta_leads_webhook_tasks.get_unscoped_session")
+    def test_backfill_no_forms(self, mock_get_session, mock_fetch_forms, db):
+        mock_get_session.return_value = db
+        mock_fetch_forms.return_value = []
+
+        from app.workers.meta_leads_webhook_tasks import backfill_meta_leads_for_page
+
+        result = backfill_meta_leads_for_page(
+            page_record_id=PAGE_RECORD_ID,
+            organization_id=ORG_ID,
+        )
+
+        assert result["forms_processed"] == 0
+        assert result["synced"] == 0
+
+    @patch("app.workers.meta_leads_webhook_tasks.get_unscoped_session")
+    def test_backfill_missing_page_record(self, mock_get_session, db):
+        mock_get_session.return_value = db
+
+        from app.workers.meta_leads_webhook_tasks import backfill_meta_leads_for_page
+
+        result = backfill_meta_leads_for_page(
+            page_record_id="nonexistent-id",
+            organization_id=ORG_ID,
+        )
+
+        assert result["error"] == "page_record_not_found"
+
+
+# =============================================================================
+# Backfill Endpoint Tests
+# =============================================================================
+
+class TestBackfillEndpoint:
+    @patch("app.routes.meta_leads_webhook_api.get_tenant_context")
+    @patch("app.workers.meta_leads_webhook_tasks.backfill_meta_leads_for_page")
+    def test_backfill_endpoint_starts_task(self, mock_task, mock_tenant, client, db, auth_headers):
+        mock_tenant.return_value = MagicMock(organization_id=ORG_ID)
+        mock_task.delay = MagicMock(return_value=MagicMock(id="task-123"))
+
+        from app.core.tenant import get_tenant_context
+        client.app.dependency_overrides[get_tenant_context] = lambda: MagicMock(organization_id=ORG_ID)
+
+        with patch("app.routes.meta_leads_webhook_api.redis_lib") as mock_redis_mod:
+            mock_redis = MagicMock()
+            mock_redis.get.return_value = None
+            mock_redis_mod.from_url.return_value = mock_redis
+
+            response = client.post(
+                "/meta-leads-webhook/pages/12345/backfill",
+                json={"since_date": "2025-06-01"},
+                headers=auth_headers,
+            )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["task_id"] == "task-123"
+        assert data["status"] == "started"
+        assert data["since_date"] == "2025-06-01"
+        mock_task.delay.assert_called_once()
+
+    @patch("app.routes.meta_leads_webhook_api.get_tenant_context")
+    def test_backfill_endpoint_page_not_found(self, mock_tenant, client, auth_headers):
+        from app.core.tenant import get_tenant_context
+        client.app.dependency_overrides[get_tenant_context] = lambda: MagicMock(organization_id=ORG_ID)
+
+        response = client.post(
+            "/meta-leads-webhook/pages/99999/backfill",
+            json={},
+            headers=auth_headers,
+        )
+        assert response.status_code == 404

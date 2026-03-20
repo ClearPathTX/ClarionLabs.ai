@@ -18,7 +18,9 @@ import {
   ArrowUpRight,
   Search,
   X,
-  RefreshCw
+  RefreshCw,
+  Download,
+  CheckCircle2,
 } from 'lucide-react'
 
 const STATUS_TABS = [
@@ -61,6 +63,15 @@ export const SaaSMetaLeads = () => {
   const [promoteFacility, setPromoteFacility] = useState('')
   const [promoting, setPromoting] = useState(false)
 
+  // Backfill modal
+  const [showBackfill, setShowBackfill] = useState(false)
+  const [backfillSince, setBackfillSince] = useState('')
+  const [backfillUntil, setBackfillUntil] = useState('')
+  const [backfillPageId, setBackfillPageId] = useState('')
+  const [backfilling, setBackfilling] = useState(false)
+  const [backfillSuccess, setBackfillSuccess] = useState(false)
+  const [connectedPages, setConnectedPages] = useState<Array<{ page_id: string; page_name: string | null }>>([])
+
   const PER_PAGE = 25
 
   const loadLeads = useCallback(async () => {
@@ -101,6 +112,42 @@ export const SaaSMetaLeads = () => {
   useEffect(() => {
     loadStats()
   }, [loadStats])
+
+  const loadConnectedPages = useCallback(async () => {
+    try {
+      const pages = await saasApi.getConnectedPages()
+      setConnectedPages(pages.filter(p => p.is_active))
+      if (pages.length > 0 && !backfillPageId) {
+        setBackfillPageId(pages[0].page_id)
+      }
+    } catch {
+      // Non-critical
+    }
+  }, [backfillPageId])
+
+  const handleBackfill = async () => {
+    if (!backfillPageId) return
+    setBackfilling(true)
+    setBackfillSuccess(false)
+    try {
+      await saasApi.backfillMetaLeads(
+        backfillPageId,
+        backfillSince || undefined,
+        backfillUntil || undefined,
+      )
+      setBackfillSuccess(true)
+      setTimeout(() => {
+        setShowBackfill(false)
+        setBackfillSuccess(false)
+        setBackfillSince('')
+        setBackfillUntil('')
+      }, 2000)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to start backfill')
+    } finally {
+      setBackfilling(false)
+    }
+  }
 
   const handleStatusChange = (status: string) => {
     setStatusFilter(status)
@@ -166,6 +213,16 @@ export const SaaSMetaLeads = () => {
               </p>
             </div>
             <div className="flex gap-3">
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  loadConnectedPages()
+                  setShowBackfill(true)
+                }}
+              >
+                <Download className="w-4 h-4 mr-1.5" />
+                Backfill Leads
+              </Button>
               <Button variant="secondary" onClick={() => navigate('/saas/meta-pages')}>
                 Manage Pages
               </Button>
@@ -493,6 +550,101 @@ export const SaaSMetaLeads = () => {
                 Promote
               </Button>
             </div>
+          </Card>
+        </div>
+      )}
+
+      {/* Backfill Modal */}
+      {showBackfill && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+          <Card className="w-full max-w-md mx-4 p-6">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-lg font-semibold text-white">Backfill Historical Leads</h3>
+              <button
+                onClick={() => { setShowBackfill(false); setBackfillSuccess(false) }}
+                className="p-1 rounded-lg text-gray-400 hover:text-white hover:bg-navy-700/50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {backfillSuccess ? (
+              <div className="text-center py-6">
+                <CheckCircle2 className="w-12 h-12 text-emerald-400 mx-auto mb-3" />
+                <p className="text-white font-medium">Backfill Started</p>
+                <p className="text-gray-400 text-sm mt-1">Leads will appear shortly as they are imported.</p>
+              </div>
+            ) : (
+              <>
+                <p className="text-gray-400 text-sm mb-4">
+                  Import historical leads from a connected page. Leave dates empty to fetch all available leads.
+                </p>
+
+                <div className="space-y-3 mb-5">
+                  <div>
+                    <label className="block text-xs text-gray-500 mb-1">Page</label>
+                    <select
+                      value={backfillPageId}
+                      onChange={e => setBackfillPageId(e.target.value)}
+                      className="w-full px-3 py-2 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm focus:outline-none focus:ring-1 focus:ring-cyan-500"
+                    >
+                      {connectedPages.length === 0 && (
+                        <option value="">Loading pages...</option>
+                      )}
+                      {connectedPages.map(p => (
+                        <option key={p.page_id} value={p.page_id}>
+                          {p.page_name || p.page_id}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs text-gray-500 mb-1">Since Date (optional)</label>
+                      <input
+                        type="date"
+                        value={backfillSince}
+                        onChange={e => setBackfillSince(e.target.value)}
+                        className="w-full px-3 py-2 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm focus:outline-none focus:ring-1 focus:ring-cyan-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-gray-500 mb-1">Until Date (optional)</label>
+                      <input
+                        type="date"
+                        value={backfillUntil}
+                        onChange={e => setBackfillUntil(e.target.value)}
+                        className="w-full px-3 py-2 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm focus:outline-none focus:ring-1 focus:ring-cyan-500"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex gap-3">
+                  <Button
+                    variant="tertiary"
+                    className="flex-1"
+                    onClick={() => setShowBackfill(false)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    variant="glow"
+                    className="flex-1 flex items-center justify-center gap-2"
+                    onClick={handleBackfill}
+                    disabled={!backfillPageId || backfilling}
+                    isLoading={backfilling}
+                  >
+                    {!backfilling && (
+                      <>
+                        <Download className="w-4 h-4" />
+                        Start Backfill
+                      </>
+                    )}
+                  </Button>
+                </div>
+              </>
+            )}
           </Card>
         </div>
       )}

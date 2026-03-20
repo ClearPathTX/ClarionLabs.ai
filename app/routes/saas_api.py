@@ -3175,6 +3175,26 @@ async def select_meta_pages(
 
             db.commit()
 
+        # Trigger historical backfill for each successfully subscribed page
+        from app.workers.meta_leads_webhook_tasks import backfill_meta_leads_for_page
+        for result_item in results:
+            if result_item["is_subscribed"]:
+                page_rec = (
+                    db.query(OrganizationMetaPage)
+                    .filter(
+                        OrganizationMetaPage.organization_id == org_id,
+                        OrganizationMetaPage.page_id == result_item["page_id"],
+                    )
+                    .first()
+                )
+                if page_rec:
+                    backfill_meta_leads_for_page.delay(
+                        page_record_id=page_rec.id,
+                        organization_id=org_id,
+                        since_timestamp=None,  # Fetch all available leads
+                    )
+                    logger.info(f"Backfill dispatched for page {result_item['page_id']} (org={org_id})")
+
         logger.info(f"User {current_user.id} connected {len(page_ids)} Meta page(s) for lead retrieval")
 
         return {
