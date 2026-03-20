@@ -268,7 +268,7 @@ async def list_meta_leads(
 ):
     """List meta leads for the current organization."""
     query = db.query(OrganizationMetaLead).filter(
-        OrganizationMetaLead.organization_id == tenant.organization_id
+        OrganizationMetaLead.organization_id == tenant.org_id
     )
 
     # Filter by status
@@ -322,7 +322,7 @@ async def get_meta_lead(
         db.query(OrganizationMetaLead)
         .filter(
             OrganizationMetaLead.id == lead_id,
-            OrganizationMetaLead.organization_id == tenant.organization_id,
+            OrganizationMetaLead.organization_id == tenant.org_id,
         )
         .first()
     )
@@ -343,7 +343,7 @@ async def update_meta_lead(
         db.query(OrganizationMetaLead)
         .filter(
             OrganizationMetaLead.id == lead_id,
-            OrganizationMetaLead.organization_id == tenant.organization_id,
+            OrganizationMetaLead.organization_id == tenant.org_id,
         )
         .first()
     )
@@ -374,7 +374,7 @@ async def promote_meta_lead_to_dialer(
         db.query(OrganizationMetaLead)
         .filter(
             OrganizationMetaLead.id == lead_id,
-            OrganizationMetaLead.organization_id == tenant.organization_id,
+            OrganizationMetaLead.organization_id == tenant.org_id,
         )
         .first()
     )
@@ -436,7 +436,7 @@ async def get_meta_lead_stats(
     tenant: TenantContext = Depends(get_tenant_context),
 ):
     """Get summary stats for meta leads."""
-    org_id = tenant.organization_id
+    org_id = tenant.org_id
     base_q = db.query(OrganizationMetaLead).filter(
         OrganizationMetaLead.organization_id == org_id
     )
@@ -498,7 +498,7 @@ async def list_connected_pages(
     """List connected Facebook Pages for the current org."""
     pages = (
         db.query(OrganizationMetaPage)
-        .filter(OrganizationMetaPage.organization_id == tenant.organization_id)
+        .filter(OrganizationMetaPage.organization_id == tenant.org_id)
         .order_by(OrganizationMetaPage.connected_at.desc())
         .all()
     )
@@ -540,7 +540,7 @@ async def backfill_page_leads(
     page_record = (
         db.query(OrganizationMetaPage)
         .filter(
-            OrganizationMetaPage.organization_id == tenant.organization_id,
+            OrganizationMetaPage.organization_id == tenant.org_id,
             OrganizationMetaPage.page_id == page_id,
             OrganizationMetaPage.is_active.is_(True),
         )
@@ -585,13 +585,13 @@ async def backfill_page_leads(
     from app.workers.meta_leads_webhook_tasks import backfill_meta_leads_for_page
     task = backfill_meta_leads_for_page.delay(
         page_record_id=page_record.id,
-        organization_id=tenant.organization_id,
+        organization_id=tenant.org_id,
         since_timestamp=since_timestamp,
         until_timestamp=until_timestamp,
     )
 
     logger.info(
-        f"Backfill triggered for page {page_id} (org={tenant.organization_id}), "
+        f"Backfill triggered for page {page_id} (org={tenant.org_id}), "
         f"task_id={task.id}, since={request.since_date}, until={request.until_date}"
     )
 
