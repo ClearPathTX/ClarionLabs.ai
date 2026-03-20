@@ -833,17 +833,17 @@ class TestLandingPagePerformance:
 
 
 # ===========================================================================
-# Section 10: Meta Lead Ads Webhook
+# Section 10: Messenger Webhook Security
 # ===========================================================================
 
 
-class TestWebhookVerification:
-    """Section 10: GET /meta-leads/webhook"""
+class TestMessengerWebhookVerification:
+    """Section 10: GET /fb-messenger/webhook — verify token enforcement"""
 
     def test_10_1_verification_succeeds(self, admin_client, db):
-        with patch("app.routes.meta_leads_api.META_WEBHOOK_VERIFY_TOKEN", "tok_123"):
+        with patch("app.routes.fb_messenger_api.META_MESSENGER_VERIFY_TOKEN", "tok_123"):
             resp = admin_client.get(
-                "/api/v1/meta-leads/webhook",
+                "/api/v1/fb-messenger/webhook",
                 params={"hub.mode": "subscribe", "hub.verify_token": "tok_123",
                         "hub.challenge": "challenge_abc"},
             )
@@ -851,97 +851,81 @@ class TestWebhookVerification:
             assert resp.text == "challenge_abc"
 
     def test_10_2_wrong_token_rejected(self, admin_client, db):
-        with patch("app.routes.meta_leads_api.META_WEBHOOK_VERIFY_TOKEN", "tok_123"):
+        with patch("app.routes.fb_messenger_api.META_MESSENGER_VERIFY_TOKEN", "tok_123"):
             resp = admin_client.get(
-                "/api/v1/meta-leads/webhook",
+                "/api/v1/fb-messenger/webhook",
                 params={"hub.mode": "subscribe", "hub.verify_token": "wrong",
                         "hub.challenge": "x"},
             )
             assert resp.status_code == 403
 
     def test_10_3_missing_params_rejected(self, admin_client, db):
-        with patch("app.routes.meta_leads_api.META_WEBHOOK_VERIFY_TOKEN", "tok_123"):
-            resp = admin_client.get("/api/v1/meta-leads/webhook")
+        with patch("app.routes.fb_messenger_api.META_MESSENGER_VERIFY_TOKEN", "tok_123"):
+            resp = admin_client.get("/api/v1/fb-messenger/webhook")
             assert resp.status_code == 403
 
     def test_10_4_wrong_mode_rejected(self, admin_client, db):
-        with patch("app.routes.meta_leads_api.META_WEBHOOK_VERIFY_TOKEN", "tok_123"):
+        with patch("app.routes.fb_messenger_api.META_MESSENGER_VERIFY_TOKEN", "tok_123"):
             resp = admin_client.get(
-                "/api/v1/meta-leads/webhook",
+                "/api/v1/fb-messenger/webhook",
                 params={"hub.mode": "unsubscribe", "hub.verify_token": "tok_123",
                         "hub.challenge": "x"},
             )
             assert resp.status_code == 403
 
+    def test_10_5_missing_verify_token_returns_503(self, admin_client, db):
+        with patch("app.routes.fb_messenger_api.META_MESSENGER_VERIFY_TOKEN", None):
+            resp = admin_client.get(
+                "/api/v1/fb-messenger/webhook",
+                params={"hub.mode": "subscribe", "hub.verify_token": "anything",
+                        "hub.challenge": "x"},
+            )
+            assert resp.status_code == 503
 
-class TestWebhookIngestion:
-    """Section 10: POST /meta-leads/webhook (signature verification)"""
+
+class TestMessengerWebhookIngestion:
+    """Section 10: POST /fb-messenger/webhook (signature verification)"""
 
     def _sign(self, body: bytes, secret: str) -> str:
         return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
 
     def test_10_missing_signature_rejected(self, admin_client, db):
-        with patch("app.routes.meta_leads_api.META_APP_SECRET", "sec"):
+        with patch("app.routes.fb_messenger_api.META_APP_SECRET", "sec"):
             resp = admin_client.post(
-                "/api/v1/meta-leads/webhook",
+                "/api/v1/fb-messenger/webhook",
                 json={"object": "page", "entry": []},
             )
             assert resp.status_code == 403
 
     def test_10_invalid_signature_rejected(self, admin_client, db):
-        with patch("app.routes.meta_leads_api.META_APP_SECRET", "sec"):
+        with patch("app.routes.fb_messenger_api.META_APP_SECRET", "sec"):
             resp = admin_client.post(
-                "/api/v1/meta-leads/webhook",
+                "/api/v1/fb-messenger/webhook",
                 json={"object": "page", "entry": []},
                 headers={"X-Hub-Signature-256": "sha256=invalid"},
             )
             assert resp.status_code == 403
 
-    def test_10_missing_app_secret_returns_500(self, admin_client, db):
-        with patch("app.routes.meta_leads_api.META_APP_SECRET", ""):
+    def test_10_missing_app_secret_returns_503(self, admin_client, db):
+        with patch("app.routes.fb_messenger_api.META_APP_SECRET", None):
             resp = admin_client.post(
-                "/api/v1/meta-leads/webhook",
+                "/api/v1/fb-messenger/webhook",
                 json={"object": "page", "entry": []},
             )
-            assert resp.status_code == 500
+            assert resp.status_code == 503
 
     def test_10_valid_signature_non_page_ignored(self, admin_client, db):
         secret = "test_secret"
         body = json.dumps({"object": "user", "entry": []}).encode()
         sig = self._sign(body, secret)
-        with patch("app.routes.meta_leads_api.META_APP_SECRET", secret):
+        with patch("app.routes.fb_messenger_api.META_APP_SECRET", secret):
             resp = admin_client.post(
-                "/api/v1/meta-leads/webhook",
+                "/api/v1/fb-messenger/webhook",
                 content=body,
                 headers={"X-Hub-Signature-256": sig, "Content-Type": "application/json"},
             )
             assert resp.status_code == 200
             assert resp.json()["status"] == "ignored"
-
-    def test_10_valid_signature_empty_entries(self, admin_client, db):
-        secret = "test_secret"
-        body = json.dumps({"object": "page", "entry": []}).encode()
-        sig = self._sign(body, secret)
-        with patch("app.routes.meta_leads_api.META_APP_SECRET", secret):
-            resp = admin_client.post(
-                "/api/v1/meta-leads/webhook",
-                content=body,
-                headers={"X-Hub-Signature-256": sig, "Content-Type": "application/json"},
-            )
-            assert resp.status_code == 200
-            assert resp.json()["status"] == "ok"
-            assert resp.json()["leads_processed"] == 0
-
-
-class TestWebhookStatus:
-    """Section 10: GET /meta-leads/webhook-status"""
-
-    def test_10_14_status_response(self, admin_client, db):
-        resp = admin_client.get("/api/v1/meta-leads/webhook-status")
-        assert resp.status_code == 200
-        data = resp.json()
-        for field in ["status", "webhook_url", "verify_token_configured", "app_secret_configured"]:
-            assert field in data
 
 
 # ===========================================================================
@@ -1085,188 +1069,6 @@ class TestErrorHandling:
 
 
 # ===========================================================================
-# CRMTEST.MD Section 9.2 — Webhook Lead Processing (additional tests)
-# ===========================================================================
-
-
-class TestWebhookLeadProcessing:
-    """Section 9.2: POST /meta-leads/webhook — full lead processing flow."""
-
-    def _sign(self, body: bytes, secret: str) -> str:
-        return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
-
-    def _webhook_payload(self, page_id="12345", leadgen_id="lead_001",
-                         form_id="form_001", ad_id="ad_001", created_time=1700000000):
-        return {
-            "object": "page",
-            "entry": [{
-                "id": page_id,
-                "time": created_time,
-                "changes": [{
-                    "field": "leadgen",
-                    "value": {
-                        "leadgen_id": leadgen_id,
-                        "page_id": page_id,
-                        "form_id": form_id,
-                        "ad_id": ad_id,
-                        "created_time": created_time,
-                    }
-                }]
-            }]
-        }
-
-    # 9.2.1 + 9.2.6 — Valid lead notification processed
-    @patch("app.routes.meta_leads_api.log_audit")
-    @patch("app.routes.meta_leads_api.ensure_facility_exists")
-    @patch("app.routes.meta_leads_api._sync_lead_to_salesforce_background")
-    @patch("app.routes.meta_leads_api.resolve_organization_id", return_value="org-meta-test-001")
-    @patch("app.routes.meta_leads_api.get_facility_transfer_number", return_value=None)
-    @patch("app.routes.meta_leads_api.fetch_lead_details")
-    def test_valid_lead_processed(self, mock_fetch, mock_xfer, mock_org,
-                                  mock_sf, mock_facility, mock_audit, admin_client, db):
-        mock_fetch.return_value = {
-            "id": "lead_new_001",
-            "form_name": "Forward Recovery Leads",
-            "platform": "fb",
-            "field_data": [
-                {"name": "phone_number", "values": ["5551234567"]},
-                {"name": "full_name", "values": ["John Doe"]},
-            ]
-        }
-        secret = "test_secret"
-        payload = self._webhook_payload(leadgen_id="lead_new_001")
-        body = json.dumps(payload).encode()
-        sig = self._sign(body, secret)
-        with patch("app.routes.meta_leads_api.META_APP_SECRET", secret):
-            resp = admin_client.post(
-                "/api/v1/meta-leads/webhook",
-                content=body,
-                headers={"X-Hub-Signature-256": sig, "Content-Type": "application/json"},
-            )
-        assert resp.status_code == 200
-        assert resp.json()["leads_processed"] == 1
-
-    # 9.2.5 — Duplicate lead skipped
-    @patch("app.routes.meta_leads_api.log_audit")
-    @patch("app.routes.meta_leads_api.ensure_facility_exists")
-    @patch("app.routes.meta_leads_api._sync_lead_to_salesforce_background")
-    @patch("app.routes.meta_leads_api.resolve_organization_id", return_value="org-meta-test-001")
-    @patch("app.routes.meta_leads_api.get_facility_transfer_number", return_value=None)
-    @patch("app.routes.meta_leads_api.fetch_lead_details")
-    def test_duplicate_lead_skipped(self, mock_fetch, mock_xfer, mock_org,
-                                    mock_sf, mock_facility, mock_audit, admin_client, db):
-        mock_fetch.return_value = {
-            "id": "lead_dup_002",
-            "form_name": "Test Form",
-            "platform": "fb",
-            "field_data": [
-                {"name": "phone_number", "values": ["5559999999"]},
-                {"name": "full_name", "values": ["Dup Test"]},
-            ]
-        }
-        secret = "test_secret"
-        # First request — creates the lead
-        payload = self._webhook_payload(leadgen_id="lead_dup_002")
-        body = json.dumps(payload).encode()
-        sig = self._sign(body, secret)
-        with patch("app.routes.meta_leads_api.META_APP_SECRET", secret):
-            resp1 = admin_client.post(
-                "/api/v1/meta-leads/webhook",
-                content=body,
-                headers={"X-Hub-Signature-256": sig, "Content-Type": "application/json"},
-            )
-        assert resp1.json()["leads_processed"] == 1
-        # Second request — duplicate skipped
-        body2 = json.dumps(payload).encode()
-        sig2 = self._sign(body2, secret)
-        with patch("app.routes.meta_leads_api.META_APP_SECRET", secret):
-            resp2 = admin_client.post(
-                "/api/v1/meta-leads/webhook",
-                content=body2,
-                headers={"X-Hub-Signature-256": sig2, "Content-Type": "application/json"},
-            )
-        assert resp2.json()["leads_processed"] == 0
-
-    # 9.2.7 — Invalid phone skipped
-    @patch("app.routes.meta_leads_api.log_audit")
-    @patch("app.routes.meta_leads_api.ensure_facility_exists")
-    @patch("app.routes.meta_leads_api._sync_lead_to_salesforce_background")
-    @patch("app.routes.meta_leads_api.resolve_organization_id", return_value="org-meta-test-001")
-    @patch("app.routes.meta_leads_api.get_facility_transfer_number", return_value=None)
-    @patch("app.routes.meta_leads_api.fetch_lead_details")
-    def test_invalid_phone_skipped(self, mock_fetch, mock_xfer, mock_org,
-                                   mock_sf, mock_facility, mock_audit, admin_client, db):
-        mock_fetch.return_value = {
-            "id": "lead_badphone",
-            "form_name": "Test",
-            "field_data": [
-                {"name": "phone_number", "values": ["abc"]},
-                {"name": "full_name", "values": ["Bad Phone"]},
-            ]
-        }
-        secret = "test_secret"
-        payload = self._webhook_payload(leadgen_id="lead_badphone")
-        body = json.dumps(payload).encode()
-        sig = self._sign(body, secret)
-        with patch("app.routes.meta_leads_api.META_APP_SECRET", secret):
-            resp = admin_client.post(
-                "/api/v1/meta-leads/webhook",
-                content=body,
-                headers={"X-Hub-Signature-256": sig, "Content-Type": "application/json"},
-            )
-        assert resp.status_code == 200
-        assert resp.json()["leads_processed"] == 0
-        assert len(resp.json()["errors"]) >= 1
-
-    # 9.2.14 — Multiple leads in one payload
-    @patch("app.routes.meta_leads_api.log_audit")
-    @patch("app.routes.meta_leads_api.ensure_facility_exists")
-    @patch("app.routes.meta_leads_api._sync_lead_to_salesforce_background")
-    @patch("app.routes.meta_leads_api.resolve_organization_id", return_value="org-meta-test-001")
-    @patch("app.routes.meta_leads_api.get_facility_transfer_number", return_value=None)
-    @patch("app.routes.meta_leads_api.fetch_lead_details")
-    def test_multiple_leads_in_one_payload(self, mock_fetch, mock_xfer, mock_org,
-                                           mock_sf, mock_facility, mock_audit, admin_client, db):
-        call_count = [0]
-        def _mock_fetch(lead_id):
-            call_count[0] += 1
-            return {
-                "id": lead_id,
-                "form_name": "Test Form",
-                "platform": "fb",
-                "field_data": [
-                    {"name": "phone_number", "values": [f"555000{call_count[0]:04d}"]},
-                    {"name": "full_name", "values": [f"Multi Lead {call_count[0]}"]},
-                ]
-            }
-        mock_fetch.side_effect = _mock_fetch
-
-        secret = "test_secret"
-        payload = {
-            "object": "page",
-            "entry": [{
-                "id": "12345",
-                "time": 1700000000,
-                "changes": [
-                    {"field": "leadgen", "value": {"leadgen_id": f"multi_lead_{i}", "page_id": "12345",
-                     "form_id": "form_001", "created_time": 1700000000}}
-                    for i in range(3)
-                ]
-            }]
-        }
-        body = json.dumps(payload).encode()
-        sig = self._sign(body, secret)
-        with patch("app.routes.meta_leads_api.META_APP_SECRET", secret):
-            resp = admin_client.post(
-                "/api/v1/meta-leads/webhook",
-                content=body,
-                headers={"X-Hub-Signature-256": sig, "Content-Type": "application/json"},
-            )
-        assert resp.status_code == 200
-        assert resp.json()["leads_processed"] == 3
-
-
-# ===========================================================================
 # CRMTEST.MD Section 9/10 — Helper Function Unit Tests
 # ===========================================================================
 
@@ -1382,32 +1184,10 @@ class TestParseIsoDatetime:
 
 
 # ===========================================================================
-# CRMTEST.MD Section 10.1 — Webhook Status (additional)
+# CRMTEST.MD Section 10.1 — Webhook Status (removed)
+# Webhook status endpoint was deleted with the webhook endpoints in commit
+# b6f6d6f. Meta leads use polling-only sync.
 # ===========================================================================
-
-
-class TestWebhookStatusExtended:
-    """10.1.1-2 Webhook status configuration checks."""
-
-    def test_all_configured(self, admin_client, db):
-        with (patch("app.routes.meta_leads_api.META_WEBHOOK_VERIFY_TOKEN", "tok"),
-              patch("app.routes.meta_leads_api.META_APP_SECRET", "sec"),
-              patch("app.routes.meta_leads_api.META_ACCESS_TOKEN", "acc")):
-            resp = admin_client.get("/api/v1/meta-leads/webhook-status")
-            assert resp.status_code == 200
-            d = resp.json()
-            assert d["verify_token_configured"] is True
-            assert d["app_secret_configured"] is True
-            assert d["access_token_configured"] is True
-
-    def test_partially_configured(self, admin_client, db):
-        with (patch("app.routes.meta_leads_api.META_WEBHOOK_VERIFY_TOKEN", "tok"),
-              patch("app.routes.meta_leads_api.META_APP_SECRET", ""),
-              patch("app.routes.meta_leads_api.META_ACCESS_TOKEN", "")):
-            resp = admin_client.get("/api/v1/meta-leads/webhook-status")
-            d = resp.json()
-            assert d["app_secret_configured"] is False
-            assert d["access_token_configured"] is False
 
 
 # ===========================================================================
