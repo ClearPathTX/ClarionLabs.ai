@@ -85,7 +85,10 @@ export const MetaAccountPicker = () => {
 
     try {
       await saasApi.selectMetaAdAccounts(Array.from(selectedIds), connectionId)
-      navigate('/saas/connections?success=meta_account_selected')
+      // Chain into page selection for lead retrieval
+      const params = new URLSearchParams()
+      if (connectionId) params.set('connection_id', connectionId)
+      navigate(`/saas/meta-pages${params.toString() ? '?' + params.toString() : ''}`)
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to select accounts'
       setError(message)
@@ -294,9 +297,13 @@ export const MetaAccountPicker = () => {
               <Button
                 variant="tertiary"
                 className="flex-1"
-                onClick={() => navigate('/saas/connections')}
+                onClick={() => {
+                  const params = new URLSearchParams()
+                  if (connectionId) params.set('connection_id', connectionId)
+                  navigate(`/saas/meta-pages${params.toString() ? '?' + params.toString() : ''}`)
+                }}
               >
-                Skip for now
+                Skip to Page Selection
               </Button>
               <Button
                 variant="glow"

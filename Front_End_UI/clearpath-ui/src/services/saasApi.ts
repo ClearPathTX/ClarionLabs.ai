@@ -137,6 +137,36 @@ export interface MetaAccountsResponse {
   selected_account_id: string | null
 }
 
+// Meta Leads types
+export interface MetaLead {
+  id: number
+  organization_id: string
+  meta_lead_id: string
+  form_id: string | null
+  page_id: string | null
+  ad_name: string | null
+  campaign_name: string | null
+  form_name: string | null
+  full_name: string | null
+  first_name: string | null
+  last_name: string | null
+  email: string | null
+  phone_number: string | null
+  city: string | null
+  state: string | null
+  zip_code: string | null
+  country: string | null
+  form_responses: Record<string, unknown> | null
+  platform: string | null
+  is_organic: boolean
+  created_time: string | null
+  status: 'new' | 'contacted' | 'qualified' | 'promoted' | 'archived'
+  promoted_to_dialer_at: string | null
+  promoted_lead_id: number | null
+  created_at: string | null
+  updated_at: string | null
+}
+
 // SaaS Meta Dashboard types
 export interface SaaSMetaConnectionStatus {
   connected: boolean
@@ -721,6 +751,227 @@ class SaaSApiService {
       throw new Error(error.detail || 'Failed to select ad accounts')
     }
 
+    return response.json()
+  }
+
+  // ===========================================================================
+  // Meta Pages — Lead Retrieval
+  // ===========================================================================
+
+  /**
+   * Get available Facebook Pages for lead form connection
+   */
+  async getMetaPages(connectionId?: string): Promise<{
+    pages: Array<{
+      id: string
+      name: string
+      has_leadgen_forms: boolean
+      is_selected: boolean
+      is_subscribed: boolean
+      leads_count: number
+    }>
+    connection_id: string
+  }> {
+    const params = connectionId ? `?connection_id=${connectionId}` : ''
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/oauth/meta-ads/pages${params}`)
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to fetch pages' }))
+      throw new Error(error.detail || 'Failed to fetch pages')
+    }
+    return response.json()
+  }
+
+  /**
+   * Connect selected Facebook Pages for lead retrieval via webhooks
+   */
+  async selectMetaPages(pageIds: string[], connectionId?: string): Promise<{
+    message: string
+    pages: Array<{
+      page_id: string
+      page_name: string
+      is_subscribed: boolean
+      subscription_error: string | null
+    }>
+  }> {
+    const params = connectionId ? `?connection_id=${connectionId}` : ''
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/oauth/meta-ads/select-pages${params}`, {
+      method: 'POST',
+      body: JSON.stringify({ page_ids: pageIds })
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to connect pages' }))
+      throw new Error(error.detail || 'Failed to connect pages')
+    }
+    return response.json()
+  }
+
+  // ===========================================================================
+  // Meta Leads — Organization Lead Management
+  // ===========================================================================
+
+  /**
+   * List meta leads for current org
+   */
+  async getMetaLeads(params?: {
+    status?: string
+    page_id?: string
+    search?: string
+    sort?: string
+    order?: string
+    page?: number
+    per_page?: number
+  }): Promise<{
+    leads: MetaLead[]
+    total: number
+    page: number
+    per_page: number
+    pages: number
+  }> {
+    const searchParams = new URLSearchParams()
+    if (params?.status) searchParams.set('status', params.status)
+    if (params?.page_id) searchParams.set('page_id', params.page_id)
+    if (params?.search) searchParams.set('search', params.search)
+    if (params?.sort) searchParams.set('sort', params.sort)
+    if (params?.order) searchParams.set('order', params.order)
+    if (params?.page) searchParams.set('page', String(params.page))
+    if (params?.per_page) searchParams.set('per_page', String(params.per_page))
+
+    const qs = searchParams.toString() ? `?${searchParams.toString()}` : ''
+    const response = await this.authenticatedFetch(`${API_URL}/meta-leads-webhook/leads/${qs}`)
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to fetch leads' }))
+      throw new Error(error.detail || 'Failed to fetch leads')
+    }
+    return response.json()
+  }
+
+  /**
+   * Get a single meta lead by ID
+   */
+  async getMetaLead(leadId: number): Promise<MetaLead> {
+    const response = await this.authenticatedFetch(`${API_URL}/meta-leads-webhook/leads/${leadId}`)
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Lead not found' }))
+      throw new Error(error.detail || 'Lead not found')
+    }
+    return response.json()
+  }
+
+  /**
+   * Update a meta lead's status
+   */
+  async updateMetaLead(leadId: number, update: { status: string }): Promise<MetaLead> {
+    const response = await this.authenticatedFetch(`${API_URL}/meta-leads-webhook/leads/${leadId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(update)
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to update lead' }))
+      throw new Error(error.detail || 'Failed to update lead')
+    }
+    return response.json()
+  }
+
+  /**
+   * Promote a meta lead to the power dialer
+   */
+  async promoteMetaLead(leadId: number, options?: {
+    facility_name?: string
+    assign_rep_id?: number
+  }): Promise<{ meta_lead_id: number; dialer_lead_id: number; status: string }> {
+    const response = await this.authenticatedFetch(`${API_URL}/meta-leads-webhook/leads/${leadId}/promote`, {
+      method: 'POST',
+      body: JSON.stringify(options || {})
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to promote lead' }))
+      throw new Error(error.detail || 'Failed to promote lead')
+    }
+    return response.json()
+  }
+
+  /**
+   * Get meta leads stats
+   */
+  async getMetaLeadStats(): Promise<{
+    total: number
+    by_status: Record<string, number>
+    by_page: Array<{ page_id: string; count: number }>
+    today: number
+    this_week: number
+  }> {
+    const response = await this.authenticatedFetch(`${API_URL}/meta-leads-webhook/leads/stats/`)
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to fetch stats' }))
+      throw new Error(error.detail || 'Failed to fetch stats')
+    }
+    return response.json()
+  }
+
+  /**
+   * Get connected pages for current org
+   */
+  async getConnectedPages(): Promise<Array<{
+    id: string
+    page_id: string
+    page_name: string | null
+    is_active: boolean
+    is_subscribed: boolean
+    subscription_error: string | null
+    connected_at: string | null
+    last_lead_received_at: string | null
+    leads_count: number
+  }>> {
+    const response = await this.authenticatedFetch(`${API_URL}/meta-leads-webhook/pages/`)
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to fetch pages' }))
+      throw new Error(error.detail || 'Failed to fetch pages')
+    }
+    return response.json()
+  }
+
+  /**
+   * Trigger a historical backfill of leads for a connected page
+   */
+  async backfillMetaLeads(pageId: string, sinceDate?: string, untilDate?: string): Promise<{
+    task_id: string
+    page_id: string
+    page_name: string | null
+    since_date: string | null
+    until_date: string | null
+    status: string
+  }> {
+    const body: Record<string, string> = {}
+    if (sinceDate) body.since_date = sinceDate
+    if (untilDate) body.until_date = untilDate
+
+    const response = await this.authenticatedFetch(
+      `${API_URL}/meta-leads-webhook/pages/${pageId}/backfill`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to start backfill' }))
+      throw new Error(error.detail || 'Failed to start backfill')
+    }
+    return response.json()
+  }
+
+  /**
+   * Disconnect a Facebook Page from lead retrieval
+   */
+  async disconnectMetaPage(pageId: string): Promise<{ status: string; page_id: string }> {
+    const response = await this.authenticatedFetch(
+      `${API_URL}/meta-leads-webhook/pages/${pageId}`,
+      { method: 'DELETE' }
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to disconnect page' }))
+      throw new Error(error.detail || 'Failed to disconnect page')
+    }
     return response.json()
   }
 

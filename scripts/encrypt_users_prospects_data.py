@@ -97,44 +97,53 @@ def encrypt_users(session, dry_run=False):
 
 
 def encrypt_prospects(session, dry_run=False):
-    """Encrypt PII fields on prospects and compute hashes."""
-    from app.models.sqlalchemy_models import Prospect
+    """Encrypt PII fields on prospects and compute hashes using raw SQL.
 
-    total = session.query(Prospect).count()
-    logger.info(f"prospects: {total} total rows")
+    Uses raw SQL to avoid ORM model/DB column mismatch (e.g. user_id
+    exists in model but not yet in production DB).
+    """
+    from sqlalchemy import text
+    from app.core.pii_encryption import encrypt_pii
+
+    total_row = session.execute(text("SELECT count(*) FROM prospects")).scalar()
+    logger.info(f"prospects: {total_row} total rows")
 
     encrypted_count = 0
     skipped_count = 0
     batch_size = 200
     offset = 0
 
-    while offset < total:
-        prospects = session.query(Prospect).order_by(Prospect.id).offset(offset).limit(batch_size).all()
-        if not prospects:
+    while offset < total_row:
+        rows = session.execute(
+            text("SELECT id, name, formatted_address, phone FROM prospects ORDER BY id LIMIT :limit OFFSET :offset"),
+            {"limit": batch_size, "offset": offset}
+        ).fetchall()
+        if not rows:
             break
 
         batch_count = 0
-        for p in prospects:
-            if p.name and is_pii_encrypted(p.name):
+        for row in rows:
+            pid, name, addr, phone = row
+
+            if name and is_pii_encrypted(name):
                 skipped_count += 1
                 continue
 
             if dry_run:
-                logger.info(f"  [DRY RUN] Would encrypt prospect {p.id}")
+                logger.info(f"  [DRY RUN] Would encrypt prospect {pid}")
                 encrypted_count += 1
                 continue
 
-            # Re-set PII fields
-            if p.name:
-                p.name = p.name
-            if p.formatted_address:
-                p.formatted_address = p.formatted_address
-            if p.phone:
-                p.phone = p.phone
+            enc_name = encrypt_pii(name) if name else None
+            enc_addr = encrypt_pii(addr) if addr else None
+            enc_phone = encrypt_pii(phone) if phone else None
+            phone_hash = compute_pii_hash(phone, "phone") if phone else None
+            name_hash = compute_pii_hash(name, "name") if name else None
 
-            # Compute hashes
-            p.phone_hash = compute_pii_hash(p.phone, "phone") if p.phone else None
-            p.name_hash = compute_pii_hash(p.name, "name") if p.name else None
+            session.execute(
+                text("UPDATE prospects SET name=:name, formatted_address=:addr, phone=:phone, phone_hash=:ph, name_hash=:nh WHERE id=:id"),
+                {"name": enc_name, "addr": enc_addr, "phone": enc_phone, "ph": phone_hash, "nh": name_hash, "id": pid}
+            )
 
             batch_count += 1
             encrypted_count += 1

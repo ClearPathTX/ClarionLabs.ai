@@ -130,7 +130,7 @@ class TestFormatDataForClaude:
         assert "1000" in result
 
     def test_large_data_truncated(self):
-        data = {"big_field": "x" * 100_000}
+        data = {"big_field": "x" * 250_000}
         result = _format_data_for_claude(data, "Test")
         assert "truncated" in result
 

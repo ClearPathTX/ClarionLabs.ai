@@ -292,6 +292,21 @@ async def login(
         email_hash = compute_pii_hash(credentials.email, "email")
         user = db.query(User).filter(User.email_hash == email_hash).first()
 
+        # Dev-mode fallback: if hash lookup fails (PII_HASH_KEY not set), scan by decrypted email
+        if user is None:
+            from app.core.config import settings
+            from app.core.pii_encryption import decrypt_pii
+            if getattr(settings, "ENVIRONMENT", "production").lower() != "production":
+                login_email = credentials.email.strip().lower()
+                for candidate in db.query(User).all():
+                    try:
+                        stored = decrypt_pii(candidate.email)
+                        if stored and stored.strip().lower() == login_email:
+                            user = candidate
+                            break
+                    except Exception:
+                        continue
+
         if user:
             user_type = getattr(user, 'user_type', 'internal')
             logger.info(f"User found: ID={user.id}, type={user_type}")

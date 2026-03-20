@@ -31,8 +31,8 @@ from app.db.session import get_db, activate_rls
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember, OrganizationOAuthConnection,
     OrganizationGoogleAdsAccount, OrganizationGA4Account,
-    OrganizationMetaAdsAccount, DataSyncJob, BAAAcceptance,
-    OrganizationInvitation,
+    OrganizationMetaAdsAccount, OrganizationMetaPage,
+    DataSyncJob, BAAAcceptance, OrganizationInvitation,
 )
 from app.services.organization_service import initialize_organization_settings, ensure_default_settings, deep_merge
 from app.services.oauth_state_service import create_oauth_state, consume_oauth_state
@@ -2860,6 +2860,21 @@ async def select_meta_ad_account(
 
     # Update connection with first selected account (for display purposes)
     first_id = account_ids_input[0]
+
+    # Check if another connection already holds this account_id (e.g. system user token)
+    existing_conn = db.query(OrganizationOAuthConnection).filter(
+        OrganizationOAuthConnection.organization_id == org_id,
+        OrganizationOAuthConnection.service == "meta_ads",
+        OrganizationOAuthConnection.account_id == first_id,
+        OrganizationOAuthConnection.id != connection.id,
+    ).first()
+
+    if existing_conn:
+        # Clear account_id on the old connection so the new OAuth one can claim it
+        existing_conn.account_id = None
+        existing_conn.updated_at = now
+        db.flush()
+
     connection.account_id = first_id
     connection.account_name = account_name_map.get(first_id, "Unknown")
     connection.label = account_name_map.get(first_id, "Unknown")
@@ -2908,6 +2923,308 @@ async def select_meta_ad_account(
         "message": f"{len(results)} ad account(s) connected successfully",
         "accounts": results,
     }
+
+
+# =============================================================================
+# META PAGES — List & Select Pages for Lead Retrieval
+# =============================================================================
+
+
+@router.get("/oauth/meta-ads/pages")
+async def get_meta_pages(
+    connection_id: Optional[str] = None,
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db)
+):
+    """
+    List Facebook Pages accessible via the Meta OAuth connection.
+
+    Returns pages with their lead form availability and selection status.
+    Used by the MetaPagePicker component after ad account selection.
+    """
+    org_id = _get_user_org_id(current_user.id, db)
+
+    if connection_id:
+        connection = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.id == connection_id,
+            OrganizationOAuthConnection.organization_id == org_id,
+            OrganizationOAuthConnection.is_connected == True,
+        ).first()
+    else:
+        connection = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.organization_id == org_id,
+            OrganizationOAuthConnection.service == "meta_ads",
+            OrganizationOAuthConnection.is_connected == True,
+        ).first()
+
+    if not connection:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No Meta Ads connection found"
+        )
+
+    try:
+        access_token = await get_valid_token(connection, db)
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            # Fetch pages the user manages
+            response = await client.get(
+                "https://graph.facebook.com/v21.0/me/accounts",
+                params={
+                    "access_token": access_token,
+                    "fields": "id,name,access_token",
+                    "limit": 200,
+                }
+            )
+
+            if response.status_code != 200:
+                error_msg = response.json().get("error", {}).get("message", "Unknown error")
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=f"Failed to fetch pages from Meta: {error_msg}"
+                )
+
+            pages_data = response.json().get("data", [])
+
+            # Get already-connected pages for this org
+            connected_pages = {
+                p.page_id: p
+                for p in db.query(OrganizationMetaPage).filter(
+                    OrganizationMetaPage.organization_id == org_id,
+                ).all()
+            }
+
+            # Check for lead forms on each page (quick check)
+            result_pages = []
+            for page in pages_data:
+                page_id = page["id"]
+                page_name = page.get("name", "Unknown")
+
+                # Quick check for leadgen forms
+                has_forms = False
+                try:
+                    forms_response = await client.get(
+                        f"https://graph.facebook.com/v21.0/{page_id}/leadgen_forms",
+                        params={
+                            "access_token": page.get("access_token", access_token),
+                            "limit": 1,
+                            "fields": "id",
+                        }
+                    )
+                    if forms_response.status_code == 200:
+                        has_forms = len(forms_response.json().get("data", [])) > 0
+                except Exception:
+                    pass  # Non-critical: just mark as unknown
+
+                connected_page = connected_pages.get(page_id)
+                result_pages.append({
+                    "id": page_id,
+                    "name": page_name,
+                    "has_leadgen_forms": has_forms,
+                    "is_selected": connected_page is not None and connected_page.is_active,
+                    "is_subscribed": connected_page.is_subscribed if connected_page else False,
+                    "leads_count": connected_page.leads_count if connected_page else 0,
+                })
+
+        return {
+            "pages": result_pages,
+            "connection_id": connection.id,
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching Meta pages: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Error fetching pages from Meta"
+        )
+
+
+@router.post("/oauth/meta-ads/select-pages")
+async def select_meta_pages(
+    request: Request,
+    connection_id: Optional[str] = None,
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Connect selected Facebook Pages for lead retrieval via webhooks.
+
+    For each selected page:
+    1. Stores the OrganizationMetaPage record with encrypted page token
+    2. Subscribes the page to leadgen webhooks
+    3. Sets is_subscribed based on subscription result
+
+    Idempotent: re-selecting an existing page is a no-op (upsert).
+    """
+    body = await request.json()
+    page_ids = body.get("page_ids", [])
+
+    if not page_ids:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="page_ids is required"
+        )
+
+    org_id = _get_user_org_id(current_user.id, db)
+
+    if connection_id:
+        connection = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.id == connection_id,
+            OrganizationOAuthConnection.organization_id == org_id,
+            OrganizationOAuthConnection.is_connected == True,
+        ).first()
+    else:
+        connection = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.organization_id == org_id,
+            OrganizationOAuthConnection.service == "meta_ads",
+            OrganizationOAuthConnection.is_connected == True,
+        ).first()
+
+    if not connection:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No Meta Ads connection found"
+        )
+
+    try:
+        access_token = await get_valid_token(connection, db)
+
+        # Fetch pages to get page-specific tokens
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.get(
+                "https://graph.facebook.com/v21.0/me/accounts",
+                params={
+                    "access_token": access_token,
+                    "fields": "id,name,access_token",
+                    "limit": 200,
+                }
+            )
+
+            if response.status_code != 200:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="Failed to fetch pages from Meta"
+                )
+
+            pages_data = response.json().get("data", [])
+            page_map = {p["id"]: p for p in pages_data}
+
+            # Validate all requested pages belong to this user
+            invalid = [pid for pid in page_ids if pid not in page_map]
+            if invalid:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Pages not accessible: {', '.join(invalid)}"
+                )
+
+            now = datetime.utcnow()
+            results = []
+
+            for pid in page_ids:
+                page_info = page_map[pid]
+                page_token = page_info.get("access_token")
+                page_name = page_info.get("name", "Unknown")
+
+                # Upsert OrganizationMetaPage
+                page_record = db.query(OrganizationMetaPage).filter(
+                    OrganizationMetaPage.organization_id == org_id,
+                    OrganizationMetaPage.page_id == pid,
+                ).first()
+
+                if not page_record:
+                    page_record = OrganizationMetaPage(
+                        organization_id=org_id,
+                        oauth_connection_id=connection.id,
+                        page_id=pid,
+                        page_name=page_name,
+                        is_active=True,
+                        connected_at=now,
+                    )
+                    db.add(page_record)
+                else:
+                    page_record.oauth_connection_id = connection.id
+                    page_record.page_name = page_name
+                    page_record.is_active = True
+
+                # Store encrypted page token
+                if page_token:
+                    page_record.set_page_access_token(page_token)
+
+                db.flush()
+
+                # Subscribe to leadgen webhook
+                subscription_success = False
+                subscription_error = None
+                if page_token:
+                    try:
+                        sub_response = await client.post(
+                            f"https://graph.facebook.com/v21.0/{pid}/subscribed_apps",
+                            params={
+                                "access_token": page_token,
+                                "subscribed_fields": "leadgen",
+                            }
+                        )
+
+                        if sub_response.status_code == 200 and sub_response.json().get("success"):
+                            subscription_success = True
+                            logger.info(f"Subscribed page {pid} to leadgen webhook for org {org_id}")
+                        else:
+                            error_data = sub_response.json().get("error", {})
+                            subscription_error = error_data.get("message", f"HTTP {sub_response.status_code}")
+                            logger.warning(f"Failed to subscribe page {pid}: {subscription_error}")
+                    except Exception as sub_err:
+                        subscription_error = str(sub_err)
+                        logger.error(f"Error subscribing page {pid}: {sub_err}")
+
+                page_record.is_subscribed = subscription_success
+                page_record.subscription_error = subscription_error
+
+                results.append({
+                    "page_id": pid,
+                    "page_name": page_name,
+                    "is_subscribed": subscription_success,
+                    "subscription_error": subscription_error,
+                })
+
+            db.commit()
+
+        # Trigger historical backfill for each successfully subscribed page
+        from app.workers.meta_leads_webhook_tasks import backfill_meta_leads_for_page
+        for result_item in results:
+            if result_item["is_subscribed"]:
+                page_rec = (
+                    db.query(OrganizationMetaPage)
+                    .filter(
+                        OrganizationMetaPage.organization_id == org_id,
+                        OrganizationMetaPage.page_id == result_item["page_id"],
+                    )
+                    .first()
+                )
+                if page_rec:
+                    backfill_meta_leads_for_page.delay(
+                        page_record_id=page_rec.id,
+                        organization_id=org_id,
+                        since_timestamp=None,  # Fetch all available leads
+                    )
+                    logger.info(f"Backfill dispatched for page {result_item['page_id']} (org={org_id})")
+
+        logger.info(f"User {current_user.id} connected {len(page_ids)} Meta page(s) for lead retrieval")
+
+        return {
+            "message": f"{len(results)} page(s) connected for lead retrieval",
+            "pages": results,
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error selecting Meta pages: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Error connecting pages"
+        )
 
 
 # =============================================================================

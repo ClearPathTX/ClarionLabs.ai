@@ -115,10 +115,15 @@ def encrypt_crm_enhancement(session, dry_run=False, batch_size=200):
 
 
 def encrypt_call_level_data(session, dry_run=False, batch_size=500):
-    """Encrypt PII fields on call_level_data and compute hashes."""
-    from app.models.sqlalchemy_models import CallLevelData
+    """Encrypt PII fields on call_level_data using raw SQL.
 
-    total = session.query(CallLevelData).count()
+    Uses raw SQL because call_level_data has composite PK (call_id, organization_id)
+    and SQLAlchemy ORM bulk updates fail when duplicate call_ids exist across orgs.
+    """
+    from sqlalchemy import text
+    from app.core.pii_encryption import encrypt_pii
+
+    total = session.execute(text("SELECT count(*) FROM call_level_data")).scalar()
     logger.info(f"call_level_data: {total} total rows")
 
     pii_fields = ['caller_phone', 'transcript', 'city', 'zip_code']
@@ -128,37 +133,41 @@ def encrypt_call_level_data(session, dry_run=False, batch_size=500):
     offset = 0
 
     while offset < total:
-        batch = (
-            session.query(CallLevelData)
-            .order_by(CallLevelData.id)
-            .offset(offset)
-            .limit(batch_size)
-            .all()
-        )
-        if not batch:
+        rows = session.execute(
+            text("SELECT call_id, organization_id, caller_phone, transcript, city, zip_code "
+                 "FROM call_level_data ORDER BY call_id, organization_id LIMIT :limit OFFSET :offset"),
+            {"limit": batch_size, "offset": offset}
+        ).fetchall()
+        if not rows:
             break
 
         batch_encrypted = 0
-        for record in batch:
-            # Idempotent check: use caller_phone as sentinel
-            if record.caller_phone and is_pii_encrypted(record.caller_phone):
+        for row in rows:
+            call_id, org_id, caller_phone, transcript, city, zip_code = row
+
+            # Idempotent check
+            if caller_phone and is_pii_encrypted(caller_phone):
                 skipped_count += 1
                 continue
 
-            # Compute hash from plaintext before encryption
-            if record.caller_phone and not record.caller_phone_hash:
-                record.caller_phone_hash = compute_pii_hash(record.caller_phone, "phone")
-
             if dry_run:
-                logger.info(f"[DRY RUN] Would encrypt call_level_data id={record.id}")
+                logger.info(f"[DRY RUN] Would encrypt call_level_data call_id={call_id}")
                 encrypted_count += 1
                 continue
 
-            # Re-set fields to trigger TypeDecorator encryption
-            for field in pii_fields:
-                val = getattr(record, field, None)
-                if val:
-                    setattr(record, field, val)
+            enc_phone = encrypt_pii(caller_phone) if caller_phone else None
+            enc_transcript = encrypt_pii(transcript) if transcript else None
+            enc_city = encrypt_pii(city) if city else None
+            enc_zip = encrypt_pii(zip_code) if zip_code else None
+            phone_hash = compute_pii_hash(caller_phone, "phone") if caller_phone else None
+
+            session.execute(
+                text("UPDATE call_level_data SET caller_phone=:phone, transcript=:transcript, "
+                     "city=:city, zip_code=:zip, caller_phone_hash=:ph "
+                     "WHERE call_id=:cid AND organization_id=:oid"),
+                {"phone": enc_phone, "transcript": enc_transcript, "city": enc_city,
+                 "zip": enc_zip, "ph": phone_hash, "cid": call_id, "oid": org_id}
+            )
 
             batch_encrypted += 1
             encrypted_count += 1
