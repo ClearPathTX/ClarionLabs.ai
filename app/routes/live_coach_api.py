@@ -1078,6 +1078,22 @@ async def webhook_call_end(request: Request, _auth: str = Depends(verify_ctm_web
         rep_id = call_state.get("rep_id")
         asyncio.create_task(_stop_realtime_session(ctm_call_id))
 
+        # If rep_id is missing (call was handled by a different ECS task), resolve via
+        # the agent_id in the call-end payload → Redis lookup
+        if not rep_id:
+            agent_id = str(payload.get("agent_id", payload.get("user_id", ""))).strip()
+            if agent_id:
+                rep_id = _agent_to_rep.get(agent_id)
+                if not rep_id:
+                    r = _get_redis()
+                    if r:
+                        try:
+                            val = r.get(f"live_coach:active_rep:{agent_id}")
+                            if val:
+                                rep_id = int(val)
+                        except Exception:
+                            pass
+
         event = {
             "type": "call_ended",
             "ctm_call_id": ctm_call_id,
@@ -1088,7 +1104,7 @@ async def webhook_call_end(request: Request, _auth: str = Depends(verify_ctm_web
         if rep_id:
             await _redis_publish(rep_id, event)
         else:
-            logger.debug(f"[LiveCoach] Call {ctm_call_id} ended with no matched rep — not broadcasting")
+            logger.warning(f"[LiveCoach] Call {ctm_call_id} ended but could not resolve rep — event not delivered")
 
         logger.info(f"[LiveCoach] Call ended: {ctm_call_id} ({duration}s)")
         return {"status": "ok"}

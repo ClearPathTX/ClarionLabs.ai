@@ -463,9 +463,10 @@ export const LiveCallCoach = () => {
 
     if (type === 'call_started') {
       const callId = msg.ctm_call_id as string
+      const callerNumber = msg.caller_number as string
       currentCallIdRef.current = callId
       setCurrentCallId(callId)
-      setCurrentLead((msg.lead as LeadInfo) || null)
+      setCurrentLead((msg.lead as LeadInfo) || { name: 'Unknown Caller', phone: callerNumber })
       setCallStartTime(new Date())
       setCallDuration(0)
       setCoachingCards([])
