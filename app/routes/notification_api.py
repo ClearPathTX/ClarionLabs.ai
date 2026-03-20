@@ -513,7 +513,7 @@ def create_campaign_alert(
     app_db.commit()
     app_db.refresh(alert)
 
-    logger.info(f"Created campaign alert for user {current_user.email}: {alert.campaign_name} {alert.alert_type} {alert.comparison_operator} {alert.threshold_value}")
+    logger.info(f"Created campaign alert for user_id={current_user.id}: {alert.campaign_name} {alert.alert_type} {alert.comparison_operator} {alert.threshold_value}")
 
     return alert
 

@@ -15,7 +15,6 @@ from datetime import datetime, timedelta
 from typing import Optional, List
 
 import base64
-from datetime import date
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, Request, Response
@@ -32,8 +31,8 @@ from app.db.session import get_db, activate_rls
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember, OrganizationOAuthConnection,
     OrganizationGoogleAdsAccount, OrganizationGA4Account,
-    OrganizationMetaAdsAccount, DataSyncJob, BAAAcceptance,
-    OrganizationInvitation,
+    OrganizationMetaAdsAccount, OrganizationMetaPage,
+    DataSyncJob, BAAAcceptance, OrganizationInvitation,
 )
 from app.services.organization_service import initialize_organization_settings, ensure_default_settings, deep_merge
 from app.services.oauth_state_service import create_oauth_state, consume_oauth_state
@@ -282,9 +281,11 @@ def _send_verification_email_bg(email: str, verification_token: str, first_name:
             verification_token=verification_token,
             user_name=first_name,
         )
-        logger.info(f"Verification email sent to: {email}")
+        from app.core.pii_masking import mask_email
+        logger.info(f"Verification email sent to: {mask_email(email)}")
     except Exception as e:
-        logger.error(f"Failed to send verification email to {email}: {e}")
+        from app.core.pii_masking import mask_email
+        logger.error(f"Failed to send verification email to {mask_email(email)}: {e}")
 
 
 def _send_welcome_email_bg(email: str, first_name: str, company_name: str, org_id: int):
@@ -310,9 +311,11 @@ def _send_welcome_email_bg(email: str, first_name: str, company_name: str, org_i
                 db.commit()
         finally:
             db.close()
-        logger.info(f"Welcome email sent to: {email}")
+        from app.core.pii_masking import mask_email
+        logger.info(f"Welcome email sent to: {mask_email(email)}")
     except Exception as e:
-        logger.error(f"Failed to send welcome email to {email}: {e}")
+        from app.core.pii_masking import mask_email
+        logger.error(f"Failed to send welcome email to {mask_email(email)}: {e}")
 
 
 # =============================================================================
@@ -339,12 +342,14 @@ async def register(
     import uuid as uuid_mod
     from app.services import invitation_service
 
-    logger.info(f"SaaS registration attempt: {request.email}")
+    from app.core.pii_masking import mask_email as _me
+    logger.info(f"SaaS registration attempt: {_me(request.email)}")
 
     # Check if email already exists in unified users table
-    existing_user = db.query(User).filter(User.email == request.email).first()
+    from app.core.pii_encryption import compute_pii_hash
+    existing_user = db.query(User).filter(User.email_hash == compute_pii_hash(request.email, "email")).first()
     if existing_user:
-        logger.warning(f"SaaS registration failed - email exists: {request.email}")
+        logger.warning(f"SaaS registration failed - email exists: {_me(request.email)}")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Email already registered"
@@ -383,7 +388,8 @@ async def register(
         user_type='saas',
         role='client',
         is_active=True,
-        is_email_verified=False
+        is_email_verified=False,
+        email_hash=compute_pii_hash(request.email, "email"),
     )
     db.add(user)
     db.flush()  # Get user.id
@@ -446,7 +452,7 @@ async def register(
             )
             db.add(baa)
 
-        logger.info(f"SaaS user registered: {user.id} ({user.email}), org: {org_id}")
+        logger.info(f"SaaS user registered: {user.id}, org: {org_id}")
 
     db.commit()
     db.refresh(user)
@@ -503,16 +509,18 @@ async def login(
 
     Returns JWT access token and refresh token.
     """
-    logger.info(f"SaaS login attempt: {request.email}")
+    from app.core.pii_masking import mask_email as _me
+    logger.info(f"SaaS login attempt: {_me(request.email)}")
 
     # Find user in unified table
+    from app.core.pii_encryption import compute_pii_hash
     user = db.query(User).filter(
-        User.email == request.email,
+        User.email_hash == compute_pii_hash(request.email, "email"),
         User.user_type == 'saas'
     ).first()
 
     if not user:
-        logger.warning(f"SaaS login failed - user not found: {request.email}")
+        logger.warning(f"SaaS login failed - user not found: {_me(request.email)}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password"
@@ -520,7 +528,7 @@ async def login(
 
     # Verify password
     if not verify_password(request.password, user.hashed_password):
-        logger.warning(f"SaaS login failed - invalid password: {request.email}")
+        logger.warning(f"SaaS login failed - invalid password: {_me(request.email)}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password"
@@ -532,7 +540,7 @@ async def login(
         logger.info(f"Upgraded legacy password hash for SaaS user {user.id}")
 
     if not user.is_active:
-        logger.warning(f"SaaS login failed - inactive user: {request.email}")
+        logger.warning(f"SaaS login failed - inactive user: {_me(request.email)}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Account is disabled"
@@ -550,7 +558,7 @@ async def login(
     user.last_login = datetime.utcnow()
     db.commit()
 
-    logger.info(f"SaaS login successful: {user.id} ({user.email})")
+    logger.info(f"SaaS login successful: user_id={user.id}")
 
     # Generate tokens
     access_token = create_saas_access_token(user.id, user.email)
@@ -610,7 +618,7 @@ async def verify_email(
 
     # Check if token is expired
     if user.email_verification_token_expires and datetime.utcnow() > user.email_verification_token_expires:
-        logger.warning(f"Email verification failed - token expired for user: {user.email}")
+        logger.warning(f"Email verification failed - token expired for user_id={user.id}")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Verification token has expired. Please request a new verification email."
@@ -618,7 +626,7 @@ async def verify_email(
 
     # Check if already verified
     if user.is_email_verified:
-        logger.info(f"Email already verified for user: {user.email}")
+        logger.info(f"Email already verified for user_id={user.id}")
         return {"message": "Email already verified", "verified": True}
 
     # Mark email as verified
@@ -627,7 +635,7 @@ async def verify_email(
     user.email_verification_token_expires = None
     db.commit()
 
-    logger.info(f"Email verified successfully for user: {user.id} ({user.email})")
+    logger.info(f"Email verified successfully for user_id={user.id}")
 
     return {
         "message": "Email verified successfully",
@@ -646,11 +654,13 @@ async def resend_verification_email(
 
     Rate limited to 3 per hour per email to prevent abuse. Generates a new token.
     """
-    logger.info(f"Resend verification email request")
+    from app.core.pii_masking import mask_email as _me
+    logger.info(f"Resend verification email request for: {_me(request.email)}")
 
     # Find user in unified table
+    from app.core.pii_encryption import compute_pii_hash
     user = db.query(User).filter(
-        User.email == request.email,
+        User.email_hash == compute_pii_hash(request.email, "email"),
         User.user_type == 'saas'
     ).first()
 
@@ -659,6 +669,7 @@ async def resend_verification_email(
         return {"message": "If the email exists, a verification link has been sent"}
 
     if user.is_email_verified:
+        logger.info(f"Resend verification - already verified: {_me(request.email)}")
         return {"message": "Email is already verified"}
 
     # Rate limit: max 3 resend requests per hour per user (via Redis)
@@ -693,9 +704,9 @@ async def resend_verification_email(
             verification_token=verification_token,
             user_name=user_name
         )
-        logger.info(f"Verification email resent to: {user.email}")
+        logger.info(f"Verification email resent to user_id={user.id}")
     except Exception as e:
-        logger.error(f"Failed to resend verification email to {user.email}: {e}")
+        logger.error(f"Failed to resend verification email to user_id={user.id}: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to send verification email. Please try again later."
@@ -1127,7 +1138,7 @@ async def activate_google_ads_accounts(
     """
     Activate selected Google Ads accounts for data syncing.
     Called after the user picks which accounts to connect from the discovery results.
-    Creates DataSyncJob backfill records for each activated account.
+    Sets historical_sync_status=NULL so the CPTS backend creates chunked backfill jobs.
     """
     org_id = _get_user_org_id(current_user.id, db)
 
@@ -1152,28 +1163,7 @@ async def activate_google_ads_accounts(
             acct.is_active = True
             acct.sync_enabled = True
             if acct.historical_sync_status == "awaiting_selection":
-                acct.historical_sync_status = "pending"
-
-            # Create backfill job if none exists
-            existing_job = db.query(DataSyncJob).filter(
-                DataSyncJob.organization_id == org_id,
-                DataSyncJob.platform == "google_ads",
-                DataSyncJob.account_id == str(acct.customer_id),
-                DataSyncJob.status.in_(["pending", "running"]),
-            ).first()
-
-            if not existing_job:
-                job = DataSyncJob(
-                    organization_id=org_id,
-                    platform="google_ads",
-                    job_type="historical_backfill",
-                    account_id=str(acct.customer_id),
-                    status="pending",
-                    date_start=date.today() - timedelta(days=3 * 365),
-                    date_end=date.today(),
-                    worker_codebase="cpts",
-                )
-                db.add(job)
+                acct.historical_sync_status = None  # CPTS backend detects NULL and creates chunked backfill
 
             activated.append({
                 "customer_id": acct.customer_id,
@@ -1784,25 +1774,8 @@ async def salesforce_callback(
 
     logger.info(f"Salesforce OAuth connected for org {org_id}: {instance_url}")
 
-    # Create backfill job for Salesforce data pull
-    existing_job = db.query(DataSyncJob).filter(
-        DataSyncJob.organization_id == org_id,
-        DataSyncJob.platform == "salesforce",
-        DataSyncJob.status.in_(["pending", "running"]),
-    ).first()
-    if not existing_job:
-        sf_job = DataSyncJob(
-            organization_id=org_id,
-            platform="salesforce",
-            job_type="historical_backfill",
-            account_id=instance_url,
-            status="pending",
-            date_start=date.today() - timedelta(days=3 * 365),
-            date_end=date.today(),
-            worker_codebase="cpts",
-        )
-        db.add(sf_job)
-        db.commit()
+    # CPTS backend detects accounts with historical_sync_status IS NULL
+    # and creates properly chunked backfill jobs with dynamic date detection
 
     # Redirect to connections page with success
     return RedirectResponse(
@@ -2258,24 +2231,8 @@ async def connect_ctm(
         conn.set_access_token(auth_token)
         db.add(conn)
 
-    # Create backfill job
-    existing_job = db.query(DataSyncJob).filter(
-        DataSyncJob.organization_id == org_id,
-        DataSyncJob.platform == "ctm",
-        DataSyncJob.status.in_(["pending", "running"]),
-    ).first()
-    if not existing_job:
-        job = DataSyncJob(
-            organization_id=org_id,
-            platform="ctm",
-            job_type="historical_backfill",
-            account_id=effective_account_id,
-            status="pending",
-            date_start=date.today() - timedelta(days=2 * 365),
-            date_end=date.today(),
-            worker_codebase="cpts",
-        )
-        db.add(job)
+    # CPTS backend detects accounts with historical_sync_status IS NULL
+    # and creates properly chunked backfill jobs with dynamic date detection
 
     db.commit()
     logger.info(f"CTM connected for user: {current_user.id}, org: {org_id}")
@@ -2694,23 +2651,66 @@ async def get_meta_ad_accounts(
             detail="No Meta Ads connection found. Please connect your Meta Ads account."
         )
 
-    # Fetch current ad accounts from Meta API
+    # Fetch Business Managers and their ad accounts from Meta API
     try:
-        # Get valid token (decrypts and refreshes if needed)
         access_token = await get_valid_token(connection, db)
 
-        async with httpx.AsyncClient() as client:
-            response = await client.get(
+        # Get previously selected account IDs for this org
+        selected_meta_accounts = db.query(OrganizationMetaAdsAccount.account_id).filter(
+            OrganizationMetaAdsAccount.organization_id == org_id,
+            OrganizationMetaAdsAccount.is_active == True,
+        ).all()
+        selected_ids = {row[0] for row in selected_meta_accounts}
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            # Step 1: Fetch all Business Managers the user belongs to
+            businesses = []
+            bm_response = await client.get(
+                "https://graph.facebook.com/v18.0/me/businesses",
+                params={
+                    "access_token": access_token,
+                    "fields": "id,name",
+                    "limit": 100,
+                }
+            )
+            if bm_response.status_code == 200:
+                businesses = bm_response.json().get("data", [])
+            else:
+                logger.warning(f"Failed to fetch Meta businesses: {bm_response.text}")
+
+            # Step 2: For each BM, fetch its owned ad accounts
+            bm_accounts = {}  # bm_id -> list of accounts
+            bm_account_ids = set()  # Track all accounts found via BMs
+            for biz in businesses:
+                bm_id = biz["id"]
+                bm_accounts[bm_id] = []
+                accts_response = await client.get(
+                    f"https://graph.facebook.com/v18.0/{bm_id}/owned_ad_accounts",
+                    params={
+                        "access_token": access_token,
+                        "fields": "id,name,account_status,currency,business_name",
+                        "limit": 200,
+                    }
+                )
+                if accts_response.status_code == 200:
+                    for acc in accts_response.json().get("data", []):
+                        bm_accounts[bm_id].append(acc)
+                        bm_account_ids.add(acc["id"])
+                else:
+                    logger.warning(f"Failed to fetch accounts for BM {bm_id}: {accts_response.text}")
+
+            # Step 3: Fetch all ad accounts via /me/adaccounts to find standalone ones
+            all_response = await client.get(
                 "https://graph.facebook.com/v18.0/me/adaccounts",
                 params={
                     "access_token": access_token,
-                    "fields": "id,name,account_status,currency,business_name"
+                    "fields": "id,name,account_status,currency,business_name",
+                    "limit": 200,
                 }
             )
 
-            if response.status_code != 200:
-                logger.error(f"Failed to fetch Meta ad accounts: {response.text}")
-                # Mark connection as unhealthy
+            if all_response.status_code != 200:
+                logger.error(f"Failed to fetch Meta ad accounts: {all_response.text}")
                 connection.is_healthy = False
                 connection.error_message = "Failed to fetch ad accounts"
                 db.commit()
@@ -2719,21 +2719,44 @@ async def get_meta_ad_accounts(
                     detail="Failed to fetch ad accounts from Meta. Please reconnect."
                 )
 
-            accounts_data = response.json().get("data", [])
+            all_accounts_data = all_response.json().get("data", [])
+            standalone_accounts = [
+                acc for acc in all_accounts_data
+                if acc["id"] not in bm_account_ids
+            ]
+
+            # Build response with grouping
+            def format_account(acc, business_id=None):
+                return {
+                    "id": acc["id"],
+                    "name": acc.get("name", "Unknown"),
+                    "business_name": acc.get("business_name"),
+                    "business_id": business_id,
+                    "currency": acc.get("currency"),
+                    "status": "active" if acc.get("account_status") == 1 else "inactive",
+                    "is_selected": acc["id"] in selected_ids,
+                }
+
+            formatted_accounts = []
+            # Add BM-grouped accounts
+            for biz in businesses:
+                for acc in bm_accounts.get(biz["id"], []):
+                    formatted_accounts.append(format_account(acc, business_id=biz["id"]))
+            # Add standalone accounts
+            for acc in standalone_accounts:
+                formatted_accounts.append(format_account(acc, business_id=None))
 
             return {
-                "accounts": [
+                "accounts": formatted_accounts,
+                "businesses": [
                     {
-                        "id": acc["id"],
-                        "name": acc.get("name", "Unknown"),
-                        "business_name": acc.get("business_name"),
-                        "currency": acc.get("currency"),
-                        "status": "active" if acc.get("account_status") == 1 else "inactive",
-                        "is_selected": acc["id"] == connection.account_id
+                        "id": biz["id"],
+                        "name": biz.get("name", "Unknown Business"),
+                        "accounts_count": len(bm_accounts.get(biz["id"], [])),
                     }
-                    for acc in accounts_data
+                    for biz in businesses
                 ],
-                "selected_account_id": connection.account_id
+                "selected_account_id": connection.account_id,
             }
 
     except HTTPException:
@@ -2837,6 +2860,21 @@ async def select_meta_ad_account(
 
     # Update connection with first selected account (for display purposes)
     first_id = account_ids_input[0]
+
+    # Check if another connection already holds this account_id (e.g. system user token)
+    existing_conn = db.query(OrganizationOAuthConnection).filter(
+        OrganizationOAuthConnection.organization_id == org_id,
+        OrganizationOAuthConnection.service == "meta_ads",
+        OrganizationOAuthConnection.account_id == first_id,
+        OrganizationOAuthConnection.id != connection.id,
+    ).first()
+
+    if existing_conn:
+        # Clear account_id on the old connection so the new OAuth one can claim it
+        existing_conn.account_id = None
+        existing_conn.updated_at = now
+        db.flush()
+
     connection.account_id = first_id
     connection.account_name = account_name_map.get(first_id, "Unknown")
     connection.label = account_name_map.get(first_id, "Unknown")
@@ -2869,34 +2907,12 @@ async def select_meta_ad_account(
             meta_account.is_active = True
             meta_account.sync_enabled = True
 
-        # Create DataSyncJob for historical backfill
-        existing_job = db.query(DataSyncJob).filter(
-            DataSyncJob.organization_id == org_id,
-            DataSyncJob.platform == "meta_ads",
-            DataSyncJob.account_id == account_id,
-            DataSyncJob.status.in_(["pending", "running"]),
-        ).first()
-
-        backfill_created = False
-        if not existing_job:
-            backfill_job = DataSyncJob(
-                organization_id=org_id,
-                platform="meta_ads",
-                job_type="historical_backfill",
-                account_id=account_id,
-                status="pending",
-                date_start=date.today() - timedelta(days=37 * 30),
-                date_end=date.today(),
-                worker_codebase="meta_pipeline",
-            )
-            db.add(backfill_job)
-            backfill_created = True
-            logger.info(f"Created historical backfill job for Meta account {account_id}, org {org_id}")
+        # Meta pipeline detects accounts with historical_sync_status IS NULL
+        # and creates properly chunked backfill jobs with dynamic date detection
 
         results.append({
             "account_id": account_id,
             "account_name": account_name,
-            "backfill_triggered": backfill_created,
         })
 
     db.commit()
@@ -2910,6 +2926,308 @@ async def select_meta_ad_account(
 
 
 # =============================================================================
+# META PAGES — List & Select Pages for Lead Retrieval
+# =============================================================================
+
+
+@router.get("/oauth/meta-ads/pages")
+async def get_meta_pages(
+    connection_id: Optional[str] = None,
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db)
+):
+    """
+    List Facebook Pages accessible via the Meta OAuth connection.
+
+    Returns pages with their lead form availability and selection status.
+    Used by the MetaPagePicker component after ad account selection.
+    """
+    org_id = _get_user_org_id(current_user.id, db)
+
+    if connection_id:
+        connection = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.id == connection_id,
+            OrganizationOAuthConnection.organization_id == org_id,
+            OrganizationOAuthConnection.is_connected == True,
+        ).first()
+    else:
+        connection = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.organization_id == org_id,
+            OrganizationOAuthConnection.service == "meta_ads",
+            OrganizationOAuthConnection.is_connected == True,
+        ).first()
+
+    if not connection:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No Meta Ads connection found"
+        )
+
+    try:
+        access_token = await get_valid_token(connection, db)
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            # Fetch pages the user manages
+            response = await client.get(
+                "https://graph.facebook.com/v21.0/me/accounts",
+                params={
+                    "access_token": access_token,
+                    "fields": "id,name,access_token",
+                    "limit": 200,
+                }
+            )
+
+            if response.status_code != 200:
+                error_msg = response.json().get("error", {}).get("message", "Unknown error")
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=f"Failed to fetch pages from Meta: {error_msg}"
+                )
+
+            pages_data = response.json().get("data", [])
+
+            # Get already-connected pages for this org
+            connected_pages = {
+                p.page_id: p
+                for p in db.query(OrganizationMetaPage).filter(
+                    OrganizationMetaPage.organization_id == org_id,
+                ).all()
+            }
+
+            # Check for lead forms on each page (quick check)
+            result_pages = []
+            for page in pages_data:
+                page_id = page["id"]
+                page_name = page.get("name", "Unknown")
+
+                # Quick check for leadgen forms
+                has_forms = False
+                try:
+                    forms_response = await client.get(
+                        f"https://graph.facebook.com/v21.0/{page_id}/leadgen_forms",
+                        params={
+                            "access_token": page.get("access_token", access_token),
+                            "limit": 1,
+                            "fields": "id",
+                        }
+                    )
+                    if forms_response.status_code == 200:
+                        has_forms = len(forms_response.json().get("data", [])) > 0
+                except Exception:
+                    pass  # Non-critical: just mark as unknown
+
+                connected_page = connected_pages.get(page_id)
+                result_pages.append({
+                    "id": page_id,
+                    "name": page_name,
+                    "has_leadgen_forms": has_forms,
+                    "is_selected": connected_page is not None and connected_page.is_active,
+                    "is_subscribed": connected_page.is_subscribed if connected_page else False,
+                    "leads_count": connected_page.leads_count if connected_page else 0,
+                })
+
+        return {
+            "pages": result_pages,
+            "connection_id": connection.id,
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching Meta pages: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Error fetching pages from Meta"
+        )
+
+
+@router.post("/oauth/meta-ads/select-pages")
+async def select_meta_pages(
+    request: Request,
+    connection_id: Optional[str] = None,
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Connect selected Facebook Pages for lead retrieval via webhooks.
+
+    For each selected page:
+    1. Stores the OrganizationMetaPage record with encrypted page token
+    2. Subscribes the page to leadgen webhooks
+    3. Sets is_subscribed based on subscription result
+
+    Idempotent: re-selecting an existing page is a no-op (upsert).
+    """
+    body = await request.json()
+    page_ids = body.get("page_ids", [])
+
+    if not page_ids:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="page_ids is required"
+        )
+
+    org_id = _get_user_org_id(current_user.id, db)
+
+    if connection_id:
+        connection = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.id == connection_id,
+            OrganizationOAuthConnection.organization_id == org_id,
+            OrganizationOAuthConnection.is_connected == True,
+        ).first()
+    else:
+        connection = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.organization_id == org_id,
+            OrganizationOAuthConnection.service == "meta_ads",
+            OrganizationOAuthConnection.is_connected == True,
+        ).first()
+
+    if not connection:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No Meta Ads connection found"
+        )
+
+    try:
+        access_token = await get_valid_token(connection, db)
+
+        # Fetch pages to get page-specific tokens
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.get(
+                "https://graph.facebook.com/v21.0/me/accounts",
+                params={
+                    "access_token": access_token,
+                    "fields": "id,name,access_token",
+                    "limit": 200,
+                }
+            )
+
+            if response.status_code != 200:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="Failed to fetch pages from Meta"
+                )
+
+            pages_data = response.json().get("data", [])
+            page_map = {p["id"]: p for p in pages_data}
+
+            # Validate all requested pages belong to this user
+            invalid = [pid for pid in page_ids if pid not in page_map]
+            if invalid:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Pages not accessible: {', '.join(invalid)}"
+                )
+
+            now = datetime.utcnow()
+            results = []
+
+            for pid in page_ids:
+                page_info = page_map[pid]
+                page_token = page_info.get("access_token")
+                page_name = page_info.get("name", "Unknown")
+
+                # Upsert OrganizationMetaPage
+                page_record = db.query(OrganizationMetaPage).filter(
+                    OrganizationMetaPage.organization_id == org_id,
+                    OrganizationMetaPage.page_id == pid,
+                ).first()
+
+                if not page_record:
+                    page_record = OrganizationMetaPage(
+                        organization_id=org_id,
+                        oauth_connection_id=connection.id,
+                        page_id=pid,
+                        page_name=page_name,
+                        is_active=True,
+                        connected_at=now,
+                    )
+                    db.add(page_record)
+                else:
+                    page_record.oauth_connection_id = connection.id
+                    page_record.page_name = page_name
+                    page_record.is_active = True
+
+                # Store encrypted page token
+                if page_token:
+                    page_record.set_page_access_token(page_token)
+
+                db.flush()
+
+                # Subscribe to leadgen webhook
+                subscription_success = False
+                subscription_error = None
+                if page_token:
+                    try:
+                        sub_response = await client.post(
+                            f"https://graph.facebook.com/v21.0/{pid}/subscribed_apps",
+                            params={
+                                "access_token": page_token,
+                                "subscribed_fields": "leadgen",
+                            }
+                        )
+
+                        if sub_response.status_code == 200 and sub_response.json().get("success"):
+                            subscription_success = True
+                            logger.info(f"Subscribed page {pid} to leadgen webhook for org {org_id}")
+                        else:
+                            error_data = sub_response.json().get("error", {})
+                            subscription_error = error_data.get("message", f"HTTP {sub_response.status_code}")
+                            logger.warning(f"Failed to subscribe page {pid}: {subscription_error}")
+                    except Exception as sub_err:
+                        subscription_error = str(sub_err)
+                        logger.error(f"Error subscribing page {pid}: {sub_err}")
+
+                page_record.is_subscribed = subscription_success
+                page_record.subscription_error = subscription_error
+
+                results.append({
+                    "page_id": pid,
+                    "page_name": page_name,
+                    "is_subscribed": subscription_success,
+                    "subscription_error": subscription_error,
+                })
+
+            db.commit()
+
+        # Trigger historical backfill for each successfully subscribed page
+        from app.workers.meta_leads_webhook_tasks import backfill_meta_leads_for_page
+        for result_item in results:
+            if result_item["is_subscribed"]:
+                page_rec = (
+                    db.query(OrganizationMetaPage)
+                    .filter(
+                        OrganizationMetaPage.organization_id == org_id,
+                        OrganizationMetaPage.page_id == result_item["page_id"],
+                    )
+                    .first()
+                )
+                if page_rec:
+                    backfill_meta_leads_for_page.delay(
+                        page_record_id=page_rec.id,
+                        organization_id=org_id,
+                        since_timestamp=None,  # Fetch all available leads
+                    )
+                    logger.info(f"Backfill dispatched for page {result_item['page_id']} (org={org_id})")
+
+        logger.info(f"User {current_user.id} connected {len(page_ids)} Meta page(s) for lead retrieval")
+
+        return {
+            "message": f"{len(results)} page(s) connected for lead retrieval",
+            "pages": results,
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error selecting Meta pages: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Error connecting pages"
+        )
+
+
+# =============================================================================
 # Background Discovery Tasks (Google Ads MCC + GA4 Properties)
 # =============================================================================
 
@@ -2918,8 +3236,8 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
     Background task: discover Google Ads accounts via MCC hierarchy traversal.
 
     After OAuth, lists all accessible customer accounts and stores them
-    in organization_google_ads_accounts. Creates data_sync_jobs for
-    historical backfill of each discovered account.
+    in organization_google_ads_accounts. For reconnected active accounts,
+    resets historical_sync_status so CPTS backend re-creates backfill jobs.
 
     Args:
         organization_id: The org to discover accounts for.
@@ -3139,27 +3457,10 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
 
             db.flush()
 
-            # Only create backfill jobs for already-activated accounts (reconnect)
+            # For reconnected active accounts, reset historical_sync_status so
+            # CPTS backend re-detects and creates properly chunked backfill jobs
             if existing.is_active:
-                existing_job = db.query(DataSyncJob).filter(
-                    DataSyncJob.organization_id == organization_id,
-                    DataSyncJob.platform == "google_ads",
-                    DataSyncJob.account_id == str(acct["customer_id"]),
-                    DataSyncJob.status.in_(["pending", "running"]),
-                ).first()
-
-                if not existing_job:
-                    job = DataSyncJob(
-                        organization_id=organization_id,
-                        platform="google_ads",
-                        job_type="historical_backfill",
-                        account_id=str(acct["customer_id"]),
-                        status="pending",
-                        date_start=date.today() - timedelta(days=3 * 365),
-                        date_end=date.today(),
-                        worker_codebase="cpts",
-                    )
-                    db.add(job)
+                existing.historical_sync_status = None
 
         db.commit()
         logger.info(f"Google Ads discovery complete for org {organization_id}: {len(regular_accounts)} accounts stored")
@@ -3296,7 +3597,7 @@ def _discover_ga4_properties(organization_id: str, connection_id: str = None) ->
                     account_name=prop["account_name"],
                     is_active=True,
                     sync_enabled=True,
-                    historical_sync_status="pending",
+                    historical_sync_status=None,  # CPTS backend detects NULL and creates chunked backfill
                     oauth_connection_id=connection_id,
                 )
                 db.add(existing)
@@ -3307,27 +3608,6 @@ def _discover_ga4_properties(organization_id: str, connection_id: str = None) ->
                 existing.oauth_connection_id = connection_id
 
             db.flush()
-
-            # Create backfill job if none exists
-            existing_job = db.query(DataSyncJob).filter(
-                DataSyncJob.organization_id == organization_id,
-                DataSyncJob.platform == "ga4",
-                DataSyncJob.account_id == prop["property_id"],
-                DataSyncJob.status.in_(["pending", "running"]),
-            ).first()
-
-            if not existing_job:
-                job = DataSyncJob(
-                    organization_id=organization_id,
-                    platform="ga4",
-                    job_type="historical_backfill",
-                    account_id=prop["property_id"],
-                    status="pending",
-                    date_start=date.today() - timedelta(days=14 * 30),  # ~14 months
-                    date_end=date.today(),
-                    worker_codebase="cpts",
-                )
-                db.add(job)
 
         db.commit()
         logger.info(f"GA4 discovery complete for org {organization_id}: {len(discovered_properties)} properties stored")
@@ -3916,8 +4196,9 @@ async def demo_login(db: Session = Depends(get_db)):
     from app.services.demo_service import DEMO_ORG_ID, DEMO_USER_EMAIL, seed_all_demo_data
     from app.models.sqlalchemy_models import CampaignPerformance
 
+    from app.core.pii_encryption import compute_pii_hash
     user = db.query(User).filter(
-        User.email == DEMO_USER_EMAIL,
+        User.email_hash == compute_pii_hash(DEMO_USER_EMAIL, "email"),
         User.user_type == "saas",
     ).first()
 
@@ -3927,7 +4208,7 @@ async def demo_login(db: Session = Depends(get_db)):
             logger.info("Demo environment not found — auto-provisioning...")
             seed_all_demo_data(db)
             user = db.query(User).filter(
-                User.email == DEMO_USER_EMAIL,
+                User.email_hash == compute_pii_hash(DEMO_USER_EMAIL, "email"),
                 User.user_type == "saas",
             ).first()
         except Exception as e:

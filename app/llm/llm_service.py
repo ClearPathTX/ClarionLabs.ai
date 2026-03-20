@@ -5,9 +5,11 @@ Handles all interactions with Anthropic's Claude API for generating
 marketing insights, campaign analysis, and AI-powered recommendations.
 """
 
+import asyncio
+import json
 import time
 from datetime import datetime
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Callable, AsyncGenerator, Union
 import httpx
 import anthropic
 from loguru import logger
@@ -102,7 +104,11 @@ class ClaudeService:
         conversation_id: Optional[int] = None,
         message_id: Optional[int] = None,
         request_type: Optional[str] = None,
-        extra_data: Optional[Dict[str, Any]] = None
+        extra_data: Optional[Dict[str, Any]] = None,
+        # Tool-use parameters
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_executor: Optional[Callable] = None,
+        max_tool_rounds: int = 5,
     ) -> str:
         """
         Generate an insight using Claude based on user query and context data.
@@ -118,6 +124,10 @@ class ClaudeService:
             message_id: Message ID if saved to conversations
             request_type: Type of request for analytics (e.g., "meta_insight_smart")
             extra_data: Additional context for tracking (campaign_ids, account_ids, etc.)
+            tools: Optional list of Anthropic tool definitions for tool-use
+            tool_executor: Optional async callback that executes tool_use blocks
+                           and returns tool_result content blocks
+            max_tool_rounds: Maximum number of tool-use rounds (safety cap)
 
         Returns:
             Claude's response as a string
@@ -171,24 +181,69 @@ class ClaudeService:
                 if user_id:
                     api_span.set_attribute("llm.user_id", str(user_id))
 
-                response = await self.client.messages.create(
+                # Build API call kwargs — only include tools if provided
+                api_kwargs = dict(
                     model=self.model,
                     max_tokens=self.max_tokens,
                     system=enhanced_system_prompt,
-                    messages=messages
+                    messages=messages,
                 )
+                if tools:
+                    api_kwargs["tools"] = tools
 
+                response = await self.client.messages.create(**api_kwargs)
+
+                # Tool-use loop: if Claude wants to call tools, execute them
+                # and re-call the API with the results
+                total_input_tokens = 0
+                total_output_tokens = 0
+                round_count = 0
+
+                while (tools and tool_executor
+                       and response.stop_reason == "tool_use"
+                       and round_count < max_tool_rounds):
+                    round_count += 1
+                    logger.info(f"Tool-use round {round_count}: Claude requested tool calls")
+
+                    # Track tokens from this round
+                    if hasattr(response, 'usage'):
+                        total_input_tokens += response.usage.input_tokens
+                        total_output_tokens += response.usage.output_tokens
+
+                    # Extract tool_use blocks and execute them
+                    tool_use_blocks = [b for b in response.content if b.type == "tool_use"]
+                    logger.info(f"Executing {len(tool_use_blocks)} tool(s): "
+                                f"{[b.name for b in tool_use_blocks]}")
+
+                    tool_results = await tool_executor(tool_use_blocks)
+
+                    # Append assistant response + tool results to conversation
+                    messages.append({"role": "assistant", "content": response.content})
+                    messages.append({"role": "user", "content": tool_results})
+
+                    # Re-call Claude with updated messages
+                    api_kwargs["messages"] = messages
+                    response = await self.client.messages.create(**api_kwargs)
+
+                # Track final round tokens
                 if hasattr(response, 'usage'):
-                    api_span.set_attribute("llm.input_tokens", response.usage.input_tokens)
-                    api_span.set_attribute("llm.output_tokens", response.usage.output_tokens)
+                    total_input_tokens += response.usage.input_tokens
+                    total_output_tokens += response.usage.output_tokens
+                    api_span.set_attribute("llm.input_tokens", total_input_tokens)
+                    api_span.set_attribute("llm.output_tokens", total_output_tokens)
                     api_span.set_attribute("llm.total_tokens",
-                                           response.usage.input_tokens + response.usage.output_tokens)
+                                           total_input_tokens + total_output_tokens)
                     api_span.set_attribute("llm.response_ms",
                                            int((time.time() - start_time) * 1000))
+                if round_count > 0:
+                    api_span.set_attribute("llm.tool_rounds", round_count)
                 api_span.set_status(Status(StatusCode.OK))
 
-            # Extract text from response
-            response_text = response.content[0].text
+            # Extract text from final response
+            response_text = ""
+            for block in response.content:
+                if getattr(block, "type", None) == "text" and hasattr(block, "text"):
+                    response_text += block.text
 
             # SECURITY: Filter output for potential system prompt leakage
             filtered_response = filter_output(response_text)
@@ -196,10 +251,10 @@ class ClaudeService:
             # Circuit breaker: record success
             cb.record_success()
 
-            # Track token usage
+            # Track token usage (aggregated across all tool-use rounds)
             TokenUsageTracker.track_usage(
-                input_tokens=response.usage.input_tokens,
-                output_tokens=response.usage.output_tokens,
+                input_tokens=total_input_tokens,
+                output_tokens=total_output_tokens,
                 model=self.model,
                 endpoint=endpoint or "/llm/unknown",
                 call_type="non_streaming",
@@ -214,7 +269,7 @@ class ClaudeService:
 
             # Quota counters — increment after confirmed successful API call
             if user_id:
-                total_tokens = response.usage.input_tokens + response.usage.output_tokens
+                total_tokens = total_input_tokens + total_output_tokens
                 LLMQuotaService.increment_query(user_id)
                 LLMQuotaService.increment_tokens(user_id, total_tokens)
 
@@ -260,10 +315,19 @@ class ClaudeService:
         conversation_id: Optional[int] = None,
         message_id: Optional[int] = None,
         request_type: Optional[str] = None,
-        extra_data: Optional[Dict[str, Any]] = None
+        extra_data: Optional[Dict[str, Any]] = None,
+        # Tool-use parameters
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_executor: Optional[Callable] = None,
+        max_tool_rounds: int = 5,
     ):
         """
         Stream an insight using Claude for real-time responses.
+
+        When tools are provided, Claude may request tool calls before generating
+        its final text response. During tool-use rounds, this method yields
+        structured dict events (type="tool_executed") so callers can emit SSE
+        events. The final text response is yielded as plain string chunks.
 
         Args:
             user_message: The user's question or request
@@ -276,9 +340,13 @@ class ClaudeService:
             message_id: Message ID if saved to conversations
             request_type: Type of request for analytics (e.g., "meta_insight_stream")
             extra_data: Additional context for tracking (campaign_ids, account_ids, etc.)
+            tools: Optional list of Anthropic tool definitions for tool-use
+            tool_executor: Optional async callback that executes tool_use blocks
+                           and returns tool_result content blocks
+            max_tool_rounds: Maximum number of tool-use rounds (safety cap)
 
         Yields:
-            Chunks of Claude's response as they arrive
+            str chunks of Claude's text response, or dict events for tool execution
         """
         start_time = time.time()
         cb = CircuitBreaker(
@@ -328,12 +396,112 @@ class ClaudeService:
                 if user_id:
                     api_span.set_attribute("llm.user_id", str(user_id))
 
-                async with self.client.messages.stream(
+                # Build API call kwargs — only include tools if provided
+                api_kwargs = dict(
                     model=self.model,
                     max_tokens=self.max_tokens,
                     system=enhanced_system_prompt,
-                    messages=messages
-                ) as stream:
+                    messages=messages,
+                )
+                if tools:
+                    api_kwargs["tools"] = tools
+
+                total_input_tokens = 0
+                total_output_tokens = 0
+                round_count = 0
+
+                # Tool-use loop: handle intermediate tool calls before final stream
+                if tools and tool_executor:
+                    # First, do a non-streaming call to check if Claude wants tools
+                    response = await self.client.messages.create(**api_kwargs)
+
+                    while (response.stop_reason == "tool_use"
+                           and round_count < max_tool_rounds):
+                        round_count += 1
+                        logger.info(f"Stream tool-use round {round_count}: "
+                                    f"Claude requested tool calls")
+
+                        if hasattr(response, 'usage'):
+                            total_input_tokens += response.usage.input_tokens
+                            total_output_tokens += response.usage.output_tokens
+
+                        # Extract and execute tool calls
+                        tool_use_blocks = [b for b in response.content
+                                           if b.type == "tool_use"]
+                        tool_names = [b.name for b in tool_use_blocks]
+                        logger.info(f"Executing {len(tool_use_blocks)} tool(s): "
+                                    f"{tool_names}")
+
+                        # Yield tool execution events for SSE
+                        for name in tool_names:
+                            yield {
+                                "type": "tool_executed",
+                                "tool": name,
+                            }
+
+                        tool_results = await tool_executor(tool_use_blocks)
+
+                        # Append to conversation
+                        messages.append({"role": "assistant",
+                                         "content": response.content})
+                        messages.append({"role": "user",
+                                         "content": tool_results})
+                        api_kwargs["messages"] = messages
+
+                        # Re-call to see if more tools needed or ready for text
+                        response = await self.client.messages.create(**api_kwargs)
+
+                    # If the final non-streaming response is end_turn (no more tools),
+                    # track its tokens and yield the text directly
+                    if response.stop_reason != "tool_use":
+                        if hasattr(response, 'usage'):
+                            total_input_tokens += response.usage.input_tokens
+                            total_output_tokens += response.usage.output_tokens
+
+                        # Yield final text from the non-streaming response
+                        for block in response.content:
+                            if hasattr(block, "text") and block.text:
+                                yield block.text
+
+                        # Record OTel + token tracking
+                        api_span.set_attribute("llm.input_tokens", total_input_tokens)
+                        api_span.set_attribute("llm.output_tokens", total_output_tokens)
+                        api_span.set_attribute("llm.total_tokens",
+                                               total_input_tokens + total_output_tokens)
+                        api_span.set_attribute("llm.response_ms",
+                                               int((time.time() - start_time) * 1000))
+                        api_span.set_attribute("llm.tool_rounds", round_count)
+                        api_span.set_status(Status(StatusCode.OK))
+
+                        TokenUsageTracker.track_usage(
+                            input_tokens=total_input_tokens,
+                            output_tokens=total_output_tokens,
+                            model=self.model,
+                            endpoint=endpoint or "/llm/unknown",
+                            call_type="streaming_with_tools",
+                            user_id=user_id,
+                            organization_id=organization_id,
+                            conversation_id=conversation_id,
+                            message_id=message_id,
+                            request_type=request_type,
+                            response_time_ms=int((time.time() - start_time) * 1000),
+                            extra_data=extra_data
+                        )
+
+                        if user_id:
+                            total_tokens = total_input_tokens + total_output_tokens
+                            LLMQuotaService.increment_query(user_id)
+                            LLMQuotaService.increment_tokens(user_id, total_tokens)
+
+                        # Skip the normal streaming path below
+                        api_span.set_status(Status(StatusCode.OK))
+                        cb.record_success()
+                        logger.info(f"Tool-use streaming completed "
+                                    f"({round_count} tool rounds)")
+                        return
+
+                # Normal streaming path (no tools, or tools=None)
+                async with self.client.messages.stream(**api_kwargs) as stream:
                     # Yield text chunks as they arrive
                     async for text in stream.text_stream:
                         yield text

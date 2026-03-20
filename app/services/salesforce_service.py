@@ -198,7 +198,8 @@ async def find_or_query_salesforce_lead_id(
     # Query Salesforce by phone number + facility for precise matching
     phone_variants = normalize_phone_number(lead.phone_number)
     facility_name = getattr(lead, 'facility_name', None)
-    logger.info(f"Querying Salesforce for lead {lead.id} by phone: {phone_variants}, facility: {facility_name}")
+    from app.core.pii_masking import mask_phone
+    logger.info(f"Querying Salesforce for lead {lead.id} by phone: {mask_phone(lead.phone_number)}, facility: {facility_name}")
 
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
@@ -255,7 +256,7 @@ async def find_or_query_salesforce_lead_id(
                 records = data.get("records", [])
 
                 if not records:
-                    logger.info(f"No Salesforce Lead found for phone {lead.phone_number}")
+                    logger.info(f"No Salesforce Lead found for lead {lead.id}")
                     return None
 
                 sf_lead_id = records[0]["Id"]

@@ -125,6 +125,10 @@ async def refresh_meta_token(connection: OrganizationOAuthConnection, db: Sessio
             db.commit()
 
             logger.info(f"Meta token refreshed for connection {connection.id}, expires in {expires_in}s")
+
+            # Refresh page tokens for any connected pages
+            await _refresh_meta_page_tokens(connection.id, new_token, db)
+
             return new_token
 
     except TokenRefreshError:
@@ -132,6 +136,64 @@ async def refresh_meta_token(connection: OrganizationOAuthConnection, db: Sessio
     except Exception as e:
         logger.error(f"Meta token refresh error: {e}")
         raise TokenRefreshError(f"Network error: {e}")
+
+
+async def _refresh_meta_page_tokens(
+    connection_id: str, user_token: str, db: Session
+) -> None:
+    """Refresh page access tokens for all pages linked to a Meta OAuth connection.
+
+    Page tokens derived from long-lived user tokens are also long-lived.
+    When we refresh the user token, we re-fetch /me/accounts to get updated
+    page tokens and store them on OrganizationMetaPage records.
+    """
+    from app.models.sqlalchemy_models import OrganizationMetaPage
+
+    pages = (
+        db.query(OrganizationMetaPage)
+        .filter(
+            OrganizationMetaPage.oauth_connection_id == connection_id,
+            OrganizationMetaPage.is_active.is_(True),
+        )
+        .all()
+    )
+
+    if not pages:
+        return
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.get(
+                "https://graph.facebook.com/v21.0/me/accounts",
+                params={
+                    "access_token": user_token,
+                    "fields": "id,name,access_token",
+                    "limit": 200,
+                },
+            )
+
+            if response.status_code != 200:
+                logger.warning(f"Failed to refresh page tokens for connection {connection_id}: {response.text}")
+                return
+
+            data = response.json()
+            page_map = {p["id"]: p for p in data.get("data", [])}
+
+            updated = 0
+            for page_record in pages:
+                page_data = page_map.get(page_record.page_id)
+                if page_data and page_data.get("access_token"):
+                    page_record.set_page_access_token(page_data["access_token"])
+                    if page_data.get("name"):
+                        page_record.page_name = page_data["name"]
+                    updated += 1
+
+            if updated:
+                db.commit()
+                logger.info(f"Refreshed {updated} page tokens for connection {connection_id}")
+
+    except Exception as e:
+        logger.error(f"Error refreshing page tokens for connection {connection_id}: {e}")
 
 
 async def refresh_salesforce_token(connection: OrganizationOAuthConnection, db: Session) -> str:

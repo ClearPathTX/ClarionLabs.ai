@@ -455,21 +455,24 @@ def _email_digest_to_admins(db, org_id, org_name, digest_text, digest_data):
     """Email the digest to org admins."""
     try:
         from app.services.email_service import EmailService
+        from app.models.sqlalchemy_models import User, OrganizationMember
 
         email_service = EmailService()
 
-        # Get admin emails
-        admin_rows = db.execute(text("""
-            SELECT u.email, u.full_name
-            FROM organization_members om
-            JOIN users u ON u.id = om.user_id
-            WHERE om.organization_id = :org_id
-              AND om.role IN ('owner', 'admin')
-              AND u.email IS NOT NULL
-        """), {"org_id": org_id}).fetchall()
+        # Get admin users via ORM so EncryptedString auto-decrypts
+        admin_member_ids = db.query(OrganizationMember.user_id).filter(
+            OrganizationMember.organization_id == org_id,
+            OrganizationMember.role.in_(['owner', 'admin']),
+        )
+        admin_users = db.query(User).filter(
+            User.id.in_(admin_member_ids),
+            User.email.isnot(None),
+        ).all()
 
-        if not admin_rows:
+        if not admin_users:
             return
+
+        admin_rows = [(u.email, u.full_name) for u in admin_users]
 
         # Build summary_data for the email template
         total_spend = 0
@@ -532,9 +535,11 @@ def _email_digest_to_admins(db, org_id, org_name, digest_text, digest_data):
                     user_name=name or "Team",
                     summary_data=summary_for_email,
                 )
-                logger.info(f"Digest email sent to {email} for {org_name}")
+                from app.core.pii_masking import mask_email
+                logger.info(f"Digest email sent to {mask_email(email)} for {org_name}")
             except Exception as e:
-                logger.warning(f"Failed to send digest email to {email}: {e}")
+                from app.core.pii_masking import mask_email
+                logger.warning(f"Failed to send digest email to {mask_email(email)}: {e}")
 
     except Exception as e:
         logger.warning(f"Email digest delivery failed for {org_name}: {e}")

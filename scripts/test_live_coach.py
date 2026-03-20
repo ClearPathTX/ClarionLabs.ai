@@ -8,18 +8,24 @@ Usage:
 
 Before running:
     1. Open http://localhost:3002/live-coach in your browser (logged in)
-    2. Run this script — watch coaching cards appear in real time
+    2. Open http://localhost:3002/home (or any other page) in a SECOND tab
+       so the CtmPhoneWidget WebSocket connects and registers your agent_id
+    3. Run this script — watch coaching cards appear in real time
 """
 
 import time
+import sys
 import requests
 
 BASE_URL = "http://localhost:8000/live-coach"
 
+# CTM webhook secret — must match CTM_WEBHOOK_SECRET in .env
+CTM_WEBHOOK_SECRET = "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2"
+
 # Simulated CTM call payload
 CALL_ID = "TEST-CALL-001"
 CALLER_NUMBER = "+13105551234"   # Change to a real lead phone number in your DB to test lead lookup
-TRACKING_NUMBER = "+13105559999"  # Change to a rep's actual ctm_queue_number to test routing
+TRACKING_NUMBER = "+13105559999"
 
 CONVERSATION = [
     # (speaker, text, pause_before_seconds)
@@ -51,14 +57,51 @@ CONVERSATION = [
     ("caller", "Maybe. I can try to get him on the phone. Would today work?", 1),
 ]
 
-def fire_call_start():
-    print(f"\n📞 Firing call-start webhook (call_id={CALL_ID})...")
-    r = requests.post(f"{BASE_URL}/webhook/call-start", json={
-        "id": CALL_ID,
-        "caller_number": CALLER_NUMBER,
-        "called_number": TRACKING_NUMBER,
-        "tracking_number": TRACKING_NUMBER,
-    })
+
+def check_status():
+    r = requests.get(f"{BASE_URL}/status")
+    data = r.json()
+    print(f"\n📊 Status: {data['active_reps']} reps connected, {data['active_calls']} active calls")
+    return data
+
+
+def get_agent_id():
+    """
+    Pull connected agent_ids from /status.
+    Returns the agent_id to use for the test call, or None if none connected.
+    """
+    data = check_status()
+    agent_ids = data.get("connected_agent_ids", [])
+
+    if not agent_ids:
+        print("\n❌ No reps connected via WebSocket.")
+        print("   Open http://localhost:3002/home in a browser tab (while logged in) and try again.")
+        return None
+
+    if len(agent_ids) == 1:
+        agent_id = agent_ids[0]
+        print(f"   ✅ Using agent_id: {agent_id}")
+        return agent_id
+
+    # Multiple reps connected — let user pick
+    print(f"\n   Multiple reps connected: {agent_ids}")
+    agent_id = agent_ids[0]
+    print(f"   Using first: {agent_id}")
+    return agent_id
+
+
+def fire_call_start(agent_id: str):
+    print(f"\n📞 Firing call-start webhook (call_id={CALL_ID}, agent_id={agent_id})...")
+    r = requests.post(
+        f"{BASE_URL}/webhook/call-start?secret={CTM_WEBHOOK_SECRET}",
+        json={
+            "id": CALL_ID,
+            "caller_number": CALLER_NUMBER,
+            "called_number": TRACKING_NUMBER,
+            "tracking_number": TRACKING_NUMBER,
+            "agent_id": agent_id,
+        },
+    )
     print(f"   → {r.status_code} {r.json()}")
 
 
@@ -78,31 +121,32 @@ def fire_transcription(speaker: str, text: str):
 
 def fire_call_end(duration: int):
     print(f"\n📵 Firing call-end webhook (duration={duration}s)...")
-    r = requests.post(f"{BASE_URL}/webhook/call-end", json={
-        "id": CALL_ID,
-        "duration": duration,
-    })
+    r = requests.post(
+        f"{BASE_URL}/webhook/call-end?secret={CTM_WEBHOOK_SECRET}",
+        json={
+            "id": CALL_ID,
+            "duration": duration,
+        },
+    )
     print(f"   → {r.status_code} {r.json()}")
-
-
-def check_status():
-    r = requests.get(f"{BASE_URL}/status")
-    data = r.json()
-    print(f"\n📊 Status: {data['active_reps']} reps connected, {data['active_calls']} active calls")
-    return data
 
 
 if __name__ == "__main__":
     print("=" * 60)
     print("  Live Call Coach — Test Simulation")
     print("=" * 60)
-    print("\n⚠️  Make sure you have http://localhost:3002/live-coach open in your browser!\n")
-    input("Press Enter when ready to start the simulation...")
+    print("\n⚠️  Before running, make sure you have:")
+    print("   Tab 1: http://localhost:3002/live-coach  (coaching display)")
+    print("   Tab 2: http://localhost:3002/home        (CTM widget — registers your agent_id)\n")
+    input("Press Enter when both tabs are open and logged in...")
 
-    check_status()
+    # Auto-discover connected agent_id
+    agent_id = get_agent_id()
+    if not agent_id:
+        sys.exit(1)
 
-    # Fire call start
-    fire_call_start()
+    # Fire call start — includes agent_id so backend routes immediately (no CTM API lookup)
+    fire_call_start(agent_id)
     time.sleep(1.5)
 
     # Fire each conversation turn
@@ -113,13 +157,11 @@ if __name__ == "__main__":
         total_time += pause
         fire_transcription(speaker, text)
 
-    # Small gap before ending
     time.sleep(2)
     total_time += 2
 
-    # Fire call end
     fire_call_end(duration=total_time + 30)
 
     print("\n✅ Simulation complete!")
-    print("   Check the browser — you should see coaching cards and the full transcript.")
+    print("   Check Tab 1 (/live-coach) — you should see coaching cards and the full transcript.")
     check_status()

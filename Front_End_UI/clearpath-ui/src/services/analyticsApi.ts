@@ -12,12 +12,12 @@ export interface KPIData {
 }
 
 export interface KPIResponse {
-  leads: KPIData
-  vob: KPIData
-  admissions: KPIData
+  conversions: KPIData
+  impressions: KPIData
+  clicks: KPIData
+  ctr: KPIData
   cost_per_conversion: KPIData
   roas: KPIData
-  click_to_lead_rate: KPIData
 }
 
 export interface CampaignSummary {

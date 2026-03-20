@@ -102,11 +102,9 @@ def _normalize_phone(phone: str) -> str:
 def _send_inbound_notifications(db: Session, messages_info: list):
     """Send email + in-app notifications for new inbound messages."""
     domain = getattr(settings, "INBOUND_MESSAGE_NOTIFY_DOMAIN", "clearpathtx.com")
-    recipients = (
-        db.query(User)
-        .filter(User.is_active == True, User.email.like(f"%@{domain}"))
-        .all()
-    )
+    # Email is encrypted — fetch active users and filter by domain in Python
+    all_active = db.query(User).filter(User.is_active == True).all()
+    recipients = [u for u in all_active if u.email and u.email.endswith(f"@{domain}")]
     if not recipients:
         return
 
@@ -181,7 +179,7 @@ def _send_inbound_notifications(db: Session, messages_info: list):
                     body_text=f"{lead_name} ({lead_phone}) replied: {content}\n\nView: {conversation_url}",
                 )
             except Exception as e:
-                logger.error(f"Failed to notify {user.email} about lead {lead_id}: {e}")
+                logger.error(f"Failed to notify user_id={user.id} about lead {lead_id}: {e}")
 
         try:
             db.commit()
@@ -246,13 +244,16 @@ def receive_inbound_messages(
                 continue
             seen_in_batch.add(batch_key)
 
-            # Find lead by phone number
+            # Find lead by phone hash
+            from app.core.pii_encryption import compute_pii_hash
+            phone_hash = compute_pii_hash(phone_clean, "phone")
+            raw_hash = compute_pii_hash(msg.phone_number, "phone")
             lead = (
                 db.query(PowerDialerLead)
                 .filter(
                     or_(
-                        PowerDialerLead.phone_number == phone_clean,
-                        PowerDialerLead.phone_raw == msg.phone_number,
+                        PowerDialerLead.phone_number_hash == phone_hash,
+                        PowerDialerLead.phone_raw_hash == raw_hash,
                     )
                 )
                 .order_by(PowerDialerLead.created_at.desc())
@@ -260,7 +261,8 @@ def receive_inbound_messages(
             )
 
             if not lead:
-                logger.warning(f"No lead found for phone {msg.phone_number} (cleaned: {phone_clean})")
+                from app.core.pii_masking import mask_phone
+                logger.warning(f"No lead found for phone {mask_phone(msg.phone_number)}")
                 continue
 
             # Deduplication: check for existing message within 5s window

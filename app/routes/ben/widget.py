@@ -24,6 +24,7 @@ from app.models.sqlalchemy_models import (
 )
 from app.services.stedi_service import stedi_service
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.core.pii_encryption import compute_pii_hash
 
 router = APIRouter(tags=["B.E.N. - Widget"])
 
@@ -84,11 +85,14 @@ async def widget_verify_eligibility(
         except ValueError:
             raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD")
 
-        # Look for existing patient by name + DOB
+        # Look for existing patient by name hash + DOB hash
+        fn_hash = compute_pii_hash(request.first_name.strip(), "name")
+        ln_hash = compute_pii_hash(request.last_name.strip(), "name")
+        dob_hash = compute_pii_hash(str(dob), "default")
         existing_patient = db.query(BenPatient).filter(
-            BenPatient.first_name.ilike(request.first_name.strip()),
-            BenPatient.last_name.ilike(request.last_name.strip()),
-            BenPatient.date_of_birth == dob,
+            BenPatient.first_name_hash == fn_hash,
+            BenPatient.last_name_hash == ln_hash,
+            BenPatient.dob_hash == dob_hash,
         ).first()
 
         if existing_patient:
@@ -102,6 +106,10 @@ async def widget_verify_eligibility(
                 last_name=request.last_name.strip().title(),
                 date_of_birth=dob,
                 phone=request.phone,
+                first_name_hash=compute_pii_hash(request.first_name.strip(), "name"),
+                last_name_hash=compute_pii_hash(request.last_name.strip(), "name"),
+                dob_hash=compute_pii_hash(str(dob), "default"),
+                phone_hash=compute_pii_hash(request.phone, "phone") if request.phone else None,
             )
             db.add(patient)
             db.flush()
@@ -132,6 +140,7 @@ async def widget_verify_eligibility(
                 payer_name=request.payer_name,
                 member_id=request.member_id,
                 is_primary=True,
+                member_id_hash=compute_pii_hash(request.member_id, "default"),
             )
             db.add(policy)
             db.flush()

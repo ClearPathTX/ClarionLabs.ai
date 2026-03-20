@@ -21,6 +21,7 @@ from sqlalchemy import func, desc, and_, or_, Integer, text
 from sqlalchemy.sql.expression import cast
 from sqlalchemy.orm import Session
 
+from app.core.pii_encryption import decrypt_pii
 from app.db.session import get_db, get_unscoped_session
 from app.models.sqlalchemy_models import LeadMessage, PowerDialerLead
 from app.models.messenger_schemas import (
@@ -263,13 +264,22 @@ async def list_messenger_conversations(
         query = query.filter(PowerDialerLead.facility_name == facility_name)
 
     if search:
-        search_term = f"%{search}%"
-        query = query.filter(
-            or_(
-                PowerDialerLead.full_name.ilike(search_term),
-                PowerDialerLead.phone_number.ilike(search_term),
-            )
-        )
+        from app.core.pii_encryption import compute_pii_hash
+        digits_only = ''.join(filter(str.isdigit, search))
+        phone_hash = compute_pii_hash(digits_only, "phone") if len(digits_only) >= 7 else None
+        if phone_hash:
+            query = query.filter(PowerDialerLead.phone_number_hash == phone_hash)
+        else:
+            # Name search: load org leads, decrypt-and-filter, constrain by IDs
+            org_leads = db.query(PowerDialerLead).filter(
+                PowerDialerLead.organization_id == org_id
+            ).all()
+            search_lower = search.strip().lower()
+            matching_ids = [
+                l.id for l in org_leads
+                if l.full_name and search_lower in l.full_name.lower()
+            ]
+            query = query.filter(PowerDialerLead.id.in_(matching_ids) if matching_ids else PowerDialerLead.id == -1)
 
     if has_unread:
         query = query.filter(unread_count_subq.c.unread_count > 0)
@@ -572,8 +582,28 @@ async def list_messenger_leads(
         params["facility_name"] = facility_name
 
     if search:
-        where_clauses.append("(p.full_name ILIKE :search OR p.phone_number ILIKE :search)")
-        params["search"] = f"%{search}%"
+        from app.core.pii_encryption import compute_pii_hash
+        digits_only = ''.join(filter(str.isdigit, search))
+        phone_hash = compute_pii_hash(digits_only, "phone") if len(digits_only) >= 7 else None
+        if phone_hash:
+            where_clauses.append("p.phone_number_hash = :phone_hash")
+            params["phone_hash"] = phone_hash
+        else:
+            # For raw SQL name search, we must fall back to loading and filtering
+            # Get matching lead IDs from app-level decrypt
+            _org_leads = db.query(PowerDialerLead).filter(
+                PowerDialerLead.organization_id == org_id
+            ).all()
+            _search_lower = search.strip().lower()
+            _matching_ids = [
+                l.id for l in _org_leads
+                if l.full_name and _search_lower in l.full_name.lower()
+            ]
+            if _matching_ids:
+                id_list = ",".join(str(i) for i in _matching_ids)
+                where_clauses.append(f"p.id IN ({id_list})")
+            else:
+                where_clauses.append("1=0")  # No matches
 
     # Only show leads that have messenger messages OR a PSID
     where_clauses.append(
@@ -706,8 +736,8 @@ async def list_messenger_leads(
         conv = ConversationSummary(
             lead=ConversationLead(
                 id=row[0],
-                full_name=row[1],
-                phone_number=row[2],
+                full_name=decrypt_pii(row[1]) if row[1] else None,
+                phone_number=decrypt_pii(row[2]) if row[2] else None,
                 facility_name=row[3],
                 dialer_status=row[4],
                 created_at=row[5],

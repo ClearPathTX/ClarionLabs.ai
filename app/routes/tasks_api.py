@@ -475,14 +475,12 @@ async def get_team_members(
     ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get all team members who can be assigned tasks"""
-    # Get the domain from current user's email
+    # Get the domain from current user's email (decrypted via ORM)
     current_domain = current_user.email.split('@')[-1] if current_user.email else ''
 
-    # Only show users from the same domain (e.g., @clearpathtx.com)
-    users = db.query(User).filter(
-        User.is_active == True,
-        User.email.ilike(f'%@{current_domain}')
-    ).all()
+    # Email is encrypted — fetch active users, filter by domain in Python
+    all_active = db.query(User).filter(User.is_active == True).all()
+    users = [u for u in all_active if u.email and u.email.endswith(f"@{current_domain}")]
 
     return [
         {
@@ -1171,10 +1169,10 @@ async def sync_fireflies_transcripts(
 
     except FirefliesError as e:
         # Use user-friendly message from custom exception
-        logger.error(f"Fireflies error in sync for user {current_user.email}: {e.technical_msg}")
+        logger.error(f"Fireflies error in sync for user_id={current_user.id}: {e.technical_msg}")
         raise HTTPException(status_code=400, detail=e.user_msg)
     except Exception as e:
-        logger.error(f"Unexpected error in Fireflies sync for user {current_user.email}: {e}")
+        logger.error(f"Unexpected error in Fireflies sync for user_id={current_user.id}: {e}")
         raise HTTPException(status_code=500, detail=f"An unexpected error occurred during sync. Please try again later.")
 
 

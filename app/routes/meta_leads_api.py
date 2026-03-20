@@ -12,7 +12,8 @@ The Meta app webhook was never verified/activated — polling is the sole ingest
 import os
 import re
 import httpx
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from typing import List, Optional, Dict, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, BackgroundTasks
@@ -492,6 +493,8 @@ async def bulk_sync_all_leads(
                     auto_queue = has_auto_queue_insurance(lead_form_responses)
 
                     # Create lead
+                    from app.core.pii_encryption import compute_pii_hash
+                    raw_phone = field_data.get("phone_number") or field_data.get("phone")
                     new_lead = PowerDialerLead(
                         organization_id=sync_org_id,
                         meta_lead_id=lead_id,
@@ -503,7 +506,7 @@ async def bulk_sync_all_leads(
                         form_name=form_name,
                         full_name=full_name or None,
                         phone_number=phone,
-                        phone_raw=field_data.get("phone_number") or field_data.get("phone"),
+                        phone_raw=raw_phone,
                         state=normalize_state(field_data.get("state")),
                         created_time=parse_iso_datetime(lead_data.get("created_time")),
                         platform=lead_data.get("platform", "fb"),
@@ -517,6 +520,8 @@ async def bulk_sync_all_leads(
                         form_responses=lead_form_responses,
                         is_duplicate=False,
                         keep_in_dialer=auto_queue,
+                        phone_number_hash=compute_pii_hash(phone, "phone"),
+                        phone_raw_hash=compute_pii_hash(raw_phone, "phone") if raw_phone else None,
                     )
 
                     # Use savepoint so a duplicate doesn't roll back the entire batch
@@ -561,9 +566,6 @@ async def bulk_sync_all_leads(
                         # Queue welcome message for new lead
                         send_welcome_message.delay(
                             lead_id=new_lead.id,
-                            phone_number=new_lead.phone_number,
-                            full_name=new_lead.full_name,
-                            facility_name=new_lead.facility_name,
                             organization_id=sync_org_id,
                         )
                     except Exception as e:
@@ -1126,16 +1128,29 @@ def normalize_state(state: Optional[str]) -> Optional[str]:
 
 
 def parse_iso_datetime(dt_str: Optional[str]) -> Optional[datetime]:
-    """Parse ISO datetime string"""
+    """Parse ISO datetime string and convert to US/Pacific time.
+
+    Meta returns created_time in UTC. We store it in Pacific so that
+    day-level reporting matches the Meta Ads dashboard (which uses the
+    ad-account timezone, typically US/Pacific for our clients).
+
+    Uses zoneinfo for proper PST/PDT handling (UTC-8 in winter, UTC-7 in summer).
+    """
+    PACIFIC = ZoneInfo("America/Los_Angeles")
+
     if not dt_str:
-        return datetime.utcnow()
+        return datetime.now(PACIFIC)
 
     try:
         # Handle various ISO formats
         dt_str = dt_str.replace("Z", "+00:00")
-        return datetime.fromisoformat(dt_str)
-    except:
-        return datetime.utcnow()
+        dt_utc = datetime.fromisoformat(dt_str)
+        if dt_utc.tzinfo is None:
+            dt_utc = dt_utc.replace(tzinfo=timezone.utc)
+        # Convert to Pacific time
+        return dt_utc.astimezone(PACIFIC)
+    except Exception:
+        return datetime.now(PACIFIC)
 
 
 def determine_facility_from_form(form_name: str, page_id: str, page_name: Optional[str] = None) -> str:

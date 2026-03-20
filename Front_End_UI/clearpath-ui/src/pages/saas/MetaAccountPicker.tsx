@@ -4,7 +4,7 @@ import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
 import { Badge } from '../../components/ui/Badge'
 import { saasApi } from '../../services/saasApi'
-import type { MetaAdAccount } from '../../services/saasApi'
+import type { MetaAdAccount, MetaBusiness } from '../../services/saasApi'
 import {
   CheckCircle2,
   Building2,
@@ -20,6 +20,7 @@ export const MetaAccountPicker = () => {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const [accounts, setAccounts] = useState<MetaAdAccount[]>([])
+  const [businesses, setBusinesses] = useState<MetaBusiness[]>([])
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -38,6 +39,7 @@ export const MetaAccountPicker = () => {
       setError(null)
       const data = await saasApi.getMetaAdAccounts(connectionId)
       setAccounts(data.accounts)
+      setBusinesses(data.businesses || [])
       // Pre-select active accounts if any were previously selected
       const preSelected = data.accounts
         .filter(a => a.is_selected)
@@ -83,7 +85,10 @@ export const MetaAccountPicker = () => {
 
     try {
       await saasApi.selectMetaAdAccounts(Array.from(selectedIds), connectionId)
-      navigate('/saas/connections?success=meta_account_selected')
+      // Chain into page selection for lead retrieval
+      const params = new URLSearchParams()
+      if (connectionId) params.set('connection_id', connectionId)
+      navigate(`/saas/meta-pages${params.toString() ? '?' + params.toString() : ''}`)
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to select accounts'
       setError(message)
@@ -103,6 +108,63 @@ export const MetaAccountPicker = () => {
   }
 
   const allSelected = activeAccounts.length > 0 && selectedIds.size === activeAccounts.length
+
+  // Group accounts by Business Manager
+  const getAccountsForBusiness = (bmId: string) =>
+    accounts.filter(a => a.business_id === bmId)
+  const standaloneAccounts = accounts.filter(a => !a.business_id)
+  const hasGrouping = businesses.length > 0
+
+  const renderAccountCard = (account: MetaAdAccount) => {
+    const isSelected = selectedIds.has(account.id)
+    const isActive = account.status === 'active'
+    return (
+      <Card
+        key={account.id}
+        className={`p-4 transition-all ${
+          isActive ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'
+        } ${
+          isSelected
+            ? 'ring-2 ring-cyan-500 bg-cyan-500/10'
+            : isActive ? 'hover:bg-navy-700/50' : ''
+        }`}
+        onClick={() => isActive && toggleAccount(account.id)}
+      >
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-4">
+            <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${
+              isSelected
+                ? 'bg-cyan-500/20'
+                : 'bg-navy-700'
+            }`}>
+              {isSelected ? (
+                <CheckCircle2 className="w-5 h-5 text-cyan-400" />
+              ) : (
+                <Building2 className="w-5 h-5 text-gray-400" />
+              )}
+            </div>
+            <div>
+              <h3 className="font-medium text-white">{account.name}</h3>
+              <div className="flex items-center gap-2 text-sm text-gray-400">
+                {account.currency && (
+                  <span>{account.currency}</span>
+                )}
+                <span className="text-gray-500">
+                  ID: {account.id.replace('act_', '')}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Badge variant={account.status === 'active' ? 'success' : 'default'}>
+              {account.status}
+            </Badge>
+          </div>
+        </div>
+      </Card>
+    )
+  }
 
   return (
     <div className="min-h-screen bg-navy-900">
@@ -173,64 +235,61 @@ export const MetaAccountPicker = () => {
               </div>
             )}
 
-            {/* Account List */}
-            <div className="space-y-3 mb-8">
-              {accounts.map(account => {
-                const isSelected = selectedIds.has(account.id)
-                const isActive = account.status === 'active'
-                return (
-                  <Card
-                    key={account.id}
-                    className={`p-4 transition-all ${
-                      isActive ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'
-                    } ${
-                      isSelected
-                        ? 'ring-2 ring-cyan-500 bg-cyan-500/10'
-                        : isActive ? 'hover:bg-navy-700/50' : ''
-                    }`}
-                    onClick={() => isActive && toggleAccount(account.id)}
-                  >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-4">
-                        <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${
-                          isSelected
-                            ? 'bg-cyan-500/20'
-                            : 'bg-navy-700'
-                        }`}>
-                          {isSelected ? (
-                            <CheckCircle2 className="w-5 h-5 text-cyan-400" />
-                          ) : (
-                            <Building2 className="w-5 h-5 text-gray-400" />
-                          )}
+            {/* Account List — grouped by Business Manager */}
+            <div className="space-y-6 mb-8">
+              {hasGrouping ? (
+                <>
+                  {/* Business Manager groups */}
+                  {businesses.map(biz => {
+                    const bmAccounts = getAccountsForBusiness(biz.id)
+                    if (bmAccounts.length === 0) return null
+                    return (
+                      <div key={biz.id}>
+                        {/* BM header */}
+                        <div className="flex items-center gap-2.5 mb-3 px-1">
+                          <span className="px-2.5 py-1 rounded text-[11px] font-semibold bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+                            Business Manager
+                          </span>
+                          <span className="text-sm font-medium text-gray-200">
+                            {biz.name}
+                          </span>
+                          <span className="text-xs text-gray-600 ml-auto">
+                            {bmAccounts.length} account{bmAccounts.length !== 1 ? 's' : ''}
+                          </span>
                         </div>
-                        <div>
-                          <h3 className="font-medium text-white">{account.name}</h3>
-                          <div className="flex items-center gap-2 text-sm text-gray-400">
-                            {account.business_name && (
-                              <span>{account.business_name}</span>
-                            )}
-                            {account.currency && (
-                              <>
-                                {account.business_name && <span>•</span>}
-                                <span>{account.currency}</span>
-                              </>
-                            )}
-                            <span className="text-gray-500">
-                              ID: {account.id.replace('act_', '')}
-                            </span>
-                          </div>
+                        <div className="space-y-3 ml-3 pl-3 border-l-2 border-indigo-500/20">
+                          {bmAccounts.map(renderAccountCard)}
                         </div>
                       </div>
+                    )
+                  })}
 
-                      <div className="flex items-center gap-2">
-                        <Badge variant={account.status === 'active' ? 'success' : 'default'}>
-                          {account.status}
-                        </Badge>
+                  {/* Standalone accounts */}
+                  {standaloneAccounts.length > 0 && (
+                    <div>
+                      <div className="flex items-center gap-2.5 mb-3 px-1">
+                        <span className="px-2.5 py-1 rounded text-[11px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                          Standalone
+                        </span>
+                        <span className="text-sm font-medium text-gray-200">
+                          Direct access accounts
+                        </span>
+                        <span className="text-xs text-gray-600 ml-auto">
+                          {standaloneAccounts.length} account{standaloneAccounts.length !== 1 ? 's' : ''}
+                        </span>
+                      </div>
+                      <div className="space-y-3 ml-3 pl-3 border-l-2 border-emerald-500/20">
+                        {standaloneAccounts.map(renderAccountCard)}
                       </div>
                     </div>
-                  </Card>
-                )
-              })}
+                  )}
+                </>
+              ) : (
+                /* No BMs found — flat list (backwards compat) */
+                <div className="space-y-3">
+                  {accounts.map(renderAccountCard)}
+                </div>
+              )}
             </div>
 
             {/* Action Buttons */}
@@ -238,9 +297,13 @@ export const MetaAccountPicker = () => {
               <Button
                 variant="tertiary"
                 className="flex-1"
-                onClick={() => navigate('/saas/connections')}
+                onClick={() => {
+                  const params = new URLSearchParams()
+                  if (connectionId) params.set('connection_id', connectionId)
+                  navigate(`/saas/meta-pages${params.toString() ? '?' + params.toString() : ''}`)
+                }}
               >
-                Skip for now
+                Skip to Page Selection
               </Button>
               <Button
                 variant="glow"
