@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
-from app.core.security import get_api_key
+from app.core.security import get_api_key, get_api_key_audited
 from app.db.session import get_db
 from app.utils.data_validator import DataValidator, validate_campaign_report
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
@@ -40,7 +40,7 @@ class TableMetadataResponse(BaseModel):
 @router.get("/tables/{table_name}/metadata", response_model=TableMetadataResponse)
 async def get_table_metadata(
     table_name: str,
-    api_key: str = Depends(get_api_key),
+    api_key: str = Depends(get_api_key_audited),
     db: Session = Depends(get_db)
 ):
     """
@@ -67,7 +67,7 @@ async def get_table_metadata(
 @router.post("/validate-metrics")
 async def validate_metrics(
     request: ValidationRequest,
-    api_key: str = Depends(get_api_key),
+    api_key: str = Depends(get_api_key_audited),
     db: Session = Depends(get_db)
 ):
     """
@@ -114,7 +114,7 @@ async def validate_campaign(
     start_date: str = Query(..., description="Start date (YYYY-MM-DD)"),
     end_date: str = Query(..., description="End date (YYYY-MM-DD)"),
     format: str = Query("json", description="Output format: json or markdown"),
-    api_key: str = Depends(get_api_key),
+    api_key: str = Depends(get_api_key_audited),
     db: Session = Depends(get_db)
 ):
     """
@@ -156,7 +156,7 @@ async def verify_aggregation(
     metric: str = Query(..., description="Metric to aggregate (e.g., clicks, conversions)"),
     expected_value: float = Query(..., description="Expected aggregation result"),
     tolerance: float = Query(0.01, description="Acceptable difference percentage (default 1%)"),
-    api_key: str = Depends(get_api_key),
+    api_key: str = Depends(get_api_key_audited),
     db: Session = Depends(get_db)
 ):
     """
@@ -200,7 +200,7 @@ async def verify_aggregation(
 async def get_data_quality_report(
     start_date: Optional[str] = Query(None, description="Start date (YYYY-MM-DD)"),
     end_date: Optional[str] = Query(None, description="End date (YYYY-MM-DD)"),
-    api_key: str = Depends(get_api_key),
+    api_key: str = Depends(get_api_key_audited),
     db: Session = Depends(get_db)
 ):
     """

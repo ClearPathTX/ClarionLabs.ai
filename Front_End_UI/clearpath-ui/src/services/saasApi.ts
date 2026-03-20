@@ -1392,6 +1392,53 @@ class SaaSApiService {
   }
 
   // ===========================================================================
+  // Audit Trail (HIPAA)
+  // ===========================================================================
+
+  async getAuditLogs(params: {
+    date_from: string; date_to: string;
+    action?: string; resource_type?: string; user_id?: number;
+    page?: number; page_size?: number;
+  }): Promise<any> {
+    const qs = new URLSearchParams()
+    qs.set('date_from', params.date_from)
+    qs.set('date_to', params.date_to)
+    if (params.action) qs.set('action', params.action)
+    if (params.resource_type) qs.set('resource_type', params.resource_type)
+    if (params.user_id) qs.set('user_id', String(params.user_id))
+    qs.set('page', String(params.page || 1))
+    qs.set('page_size', String(params.page_size || 50))
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/admin/audit/logs?${qs}`)
+    if (!response.ok) throw new Error('Failed to fetch audit logs')
+    return response.json()
+  }
+
+  async getAuditSummary(params: { date_from: string; date_to: string }): Promise<any> {
+    const qs = new URLSearchParams({ date_from: params.date_from, date_to: params.date_to })
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/admin/audit/logs/summary?${qs}`)
+    if (!response.ok) throw new Error('Failed to fetch audit summary')
+    return response.json()
+  }
+
+  async downloadAuditExport(params: { date_from: string; date_to: string; format?: string }): Promise<void> {
+    const fmt = params.format || 'csv'
+    const qs = new URLSearchParams({ date_from: params.date_from, date_to: params.date_to, format: fmt })
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/admin/audit/logs/export?${qs}`)
+    if (!response.ok) throw new Error('Failed to export audit logs')
+    const blob = await response.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    const fromDate = params.date_from.slice(0, 10).replace(/-/g, '')
+    const toDate = params.date_to.slice(0, 10).replace(/-/g, '')
+    a.download = `audit_log_${fromDate}_${toDate}.${fmt}`
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    URL.revokeObjectURL(url)
+  }
+
+  // ===========================================================================
   // Settings & BAA
   // ===========================================================================
 
