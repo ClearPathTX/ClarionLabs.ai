@@ -123,7 +123,7 @@ export const SaaSMetaLeads = () => {
         search: searchQuery || undefined,
         page,
         per_page: PER_PAGE,
-        sort: 'created_at',
+        sort: 'created_time',
         order: 'desc',
       })
       setLeads(data.leads)
