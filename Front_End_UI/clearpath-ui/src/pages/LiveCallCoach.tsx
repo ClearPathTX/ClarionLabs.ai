@@ -182,12 +182,14 @@ export const LiveCallCoach = () => {
   }, [])
 
   const startCallerAudioCapture = useCallback((callId: string) => {
-    stopCallerCapture()
     setCallerMicError(null)
 
+    // getDisplayMedia MUST be called first — any calls before it (even sync ones like stopCallerCapture)
+    // can exhaust Chrome's transient user activation, causing the dialog to silently not appear.
     // video: true required on Chrome/Mac — we drop the video tracks immediately
     navigator.mediaDevices.getDisplayMedia({ audio: true, video: true })
       .then(stream => {
+        stopCallerCapture() // stop any previous capture now that we have the new stream
         stream.getVideoTracks().forEach(t => t.stop())
         const audioTracks = stream.getAudioTracks()
         if (audioTracks.length === 0) {
