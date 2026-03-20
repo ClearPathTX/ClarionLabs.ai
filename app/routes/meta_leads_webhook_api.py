@@ -13,6 +13,7 @@ Lead management endpoints require authentication + tenant context.
 import hashlib
 import hmac
 import os
+import redis as redis_lib
 from datetime import datetime, date
 from typing import Optional, List
 
@@ -502,3 +503,103 @@ async def list_connected_pages(
         .all()
     )
     return [ConnectedPageResponse.model_validate(p) for p in pages]
+
+
+# =============================================================================
+# Backfill Endpoint (Authenticated)
+# =============================================================================
+
+
+class BackfillRequest(BaseModel):
+    since_date: Optional[str] = Field(None, description="ISO date string (e.g. 2025-01-01). If omitted, fetches all available leads.")
+    until_date: Optional[str] = Field(None, description="ISO date string (e.g. 2026-03-20). Defaults to now.")
+
+
+class BackfillResponse(BaseModel):
+    task_id: str
+    page_id: str
+    page_name: Optional[str] = None
+    since_date: Optional[str] = None
+    until_date: Optional[str] = None
+    status: str = "started"
+
+
+@router.post("/pages/{page_id}/backfill", response_model=BackfillResponse)
+async def backfill_page_leads(
+    page_id: str,
+    request: BackfillRequest = BackfillRequest(),
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """Trigger a historical backfill of leads from a connected page.
+
+    Fetches all lead forms on the page and retrieves leads with optional
+    date range filtering. Deduplication ensures existing leads are skipped.
+    """
+    # Validate page belongs to org
+    page_record = (
+        db.query(OrganizationMetaPage)
+        .filter(
+            OrganizationMetaPage.organization_id == tenant.organization_id,
+            OrganizationMetaPage.page_id == page_id,
+            OrganizationMetaPage.is_active.is_(True),
+        )
+        .first()
+    )
+    if not page_record:
+        raise HTTPException(status_code=404, detail="Page not found or not active")
+
+    # Parse date range to unix timestamps
+    since_timestamp = None
+    until_timestamp = None
+
+    if request.since_date:
+        try:
+            since_dt = datetime.fromisoformat(request.since_date)
+            since_timestamp = int(since_dt.timestamp())
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid since_date format. Use ISO format: YYYY-MM-DD")
+
+    if request.until_date:
+        try:
+            until_dt = datetime.fromisoformat(request.until_date)
+            until_timestamp = int(until_dt.timestamp())
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid until_date format. Use ISO format: YYYY-MM-DD")
+
+    # Prevent duplicate backfills via Redis
+    redis_key = f"meta_backfill:{page_record.id}"
+    try:
+        redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+        r = redis_lib.from_url(redis_url, decode_responses=True)
+        if r.get(redis_key):
+            raise HTTPException(
+                status_code=409,
+                detail="A backfill is already in progress for this page. Please wait for it to complete."
+            )
+        r.setex(redis_key, 1800, "running")  # 30 min TTL
+    except redis_lib.ConnectionError:
+        pass  # If Redis is down, allow the backfill anyway
+
+    # Dispatch backfill task
+    from app.workers.meta_leads_webhook_tasks import backfill_meta_leads_for_page
+    task = backfill_meta_leads_for_page.delay(
+        page_record_id=page_record.id,
+        organization_id=tenant.organization_id,
+        since_timestamp=since_timestamp,
+        until_timestamp=until_timestamp,
+    )
+
+    logger.info(
+        f"Backfill triggered for page {page_id} (org={tenant.organization_id}), "
+        f"task_id={task.id}, since={request.since_date}, until={request.until_date}"
+    )
+
+    return BackfillResponse(
+        task_id=task.id,
+        page_id=page_id,
+        page_name=page_record.page_name,
+        since_date=request.since_date,
+        until_date=request.until_date,
+        status="started",
+    )

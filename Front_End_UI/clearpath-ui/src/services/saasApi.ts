@@ -930,6 +930,36 @@ class SaaSApiService {
     return response.json()
   }
 
+  /**
+   * Trigger a historical backfill of leads for a connected page
+   */
+  async backfillMetaLeads(pageId: string, sinceDate?: string, untilDate?: string): Promise<{
+    task_id: string
+    page_id: string
+    page_name: string | null
+    since_date: string | null
+    until_date: string | null
+    status: string
+  }> {
+    const body: Record<string, string> = {}
+    if (sinceDate) body.since_date = sinceDate
+    if (untilDate) body.until_date = untilDate
+
+    const response = await this.authenticatedFetch(
+      `${API_URL}/meta-leads-webhook/pages/${pageId}/backfill`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to start backfill' }))
+      throw new Error(error.detail || 'Failed to start backfill')
+    }
+    return response.json()
+  }
+
   // ===========================================================================
   // SaaS Meta Dashboard (Live Data)
   // ===========================================================================

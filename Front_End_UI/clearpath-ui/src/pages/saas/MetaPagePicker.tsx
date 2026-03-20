@@ -157,6 +157,18 @@ export const MetaPagePicker = () => {
             ))}
           </div>
 
+          {subscribed > 0 && (
+            <div className="mb-6 p-4 bg-cyan-500/10 border border-cyan-500/20 rounded-lg flex items-start gap-3">
+              <Loader2 className="w-5 h-5 text-cyan-400 animate-spin flex-shrink-0 mt-0.5" />
+              <div>
+                <p className="text-cyan-300 font-medium text-sm">Importing historical leads</p>
+                <p className="text-cyan-400/70 text-xs mt-0.5">
+                  We're fetching existing leads from your connected pages. This may take a few minutes — leads will appear on the Leads page as they are imported.
+                </p>
+              </div>
+            </div>
+          )}
+
           <div className="flex gap-3">
             <Button
               variant="tertiary"
