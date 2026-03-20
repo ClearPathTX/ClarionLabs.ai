@@ -53,10 +53,11 @@ async def search_payers(
                 # or search for it specifically
                 derived_state = prefix_info.get("state")
                 derived_name = prefix_info["name"]
-                # 1) Name match in current results (most precise)
-                derived_name_lower = derived_name.lower().split("(")[0].strip()
+                # 1) Name match in current results — normalize spaces so
+                # "Blue Cross Blue Shield" matches "BlueCross BlueShield"
+                derived_name_norm = derived_name.lower().replace(" ", "").split("(")[0].strip()
                 match = next(
-                    (p for p in payers if derived_name_lower in p.name.lower()),
+                    (p for p in payers if derived_name_norm in p.name.lower().replace(" ", "")),
                     None,
                 )
                 # 2) State-exclusive plan (only operates in that state)
