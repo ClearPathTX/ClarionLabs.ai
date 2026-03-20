@@ -223,6 +223,8 @@ class RealtimeSession:
         self._ws = None
         self._task: Optional[asyncio.Task] = None
         self._running = False
+        self._audio_queue: list = []  # Buffer chunks received before WS connects
+        self._current_turn_deltas: list = []  # Accumulate deltas for current speech turn
 
     async def start(self):
         self._running = True
@@ -257,6 +259,13 @@ class RealtimeSession:
                 }))
                 logger.info(f"[LiveCoach] Realtime session started for call {self.call_id}")
 
+                # Flush any audio that arrived before the WS connected
+                if self._audio_queue:
+                    logger.info(f"[LiveCoach] Flushing {len(self._audio_queue)} queued audio chunks for {self.call_id} ({self.speaker})")
+                    for queued_b64 in self._audio_queue:
+                        await ws.send(json.dumps({"type": "input_audio_buffer.append", "audio": queued_b64}))
+                    self._audio_queue.clear()
+
                 async for raw in ws:
                     if not self._running:
                         break
@@ -277,33 +286,36 @@ class RealtimeSession:
         event_type = event.get("type", "")
 
         if event_type == "conversation.item.input_audio_transcription.delta":
-            delta = event.get("delta", "").strip()
-            if not delta:
-                return
-            call_state = _active_calls.get(self.call_id)
-            if call_state is None:
-                return
-            call_state["transcript_segments"].append({"speaker": self.speaker, "text": delta})
-            if len(call_state["transcript_segments"]) > 500:
-                call_state["transcript_segments"] = call_state["transcript_segments"][-500:]
-            call_state["segment_count"] += 1
-            await _redis_publish(self.rep_id, {
-                "type": "transcript_chunk",
-                "ctm_call_id": self.call_id,
-                "speaker": self.speaker,
-                "text": delta,
-                "timestamp": datetime.utcnow().isoformat(),
-            })
+            delta = event.get("delta", "")
+            if delta:
+                self._current_turn_deltas.append(delta)
+            # Do NOT publish to frontend — wait for completed event to send one clean line
 
         elif event_type == "conversation.item.input_audio_transcription.completed":
             transcript = event.get("transcript", "").strip()
+            # Fall back to accumulated deltas if completed transcript is empty
+            if not transcript and self._current_turn_deltas:
+                transcript = "".join(self._current_turn_deltas).strip()
+            self._current_turn_deltas.clear()
             if not transcript:
                 return
             logger.info(f"[LiveCoach] Realtime turn complete ({self.speaker}) for call {self.call_id}: '{transcript[:80]}'")
             call_state = _active_calls.get(self.call_id)
             if call_state is None:
                 return
-            # Only generate coaching on caller speech turns (more signal) or agent turns
+            # Add one clean segment per completed turn (not per delta)
+            call_state["transcript_segments"].append({"speaker": self.speaker, "text": transcript})
+            if len(call_state["transcript_segments"]) > 200:
+                call_state["transcript_segments"] = call_state["transcript_segments"][-200:]
+            call_state["segment_count"] += 1
+            # Send one clean line to the rep's transcript panel
+            await _redis_publish(self.rep_id, {
+                "type": "transcript_chunk",
+                "ctm_call_id": self.call_id,
+                "speaker": self.speaker,
+                "text": transcript,
+                "timestamp": datetime.utcnow().isoformat(),
+            })
             coaching = await _generate_coaching(
                 transcript_segments=call_state["transcript_segments"],
                 lead_info=call_state.get("lead_info"),
@@ -322,14 +334,19 @@ class RealtimeSession:
             logger.warning(f"[LiveCoach] Realtime API error for call {self.call_id}: {event.get('error')}")
 
     async def send_audio(self, audio_b64: str):
-        if self._ws is not None and self._running:
-            try:
-                await self._ws.send(json.dumps({
-                    "type": "input_audio_buffer.append",
-                    "audio": audio_b64,
-                }))
-            except Exception as e:
-                logger.debug(f"[LiveCoach] Realtime audio send failed for {self.call_id}: {e}")
+        if not self._running:
+            return
+        if self._ws is None:
+            # WS not connected yet — buffer the chunk and flush once connected
+            self._audio_queue.append(audio_b64)
+            return
+        try:
+            await self._ws.send(json.dumps({
+                "type": "input_audio_buffer.append",
+                "audio": audio_b64,
+            }))
+        except Exception as e:
+            logger.debug(f"[LiveCoach] Realtime audio send failed for {self.call_id}: {e}")
 
     async def stop(self):
         self._running = False
