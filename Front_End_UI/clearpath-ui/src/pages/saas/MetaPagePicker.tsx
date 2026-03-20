@@ -180,7 +180,7 @@ export const MetaPagePicker = () => {
             <Button
               variant="glow"
               className="flex-1 flex items-center justify-center gap-2"
-              onClick={() => navigate('/saas/meta-leads')}
+              onClick={() => navigate('/saas/meta-leads?just_connected=true')}
             >
               View Leads
               <ArrowRight className="w-4 h-4" />
