@@ -12,7 +12,8 @@ The Meta app webhook was never verified/activated — polling is the sole ingest
 import os
 import re
 import httpx
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from typing import List, Optional, Dict, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, BackgroundTasks
@@ -1127,16 +1128,29 @@ def normalize_state(state: Optional[str]) -> Optional[str]:
 
 
 def parse_iso_datetime(dt_str: Optional[str]) -> Optional[datetime]:
-    """Parse ISO datetime string"""
+    """Parse ISO datetime string and convert to US/Pacific time.
+
+    Meta returns created_time in UTC. We store it in Pacific so that
+    day-level reporting matches the Meta Ads dashboard (which uses the
+    ad-account timezone, typically US/Pacific for our clients).
+
+    Uses zoneinfo for proper PST/PDT handling (UTC-8 in winter, UTC-7 in summer).
+    """
+    PACIFIC = ZoneInfo("America/Los_Angeles")
+
     if not dt_str:
-        return datetime.utcnow()
+        return datetime.now(PACIFIC)
 
     try:
         # Handle various ISO formats
         dt_str = dt_str.replace("Z", "+00:00")
-        return datetime.fromisoformat(dt_str)
-    except:
-        return datetime.utcnow()
+        dt_utc = datetime.fromisoformat(dt_str)
+        if dt_utc.tzinfo is None:
+            dt_utc = dt_utc.replace(tzinfo=timezone.utc)
+        # Convert to Pacific time
+        return dt_utc.astimezone(PACIFIC)
+    except Exception:
+        return datetime.now(PACIFIC)
 
 
 def determine_facility_from_form(form_name: str, page_id: str, page_name: Optional[str] = None) -> str:
