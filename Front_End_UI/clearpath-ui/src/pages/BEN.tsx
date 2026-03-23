@@ -4312,7 +4312,7 @@ export const BEN = () => {
                     <span className="text-gray-400">Plan End</span>
                     <div className="flex items-center gap-2">
                       <span className="text-white">{formatDate(currentCheck.plan_end_date)}</span>
-                      <button onClick={() => copyField('planEnd', formatDate(currentCheck.plan_end_date))} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                      <button onClick={() => copyField('planEnd', formatDate(currentCheck.plan_end_date || ''))} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
                         {copiedField === 'planEnd' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                       </button>
                     </div>
