@@ -24,7 +24,7 @@ import {
 } from 'lucide-react'
 import { ProfileButton } from '../components/ProfileButton'
 import { CollapsibleSection, EditableField, FacilityCheckboxGrid, RunVobCheckModal } from '../components/crm'
-import { powerDialerLeadsApi, type MetaLead } from '../services/powerDialerLeadsApi'
+import { powerDialerLeadsApi } from '../services/powerDialerLeadsApi'
 import type { BenEligibilityData, LeadDetail } from '../services/crmApi'
 
 // Status options for Meta leads
