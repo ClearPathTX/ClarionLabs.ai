@@ -400,18 +400,6 @@ def _speaker_matches_rep(speaker_name: str, rep_display_name: str) -> bool:
     return s in r or r in s
 
 
-# ─── PII helpers ─────────────────────────────────────────────────────────────
-
-
-def _redact_email(email: str) -> str:
-    """Return u***@domain.com to avoid exposing PII in diagnostic responses/logs."""
-    try:
-        local, domain = email.split("@", 1)
-        return f"{local[0]}***@{domain}"
-    except Exception:
-        return "***"
-
-
 # ─── CTM API helper ───────────────────────────────────────────────────────────
 _CTM_AUTH = settings.CTM_BASIC_AUTH_TOKEN
 _CTM_ACCOUNT_ID = settings.CTM_ACCOUNT_ID
@@ -694,6 +682,15 @@ async def _poll_rep_calls(rep_id: int, ctm_agent_id: str):
                             "rep_id": rep_id,
                             "rep_display_name": rep_display_name,
                         }
+                        # Persist call→rep in Redis so any ECS task can resolve it
+                        r_poll = await _get_aioredis()
+                        if r_poll:
+                            try:
+                                await r_poll.setex(f"live_coach:call_rep:{call_id}", _ACTIVE_REP_TTL, str(rep_id))
+                            except Exception as e:
+                                logger.warning(f"[LiveCoach] Redis call_rep store failed for {call_id}: {e}")
+                            finally:
+                                await r_poll.aclose()
                         await _redis_publish(rep_id, {
                             "type": "call_started",
                             "ctm_call_id": call_id,
@@ -780,6 +777,15 @@ async def _resolve_and_notify_call(
         _active_calls[ctm_call_id]["rep_id"] = rep_id
         if agent_name:
             _active_calls[ctm_call_id]["rep_display_name"] = agent_name
+        # Persist call→rep in Redis so any ECS task can resolve it (postback, call-end)
+        r = await _get_aioredis()
+        if r:
+            try:
+                await r.setex(f"live_coach:call_rep:{ctm_call_id}", _ACTIVE_REP_TTL, str(rep_id))
+            except Exception as e:
+                logger.warning(f"[LiveCoach] Redis call_rep store failed for {ctm_call_id}: {e}")
+            finally:
+                await r.aclose()
         await _redis_publish(rep_id, {
             "type": "call_started",
             "ctm_call_id": ctm_call_id,
@@ -894,7 +900,7 @@ async def _handle_ctm_postback(payload: Dict[str, Any]):
             logger.info(f"[LiveCoach] Skipping {ctm_call_id}: no audio or talk_time={talk_time}s")
             return {"status": "ok", "skipped": f"talk_time={talk_time}"}
 
-        # Resolve rep: try agent_id from call record first, then active_calls
+        # Resolve rep: in-memory → Redis call_rep → Redis active_rep
         ctm_agent_id = call_data.get("agent_id")
         if not ctm_agent_id and isinstance(call_data.get("agent"), dict):
             ctm_agent_id = call_data["agent"].get("id")
@@ -902,6 +908,22 @@ async def _handle_ctm_postback(payload: Dict[str, Any]):
         rep_id = _agent_to_rep.get(ctm_agent_id) if ctm_agent_id else None
         if not rep_id:
             rep_id = _active_calls.get(ctm_call_id, {}).get("rep_id")
+        if not rep_id:
+            # Cross-ECS fallback: check Redis keys written by any task
+            r_post = await _get_aioredis()
+            if r_post:
+                try:
+                    val = await r_post.get(f"live_coach:call_rep:{ctm_call_id}")
+                    if val:
+                        rep_id = int(val)
+                    elif ctm_agent_id:
+                        val = await r_post.get(f"live_coach:active_rep:{ctm_agent_id}")
+                        if val:
+                            rep_id = int(val)
+                except Exception as e:
+                    logger.warning(f"[LiveCoach] Redis rep lookup failed in postback for {ctm_call_id}: {e}")
+                finally:
+                    await r_post.aclose()
 
         if not rep_id:
             logger.info(f"[LiveCoach] No connected rep for call {ctm_call_id} (agent {ctm_agent_id}) — skipping coaching")
@@ -1162,65 +1184,6 @@ async def webhook_call_end(request: Request, _auth: str = Depends(verify_ctm_web
 
 
 # ─── Status Endpoint ──────────────────────────────────────────────────────────
-
-
-@router.get("/diag")
-async def live_coach_diag(token: str = Query(...)):
-    """
-    Authenticated diagnostic — tests the full resolution chain for the calling rep.
-    Requires a valid JWT. Returns email, CTM lookup result, Redis state, and outbound
-    connectivity so we can pinpoint where the agent_id resolution is breaking in ECS.
-    """
-    user_id = _get_user_id_from_token(token)
-    if not user_id:
-        raise HTTPException(status_code=401, detail="Unauthorized")
-
-    email = await _get_user_email(user_id)
-
-    # Test CTM outbound HTTP directly
-    ctm_result = None
-    ctm_error = None
-    try:
-        async with httpx.AsyncClient(timeout=8) as client:
-            resp = await client.get(
-                f"https://api.calltrackingmetrics.com/api/v1/accounts/{_CTM_ACCOUNT_ID}/users",
-                headers={"Authorization": f"Basic {_CTM_AUTH}"},
-                params={"page": 1},
-            )
-            ctm_result = {"status_code": resp.status_code, "total_pages": resp.json().get("total_pages"), "user_count_p1": len(resp.json().get("users", []))}
-    except Exception as e:
-        ctm_error = f"{type(e).__name__}: {e}"
-
-    # Test full email→agent_id lookup (uses all pages)
-    ctm_agent_id = await _lookup_ctm_agent_id_by_email(email) if email else None
-
-    # Redis check
-    r = await _get_aioredis()
-    redis_ok = False
-    redis_active_rep_key = None
-    if r:
-        try:
-            await r.ping()
-            redis_ok = True
-            if ctm_agent_id:
-                redis_active_rep_key = await r.get(f"live_coach:active_rep:{ctm_agent_id}")
-        except Exception:
-            pass
-        finally:
-            await r.aclose()
-
-    return {
-        "user_id": user_id,
-        "email": _redact_email(email) if email else None,
-        "ctm_auth_configured": bool(_CTM_AUTH),
-        "ctm_account_id": _CTM_ACCOUNT_ID,
-        "ctm_outbound_test": ctm_result,
-        "ctm_outbound_error": ctm_error,
-        "ctm_agent_id": ctm_agent_id,
-        "in_agent_map": ctm_agent_id in _agent_to_rep if ctm_agent_id else False,
-        "redis_ok": redis_ok,
-        "redis_active_rep_key": redis_active_rep_key,
-    }
 
 
 @router.get("/status")
