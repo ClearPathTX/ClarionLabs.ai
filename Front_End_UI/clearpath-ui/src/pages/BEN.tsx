@@ -4197,12 +4197,6 @@ export const BEN = () => {
                   <span className="text-gray-400">Plan Type</span>
                   <span className="text-white">{currentCheck.plan_type || '-'}</span>
                 </div>
-                {currentCheck.administered_by_name && (
-                  <div className="flex justify-between py-3 border-b border-navy-700">
-                    <span className="text-gray-400">Administered By</span>
-                    <span className="text-white">{currentCheck.administered_by_name}</span>
-                  </div>
-                )}
                 {currentCheck.plan_network_description && (
                   <div className="flex justify-between py-3 border-b border-navy-700">
                     <span className="text-gray-400">Network</span>
