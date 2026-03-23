@@ -3637,7 +3637,7 @@ export const BEN = () => {
           <div className="bg-navy-800/50 rounded-xl p-4 border border-navy-700">
             <h3 className="text-sm font-medium text-gray-400 mb-3">Insurance</h3>
             <p className="text-xl font-bold text-white">
-              {currentCheck.payer_name_from_response || currentCheck.payer_name}
+              {currentCheck.administered_by_name || currentCheck.payer_name_from_response || currentCheck.payer_name}
             </p>
             <p className="text-sm text-gray-400">
               Plan: {currentCheck.plan_name || '-'} |
@@ -4141,7 +4141,7 @@ export const BEN = () => {
           <div className="space-y-4">
             <div className="flex justify-between py-3 border-b border-navy-700">
               <span className="text-gray-400">Insurance Company</span>
-              <span className="text-white">{currentCheck.payer_name_from_response || currentCheck.payer_name || '-'}</span>
+              <span className="text-white">{currentCheck.administered_by_name || currentCheck.payer_name_from_response || currentCheck.payer_name || '-'}</span>
             </div>
             <div className="flex justify-between py-3 border-b border-navy-700">
               <span className="text-gray-400">Member ID</span>
@@ -5453,7 +5453,7 @@ export const BEN = () => {
                 <div className="flex items-center gap-6">
                   <div className="text-right">
                     <p className="text-xs text-gray-500 uppercase tracking-wide">Payer</p>
-                    <p className="text-sm text-white font-medium">{currentCheck.payer_name_from_response || currentCheck.payer_name || '-'}</p>
+                    <p className="text-sm text-white font-medium">{currentCheck.administered_by_name || currentCheck.payer_name_from_response || currentCheck.payer_name || '-'}</p>
                   </div>
                   <div className="h-8 w-px bg-navy-700" />
                   <div className="text-right">
@@ -5645,7 +5645,7 @@ export const BEN = () => {
                       </div>
                     </div>
                     <div className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
-                      <div><p className="text-gray-400 text-xs">Payer</p><p className="text-white font-medium">{smartVerifyResult.payer_name}</p></div>
+                      <div><p className="text-gray-400 text-xs">Payer</p><p className="text-white font-medium">{smartVerifyResult.administered_by_name || smartVerifyResult.payer_name}</p></div>
                       <div><p className="text-gray-400 text-xs">Plan</p><p className="text-white">{smartVerifyResult.plan_name || '—'}</p></div>
                       <div><p className="text-gray-400 text-xs">Plan Type</p><p className="text-white">{smartVerifyResult.plan_type || '—'}</p></div>
                       <div><p className="text-gray-400 text-xs">Group #</p><p className="text-white font-mono text-xs">{smartVerifyResult.group_number || '—'}</p></div>
