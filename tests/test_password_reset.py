@@ -1,6 +1,6 @@
 """
 Integration tests for the password reset flow:
-  POST /saas/forgot-password → email → POST /saas/reset-password → login
+  POST /auth/forgot-password → email → POST /auth/reset-password → login
 
 Covers:
 - Forgot password with valid and unknown email (both return 200)
@@ -90,55 +90,55 @@ def saas_user(db_session, seed_orgs):
 
 
 # ---------------------------------------------------------------------------
-# POST /saas/forgot-password
+# POST /auth/forgot-password
 # ---------------------------------------------------------------------------
 
 class TestForgotPassword:
     """Tests for the forgot-password endpoint."""
 
-    @patch("app.routes.saas_api.email_service")
+    @patch("app.routes.auth_api.email_service")
     def test_returns_200_for_known_email(self, mock_email, client, saas_user):
-        resp = client.post("/saas/forgot-password", json={"email": saas_user["email"]})
+        resp = client.post("/auth/forgot-password", json={"email": saas_user["email"]})
         assert resp.status_code == 200
         assert "reset link has been sent" in resp.json()["message"]
 
-    @patch("app.routes.saas_api.email_service")
+    @patch("app.routes.auth_api.email_service")
     def test_returns_200_for_unknown_email(self, mock_email, client, db_session, seed_orgs):
-        resp = client.post("/saas/forgot-password", json={"email": "nobody@nowhere.com"})
+        resp = client.post("/auth/forgot-password", json={"email": "nobody@nowhere.com"})
         assert resp.status_code == 200
         assert "reset link has been sent" in resp.json()["message"]
 
-    @patch("app.routes.saas_api.email_service")
+    @patch("app.routes.auth_api.email_service")
     def test_sends_email_for_known_user(self, mock_email, client, saas_user):
-        client.post("/saas/forgot-password", json={"email": saas_user["email"]})
+        client.post("/auth/forgot-password", json={"email": saas_user["email"]})
         mock_email.send_password_reset_email.assert_called_once()
         call_kwargs = mock_email.send_password_reset_email.call_args
         assert call_kwargs[1]["to_email"] == saas_user["email"] or call_kwargs[0][0] == saas_user["email"]
 
-    @patch("app.routes.saas_api.email_service")
+    @patch("app.routes.auth_api.email_service")
     def test_does_not_send_email_for_unknown_user(self, mock_email, client, db_session, seed_orgs):
-        client.post("/saas/forgot-password", json={"email": "nobody@nowhere.com"})
+        client.post("/auth/forgot-password", json={"email": "nobody@nowhere.com"})
         mock_email.send_password_reset_email.assert_not_called()
 
     def test_rejects_invalid_email_format(self, client, db_session, seed_orgs):
-        resp = client.post("/saas/forgot-password", json={"email": "not-an-email"})
+        resp = client.post("/auth/forgot-password", json={"email": "not-an-email"})
         assert resp.status_code == 422
 
 
 # ---------------------------------------------------------------------------
-# POST /saas/reset-password
+# POST /auth/reset-password
 # ---------------------------------------------------------------------------
 
 class TestResetPassword:
     """Tests for the reset-password endpoint."""
 
-    @patch("app.routes.saas_api.email_service")
+    @patch("app.routes.auth_api.email_service")
     def test_reset_with_valid_token(self, mock_email, client, saas_user, db_session):
         user = saas_user["user"]
         token = create_password_reset_token(user.id, saas_user["email"])
 
         new_password = "NewSecurePass1!"
-        resp = client.post("/saas/reset-password", json={
+        resp = client.post("/auth/reset-password", json={
             "token": token,
             "new_password": new_password,
         })
@@ -149,13 +149,13 @@ class TestResetPassword:
         db_session.refresh(user)
         assert verify_password(new_password, user.hashed_password)
 
-    @patch("app.routes.saas_api.email_service")
+    @patch("app.routes.auth_api.email_service")
     def test_invalidates_sessions_after_reset(self, mock_email, client, saas_user, db_session):
         user = saas_user["user"]
         assert user.tokens_invalidated_at is None
 
         token = create_password_reset_token(user.id, saas_user["email"])
-        client.post("/saas/reset-password", json={
+        client.post("/auth/reset-password", json={
             "token": token,
             "new_password": "NewSecurePass1!",
         })
@@ -163,26 +163,26 @@ class TestResetPassword:
         db_session.refresh(user)
         assert user.tokens_invalidated_at is not None
 
-    @patch("app.routes.saas_api.email_service")
+    @patch("app.routes.auth_api.email_service")
     def test_sends_password_changed_email(self, mock_email, client, saas_user):
         user = saas_user["user"]
         token = create_password_reset_token(user.id, saas_user["email"])
 
-        client.post("/saas/reset-password", json={
+        client.post("/auth/reset-password", json={
             "token": token,
             "new_password": "NewSecurePass1!",
         })
         mock_email.send_password_changed_email.assert_called_once()
 
     def test_rejects_invalid_token(self, client, db_session, seed_orgs):
-        resp = client.post("/saas/reset-password", json={
+        resp = client.post("/auth/reset-password", json={
             "token": "totally-invalid-token",
             "new_password": "NewSecurePass1!",
         })
         assert resp.status_code == 400
         assert "Invalid or expired" in resp.json()["detail"]
 
-    @patch("app.routes.saas_api.email_service")
+    @patch("app.routes.auth_api.email_service")
     def test_rejects_expired_token(self, mock_email, client, saas_user):
         from jose import jwt as jose_jwt
 
@@ -197,27 +197,27 @@ class TestResetPassword:
         }
         expired_token = jose_jwt.encode(expired_payload, SECRET_KEY, algorithm=ALGORITHM)
 
-        resp = client.post("/saas/reset-password", json={
+        resp = client.post("/auth/reset-password", json={
             "token": expired_token,
             "new_password": "NewSecurePass1!",
         })
         assert resp.status_code == 400
 
-    @patch("app.routes.saas_api.email_service")
+    @patch("app.routes.auth_api.email_service")
     def test_rejects_reused_token_after_reset(self, mock_email, client, saas_user, db_session):
         """After a successful reset, the same token should be rejected."""
         user = saas_user["user"]
         token = create_password_reset_token(user.id, saas_user["email"])
 
         # First reset — should succeed
-        resp1 = client.post("/saas/reset-password", json={
+        resp1 = client.post("/auth/reset-password", json={
             "token": token,
             "new_password": "NewSecurePass1!",
         })
         assert resp1.status_code == 200
 
         # Second reset with same token — should fail (iat < tokens_invalidated_at)
-        resp2 = client.post("/saas/reset-password", json={
+        resp2 = client.post("/auth/reset-password", json={
             "token": token,
             "new_password": "AnotherPass1!",
         })
@@ -236,7 +236,7 @@ class TestResetPassword:
         }
         token = jose_jwt.encode(token_payload, SECRET_KEY, algorithm=ALGORITHM)
 
-        resp = client.post("/saas/reset-password", json={
+        resp = client.post("/auth/reset-password", json={
             "token": token,
             "new_password": "password",  # common password
         })
@@ -250,14 +250,14 @@ class TestResetPassword:
 class TestFullResetFlow:
     """End-to-end: request reset → use token → login with new password."""
 
-    @patch("app.routes.saas_api.email_service")
+    @patch("app.routes.auth_api.email_service")
     def test_full_flow(self, mock_email, client, saas_user, db_session):
         old_password = saas_user["password"]
         new_password = "BrandNewPass99!"
         email = saas_user["email"]
 
         # Step 1: Request reset
-        resp = client.post("/saas/forgot-password", json={"email": email})
+        resp = client.post("/auth/forgot-password", json={"email": email})
         assert resp.status_code == 200
 
         # Extract the token that was passed to the email service
@@ -270,7 +270,7 @@ class TestFullResetFlow:
             reset_token = call_args[0][2]  # 3rd positional arg
 
         # Step 2: Reset password
-        resp = client.post("/saas/reset-password", json={
+        resp = client.post("/auth/reset-password", json={
             "token": reset_token,
             "new_password": new_password,
         })
