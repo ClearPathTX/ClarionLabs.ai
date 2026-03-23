@@ -36,7 +36,7 @@ from app.core.security import get_api_key, get_current_user
 from app.db.session import get_db
 from app.models.sqlalchemy_models import User, CRMEnhancement, CallLevelData, PowerDialerLead
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
-from app.services.audit_service import log_audit, compute_changes, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
+from app.services.audit_service import log_audit, compute_changes, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE, ACTION_VIEW, ACTION_EXPORT
 
 
 router = APIRouter(tags=["CRM - Leads"])
@@ -49,6 +49,7 @@ router = APIRouter(tags=["CRM - Leads"])
 
 @router.get("/leads", response_model=LeadsListResponse)
 async def get_leads(
+    request: Request,
     status: Optional[str] = Query(None, description="Filter by lead status"),
     vob_verified: Optional[bool] = Query(None, description="Filter by VOB verification"),
     admitted: Optional[bool] = Query(None, description="Filter by admission status"),
@@ -180,6 +181,12 @@ async def get_leads(
         # Calculate total pages
         total_pages = (total + page_size - 1) // page_size
 
+        # HIPAA audit: log list access with filter params
+        log_audit(db, org_id, user.id if hasattr(user, 'id') else None,
+                  ACTION_VIEW, "lead_list", ip_address=get_client_ip(request),
+                  changes={"status": status, "search": search, "date_from": str(date_from) if date_from else None,
+                           "date_to": str(date_to) if date_to else None, "page": page, "results": total})
+
         return LeadsListResponse(
             leads=[LeadListItem.model_validate(lead) for lead in leads],
             total=total,
@@ -195,6 +202,7 @@ async def get_leads(
 
 @router.get("/leads/deleted", response_model=LeadsListResponse)
 async def get_deleted_leads(
+    request: Request,
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(50, ge=1, le=100, description="Items per page"),
     db: Session = Depends(get_db),
@@ -230,6 +238,10 @@ async def get_deleted_leads(
 
         total_pages = (total + page_size - 1) // page_size
 
+        log_audit(db, org_id, user.id if hasattr(user, 'id') else None,
+                  ACTION_VIEW, "deleted_leads", ip_address=get_client_ip(request),
+                  changes={"page": page, "results": total})
+
         return LeadsListResponse(
             leads=[LeadListItem.model_validate(lead) for lead in leads],
             total=total,
@@ -245,6 +257,7 @@ async def get_deleted_leads(
 
 @router.get("/leads/{lead_id}", response_model=LeadDetail)
 async def get_lead_by_id(
+    request: Request,
     lead_id: int = Path(..., description="Lead database ID"),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
@@ -265,6 +278,11 @@ async def get_lead_by_id(
 
         if not lead:
             raise HTTPException(status_code=404, detail="Lead not found")
+
+        # HIPAA audit: log PHI access
+        log_audit(db, org_id, user.id if hasattr(user, 'id') else None,
+                  ACTION_VIEW, "lead", resource_id=str(lead_id),
+                  ip_address=get_client_ip(request))
 
         # Convert to dict for potential enrichment
         lead_data = LeadDetail.model_validate(lead).model_dump()
@@ -768,6 +786,7 @@ async def update_lead_status(
 
 @router.get("/leads/{lead_id}/calls", response_model=List[CallDetail])
 async def get_lead_calls(
+    request: Request,
     lead_id: int = Path(..., description="Lead database ID"),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
@@ -787,6 +806,11 @@ async def get_lead_calls(
 
         if not lead:
             raise HTTPException(status_code=404, detail="Lead not found")
+
+        # HIPAA audit: log call record access
+        log_audit(db, org_id, user.id if hasattr(user, 'id') else None,
+                  ACTION_VIEW, "call_records", resource_id=str(lead_id),
+                  ip_address=get_client_ip(request))
 
         if not lead.gclid:
             return []

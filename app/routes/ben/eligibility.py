@@ -310,6 +310,10 @@ async def check_eligibility(
         db_check.pbm_member_id = parsed.get("pbm_member_id")
         db_check.drug_formulary_number = parsed.get("drug_formulary_number")
 
+        # Administered by
+        db_check.administered_by_name = parsed.get("administered_by_name")
+        db_check.administered_by_id = parsed.get("administered_by_id")
+
         # Carve-outs
         db_check.mh_carveout_name = parsed.get("mh_carveout_name")
         db_check.mh_carveout_phone = parsed.get("mh_carveout_phone")

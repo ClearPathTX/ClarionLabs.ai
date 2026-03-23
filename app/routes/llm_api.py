@@ -187,13 +187,13 @@ async def generate_insight(
             detail="AI service timed out. Please try again."
         )
     except ValueError as e:
-        logger.error(f"Validation error: {str(e)}")
+        logger.exception("Validation error in /insights")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e)
+            detail="Invalid request. Please check your query and try again."
         )
     except Exception as e:
-        logger.error(f"Error generating insight: {str(e)}")
+        logger.exception("Error generating insight")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to generate insight. Please try again."
@@ -281,7 +281,7 @@ async def generate_smart_google_insights(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error generating smart Google insight: {str(e)}")
+        logger.exception("Error generating smart Google insight")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to generate insight. Please try again."
@@ -342,7 +342,7 @@ async def stream_smart_google_insights(
                 yield f"data: {line}\n\n"
         except Exception as e:
             import json as _json
-            logger.error(f"Error in smart stream: {e}")
+            logger.exception("Error in smart stream")
             yield f"data: {_json.dumps({'type': 'error', 'message': 'Stream failed. Please try again.'})}\n\n"
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
@@ -492,7 +492,7 @@ async def chat_with_assistant(
         raise
     except Exception as e:
         app_db.rollback()
-        logger.error(f"Error in chat endpoint: {str(e)}")
+        logger.exception("Error in chat endpoint")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to process chat message"
@@ -637,7 +637,7 @@ async def stream_chat_with_assistant(
             logger.info(f"Streaming chat saved to conversation {conversation.id}")
 
         except Exception as e:
-            logger.error(f"Error in streaming chat: {str(e)}")
+            logger.exception("Error in streaming chat")
             yield "\n\nAn error occurred. Please try again."
             # If the user message was already committed we cannot roll it back.
             # Save an error assistant message so the conversation is not left
@@ -657,7 +657,7 @@ async def stream_chat_with_assistant(
                 else:
                     app_db.rollback()
             except Exception as save_err:
-                logger.error(f"Failed to save error message to conversation: {save_err}")
+                logger.exception("Failed to save error message to conversation")
                 app_db.rollback()
 
     return StreamingResponse(

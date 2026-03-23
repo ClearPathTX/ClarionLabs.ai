@@ -762,6 +762,10 @@ class StediService:
             "pbm_member_id": None,
             "drug_formulary_number": None,
 
+            # Administered by (BlueCard / delegated plan administrator)
+            "administered_by_name": None,
+            "administered_by_id": None,
+
             # Carve-outs
             "mh_carveout_name": None,
             "mh_carveout_phone": None,
@@ -1019,6 +1023,34 @@ class StediService:
         if payer_notes_list:
             parsed["payer_notes"] = "\n".join(payer_notes_list)
 
+        # Fallback: some payers (e.g. BlueCard) put insuranceTypeCode and planCoverage
+        # only on benefitsInformation entries, not on planInformation.
+        # Scan the first few benefits to fill in any still-missing top-level fields.
+        plan_type_mapping = {
+            "HM": "HMO", "PP": "PPO", "PR": "PPO", "EP": "EPO",
+            "PS": "POS", "IN": "Indemnity", "HN": "HMO", "TV": "Traditional",
+            "VA": "Veterans", "CH": "CHAMPUS", "CI": "Commercial",
+            "DS": "Disability", "OF": "Other Federal", "WC": "Workers Comp",
+        }
+        for benefit in benefits[:5]:
+            if not parsed["plan_type"]:
+                ins_code = benefit.get("insuranceTypeCode")
+                ins_type = benefit.get("insuranceType", "")
+                if ins_code and ins_code in plan_type_mapping:
+                    parsed["plan_type"] = plan_type_mapping[ins_code]
+                elif "PPO" in ins_type.upper():
+                    parsed["plan_type"] = "PPO"
+                elif "HMO" in ins_type.upper():
+                    parsed["plan_type"] = "HMO"
+                elif "EPO" in ins_type.upper():
+                    parsed["plan_type"] = "EPO"
+            if not parsed["plan_name"]:
+                plan_coverage = benefit.get("planCoverage")
+                if plan_coverage:
+                    parsed["plan_name"] = plan_coverage
+            if parsed["plan_type"] and parsed["plan_name"]:
+                break
+
         return parsed
 
     def _process_benefit(
@@ -1110,8 +1142,14 @@ class StediService:
                     entity_phone = c.get("communicationNumber")
                     break
 
+            # Delegated plan administrator (e.g. BlueCard home plan, claims processor)
+            if entity_id in ["Party Performing Verification", "IL", "PR"]:
+                if not parsed["administered_by_name"] and entity_name:
+                    parsed["administered_by_name"] = entity_name
+                    parsed["administered_by_id"] = entity_member_id
+
             # Pharmacy Benefit Manager
-            if entity_id in ["PBM", "P3"]:
+            elif entity_id in ["PBM", "P3"]:
                 if not parsed["pbm_name"]:
                     parsed["pbm_name"] = entity_name
                     parsed["pbm_phone"] = entity_phone
