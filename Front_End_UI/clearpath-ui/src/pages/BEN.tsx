@@ -1314,8 +1314,8 @@ export const BEN = () => {
   const confirmDelete = () => deleteMode === 'bulk' ? handleBulkDelete() : handleDeleteCheck()
 
   const handleSubmit = async () => {
-    if (!formData.payer_id || !formData.member_id || !formData.first_name || !formData.last_name || !formData.date_of_birth) {
-      setError('Please fill in all required fields (including Insurance Company)')
+    if (!formData.member_id || !formData.first_name || !formData.last_name || !formData.date_of_birth) {
+      setError('Please fill in all required fields')
       return
     }
 
@@ -1323,70 +1323,110 @@ export const BEN = () => {
     setError(null)
 
     try {
-      // Step 1: Create patient
-      const patientRes = await fetch(`${API_BASE}/ben/patients`, {
-        method: 'POST',
-        headers: getAuthHeaders(true),
-        body: JSON.stringify({
-          first_name: formData.first_name,
-          last_name: formData.last_name,
-          date_of_birth: formData.date_of_birth,
-          gender: formData.gender || undefined,
-          phone: formData.phone || undefined,
-          // Address fields for dashboard state tracking
-          address_line1: formData.address_line1 || undefined,
-          city: formData.city || undefined,
-          state: formData.state || undefined,
-          zip_code: formData.zip_code || undefined,
-        }),
-      })
+      // -----------------------------------------------------------------------
+      // PATH A: Payer unknown — use smart-verify (auto-detects + checks in one call)
+      // PATH B: Payer known — manual 3-step: create patient → policy → check
+      // -----------------------------------------------------------------------
 
-      if (!patientRes.ok) throw new Error('Failed to create patient')
-      const patient = await patientRes.json()
+      let check: any
+      let resolvedPayerName = formData.payer_name || 'Unknown Payer'
 
-      // Step 2: Create policy
-      const policyRes = await fetch(`${API_BASE}/ben/policies`, {
-        method: 'POST',
-        headers: getAuthHeaders(true),
-        body: JSON.stringify({
-          patient_id: patient.id,
-          payer_id: formData.payer_id || undefined,
-          payer_name: formData.payer_name || 'Unknown Payer',
-          member_id: formData.member_id,
-          group_number: formData.group_number || undefined,
-        }),
-      })
+      if (!formData.payer_id) {
+        // PATH A: smart-verify handles payer identification + discovery fallback
+        setError(null)
+        const svRes = await fetch(`${API_BASE}/ben/smart-verify`, {
+          method: 'POST',
+          headers: getAuthHeaders(true),
+          body: JSON.stringify({
+            first_name: formData.first_name.trim(),
+            last_name: formData.last_name.trim(),
+            date_of_birth: formData.date_of_birth,
+            member_id: formData.member_id.trim(),
+            gender: formData.gender || undefined,
+            state: formData.state || undefined,
+            date_of_service: formData.as_of_date || undefined,
+          }),
+        })
 
-      if (!policyRes.ok) throw new Error('Failed to create policy')
-      const policy = await policyRes.json()
+        const svData = await svRes.json()
+        if (!svRes.ok) throw new Error(svData.detail || 'Verification failed')
+        if (svData.status === 'error' || svData.status === 'not_found') {
+          throw new Error(svData.error_message || `Could not identify insurance — try entering the Insurance Company manually`)
+        }
 
-      // Step 3: Run eligibility check
-      const checkRes = await fetch(`${API_BASE}/ben/eligibility/check`, {
-        method: 'POST',
-        headers: getAuthHeaders(true),
-        body: JSON.stringify({
-          patient_id: patient.id,
-          policy_id: policy.id,
-          service_type_codes: ['30', 'MH', 'AJ'],
-          date_of_service: formData.as_of_date,
-        }),
-      })
+        resolvedPayerName = svData.payer_name || 'Unknown Payer'
 
-      if (!checkRes.ok) {
-        const errData = await checkRes.json()
-        throw new Error(errData.detail || 'Eligibility check failed')
+        // smart-verify saves the check and returns check_id — fetch full check
+        if (svData.check_id) {
+          const checkRes = await fetch(`${API_BASE}/ben/eligibility/checks/${svData.check_id}`, {
+            headers: getAuthHeaders(),
+          })
+          check = checkRes.ok ? await checkRes.json() : svData
+        } else {
+          check = svData
+        }
+      } else {
+        // PATH B: payer already known — direct 3-step flow
+        // Step 1: Create patient
+        const patientRes = await fetch(`${API_BASE}/ben/patients`, {
+          method: 'POST',
+          headers: getAuthHeaders(true),
+          body: JSON.stringify({
+            first_name: formData.first_name,
+            last_name: formData.last_name,
+            date_of_birth: formData.date_of_birth,
+            gender: formData.gender || undefined,
+            phone: formData.phone || undefined,
+            address_line1: formData.address_line1 || undefined,
+            city: formData.city || undefined,
+            state: formData.state || undefined,
+            zip_code: formData.zip_code || undefined,
+          }),
+        })
+        if (!patientRes.ok) throw new Error('Failed to create patient')
+        const patient = await patientRes.json()
+
+        // Step 2: Create policy
+        const policyRes = await fetch(`${API_BASE}/ben/policies`, {
+          method: 'POST',
+          headers: getAuthHeaders(true),
+          body: JSON.stringify({
+            patient_id: patient.id,
+            payer_id: formData.payer_id,
+            payer_name: formData.payer_name,
+            member_id: formData.member_id,
+            group_number: formData.group_number || undefined,
+          }),
+        })
+        if (!policyRes.ok) throw new Error('Failed to create policy')
+        const policy = await policyRes.json()
+
+        // Step 3: Run eligibility check
+        const checkRes = await fetch(`${API_BASE}/ben/eligibility/check`, {
+          method: 'POST',
+          headers: getAuthHeaders(true),
+          body: JSON.stringify({
+            patient_id: patient.id,
+            policy_id: policy.id,
+            service_type_codes: ['30', 'MH', 'AJ'],
+            date_of_service: formData.as_of_date,
+          }),
+        })
+        if (!checkRes.ok) {
+          const errData = await checkRes.json()
+          throw new Error(errData.detail || 'Eligibility check failed')
+        }
+        check = await checkRes.json()
       }
 
-      const check = await checkRes.json()
-
-      // Extend check with patient/policy info
+      // Extend check with patient/policy info for display
       const extendedCheck: ExtendedCheck = {
         ...check,
         patient_first_name: formData.first_name,
         patient_last_name: formData.last_name,
         patient_dob: formData.date_of_birth,
         patient_gender: formData.gender,
-        payer_name: formData.payer_name || 'Unknown Payer',
+        payer_name: resolvedPayerName,
         member_id: formData.member_id,
         group_number: formData.group_number,
         subscriber_relationship: 'Self',
@@ -1765,7 +1805,8 @@ export const BEN = () => {
           <div className="space-y-5">
             <div style={{ position: 'relative', zIndex: showPayerDropdown ? 1000 : 1 }}>
               <label className="block text-sm font-medium text-gray-300 mb-1">
-                Insurance Company <span className="text-emerald-400">*</span>
+                Insurance Company
+                <span className="ml-2 text-xs text-gray-500 font-normal">— leave blank to auto-detect</span>
               </label>
               {payerAutoMatched && formData.payer_id ? (
                 <div className="flex items-center justify-between w-full px-4 py-3 bg-navy-800 border border-emerald-600/50 rounded-lg">
@@ -2101,7 +2142,7 @@ export const BEN = () => {
             {loading ? (
               <>
                 <RefreshCw className="w-5 h-5 animate-spin" />
-                Verifying...
+                {!formData.payer_id ? 'Detecting insurance...' : 'Verifying...'}
               </>
             ) : (
               <>
