@@ -9,7 +9,7 @@ Endpoints for organization administrators to manage their org:
 from typing import Optional, List
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -18,6 +18,7 @@ from app.models.sqlalchemy_models import OrganizationMember
 from app.core.tenant import TenantContext, get_tenant_context
 from app.core.feature_gate import require_admin_role, get_available_features
 from app.services import usage_service
+from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
 from app.services.organization_service import deep_merge
 
 router = APIRouter(prefix="/saas/admin", tags=["SaaS Admin"])
@@ -109,6 +110,7 @@ async def list_facilities(
 @router.post("/facilities")
 async def add_facility(
     request: FacilityRequest,
+    http_request: Request,
     ctx: TenantContext = Depends(require_admin_role),
     db: Session = Depends(get_db),
 ):
@@ -122,6 +124,9 @@ async def add_facility(
 
     settings["facilities"] = facilities
     org.settings = settings
+    log_audit(db, ctx.org_id, ctx.user.id, ACTION_CREATE, "facility",
+              ip_address=get_client_ip(http_request),
+              changes={"name": facility.get("name")})
     db.commit()
 
     return {"status": "added", "facility": facility, "total": len(facilities)}
@@ -131,6 +136,7 @@ async def add_facility(
 async def update_facility(
     index: int,
     request: FacilityRequest,
+    http_request: Request,
     ctx: TenantContext = Depends(require_admin_role),
     db: Session = Depends(get_db),
 ):
@@ -145,6 +151,9 @@ async def update_facility(
     facilities[index] = request.model_dump(exclude_none=True)
     settings["facilities"] = facilities
     org.settings = settings
+    log_audit(db, ctx.org_id, ctx.user.id, ACTION_UPDATE, "facility",
+              resource_id=str(index), ip_address=get_client_ip(http_request),
+              changes={"name": facilities[index].get("name")})
     db.commit()
 
     return {"status": "updated", "facility": facilities[index]}
@@ -153,6 +162,7 @@ async def update_facility(
 @router.delete("/facilities/{index}")
 async def remove_facility(
     index: int,
+    request: Request,
     ctx: TenantContext = Depends(require_admin_role),
     db: Session = Depends(get_db),
 ):
@@ -167,6 +177,9 @@ async def remove_facility(
     removed = facilities.pop(index)
     settings["facilities"] = facilities
     org.settings = settings
+    log_audit(db, ctx.org_id, ctx.user.id, ACTION_DELETE, "facility",
+              resource_id=str(index), ip_address=get_client_ip(request),
+              changes={"name": removed.get("name")})
     db.commit()
 
     return {"status": "removed", "facility": removed, "remaining": len(facilities)}

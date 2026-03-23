@@ -23,7 +23,7 @@ from fastapi.responses import Response
 from loguru import logger
 from prometheus_client import Gauge, generate_latest, CONTENT_TYPE_LATEST
 
-from app.core.security import get_api_key
+from app.core.security import get_api_key, get_api_key_audited
 
 router = APIRouter(tags=["metrics"])
 
@@ -182,7 +182,7 @@ def _refresh_celery_gauges(stats: dict[str, Any]) -> None:
 # Endpoint
 # ---------------------------------------------------------------------------
 @router.get("/metrics", include_in_schema=False)
-async def prometheus_metrics(api_key: str = Depends(get_api_key)) -> Response:
+async def prometheus_metrics(api_key: str = Depends(get_api_key_audited)) -> Response:
     """Expose all Prometheus metrics in text exposition format."""
     _refresh_db_gauges()
     _refresh_redis_gauges()

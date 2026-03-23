@@ -2962,6 +2962,10 @@ class BenEligibilityCheck(Base):
     pbm_member_id = Column(String(100), nullable=True)
     drug_formulary_number = Column(String(100), nullable=True)
 
+    # Administered by (BlueCard / delegated plan administrator)
+    administered_by_name = Column(String(255), nullable=True)
+    administered_by_id = Column(String(50), nullable=True)
+
     # Carve-outs
     mh_carveout_name = Column(String(255), nullable=True)
     mh_carveout_phone = Column(String(50), nullable=True)

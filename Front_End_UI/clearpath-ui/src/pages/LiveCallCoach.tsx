@@ -105,24 +105,24 @@ function CoachingCardDisplay({ card, visible }: { card: CoachingCard; visible: b
   const { label, color, body } = parseLabel(card.suggestion)
   return (
     <div
-      className={`w-full rounded-xl border p-5 transition-opacity duration-300 ${color} ${
+      className={`w-full rounded-xl border p-8 transition-opacity duration-300 ${color} ${
         visible ? 'opacity-100' : 'opacity-0'
       }`}
     >
-      <div className="flex items-start justify-between gap-2 mb-2">
+      <div className="flex items-start justify-between gap-2 mb-3">
         {label && (
-          <span className="text-xs font-bold uppercase tracking-wider opacity-80">
+          <span className="text-sm font-bold uppercase tracking-wider opacity-80">
             {label.replace(/\[|\]/g, '')}
           </span>
         )}
-        <span className="text-xs opacity-50 ml-auto shrink-0">
+        <span className="text-sm opacity-50 ml-auto shrink-0">
           {formatTime(card.timestamp)}
         </span>
       </div>
-      <p className="text-base leading-relaxed">{body || card.suggestion}</p>
+      <p className="text-xl leading-relaxed">{body || card.suggestion}</p>
       {card.trigger_text && (
-        <div className="mt-3 pt-3 border-t border-white/10 flex items-start gap-1.5 text-xs opacity-50">
-          <ChevronRight className="w-3 h-3 mt-0.5 shrink-0" />
+        <div className="mt-4 pt-4 border-t border-white/10 flex items-start gap-1.5 text-sm opacity-50">
+          <ChevronRight className="w-4 h-4 mt-0.5 shrink-0" />
           <span className="italic">{card.trigger_text}</span>
         </div>
       )}

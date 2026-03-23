@@ -494,7 +494,28 @@ def _get_user_id_from_token(token: str) -> Optional[int]:
             options={"verify_sub": False},
         )
         sub = payload.get("sub")
-        return int(sub) if sub is not None else None
+        if sub is None:
+            logger.warning("[LiveCoach] Token rejected: missing 'sub' claim")
+            return None
+        return int(sub)
+    except JWTError as e:
+        logger.warning(f"[LiveCoach] Token rejected: JWT error — {e}")
+        return None
+    except ValueError as e:
+        logger.warning(f"[LiveCoach] Token rejected: sub not an int — {e}")
+        return None
+
+
+def _get_email_from_token(token: str) -> Optional[str]:
+    """Extract email directly from JWT payload — SaaS tokens include it, avoiding DB lookup."""
+    try:
+        payload = jwt.decode(
+            token,
+            settings.SECRET_KEY,
+            algorithms=["HS256"],
+            options={"verify_sub": False},
+        )
+        return payload.get("email")
     except (JWTError, ValueError):
         return None
 
@@ -515,8 +536,9 @@ async def live_coach_ws(websocket: WebSocket, token: str = Query(...)):
 
     await coach_manager.connect(websocket, user_id)
 
-    # Resolve this rep's CTM agent_id via email lookup
-    email = _get_user_email(user_id)
+    # Resolve email: SaaS tokens carry it in the payload (avoids PII-encrypted DB lookup).
+    # Fall back to DB lookup for internal tokens that don't include email.
+    email = _get_email_from_token(token) or _get_user_email(user_id)
     ctm_agent_id = await _lookup_ctm_agent_id_by_email(email) if email else None
     if ctm_agent_id:
         _agent_to_rep[ctm_agent_id] = user_id
