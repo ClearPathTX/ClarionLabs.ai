@@ -1024,6 +1024,13 @@ class StediService:
         if payer_notes_list:
             parsed["payer_notes"] = "\n".join(payer_notes_list)
 
+        # Fallback: if prior auth is required but no dedicated phone was found,
+        # use the payer's main contact phone
+        if parsed["prior_auth_required"] and not parsed["prior_auth_phone"]:
+            payer_contact = parsed.get("payer_contact_info") or {}
+            if isinstance(payer_contact, dict) and payer_contact.get("phone"):
+                parsed["prior_auth_phone"] = payer_contact["phone"]
+
         # Fallback: some payers (e.g. BlueCard) put insuranceTypeCode and planCoverage
         # only on benefitsInformation entries, not on planInformation.
         # Scan the first few benefits to fill in any still-missing top-level fields.
@@ -1074,6 +1081,9 @@ class StediService:
         is_pharmacy = "88" in stcs
         is_urgent_care = "UC" in stcs
         is_emergency = "ER" in stcs or "86" in stcs
+        # Residential and PHP — note these STCs are NOT included in is_mh/is_sa above
+        is_residential = "BH" in stcs or "BJ" in stcs
+        is_php = any(s in stcs for s in ["A8", "82", "83", "BB"])
 
         # Get coverage level
         coverage_level = benefit.get("coverageLevelCode", "")
@@ -1089,6 +1099,7 @@ class StediService:
         time_code = benefit.get("timeQualifierCode", "")
         is_remaining = time_code == "29"
         is_calendar_year = time_code == "23"
+        is_year_to_date = time_code == "24"  # Amount used/met so far this year
         is_lifetime = time_code == "32"
 
         # Get values
@@ -1113,18 +1124,31 @@ class StediService:
             except:
                 quantity = None
 
+        # Related entities — fetched once, used in auth check and carve-out extraction
+        related_entities = benefit.get("benefitsRelatedEntities", [])
+
         # Check authorization requirement
         auth_indicator = benefit.get("authOrCertIndicator", "")
         if auth_indicator == "Y":
-            if is_mh or is_sa:
+            if is_mh or is_sa or is_residential or is_php:
                 parsed["prior_auth_required"] = True
             elif is_general and parsed["prior_auth_required"] is None:
                 parsed["prior_auth_required"] = True
+            # Extract prior auth phone from related entities on this benefit
+            if not parsed["prior_auth_phone"]:
+                for entity in related_entities:
+                    contact_raw = entity.get("contactInformation", [])
+                    contacts = contact_raw if isinstance(contact_raw, list) else contact_raw.get("contacts", [])
+                    for c in contacts:
+                        if isinstance(c, dict) and c.get("communicationMode") == "Telephone":
+                            parsed["prior_auth_phone"] = c.get("communicationNumber")
+                            break
+                    if parsed["prior_auth_phone"]:
+                        break
 
         # =================================================================
         # EXTRACT CARVE-OUT / PBM INFO FROM benefitsRelatedEntities
         # =================================================================
-        related_entities = benefit.get("benefitsRelatedEntities", [])
         for entity in related_entities:
             entity_id = entity.get("entityIdentifier", "")
             entity_name = entity.get("entityName")
@@ -1211,6 +1235,8 @@ class StediService:
                 if is_individual:
                     if is_remaining:
                         parsed["ind_deductible_remaining"] = amount
+                    elif is_year_to_date and not parsed["ind_deductible_met"]:
+                        parsed["ind_deductible_met"] = amount
                     elif is_calendar_year:
                         parsed["ind_deductible_total"] = amount
                     elif not parsed["ind_deductible_total"]:
@@ -1218,6 +1244,8 @@ class StediService:
                 elif is_family:
                     if is_remaining:
                         parsed["fam_deductible_remaining"] = amount
+                    elif is_year_to_date and not parsed["fam_deductible_met"]:
+                        parsed["fam_deductible_met"] = amount
                     elif is_calendar_year:
                         parsed["fam_deductible_total"] = amount
                     elif not parsed["fam_deductible_total"]:
@@ -1226,6 +1254,8 @@ class StediService:
                 if is_individual:
                     if is_remaining:
                         parsed["ind_deductible_oon_remaining"] = amount
+                    elif is_year_to_date and not parsed["ind_deductible_oon_met"]:
+                        parsed["ind_deductible_oon_met"] = amount
                     elif is_calendar_year:
                         parsed["ind_deductible_oon_total"] = amount
                     elif not parsed["ind_deductible_oon_total"]:
@@ -1233,6 +1263,8 @@ class StediService:
                 elif is_family:
                     if is_remaining:
                         parsed["fam_deductible_oon_remaining"] = amount
+                    elif is_year_to_date and not parsed["fam_deductible_oon_met"]:
+                        parsed["fam_deductible_oon_met"] = amount
                     elif is_calendar_year:
                         parsed["fam_deductible_oon_total"] = amount
                     elif not parsed["fam_deductible_oon_total"]:
@@ -1248,6 +1280,8 @@ class StediService:
                 if is_individual:
                     if is_remaining:
                         parsed["ind_oop_remaining"] = amount
+                    elif is_year_to_date and not parsed["ind_oop_met"]:
+                        parsed["ind_oop_met"] = amount
                     elif is_calendar_year:
                         parsed["ind_oop_max"] = amount
                     elif not parsed["ind_oop_max"]:
@@ -1255,6 +1289,8 @@ class StediService:
                 elif is_family:
                     if is_remaining:
                         parsed["fam_oop_remaining"] = amount
+                    elif is_year_to_date and not parsed["fam_oop_met"]:
+                        parsed["fam_oop_met"] = amount
                     elif is_calendar_year:
                         parsed["fam_oop_max"] = amount
                     elif not parsed["fam_oop_max"]:
@@ -1263,6 +1299,8 @@ class StediService:
                 if is_individual:
                     if is_remaining:
                         parsed["ind_oop_oon_remaining"] = amount
+                    elif is_year_to_date and not parsed["ind_oop_oon_met"]:
+                        parsed["ind_oop_oon_met"] = amount
                     elif is_calendar_year:
                         parsed["ind_oop_oon_max"] = amount
                     elif not parsed["ind_oop_oon_max"]:
@@ -1270,6 +1308,8 @@ class StediService:
                 elif is_family:
                     if is_remaining:
                         parsed["fam_oop_oon_remaining"] = amount
+                    elif is_year_to_date and not parsed["fam_oop_oon_met"]:
+                        parsed["fam_oop_oon_met"] = amount
                     elif is_calendar_year:
                         parsed["fam_oop_oon_max"] = amount
                     elif not parsed["fam_oop_oon_max"]:
@@ -1278,7 +1318,13 @@ class StediService:
         elif code == "B":  # Co-Payment
             if amount:
                 if is_in_network:
-                    if is_mh:
+                    if is_residential:
+                        if not parsed["residential_copay"]:
+                            parsed["residential_copay"] = amount
+                    elif is_php:
+                        if not parsed["php_copay"]:
+                            parsed["php_copay"] = amount
+                    elif is_mh:
                         if not parsed["mh_copay"]:
                             parsed["mh_copay"] = amount
                     elif is_sa:
@@ -1326,7 +1372,12 @@ class StediService:
         elif code == "A":  # Co-Insurance
             if percent:
                 if is_in_network:
-                    if is_mh:
+                    if is_residential:
+                        if not parsed["residential_coinsurance"]:
+                            parsed["residential_coinsurance"] = percent
+                    elif is_php:
+                        pass  # No DB column for PHP coinsurance currently
+                    elif is_mh:
                         if not parsed["mh_coinsurance_percent"]:
                             parsed["mh_coinsurance_percent"] = percent
                     elif is_sa:
@@ -1350,25 +1401,51 @@ class StediService:
                     elif is_general and not parsed["coinsurance_oon_percent"]:
                         parsed["coinsurance_oon_percent"] = percent
 
-        elif code == "F":  # Limitations (days/visits)
+        elif code == "F":  # Limitations (days/visits or dollar amounts)
+            qualifier = benefit.get("quantityQualifier", "")
+            if amount and is_general:
+                # Dollar-based annual benefit max
+                if is_remaining and not parsed["annual_benefit_remaining"]:
+                    parsed["annual_benefit_remaining"] = amount
+                elif (is_calendar_year or not is_remaining) and not parsed["annual_benefit_max"]:
+                    parsed["annual_benefit_max"] = amount
             if quantity:
-                qualifier = benefit.get("quantityQualifier", "")
-                if is_in_network:
+                if is_residential:
+                    if qualifier in ["DY", "DA"]:
+                        if is_remaining:
+                            parsed["residential_days_remaining"] = quantity
+                        elif is_year_to_date and not parsed["residential_days_used"]:
+                            parsed["residential_days_used"] = quantity
+                        elif not parsed["residential_days_allowed"]:
+                            parsed["residential_days_allowed"] = quantity
+                elif is_php:
+                    if qualifier in ["DY", "DA", "VS"]:
+                        if is_remaining and not parsed["php_days_remaining"]:
+                            parsed["php_days_remaining"] = quantity
+                        elif not is_remaining and not is_year_to_date and not parsed["php_days_allowed"]:
+                            parsed["php_days_allowed"] = quantity
+                elif is_in_network:
                     if is_mh:
                         if qualifier in ["DY", "DA"]:  # Days
                             if is_remaining:
                                 parsed["mh_inpatient_days_remaining"] = quantity
+                            elif is_year_to_date and not parsed["mh_inpatient_days_used"]:
+                                parsed["mh_inpatient_days_used"] = quantity
                             else:
                                 parsed["mh_inpatient_days_allowed"] = quantity
                         elif qualifier == "VS":  # Visits
                             if is_remaining:
                                 parsed["mh_outpatient_visits_remaining"] = quantity
+                            elif is_year_to_date and not parsed["mh_outpatient_visits_used"]:
+                                parsed["mh_outpatient_visits_used"] = quantity
                             else:
                                 parsed["mh_outpatient_visits_allowed"] = quantity
                     elif is_sa:
                         if qualifier in ["DY", "DA"]:
                             if is_remaining:
                                 parsed["sa_inpatient_days_remaining"] = quantity
+                            elif is_year_to_date and not parsed["sa_inpatient_days_used"]:
+                                parsed["sa_inpatient_days_used"] = quantity
                             else:
                                 parsed["sa_inpatient_days_allowed"] = quantity
                 elif is_out_of_network:
@@ -1389,6 +1466,18 @@ class StediService:
                                 parsed["sa_inpatient_days_oon_remaining"] = quantity
                             else:
                                 parsed["sa_inpatient_days_oon_allowed"] = quantity
+
+        elif code == "L":  # Primary Care Provider — referral required
+            parsed["referral_required"] = True
+
+        elif code == "R":  # Other or Additional Payor — Coordination of Benefits
+            parsed["cob_indicator"] = "Y"
+            if not parsed["other_insurance_info"] and related_entities:
+                e = related_entities[0]
+                parsed["other_insurance_info"] = {
+                    "name": e.get("entityName"),
+                    "member_id": e.get("entityIdentificationValue"),
+                }
 
         # Collect additional info as payer notes
         additional = benefit.get("additionalInformation", [])
