@@ -30,6 +30,7 @@ from .schemas import (
     BulkUpdateResponse,
     BulkDeleteRequest,
     CallDetail,
+    DataCompleteness,
 )
 from .helpers import get_user_or_api_key, get_org_id_for_user
 from app.core.security import get_api_key, get_current_user
@@ -187,8 +188,20 @@ async def get_leads(
                   changes={"status": status, "search": search, "date_from": str(date_from) if date_from else None,
                            "date_to": str(date_to) if date_to else None, "page": page, "results": total})
 
+        # Build list items with lightweight completeness score
+        lead_items = []
+        for lead in leads:
+            item = LeadListItem.model_validate(lead)
+            item.completeness_score = sum([
+                bool(lead.gclid),
+                bool(lead.campaign_id),
+                bool(lead.ben_patient_id),
+                bool(lead.contact_name or lead.contact_phone or lead.contact_email),
+            ])
+            lead_items.append(item)
+
         return LeadsListResponse(
-            leads=[LeadListItem.model_validate(lead) for lead in leads],
+            leads=lead_items,
             total=total,
             page=page,
             page_size=page_size,
@@ -333,6 +346,36 @@ async def get_lead_by_id(
 
                 if power_dialer_lead.facility_name and not lead_data.get('facility_name'):
                     lead_data['facility_name'] = power_dialer_lead.facility_name
+
+        # Compute data completeness indicators
+        has_gclid = bool(lead.gclid)
+        has_campaign_match = bool(lead.campaign_id)
+        has_sf_lead_match = bool(lead.ben_patient_id)
+        has_contact_info = bool(
+            lead.contact_name or lead.contact_phone or lead.contact_email
+            or (hasattr(lead, 'name') and lead.name)
+            or (hasattr(lead, 'phone') and lead.phone)
+        )
+        has_call_data = False
+        if lead.gclid:
+            has_call_data = db.query(
+                db.query(CallLevelData).filter(
+                    CallLevelData.gclid == lead.gclid,
+                    CallLevelData.organization_id == org_id
+                ).exists()
+            ).scalar()
+        completeness_score = sum([
+            has_gclid, has_campaign_match, has_sf_lead_match,
+            has_call_data, has_contact_info
+        ])
+        lead_data['data_completeness'] = DataCompleteness(
+            has_gclid=has_gclid,
+            has_campaign_match=has_campaign_match,
+            has_sf_lead_match=has_sf_lead_match,
+            has_call_data=has_call_data,
+            has_contact_info=has_contact_info,
+            completeness_score=completeness_score,
+        ).model_dump()
 
         return LeadDetail(**lead_data)
 
@@ -750,6 +793,22 @@ async def update_lead_status(
             existing_custom.update(update_data.custom_fields)
             lead.custom_fields = existing_custom
 
+        # Update facility JSONB flags (merge, not replace)
+        # Use dict copy to ensure SQLAlchemy detects the change (especially on SQLite TEXT backend)
+        if update_data.facility_vob_flags is not None:
+            import json as _json
+            raw = lead.facility_vob_flags or {}
+            existing = _json.loads(raw) if isinstance(raw, str) else dict(raw)
+            existing.update(update_data.facility_vob_flags)
+            lead.facility_vob_flags = existing
+
+        if update_data.facility_admit_alerts is not None:
+            import json as _json
+            raw = lead.facility_admit_alerts or {}
+            existing = _json.loads(raw) if isinstance(raw, str) else dict(raw)
+            existing.update(update_data.facility_admit_alerts)
+            lead.facility_admit_alerts = existing
+
         # Update all remaining fields from LeadUpdateRequest dynamically.
         # Fields already handled above (status, vob_verified, admitted, etc.)
         # are skipped via the _handled set to avoid double-setting.
@@ -758,7 +817,7 @@ async def update_lead_status(
             'contact_name', 'contact_phone', 'contact_email', 'contact_address',
             'contact_city', 'contact_state', 'contact_zip',
             'assigned_to_user_id', 'next_follow_up_at', 'follow_up_notes',
-            'custom_fields',
+            'custom_fields', 'facility_vob_flags', 'facility_admit_alerts',
         }
         for field_name, value in update_data.model_dump(exclude_unset=True).items():
             if field_name in _handled:

@@ -86,6 +86,8 @@ export interface MetaLead {
   live_vob_wellness_haven?: boolean | null
   live_vob_flagler?: boolean | null
   live_vob_prism?: boolean | null
+  // Multi-org facility VOB flags (JSONB)
+  facility_vob_flags?: Record<string, boolean> | null
 
   // VOB Status
   vob_verified?: boolean | null
@@ -143,6 +145,8 @@ export interface MetaLead {
   admit_alert_west_hollywood?: boolean | null
   admit_alert_mindfree?: boolean | null
   admit_alert_bright_mission?: boolean | null
+  // Multi-org facility admit alert flags (JSONB)
+  facility_admit_alerts?: Record<string, boolean> | null
 
   // Notes
   notes?: string | null

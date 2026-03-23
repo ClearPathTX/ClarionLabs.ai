@@ -1975,8 +1975,18 @@ async def salesforce_callback(
 
     logger.info(f"Salesforce OAuth connected for org {org_id}: {instance_url}")
 
-    # CPTS backend detects accounts with historical_sync_status IS NULL
-    # and creates properly chunked backfill jobs with dynamic date detection
+    # Dispatch initial Salesforce setup to CPTS backend via shared Redis broker.
+    # This discovers queryable objects, detects earliest dates, and creates
+    # backfill jobs. Without this, no SF sync can run.
+    try:
+        from app.workers.celery_app import celery_app
+        celery_app.send_task(
+            "saas.salesforce_initial_setup",
+            args=[str(org_id)],
+        )
+        logger.info(f"Dispatched saas.salesforce_initial_setup for org {org_id}")
+    except Exception as e:
+        logger.error(f"Failed to dispatch Salesforce initial setup for org {org_id}: {e}")
 
     # Redirect to connections page with success
     return RedirectResponse(
