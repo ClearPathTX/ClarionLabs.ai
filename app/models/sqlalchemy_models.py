@@ -304,6 +304,11 @@ class CRMEnhancement(Base):
     live_vob_wellness_haven = Column(Boolean, default=False)
     live_vob_flagler = Column(Boolean, default=False)
     live_vob_prism = Column(Boolean, default=False)
+
+    # Multi-org facility flags (replaces hardcoded live_vob_* / admit_alert_* booleans)
+    facility_vob_flags = Column(JSONB, default=dict, server_default='{}')
+    facility_admit_alerts = Column(JSONB, default=dict, server_default='{}')
+
     assessment_status = Column(String(50))
 
     # Financials
@@ -2150,6 +2155,10 @@ class PowerDialerLead(Base):
     live_vob_wellness_haven = Column(Boolean, default=False, nullable=True)
     live_vob_flagler = Column(Boolean, default=False, nullable=True)
     live_vob_prism = Column(Boolean, default=False, nullable=True)
+
+    # Multi-org facility flags (replaces hardcoded live_vob_* / admit_alert_* booleans)
+    facility_vob_flags = Column(JSONB, default=dict, server_default='{}')
+    facility_admit_alerts = Column(JSONB, default=dict, server_default='{}')
 
     # VOB Status
     vob_verified = Column(Boolean, default=False, nullable=True)

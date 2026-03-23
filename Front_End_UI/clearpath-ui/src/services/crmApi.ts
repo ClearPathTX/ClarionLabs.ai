@@ -175,6 +175,8 @@ export interface LeadDetail {
   live_vob_wellness_haven: boolean
   live_vob_flagler: boolean
   live_vob_prism: boolean
+  // Multi-org facility VOB flags (JSONB — replaces hardcoded live_vob_* booleans)
+  facility_vob_flags?: Record<string, boolean> | null
   assessment_status: string | null
 
   // Financials
@@ -240,6 +242,18 @@ export interface LeadDetail {
   admit_alert_west_hollywood: boolean
   admit_alert_mindfree: boolean
   admit_alert_bright_mission: boolean
+  // Multi-org facility admit alert flags (JSONB — replaces hardcoded admit_alert_* booleans)
+  facility_admit_alerts?: Record<string, boolean> | null
+
+  // Data completeness indicators
+  data_completeness?: {
+    has_gclid: boolean
+    has_campaign_match: boolean
+    has_sf_lead_match: boolean
+    has_call_data: boolean
+    has_contact_info: boolean
+    completeness_score: number
+  } | null
 
   // Business Development
   reason_for_refer_out: string | null
