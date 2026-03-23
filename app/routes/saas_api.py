@@ -568,7 +568,7 @@ async def login(
 
     if not user:
         logger.warning(f"SaaS login failed - user not found: {_me(request.email)}")
-        log_audit(db, 'system', None, ACTION_LOGIN_FAILURE, "auth",
+        log_audit(db, '00000000-0000-4000-a000-000000000001', None, ACTION_LOGIN_FAILURE, "auth",
                   ip_address=get_client_ip(http_request), changes={"email": "***"})
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -578,7 +578,7 @@ async def login(
     # Verify password
     if not verify_password(request.password, user.hashed_password):
         logger.warning(f"SaaS login failed - invalid password: {_me(request.email)}")
-        log_audit(db, getattr(user, 'organization_id', None) or 'system',
+        log_audit(db, getattr(user, 'organization_id', None) or '00000000-0000-4000-a000-000000000001',
                   user.id, ACTION_LOGIN_FAILURE, "auth",
                   ip_address=get_client_ip(http_request), changes={"email": "***"})
         raise HTTPException(
@@ -593,7 +593,7 @@ async def login(
 
     if not user.is_active:
         logger.warning(f"SaaS login failed - inactive user: {_me(request.email)}")
-        log_audit(db, getattr(user, 'organization_id', None) or 'system',
+        log_audit(db, getattr(user, 'organization_id', None) or '00000000-0000-4000-a000-000000000001',
                   user.id, ACTION_LOGIN_FAILURE, "auth",
                   ip_address=get_client_ip(http_request), changes={"reason": "inactive"})
         raise HTTPException(
@@ -604,7 +604,7 @@ async def login(
     # Enforce email verification (HIPAA compliance)
     if not user.is_email_verified:
         logger.warning(f"SaaS login blocked - email not verified: user_id={user.id}")
-        log_audit(db, getattr(user, 'organization_id', None) or 'system',
+        log_audit(db, getattr(user, 'organization_id', None) or '00000000-0000-4000-a000-000000000001',
                   user.id, ACTION_LOGIN_FAILURE, "auth",
                   ip_address=get_client_ip(http_request), changes={"reason": "email_not_verified"})
         raise HTTPException(
@@ -616,7 +616,7 @@ async def login(
     user.last_login = datetime.utcnow()
 
     # HIPAA audit: log successful SaaS login
-    log_audit(db, getattr(user, 'organization_id', None) or 'system',
+    log_audit(db, getattr(user, 'organization_id', None) or '00000000-0000-4000-a000-000000000001',
               user.id, ACTION_LOGIN_SUCCESS, "auth",
               ip_address=get_client_ip(http_request),
               changes={"user_type": "saas", "method": "password"})

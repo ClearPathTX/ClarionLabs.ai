@@ -225,7 +225,7 @@ def _handle_failed_login(
     )
 
     # HIPAA audit: log failed login
-    log_audit(db, organization_id or 'system', user_id, ACTION_LOGIN_FAILURE, "auth",
+    log_audit(db, organization_id or '00000000-0000-4000-a000-000000000001', user_id, ACTION_LOGIN_FAILURE, "auth",
               ip_address=ip_address, changes={"email": "***"})
 
     detail: dict = {"message": "Incorrect email or password"}
@@ -388,7 +388,7 @@ async def login(
             user.last_login = datetime.utcnow()
 
             # HIPAA audit: log successful login
-            log_audit(db, getattr(user, 'organization_id', None) or 'system',
+            log_audit(db, getattr(user, 'organization_id', None) or '00000000-0000-4000-a000-000000000001',
                       user.id, ACTION_LOGIN_SUCCESS, "auth",
                       ip_address=ip_address,
                       changes={"user_type": user_type, "method": "password"})
@@ -450,7 +450,7 @@ async def login(
             db, ip_address, credentials.email, user_agent
         )
         # HIPAA audit: log failed login (user not found)
-        log_audit(db, 'system', None, ACTION_LOGIN_FAILURE, "auth",
+        log_audit(db, '00000000-0000-4000-a000-000000000001', None, ACTION_LOGIN_FAILURE, "auth",
                   ip_address=ip_address, changes={"email": "***"})
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -493,7 +493,7 @@ async def update_current_user(
         if full_name is not None:
             current_user.full_name = full_name
             current_user.updated_at = datetime.utcnow()
-            log_audit(db, getattr(current_user, 'organization_id', None) or 'system',
+            log_audit(db, getattr(current_user, 'organization_id', None) or '00000000-0000-4000-a000-000000000001',
                       current_user.id, ACTION_UPDATE, "user_profile",
                       resource_id=str(current_user.id), ip_address=get_client_ip(request),
                       changes={"full_name": full_name})
@@ -534,7 +534,7 @@ async def change_password(
         current_user.hashed_password = get_password_hash(password_data.new_password)
         current_user.updated_at = datetime.utcnow()
         current_user.tokens_invalidated_at = datetime.utcnow()  # Invalidate all previous tokens
-        log_audit(db, getattr(current_user, 'organization_id', None) or 'system',
+        log_audit(db, getattr(current_user, 'organization_id', None) or '00000000-0000-4000-a000-000000000001',
                   current_user.id, ACTION_UPDATE, "password_change",
                   resource_id=str(current_user.id), ip_address=get_client_ip(request))
         db.commit()
