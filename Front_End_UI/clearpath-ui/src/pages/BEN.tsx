@@ -170,8 +170,10 @@ interface EligibilityCheck {
 
   // Deductibles (out-of-network)
   ind_deductible_oon_total?: number
+  ind_deductible_oon_met?: number
   ind_deductible_oon_remaining?: number
   fam_deductible_oon_total?: number
+  fam_deductible_oon_met?: number
   fam_deductible_oon_remaining?: number
 
   // Out-of-pocket (in-network)
@@ -184,8 +186,10 @@ interface EligibilityCheck {
 
   // Out-of-pocket (out-of-network)
   ind_oop_oon_max?: number
+  ind_oop_oon_met?: number
   ind_oop_oon_remaining?: number
   fam_oop_oon_max?: number
+  fam_oop_oon_met?: number
   fam_oop_oon_remaining?: number
 
   // Copay/coinsurance
@@ -5764,12 +5768,18 @@ export const BEN = () => {
             <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Ind. Deductible</p>
             <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.ind_deductible_oon_remaining)}</p>
             <p className="text-xs text-gray-500 mt-1">of {formatCurrency(currentCheck?.ind_deductible_oon_total)} total</p>
+            {currentCheck?.ind_deductible_oon_met != null && (
+              <p className="text-xs text-emerald-400 mt-0.5">{formatCurrency(currentCheck.ind_deductible_oon_met)} met</p>
+            )}
           </div>
           <div className="bg-gradient-to-br from-red-500/10 to-navy-900 rounded-xl p-4 border border-red-500/20 relative overflow-hidden">
             <div className="absolute top-0 right-0 w-16 h-16 bg-red-500/5 rounded-full -mr-8 -mt-8" />
             <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Ind. OOP Max</p>
             <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.ind_oop_oon_remaining)}</p>
             <p className="text-xs text-gray-500 mt-1">of {formatCurrency(currentCheck?.ind_oop_oon_max)} total</p>
+            {currentCheck?.ind_oop_oon_met != null && (
+              <p className="text-xs text-emerald-400 mt-0.5">{formatCurrency(currentCheck.ind_oop_oon_met)} met</p>
+            )}
           </div>
           <div className="bg-gradient-to-br from-red-500/10 to-navy-900 rounded-xl p-4 border border-red-500/20 relative overflow-hidden">
             <div className="absolute top-0 right-0 w-16 h-16 bg-red-500/5 rounded-full -mr-8 -mt-8" />
@@ -5793,12 +5803,18 @@ export const BEN = () => {
               <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Family Deductible</p>
               <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.fam_deductible_oon_remaining)}</p>
               <p className="text-xs text-gray-500 mt-1">of {formatCurrency(currentCheck?.fam_deductible_oon_total)} total</p>
+              {currentCheck?.fam_deductible_oon_met != null && (
+                <p className="text-xs text-cyan-400 mt-0.5">{formatCurrency(currentCheck.fam_deductible_oon_met)} met</p>
+              )}
             </div>
             <div className="bg-gradient-to-br from-orange-500/10 to-navy-900 rounded-xl p-4 border border-orange-500/20 relative overflow-hidden">
               <div className="absolute top-0 right-0 w-16 h-16 bg-orange-500/5 rounded-full -mr-8 -mt-8" />
               <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Family OOP Max</p>
               <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.fam_oop_oon_remaining)}</p>
               <p className="text-xs text-gray-500 mt-1">of {formatCurrency(currentCheck?.fam_oop_oon_max)} total</p>
+              {currentCheck?.fam_oop_oon_met != null && (
+                <p className="text-xs text-cyan-400 mt-0.5">{formatCurrency(currentCheck.fam_oop_oon_met)} met</p>
+              )}
             </div>
           </div>
         )}
