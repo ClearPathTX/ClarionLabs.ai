@@ -3,8 +3,8 @@ Authentication API routes for user registration, login, and token management
 """
 from datetime import datetime, timedelta
 from typing import Optional, List
-from fastapi import APIRouter, Depends, HTTPException, status, Request, Query
-from pydantic import BaseModel, EmailStr, Field
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, Request, Query
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy.orm import Session
 from loguru import logger
 
@@ -97,7 +97,17 @@ class ValidateResetTokenResponse(BaseModel):
 
 class ResetPasswordRequest(BaseModel):
     token: str
-    new_password: str = Field(..., min_length=8, max_length=100)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+    @field_validator('new_password')
+    @classmethod
+    def validate_password(cls, v: str) -> str:
+        if '\x00' in v:
+            raise ValueError('Password must not contain null bytes')
+        from app.core.common_passwords import COMMON_PASSWORDS
+        if v.lower() in COMMON_PASSWORDS:
+            raise ValueError('This password is too common. Please choose a stronger password.')
+        return v
 
 
 @router.post("/register", response_model=Token, status_code=status.HTTP_201_CREATED)
@@ -590,47 +600,65 @@ async def logout(
 # PASSWORD RESET ENDPOINTS
 # =============================================================================
 
+from app.services.rate_limit_service import rate_limit
+
+
+def _send_password_reset_email_bg(email: str, user_name: str, reset_token: str):
+    """Background task to send password reset email."""
+    try:
+        email_service.send_password_reset_email(
+            to_email=email,
+            user_name=user_name,
+            reset_token=reset_token,
+        )
+        logger.info(f"Password reset email sent")
+    except Exception as e:
+        logger.error(f"Failed to send password reset email: {e}")
+
+
+def _send_password_changed_email_bg(email: str, user_name: str):
+    """Background task to send password changed confirmation email."""
+    try:
+        email_service.send_password_changed_email(
+            to_email=email,
+            user_name=user_name,
+        )
+    except Exception as e:
+        logger.error(f"Failed to send password changed email: {e}")
+
+
 @router.post("/forgot-password", response_model=ForgotPasswordResponse)
 async def forgot_password(
     request: ForgotPasswordRequest,
+    background_tasks: BackgroundTasks,
+    _: None = Depends(rate_limit(5, 300)),
     db: Session = Depends(get_db)
 ):
     """
     Request a password reset email.
     Always returns success to prevent email enumeration attacks.
+    Rate limited to 5 requests per 5 minutes per IP.
     """
-    try:
-        # Look up user by email hash
-        email_hash = compute_pii_hash(request.email, "email")
-        user = db.query(User).filter(User.email_hash == email_hash).first()
+    # Look up user by email hash — but always return the same response
+    email_hash = compute_pii_hash(request.email, "email")
+    user = db.query(User).filter(
+        User.email_hash == email_hash,
+        User.is_active == True,
+    ).first()
 
-        if user and user.is_active:
-            # Create password reset token (1 hour expiry)
-            reset_token = create_password_reset_token(user.id, user.email)
-
-            # Send password reset email
-            email_service.send_password_reset_email(
-                to_email=user.email,
-                user_name=user.full_name or user.email,
-                reset_token=reset_token
-            )
-
-            logger.info(f"Password reset email sent to user_id={user.id}")
-        else:
-            # Log for monitoring but don't reveal if user exists
-            logger.info(f"Password reset requested for non-existent/inactive email")
-
-        # Always return success to prevent email enumeration
-        return ForgotPasswordResponse(
-            message="If an account with that email exists, a password reset link has been sent."
+    if user:
+        reset_token = create_password_reset_token(user.id, user.email)
+        display_name = user.first_name or user.full_name or "there"
+        background_tasks.add_task(
+            _send_password_reset_email_bg,
+            user.email,
+            display_name,
+            reset_token,
         )
 
-    except Exception as e:
-        logger.error(f"Error in forgot password: {e}")
-        # Still return success to prevent enumeration
-        return ForgotPasswordResponse(
-            message="If an account with that email exists, a password reset link has been sent."
-        )
+    return ForgotPasswordResponse(
+        message="If an account with that email exists, a password reset link has been sent."
+    )
 
 
 @router.post("/validate-reset-token", response_model=ValidateResetTokenResponse)
@@ -656,6 +684,13 @@ async def validate_reset_token(
         if not user or user.email != email:
             return ValidateResetTokenResponse(valid=False)
 
+        # Token replay check — reject tokens issued before last invalidation
+        token_iat = payload.get("iat")
+        if token_iat and user.tokens_invalidated_at:
+            issued_at = datetime.utcfromtimestamp(token_iat) if isinstance(token_iat, (int, float)) else token_iat
+            if issued_at < user.tokens_invalidated_at:
+                return ValidateResetTokenResponse(valid=False)
+
         return ValidateResetTokenResponse(valid=True, email=email)
 
     except Exception as e:
@@ -666,55 +701,61 @@ async def validate_reset_token(
 @router.post("/reset-password", response_model=ForgotPasswordResponse)
 async def reset_password(
     request: ResetPasswordRequest,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db)
 ):
     """
     Reset password using a valid reset token.
+
+    Validates the token, checks for replay attacks via tokens_invalidated_at,
+    updates the password, and invalidates all existing sessions.
     """
-    try:
-        # Decode and validate token
-        payload = decode_password_reset_token(request.token)
-
-        if not payload:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid or expired reset token"
-            )
-
-        user_id = payload.get("sub")
-        email = payload.get("email")
-
-        # Find and verify user
-        user = db.query(User).filter(User.id == user_id, User.is_active == True).first()
-
-        if not user or user.email != email:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid or expired reset token"
-            )
-
-        # Update password and invalidate all existing tokens
-        user.hashed_password = get_password_hash(request.new_password)
-        user.updated_at = datetime.utcnow()
-        user.tokens_invalidated_at = datetime.utcnow()  # Invalidate all previous tokens
-        db.commit()
-
-        logger.info(f"Password reset successful for user_id={user.id} - all tokens invalidated")
-
-        # Send confirmation email
-        email_service.send_password_changed_email(user.email, user.full_name)
-
-        return ForgotPasswordResponse(message="Password has been reset successfully")
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Error resetting password: {e}")
+    payload = decode_password_reset_token(request.token)
+    if not payload:
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to reset password"
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired password reset token"
         )
+
+    user_id = payload.get("sub")
+    user = db.query(User).filter(
+        User.id == user_id,
+        User.is_active == True,
+    ).first()
+
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired password reset token"
+        )
+
+    # Token replay protection — reject tokens issued before the last invalidation
+    token_iat = payload.get("iat")
+    if token_iat and user.tokens_invalidated_at:
+        issued_at = datetime.utcfromtimestamp(token_iat) if isinstance(token_iat, (int, float)) else token_iat
+        if issued_at < user.tokens_invalidated_at:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid or expired password reset token"
+            )
+
+    # Update password and invalidate all existing sessions/tokens
+    user.hashed_password = get_password_hash(request.new_password)
+    user.updated_at = datetime.utcnow()
+    user.tokens_invalidated_at = datetime.utcnow()
+    db.commit()
+
+    logger.info(f"Password reset successful for user_id={user.id} - all tokens invalidated")
+
+    # Send confirmation email in background
+    display_name = user.first_name or user.full_name or "there"
+    background_tasks.add_task(
+        _send_password_changed_email_bg,
+        user.email,
+        display_name,
+    )
+
+    return ForgotPasswordResponse(message="Password has been reset successfully")
 
 
 @router.delete("/me")
