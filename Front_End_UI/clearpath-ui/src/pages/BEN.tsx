@@ -36,6 +36,8 @@ import {
   Timer,
   Play,
   Pause,
+  Copy,
+  Check,
 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { API_URL } from '../config'
@@ -486,6 +488,13 @@ export const BEN = () => {
   const navigate = useNavigate()
 
   // State
+  const [copiedField, setCopiedField] = useState<string | null>(null)
+  const copyField = (key: string, value: string) => {
+    if (!value || value === '-') return
+    navigator.clipboard.writeText(value)
+    setCopiedField(key)
+    setTimeout(() => setCopiedField(null), 1500)
+  }
   const [showModal, setShowModal] = useState(false)
   const [showAdditionalInfo, setShowAdditionalInfo] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -4103,77 +4112,137 @@ export const BEN = () => {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Left Column - Patient Info */}
           <div className="space-y-4">
-            <div className="flex justify-between py-3 border-b border-navy-700">
+            <div className="flex justify-between items-center py-3 border-b border-navy-700">
               <span className="text-gray-400">Name</span>
-              <span className="text-white font-medium uppercase">
-                {currentCheck.subscriber_name || `${currentCheck.patient_first_name} ${currentCheck.patient_last_name}`}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-white font-medium uppercase">
+                  {currentCheck.subscriber_name || `${currentCheck.patient_first_name} ${currentCheck.patient_last_name}`}
+                </span>
+                <button onClick={() => copyField('name', currentCheck.subscriber_name || `${currentCheck.patient_first_name} ${currentCheck.patient_last_name}`)} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                  {copiedField === 'name' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
-            <div className="flex justify-between py-3 border-b border-navy-700">
+            <div className="flex justify-between items-center py-3 border-b border-navy-700">
               <span className="text-gray-400">Date of Birth</span>
-              <span className="text-white">
-                {(currentCheck.subscriber_dob_from_response || currentCheck.patient_dob)
-                  ? formatDate(currentCheck.subscriber_dob_from_response || currentCheck.patient_dob || '')
-                  : '-'}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-white">
+                  {(currentCheck.subscriber_dob_from_response || currentCheck.patient_dob)
+                    ? formatDate(currentCheck.subscriber_dob_from_response || currentCheck.patient_dob || '')
+                    : '-'}
+                </span>
+                <button onClick={() => copyField('dob', (currentCheck.subscriber_dob_from_response || currentCheck.patient_dob) ? formatDate(currentCheck.subscriber_dob_from_response || currentCheck.patient_dob || '') : '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                  {copiedField === 'dob' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
-            <div className="flex justify-between py-3 border-b border-navy-700">
+            <div className="flex justify-between items-center py-3 border-b border-navy-700">
               <span className="text-gray-400">Age</span>
-              <span className="text-white">{calculateAge(currentCheck.subscriber_dob_from_response || currentCheck.patient_dob)}</span>
+              <div className="flex items-center gap-2">
+                <span className="text-white">{calculateAge(currentCheck.subscriber_dob_from_response || currentCheck.patient_dob)}</span>
+                <button onClick={() => copyField('age', String(calculateAge(currentCheck.subscriber_dob_from_response || currentCheck.patient_dob)))} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                  {copiedField === 'age' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
-            <div className="flex justify-between py-3 border-b border-navy-700">
+            <div className="flex justify-between items-center py-3 border-b border-navy-700">
               <span className="text-gray-400">Gender</span>
-              <span className="text-white">
-                {(currentCheck.subscriber_gender_from_response || currentCheck.patient_gender) === 'M' ? 'Male' :
-                 (currentCheck.subscriber_gender_from_response || currentCheck.patient_gender) === 'F' ? 'Female' : '-'}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-white">
+                  {(currentCheck.subscriber_gender_from_response || currentCheck.patient_gender) === 'M' ? 'Male' :
+                   (currentCheck.subscriber_gender_from_response || currentCheck.patient_gender) === 'F' ? 'Female' : '-'}
+                </span>
+                <button onClick={() => copyField('gender', (currentCheck.subscriber_gender_from_response || currentCheck.patient_gender) === 'M' ? 'Male' : (currentCheck.subscriber_gender_from_response || currentCheck.patient_gender) === 'F' ? 'Female' : '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                  {copiedField === 'gender' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
             {currentCheck.subscriber_address && (
-              <div className="flex justify-between py-3 border-b border-navy-700">
+              <div className="flex justify-between items-center py-3 border-b border-navy-700">
                 <span className="text-gray-400">Address</span>
-                <span className="text-white text-right text-sm">
-                  {currentCheck.subscriber_address.line1 && <div>{currentCheck.subscriber_address.line1}</div>}
-                  {currentCheck.subscriber_address.city && (
-                    <div>{currentCheck.subscriber_address.city}, {currentCheck.subscriber_address.state} {currentCheck.subscriber_address.zip}</div>
-                  )}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-white text-right text-sm">
+                    {currentCheck.subscriber_address.line1 && <div>{currentCheck.subscriber_address.line1}</div>}
+                    {currentCheck.subscriber_address.city && (
+                      <div>{currentCheck.subscriber_address.city}, {currentCheck.subscriber_address.state} {currentCheck.subscriber_address.zip}</div>
+                    )}
+                  </span>
+                  <button onClick={() => copyField('address', [currentCheck.subscriber_address?.line1, currentCheck.subscriber_address?.city ? `${currentCheck.subscriber_address.city}, ${currentCheck.subscriber_address.state} ${currentCheck.subscriber_address.zip}` : ''].filter(Boolean).join('\n'))} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                    {copiedField === 'address' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
               </div>
             )}
           </div>
 
           {/* Right Column - Insurance Info */}
           <div className="space-y-4">
-            <div className="flex justify-between py-3 border-b border-navy-700">
+            <div className="flex justify-between items-center py-3 border-b border-navy-700">
               <span className="text-gray-400">Insurance Company</span>
-              <span className="text-white">{currentCheck.administered_by_name || currentCheck.payer_name_from_response || currentCheck.payer_name || '-'}</span>
+              <div className="flex items-center gap-2">
+                <span className="text-white">{currentCheck.administered_by_name || currentCheck.payer_name_from_response || currentCheck.payer_name || '-'}</span>
+                <button onClick={() => copyField('insurance', currentCheck.administered_by_name || currentCheck.payer_name_from_response || currentCheck.payer_name || '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                  {copiedField === 'insurance' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
-            <div className="flex justify-between py-3 border-b border-navy-700">
+            <div className="flex justify-between items-center py-3 border-b border-navy-700">
               <span className="text-gray-400">Member ID</span>
-              <span className="text-white">{currentCheck.subscriber_member_id || currentCheck.member_id || '-'}</span>
+              <div className="flex items-center gap-2">
+                <span className="text-white">{currentCheck.subscriber_member_id || currentCheck.member_id || '-'}</span>
+                <button onClick={() => copyField('memberId', currentCheck.subscriber_member_id || currentCheck.member_id || '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                  {copiedField === 'memberId' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
-            <div className="flex justify-between py-3 border-b border-navy-700">
+            <div className="flex justify-between items-center py-3 border-b border-navy-700">
               <span className="text-gray-400">Group Number</span>
-              <span className="text-white">{currentCheck.group_number_from_response || currentCheck.subscriber_group_number || currentCheck.group_number || '-'}</span>
+              <div className="flex items-center gap-2">
+                <span className="text-white">{currentCheck.group_number_from_response || currentCheck.subscriber_group_number || currentCheck.group_number || '-'}</span>
+                <button onClick={() => copyField('groupNumber', currentCheck.group_number_from_response || currentCheck.subscriber_group_number || currentCheck.group_number || '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                  {copiedField === 'groupNumber' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
             {currentCheck.group_name && (
-              <div className="flex justify-between py-3 border-b border-navy-700">
+              <div className="flex justify-between items-center py-3 border-b border-navy-700">
                 <span className="text-gray-400">Group Name</span>
-                <span className="text-white">{currentCheck.group_name}</span>
+                <div className="flex items-center gap-2">
+                  <span className="text-white">{currentCheck.group_name}</span>
+                  <button onClick={() => copyField('groupName', currentCheck.group_name || '')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                    {copiedField === 'groupName' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
               </div>
             )}
-            <div className="flex justify-between py-3 border-b border-navy-700">
+            <div className="flex justify-between items-center py-3 border-b border-navy-700">
               <span className="text-gray-400">Subscriber Relation</span>
-              <span className="text-white">{currentCheck.dependent_relationship || currentCheck.subscriber_relationship || 'Self'}</span>
+              <div className="flex items-center gap-2">
+                <span className="text-white">{currentCheck.dependent_relationship || currentCheck.subscriber_relationship || 'Self'}</span>
+                <button onClick={() => copyField('subRelation', currentCheck.dependent_relationship || currentCheck.subscriber_relationship || 'Self')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                  {copiedField === 'subRelation' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
             {currentCheck.payer_contact_info?.phone && (
-              <div className="flex justify-between py-3 border-b border-navy-700">
+              <div className="flex justify-between items-center py-3 border-b border-navy-700">
                 <span className="text-gray-400">Payer Phone</span>
-                <span className="text-white">{currentCheck.payer_contact_info.phone}</span>
+                <div className="flex items-center gap-2">
+                  <span className="text-white">{currentCheck.payer_contact_info.phone}</span>
+                  <button onClick={() => copyField('payerPhone', currentCheck.payer_contact_info?.phone || '')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                    {copiedField === 'payerPhone' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
               </div>
             )}
-            <div className="flex justify-between py-3 border-b border-navy-700">
+            <div className="flex justify-between items-center py-3 border-b border-navy-700">
               <span className="text-gray-400">As of Date</span>
-              <span className="text-white">{formatDate(currentCheck.created_at)}</span>
+              <div className="flex items-center gap-2">
+                <span className="text-white">{formatDate(currentCheck.created_at)}</span>
+                <button onClick={() => copyField('asOfDate', formatDate(currentCheck.created_at))} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                  {copiedField === 'asOfDate' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -4187,87 +4256,157 @@ export const BEN = () => {
           <div className="bg-navy-800/30 p-4 rounded-b-lg">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               <div className="space-y-4">
-                <div className="flex justify-between py-3 border-b border-navy-700">
+                <div className="flex justify-between items-center py-3 border-b border-navy-700">
                   <span className="text-gray-400">Coverage</span>
-                  <span className={`font-medium ${currentCheck.is_active ? 'text-emerald-400' : 'text-red-400'}`}>
-                    {currentCheck.coverage_status || (currentCheck.is_active ? 'Active Coverage' : 'Inactive')}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className={`font-medium ${currentCheck.is_active ? 'text-emerald-400' : 'text-red-400'}`}>
+                      {currentCheck.coverage_status || (currentCheck.is_active ? 'Active Coverage' : 'Inactive')}
+                    </span>
+                    <button onClick={() => copyField('coverage', currentCheck.coverage_status || (currentCheck.is_active ? 'Active Coverage' : 'Inactive'))} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                      {copiedField === 'coverage' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                 </div>
-                <div className="flex justify-between py-3 border-b border-navy-700">
+                <div className="flex justify-between items-center py-3 border-b border-navy-700">
                   <span className="text-gray-400">Plan Name</span>
-                  <span className="text-white">{currentCheck.plan_name || '-'}</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-white">{currentCheck.plan_name || '-'}</span>
+                    <button onClick={() => copyField('planName', currentCheck.plan_name || '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                      {copiedField === 'planName' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                 </div>
-                <div className="flex justify-between py-3 border-b border-navy-700">
+                <div className="flex justify-between items-center py-3 border-b border-navy-700">
                   <span className="text-gray-400">Plan Type</span>
-                  <span className="text-white">{currentCheck.plan_type || '-'}</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-white">{currentCheck.plan_type || '-'}</span>
+                    <button onClick={() => copyField('planType', currentCheck.plan_type || '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                      {copiedField === 'planType' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                 </div>
                 {currentCheck.plan_network_description && (
-                  <div className="flex justify-between py-3 border-b border-navy-700">
+                  <div className="flex justify-between items-center py-3 border-b border-navy-700">
                     <span className="text-gray-400">Network</span>
-                    <span className="text-white">{currentCheck.plan_network_description}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-white">{currentCheck.plan_network_description}</span>
+                      <button onClick={() => copyField('network', currentCheck.plan_network_description || '')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                        {copiedField === 'network' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
                   </div>
                 )}
-                <div className="flex justify-between py-3 border-b border-navy-700">
+                <div className="flex justify-between items-center py-3 border-b border-navy-700">
                   <span className="text-gray-400">Plan Start</span>
-                  <span className="text-white">
-                    {currentCheck.plan_begin_date ? formatDate(currentCheck.plan_begin_date) : '-'}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-white">
+                      {currentCheck.plan_begin_date ? formatDate(currentCheck.plan_begin_date) : '-'}
+                    </span>
+                    <button onClick={() => copyField('planStart', currentCheck.plan_begin_date ? formatDate(currentCheck.plan_begin_date) : '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                      {copiedField === 'planStart' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                 </div>
                 {currentCheck.plan_end_date && (
-                  <div className="flex justify-between py-3 border-b border-navy-700">
+                  <div className="flex justify-between items-center py-3 border-b border-navy-700">
                     <span className="text-gray-400">Plan End</span>
-                    <span className="text-white">{formatDate(currentCheck.plan_end_date)}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-white">{formatDate(currentCheck.plan_end_date)}</span>
+                      <button onClick={() => copyField('planEnd', formatDate(currentCheck.plan_end_date))} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                        {copiedField === 'planEnd' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
 
               <div className="space-y-4">
-                <div className="flex justify-between py-3 border-b border-navy-700">
+                <div className="flex justify-between items-center py-3 border-b border-navy-700">
                   <span className="text-gray-400">Prior Auth Required</span>
-                  <span className={`font-medium ${currentCheck.prior_auth_required ? 'text-amber-400' : 'text-emerald-400'}`}>
-                    {currentCheck.prior_auth_required ? 'Yes' : 'No'}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className={`font-medium ${currentCheck.prior_auth_required ? 'text-amber-400' : 'text-emerald-400'}`}>
+                      {currentCheck.prior_auth_required ? 'Yes' : 'No'}
+                    </span>
+                    <button onClick={() => copyField('priorAuth', currentCheck.prior_auth_required ? 'Yes' : 'No')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                      {copiedField === 'priorAuth' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                 </div>
                 {currentCheck.prior_auth_phone && (
-                  <div className="flex justify-between py-3 border-b border-navy-700">
+                  <div className="flex justify-between items-center py-3 border-b border-navy-700">
                     <span className="text-gray-400">Prior Auth Phone</span>
-                    <span className="text-white">{currentCheck.prior_auth_phone}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-white">{currentCheck.prior_auth_phone}</span>
+                      <button onClick={() => copyField('priorAuthPhone', currentCheck.prior_auth_phone || '')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                        {copiedField === 'priorAuthPhone' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
                   </div>
                 )}
-                <div className="flex justify-between py-3 border-b border-navy-700">
+                <div className="flex justify-between items-center py-3 border-b border-navy-700">
                   <span className="text-gray-400">Referral Required</span>
-                  <span className={`font-medium ${currentCheck.referral_required ? 'text-amber-400' : 'text-emerald-400'}`}>
-                    {currentCheck.referral_required ? 'Yes' : 'No'}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className={`font-medium ${currentCheck.referral_required ? 'text-amber-400' : 'text-emerald-400'}`}>
+                      {currentCheck.referral_required ? 'Yes' : 'No'}
+                    </span>
+                    <button onClick={() => copyField('referral', currentCheck.referral_required ? 'Yes' : 'No')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                      {copiedField === 'referral' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                 </div>
-                <div className="flex justify-between py-3 border-b border-navy-700">
+                <div className="flex justify-between items-center py-3 border-b border-navy-700">
                   <span className="text-gray-400">Reference Number</span>
-                  <span className="text-white text-sm">{currentCheck.stedi_eligibility_search_id || '-'}</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-white text-sm">{currentCheck.stedi_eligibility_search_id || '-'}</span>
+                    <button onClick={() => copyField('refNumber', currentCheck.stedi_eligibility_search_id || '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                      {copiedField === 'refNumber' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                 </div>
                 {(currentCheck.is_medicare || currentCheck.is_medicaid) && (
-                  <div className="flex justify-between py-3 border-b border-navy-700">
+                  <div className="flex justify-between items-center py-3 border-b border-navy-700">
                     <span className="text-gray-400">Coverage Type</span>
-                    <span className="text-cyan-400 font-medium">
-                      {currentCheck.is_medicare ? `Medicare ${currentCheck.medicare_part || ''}` : 'Medicaid'}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-cyan-400 font-medium">
+                        {currentCheck.is_medicare ? `Medicare ${currentCheck.medicare_part || ''}` : 'Medicaid'}
+                      </span>
+                      <button onClick={() => copyField('coverageType', currentCheck.is_medicare ? `Medicare ${currentCheck.medicare_part || ''}` : 'Medicaid')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                        {copiedField === 'coverageType' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
                   </div>
                 )}
                 {currentCheck.medicare_mbi && (
-                  <div className="flex justify-between py-3 border-b border-navy-700">
+                  <div className="flex justify-between items-center py-3 border-b border-navy-700">
                     <span className="text-gray-400">Medicare MBI</span>
-                    <span className="text-white">{currentCheck.medicare_mbi}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-white">{currentCheck.medicare_mbi}</span>
+                      <button onClick={() => copyField('medicareMbi', currentCheck.medicare_mbi || '')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                        {copiedField === 'medicareMbi' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
                   </div>
                 )}
                 {currentCheck.medicaid_recipient_id && (
-                  <div className="flex justify-between py-3 border-b border-navy-700">
+                  <div className="flex justify-between items-center py-3 border-b border-navy-700">
                     <span className="text-gray-400">Medicaid Recipient ID</span>
-                    <span className="text-white">{currentCheck.medicaid_recipient_id}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-white">{currentCheck.medicaid_recipient_id}</span>
+                      <button onClick={() => copyField('medicaidId', currentCheck.medicaid_recipient_id || '')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                        {copiedField === 'medicaidId' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
                   </div>
                 )}
                 {currentCheck.is_managed_care && (
-                  <div className="flex justify-between py-3 border-b border-navy-700">
+                  <div className="flex justify-between items-center py-3 border-b border-navy-700">
                     <span className="text-gray-400">Managed Care</span>
-                    <span className="text-cyan-400 font-medium">Yes</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-cyan-400 font-medium">Yes</span>
+                      <button onClick={() => copyField('managedCare', 'Yes')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                        {copiedField === 'managedCare' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
