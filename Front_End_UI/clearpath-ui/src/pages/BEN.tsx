@@ -565,6 +565,27 @@ export const BEN = () => {
   const [selectedChecks, setSelectedChecks] = useState<Set<string>>(new Set())
   const [selectAll, setSelectAll] = useState(false)
 
+  // Edit modal state
+  const [showEditModal, setShowEditModal] = useState(false)
+  const [editTab, setEditTab] = useState<'workflow' | 'patient' | 'policy'>('workflow')
+  const [editLoading, setEditLoading] = useState(false)
+  const [editError, setEditError] = useState<string | null>(null)
+  const [editPatientForm, setEditPatientForm] = useState({ first_name: '', last_name: '', date_of_birth: '', gender: '', phone: '' })
+  const [editPolicyForm, setEditPolicyForm] = useState({ payer_name: '', member_id: '', group_number: '', plan_type: '', subscriber_relationship: 'self' })
+  const [editWorkflowForm, setEditWorkflowForm] = useState({ workflow_status: 'new', priority: 'normal', internal_notes: '', due_date: '', tags: [] as string[] })
+
+  // Re-verify state
+  const [reVerifyLoading, setReVerifyLoading] = useState(false)
+
+  // Delete state
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  const [deleteLoading, setDeleteLoading] = useState(false)
+  const [deleteMode, setDeleteMode] = useState<'single' | 'bulk'>('single')
+  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null)
+
+  // More options dropdown
+  const [showMoreOptions, setShowMoreOptions] = useState(false)
+
   // Data
   const [payers, setPayers] = useState<Payer[]>([])
   const [recentChecks, setRecentChecks] = useState<EligibilityListItem[]>([])
@@ -1067,6 +1088,203 @@ export const BEN = () => {
     setSelectedChecks(newSelected)
     setSelectAll(newSelected.size === paginatedChecks.length)
   }
+
+  // ---- EDIT MODAL ----
+  const openEditModal = () => {
+    if (!currentCheck) return
+    setEditPatientForm({
+      first_name: currentCheck.patient_first_name || '',
+      last_name: currentCheck.patient_last_name || '',
+      date_of_birth: currentCheck.patient_dob || '',
+      gender: currentCheck.patient_gender || '',
+      phone: '',
+    })
+    setEditPolicyForm({
+      payer_name: currentCheck.payer_name || '',
+      member_id: currentCheck.member_id || currentCheck.subscriber_member_id || '',
+      group_number: currentCheck.group_number || currentCheck.subscriber_group_number || '',
+      plan_type: currentCheck.plan_type || '',
+      subscriber_relationship: currentCheck.subscriber_relationship || 'self',
+    })
+    setEditWorkflowForm({
+      workflow_status: (currentCheck as any).workflow_status || 'new',
+      priority: (currentCheck as any).priority || 'normal',
+      internal_notes: (currentCheck as any).internal_notes || '',
+      due_date: (currentCheck as any).due_date?.split('T')[0] || '',
+      tags: (currentCheck as any).tags || [],
+    })
+    setEditError(null)
+    setEditTab('workflow')
+    setShowEditModal(true)
+  }
+
+  const handleSavePatient = async () => {
+    if (!currentCheck?.patient_id) return
+    setEditLoading(true)
+    setEditError(null)
+    try {
+      const body: Record<string, string | undefined> = {}
+      if (editPatientForm.first_name) body.first_name = editPatientForm.first_name
+      if (editPatientForm.last_name) body.last_name = editPatientForm.last_name
+      if (editPatientForm.date_of_birth) body.date_of_birth = editPatientForm.date_of_birth
+      if (editPatientForm.gender) body.gender = editPatientForm.gender
+      if (editPatientForm.phone) body.phone = editPatientForm.phone
+      const res = await fetch(`${API_BASE}/ben/patients/${currentCheck.patient_id}`, {
+        method: 'PATCH',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify(body),
+      })
+      if (!res.ok) {
+        const err = await res.json()
+        throw new Error(err.detail || 'Failed to update patient')
+      }
+      setShowEditModal(false)
+      const updatedRes = await fetch(`${API_BASE}/ben/eligibility/checks/${currentCheck.id}`, { headers: getAuthHeaders() })
+      if (updatedRes.ok) setCurrentCheck(await updatedRes.json())
+      loadRecentChecks()
+    } catch (err: any) {
+      setEditError(err.message || 'Failed to update patient')
+    } finally {
+      setEditLoading(false)
+    }
+  }
+
+  const handleSavePolicy = async () => {
+    if (!currentCheck?.policy_id) return
+    setEditLoading(true)
+    setEditError(null)
+    try {
+      const body: Record<string, string | undefined> = {}
+      if (editPolicyForm.payer_name) body.payer_name = editPolicyForm.payer_name
+      if (editPolicyForm.member_id) body.member_id = editPolicyForm.member_id
+      if (editPolicyForm.group_number) body.group_number = editPolicyForm.group_number
+      if (editPolicyForm.plan_type) body.plan_type = editPolicyForm.plan_type
+      if (editPolicyForm.subscriber_relationship) body.subscriber_relationship = editPolicyForm.subscriber_relationship
+      const res = await fetch(`${API_BASE}/ben/policies/${currentCheck.policy_id}`, {
+        method: 'PATCH',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify(body),
+      })
+      if (!res.ok) {
+        const err = await res.json()
+        throw new Error(err.detail || 'Failed to update policy')
+      }
+      setShowEditModal(false)
+      const updatedRes = await fetch(`${API_BASE}/ben/eligibility/checks/${currentCheck.id}`, { headers: getAuthHeaders() })
+      if (updatedRes.ok) setCurrentCheck(await updatedRes.json())
+      loadRecentChecks()
+    } catch (err: any) {
+      setEditError(err.message || 'Failed to update policy')
+    } finally {
+      setEditLoading(false)
+    }
+  }
+
+  const handleSaveWorkflow = async () => {
+    if (!currentCheck?.id) return
+    setEditLoading(true)
+    setEditError(null)
+    try {
+      const body: Record<string, any> = {}
+      if (editWorkflowForm.workflow_status) body.workflow_status = editWorkflowForm.workflow_status
+      if (editWorkflowForm.priority) body.priority = editWorkflowForm.priority
+      if (editWorkflowForm.internal_notes !== undefined) body.internal_notes = editWorkflowForm.internal_notes
+      if (editWorkflowForm.due_date) body.due_date = editWorkflowForm.due_date
+      if (editWorkflowForm.tags.length > 0) body.tags = editWorkflowForm.tags
+      const res = await fetch(`${API_BASE}/ben/eligibility/checks/${currentCheck.id}/team`, {
+        method: 'PATCH',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify(body),
+      })
+      if (!res.ok) {
+        const err = await res.json()
+        throw new Error(err.detail || 'Failed to update workflow')
+      }
+      setShowEditModal(false)
+      loadRecentChecks()
+    } catch (err: any) {
+      setEditError(err.message || 'Failed to update workflow')
+    } finally {
+      setEditLoading(false)
+    }
+  }
+
+  // ---- RE-VERIFY ----
+  const handleReVerify = async () => {
+    if (!currentCheck?.patient_id || reVerifyLoading) return
+    setReVerifyLoading(true)
+    setError(null)
+    try {
+      const res = await fetch(`${API_BASE}/ben/eligibility/refresh/${currentCheck.patient_id}`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+      })
+      if (!res.ok) {
+        const err = await res.json()
+        throw new Error(err.detail || 'Re-verification failed')
+      }
+      const updated = await res.json()
+      setCurrentCheck(updated)
+      loadRecentChecks()
+    } catch (err: any) {
+      setError(err.message || 'Re-verification failed')
+    } finally {
+      setReVerifyLoading(false)
+    }
+  }
+
+  // ---- DELETE ----
+  const handleDeleteCheck = async () => {
+    const id = deleteTargetId || currentCheck?.id
+    if (!id) return
+    setDeleteLoading(true)
+    try {
+      const res = await fetch(`${API_BASE}/ben/eligibility/checks/${id}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+      })
+      if (!res.ok && res.status !== 204) {
+        const err = await res.json()
+        throw new Error(err.detail || 'Delete failed')
+      }
+      setShowDeleteConfirm(false)
+      setDeleteTargetId(null)
+      setShowMoreOptions(false)
+      setRecentChecks(prev => prev.filter(c => c.id !== id))
+      setSelectedChecks(prev => { const next = new Set(prev); next.delete(id); return next })
+      if (currentCheck?.id === id) {
+        setCurrentCheck(null)
+        setView('list')
+      }
+    } catch (err: any) {
+      setError(err.message || 'Delete failed')
+      setShowDeleteConfirm(false)
+    } finally {
+      setDeleteLoading(false)
+    }
+  }
+
+  const handleBulkDelete = async () => {
+    if (selectedChecks.size === 0) return
+    setDeleteLoading(true)
+    const ids = Array.from(selectedChecks)
+    try {
+      await Promise.all(ids.map(id =>
+        fetch(`${API_BASE}/ben/eligibility/checks/${id}`, { method: 'DELETE', headers: getAuthHeaders() })
+      ))
+      setRecentChecks(prev => prev.filter(c => !ids.includes(c.id)))
+      setSelectedChecks(new Set())
+      setSelectAll(false)
+      setShowDeleteConfirm(false)
+    } catch (err: any) {
+      setError(err.message || 'Bulk delete failed')
+      setShowDeleteConfirm(false)
+    } finally {
+      setDeleteLoading(false)
+    }
+  }
+
+  const confirmDelete = () => deleteMode === 'bulk' ? handleBulkDelete() : handleDeleteCheck()
 
   const handleSubmit = async () => {
     if (!formData.payer_id || !formData.member_id || !formData.first_name || !formData.last_name || !formData.date_of_birth) {
@@ -2200,6 +2418,192 @@ export const BEN = () => {
     </div>
   )
 
+  // Edit check modal (workflow, patient demographics, policy info)
+  const renderEditModal = () => {
+    if (!currentCheck) return null
+    const saveHandler = editTab === 'workflow' ? handleSaveWorkflow : editTab === 'patient' ? handleSavePatient : handleSavePolicy
+    return (
+      <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4 backdrop-blur-sm">
+        <div className="bg-navy-900 border border-navy-700 rounded-2xl w-full max-w-lg shadow-2xl">
+          <div className="flex items-center justify-between p-6 border-b border-navy-700">
+            <div className="flex items-center gap-3">
+              <div className="p-2 bg-emerald-500/20 rounded-lg"><Edit3 className="w-5 h-5 text-emerald-400" /></div>
+              <div>
+                <h2 className="text-lg font-semibold text-white">Edit Check</h2>
+                <p className="text-xs text-gray-400">{currentCheck.subscriber_name || `${currentCheck.patient_first_name} ${currentCheck.patient_last_name}`}</p>
+              </div>
+            </div>
+            <button onClick={() => setShowEditModal(false)} className="text-gray-400 hover:text-white p-1 rounded">✕</button>
+          </div>
+
+          {/* Tabs */}
+          <div className="flex border-b border-navy-700">
+            {(['workflow', 'patient', 'policy'] as const).map(tab => (
+              <button
+                key={tab}
+                onClick={() => { setEditTab(tab); setEditError(null) }}
+                className={`flex-1 py-3 text-sm font-medium transition-colors ${editTab === tab ? 'text-emerald-400 border-b-2 border-emerald-500' : 'text-gray-400 hover:text-white'}`}
+              >
+                {tab === 'workflow' ? 'Workflow' : tab === 'patient' ? 'Patient' : 'Policy'}
+              </button>
+            ))}
+          </div>
+
+          <div className="p-6 space-y-4">
+            {editTab === 'workflow' && (
+              <>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Workflow Status</label>
+                    <select value={editWorkflowForm.workflow_status} onChange={e => setEditWorkflowForm(p => ({ ...p, workflow_status: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500">
+                      <option value="new">New</option>
+                      <option value="in_review">In Review</option>
+                      <option value="pending_auth">Pending Auth</option>
+                      <option value="approved">Approved</option>
+                      <option value="denied">Denied</option>
+                      <option value="completed">Completed</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Priority</label>
+                    <select value={editWorkflowForm.priority} onChange={e => setEditWorkflowForm(p => ({ ...p, priority: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500">
+                      <option value="urgent">Urgent</option>
+                      <option value="high">High</option>
+                      <option value="normal">Normal</option>
+                      <option value="low">Low</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs text-gray-400 mb-1">Due Date <span className="text-gray-600">(optional)</span></label>
+                  <input type="date" value={editWorkflowForm.due_date} onChange={e => setEditWorkflowForm(p => ({ ...p, due_date: e.target.value }))}
+                    className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500" />
+                </div>
+                <div>
+                  <label className="block text-xs text-gray-400 mb-1">Internal Notes <span className="text-gray-600">(not shared with payer)</span></label>
+                  <textarea value={editWorkflowForm.internal_notes} onChange={e => setEditWorkflowForm(p => ({ ...p, internal_notes: e.target.value }))} rows={3}
+                    className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500 resize-none"
+                    placeholder="Add internal notes..." />
+                </div>
+                <div>
+                  <label className="block text-xs text-gray-400 mb-1">Tags <span className="text-gray-600">(comma-separated)</span></label>
+                  <input
+                    value={editWorkflowForm.tags.join(', ')}
+                    onChange={e => setEditWorkflowForm(p => ({ ...p, tags: e.target.value.split(',').map(t => t.trim()).filter(Boolean) }))}
+                    className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500"
+                    placeholder="e.g. rush, medicaid, prior-auth" />
+                </div>
+              </>
+            )}
+
+            {editTab === 'patient' && (
+              <>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">First Name</label>
+                    <input value={editPatientForm.first_name} onChange={e => setEditPatientForm(p => ({ ...p, first_name: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Last Name</label>
+                    <input value={editPatientForm.last_name} onChange={e => setEditPatientForm(p => ({ ...p, last_name: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500" />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Date of Birth</label>
+                    <input type="date" value={editPatientForm.date_of_birth} onChange={e => setEditPatientForm(p => ({ ...p, date_of_birth: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Gender</label>
+                    <select value={editPatientForm.gender} onChange={e => setEditPatientForm(p => ({ ...p, gender: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500">
+                      <option value="">Unknown</option>
+                      <option value="M">Male</option>
+                      <option value="F">Female</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs text-gray-400 mb-1">Phone</label>
+                  <input value={editPatientForm.phone} onChange={e => setEditPatientForm(p => ({ ...p, phone: e.target.value }))}
+                    className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500"
+                    placeholder="555-555-5555" />
+                </div>
+              </>
+            )}
+
+            {editTab === 'policy' && (
+              <>
+                <div>
+                  <label className="block text-xs text-gray-400 mb-1">Insurance Company</label>
+                  <input value={editPolicyForm.payer_name} onChange={e => setEditPolicyForm(p => ({ ...p, payer_name: e.target.value }))}
+                    className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500" />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Member ID</label>
+                    <input value={editPolicyForm.member_id} onChange={e => setEditPolicyForm(p => ({ ...p, member_id: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500 font-mono" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Group Number</label>
+                    <input value={editPolicyForm.group_number} onChange={e => setEditPolicyForm(p => ({ ...p, group_number: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500 font-mono" />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Plan Type</label>
+                    <select value={editPolicyForm.plan_type} onChange={e => setEditPolicyForm(p => ({ ...p, plan_type: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500">
+                      <option value="">Unknown</option>
+                      <option value="PPO">PPO</option>
+                      <option value="HMO">HMO</option>
+                      <option value="EPO">EPO</option>
+                      <option value="POS">POS</option>
+                      <option value="HDHP">HDHP</option>
+                      <option value="Medicare">Medicare</option>
+                      <option value="Medicaid">Medicaid</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Relationship</label>
+                    <select value={editPolicyForm.subscriber_relationship} onChange={e => setEditPolicyForm(p => ({ ...p, subscriber_relationship: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500">
+                      <option value="self">Self</option>
+                      <option value="spouse">Spouse</option>
+                      <option value="child">Child</option>
+                      <option value="other">Other</option>
+                    </select>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {editError && (
+              <div className="bg-red-500/10 border border-red-500/30 rounded-lg p-3 text-sm text-red-400">{editError}</div>
+            )}
+            <div className="flex gap-2 pt-2">
+              <button onClick={() => setShowEditModal(false)}
+                className="flex-1 py-2.5 bg-navy-800 border border-navy-600 hover:border-gray-500 text-gray-300 text-sm rounded-lg transition-all">
+                Cancel
+              </button>
+              <button onClick={saveHandler} disabled={editLoading}
+                className="flex-1 py-2.5 bg-gradient-to-r from-emerald-600 to-green-700 hover:from-emerald-500 hover:to-green-600 disabled:opacity-50 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-2 transition-all">
+                {editLoading ? <><div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />Saving...</> : 'Save Changes'}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   // Dashboard analytics view
   const renderDashboard = () => {
     // Convert VOBs by state data to StatePerformance format for USMapChart
@@ -3235,6 +3639,14 @@ export const BEN = () => {
                       className="px-3 py-1.5 text-gray-400 hover:text-white text-sm"
                     >
                       Clear selection
+                    </button>
+                    <button
+                      onClick={() => { setDeleteMode('bulk'); setShowDeleteConfirm(true) }}
+                      disabled={deleteLoading}
+                      className="px-3 py-1.5 bg-red-500/20 border border-red-500/50 rounded-lg text-red-400 text-sm flex items-center gap-2 hover:bg-red-500/30 disabled:opacity-50 transition-colors"
+                    >
+                      <X className="w-4 h-4" />
+                      Delete Selected
                     </button>
                     <button
                       onClick={() => {
@@ -5531,10 +5943,31 @@ export const BEN = () => {
 
               {/* Action Buttons */}
               <div className="flex items-center gap-2">
-                <button className="p-2 text-gray-400 hover:text-white hover:bg-navy-700 rounded-lg transition-colors" title="More options">
-                  <MoreHorizontal className="w-5 h-5" />
-                </button>
-                <button className="p-2 text-gray-400 hover:text-white hover:bg-navy-700 rounded-lg transition-colors" title="Edit">
+                <div className="relative">
+                  <button
+                    onClick={() => setShowMoreOptions(p => !p)}
+                    className="p-2 text-gray-400 hover:text-white hover:bg-navy-700 rounded-lg transition-colors"
+                    title="More options"
+                  >
+                    <MoreHorizontal className="w-5 h-5" />
+                  </button>
+                  {showMoreOptions && (
+                    <div className="absolute right-0 top-full mt-1 w-44 bg-navy-800 border border-navy-600 rounded-lg shadow-xl z-20">
+                      <button
+                        onClick={() => { setDeleteMode('single'); setDeleteTargetId(currentCheck?.id || null); setShowDeleteConfirm(true); setShowMoreOptions(false) }}
+                        className="w-full px-4 py-2.5 text-left text-sm text-red-400 hover:bg-navy-700 rounded-lg flex items-center gap-2 transition-colors"
+                      >
+                        <X className="w-4 h-4" />
+                        Delete Check
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <button
+                  onClick={openEditModal}
+                  className="p-2 text-gray-400 hover:text-white hover:bg-navy-700 rounded-lg transition-colors"
+                  title="Edit"
+                >
                   <Edit3 className="w-5 h-5" />
                 </button>
                 <div className="relative group">
@@ -5556,9 +5989,13 @@ export const BEN = () => {
                     </button>
                   </div>
                 </div>
-                <button className="ml-2 px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-400 hover:to-emerald-500 text-white text-sm font-medium rounded-lg transition-colors flex items-center gap-2 shadow-lg shadow-emerald-500/20">
-                  <RefreshCw className="w-4 h-4" />
-                  Re-Verify
+                <button
+                  onClick={handleReVerify}
+                  disabled={reVerifyLoading}
+                  className="ml-2 px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-400 hover:to-emerald-500 disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg transition-colors flex items-center gap-2 shadow-lg shadow-emerald-500/20"
+                >
+                  <RefreshCw className={`w-4 h-4 ${reVerifyLoading ? 'animate-spin' : ''}`} />
+                  {reVerifyLoading ? 'Verifying...' : 'Re-Verify'}
                 </button>
               </div>
             </div>
@@ -5830,6 +6267,41 @@ export const BEN = () => {
         </div>
       )}
       {showBatchModal && renderBatchModal()}
+      {showEditModal && renderEditModal()}
+      {showDeleteConfirm && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-[60] p-4 backdrop-blur-sm">
+          <div className="bg-navy-900 border border-red-500/40 rounded-2xl w-full max-w-sm shadow-2xl p-6">
+            <div className="flex items-center gap-3 mb-3">
+              <div className="p-2 bg-red-500/20 rounded-lg">
+                <AlertCircle className="w-5 h-5 text-red-400" />
+              </div>
+              <h3 className="text-lg font-semibold text-white">
+                {deleteMode === 'bulk' ? `Delete ${selectedChecks.size} Check${selectedChecks.size !== 1 ? 's' : ''}?` : 'Delete Check?'}
+              </h3>
+            </div>
+            <p className="text-sm text-gray-400 mb-6">
+              This action cannot be undone. The eligibility check{deleteMode === 'bulk' ? 's' : ''} and all associated notes will be permanently deleted.
+            </p>
+            <div className="flex gap-3">
+              <button
+                onClick={() => { setShowDeleteConfirm(false); setDeleteTargetId(null) }}
+                className="flex-1 py-2.5 bg-navy-800 border border-navy-600 text-gray-300 hover:text-white text-sm rounded-lg transition-all"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={confirmDelete}
+                disabled={deleteLoading}
+                className="flex-1 py-2.5 bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-2 transition-all"
+              >
+                {deleteLoading
+                  ? <><div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />Deleting...</>
+                  : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   )
 }
