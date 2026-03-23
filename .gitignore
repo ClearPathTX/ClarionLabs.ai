@@ -79,11 +79,13 @@ frontend.log
 # ============================================================================
 # ML Models & Data
 # ============================================================================
-models/*.pkl
-models/*.joblib
-models/*.h5
-models/*.pt
-models/*.pth
+models/**/*.pkl
+models/**/*.joblib
+models/**/*.h5
+models/**/*.pt
+models/**/*.pth
+models/**/ACTIVE_VERSION
+models/
 data/raw/
 data/processed/
 mlruns/
