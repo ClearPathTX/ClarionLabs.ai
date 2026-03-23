@@ -1061,7 +1061,7 @@ export const BEN = () => {
 
   const handleSubmit = async () => {
     if (!formData.payer_id || !formData.member_id || !formData.first_name || !formData.last_name || !formData.date_of_birth) {
-      setError('Please fill in all required fields (including Insurance Payer)')
+      setError('Please fill in all required fields (including Insurance Company)')
       return
     }
 
@@ -1511,13 +1511,24 @@ export const BEN = () => {
           <div className="space-y-5">
             <div style={{ position: 'relative', zIndex: showPayerDropdown ? 1000 : 1 }}>
               <label className="block text-sm font-medium text-gray-300 mb-1">
-                Insurance Payer <span className="text-emerald-400">*</span>
+                Insurance Company <span className="text-emerald-400">*</span>
               </label>
+              {payerAutoMatched && formData.payer_id ? (
+                <div className="flex items-center justify-between w-full px-4 py-3 bg-navy-800 border border-emerald-600/50 rounded-lg">
+                  <div className="flex items-center gap-2 text-emerald-400">
+                    <svg className="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                    </svg>
+                    <span className="text-sm text-white">Identified from Member ID</span>
+                  </div>
+                  <button type="button" className="text-xs text-emerald-400 underline hover:text-emerald-300" onClick={() => { setPayerAutoMatched(false); setFormData({ ...formData, payer_id: '', payer_name: '' }); setPayerSearch(''); setShowPayerDropdown(true) }}>change</button>
+                </div>
+              ) : (
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-500" />
                 <input
                   type="text"
-                  placeholder="Search insurance payer..."
+                  placeholder="Search insurance company..."
                   value={payerSearch}
                   onChange={(e) => {
                     setPayerSearch(e.target.value)
@@ -1545,6 +1556,7 @@ export const BEN = () => {
                   </button>
                 )}
               </div>
+              )}
               {/* Dropdown overlay and list */}
               {showPayerDropdown && (
                 <>
@@ -1618,14 +1630,6 @@ export const BEN = () => {
                     )}
                   </div>
                 </>
-              )}
-              {payerAutoMatched && formData.payer_id && (
-                <div className="mt-1.5 flex items-center gap-1.5 text-xs text-emerald-400">
-                  <svg className="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                  </svg>
-                  Auto-matched — <button type="button" className="underline hover:text-emerald-300" onClick={() => { setPayerAutoMatched(false); setShowPayerDropdown(true) }}>change</button>
-                </div>
               )}
             </div>
 
@@ -1707,7 +1711,7 @@ export const BEN = () => {
                 <div className="px-4 pb-4 space-y-4 border-t border-navy-700">
                   <div className="pt-4">
                     <div className="mb-4">
-                      <label className="block text-sm font-medium text-gray-300 mb-1">Insurance Payer</label>
+                      <label className="block text-sm font-medium text-gray-300 mb-1">Insurance Company</label>
                       <Select
                         value={formData.payer_id || '__none__'}
                         onValueChange={(val) => {
@@ -3637,7 +3641,7 @@ export const BEN = () => {
           <div className="bg-navy-800/50 rounded-xl p-4 border border-navy-700">
             <h3 className="text-sm font-medium text-gray-400 mb-3">Insurance</h3>
             <p className="text-xl font-bold text-white">
-              {currentCheck.payer_name_from_response || currentCheck.payer_name}
+              {currentCheck.administered_by_name || currentCheck.payer_name_from_response || currentCheck.payer_name}
             </p>
             <p className="text-sm text-gray-400">
               Plan: {currentCheck.plan_name || '-'} |
@@ -4141,7 +4145,7 @@ export const BEN = () => {
           <div className="space-y-4">
             <div className="flex justify-between py-3 border-b border-navy-700">
               <span className="text-gray-400">Insurance Company</span>
-              <span className="text-white">{currentCheck.payer_name_from_response || currentCheck.payer_name || '-'}</span>
+              <span className="text-white">{currentCheck.administered_by_name || currentCheck.payer_name_from_response || currentCheck.payer_name || '-'}</span>
             </div>
             <div className="flex justify-between py-3 border-b border-navy-700">
               <span className="text-gray-400">Member ID</span>
@@ -4197,12 +4201,6 @@ export const BEN = () => {
                   <span className="text-gray-400">Plan Type</span>
                   <span className="text-white">{currentCheck.plan_type || '-'}</span>
                 </div>
-                {currentCheck.administered_by_name && (
-                  <div className="flex justify-between py-3 border-b border-navy-700">
-                    <span className="text-gray-400">Administered By</span>
-                    <span className="text-white">{currentCheck.administered_by_name}</span>
-                  </div>
-                )}
                 {currentCheck.plan_network_description && (
                   <div className="flex justify-between py-3 border-b border-navy-700">
                     <span className="text-gray-400">Network</span>
@@ -5453,7 +5451,7 @@ export const BEN = () => {
                 <div className="flex items-center gap-6">
                   <div className="text-right">
                     <p className="text-xs text-gray-500 uppercase tracking-wide">Payer</p>
-                    <p className="text-sm text-white font-medium">{currentCheck.payer_name_from_response || currentCheck.payer_name || '-'}</p>
+                    <p className="text-sm text-white font-medium">{currentCheck.administered_by_name || currentCheck.payer_name_from_response || currentCheck.payer_name || '-'}</p>
                   </div>
                   <div className="h-8 w-px bg-navy-700" />
                   <div className="text-right">
@@ -5645,7 +5643,7 @@ export const BEN = () => {
                       </div>
                     </div>
                     <div className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
-                      <div><p className="text-gray-400 text-xs">Payer</p><p className="text-white font-medium">{smartVerifyResult.payer_name}</p></div>
+                      <div><p className="text-gray-400 text-xs">Payer</p><p className="text-white font-medium">{smartVerifyResult.administered_by_name || smartVerifyResult.payer_name}</p></div>
                       <div><p className="text-gray-400 text-xs">Plan</p><p className="text-white">{smartVerifyResult.plan_name || '—'}</p></div>
                       <div><p className="text-gray-400 text-xs">Plan Type</p><p className="text-white">{smartVerifyResult.plan_type || '—'}</p></div>
                       <div><p className="text-gray-400 text-xs">Group #</p><p className="text-white font-mono text-xs">{smartVerifyResult.group_number || '—'}</p></div>
