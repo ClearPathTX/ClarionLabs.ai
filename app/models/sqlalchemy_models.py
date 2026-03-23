@@ -2156,10 +2156,6 @@ class PowerDialerLead(Base):
     live_vob_flagler = Column(Boolean, default=False, nullable=True)
     live_vob_prism = Column(Boolean, default=False, nullable=True)
 
-    # Multi-org facility flags (replaces hardcoded live_vob_* / admit_alert_* booleans)
-    facility_vob_flags = Column(JSONB, default=dict, server_default='{}')
-    facility_admit_alerts = Column(JSONB, default=dict, server_default='{}')
-
     # VOB Status
     vob_verified = Column(Boolean, default=False, nullable=True)
     vob_status = Column(String(50), nullable=True)

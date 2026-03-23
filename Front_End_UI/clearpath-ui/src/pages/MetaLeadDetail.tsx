@@ -283,12 +283,11 @@ export const MetaLeadDetail = () => {
 
   const handleVobToggle = useCallback(async (facilityKey: string, checked: boolean) => {
     if (!leadId) return
+    const fieldKey = `live_vob_${facilityKey}` as keyof ExtendedLeadData
 
     setIsSaving(true)
     try {
-      const updatedLead = await powerDialerLeadsApi.updateLead(parseInt(leadId), {
-        facility_vob_flags: { [facilityKey]: checked }
-      })
+      const updatedLead = await powerDialerLeadsApi.updateLead(parseInt(leadId), { [fieldKey]: checked })
       setLead(prev => prev ? { ...prev, ...updatedLead } as ExtendedLeadData : null)
     } catch (err) {
       console.error('Failed to update VOB toggle:', err)
@@ -299,12 +298,11 @@ export const MetaLeadDetail = () => {
 
   const handleAdmitAlertToggle = useCallback(async (facilityKey: string, checked: boolean) => {
     if (!leadId) return
+    const fieldKey = `admit_alert_${facilityKey}` as keyof ExtendedLeadData
 
     setIsSaving(true)
     try {
-      const updatedLead = await powerDialerLeadsApi.updateLead(parseInt(leadId), {
-        facility_admit_alerts: { [facilityKey]: checked }
-      })
+      const updatedLead = await powerDialerLeadsApi.updateLead(parseInt(leadId), { [fieldKey]: checked })
       setLead(prev => prev ? { ...prev, ...updatedLead } as ExtendedLeadData : null)
     } catch (err) {
       console.error('Failed to update Admit Alert toggle:', err)
@@ -359,33 +357,19 @@ export const MetaLeadDetail = () => {
 
   const isQualified = lead.dialer_status === 'qualified' || lead.dialer_status === 'connected'
 
-  // Build VOB facilities list — prefer JSONB, fall back to legacy boolean columns
-  const vobFlags = (lead as any)?.facility_vob_flags as Record<string, boolean> | null
-  const vobFacilities = vobFlags
-    ? Object.entries(vobFlags).map(([key, checked]) => ({
-        key,
-        label: FACILITIES.find(f => f.key === key)?.label || key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()),
-        checked: Boolean(checked),
-      }))
-    : FACILITIES.map(f => ({
-        key: f.key,
-        label: f.label,
-        checked: Boolean(lead[`live_vob_${f.key}` as keyof ExtendedLeadData]),
-      }))
+  // Build VOB facilities list from legacy boolean columns
+  const vobFacilities = FACILITIES.map(f => ({
+    key: f.key,
+    label: f.label,
+    checked: Boolean(lead[`live_vob_${f.key}` as keyof ExtendedLeadData]),
+  }))
 
-  // Build Admit Alert facilities list — prefer JSONB, fall back to legacy boolean columns
-  const admitFlags = (lead as any)?.facility_admit_alerts as Record<string, boolean> | null
-  const admitAlertFacilities = admitFlags
-    ? Object.entries(admitFlags).map(([key, checked]) => ({
-        key,
-        label: ADMIT_ALERT_FACILITIES.find(f => f.key === key)?.label || key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()),
-        checked: Boolean(checked),
-      }))
-    : ADMIT_ALERT_FACILITIES.map(f => ({
-        key: f.key,
-        label: f.label,
-        checked: Boolean(lead[`admit_alert_${f.key}` as keyof ExtendedLeadData]),
-      }))
+  // Build Admit Alert facilities list from legacy boolean columns
+  const admitAlertFacilities = ADMIT_ALERT_FACILITIES.map(f => ({
+    key: f.key,
+    label: f.label,
+    checked: Boolean(lead[`admit_alert_${f.key}` as keyof ExtendedLeadData]),
+  }))
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950">
