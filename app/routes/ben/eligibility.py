@@ -602,6 +602,11 @@ async def get_eligibility_check(
     """
     Get a specific eligibility check with full details.
     """
+    try:
+        uuid.UUID(check_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail=f"Eligibility check {check_id} not found")
+
     check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id, BenEligibilityCheck.organization_id == ctx.org_id).first()
     if not check:
         raise HTTPException(status_code=404, detail=f"Eligibility check {check_id} not found")
@@ -631,6 +636,11 @@ async def get_check_history(
     """
     Get history/audit log for an eligibility check.
     """
+    try:
+        uuid.UUID(check_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail=f"Eligibility check {check_id} not found")
+
     check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id, BenEligibilityCheck.organization_id == ctx.org_id).first()
     if not check:
         raise HTTPException(status_code=404, detail=f"Eligibility check {check_id} not found")
@@ -652,6 +662,11 @@ async def delete_eligibility_check(
     """
     Delete an eligibility check and all associated benefits, notes, and history.
     """
+    try:
+        uuid.UUID(check_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail=f"Eligibility check {check_id} not found")
+
     check = db.query(BenEligibilityCheck).filter(
         BenEligibilityCheck.id == check_id,
         BenEligibilityCheck.organization_id == ctx.org_id,
