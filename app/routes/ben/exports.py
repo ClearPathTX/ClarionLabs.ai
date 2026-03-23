@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.models.sqlalchemy_models import BenEligibilityCheck, BenCheckHistory
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.services.audit_service import log_audit, ACTION_EXPORT
 
 router = APIRouter(tags=["B.E.N. - Exports"])
 
@@ -164,6 +165,10 @@ async def export_check_json(
         "notes": check.payer_notes,
     }
 
+    log_audit(db, ctx.org_id, ctx.user.id if hasattr(ctx, 'user') and ctx.user else None,
+              ACTION_EXPORT, "eligibility_check", resource_id=check_id,
+              changes={"format": "json"})
+
     return export_data
 
 
@@ -295,6 +300,10 @@ async def export_check_csv(
             writer.writerow(["SA Carveout Phone", check.sa_carveout_phone or ""])
 
     output.seek(0)
+
+    log_audit(db, ctx.org_id, ctx.user.id if hasattr(ctx, 'user') and ctx.user else None,
+              ACTION_EXPORT, "eligibility_check", resource_id=check_id,
+              changes={"format": "csv"})
 
     filename = f"VOB_{patient.last_name}_{patient.first_name}_{check.created_at.strftime('%Y%m%d')}.csv"
 

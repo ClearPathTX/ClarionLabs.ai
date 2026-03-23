@@ -20,6 +20,8 @@ ACTION_CREATE = "create"
 ACTION_UPDATE = "update"
 ACTION_DELETE = "delete"
 ACTION_EXPORT = "export"
+ACTION_LOGIN_SUCCESS = "login_success"
+ACTION_LOGIN_FAILURE = "login_failure"
 
 # Sensitive fields to mask in change diffs
 SENSITIVE_FIELDS = {
