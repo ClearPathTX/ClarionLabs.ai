@@ -17,8 +17,10 @@ import {
   AlertCircle,
   Facebook,
   Link2,
-  ArrowLeft
+  ArrowLeft,
+  Users
 } from 'lucide-react'
+import { MetaLeadsTab } from '../../components/meta/MetaLeadsTab'
 
 // Minimal sticky header for fallback states
 const FallbackHeader = () => {
@@ -166,6 +168,12 @@ export const SaaSMetaDashboard = () => {
       homeUrl="/saas/dashboard"
       headerRight={<SaaSProfileButton />}
       hiddenSections={['interest', 'location', 'cta', 'quality']}
+      extraTabs={[{
+        id: 'leads',
+        label: 'Leads',
+        icon: Users,
+      }]}
+      renderExtraTab={(tabId) => tabId === 'leads' ? <MetaLeadsTab /> : null}
     />
   )
 }

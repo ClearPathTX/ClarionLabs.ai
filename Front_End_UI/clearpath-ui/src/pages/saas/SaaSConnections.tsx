@@ -812,7 +812,7 @@ export const ConnectionsPanel = () => {
                         Manage Pages
                       </button>
                       <button
-                        onClick={() => navigate('/saas/meta-leads')}
+                        onClick={() => navigate('/saas/meta?tab=leads')}
                         className="flex items-center gap-1.5 text-xs text-cyan-500 hover:text-cyan-400 transition-colors"
                       >
                         <Users className="w-3 h-3" />
