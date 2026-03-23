@@ -1,17 +1,16 @@
 """
-GDPR/CCPA Data Export & Deletion Service
+GDPR/CCPA Data Export & Deletion Request Service
 
 Handles:
 - Full user data export (Article 15 / CCPA right to know)
 - Sole-owner check (block deletion if user is only org owner)
-- User anonymization (replace PII with [DELETED])
-- User purge (hard-delete with manual cleanup of non-cascade tables)
+
+Note: Actual data deletion/anonymization/purge logic is not yet implemented.
+Deletion requests are tracked via user.deletion_status but no data is removed.
 """
-import secrets
 from datetime import datetime
 
 from loguru import logger
-from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.models.sqlalchemy_models import (
@@ -199,97 +198,6 @@ def check_sole_owner(db: Session, user: User) -> list:
             })
 
     return sole_owner_orgs
-
-
-def anonymize_user(db: Session, user: User):
-    """
-    Replace all PII with [DELETED] for GDPR anonymization.
-
-    User row is preserved but rendered non-identifiable and non-loginable.
-    """
-    user.email = "[DELETED]"
-    user.full_name = "[DELETED]"
-    user.first_name = "[DELETED]"
-    user.last_name = "[DELETED]"
-    user.company_name = "[DELETED]"
-    user.email_hash = None
-    user.hashed_password = secrets.token_hex(32)  # random hash prevents login
-    user.facility_name = "[DELETED]"
-    user.facility_address = "[DELETED]"
-    user.facility_phone = "[DELETED]"
-    user.facility_tax_id = "[DELETED]"
-    user.is_active = False
-    user.tokens_invalidated_at = datetime.utcnow()
-    user.deletion_status = "anonymized"
-
-    logger.info(f"User {user.id} anonymized (PII replaced with [DELETED])")
-
-
-def purge_user(db: Session, user: User) -> dict:
-    """
-    Hard-delete user with manual cleanup of non-cascade FK tables.
-
-    AuditLog rows cannot be deleted (HIPAA immutable trigger) — user_id is NULLed instead.
-    Returns summary of tables cleaned and rows affected.
-    """
-    user_id = user.id
-    summary = {"tables_cleaned": [], "rows_nulled": {}}
-
-    def _null_column(table: str, column: str):
-        """NULL out a user FK column. Uses SAVEPOINT so errors don't poison the transaction."""
-        try:
-            nested = db.begin_nested()
-            result = db.execute(
-                text(f"UPDATE {table} SET {column} = NULL WHERE {column} = :uid"),
-                {"uid": user_id}
-            )
-            nested.commit()
-            key = f"{table}.{column}" if column != "user_id" else table
-            if result.rowcount > 0:
-                summary["rows_nulled"][key] = result.rowcount
-            if table not in summary["tables_cleaned"]:
-                summary["tables_cleaned"].append(table)
-        except Exception as e:
-            logger.warning(f"purge_user: skipping {table}.{column} — {e}")
-
-    # 1. AuditLog — NULL out user_id (cannot delete due to immutable trigger)
-    _null_column("audit_log", "user_id")
-
-    # 2. CRMEnhancement — NULL out user FK columns (no CASCADE on these)
-    for col in ["assigned_to_user_id", "created_by_user_id", "deleted_by_user_id",
-                "closer_user_id", "lead_owner_user_id"]:
-        _null_column("crm_enhancement", col)
-
-    # 3. OrganizationOAuthConnection
-    _null_column("organization_oauth_connections", "connected_by_user_id")
-
-    # 4. BAAAcceptance
-    _null_column("baa_acceptances", "accepted_by_user_id")
-
-    # 5. OrganizationInvitation
-    _null_column("organization_invitations", "invited_by_user_id")
-
-    # 6. MLModelVersion
-    _null_column("ml_model_versions", "created_by_user_id")
-
-    # 7. MLABTest
-    _null_column("ml_ab_tests", "created_by_user_id")
-
-    # 8. SecurityEvent
-    _null_column("security_events", "user_id")
-    _null_column("security_events", "resolved_by")
-
-    # 9. Prospect
-    _null_column("prospects", "user_id")
-
-    # 10. Delete user — CASCADE handles ~18 remaining tables
-    # Use raw SQL to avoid ORM relationship traversal (which may query tables
-    # not in scope). The DB-level CASCADE FKs handle dependent row deletion.
-    db.execute(text("DELETE FROM users WHERE id = :uid"), {"uid": user_id})
-    db.expire_all()
-
-    logger.warning(f"User {user_id} purged. Summary: {summary}")
-    return summary
 
 
 def _dt(val) -> str | None:

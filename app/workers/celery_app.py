@@ -381,12 +381,6 @@ celery_app.conf.beat_schedule = {
     # =========================================================================
     # GDPR/CCPA DELETION TASKS
     # =========================================================================
-    # Daily purge of users past their deletion grace period
-    'process-pending-deletions': {
-        'task': 'process_pending_deletions',
-        'schedule': crontab(hour=2, minute=30),  # Daily at 2:30 AM UTC
-        'options': {'expires': 3600}
-    },
     # Daily deletion reminder emails (7-day warning)
     'send-deletion-reminders': {
         'task': 'send_deletion_reminders',

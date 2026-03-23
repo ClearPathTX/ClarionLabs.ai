@@ -102,11 +102,10 @@ class ResetPasswordRequest(BaseModel):
 class DeleteAccountRequest(BaseModel):
     password: str
     reason: Optional[str] = None
-    anonymize_only: bool = False
 
 
 class AdminDeletionOverride(BaseModel):
-    action: str  # "cancel", "extend", "execute_now"
+    action: str  # "cancel" or "extend"
     extend_days: Optional[int] = None
     reason: str
 
@@ -771,8 +770,8 @@ async def delete_account(
     """
     Request account deletion with 30-day grace period (GDPR Article 17 / CCPA §1798.105).
 
-    Requires password re-authentication. If anonymize_only=True, PII is replaced immediately
-    without deleting the user row.
+    Requires password re-authentication. Records the deletion request but does not
+    delete any data — actual deletion strategy is still being finalized.
     """
     from app.services import gdpr_service
     from app.services.audit_service import log_audit, ACTION_DELETE, get_client_ip
@@ -796,13 +795,6 @@ async def delete_account(
     _m = db.query(OrganizationMember).filter(OrganizationMember.user_id == current_user.id).first()
     org_id = _m.organization_id if _m else None
     ip = get_client_ip(request) if request else None
-
-    if body.anonymize_only:
-        gdpr_service.anonymize_user(db, current_user)
-        log_audit(db, org_id or "unknown", current_user.id, ACTION_DELETE, "user_anonymization",
-                  ip_address=ip, changes={"reason": body.reason})
-        db.commit()
-        return {"message": "Account anonymized. PII has been permanently removed."}
 
     # Schedule deletion with grace period
     # Keep is_active=True so user can still log in to cancel
@@ -901,10 +893,9 @@ async def admin_deletion_override(
     request: Request = None,
 ):
     """
-    Admin override for user deletion: cancel, extend, or execute immediately.
+    Admin override for user deletion: cancel or extend grace period.
     """
-    from app.services import gdpr_service
-    from app.services.audit_service import log_audit, ACTION_UPDATE, ACTION_DELETE, get_client_ip
+    from app.services.audit_service import log_audit, ACTION_UPDATE, get_client_ip
 
     target_user = db.query(User).filter(User.id == user_id).first()
     if not target_user:
@@ -952,17 +943,8 @@ async def admin_deletion_override(
             "new_scheduled_date": target_user.deletion_scheduled_for.isoformat(),
         }
 
-    elif body.action == "execute_now":
-        summary = gdpr_service.purge_user(db, target_user)
-
-        log_audit(db, org_id or "unknown", current_user.id, ACTION_DELETE, "admin_deletion_execute",
-                  resource_id=str(user_id), ip_address=ip, changes={"reason": body.reason})
-        db.commit()
-
-        return {"message": f"User {user_id} permanently deleted", "summary": summary}
-
     else:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="action must be 'cancel', 'extend', or 'execute_now'")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="action must be 'cancel' or 'extend'")
 
 
 # =============================================================================

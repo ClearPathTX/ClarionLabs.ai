@@ -1,18 +1,16 @@
 """
-Tests for GDPR/CCPA Data Export & Deletion endpoints and services.
+Tests for GDPR/CCPA Data Export & Deletion Request endpoints and services.
 
 Tests cover:
 1. Data export — real service, verify JSON structure matches actual DB data
 2. Delete account with grace period — real sole-owner check (second owner added)
 3. Cancel deletion — real flow
 4. Sole owner block — real check_sole_owner, no mock
-5. Anonymization — real anonymize_user through endpoint, verify DB state
-6. Admin override (cancel/extend/execute_now)
-7. Password re-authentication failure
-8. GDPR service — check_sole_owner (direct)
-9. GDPR service — anonymize_user (direct)
-10. GDPR service — purge_user (direct, real cleanup)
-11. GDPR service — export_user_data (direct, real queries)
+5. Admin override (cancel/extend)
+6. Password re-authentication failure
+7. GDPR service — check_sole_owner (direct)
+8. GDPR service — export_user_data (direct, real queries)
+9. Cancel deletion when not pending — should 400
 """
 import os
 
@@ -314,37 +312,7 @@ def test_sole_owner_blocks_deletion(db_session, seed_data):
 
 
 # =========================================================================
-# Test 5: Anonymization — real anonymize_user through endpoint, verify DB
-# =========================================================================
-@patch("app.services.audit_service.log_audit")
-def test_anonymize_user_endpoint(mock_audit, db_session, seed_with_second_owner):
-    """With second owner present, anonymize_only=True should replace PII in DB."""
-    user = seed_with_second_owner["user"]
-    original_email = user.email
-
-    client = _make_client(db_session, user)
-    resp = client.post("/auth/delete-account", json={
-        "password": "correctpassword",
-        "anonymize_only": True,
-    })
-    assert resp.status_code == 200
-    assert "anonymized" in resp.json()["message"].lower()
-
-    db_session.refresh(user)
-    assert user.email == "[DELETED]"
-    assert user.email != original_email
-    assert user.full_name == "[DELETED]"
-    assert user.first_name == "[DELETED]"
-    assert user.last_name == "[DELETED]"
-    assert user.company_name == "[DELETED]"
-    assert user.email_hash is None
-    assert user.is_active is False
-    assert user.deletion_status == "anonymized"
-    app.dependency_overrides.clear()
-
-
-# =========================================================================
-# Test 6: Admin override — cancel
+# Test 5: Admin override — cancel
 # =========================================================================
 @patch("app.services.email_service.EmailService.send_deletion_cancelled_email", return_value=True)
 @patch("app.services.audit_service.log_audit")
@@ -369,7 +337,7 @@ def test_admin_override_cancel(mock_audit, mock_email, db_session, seed_data):
 
 
 # =========================================================================
-# Test 7: Admin override — extend
+# Test 6: Admin override — extend
 # =========================================================================
 @patch("app.services.audit_service.log_audit")
 def test_admin_override_extend(mock_audit, db_session, seed_data):
@@ -394,7 +362,7 @@ def test_admin_override_extend(mock_audit, db_session, seed_data):
 
 
 # =========================================================================
-# Test 8: Password re-authentication failure
+# Test 7: Password re-authentication failure
 # =========================================================================
 def test_wrong_password_blocks_deletion(db_session, seed_data):
     client = _make_client(db_session, seed_data["user"])
@@ -407,7 +375,7 @@ def test_wrong_password_blocks_deletion(db_session, seed_data):
 
 
 # =========================================================================
-# Test 9: GDPR service — check_sole_owner (direct)
+# Test 8: GDPR service — check_sole_owner (direct)
 # =========================================================================
 def test_check_sole_owner_direct(db_session, seed_data):
     from app.services import gdpr_service
@@ -428,33 +396,7 @@ def test_check_sole_owner_with_second_owner(db_session, seed_with_second_owner):
 
 
 # =========================================================================
-# Test 10: GDPR service — anonymize_user (direct)
-# =========================================================================
-def test_anonymize_user_direct(db_session, seed_data):
-    from app.services import gdpr_service
-
-    user = seed_data["user"]
-    old_password = user.hashed_password
-
-    gdpr_service.anonymize_user(db_session, user)
-    db_session.commit()
-
-    db_session.refresh(user)
-    assert user.email == "[DELETED]"
-    assert user.full_name == "[DELETED]"
-    assert user.first_name == "[DELETED]"
-    assert user.last_name == "[DELETED]"
-    assert user.company_name == "[DELETED]"
-    assert user.email_hash is None
-    assert user.is_active is False
-    assert user.deletion_status == "anonymized"
-    assert user.tokens_invalidated_at is not None
-    # Password was randomized — can't log in
-    assert user.hashed_password != old_password
-
-
-# =========================================================================
-# Test 11: GDPR service — export_user_data (direct, real queries)
+# Test 9: GDPR service — export_user_data (direct, real queries)
 # =========================================================================
 def test_export_user_data_direct(db_session, seed_data):
     from app.services import gdpr_service
@@ -490,72 +432,7 @@ def test_export_user_data_direct(db_session, seed_data):
 
 
 # =========================================================================
-# Test 12: GDPR service — purge_user (direct, real cleanup)
-# =========================================================================
-def test_purge_user_direct(db_session, seed_with_second_owner):
-    """Purge user and verify: audit_log user_id NULLed, user row deleted, cascade cleanup."""
-    from app.services import gdpr_service
-
-    user = seed_with_second_owner["user"]
-    user_id = user.id
-
-    # Verify data exists before purge
-    assert db_session.query(Conversation).filter(Conversation.user_id == user_id).count() == 1
-    assert db_session.query(AuditLog).filter(AuditLog.user_id == user_id).count() >= 1
-    assert db_session.query(Notification).filter(Notification.user_id == user_id).count() == 1
-
-    summary = gdpr_service.purge_user(db_session, user)
-    db_session.commit()
-
-    # User row deleted
-    assert db_session.query(User).filter(User.id == user_id).first() is None
-
-    # AuditLog rows preserved but user_id NULLed (HIPAA — cannot delete)
-    audit_rows = db_session.query(AuditLog).filter(
-        AuditLog.organization_id == ORG_ID,
-        AuditLog.resource_type == "dashboard",
-    ).all()
-    for row in audit_rows:
-        assert row.user_id is None
-
-    # CASCADE-deleted tables should be empty for this user
-    assert db_session.query(Conversation).filter(Conversation.user_id == user_id).count() == 0
-    assert db_session.query(Notification).filter(Notification.user_id == user_id).count() == 0
-    assert db_session.query(Task).filter(Task.user_id == user_id).count() == 0
-
-    # Summary should report tables cleaned
-    assert "audit_log" in summary["tables_cleaned"]
-    assert summary["rows_nulled"]["audit_log"] >= 1
-
-
-# =========================================================================
-# Test 13: Admin override — execute_now (real purge)
-# =========================================================================
-@patch("app.services.audit_service.log_audit")
-def test_admin_override_execute_now(mock_audit, db_session, seed_with_second_owner):
-    """Admin execute_now triggers real purge — user should be gone from DB."""
-    user = seed_with_second_owner["user"]
-    user_id = user.id
-
-    # Use second owner as the admin making the request
-    admin = seed_with_second_owner["user2"]
-    client = _make_client(db_session, admin)
-
-    resp = client.post(f"/auth/admin/deletion-override/{user_id}", json={
-        "action": "execute_now",
-        "reason": "Immediate purge requested",
-    })
-
-    assert resp.status_code == 200
-    assert "permanently deleted" in resp.json()["message"]
-
-    # Verify user is actually gone
-    assert db_session.query(User).filter(User.id == user_id).first() is None
-    app.dependency_overrides.clear()
-
-
-# =========================================================================
-# Test 14: Cancel deletion when no pending deletion — should 400
+# Test 10: Cancel deletion when no pending deletion — should 400
 # =========================================================================
 @patch("app.services.audit_service.log_audit")
 def test_cancel_deletion_when_not_pending(mock_audit, db_session, seed_data):
