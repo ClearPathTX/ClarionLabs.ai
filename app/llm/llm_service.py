@@ -1082,7 +1082,14 @@ class ClaudeService:
             if raw_calls and raw_calls != qualified_calls:
                 context_parts.append(f"- Raw Call Events (all types incl. outbound, forms, SMS): {raw_calls}\n")
                 context_parts.append(f"  (When reporting call volume, always use the Qualified Calls number)\n")
-            context_parts.append(f"- Average Call Duration: {(calls.get('average_duration_seconds') or calls.get('avg_duration_seconds') or 0):.1f} seconds\n")
+            avg_talk = calls.get('average_talk_time_seconds') or 0
+            avg_dur = calls.get('average_duration_seconds') or calls.get('avg_duration_seconds') or 0
+            context_parts.append(
+                f"- Average Talk Time (conversation only, excl. ring): {avg_talk:.1f} seconds\n"
+            )
+            context_parts.append(
+                f"- Average Call Duration (total incl. ring time): {avg_dur:.1f} seconds\n"
+            )
 
             # State-level call metrics (sorted by avg duration)
             if "state_metrics" in calls and calls["state_metrics"]:
@@ -1116,6 +1123,60 @@ class ClaudeService:
                 for outcome, count in calls["call_outcomes"].items():
                     context_parts.append(f"  • {outcome}: {count}\n")
             context_parts.append("\n")
+
+            # ------------------------------------------------------------------
+            # AD COPY INTENT → CALL QUALITY
+            # RSA headline/description text is not stored in the sync.
+            # Keyword and utm_content are the authoritative proxies.
+            # ------------------------------------------------------------------
+            kq = calls.get("keyword_call_quality", {})
+            by_keyword = kq.get("by_keyword", [])
+            by_utm = kq.get("by_utm_content", [])
+
+            if by_keyword or by_utm:
+                context_parts.append("=" * 80 + "\n")
+                context_parts.append(
+                    "📞 AD COPY INTENT → CALL QUALITY\n"
+                    "NOTE: Google RSA headline/description text is not captured in the data sync.\n"
+                    "Keyword (the bid keyword that triggered the ad) and utm_content (the ad variant tag)\n"
+                    "are the best available proxies for what ad copy drove each call.\n"
+                    "Use these to answer questions about which ad messaging correlates with better calls.\n"
+                )
+                context_parts.append("=" * 80 + "\n\n")
+
+            if by_keyword:
+                context_parts.append(
+                    "**KEYWORD → CALL QUALITY** "
+                    "(top 25 by avg talk time, min 3 calls, inbound >30s only):\n"
+                    "Columns: keyword | calls | answer% | avg_talk_sec | 5min+% | likelihood\n"
+                )
+                for kw in by_keyword:
+                    safe_kw = sanitize_context_data(kw.get('keyword', 'N/A'), 'keyword')
+                    context_parts.append(
+                        f"  • \"{safe_kw}\": {kw['calls']} calls, "
+                        f"{kw['answer_rate_pct']}% answered, "
+                        f"{kw['avg_talk_sec']}s avg talk, "
+                        f"{kw['pct_5min_plus']}% 5min+, "
+                        f"likelihood={kw['avg_likelihood']}\n"
+                    )
+                context_parts.append("\n")
+
+            if by_utm:
+                context_parts.append(
+                    "**UTM CONTENT (ad copy variant) → CALL QUALITY** "
+                    "(top 25 by avg talk time, min 3 calls):\n"
+                    "utm_content is set per-ad and reflects the ad messaging theme.\n"
+                )
+                for utm in by_utm:
+                    safe_utm = sanitize_context_data(utm.get('utm_content', 'N/A'), 'utm_content')
+                    context_parts.append(
+                        f"  • \"{safe_utm}\": {utm['calls']} calls, "
+                        f"{utm['answer_rate_pct']}% answered, "
+                        f"{utm['avg_talk_sec']}s avg talk, "
+                        f"{utm['pct_5min_plus']}% 5min+, "
+                        f"likelihood={utm['avg_likelihood']}\n"
+                    )
+                context_parts.append("\n")
 
         # ========================================================================
         # GA4 WEBSITE ANALYTICS DATA
@@ -1547,6 +1608,65 @@ class ClaudeService:
                             f"spend=${kw.get('cost', 0):.2f}, "
                             f"{kw.get('clicks', 0)} clicks, "
                             f"0 conversions\n"
+                        )
+                    context_parts.append("\n")
+
+        # ========================================================================
+        # ADS PERFORMANCE (ad strength + copy group signals)
+        # ========================================================================
+        if "ads_performance" in context_data:
+            ads = context_data["ads_performance"]
+            if ads:
+                context_parts.append("=" * 80 + "\n")
+                context_parts.append("📋 ADS PERFORMANCE\n")
+                context_parts.append(
+                    "NOTE: RSA headline/description text is not captured in the data sync — "
+                    "copy fields will be empty. Use ad_group_name as the copy intent label "
+                    "and ad_strength as a Google quality signal.\n"
+                )
+                context_parts.append("=" * 80 + "\n\n")
+
+                # Aggregate by ad_strength for the paradox insight
+                from collections import defaultdict
+                strength_agg = defaultdict(lambda: {'ads': 0, 'clicks': 0, 'cost': 0.0, 'conversions': 0.0, 'impressions': 0})
+                group_agg = defaultdict(lambda: {'clicks': 0, 'cost': 0.0, 'conversions': 0.0, 'ad_strength': '', 'campaign': ''})
+
+                for ad in ads:
+                    s = ad.get('ad_strength') or 'UNKNOWN'
+                    strength_agg[s]['ads'] += 1
+                    strength_agg[s]['clicks'] += ad.get('clicks', 0)
+                    strength_agg[s]['cost'] += ad.get('cost', 0)
+                    strength_agg[s]['conversions'] += ad.get('conversions', 0)
+                    strength_agg[s]['impressions'] += ad.get('impressions', 0)
+
+                    g = sanitize_context_data(ad.get('ad_group_name') or 'Unknown', 'ad_group_name')
+                    group_agg[g]['clicks'] += ad.get('clicks', 0)
+                    group_agg[g]['cost'] += ad.get('cost', 0)
+                    group_agg[g]['conversions'] += ad.get('conversions', 0)
+                    group_agg[g]['ad_strength'] = s
+                    group_agg[g]['campaign'] = sanitize_context_data(ad.get('campaign_name') or '', 'campaign_name')
+
+                context_parts.append("**AD STRENGTH BREAKDOWN** (Google's copy quality rating):\n")
+                for s, m in sorted(strength_agg.items(), key=lambda x: x[1]['clicks'], reverse=True):
+                    ctr = m['clicks'] / m['impressions'] * 100 if m['impressions'] else 0
+                    context_parts.append(
+                        f"  • {s}: {m['ads']} ads, {m['clicks']:,} clicks, "
+                        f"${m['cost']:,.2f} cost, {m['conversions']:.1f} conv, {ctr:.2f}% CTR\n"
+                    )
+                context_parts.append(
+                    "  ⚠️ IMPORTANT: Higher ad strength does NOT always mean better call quality. "
+                    "See the keyword/utm_content call quality data above for actual call engagement by copy intent.\n\n"
+                )
+
+                top_groups = sorted(group_agg.items(), key=lambda x: x[1]['cost'], reverse=True)[:15]
+                if top_groups:
+                    context_parts.append("**TOP AD GROUPS BY SPEND** (ad_group_name = copy intent label):\n")
+                    for g, m in top_groups:
+                        cpa = m['cost'] / m['conversions'] if m['conversions'] > 0 else None
+                        cpa_str = f"${cpa:,.2f} CPA" if cpa else "no conv"
+                        context_parts.append(
+                            f"  • [{m['ad_strength']}] {g} ({m['campaign']}): "
+                            f"{m['clicks']:,} clicks, ${m['cost']:,.2f} cost, {cpa_str}\n"
                         )
                     context_parts.append("\n")
 
