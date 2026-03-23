@@ -569,6 +569,7 @@ export const BEN = () => {
   const [showEditModal, setShowEditModal] = useState(false)
   const [editTab, setEditTab] = useState<'workflow' | 'patient' | 'policy'>('workflow')
   const [editLoading, setEditLoading] = useState(false)
+  const [editFetching, setEditFetching] = useState(false)
   const [editError, setEditError] = useState<string | null>(null)
   const [editPatientForm, setEditPatientForm] = useState({ first_name: '', last_name: '', date_of_birth: '', gender: '', phone: '' })
   const [editPolicyForm, setEditPolicyForm] = useState({ payer_name: '', member_id: '', group_number: '', plan_type: '', subscriber_relationship: 'self' })
@@ -1090,32 +1091,54 @@ export const BEN = () => {
   }
 
   // ---- EDIT MODAL ----
-  const openEditModal = () => {
+  const openEditModal = async () => {
     if (!currentCheck) return
-    setEditPatientForm({
-      first_name: currentCheck.patient_first_name || '',
-      last_name: currentCheck.patient_last_name || '',
-      date_of_birth: currentCheck.patient_dob || '',
-      gender: currentCheck.patient_gender || '',
-      phone: '',
-    })
-    setEditPolicyForm({
-      payer_name: currentCheck.payer_name || '',
-      member_id: currentCheck.member_id || currentCheck.subscriber_member_id || '',
-      group_number: currentCheck.group_number || currentCheck.subscriber_group_number || '',
-      plan_type: currentCheck.plan_type || '',
-      subscriber_relationship: currentCheck.subscriber_relationship || 'self',
-    })
-    setEditWorkflowForm({
-      workflow_status: (currentCheck as any).workflow_status || 'new',
-      priority: (currentCheck as any).priority || 'normal',
-      internal_notes: (currentCheck as any).internal_notes || '',
-      due_date: (currentCheck as any).due_date?.split('T')[0] || '',
-      tags: (currentCheck as any).tags || [],
-    })
     setEditError(null)
     setEditTab('workflow')
+    setEditFetching(true)
     setShowEditModal(true)
+
+    try {
+      // Fetch real values from DB — EligibilityCheckResponse doesn't include
+      // workflow fields, patient demographics, or stored policy data
+      const [teamRes, patientRes, policyRes] = await Promise.all([
+        fetch(`${API_BASE}/ben/eligibility/checks/${currentCheck.id}/team`, { headers: getAuthHeaders() }),
+        fetch(`${API_BASE}/ben/patients/${currentCheck.patient_id}`, { headers: getAuthHeaders() }),
+        fetch(`${API_BASE}/ben/policies/${currentCheck.policy_id}`, { headers: getAuthHeaders() }),
+      ])
+
+      const [team, patient, policy]: [any, any, any] = await Promise.all([
+        teamRes.ok ? teamRes.json() : {},
+        patientRes.ok ? patientRes.json() : {},
+        policyRes.ok ? policyRes.json() : {},
+      ])
+
+      setEditWorkflowForm({
+        workflow_status: team.workflow_status || 'new',
+        priority: team.priority || 'normal',
+        internal_notes: team.internal_notes || '',
+        due_date: team.due_date ? team.due_date.split('T')[0] : '',
+        tags: team.tags || [],
+      })
+      setEditPatientForm({
+        first_name: patient.first_name || '',
+        last_name: patient.last_name || '',
+        date_of_birth: patient.date_of_birth ? patient.date_of_birth.split('T')[0] : '',
+        gender: patient.gender || '',
+        phone: patient.phone || '',
+      })
+      setEditPolicyForm({
+        payer_name: policy.payer_name || '',
+        member_id: policy.member_id || '',
+        group_number: policy.group_number || '',
+        plan_type: policy.plan_type || '',
+        subscriber_relationship: policy.subscriber_relationship || 'self',
+      })
+    } catch {
+      setEditError('Failed to load current values')
+    } finally {
+      setEditFetching(false)
+    }
   }
 
   const handleSavePatient = async () => {
@@ -2450,7 +2473,13 @@ export const BEN = () => {
           </div>
 
           <div className="p-6 space-y-4">
-            {editTab === 'workflow' && (
+            {editFetching && (
+              <div className="flex items-center justify-center py-8 gap-3">
+                <div className="w-5 h-5 border-2 border-emerald-500/30 border-t-emerald-500 rounded-full animate-spin" />
+                <span className="text-sm text-gray-400">Loading current values...</span>
+              </div>
+            )}
+            {!editFetching && editTab === 'workflow' && (
               <>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
@@ -2498,7 +2527,7 @@ export const BEN = () => {
               </>
             )}
 
-            {editTab === 'patient' && (
+            {!editFetching && editTab === 'patient' && (
               <>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
@@ -2537,7 +2566,7 @@ export const BEN = () => {
               </>
             )}
 
-            {editTab === 'policy' && (
+            {!editFetching && editTab === 'policy' && (
               <>
                 <div>
                   <label className="block text-xs text-gray-400 mb-1">Insurance Company</label>
@@ -2588,16 +2617,18 @@ export const BEN = () => {
             {editError && (
               <div className="bg-red-500/10 border border-red-500/30 rounded-lg p-3 text-sm text-red-400">{editError}</div>
             )}
-            <div className="flex gap-2 pt-2">
-              <button onClick={() => setShowEditModal(false)}
-                className="flex-1 py-2.5 bg-navy-800 border border-navy-600 hover:border-gray-500 text-gray-300 text-sm rounded-lg transition-all">
-                Cancel
-              </button>
-              <button onClick={saveHandler} disabled={editLoading}
-                className="flex-1 py-2.5 bg-gradient-to-r from-emerald-600 to-green-700 hover:from-emerald-500 hover:to-green-600 disabled:opacity-50 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-2 transition-all">
-                {editLoading ? <><div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />Saving...</> : 'Save Changes'}
-              </button>
-            </div>
+            {!editFetching && (
+              <div className="flex gap-2 pt-2">
+                <button onClick={() => setShowEditModal(false)}
+                  className="flex-1 py-2.5 bg-navy-800 border border-navy-600 hover:border-gray-500 text-gray-300 text-sm rounded-lg transition-all">
+                  Cancel
+                </button>
+                <button onClick={saveHandler} disabled={editLoading}
+                  className="flex-1 py-2.5 bg-gradient-to-r from-emerald-600 to-green-700 hover:from-emerald-500 hover:to-green-600 disabled:opacity-50 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-2 transition-all">
+                  {editLoading ? <><div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />Saving...</> : 'Save Changes'}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>
