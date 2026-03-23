@@ -30,6 +30,7 @@ from app.routes import synth_report_api
 from app.middleware.activity_tracking import ActivityTrackingMiddleware
 from app.middleware.auth_state import AuthStateMiddleware
 from app.middleware.sticky_session import StickySessionMiddleware
+from app.middleware.https_redirect import HTTPSRedirectMiddleware
 from app.middleware.security_headers import SecurityHeadersMiddleware
 
 # Create tables
@@ -55,6 +56,10 @@ app.add_middleware(
         "sentry-trace", "baggage",
     ],
 )
+
+# Add HTTPS Redirect Middleware (defense-in-depth — fallback if ALB redirect fails)
+# Only active in production; checks X-Forwarded-Proto from reverse proxy
+app.add_middleware(HTTPSRedirectMiddleware)
 
 # Add Security Headers Middleware (defense-in-depth — covers direct-to-backend requests)
 app.add_middleware(SecurityHeadersMiddleware)
