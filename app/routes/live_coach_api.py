@@ -207,6 +207,7 @@ _active_realtime_sessions: Dict[str, "RealtimeSession"] = {}
 _active_caller_sessions: Dict[str, "RealtimeSession"] = {}
 
 _OPENAI_REALTIME_URL = "wss://api.openai.com/v1/realtime?model=gpt-4o-realtime-preview-2024-12-17"
+_AUDIO_QUEUE_MAX = 500  # Max buffered chunks before OpenAI WS connects (~100s of audio)
 
 
 class RealtimeSession:
@@ -223,7 +224,7 @@ class RealtimeSession:
         self._ws = None
         self._task: Optional[asyncio.Task] = None
         self._running = False
-        self._audio_queue: list = []  # Buffer chunks received before WS connects
+        self._audio_queue: list = []  # Buffer chunks received before WS connects (capped at _AUDIO_QUEUE_MAX)
         self._current_turn_deltas: list = []  # Accumulate deltas for current speech turn
 
     async def start(self):
@@ -338,7 +339,8 @@ class RealtimeSession:
             return
         if self._ws is None:
             # WS not connected yet — buffer the chunk and flush once connected
-            self._audio_queue.append(audio_b64)
+            if len(self._audio_queue) < _AUDIO_QUEUE_MAX:
+                self._audio_queue.append(audio_b64)
             return
         try:
             await self._ws.send(json.dumps({
@@ -398,6 +400,18 @@ def _speaker_matches_rep(speaker_name: str, rep_display_name: str) -> bool:
     return s in r or r in s
 
 
+# ─── PII helpers ─────────────────────────────────────────────────────────────
+
+
+def _redact_email(email: str) -> str:
+    """Return u***@domain.com to avoid exposing PII in diagnostic responses/logs."""
+    try:
+        local, domain = email.split("@", 1)
+        return f"{local[0]}***@{domain}"
+    except Exception:
+        return "***"
+
+
 # ─── CTM API helper ───────────────────────────────────────────────────────────
 _CTM_AUTH = settings.CTM_BASIC_AUTH_TOKEN
 _CTM_ACCOUNT_ID = settings.CTM_ACCOUNT_ID
@@ -445,13 +459,8 @@ async def _lookup_ctm_agent_id_by_email(email: str) -> Optional[str]:
     return None
 
 
-def _get_user_email(user_id: int) -> Optional[str]:
-    """Get a Clarion user's email from DB.
-
-    Falls back to UserEmailPreference (plain-text column) when User.email is
-    still encrypted — happens when PII_ENCRYPTION_KEY is absent from the ECS
-    task definition and decrypt_pii() returns raw ciphertext.
-    """
+def _get_user_email_blocking(user_id: int) -> Optional[str]:
+    """Sync DB lookup for user email — call via _get_user_email() to avoid blocking the event loop."""
     try:
         with SessionLocal() as db:
             user = db.query(User).filter(User.id == user_id).first()
@@ -480,6 +489,17 @@ def _get_user_email(user_id: int) -> Optional[str]:
     except Exception as e:
         logger.warning(f"[LiveCoach] DB email lookup failed for user {user_id}: {e}")
         return None
+
+
+async def _get_user_email(user_id: int) -> Optional[str]:
+    """Get a Clarion user's email from DB without blocking the event loop.
+
+    Falls back to UserEmailPreference (plain-text column) when User.email is
+    still encrypted — happens when PII_ENCRYPTION_KEY is absent from the ECS
+    task definition and decrypt_pii() returns raw ciphertext.
+    """
+    loop = asyncio.get_event_loop()
+    return await loop.run_in_executor(None, _get_user_email_blocking, user_id)
 
 
 # ─── Auth helper ─────────────────────────────────────────────────────────────
@@ -538,7 +558,7 @@ async def live_coach_ws(websocket: WebSocket, token: str = Query(...)):
 
     # Resolve email: SaaS tokens carry it in the payload (avoids PII-encrypted DB lookup).
     # Fall back to DB lookup for internal tokens that don't include email.
-    email = _get_email_from_token(token) or _get_user_email(user_id)
+    email = _get_email_from_token(token) or await _get_user_email(user_id)
     ctm_agent_id = await _lookup_ctm_agent_id_by_email(email) if email else None
     if ctm_agent_id:
         _agent_to_rep[ctm_agent_id] = user_id
@@ -621,15 +641,9 @@ async def live_coach_ws(websocket: WebSocket, token: str = Query(...)):
         await coach_manager.disconnect(websocket, user_id)
         if ctm_agent_id and _agent_to_rep.get(ctm_agent_id) == user_id:
             _agent_to_rep.pop(ctm_agent_id, None)
-            # Remove from Redis so other tasks stop routing to this rep
-            r = await _get_aioredis()
-            if r:
-                try:
-                    await r.delete(f"live_coach:active_rep:{ctm_agent_id}")
-                except Exception:
-                    pass
-                finally:
-                    await r.aclose()
+            # Keep the Redis key alive at its natural TTL so that the CTM post-call
+            # postback (which fires 10-60s after hang-up) can still resolve rep_id
+            # even after the WS disconnects. The key expires on its own after 2 hours.
 
 
 
@@ -695,6 +709,9 @@ async def _poll_rep_calls(rep_id: int, ctm_agent_id: str):
 
                     seen_calls.add(call_id)
 
+                # Prune seen_calls to only in-progress calls so the set stays bounded
+                seen_calls &= active_ids
+
             except asyncio.CancelledError:
                 raise
             except Exception as e:
@@ -719,6 +736,11 @@ async def webhook_call_start(request: Request, _auth: str = Depends(verify_ctm_w
 
         ctm_agent_id = str(payload.get("agent_id", payload.get("user_id", ""))).strip()
         logger.info(f"[LiveCoach] Call start: id={ctm_call_id} caller={caller_number} agent_id='{ctm_agent_id}'")
+
+        # If the poll task already registered this call, skip — rep already got call_started
+        if ctm_call_id in _active_calls:
+            logger.debug(f"[LiveCoach] Call {ctm_call_id} already tracked (poll detected first) — skipping duplicate start")
+            return {"status": "ok"}
 
         lead_info = _lookup_lead(caller_number)
         started_at = datetime.utcnow().isoformat()
@@ -814,7 +836,7 @@ async def _resolve_and_notify_call(
 async def _fetch_ctm_call_agent_id(ctm_call_id: str) -> tuple[Optional[str], str]:
     """Fetch a call record from CTM API and return (agent_id, agent_display_name)."""
     try:
-        async with httpx.AsyncClient(timeout=15) as client:
+        async with httpx.AsyncClient(timeout=5) as client:
             resp = await client.get(
                 f"https://api.calltrackingmetrics.com/api/v1/accounts/{_CTM_ACCOUNT_ID}/calls/{ctm_call_id}",
                 headers={"Authorization": f"Basic {_CTM_AUTH}"},
@@ -834,7 +856,7 @@ async def _fetch_ctm_call_agent_id(ctm_call_id: str) -> tuple[Optional[str], str
 
 
 @router.post("/webhook/transcription")
-async def webhook_transcription(request: Request):
+async def webhook_transcription(request: Request, _auth: str = Depends(verify_ctm_webhook)):
     """
     Two modes:
     1. CTM post_back_url (post-call): payload has 'call' key with JSON string.
@@ -892,8 +914,10 @@ async def _handle_ctm_postback(payload: Dict[str, Any]):
             "message": "Transcribing call... coaching card coming shortly.",
         })
 
+        # Grab cached lead_info before _active_calls is potentially popped by call-end
+        cached_lead_info = _active_calls.get(ctm_call_id, {}).get("lead_info")
         asyncio.create_task(
-            _transcribe_and_coach_recording(ctm_call_id, rep_id, call_data)
+            _transcribe_and_coach_recording(ctm_call_id, rep_id, call_data, lead_info=cached_lead_info)
         )
         return {"status": "ok", "processing": True}
 
@@ -937,8 +961,8 @@ async def _handle_realtime_chunk(payload: Dict[str, Any]):
 
         segment = {"speaker": speaker, "text": transcript_text}
         call_state["transcript_segments"].append(segment)
-        if len(call_state["transcript_segments"]) > 500:
-            call_state["transcript_segments"] = call_state["transcript_segments"][-500:]
+        if len(call_state["transcript_segments"]) > 200:
+            call_state["transcript_segments"] = call_state["transcript_segments"][-200:]
 
         rep_id = call_state.get("rep_id")
 
@@ -987,6 +1011,7 @@ async def _transcribe_and_coach_recording(
     ctm_call_id: str,
     rep_id: int,
     call_data: Dict[str, Any],
+    lead_info: Optional[Dict[str, Any]] = None,
 ):
     """
     Poll CTM's transcription endpoint (already running on their side) until data appears,
@@ -1064,8 +1089,8 @@ async def _transcribe_and_coach_recording(
             "talk_time": call_data.get("talk_time", 0),
         })
 
-        # Generate post-call coaching
-        lead_info = _lookup_lead(call_data.get("caller_number", ""))
+        # Generate post-call coaching — use cached lead_info if available (avoids redundant DB query)
+        lead_info = lead_info or _lookup_lead(call_data.get("caller_number", ""))
         coaching = await _generate_coaching(transcript_segments=segments, lead_info=lead_info)
 
         if coaching:
@@ -1150,7 +1175,7 @@ async def live_coach_diag(token: str = Query(...)):
     if not user_id:
         raise HTTPException(status_code=401, detail="Unauthorized")
 
-    email = _get_user_email(user_id)
+    email = await _get_user_email(user_id)
 
     # Test CTM outbound HTTP directly
     ctm_result = None
@@ -1186,7 +1211,7 @@ async def live_coach_diag(token: str = Query(...)):
 
     return {
         "user_id": user_id,
-        "email": email,
+        "email": _redact_email(email) if email else None,
         "ctm_auth_configured": bool(_CTM_AUTH),
         "ctm_account_id": _CTM_ACCOUNT_ID,
         "ctm_outbound_test": ctm_result,
@@ -1199,13 +1224,13 @@ async def live_coach_diag(token: str = Query(...)):
 
 
 @router.get("/status")
-async def live_coach_status():
-    """Health check — shows active reps and calls."""
+async def live_coach_status(token: str = Query(...)):
+    """Health check — shows active reps and calls. Requires a valid JWT."""
+    if not _get_user_id_from_token(token):
+        raise HTTPException(status_code=401, detail="Unauthorized")
     return {
         "active_reps": coach_manager.active_rep_count(),
         "active_calls": len(_active_calls),
-        # agent_ids of connected reps — used by test script to auto-route test calls
-        "connected_agent_ids": list(_agent_to_rep.keys()),
         "calls": [
             {
                 "ctm_call_id": cid,
@@ -1235,7 +1260,7 @@ async def ctm_phone_access(token: str = Query(...)):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
     # Look up the rep's CTM agent_id so the softphone is scoped to them
-    email = _get_user_email(user_id)
+    email = await _get_user_email(user_id)
     ctm_agent_id = await _lookup_ctm_agent_id_by_email(email) if email else None
     if ctm_agent_id:
         logger.info(f"[LiveCoach] ctm-phone-access for user {user_id} ({email}) → agent {ctm_agent_id}")
