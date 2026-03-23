@@ -66,9 +66,14 @@ async def search_payers(
                         (p for p in payers if p.states == [derived_state]),
                         None,
                     )
-                # 3) Fetch specifically by name+state
+                # 3) Fetch by "blue cross" + state — more reliable than full name match
                 if not match and derived_state:
-                    specific = service.search_payers(derived_name, state=derived_state, limit=5)
+                    specific = service.search_payers("blue cross", state=derived_state, limit=5)
+                    if specific:
+                        match = specific[0]
+                # 4) Last resort: fetch by full name (no state filter) — catches renamed payers
+                if not match:
+                    specific = service.search_payers(derived_name, limit=5)
                     if specific:
                         match = specific[0]
                 if match:
