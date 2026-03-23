@@ -29,6 +29,7 @@ from app.routes import live_coach_api
 from app.routes import synth_report_api
 from app.middleware.activity_tracking import ActivityTrackingMiddleware
 from app.middleware.auth_state import AuthStateMiddleware
+from app.middleware.csrf_protection import CSRFProtectionMiddleware
 from app.middleware.sticky_session import StickySessionMiddleware
 
 # Create tables
@@ -50,6 +51,10 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Add CSRF Protection Middleware (after CORS, before activity tracking)
+# Validates Origin header and requires X-Requested-With on state-changing requests
+app.add_middleware(CSRFProtectionMiddleware)
 
 # Add Activity Tracking Middleware (after CORS)
 app.add_middleware(ActivityTrackingMiddleware)
