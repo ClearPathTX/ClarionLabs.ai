@@ -1061,7 +1061,7 @@ export const BEN = () => {
 
   const handleSubmit = async () => {
     if (!formData.payer_id || !formData.member_id || !formData.first_name || !formData.last_name || !formData.date_of_birth) {
-      setError('Please fill in all required fields (including Insurance Payer)')
+      setError('Please fill in all required fields (including Insurance Company)')
       return
     }
 
@@ -1511,7 +1511,7 @@ export const BEN = () => {
           <div className="space-y-5">
             <div style={{ position: 'relative', zIndex: showPayerDropdown ? 1000 : 1 }}>
               <label className="block text-sm font-medium text-gray-300 mb-1">
-                Insurance Payer <span className="text-emerald-400">*</span>
+                Insurance Company <span className="text-emerald-400">*</span>
               </label>
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-500" />
@@ -1707,7 +1707,7 @@ export const BEN = () => {
                 <div className="px-4 pb-4 space-y-4 border-t border-navy-700">
                   <div className="pt-4">
                     <div className="mb-4">
-                      <label className="block text-sm font-medium text-gray-300 mb-1">Insurance Payer</label>
+                      <label className="block text-sm font-medium text-gray-300 mb-1">Insurance Company</label>
                       <Select
                         value={formData.payer_id || '__none__'}
                         onValueChange={(val) => {
