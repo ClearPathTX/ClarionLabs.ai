@@ -927,12 +927,13 @@ class StediService:
         if plan_status:
             for ps in plan_status:
                 status_code = ps.get("statusCode")
-                if status_code == "1":  # Active
+                if status_code == "1":  # Active — takes priority
                     parsed["is_active"] = True
                     parsed["coverage_status"] = "Active"
-                elif status_code == "6":  # Inactive
-                    parsed["is_active"] = False
-                    parsed["coverage_status"] = "Inactive"
+                elif status_code == "6":  # Inactive — only set if active hasn't been confirmed
+                    if parsed["is_active"] is not True:
+                        parsed["is_active"] = False
+                        parsed["coverage_status"] = "Inactive"
 
                 # Get plan name
                 if not parsed["plan_name"]:
@@ -1195,9 +1196,10 @@ class StediService:
             elif not parsed["plan_name"] and name and name != "Active Coverage":
                 parsed["plan_name"] = name
 
-        elif code == "6":  # Inactive
-            parsed["is_active"] = False
-            parsed["coverage_status"] = "Inactive"
+        elif code == "6":  # Inactive — only mark inactive if active coverage hasn't already been confirmed
+            if parsed["is_active"] is not True:
+                parsed["is_active"] = False
+                parsed["coverage_status"] = "Inactive"
 
         elif code == "C":  # Deductible
             if is_pharmacy and is_in_network and amount:
