@@ -38,7 +38,7 @@ class StediService:
     BASE_URL = "https://healthcare.us.stedi.com/2024-04-01/change/medicalnetwork/eligibility/v3"
     BATCH_URL = "https://healthcare.us.stedi.com/2024-04-01/change/medicalnetwork/eligibility/v3/batch"
     BATCH_STATUS_URL = "https://healthcare.us.stedi.com/2024-04-01/change/medicalnetwork/eligibility/v3/batch/{batch_id}"
-    INSURANCE_DISCOVERY_URL = "https://healthcare.us.stedi.com/2024-04-01/change/medicalnetwork/insurance-discovery/v1"
+    INSURANCE_DISCOVERY_URL = "https://healthcare.us.stedi.com/2024-04-01/insurance-discovery/check/v1"
 
     # Service Type Code mappings - comprehensive list for behavioral health
     SERVICE_TYPE_CODES = {
@@ -1946,9 +1946,8 @@ class StediService:
         facility_name = provider_name or self.default_provider_name
         facility_npi = provider_npi or self.default_provider_npi
 
-        # Build request
+        # Build request — discovery API does not use X12 controlNumber
         request = {
-            "controlNumber": self._generate_control_number(),
             "provider": {
                 "organizationName": facility_name,
                 "npi": facility_npi,
@@ -1977,7 +1976,7 @@ class StediService:
         from app.core.pii_masking import mask_name, mask_dob
         logger.info(f"Insurance discovery: {mask_name(first_name)} {mask_name(last_name)}, DOB: {mask_dob(date_of_birth)}")
 
-        async with httpx.AsyncClient(timeout=60.0) as client:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(connect=10, read=60, write=10, pool=10)) as client:
             response = await client.post(
                 self.INSURANCE_DISCOVERY_URL,
                 headers=self._get_headers(),
@@ -1986,10 +1985,35 @@ class StediService:
 
             response_data = response.json()
 
-            if response.status_code != 200:
-                error_msg = response_data.get("message", "Unknown error")
-                logger.error(f"Insurance discovery error: {error_msg}")
+            if response.status_code not in (200, 202):
+                errors = response_data.get("errors") or []
+                error_msg = response_data.get("message") or (errors[0].get("description") if errors else None) or "Unknown error"
+                logger.error(f"Insurance discovery error ({response.status_code}): {error_msg}")
                 raise Exception(f"Insurance discovery failed: {error_msg}")
+
+            # 200 can still contain X12 rejection errors (e.g. NPI enrollment)
+            errors = response_data.get("errors") or []
+            if errors and not response_data.get("items") and not response_data.get("coverages"):
+                error_msg = errors[0].get("possibleResolutions") or errors[0].get("description") or "Unknown error"
+                logger.error(f"Insurance discovery rejected: {error_msg}")
+                raise Exception(f"Insurance discovery rejected: {error_msg}")
+
+            # Handle async PENDING response — poll until complete (max 90s)
+            if response_data.get("status") == "PENDING":
+                discovery_id = response_data.get("discoveryId")
+                if not discovery_id:
+                    raise Exception("Insurance discovery returned PENDING without discoveryId")
+                logger.info(f"Insurance discovery pending, polling discoveryId={discovery_id}")
+                import asyncio
+                poll_url = f"{self.INSURANCE_DISCOVERY_URL}/{discovery_id}"
+                for _ in range(3):  # 3 x 10s = 30s max
+                    await asyncio.sleep(10)
+                    poll_resp = await client.get(poll_url, headers=self._get_headers())
+                    response_data = poll_resp.json()
+                    if response_data.get("status") != "PENDING":
+                        break
+                else:
+                    raise Exception("Insurance discovery timed out")
 
             logger.info(f"Insurance discovery complete: found {len(response_data.get('coverages', []))} coverages")
             return response_data
@@ -2006,19 +2030,21 @@ class StediService:
         """
         coverages = []
 
-        for coverage in response.get("coverages", []):
+        # New API returns "items"; old API returned "coverages" — handle both
+        raw_items = response.get("items") or response.get("coverages") or []
+        for coverage in raw_items:
             parsed = {
-                "payer_id": coverage.get("payerId"),
-                "payer_name": coverage.get("payerName"),
-                "member_id": coverage.get("memberId"),
-                "group_number": coverage.get("groupNumber"),
-                "plan_name": coverage.get("planName"),
-                "plan_type": coverage.get("planType"),
-                "coverage_type": coverage.get("coverageType"),
-                "is_active": coverage.get("status") == "active",
-                "effective_date": coverage.get("effectiveDate"),
-                "termination_date": coverage.get("terminationDate"),
-                "subscriber_relationship": coverage.get("subscriberRelationship"),
+                "payer_id": coverage.get("payerId") or coverage.get("payer_id"),
+                "payer_name": coverage.get("payerName") or coverage.get("payer_name"),
+                "member_id": coverage.get("memberId") or coverage.get("member_id"),
+                "group_number": coverage.get("groupNumber") or coverage.get("group_number"),
+                "plan_name": coverage.get("planName") or coverage.get("plan_name"),
+                "plan_type": coverage.get("planType") or coverage.get("plan_type"),
+                "coverage_type": coverage.get("coverageType") or coverage.get("coverage_type"),
+                "is_active": coverage.get("active", coverage.get("status") == "active"),
+                "effective_date": coverage.get("coverageStartDate") or coverage.get("effectiveDate"),
+                "termination_date": coverage.get("coverageEndDate") or coverage.get("terminationDate"),
+                "subscriber_relationship": coverage.get("memberRelationship") or coverage.get("subscriberRelationship"),
                 "raw_coverage": coverage,
             }
             coverages.append(parsed)

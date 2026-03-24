@@ -55,6 +55,18 @@ def main():
             "full_name": "Brendan Gruhn",
             "password": "new12345",
             "role": "clearpath_employee"
+        },
+        {
+            "email": "eric@clearpathtx.com",
+            "full_name": "Eric Menken",
+            "password": "new123456",
+            "role": "rep"
+        },
+        {
+            "email": "alexander@clearpathtx.com",
+            "full_name": "Alexander Boggs",
+            "password": "new123456",
+            "role": "rep"
         }
     ]
 

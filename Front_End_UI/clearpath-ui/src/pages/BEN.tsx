@@ -1351,7 +1351,11 @@ export const BEN = () => {
         const svData = await svRes.json()
         if (!svRes.ok) throw new Error(svData.detail || 'Verification failed')
         if (svData.status === 'error' || svData.status === 'not_found') {
-          throw new Error(svData.error_message || `Could not identify insurance — try entering the Insurance Company manually`)
+          // Auto-open the payer picker so the user can select manually without re-filling the form
+          setShowPayerDropdown(true)
+          setError("Couldn't auto-detect insurance. Select the Insurance Company below and click Verify again.")
+          setLoading(false)
+          return
         }
 
         resolvedPayerName = svData.payer_name || 'Unknown Payer'
