@@ -812,6 +812,7 @@ class StediService:
 
             # Payer notes
             "payer_notes": None,
+            "bh_benefits_note": None,
 
             # Stedi IDs
             "stedi_eligibility_search_id": response.get("eligibilitySearchId"),
@@ -1023,6 +1024,16 @@ class StediService:
         # Combine payer notes
         if payer_notes_list:
             parsed["payer_notes"] = "\n".join(payer_notes_list)
+
+        # Detect single-service-type rejection (e.g. Anthem CA / CareFirst)
+        # These payers require one service type per transaction; BH-specific codes are
+        # rejected but general (30) benefits are still returned.
+        if parsed["payer_notes"] and "RESUBMIT WITH ONE SERVICE TYPE" in parsed["payer_notes"]:
+            parsed["bh_benefits_note"] = (
+                "This payer returned general health benefits only. "
+                "BH-specific deductibles/copays may differ — verify mental health benefits separately."
+            )
+            logger.info("Detected single-service-type payer — BH benefits not returned in this response")
 
         # Fallback: if prior auth is required but no dedicated phone was found,
         # use the payer's main contact phone
