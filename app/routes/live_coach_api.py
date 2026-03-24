@@ -303,7 +303,18 @@ class RealtimeSession:
             logger.info(f"[LiveCoach] Realtime turn complete ({self.speaker}) for call {self.call_id}: '{transcript[:80]}'")
             call_state = _active_calls.get(self.call_id)
             if call_state is None:
-                return
+                # Cross-ECS or lazy-init race: webhook registered call on a different task.
+                # Create a minimal stub so this transcript is not silently dropped.
+                call_state = {
+                    "rep_id": self.rep_id,
+                    "caller_number": "",
+                    "started_at": datetime.utcnow().isoformat(),
+                    "transcript_segments": [],
+                    "segment_count": 0,
+                    "lead_info": None,
+                }
+                _active_calls[self.call_id] = call_state
+                logger.warning(f"[LiveCoach] Created stub call_state for {self.call_id} ({self.speaker}) — webhook may have hit another ECS task")
             # Add one clean segment per completed turn (not per delta)
             call_state["transcript_segments"].append({"speaker": self.speaker, "text": transcript})
             if len(call_state["transcript_segments"]) > 200:
@@ -600,6 +611,21 @@ async def live_coach_ws(websocket: WebSocket, token: str = Query(...)):
                     call_id = msg.get("call_id", "")
                     audio_b64 = msg.get("audio", "")
                     if audio_b64 and call_id:
+                        # Lazy-init rep Realtime session on first audio chunk — handles the case
+                        # where the call-start webhook hit a different ECS task (session not yet
+                        # created here) or the poll hasn't fired yet (up to 15s delay).
+                        if call_id not in _active_realtime_sessions:
+                            if call_id not in _active_calls:
+                                _active_calls[call_id] = {
+                                    "rep_id": user_id,
+                                    "caller_number": "",
+                                    "started_at": datetime.utcnow().isoformat(),
+                                    "transcript_segments": [],
+                                    "segment_count": 0,
+                                    "lead_info": None,
+                                }
+                            asyncio.create_task(_start_realtime_session(call_id, user_id))
+                            logger.info(f"[LiveCoach] Rep Realtime session lazy-init for call {call_id}")
                         session = _active_realtime_sessions.get(call_id)
                         if session:
                             asyncio.create_task(session.send_audio(audio_b64))
@@ -609,6 +635,15 @@ async def live_coach_ws(websocket: WebSocket, token: str = Query(...)):
                     if audio_b64 and call_id:
                         # Lazy-init caller Realtime session on first audio chunk
                         if call_id not in _active_caller_sessions:
+                            if call_id not in _active_calls:
+                                _active_calls[call_id] = {
+                                    "rep_id": user_id,
+                                    "caller_number": "",
+                                    "started_at": datetime.utcnow().isoformat(),
+                                    "transcript_segments": [],
+                                    "segment_count": 0,
+                                    "lead_info": None,
+                                }
                             caller_session = RealtimeSession(call_id, user_id, speaker="caller")
                             _active_caller_sessions[call_id] = caller_session
                             asyncio.create_task(caller_session.start())
