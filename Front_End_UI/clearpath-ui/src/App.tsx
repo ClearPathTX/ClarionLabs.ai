@@ -51,7 +51,6 @@ import { SaaSProfile } from './pages/saas/SaaSProfile'
 import SaaSCheckoutSuccess from './pages/saas/SaaSCheckoutSuccess'
 import { MetaAccountPicker } from './pages/saas/MetaAccountPicker'
 import { MetaPagePicker } from './pages/saas/MetaPagePicker'
-import { SaaSMetaLeads } from './pages/saas/SaaSMetaLeads'
 import { SaaSMetaDashboard } from './pages/saas/SaaSMetaDashboard'
 import { SaaSSyncDashboard } from './pages/saas/SaaSSyncDashboard'
 import { SaaSTeamManagement } from './pages/saas/SaaSTeamManagement'
@@ -61,12 +60,12 @@ import { SaaSAdminConsole } from './pages/saas/SaaSAdminConsole'
 import { SaaSHelpCenter } from './pages/saas/SaaSHelpCenter'
 import { SaaSVerifyEmail } from './pages/saas/SaaSVerifyEmail'
 import { PrivacyPolicy } from './pages/PrivacyPolicy'
+import { AuditLog } from './pages/AuditLog'
 import { SaaSProtectedRoute } from './components/saas/SaaSProtectedRoute'
 import { SaaSAdminRoute } from './components/saas/SaaSAdminRoute'
 
 const CtmPhoneWidgetGlobal = () => {
   const location = useLocation()
-  if (location.pathname === '/live-coach') return null
   if (location.pathname.startsWith('/saas/')) return null
   if (!authApi.isAuthenticated()) return null
   if (!authApi.isRep() && !authApi.isRepAdmin() && !authApi.isAdmin()) return null
@@ -197,7 +196,7 @@ function App() {
         <Route path="/saas/billing/success" element={<SaaSProtectedRoute><SaaSCheckoutSuccess /></SaaSProtectedRoute>} />
         <Route path="/saas/meta-accounts" element={<SaaSProtectedRoute><MetaAccountPicker /></SaaSProtectedRoute>} />
         <Route path="/saas/meta-pages" element={<SaaSProtectedRoute><MetaPagePicker /></SaaSProtectedRoute>} />
-        <Route path="/saas/meta-leads" element={<SaaSProtectedRoute><SaaSMetaLeads /></SaaSProtectedRoute>} />
+        <Route path="/saas/meta-leads" element={<Navigate to="/saas/meta?tab=leads" replace />} />
 
         {/* SaaS App routes - same components but with SaaS auth */}
         <Route path="/saas/analyst" element={<SaaSProtectedRoute><Analyst /></SaaSProtectedRoute>} />
@@ -211,6 +210,7 @@ function App() {
         <Route path="/saas/team" element={<SaaSProtectedRoute><SaaSAdminRoute><SaaSTeamManagement /></SaaSAdminRoute></SaaSProtectedRoute>} />
         <Route path="/saas/usage" element={<SaaSProtectedRoute><SaaSUsageDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/admin" element={<SaaSProtectedRoute><SaaSAdminRoute><SaaSAdminConsole /></SaaSAdminRoute></SaaSProtectedRoute>} />
+        <Route path="/saas/audit" element={<SaaSProtectedRoute><SaaSAdminRoute><AuditLog /></SaaSAdminRoute></SaaSProtectedRoute>} />
         <Route path="/saas/help" element={<SaaSProtectedRoute><SaaSHelpCenter /></SaaSProtectedRoute>} />
         <Route path="/saas/invite/accept" element={<SaaSAcceptInvitation />} />
         <Route path="/verify-email" element={<SaaSVerifyEmail />} />

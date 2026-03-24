@@ -16,7 +16,7 @@ from typing import Any
 from fastapi import APIRouter, Depends
 from loguru import logger
 
-from app.core.security import get_api_key
+from app.core.security import get_api_key, get_api_key_audited
 
 router = APIRouter(prefix="/internal", tags=["internal"])
 
@@ -75,7 +75,7 @@ def _fetch_celery_stats() -> dict[str, Any]:
 # Metrics endpoint
 # ---------------------------------------------------------------------------
 @router.get("/metrics")
-async def get_metrics(api_key: str = Depends(get_api_key)) -> dict[str, Any]:
+async def get_metrics(api_key: str = Depends(get_api_key_audited)) -> dict[str, Any]:
     """Return infrastructure metrics for load testing observability."""
 
     # --- DB Pool (in-memory counters, zero I/O) ---

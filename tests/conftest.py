@@ -99,6 +99,7 @@ from app.models.sqlalchemy_models import (
     BenPayer, BenPatient, BenInsurancePolicy, BenEligibilityCheck,
 )
 from app.models.activity_models import UserActivity, SecurityEvent
+from app.models.saas_models import SaaSRefreshToken
 from app.core.security import create_access_token, get_password_hash
 
 # Explicit list of tables needed for tenant isolation tests.
@@ -139,6 +140,8 @@ _TEST_TABLES = [
     BenPatient.__table__,
     BenInsurancePolicy.__table__,
     BenEligibilityCheck.__table__,
+    # --- SaaS refresh tokens (FK → users) ---
+    SaaSRefreshToken.__table__,
 ]
 
 # Import only the route modules needed for tenant isolation tests

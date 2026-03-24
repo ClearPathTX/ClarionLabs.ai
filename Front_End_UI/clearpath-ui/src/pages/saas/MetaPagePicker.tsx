@@ -204,7 +204,7 @@ export const MetaPagePicker = () => {
             <Button
               variant="glow"
               className="flex-1 flex items-center justify-center gap-2"
-              onClick={() => navigate('/saas/meta-leads?just_connected=true')}
+              onClick={() => navigate('/saas/meta?tab=leads?just_connected=true')}
             >
               View Leads
               <ArrowRight className="w-4 h-4" />
@@ -223,7 +223,7 @@ export const MetaPagePicker = () => {
       <div className="border-b border-navy-700 bg-surface/50 backdrop-blur-sm">
         <div className="max-w-2xl mx-auto px-6 py-8">
           <button
-            onClick={() => navigate('/saas/meta-leads')}
+            onClick={() => navigate('/saas/meta?tab=leads')}
             className="flex items-center gap-1.5 text-sm text-gray-400 hover:text-white transition-colors mb-4"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -392,7 +392,7 @@ export const MetaPagePicker = () => {
                   <Button
                     variant="tertiary"
                     className="flex-1"
-                    onClick={() => navigate(connectedPages.length > 0 ? '/saas/meta-leads' : '/saas/connections')}
+                    onClick={() => navigate(connectedPages.length > 0 ? '/saas/meta?tab=leads' : '/saas/connections')}
                   >
                     {connectedPages.length > 0 ? 'Back to Leads' : 'Skip for now'}
                   </Button>
@@ -418,7 +418,7 @@ export const MetaPagePicker = () => {
             {unconnectedPages.length === 0 && connectedPages.length > 0 && (
               <div className="text-center py-4">
                 <p className="text-gray-400 text-sm mb-4">All available pages are connected.</p>
-                <Button variant="glow" onClick={() => navigate('/saas/meta-leads')}>
+                <Button variant="glow" onClick={() => navigate('/saas/meta?tab=leads')}>
                   <ArrowRight className="w-4 h-4 mr-1.5" />
                   Go to Leads
                 </Button>

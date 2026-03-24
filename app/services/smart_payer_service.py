@@ -33,13 +33,166 @@ MEMBER_ID_PATTERNS: List[Tuple[str, str, int]] = [
     (r"^W[A-Z0-9]{7,11}$", "aetna", 55),
     # Cigna: starts with U (lower priority than UHC)
     (r"^U\d{9}$", "cigna", 35),
-    # BCBS: alpha prefix (1-3 chars) + 8-12 digits  e.g. EXX60039831201, XYZ123456789
-    (r"^[A-Z]{1,3}\d{8,12}$", "blue cross", 45),
+    # Anthem Blue Cross CA: A + digit + letter + 9 digits (e.g. A7D987212601)
+    (r"^A\d[A-Z]\d{9}$", "anthem blue cross", 65),
+    # BCBS/BlueCard: alpha prefix (1-5 chars) + 6-12 digits
+    # BlueCard uses 2-4 char alpha prefixes to identify the home plan (e.g. VMY, XEE, VMYH)
+    (r"^[A-Z]{1,5}\d{6,12}$", "blue cross", 45),
     # Humana: starts with H
     (r"^H[0-9]{8,10}$", "humana", 50),
     # Medicaid: typically all-numeric, 8-14 digits
     (r"^\d{8,14}$", "medicaid", 25),
 ]
+
+# BlueCard alpha prefix → BCBS home plan (Stedi trading partner ID, display name, state).
+# These 2-4 char prefixes on BCBS member IDs identify which regional plan owns the policy.
+# When we can extract this prefix we can route to the right plan without knowing the state.
+BCBS_ALPHA_PREFIX_MAP: Dict[str, Dict[str, str]] = {
+    # Florida Blue
+    "VMY": {"name": "Florida Blue (BCBS of Florida)", "state": "FL"},
+    "XEE": {"name": "Florida Blue (BCBS of Florida)", "state": "FL"},
+    "YHJ": {"name": "Florida Blue (BCBS of Florida)", "state": "FL"},
+    "PFP": {"name": "Florida Blue (BCBS of Florida)", "state": "FL"},
+    "VGR": {"name": "Florida Blue (BCBS of Florida)", "state": "FL"},
+    "MIF": {"name": "Florida Blue (BCBS of Florida)", "state": "FL"},
+    # BCBS of Texas
+    "ZCO": {"name": "Blue Cross Blue Shield of Texas", "state": "TX"},
+    "QMP": {"name": "Blue Cross Blue Shield of Texas", "state": "TX"},
+    "INQ": {"name": "Blue Cross Blue Shield of Texas", "state": "TX"},
+    "TXX": {"name": "Blue Cross Blue Shield of Texas", "state": "TX"},
+    "RXX": {"name": "Blue Cross Blue Shield of Texas", "state": "TX"},
+    "BEG": {"name": "Blue Cross Blue Shield of Texas", "state": "TX"},
+    "UWS": {"name": "Blue Cross Blue Shield of Texas", "state": "TX"},  # Anthem BCBS CT BlueCard via TX
+    "TXA": {"name": "Blue Cross Blue Shield of Texas", "state": "TX"},
+    "TXB": {"name": "Blue Cross Blue Shield of Texas", "state": "TX"},
+    "TXC": {"name": "Blue Cross Blue Shield of Texas", "state": "TX"},
+    "TXD": {"name": "Blue Cross Blue Shield of Texas", "state": "TX"},
+    # BCBS of Illinois (also Anthem IL)
+    "BCX": {"name": "Blue Cross Blue Shield of Illinois", "state": "IL"},
+    "VNS": {"name": "Blue Cross Blue Shield of Illinois", "state": "IL"},
+    "BCB": {"name": "Blue Cross Blue Shield of Illinois", "state": "IL"},
+    # BCBS of North Carolina
+    "YYY": {"name": "Blue Cross Blue Shield of North Carolina", "state": "NC"},
+    "YRA": {"name": "Blue Cross Blue Shield of North Carolina", "state": "NC"},
+    "BCA": {"name": "Blue Cross Blue Shield of North Carolina", "state": "NC"},
+    "BCN": {"name": "Blue Cross Blue Shield of North Carolina", "state": "NC"},
+    # BCBS of Massachusetts
+    "XPO": {"name": "Blue Cross Blue Shield of Massachusetts", "state": "MA"},
+    "BFZ": {"name": "Blue Cross Blue Shield of Massachusetts", "state": "MA"},
+    "XPR": {"name": "Blue Cross Blue Shield of Massachusetts", "state": "MA"},
+    # BCBS of Michigan
+    "YQD": {"name": "Blue Cross Blue Shield of Michigan", "state": "MI"},
+    "PIY": {"name": "Blue Cross Blue Shield of Michigan", "state": "MI"},
+    "BCM": {"name": "Blue Cross Blue Shield of Michigan", "state": "MI"},
+    # Highmark (PA / WV / DE)
+    "PHX": {"name": "Highmark Blue Cross Blue Shield (PA)", "state": "PA"},
+    "MNK": {"name": "Highmark Blue Cross Blue Shield (PA)", "state": "PA"},
+    "PNG": {"name": "Highmark Blue Cross Blue Shield (PA)", "state": "PA"},
+    "BSB": {"name": "Highmark Blue Cross Blue Shield (PA)", "state": "PA"},
+    # BCBS of Alabama
+    "MBN": {"name": "Blue Cross Blue Shield of Alabama", "state": "AL"},
+    "QEA": {"name": "Blue Cross Blue Shield of Alabama", "state": "AL"},
+    # BCBS of South Carolina
+    "RKF": {"name": "Blue Cross Blue Shield of South Carolina", "state": "SC"},
+    "QSC": {"name": "Blue Cross Blue Shield of South Carolina", "state": "SC"},
+    # BCBS of Tennessee
+    "RDC": {"name": "BlueCross BlueShield of Tennessee", "state": "TN"},
+    "BCT": {"name": "BlueCross BlueShield of Tennessee", "state": "TN"},
+    "QTN": {"name": "BlueCross BlueShield of Tennessee", "state": "TN"},
+    # Anthem BCBS California
+    "PFH": {"name": "Anthem Blue Cross of California", "state": "CA"},
+    "MBJ": {"name": "Anthem Blue Cross of California", "state": "CA"},
+    "BCL": {"name": "Anthem Blue Cross of California", "state": "CA"},
+    # Anthem BCBS Georgia
+    "KNS": {"name": "Anthem Blue Cross Blue Shield of Georgia", "state": "GA"},
+    "BCG": {"name": "Anthem Blue Cross Blue Shield of Georgia", "state": "GA"},
+    # Anthem BCBS Virginia
+    "RWJ": {"name": "Anthem Blue Cross Blue Shield of Virginia", "state": "VA"},
+    "BCV": {"name": "Anthem Blue Cross Blue Shield of Virginia", "state": "VA"},
+    # Anthem BCBS Indiana
+    "INB": {"name": "Anthem Blue Cross Blue Shield of Indiana", "state": "IN"},
+    "QBE": {"name": "Anthem Blue Cross Blue Shield of Indiana", "state": "IN"},
+    # Anthem BCBS Kentucky
+    "KYB": {"name": "Anthem Blue Cross Blue Shield of Kentucky", "state": "KY"},
+    "KNT": {"name": "Anthem Blue Cross Blue Shield of Kentucky", "state": "KY"},
+    # Anthem BCBS Colorado
+    "COB": {"name": "Anthem Blue Cross Blue Shield of Colorado", "state": "CO"},
+    "QBH": {"name": "Anthem Blue Cross Blue Shield of Colorado", "state": "CO"},
+    # Anthem BCBS Missouri
+    "MOB": {"name": "Anthem Blue Cross Blue Shield of Missouri", "state": "MO"},
+    # Anthem BCBS Nevada
+    "NVB": {"name": "Anthem Blue Cross Blue Shield of Nevada", "state": "NV"},
+    # Anthem BCBS Ohio
+    "OHB": {"name": "Anthem Blue Cross Blue Shield of Ohio", "state": "OH"},
+    # Anthem BCBS Wisconsin
+    "WIB": {"name": "Anthem Blue Cross Blue Shield of Wisconsin", "state": "WI"},
+    # Anthem BCBS Connecticut (Anthem submits BlueCard via TX routing — "Administered By" shows CT)
+    "CTB": {"name": "Blue Cross Blue Shield of Texas", "state": "TX"},
+    # BCBS of Kansas City
+    "SKP": {"name": "Blue Cross Blue Shield of Kansas City", "state": "MO"},
+    # Regence (OR/WA/ID/UT)
+    "ZKK": {"name": "Regence BlueCross BlueShield", "state": "OR"},
+    "ZWP": {"name": "Regence BlueCross BlueShield", "state": "WA"},
+    # BCBS of Louisiana
+    "LBS": {"name": "Blue Cross Blue Shield of Louisiana", "state": "LA"},
+    # Capital BlueCross (PA)
+    "CBP": {"name": "Capital BlueCross (Pennsylvania)", "state": "PA"},
+    # Independence Blue Cross (PA)
+    "IBC": {"name": "Independence Blue Cross (Pennsylvania)", "state": "PA"},
+    # Horizon BCBS New Jersey
+    "HMN": {"name": "Horizon Blue Cross Blue Shield of New Jersey", "state": "NJ"},
+    "XLP": {"name": "Horizon Blue Cross Blue Shield of New Jersey", "state": "NJ"},
+    "NJB": {"name": "Horizon Blue Cross Blue Shield of New Jersey", "state": "NJ"},
+    # Empire BlueCross BlueShield (NY)
+    "EMP": {"name": "Empire BlueCross BlueShield (New York)", "state": "NY"},
+    "NYB": {"name": "Empire BlueCross BlueShield (New York)", "state": "NY"},
+    "ZGT": {"name": "Empire BlueCross BlueShield (New York)", "state": "NY"},
+    # Excellus BCBS (NY - upstate)
+    "EXC": {"name": "Excellus BlueCross BlueShield (New York)", "state": "NY"},
+    # BCBS of Minnesota
+    "MPA": {"name": "Blue Cross Blue Shield of Minnesota", "state": "MN"},
+    "MNB": {"name": "Blue Cross Blue Shield of Minnesota", "state": "MN"},
+    # Premera BCBS (WA/AK)
+    "PNW": {"name": "Premera Blue Cross (Washington)", "state": "WA"},
+    "WAB": {"name": "Premera Blue Cross (Washington)", "state": "WA"},
+    # BCBS of Arizona
+    "AZB": {"name": "Blue Cross Blue Shield of Arizona", "state": "AZ"},
+    "PHO": {"name": "Blue Cross Blue Shield of Arizona", "state": "AZ"},
+    # CareFirst BCBS (MD/DC/Northern VA)
+    "CFB": {"name": "CareFirst BlueCross BlueShield (Maryland/DC)", "state": "MD"},
+    "DCB": {"name": "CareFirst BlueCross BlueShield (Maryland/DC)", "state": "DC"},
+    # Wellmark BCBS (Iowa/South Dakota)
+    "IAW": {"name": "Wellmark Blue Cross Blue Shield (Iowa)", "state": "IA"},
+    "IAB": {"name": "Wellmark Blue Cross Blue Shield (Iowa)", "state": "IA"},
+    "IWM": {"name": "Wellmark Blue Cross Blue Shield (Iowa)", "state": "IA"},
+    "SDW": {"name": "Wellmark Blue Cross Blue Shield (South Dakota)", "state": "SD"},
+    # BCBS of Montana
+    "MTB": {"name": "Blue Cross Blue Shield of Montana", "state": "MT"},
+    # BCBS of Wyoming
+    "WYB": {"name": "Blue Cross Blue Shield of Wyoming", "state": "WY"},
+    # BCBS of North Dakota
+    "NDB": {"name": "Blue Cross Blue Shield of North Dakota", "state": "ND"},
+    # BCBS of Nebraska
+    "NEB": {"name": "Blue Cross Blue Shield of Nebraska", "state": "NE"},
+    # BCBS of Oklahoma
+    "OKB": {"name": "Blue Cross Blue Shield of Oklahoma", "state": "OK"},
+    # BCBS of Mississippi
+    "MSB": {"name": "Blue Cross Blue Shield of Mississippi", "state": "MS"},
+    # BCBS of Arkansas (Arkansas Blue Cross)
+    "ARB": {"name": "Arkansas Blue Cross and Blue Shield", "state": "AR"},
+    "ARK": {"name": "Arkansas Blue Cross and Blue Shield", "state": "AR"},
+    # BCBS of Rhode Island
+    "RIB": {"name": "Blue Cross Blue Shield of Rhode Island", "state": "RI"},
+    # BCBS of Vermont
+    "VTB": {"name": "Blue Cross Blue Shield of Vermont", "state": "VT"},
+    # HMSA (Hawaii)
+    "HSA": {"name": "HMSA (Hawaii Medical Service Association)", "state": "HI"},
+    "HHI": {"name": "HMSA (Hawaii Medical Service Association)", "state": "HI"},
+    # BCBS of New Mexico
+    "NMB": {"name": "Blue Cross Blue Shield of New Mexico", "state": "NM"},
+    # BCBS of Kansas
+    "KSB": {"name": "Blue Cross Blue Shield of Kansas", "state": "KS"},
+}
 
 
 @dataclass
@@ -97,6 +250,55 @@ class SmartPayerService:
             "Authorization": f"Key {self.api_key}",
             "Content-Type": "application/json",
         }
+
+    def extract_bcbs_alpha_prefix(self, member_id: str) -> str:
+        """
+        Extract the BlueCard alpha prefix from a BCBS member ID.
+
+        BCBS member IDs start with 2-5 alpha characters that identify the home plan.
+        e.g. 'VMYH75857160'  -> 'VMY' (first 3 chars is the standard BlueCard prefix)
+             'XEE12345678'   -> 'XEE'
+             'UWSNE5903385'  -> 'UWS' (5-char prefix, truncated to 3 for map lookup)
+        """
+        member_id_clean = member_id.strip().upper()
+        match = re.match(r'^([A-Z]{2,5})\d', member_id_clean)
+        if match:
+            prefix = match.group(1)
+            return prefix[:3]  # Standard BlueCard prefix is 3 chars
+        return ""
+
+    def lookup_bcbs_by_prefix(self, member_id: str) -> Optional[Dict[str, str]]:
+        """
+        Look up BCBS home plan from member ID alpha prefix.
+
+        Returns dict with 'name' and 'state' if prefix is known, else None.
+        Falls back to searching Stedi with the prefix if not in local map.
+        """
+        prefix = self.extract_bcbs_alpha_prefix(member_id)
+        if not prefix:
+            return None
+
+        # Check local prefix map first (fast, no API call)
+        if prefix in BCBS_ALPHA_PREFIX_MAP:
+            logger.info(f"BCBS alpha prefix '{prefix}' matched: {BCBS_ALPHA_PREFIX_MAP[prefix]['name']}")
+            return BCBS_ALPHA_PREFIX_MAP[prefix]
+
+        # Try the first 2 chars in case our 3-char prefix is slightly off
+        prefix_2 = prefix[:2]
+        for key, val in BCBS_ALPHA_PREFIX_MAP.items():
+            if key.startswith(prefix_2):
+                logger.info(f"BCBS alpha prefix '{prefix}' partial match via '{key}': {val['name']}")
+                return val
+
+        # Unknown prefix but it still looks like a BlueCard ID (alpha chars + digits).
+        # Route via BCBS Texas (QDTRP) — the BlueCard routing hub handles all unknown home plans.
+        # The 271 response will include "Party Performing Verification" identifying the real plan,
+        # which we capture and display as "Administered By".
+        logger.info(
+            f"BCBS alpha prefix '{prefix}' not in local map — routing via BlueCard (BCBS Texas). "
+            f"'Administered By' in 271 response will identify the actual home plan."
+        )
+        return {"name": "Blue Cross Blue Shield of Texas", "state": "TX"}
 
     async def search_payers_async(
         self,
@@ -213,8 +415,8 @@ class SmartPayerService:
         """
         Suggest payers based on member ID pattern alone.
 
-        Returns payers whose known member ID patterns match the given ID,
-        optionally filtered/boosted by state.
+        For BCBS member IDs, uses the BlueCard alpha prefix to identify the specific
+        home plan — no state needed. Falls back to generic keyword search.
         """
         member_id_clean = member_id.strip().upper()
         matched_keywords: List[str] = []
@@ -228,6 +430,44 @@ class SmartPayerService:
             return []
 
         results: Dict[str, PayerInfo] = {}
+
+        # For BCBS: try alpha prefix lookup first — this gives us the specific state plan
+        # without needing the patient's state (e.g. VMY → Florida Blue)
+        if "blue cross" in matched_keywords:
+            prefix_info = self.lookup_bcbs_by_prefix(member_id_clean)
+            if prefix_info:
+                # We know the exact home plan — search for it by name
+                plan_payers = self.search_payers(
+                    prefix_info["name"],
+                    state=prefix_info.get("state"),
+                    limit=5,
+                )
+                for p in plan_payers:
+                    if p.id not in results:
+                        results[p.id] = p
+                # Also search by state to catch any Stedi ID variations
+                if prefix_info.get("state") and not plan_payers:
+                    state_payers = self.search_payers("blue cross", state=prefix_info["state"], limit=5)
+                    for p in state_payers:
+                        if p.id not in results:
+                            results[p.id] = p
+            else:
+                # Prefix not in local map — search Stedi with the raw prefix
+                # (e.g. "VMY blue cross") and hope Stedi knows it
+                prefix = self.extract_bcbs_alpha_prefix(member_id_clean)
+                if prefix:
+                    prefix_payers = self.search_payers(f"{prefix} blue cross", limit=5)
+                    for p in prefix_payers:
+                        if "blue" in p.name.lower() and p.id not in results:
+                            results[p.id] = p
+                # Always include generic blue cross results as fallback
+                generic_payers = self.search_payers("blue cross", state=state, limit=10)
+                for p in generic_payers:
+                    if p.id not in results:
+                        results[p.id] = p
+            matched_keywords = [k for k in matched_keywords if k != "blue cross"]
+
+        # Handle remaining non-BCBS keywords normally
         for keyword in matched_keywords:
             payers = self.search_payers(keyword, state=state, limit=10)
             for p in payers:
@@ -335,6 +575,10 @@ class SmartPayerService:
             PayerInfo(id="QDTRP", name="Blue Cross Blue Shield of Texas", states=["TX"], supports_eligibility=True),
             PayerInfo(id="DTQAZ", name="Blue Cross Blue Shield of Illinois", states=["IL"], supports_eligibility=True),
             PayerInfo(id="UPICO", name="Blue Cross Blue Shield of North Carolina", states=["NC"], supports_eligibility=True),
+            PayerInfo(id="BCBSF", name="Florida Blue (Blue Cross Blue Shield of Florida)", states=["FL"], supports_eligibility=True),
+            PayerInfo(id="BCBCA", name="Blue Shield of California", states=["CA"], supports_eligibility=True),
+            PayerInfo(id="BCBMA", name="Blue Cross Blue Shield of Massachusetts", states=["MA"], supports_eligibility=True),
+            PayerInfo(id="BCBGA", name="Blue Cross Blue Shield of Georgia", states=["GA"], supports_eligibility=True),
         ]
 
         query_lower = query.lower()

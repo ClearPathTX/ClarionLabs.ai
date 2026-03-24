@@ -398,6 +398,48 @@ async def get_api_key(api_key: str = Security(api_key_header)):
     return api_key
 
 
+def _get_client_ip(request: Request) -> str:
+    """Extract client IP for audit logging (internal helper)."""
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    real_ip = request.headers.get("x-real-ip")
+    if real_ip:
+        return real_ip.strip()
+    if request.client:
+        return request.client.host
+    return "unknown"
+
+
+async def get_api_key_audited(request: Request, api_key: str = Security(api_key_header)):
+    """
+    Validate API key + write audit entry for HIPAA compliance.
+
+    Uses its own SessionLocal() since API-key routes don't always use get_db().
+    Audit failure is non-blocking — never prevents the request.
+    """
+    validated = await get_api_key(api_key)
+    try:
+        from app.db.session import SessionLocal
+        from app.models.sqlalchemy_models import AuditLog
+        audit_db = SessionLocal()
+        try:
+            audit_db.add(AuditLog(
+                organization_id="system",
+                user_id=None,
+                action="api_key_access",
+                resource_type=request.url.path,
+                ip_address=_get_client_ip(request),
+                changes={"method": request.method},
+            ))
+            audit_db.commit()
+        finally:
+            audit_db.close()
+    except Exception as e:
+        logger.warning(f"API key audit failed (non-blocking): {e}")
+    return validated
+
+
 async def verify_api_key(x_api_key: str = Security(x_api_key_header)):
     """
     Validate API key from X-API-Key header (for LLM endpoints, legacy)

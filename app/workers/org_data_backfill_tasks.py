@@ -485,7 +485,7 @@ def backfill_salesforce_for_org(self, saas_org_id: str):
 )
 def retag_sentinel_campaign_performance(self):
     """Legacy alias — calls retag_sentinel_data."""
-    return retag_sentinel_data(self)
+    return retag_sentinel_data.apply().get()
 
 
 # ---------------------------------------------------------------------------

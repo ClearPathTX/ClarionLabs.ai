@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
-from app.core.security import get_api_key
+from app.core.security import get_api_key, get_api_key_audited
 from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     SearchTermKeywordRecommendation,
@@ -156,7 +156,7 @@ async def get_keyword_opportunities(
     limit: int = Query(50, description="Number of results to return", ge=1, le=500),
     offset: int = Query(0, description="Number of results to skip", ge=0),
     sort_by: str = Query("opportunity_score", description="Sort by: opportunity_score, confidence, estimated_monthly_impact, created_at"),
-    api_key: str = Depends(get_api_key),
+    api_key: str = Depends(get_api_key_audited),
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context)
 ):
@@ -224,7 +224,7 @@ async def get_keyword_opportunities(
 @router.get("/keyword-opportunities/{recommendation_id}", response_model=SearchTermKeywordRecommendationResponse)
 async def get_keyword_opportunity_detail(
     recommendation_id: int,
-    api_key: str = Depends(get_api_key),
+    api_key: str = Depends(get_api_key_audited),
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context)
 ):
@@ -253,7 +253,7 @@ async def get_keyword_opportunity_detail(
 async def update_keyword_opportunity_status(
     recommendation_id: int,
     request: UpdateRecommendationStatusRequest,
-    api_key: str = Depends(get_api_key),
+    api_key: str = Depends(get_api_key_audited),
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context)
 ):
@@ -313,7 +313,7 @@ async def get_negative_keywords(
     limit: int = Query(50, description="Number of results to return", ge=1, le=500),
     offset: int = Query(0, description="Number of results to skip", ge=0),
     sort_by: str = Query("risk_score", description="Sort by: risk_score, confidence, estimated_monthly_savings, created_at"),
-    api_key: str = Depends(get_api_key),
+    api_key: str = Depends(get_api_key_audited),
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context)
 ):
@@ -381,7 +381,7 @@ async def get_negative_keywords(
 @router.get("/negative-keywords/{recommendation_id}", response_model=SearchTermNegativeKeywordRecommendationResponse)
 async def get_negative_keyword_detail(
     recommendation_id: int,
-    api_key: str = Depends(get_api_key),
+    api_key: str = Depends(get_api_key_audited),
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context)
 ):
@@ -410,7 +410,7 @@ async def get_negative_keyword_detail(
 async def update_negative_keyword_status(
     recommendation_id: int,
     request: UpdateRecommendationStatusRequest,
-    api_key: str = Depends(get_api_key),
+    api_key: str = Depends(get_api_key_audited),
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context)
 ):
@@ -463,7 +463,7 @@ async def update_negative_keyword_status(
 @router.get("/statistics", response_model=RecommendationStatsResponse)
 async def get_recommendation_statistics(
     campaign_id: Optional[int] = Query(None, description="Filter by campaign ID"),
-    api_key: str = Depends(get_api_key),
+    api_key: str = Depends(get_api_key_audited),
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context)
 ):

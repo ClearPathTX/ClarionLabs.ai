@@ -47,17 +47,28 @@ export const CtmPhoneWidget = () => {
 
   const streamCallerAudio = useCallback((callId: string, stream: MediaStream) => {
     const audioContext = new AudioContext({ sampleRate: 24000 })
-    audioContext.audioWorklet.addModule('/pcm-processor.js').then(() => {
+    Promise.all([audioContext.resume(), audioContext.audioWorklet.addModule('/pcm-processor.js')]).then(() => {
       const source = audioContext.createMediaStreamSource(stream)
       const workletNode = new AudioWorkletNode(audioContext, 'pcm-processor')
       let active = true
+      const BATCH_SAMPLES = 4800
+      let batchBuf: Float32Array[] = []
+      let batchLen = 0
 
       workletNode.port.onmessage = (event: MessageEvent<Float32Array>) => {
         if (!active || wsRef.current?.readyState !== WebSocket.OPEN) return
-        const float32 = event.data
-        const int16 = new Int16Array(float32.length)
-        for (let i = 0; i < float32.length; i++) {
-          const s = Math.max(-1, Math.min(1, float32[i]))
+        batchBuf.push(event.data)
+        batchLen += event.data.length
+        if (batchLen < BATCH_SAMPLES) return
+
+        const merged = new Float32Array(batchLen)
+        let offset = 0
+        for (const chunk of batchBuf) { merged.set(chunk, offset); offset += chunk.length }
+        batchBuf = []; batchLen = 0
+
+        const int16 = new Int16Array(merged.length)
+        for (let i = 0; i < merged.length; i++) {
+          const s = Math.max(-1, Math.min(1, merged[i]))
           int16[i] = s < 0 ? s * 32768 : s * 32767
         }
         const uint8 = new Uint8Array(int16.buffer)
@@ -231,13 +242,20 @@ export const CtmPhoneWidget = () => {
     const apiBase = import.meta.env.VITE_API_URL || window.location.origin
 
     const CTM_EMBED_ID = 'ctm-phone-embed-widget'
-    const mountEmbed = () => {
+    const mountEmbed = (attempt = 0) => {
       if (document.getElementById(CTM_EMBED_ID)) return   // already mounted
       if (!containerRef.current) return
-      // Get token fresh at mount time — avoids token=null if auth wasn't ready at effect init
+      // Get token — fall back to either storage key to survive brief SaaS token refresh cycles
       const token = authApi.getToken()
+        || localStorage.getItem('saas_token')
+        || localStorage.getItem('auth_token')
       if (!token) {
-        console.warn('[CtmWidget] No auth token available — skipping CTM embed mount')
+        // Retry up to 3 times with backoff (covers timing window during token refresh)
+        if (attempt < 3) {
+          setTimeout(() => mountEmbed(attempt + 1), 500 * (attempt + 1))
+        } else {
+          console.warn('[CtmWidget] No auth token after retries — CTM embed not mounted')
+        }
         return
       }
       const container = containerRef.current

@@ -24,7 +24,7 @@ import {
 } from 'lucide-react'
 import { ProfileButton } from '../components/ProfileButton'
 import { CollapsibleSection, EditableField, FacilityCheckboxGrid, RunVobCheckModal } from '../components/crm'
-import { powerDialerLeadsApi, type MetaLead } from '../services/powerDialerLeadsApi'
+import { powerDialerLeadsApi } from '../services/powerDialerLeadsApi'
 import type { BenEligibilityData, LeadDetail } from '../services/crmApi'
 
 // Status options for Meta leads
@@ -283,7 +283,7 @@ export const MetaLeadDetail = () => {
 
   const handleVobToggle = useCallback(async (facilityKey: string, checked: boolean) => {
     if (!leadId) return
-    const fieldKey = `live_vob_${facilityKey}` as keyof MetaLead
+    const fieldKey = `live_vob_${facilityKey}` as keyof ExtendedLeadData
 
     setIsSaving(true)
     try {
@@ -298,7 +298,7 @@ export const MetaLeadDetail = () => {
 
   const handleAdmitAlertToggle = useCallback(async (facilityKey: string, checked: boolean) => {
     if (!leadId) return
-    const fieldKey = `admit_alert_${facilityKey}` as keyof MetaLead
+    const fieldKey = `admit_alert_${facilityKey}` as keyof ExtendedLeadData
 
     setIsSaving(true)
     try {
@@ -357,18 +357,18 @@ export const MetaLeadDetail = () => {
 
   const isQualified = lead.dialer_status === 'qualified' || lead.dialer_status === 'connected'
 
-  // Build VOB facilities list
+  // Build VOB facilities list from legacy boolean columns
   const vobFacilities = FACILITIES.map(f => ({
     key: f.key,
     label: f.label,
-    checked: Boolean(lead[`live_vob_${f.key}` as keyof ExtendedLeadData])
+    checked: Boolean(lead[`live_vob_${f.key}` as keyof ExtendedLeadData]),
   }))
 
-  // Build Admit Alert facilities list
+  // Build Admit Alert facilities list from legacy boolean columns
   const admitAlertFacilities = ADMIT_ALERT_FACILITIES.map(f => ({
     key: f.key,
     label: f.label,
-    checked: Boolean(lead[`admit_alert_${f.key}` as keyof ExtendedLeadData])
+    checked: Boolean(lead[`admit_alert_${f.key}` as keyof ExtendedLeadData]),
   }))
 
   return (

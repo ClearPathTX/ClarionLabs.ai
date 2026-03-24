@@ -39,6 +39,8 @@ _EXEMPT_PATH_PREFIXES = (
     "/salesforce/",
     "/meta-leads-webhook/",
     "/meta-leads/webhook",
+    # Mac Mini device agents — server-to-server with X-Device-Key auth, not browsers
+    "/device/",
     # Infrastructure
     "/health",
     "/docs",
