@@ -29,6 +29,7 @@ from app.routes import live_coach_api
 from app.routes import synth_report_api
 from app.middleware.activity_tracking import ActivityTrackingMiddleware
 from app.middleware.auth_state import AuthStateMiddleware
+from app.middleware.csrf_protection import CSRFProtectionMiddleware
 from app.middleware.sticky_session import StickySessionMiddleware
 from app.middleware.security_headers import SecurityHeadersMiddleware
 
@@ -55,6 +56,10 @@ app.add_middleware(
         "sentry-trace", "baggage",
     ],
 )
+
+# Add CSRF Protection Middleware (after CORS, before activity tracking)
+# Validates Origin header and requires X-Requested-With on state-changing requests
+app.add_middleware(CSRFProtectionMiddleware)
 
 # Add Security Headers Middleware (defense-in-depth — covers direct-to-backend requests)
 app.add_middleware(SecurityHeadersMiddleware)
