@@ -40,6 +40,11 @@ class User(Base):
     # Tokens issued before this time are invalid (set on password change/reset)
     tokens_invalidated_at = Column(DateTime, nullable=True)
 
+    # GDPR/CCPA deletion fields
+    deletion_requested_at = Column(DateTime, nullable=True)
+    deletion_scheduled_for = Column(DateTime, nullable=True, index=True)
+    deletion_status = Column(String(20), nullable=True)  # pending, cancelled, completed, anonymized
+
     # HMAC-SHA256 hash for email lookup (replaces plaintext email in WHERE clauses)
     email_hash = Column(String(64), nullable=True, unique=True, index=True)
 

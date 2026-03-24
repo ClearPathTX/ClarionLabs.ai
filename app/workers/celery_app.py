@@ -45,6 +45,7 @@ celery_app = Celery(
         'app.workers.http_metrics_tasks',
         'app.workers.task_failure_tasks',
         'app.workers.db_pool_metrics_tasks',
+        'app.workers.gdpr_tasks',
         'app.workers.meta_lead_transfer_tasks',
     ]
 )
@@ -378,6 +379,15 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.db_pool_metrics_tasks.publish_db_pool_metrics',
         'schedule': 60.0,
         'options': {'expires': 55}
+    },
+    # =========================================================================
+    # GDPR/CCPA DELETION TASKS
+    # =========================================================================
+    # Daily deletion reminder emails (7-day warning)
+    'send-deletion-reminders': {
+        'task': 'send_deletion_reminders',
+        'schedule': crontab(hour=9, minute=0),  # Daily at 9 AM UTC
+        'options': {'expires': 3600}
     },
     # =========================================================================
     # SF LEAD TRANSFER (Meta-originated leads to tenant orgs)
