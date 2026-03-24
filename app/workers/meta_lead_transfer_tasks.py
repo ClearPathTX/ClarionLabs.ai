@@ -143,9 +143,11 @@ def transfer_sf_leads_to_org(self, target_org_id: str, dry_run: bool = False):
 
                 # Copy lead to target org
                 try:
-                    new_lead = _copy_lead(lead, target_org_id)
+                    insert_data = _copy_lead(lead, target_org_id, db)
                     db.begin_nested()
-                    db.add(new_lead)
+                    db.execute(
+                        OrganizationSalesforceLead.__table__.insert().values(**insert_data)
+                    )
                     db.flush()
                     transferred += 1
 
@@ -213,27 +215,38 @@ def transfer_sf_leads_to_org(self, target_org_id: str, dry_run: bool = False):
 _SKIP_COLUMNS = {"id", "organization_id", "synced_at", "sync_hash"}
 
 
-def _copy_lead(source: OrganizationSalesforceLead, target_org_id: str) -> OrganizationSalesforceLead:
+def _copy_lead(source: OrganizationSalesforceLead, target_org_id: str, db) -> dict:
     """
-    Create a new OrganizationSalesforceLead copying all fields from source,
+    Build an INSERT dict for a new OrganizationSalesforceLead from source,
     overriding organization_id and synced_at.
 
-    EncryptedString columns auto-decrypt on ORM read and auto-encrypt on write,
-    so direct attribute copy works transparently.
+    Uses raw column values from the DB row to avoid EncryptedString
+    getattr/setattr recursion. The encrypted columns are already stored
+    encrypted in the DB — we copy the raw ciphertext directly.
     """
-    new_lead = OrganizationSalesforceLead()
-    new_lead.organization_id = target_org_id
-    new_lead.synced_at = datetime.now(timezone.utc)
-    new_lead.sync_hash = None
+    from sqlalchemy import inspect as sa_inspect
 
-    # Copy all other columns from the source lead
-    mapper = OrganizationSalesforceLead.__table__
-    for col in mapper.columns:
+    # Get raw DB values (bypasses ORM descriptors / EncryptedString)
+    state = sa_inspect(source)
+    table = OrganizationSalesforceLead.__table__
+
+    insert_data = {}
+    for col in table.columns:
         if col.name in _SKIP_COLUMNS:
             continue
-        setattr(new_lead, col.name, getattr(source, col.name))
+        # Use state.attrs to get the raw DB value without triggering descriptors
+        attr = state.attrs.get(col.name)
+        if attr is not None:
+            insert_data[col.name] = attr.loaded_value
+        else:
+            insert_data[col.name] = None
 
-    return new_lead
+    # Override target fields
+    insert_data["organization_id"] = target_org_id
+    insert_data["synced_at"] = datetime.now(timezone.utc)
+    insert_data["sync_hash"] = None
+
+    return insert_data
 
 
 # =============================================================================
