@@ -255,8 +255,10 @@ class RealtimeSession:
                 # Transcription-only session:
                 # - No audio output (modalities omitted — server default is audio+text, but we
                 #   suppress responses entirely via turn_detection so the model never generates)
-                # - VAD threshold lowered to 0.3 (catches quiet headsets/mics)
-                # - silence_duration_ms 700 gives more time between sentences before committing
+                # - VAD threshold 0.55: high enough to ignore ambient office noise / keyboard /
+                #   background chatter, low enough to catch a rep speaking at normal volume.
+                #   0.3 was too aggressive and triggered on any room noise.
+                # - silence_duration_ms 800 gives a natural pause before committing a turn
                 # - instructions: suppress response generation so we ONLY get transcription events
                 await ws.send(json.dumps({
                     "type": "session.update",
@@ -267,9 +269,9 @@ class RealtimeSession:
                         "instructions": "Transcribe only. Do not generate any response text.",
                         "turn_detection": {
                             "type": "server_vad",
-                            "threshold": 0.3,
+                            "threshold": 0.55,
                             "prefix_padding_ms": 300,
-                            "silence_duration_ms": 700,
+                            "silence_duration_ms": 800,
                         },
                     },
                 }))

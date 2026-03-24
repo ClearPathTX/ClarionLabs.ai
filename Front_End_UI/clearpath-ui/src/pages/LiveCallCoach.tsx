@@ -314,7 +314,16 @@ export const LiveCallCoach = () => {
     setMicError(null)
 
     navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        // sampleRate + channelCount at track level ensures browser AEC runs at
+        // 24kHz mono — same rate as the AudioContext — so echo cancellation
+        // isn't weakened by a post-capture resample step.
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          channelCount: 1,
+          sampleRate: 24000,
+        },
         video: false,
       })
       .then(stream => {
@@ -456,7 +465,7 @@ export const LiveCallCoach = () => {
   // Pre-grant mic permission on page load so no dialog interrupts a live call
   useEffect(() => {
     navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1, sampleRate: 24000 },
       video: false,
     })
       .then(stream => {
