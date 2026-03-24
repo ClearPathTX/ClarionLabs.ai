@@ -274,6 +274,59 @@ async def startup_dialer_recovery():
         logger.warning(f"[STARTUP] Redis pub/sub listener failed to start (non-fatal): {e}")
 
 
+@app.on_event("startup")
+async def startup_backfill_email_hashes():
+    """
+    One-time backfill: compute and store email_hash for users created without PII_HASH_KEY.
+    Safe to run every startup — skips users that already have a hash.
+    """
+    try:
+        from app.core.pii_encryption import compute_pii_hash
+        from app.models.sqlalchemy_models import User
+        from app.db.session import SessionLocal
+        from app.core.config import settings
+
+        if not getattr(settings, "PII_HASH_KEY", None):
+            logger.info("[STARTUP] PII_HASH_KEY not set — skipping email_hash backfill")
+            return
+
+        db = SessionLocal()
+        try:
+            null_hash_users = db.query(User).filter(User.email_hash == None).all()
+            if not null_hash_users:
+                logger.info("[STARTUP] email_hash backfill: no users need backfilling")
+                return
+
+            updated = 0
+            skipped = 0
+            for user in null_hash_users:
+                try:
+                    email = user.email  # EncryptedString auto-decrypts
+                    if not email:
+                        skipped += 1
+                        continue
+                    new_hash = compute_pii_hash(email.strip().lower(), "email")
+                    if new_hash:
+                        user.email_hash = new_hash
+                        updated += 1
+                except Exception as e:
+                    logger.warning(f"[STARTUP] Skipping user_id={user.id} during backfill: {e}")
+                    skipped += 1
+
+            if updated:
+                db.commit()
+                logger.info(f"[STARTUP] email_hash backfill complete: {updated} updated, {skipped} skipped")
+            else:
+                logger.info(f"[STARTUP] email_hash backfill: nothing to update ({skipped} skipped)")
+        except Exception as e:
+            db.rollback()
+            logger.warning(f"[STARTUP] email_hash backfill failed (non-fatal): {e}")
+        finally:
+            db.close()
+    except Exception as e:
+        logger.warning(f"[STARTUP] email_hash backfill startup hook failed (non-fatal): {e}")
+
+
 @app.on_event("shutdown")
 async def shutdown_integrations():
     """Close shared HTTP clients gracefully on app shutdown."""
