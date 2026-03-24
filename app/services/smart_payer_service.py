@@ -33,6 +33,8 @@ MEMBER_ID_PATTERNS: List[Tuple[str, str, int]] = [
     (r"^W[A-Z0-9]{7,11}$", "aetna", 55),
     # Cigna: starts with U (lower priority than UHC)
     (r"^U\d{9}$", "cigna", 35),
+    # Anthem Blue Cross CA: A + digit + letter + 9 digits (e.g. A7D987212601)
+    (r"^A\d[A-Z]\d{9}$", "anthem blue cross", 65),
     # BCBS/BlueCard: alpha prefix (1-5 chars) + 6-12 digits
     # BlueCard uses 2-4 char alpha prefixes to identify the home plan (e.g. VMY, XEE, VMYH)
     (r"^[A-Z]{1,5}\d{6,12}$", "blue cross", 45),

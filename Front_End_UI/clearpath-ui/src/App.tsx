@@ -60,13 +60,14 @@ import { SaaSAdminConsole } from './pages/saas/SaaSAdminConsole'
 import { SaaSHelpCenter } from './pages/saas/SaaSHelpCenter'
 import { SaaSVerifyEmail } from './pages/saas/SaaSVerifyEmail'
 import { PrivacyPolicy } from './pages/PrivacyPolicy'
+import { CookiePolicy } from './pages/CookiePolicy'
+import { CookieConsentBanner } from './components/CookieConsentBanner'
 import { AuditLog } from './pages/AuditLog'
 import { SaaSProtectedRoute } from './components/saas/SaaSProtectedRoute'
 import { SaaSAdminRoute } from './components/saas/SaaSAdminRoute'
 
 const CtmPhoneWidgetGlobal = () => {
   const location = useLocation()
-  if (location.pathname === '/live-coach') return null
   if (location.pathname.startsWith('/saas/')) return null
   if (!authApi.isAuthenticated()) return null
   if (!authApi.isRep() && !authApi.isRepAdmin() && !authApi.isAdmin()) return null
@@ -119,6 +120,7 @@ function App() {
         <Route path="/client-login" element={<ClientLogin />} />
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/privacy" element={<PrivacyPolicy />} />
+        <Route path="/cookie-policy" element={<CookiePolicy />} />
 
         {/* Protected routes - authentication required */}
         <Route path="/home" element={<ProtectedRoute><Home /></ProtectedRoute>} />
@@ -221,6 +223,7 @@ function App() {
           </Routes>
           <CtmPhoneWidgetGlobal />
           <HelpWidgetGlobal />
+          <CookieConsentBanner />
         </BrowserRouter>
       </ToastProvider>
     </ErrorBoundary>

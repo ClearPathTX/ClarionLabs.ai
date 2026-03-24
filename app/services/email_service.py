@@ -1082,5 +1082,201 @@ We recommend changing your password as soon as the lockout expires.
         return self.send_email(to_email, subject, body_html, body_text)
 
 
+    # =========================================================================
+    # GDPR/CCPA DELETION EMAILS
+    # =========================================================================
+
+    def send_deletion_requested_email(
+        self,
+        to_email: str,
+        user_name: Optional[str] = None,
+        scheduled_date: Optional[str] = None,
+    ) -> bool:
+        """Send confirmation that account deletion has been requested."""
+        subject = "ClarionLabs.AI — Account Deletion Requested"
+        display_name = user_name or "there"
+        cancel_url = f"{settings.FRONTEND_URL}/auth/cancel-deletion"
+
+        body_html = f"""
+        <html>
+            <head>
+                <style>
+                    body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
+                    .container {{ max-width: 600px; margin: 0 auto; padding: 20px; }}
+                    .header {{ background: linear-gradient(135deg, #ef4444 0%, #f59e0b 100%);
+                              color: white; padding: 30px; border-radius: 8px 8px 0 0; text-align: center; }}
+                    .content {{ background: #f9fafb; padding: 30px; border-radius: 0 0 8px 8px; }}
+                    .warning {{ background: #fef3cd; border-left: 4px solid #ffc107;
+                               padding: 12px; margin: 20px 0; }}
+                    .info {{ background: #d1ecf1; border-left: 4px solid #17a2b8;
+                            padding: 12px; margin: 20px 0; font-size: 14px; }}
+                </style>
+            </head>
+            <body>
+                <div class="container">
+                    <div class="header">
+                        <h1 style="margin: 0;">Account Deletion Requested</h1>
+                    </div>
+                    <div class="content">
+                        <p>Hi {display_name},</p>
+
+                        <div class="warning">
+                            <strong>Your account is scheduled for deletion on {scheduled_date}.</strong><br>
+                            All your data will be permanently removed after this date.
+                        </div>
+
+                        <div class="info">
+                            <strong>Changed your mind?</strong><br>
+                            You can cancel this request at any time before the scheduled date by
+                            <a href="{cancel_url}" style="color: #06b6d4;">clicking here</a>
+                            or logging in and visiting your account settings.
+                        </div>
+
+                        <p>If you did not request this deletion, please contact us immediately at
+                        support@clarionlabs.ai</p>
+
+                        <p>&mdash; The ClarionLabs.AI Team</p>
+                    </div>
+                </div>
+            </body>
+        </html>
+        """
+
+        body_text = f"""
+Account Deletion Requested
+
+Hi {display_name},
+
+Your account is scheduled for deletion on {scheduled_date}.
+All your data will be permanently removed after this date.
+
+Changed your mind? Cancel at: {cancel_url}
+
+If you did not request this, contact support@clarionlabs.ai immediately.
+
+- The ClarionLabs.AI Team
+        """
+
+        return self.send_email(to_email, subject, body_html, body_text)
+
+    def send_deletion_cancelled_email(
+        self,
+        to_email: str,
+        user_name: Optional[str] = None,
+    ) -> bool:
+        """Send confirmation that account deletion was cancelled."""
+        subject = "ClarionLabs.AI — Account Deletion Cancelled"
+        display_name = user_name or "there"
+
+        body_html = f"""
+        <html>
+            <head>
+                <style>
+                    body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
+                    .container {{ max-width: 600px; margin: 0 auto; padding: 20px; }}
+                    .header {{ background: linear-gradient(135deg, #667eea 0%, #06b6d4 100%);
+                              color: white; padding: 30px; border-radius: 8px 8px 0 0; text-align: center; }}
+                    .content {{ background: #f9fafb; padding: 30px; border-radius: 0 0 8px 8px; }}
+                    .success {{ background: #d4edda; border-left: 4px solid #28a745;
+                               padding: 12px; margin: 20px 0; }}
+                </style>
+            </head>
+            <body>
+                <div class="container">
+                    <div class="header">
+                        <h1 style="margin: 0;">Deletion Cancelled</h1>
+                    </div>
+                    <div class="content">
+                        <p>Hi {display_name},</p>
+
+                        <div class="success">
+                            Your account deletion has been cancelled. Your account is fully active again.
+                        </div>
+
+                        <p>All your data remains intact. You can continue using ClarionLabs.AI as normal.</p>
+
+                        <p>&mdash; The ClarionLabs.AI Team</p>
+                    </div>
+                </div>
+            </body>
+        </html>
+        """
+
+        body_text = f"""
+Account Deletion Cancelled
+
+Hi {display_name},
+
+Your account deletion has been cancelled. Your account is fully active again.
+All your data remains intact.
+
+- The ClarionLabs.AI Team
+        """
+
+        return self.send_email(to_email, subject, body_html, body_text)
+
+    def send_deletion_reminder_email(
+        self,
+        to_email: str,
+        user_name: Optional[str] = None,
+        days_remaining: int = 7,
+    ) -> bool:
+        """Send reminder that account will be deleted soon."""
+        subject = f"ClarionLabs.AI — Account Deletion in {days_remaining} Day{'s' if days_remaining != 1 else ''}"
+        display_name = user_name or "there"
+        cancel_url = f"{settings.FRONTEND_URL}/auth/cancel-deletion"
+
+        body_html = f"""
+        <html>
+            <head>
+                <style>
+                    body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
+                    .container {{ max-width: 600px; margin: 0 auto; padding: 20px; }}
+                    .header {{ background: linear-gradient(135deg, #ef4444 0%, #f59e0b 100%);
+                              color: white; padding: 30px; border-radius: 8px 8px 0 0; text-align: center; }}
+                    .content {{ background: #f9fafb; padding: 30px; border-radius: 0 0 8px 8px; }}
+                    .warning {{ background: #fef3cd; border-left: 4px solid #ffc107;
+                               padding: 12px; margin: 20px 0; }}
+                </style>
+            </head>
+            <body>
+                <div class="container">
+                    <div class="header">
+                        <h1 style="margin: 0;">Deletion Reminder</h1>
+                    </div>
+                    <div class="content">
+                        <p>Hi {display_name},</p>
+
+                        <div class="warning">
+                            <strong>Your account will be permanently deleted in {days_remaining} day{'s' if days_remaining != 1 else ''}.</strong><br>
+                            Once deleted, your data cannot be recovered.
+                        </div>
+
+                        <p>If you'd like to keep your account, you can cancel the deletion by
+                        <a href="{cancel_url}" style="color: #06b6d4;">clicking here</a>.</p>
+
+                        <p>&mdash; The ClarionLabs.AI Team</p>
+                    </div>
+                </div>
+            </body>
+        </html>
+        """
+
+        body_text = f"""
+Account Deletion Reminder
+
+Hi {display_name},
+
+Your account will be permanently deleted in {days_remaining} day{'s' if days_remaining != 1 else ''}.
+Once deleted, your data cannot be recovered.
+
+Cancel at: {cancel_url}
+
+- The ClarionLabs.AI Team
+        """
+
+        return self.send_email(to_email, subject, body_html, body_text)
+
+
 # Singleton instance
 email_service = EmailService()

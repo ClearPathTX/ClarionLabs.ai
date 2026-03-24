@@ -17,7 +17,7 @@ from app.db.session import Base, engine, get_db, SessionLocal
 
 # Initialize Sentry before FastAPI app creation
 init_sentry()
-from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, auth_api, notification_api, data_validation, blogpost_api, googleads_api, call_analysis_api, crm_lead_response_metrics, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, change_history_api, tasks_api, media_api, job_status_api, meta_api, meta_analyst_api, meta_ml_api, ai_analytics_api, visual_patterns_api, power_dialer_leads_api, admin_ws_api, activity_api, saas_api, saas_billing_api, saas_meta_api, saas_sync_api, sync_monitor_api, meta_leads_api, meta_leads_webhook_api, message_templates_api, messenger_api, salesforce_webhook_api, legal_api, token_usage_api, call_notes_analytics, fb_messenger_api, saas_invitation_api, saas_usage_api, saas_admin_api, saas_support_api, audit_api
+from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, auth_api, notification_api, data_validation, blogpost_api, googleads_api, call_analysis_api, crm_lead_response_metrics, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, change_history_api, tasks_api, media_api, job_status_api, meta_api, meta_analyst_api, meta_ml_api, ai_analytics_api, visual_patterns_api, power_dialer_leads_api, admin_ws_api, activity_api, saas_api, saas_billing_api, saas_meta_api, saas_sync_api, sync_monitor_api, meta_leads_api, meta_leads_webhook_api, message_templates_api, messenger_api, salesforce_webhook_api, legal_api, token_usage_api, call_notes_analytics, fb_messenger_api, saas_invitation_api, saas_usage_api, saas_admin_api, saas_support_api, audit_api, admin_meta_transfer_api
 from app.routes.website_builder import router as website_builder_router
 from app.routes.ben import router as ben_router
 from app.routes.prospector import router as prospector_router
@@ -29,6 +29,7 @@ from app.routes import live_coach_api
 from app.routes import synth_report_api
 from app.middleware.activity_tracking import ActivityTrackingMiddleware
 from app.middleware.auth_state import AuthStateMiddleware
+from app.middleware.csrf_protection import CSRFProtectionMiddleware
 from app.middleware.sticky_session import StickySessionMiddleware
 from app.middleware.https_redirect import HTTPSRedirectMiddleware
 from app.middleware.security_headers import SecurityHeadersMiddleware
@@ -60,6 +61,10 @@ app.add_middleware(
 # Add HTTPS Redirect Middleware (defense-in-depth — fallback if ALB redirect fails)
 # Only active in production; checks X-Forwarded-Proto from reverse proxy
 app.add_middleware(HTTPSRedirectMiddleware)
+
+# Add CSRF Protection Middleware (after CORS, before activity tracking)
+# Validates Origin header and requires X-Requested-With on state-changing requests
+app.add_middleware(CSRFProtectionMiddleware)
 
 # Add Security Headers Middleware (defense-in-depth — covers direct-to-backend requests)
 app.add_middleware(SecurityHeadersMiddleware)
@@ -157,6 +162,7 @@ app.include_router(saas_usage_api.router)  # SaaS Usage - Usage metering dashboa
 app.include_router(saas_admin_api.router)  # SaaS Admin - Org admin console endpoints
 app.include_router(saas_support_api.router)  # SaaS Support - Contact form and feature requests
 app.include_router(audit_api.router, prefix="/saas/admin")  # Audit Trail - HIPAA-compliant audit log access
+app.include_router(admin_meta_transfer_api.router)  # Admin SF Lead Transfer - Cross-org Meta lead transfer config
 
 
 # Request body size limit — 10 MB for API endpoints (defense-in-depth alongside nginx)

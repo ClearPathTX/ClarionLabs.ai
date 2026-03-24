@@ -38,7 +38,7 @@ class StediService:
     BASE_URL = "https://healthcare.us.stedi.com/2024-04-01/change/medicalnetwork/eligibility/v3"
     BATCH_URL = "https://healthcare.us.stedi.com/2024-04-01/change/medicalnetwork/eligibility/v3/batch"
     BATCH_STATUS_URL = "https://healthcare.us.stedi.com/2024-04-01/change/medicalnetwork/eligibility/v3/batch/{batch_id}"
-    INSURANCE_DISCOVERY_URL = "https://healthcare.us.stedi.com/2024-04-01/change/medicalnetwork/insurance-discovery/v1"
+    INSURANCE_DISCOVERY_URL = "https://healthcare.us.stedi.com/2024-04-01/insurance-discovery/check/v1"
 
     # Service Type Code mappings - comprehensive list for behavioral health
     SERVICE_TYPE_CODES = {
@@ -812,6 +812,7 @@ class StediService:
 
             # Payer notes
             "payer_notes": None,
+            "bh_benefits_note": None,
 
             # Stedi IDs
             "stedi_eligibility_search_id": response.get("eligibilitySearchId"),
@@ -927,12 +928,13 @@ class StediService:
         if plan_status:
             for ps in plan_status:
                 status_code = ps.get("statusCode")
-                if status_code == "1":  # Active
+                if status_code == "1":  # Active — takes priority
                     parsed["is_active"] = True
                     parsed["coverage_status"] = "Active"
-                elif status_code == "6":  # Inactive
-                    parsed["is_active"] = False
-                    parsed["coverage_status"] = "Inactive"
+                elif status_code == "6":  # Inactive — only set if active hasn't been confirmed
+                    if parsed["is_active"] is not True:
+                        parsed["is_active"] = False
+                        parsed["coverage_status"] = "Inactive"
 
                 # Get plan name
                 if not parsed["plan_name"]:
@@ -1023,6 +1025,23 @@ class StediService:
         if payer_notes_list:
             parsed["payer_notes"] = "\n".join(payer_notes_list)
 
+        # Detect single-service-type rejection (e.g. Anthem CA / CareFirst)
+        # These payers require one service type per transaction; BH-specific codes are
+        # rejected but general (30) benefits are still returned.
+        if parsed["payer_notes"] and "RESUBMIT WITH ONE SERVICE TYPE" in parsed["payer_notes"]:
+            parsed["bh_benefits_note"] = (
+                "This payer returned general health benefits only. "
+                "BH-specific deductibles/copays may differ — verify mental health benefits separately."
+            )
+            logger.info("Detected single-service-type payer — BH benefits not returned in this response")
+
+        # Fallback: if prior auth is required but no dedicated phone was found,
+        # use the payer's main contact phone
+        if parsed["prior_auth_required"] and not parsed["prior_auth_phone"]:
+            payer_contact = parsed.get("payer_contact_info") or {}
+            if isinstance(payer_contact, dict) and payer_contact.get("phone"):
+                parsed["prior_auth_phone"] = payer_contact["phone"]
+
         # Fallback: some payers (e.g. BlueCard) put insuranceTypeCode and planCoverage
         # only on benefitsInformation entries, not on planInformation.
         # Scan the first few benefits to fill in any still-missing top-level fields.
@@ -1073,6 +1092,9 @@ class StediService:
         is_pharmacy = "88" in stcs
         is_urgent_care = "UC" in stcs
         is_emergency = "ER" in stcs or "86" in stcs
+        # Residential and PHP — note these STCs are NOT included in is_mh/is_sa above
+        is_residential = "BH" in stcs or "BJ" in stcs
+        is_php = any(s in stcs for s in ["A8", "82", "83", "BB"])
 
         # Get coverage level
         coverage_level = benefit.get("coverageLevelCode", "")
@@ -1088,6 +1110,7 @@ class StediService:
         time_code = benefit.get("timeQualifierCode", "")
         is_remaining = time_code == "29"
         is_calendar_year = time_code == "23"
+        is_year_to_date = time_code == "24"  # Amount used/met so far this year
         is_lifetime = time_code == "32"
 
         # Get values
@@ -1112,18 +1135,31 @@ class StediService:
             except:
                 quantity = None
 
+        # Related entities — fetched once, used in auth check and carve-out extraction
+        related_entities = benefit.get("benefitsRelatedEntities", [])
+
         # Check authorization requirement
         auth_indicator = benefit.get("authOrCertIndicator", "")
         if auth_indicator == "Y":
-            if is_mh or is_sa:
+            if is_mh or is_sa or is_residential or is_php:
                 parsed["prior_auth_required"] = True
             elif is_general and parsed["prior_auth_required"] is None:
                 parsed["prior_auth_required"] = True
+            # Extract prior auth phone from related entities on this benefit
+            if not parsed["prior_auth_phone"]:
+                for entity in related_entities:
+                    contact_raw = entity.get("contactInformation", [])
+                    contacts = contact_raw if isinstance(contact_raw, list) else contact_raw.get("contacts", [])
+                    for c in contacts:
+                        if isinstance(c, dict) and c.get("communicationMode") == "Telephone":
+                            parsed["prior_auth_phone"] = c.get("communicationNumber")
+                            break
+                    if parsed["prior_auth_phone"]:
+                        break
 
         # =================================================================
         # EXTRACT CARVE-OUT / PBM INFO FROM benefitsRelatedEntities
         # =================================================================
-        related_entities = benefit.get("benefitsRelatedEntities", [])
         for entity in related_entities:
             entity_id = entity.get("entityIdentifier", "")
             entity_name = entity.get("entityName")
@@ -1195,9 +1231,10 @@ class StediService:
             elif not parsed["plan_name"] and name and name != "Active Coverage":
                 parsed["plan_name"] = name
 
-        elif code == "6":  # Inactive
-            parsed["is_active"] = False
-            parsed["coverage_status"] = "Inactive"
+        elif code == "6":  # Inactive — only mark inactive if active coverage hasn't already been confirmed
+            if parsed["is_active"] is not True:
+                parsed["is_active"] = False
+                parsed["coverage_status"] = "Inactive"
 
         elif code == "C":  # Deductible
             if is_pharmacy and is_in_network and amount:
@@ -1209,6 +1246,8 @@ class StediService:
                 if is_individual:
                     if is_remaining:
                         parsed["ind_deductible_remaining"] = amount
+                    elif is_year_to_date and not parsed["ind_deductible_met"]:
+                        parsed["ind_deductible_met"] = amount
                     elif is_calendar_year:
                         parsed["ind_deductible_total"] = amount
                     elif not parsed["ind_deductible_total"]:
@@ -1216,6 +1255,8 @@ class StediService:
                 elif is_family:
                     if is_remaining:
                         parsed["fam_deductible_remaining"] = amount
+                    elif is_year_to_date and not parsed["fam_deductible_met"]:
+                        parsed["fam_deductible_met"] = amount
                     elif is_calendar_year:
                         parsed["fam_deductible_total"] = amount
                     elif not parsed["fam_deductible_total"]:
@@ -1224,6 +1265,8 @@ class StediService:
                 if is_individual:
                     if is_remaining:
                         parsed["ind_deductible_oon_remaining"] = amount
+                    elif is_year_to_date and not parsed["ind_deductible_oon_met"]:
+                        parsed["ind_deductible_oon_met"] = amount
                     elif is_calendar_year:
                         parsed["ind_deductible_oon_total"] = amount
                     elif not parsed["ind_deductible_oon_total"]:
@@ -1231,6 +1274,8 @@ class StediService:
                 elif is_family:
                     if is_remaining:
                         parsed["fam_deductible_oon_remaining"] = amount
+                    elif is_year_to_date and not parsed["fam_deductible_oon_met"]:
+                        parsed["fam_deductible_oon_met"] = amount
                     elif is_calendar_year:
                         parsed["fam_deductible_oon_total"] = amount
                     elif not parsed["fam_deductible_oon_total"]:
@@ -1246,6 +1291,8 @@ class StediService:
                 if is_individual:
                     if is_remaining:
                         parsed["ind_oop_remaining"] = amount
+                    elif is_year_to_date and not parsed["ind_oop_met"]:
+                        parsed["ind_oop_met"] = amount
                     elif is_calendar_year:
                         parsed["ind_oop_max"] = amount
                     elif not parsed["ind_oop_max"]:
@@ -1253,6 +1300,8 @@ class StediService:
                 elif is_family:
                     if is_remaining:
                         parsed["fam_oop_remaining"] = amount
+                    elif is_year_to_date and not parsed["fam_oop_met"]:
+                        parsed["fam_oop_met"] = amount
                     elif is_calendar_year:
                         parsed["fam_oop_max"] = amount
                     elif not parsed["fam_oop_max"]:
@@ -1261,6 +1310,8 @@ class StediService:
                 if is_individual:
                     if is_remaining:
                         parsed["ind_oop_oon_remaining"] = amount
+                    elif is_year_to_date and not parsed["ind_oop_oon_met"]:
+                        parsed["ind_oop_oon_met"] = amount
                     elif is_calendar_year:
                         parsed["ind_oop_oon_max"] = amount
                     elif not parsed["ind_oop_oon_max"]:
@@ -1268,6 +1319,8 @@ class StediService:
                 elif is_family:
                     if is_remaining:
                         parsed["fam_oop_oon_remaining"] = amount
+                    elif is_year_to_date and not parsed["fam_oop_oon_met"]:
+                        parsed["fam_oop_oon_met"] = amount
                     elif is_calendar_year:
                         parsed["fam_oop_oon_max"] = amount
                     elif not parsed["fam_oop_oon_max"]:
@@ -1276,7 +1329,13 @@ class StediService:
         elif code == "B":  # Co-Payment
             if amount:
                 if is_in_network:
-                    if is_mh:
+                    if is_residential:
+                        if not parsed["residential_copay"]:
+                            parsed["residential_copay"] = amount
+                    elif is_php:
+                        if not parsed["php_copay"]:
+                            parsed["php_copay"] = amount
+                    elif is_mh:
                         if not parsed["mh_copay"]:
                             parsed["mh_copay"] = amount
                     elif is_sa:
@@ -1324,7 +1383,12 @@ class StediService:
         elif code == "A":  # Co-Insurance
             if percent:
                 if is_in_network:
-                    if is_mh:
+                    if is_residential:
+                        if not parsed["residential_coinsurance"]:
+                            parsed["residential_coinsurance"] = percent
+                    elif is_php:
+                        pass  # No DB column for PHP coinsurance currently
+                    elif is_mh:
                         if not parsed["mh_coinsurance_percent"]:
                             parsed["mh_coinsurance_percent"] = percent
                     elif is_sa:
@@ -1348,25 +1412,51 @@ class StediService:
                     elif is_general and not parsed["coinsurance_oon_percent"]:
                         parsed["coinsurance_oon_percent"] = percent
 
-        elif code == "F":  # Limitations (days/visits)
+        elif code == "F":  # Limitations (days/visits or dollar amounts)
+            qualifier = benefit.get("quantityQualifier", "")
+            if amount and is_general:
+                # Dollar-based annual benefit max
+                if is_remaining and not parsed["annual_benefit_remaining"]:
+                    parsed["annual_benefit_remaining"] = amount
+                elif (is_calendar_year or not is_remaining) and not parsed["annual_benefit_max"]:
+                    parsed["annual_benefit_max"] = amount
             if quantity:
-                qualifier = benefit.get("quantityQualifier", "")
-                if is_in_network:
+                if is_residential:
+                    if qualifier in ["DY", "DA"]:
+                        if is_remaining:
+                            parsed["residential_days_remaining"] = quantity
+                        elif is_year_to_date and not parsed["residential_days_used"]:
+                            parsed["residential_days_used"] = quantity
+                        elif not parsed["residential_days_allowed"]:
+                            parsed["residential_days_allowed"] = quantity
+                elif is_php:
+                    if qualifier in ["DY", "DA", "VS"]:
+                        if is_remaining and not parsed["php_days_remaining"]:
+                            parsed["php_days_remaining"] = quantity
+                        elif not is_remaining and not is_year_to_date and not parsed["php_days_allowed"]:
+                            parsed["php_days_allowed"] = quantity
+                elif is_in_network:
                     if is_mh:
                         if qualifier in ["DY", "DA"]:  # Days
                             if is_remaining:
                                 parsed["mh_inpatient_days_remaining"] = quantity
+                            elif is_year_to_date and not parsed["mh_inpatient_days_used"]:
+                                parsed["mh_inpatient_days_used"] = quantity
                             else:
                                 parsed["mh_inpatient_days_allowed"] = quantity
                         elif qualifier == "VS":  # Visits
                             if is_remaining:
                                 parsed["mh_outpatient_visits_remaining"] = quantity
+                            elif is_year_to_date and not parsed["mh_outpatient_visits_used"]:
+                                parsed["mh_outpatient_visits_used"] = quantity
                             else:
                                 parsed["mh_outpatient_visits_allowed"] = quantity
                     elif is_sa:
                         if qualifier in ["DY", "DA"]:
                             if is_remaining:
                                 parsed["sa_inpatient_days_remaining"] = quantity
+                            elif is_year_to_date and not parsed["sa_inpatient_days_used"]:
+                                parsed["sa_inpatient_days_used"] = quantity
                             else:
                                 parsed["sa_inpatient_days_allowed"] = quantity
                 elif is_out_of_network:
@@ -1387,6 +1477,18 @@ class StediService:
                                 parsed["sa_inpatient_days_oon_remaining"] = quantity
                             else:
                                 parsed["sa_inpatient_days_oon_allowed"] = quantity
+
+        elif code == "L":  # Primary Care Provider — referral required
+            parsed["referral_required"] = True
+
+        elif code == "R":  # Other or Additional Payor — Coordination of Benefits
+            parsed["cob_indicator"] = "Y"
+            if not parsed["other_insurance_info"] and related_entities:
+                e = related_entities[0]
+                parsed["other_insurance_info"] = {
+                    "name": e.get("entityName"),
+                    "member_id": e.get("entityIdentificationValue"),
+                }
 
         # Collect additional info as payer notes
         additional = benefit.get("additionalInformation", [])
@@ -1855,9 +1957,8 @@ class StediService:
         facility_name = provider_name or self.default_provider_name
         facility_npi = provider_npi or self.default_provider_npi
 
-        # Build request
+        # Build request — discovery API does not use X12 controlNumber
         request = {
-            "controlNumber": self._generate_control_number(),
             "provider": {
                 "organizationName": facility_name,
                 "npi": facility_npi,
@@ -1886,7 +1987,7 @@ class StediService:
         from app.core.pii_masking import mask_name, mask_dob
         logger.info(f"Insurance discovery: {mask_name(first_name)} {mask_name(last_name)}, DOB: {mask_dob(date_of_birth)}")
 
-        async with httpx.AsyncClient(timeout=60.0) as client:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(connect=10, read=60, write=10, pool=10)) as client:
             response = await client.post(
                 self.INSURANCE_DISCOVERY_URL,
                 headers=self._get_headers(),
@@ -1895,10 +1996,35 @@ class StediService:
 
             response_data = response.json()
 
-            if response.status_code != 200:
-                error_msg = response_data.get("message", "Unknown error")
-                logger.error(f"Insurance discovery error: {error_msg}")
+            if response.status_code not in (200, 202):
+                errors = response_data.get("errors") or []
+                error_msg = response_data.get("message") or (errors[0].get("description") if errors else None) or "Unknown error"
+                logger.error(f"Insurance discovery error ({response.status_code}): {error_msg}")
                 raise Exception(f"Insurance discovery failed: {error_msg}")
+
+            # 200 can still contain X12 rejection errors (e.g. NPI enrollment)
+            errors = response_data.get("errors") or []
+            if errors and not response_data.get("items") and not response_data.get("coverages"):
+                error_msg = errors[0].get("possibleResolutions") or errors[0].get("description") or "Unknown error"
+                logger.error(f"Insurance discovery rejected: {error_msg}")
+                raise Exception(f"Insurance discovery rejected: {error_msg}")
+
+            # Handle async PENDING response — poll until complete (max 90s)
+            if response_data.get("status") == "PENDING":
+                discovery_id = response_data.get("discoveryId")
+                if not discovery_id:
+                    raise Exception("Insurance discovery returned PENDING without discoveryId")
+                logger.info(f"Insurance discovery pending, polling discoveryId={discovery_id}")
+                import asyncio
+                poll_url = f"{self.INSURANCE_DISCOVERY_URL}/{discovery_id}"
+                for _ in range(3):  # 3 x 10s = 30s max
+                    await asyncio.sleep(10)
+                    poll_resp = await client.get(poll_url, headers=self._get_headers())
+                    response_data = poll_resp.json()
+                    if response_data.get("status") != "PENDING":
+                        break
+                else:
+                    raise Exception("Insurance discovery timed out")
 
             logger.info(f"Insurance discovery complete: found {len(response_data.get('coverages', []))} coverages")
             return response_data
@@ -1915,19 +2041,21 @@ class StediService:
         """
         coverages = []
 
-        for coverage in response.get("coverages", []):
+        # New API returns "items"; old API returned "coverages" — handle both
+        raw_items = response.get("items") or response.get("coverages") or []
+        for coverage in raw_items:
             parsed = {
-                "payer_id": coverage.get("payerId"),
-                "payer_name": coverage.get("payerName"),
-                "member_id": coverage.get("memberId"),
-                "group_number": coverage.get("groupNumber"),
-                "plan_name": coverage.get("planName"),
-                "plan_type": coverage.get("planType"),
-                "coverage_type": coverage.get("coverageType"),
-                "is_active": coverage.get("status") == "active",
-                "effective_date": coverage.get("effectiveDate"),
-                "termination_date": coverage.get("terminationDate"),
-                "subscriber_relationship": coverage.get("subscriberRelationship"),
+                "payer_id": coverage.get("payerId") or coverage.get("payer_id"),
+                "payer_name": coverage.get("payerName") or coverage.get("payer_name"),
+                "member_id": coverage.get("memberId") or coverage.get("member_id"),
+                "group_number": coverage.get("groupNumber") or coverage.get("group_number"),
+                "plan_name": coverage.get("planName") or coverage.get("plan_name"),
+                "plan_type": coverage.get("planType") or coverage.get("plan_type"),
+                "coverage_type": coverage.get("coverageType") or coverage.get("coverage_type"),
+                "is_active": coverage.get("active", coverage.get("status") == "active"),
+                "effective_date": coverage.get("coverageStartDate") or coverage.get("effectiveDate"),
+                "termination_date": coverage.get("coverageEndDate") or coverage.get("terminationDate"),
+                "subscriber_relationship": coverage.get("memberRelationship") or coverage.get("subscriberRelationship"),
                 "raw_coverage": coverage,
             }
             coverages.append(parsed)
