@@ -167,6 +167,8 @@ export const LiveCallCoach = () => {
   const [micActive, setMicActive] = useState(false)
   const [micError, setMicError] = useState<string | null>(null)
   const [isTestCall, setIsTestCall] = useState(false)
+  const [realtimeError, setRealtimeError] = useState<string | null>(null)
+  const [realtimeConnected, setRealtimeConnected] = useState(false)
   // Coaching
   const [coachingCards, setCoachingCards] = useState<CoachingCard[]>([])
   const [displayedCard, setDisplayedCard] = useState<CoachingCard | null>(null)
@@ -485,6 +487,8 @@ export const LiveCallCoach = () => {
       setTranscript([])
       setIsProcessingTranscript(false)
       setIsTestCall(!!(msg.test_mode))
+      setRealtimeError(null)
+      setRealtimeConnected(false)
       setAppState('live')
       startMicCapture(callId)
     }
@@ -498,6 +502,17 @@ export const LiveCallCoach = () => {
       setAppState('ended')
       stopMicCapture()
       stopCallerCapture()
+    }
+
+    if (type === 'realtime_status') {
+      const status = msg.status as string
+      if (status === 'connected') {
+        setRealtimeConnected(true)
+        setRealtimeError(null)
+      } else if (status === 'error') {
+        setRealtimeConnected(false)
+        setRealtimeError(msg.error as string || 'OpenAI transcription unavailable')
+      }
     }
 
     if (type === 'processing_transcript') {
@@ -516,16 +531,39 @@ export const LiveCallCoach = () => {
       setTranscript(lines)
     }
 
-    if (type === 'transcript_chunk') {
-      const speakerName = msg.speaker_name as string | undefined
+    // Streaming partial transcript — update the last line for this speaker in-place
+    if (type === 'transcript_delta') {
       const speaker = msg.speaker as string
-      const line: TranscriptLine = {
+      const partialId = `partial-${speaker}`
+      setTranscript(prev => {
+        const last = prev[prev.length - 1]
+        if (last && last.id === partialId) {
+          return [...prev.slice(0, -1), { ...last, text: msg.text as string }]
+        }
+        return [...prev.slice(-199), {
+          id: partialId,
+          speaker,
+          text: msg.text as string,
+          timestamp: msg.timestamp as string,
+        }]
+      })
+    }
+
+    if (type === 'transcript_chunk') {
+      const speaker = msg.speaker as string
+      const partialId = `partial-${speaker}`
+      const speakerName = msg.speaker_name as string | undefined
+      const finalLine: TranscriptLine = {
         id: `${Date.now()}-${Math.random()}`,
         speaker,
         text: speakerName ? `${speakerName}: ${msg.text as string}` : msg.text as string,
         timestamp: msg.timestamp as string,
       }
-      setTranscript(prev => [...prev.slice(-200), line])
+      // Replace the partial delta line (if present) with the finalized transcript line
+      setTranscript(prev => {
+        const withoutPartial = prev.filter(l => l.id !== partialId)
+        return [...withoutPartial.slice(-199), finalLine]
+      })
     }
 
     if (type === 'coaching_suggestion') {
@@ -708,6 +746,14 @@ export const LiveCallCoach = () => {
             </div>
           )}
 
+          {/* Realtime transcription status — only show problems */}
+          {realtimeError && (
+            <div className="flex items-center gap-2 px-6 py-2 bg-orange-900/40 border-b border-orange-500/30 text-orange-300 text-sm">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              Transcription error: {realtimeError} — transcript unavailable for this call
+            </div>
+          )}
+
           {/* Main panels */}
           <div className="flex-1 flex overflow-hidden">
 
@@ -744,6 +790,16 @@ export const LiveCallCoach = () => {
               <div className="px-4 py-2 border-b border-gray-800 flex items-center gap-2">
                 <Mic className={`w-4 h-4 ${micActive ? 'text-red-400' : 'text-gray-400'}`} />
                 <span className="text-sm font-medium text-gray-300">Live Transcript</span>
+                {/* OpenAI Realtime connection status */}
+                {realtimeConnected && (
+                  <span className="flex items-center gap-1 text-xs text-cyan-500" title="OpenAI transcription active">
+                    <span className="w-1.5 h-1.5 rounded-full bg-cyan-500 animate-pulse" />
+                    AI
+                  </span>
+                )}
+                {realtimeError && (
+                  <span className="text-xs text-orange-400" title={realtimeError}>⚠ AI</span>
+                )}
                 <div className="ml-auto flex items-center gap-2">
                   {micActive && (
                     <span className="flex items-center gap-1 text-xs text-red-400">
@@ -789,6 +845,7 @@ export const LiveCallCoach = () => {
                 ) : (
                   transcript.map(line => {
                     const isCaller = line.speaker === 'caller' || line.speaker === 'unknown'
+                    const isPartial = line.id.startsWith('partial-')
                     return (
                       <div key={line.id} className={`flex flex-col ${isCaller ? 'items-start' : 'items-end'}`}>
                         <span className={`text-xs mb-0.5 ${isCaller ? 'text-cyan-500' : 'text-gray-500'}`}>
@@ -798,8 +855,9 @@ export const LiveCallCoach = () => {
                           isCaller
                             ? 'bg-gray-800 text-gray-200'
                             : 'bg-gray-700 text-gray-300'
-                        }`}>
+                        } ${isPartial ? 'opacity-60 italic' : ''}`}>
                           {line.text}
+                          {isPartial && <span className="inline-block w-1 h-3 ml-0.5 bg-current animate-pulse align-middle" />}
                         </div>
                       </div>
                     )

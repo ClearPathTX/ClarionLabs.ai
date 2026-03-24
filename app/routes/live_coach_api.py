@@ -252,22 +252,28 @@ class RealtimeSession:
             ) as ws:
                 self._ws = ws
 
-                # Transcription-only: no audio output, VAD handles turn detection
+                # Transcription-only session:
+                # - No audio output (modalities omitted — server default is audio+text, but we
+                #   suppress responses entirely via turn_detection so the model never generates)
+                # - VAD threshold lowered to 0.3 (catches quiet headsets/mics)
+                # - silence_duration_ms 700 gives more time between sentences before committing
+                # - instructions: suppress response generation so we ONLY get transcription events
                 await ws.send(json.dumps({
                     "type": "session.update",
                     "session": {
                         "modalities": ["text"],
                         "input_audio_format": "pcm16",
                         "input_audio_transcription": {"model": "whisper-1"},
+                        "instructions": "Transcribe only. Do not generate any response text.",
                         "turn_detection": {
                             "type": "server_vad",
-                            "threshold": 0.5,
+                            "threshold": 0.3,
                             "prefix_padding_ms": 300,
-                            "silence_duration_ms": 500,
+                            "silence_duration_ms": 700,
                         },
                     },
                 }))
-                logger.info(f"[LiveCoach] Realtime session started for call {self.call_id}")
+                logger.info(f"[LiveCoach] Realtime session started for call {self.call_id} (speaker={self.speaker})")
 
                 # Flush any audio that arrived before the WS connected
                 if self._audio_queue:
@@ -288,6 +294,17 @@ class RealtimeSession:
             pass
         except Exception as e:
             logger.warning(f"[LiveCoach] Realtime session error for call {self.call_id}: {e}")
+            # Notify the rep so they know transcription is unavailable (silent failures are worst)
+            try:
+                await _redis_publish(self.rep_id, {
+                    "type": "realtime_status",
+                    "ctm_call_id": self.call_id,
+                    "speaker": self.speaker,
+                    "status": "error",
+                    "error": str(e),
+                })
+            except Exception:
+                pass
         finally:
             self._ws = None
             logger.info(f"[LiveCoach] Realtime session ended for call {self.call_id}")
@@ -295,11 +312,32 @@ class RealtimeSession:
     async def _handle_event(self, event: Dict[str, Any]):
         event_type = event.get("type", "")
 
-        if event_type == "conversation.item.input_audio_transcription.delta":
+        if event_type == "session.created":
+            # Connection confirmed — notify frontend so the rep knows transcription is live
+            logger.info(f"[LiveCoach] OpenAI Realtime session created for call {self.call_id} ({self.speaker})")
+            await _redis_publish(self.rep_id, {
+                "type": "realtime_status",
+                "ctm_call_id": self.call_id,
+                "speaker": self.speaker,
+                "status": "connected",
+            })
+
+        elif event_type == "conversation.item.input_audio_transcription.delta":
+            # Stream each delta immediately to the rep's transcript panel.
+            # This fires as soon as Whisper starts transcribing, WITHOUT waiting for
+            # VAD silence detection.  The frontend renders these as a live-updating
+            # "partial" line that gets replaced when the completed event arrives.
             delta = event.get("delta", "")
             if delta:
                 self._current_turn_deltas.append(delta)
-            # Do NOT publish to frontend — wait for completed event to send one clean line
+                partial_text = "".join(self._current_turn_deltas)
+                await _redis_publish(self.rep_id, {
+                    "type": "transcript_delta",
+                    "ctm_call_id": self.call_id,
+                    "speaker": self.speaker,
+                    "text": partial_text,
+                    "timestamp": datetime.utcnow().isoformat(),
+                })
 
         elif event_type == "conversation.item.input_audio_transcription.completed":
             transcript = event.get("transcript", "").strip()
@@ -329,7 +367,7 @@ class RealtimeSession:
             if len(call_state["transcript_segments"]) > 200:
                 call_state["transcript_segments"] = call_state["transcript_segments"][-200:]
             call_state["segment_count"] += 1
-            # Send one clean line to the rep's transcript panel
+            # Send the finalized line — frontend replaces the partial delta line with this
             await _redis_publish(self.rep_id, {
                 "type": "transcript_chunk",
                 "ctm_call_id": self.call_id,
@@ -351,8 +389,24 @@ class RealtimeSession:
                     "timestamp": datetime.utcnow().isoformat(),
                 })
 
+        elif event_type == "response.created":
+            # The model started generating a text response — cancel it immediately.
+            # We only want transcription; responses waste tokens and add latency.
+            try:
+                await self._ws.send(json.dumps({"type": "response.cancel"}))
+            except Exception:
+                pass
+
         elif event_type == "error":
-            logger.warning(f"[LiveCoach] Realtime API error for call {self.call_id}: {event.get('error')}")
+            error_info = event.get("error", {})
+            logger.warning(f"[LiveCoach] Realtime API error for call {self.call_id}: {error_info}")
+            await _redis_publish(self.rep_id, {
+                "type": "realtime_status",
+                "ctm_call_id": self.call_id,
+                "speaker": self.speaker,
+                "status": "error",
+                "error": str(error_info.get("message", error_info)),
+            })
 
     async def send_audio(self, audio_b64: str):
         if not self._running:
