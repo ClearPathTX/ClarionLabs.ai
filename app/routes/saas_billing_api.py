@@ -18,6 +18,8 @@ from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
+from app.services.cache_service import get_redis_client
+from app.services.rate_limit_service import rate_limit
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember, OrganizationBillingEvent
 )
@@ -39,6 +41,15 @@ from app.services.rate_limit_service import rate_limit
 router = APIRouter(prefix="/saas/billing", tags=["SaaS Billing"])
 
 STRIPE_WEBHOOK_SECRET = os.getenv("STRIPE_WEBHOOK_SECRET")
+
+# Replay prevention constants
+STRIPE_WEBHOOK_REDIS_PREFIX = "stripe_webhook:"
+STRIPE_WEBHOOK_EVENT_TTL = 86400  # 24 hours
+
+
+def _stripe_ip_key(request: Request) -> str:
+    """Extract IP for rate limiting."""
+    return f"ip:{request.client.host if request.client else 'unknown'}"
 
 
 # =============================================================================
@@ -270,7 +281,7 @@ async def stripe_webhook(
     request: Request,
     stripe_signature: str = Header(None, alias="Stripe-Signature"),
     db: Session = Depends(get_db),
-    _rate_limit: None = Depends(rate_limit(100, 60, key_func=_ip_key)),
+    _rate_limit: None = Depends(rate_limit(100, 60, key_func=_stripe_ip_key)),
 ):
     """
     Handle Stripe webhook events.
@@ -285,6 +296,8 @@ async def stripe_webhook(
     Idempotent: duplicate events are detected via Redis (fast) and DB (durable)
     and return 200 without re-processing.
     """
+    source_ip = request.client.host if request.client else "unknown"
+
     if not stripe_signature:
         raise HTTPException(status_code=400, detail="Missing Stripe-Signature header")
 
@@ -301,24 +314,24 @@ async def stripe_webhook(
             webhook_secret=STRIPE_WEBHOOK_SECRET
         )
     except Exception as e:
-        logger.error(f"Webhook signature verification failed: {e}")
+        logger.warning(f"Stripe webhook signature verification failed: {e}, source_ip={source_ip}")
         raise HTTPException(status_code=400, detail="Invalid signature")
 
     event_id = event.id
-    logger.info(f"Processing Stripe webhook: {event.type} (event_id={event_id})")
+    logger.info(f"Processing Stripe webhook: {event.type}, event_id={event_id}")
 
-    # --- Idempotency check 1: Redis (fast, 24h TTL) ---
+    # --- Redis fast-path idempotency check ---
     redis_client = get_redis_client()
+    redis_key = f"{STRIPE_WEBHOOK_REDIS_PREFIX}{event_id}"
     if redis_client:
-        redis_key = f"{STRIPE_WEBHOOK_REDIS_PREFIX}{event_id}"
         try:
             if redis_client.exists(redis_key):
-                logger.info(f"Duplicate Stripe event (Redis): {event_id}")
+                logger.info(f"Duplicate Stripe event (Redis): {event_id}, source_ip={source_ip}")
                 return {"status": "already_processed"}
         except Exception as e:
             logger.warning(f"Redis idempotency check failed, falling through to DB: {e}")
 
-    # --- Idempotency check 2: DB (durable fallback) ---
+    # --- DB durable idempotency check ---
     existing = db.query(OrganizationBillingEvent).filter(
         OrganizationBillingEvent.stripe_event_id == event_id
     ).first()
@@ -329,7 +342,7 @@ async def stripe_webhook(
                 redis_client.setex(redis_key, STRIPE_WEBHOOK_EVENT_TTL, "1")
             except Exception:
                 pass
-        logger.info(f"Duplicate Stripe event (DB): {event_id}")
+        logger.info(f"Duplicate Stripe event (DB): {event_id}, source_ip={source_ip}")
         return {"status": "already_processed"}
 
     try:
@@ -347,7 +360,7 @@ async def stripe_webhook(
         else:
             logger.info(f"Unhandled webhook event type: {event.type}")
 
-        # Mark event as processed in Redis (24h TTL)
+        # Mark as processed in Redis
         if redis_client:
             try:
                 redis_client.setex(redis_key, STRIPE_WEBHOOK_EVENT_TTL, "1")
@@ -356,7 +369,7 @@ async def stripe_webhook(
 
         return {"status": "success"}
     except Exception as e:
-        logger.exception("Webhook processing failed")
+        logger.exception(f"Webhook processing failed for {event_id}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Webhook processing failed"

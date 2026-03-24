@@ -94,6 +94,9 @@ class Settings(BaseSettings):
         "Open,Not Answering,Needs Follow Up,Needs Follow Up - Insurance,Missed Call,Booked and Backed Out,Hang Up/Dead Air,Looking for treatment in there area"
     )
 
+    # Webhook replay prevention — reject payloads older than this (seconds)
+    WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS: int = int(os.getenv("WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS", "300"))
+
     # JWT Authentication settings
     # SECURITY: In production, this MUST be set via environment variable (validated in __init__)
     SECRET_KEY: str = os.getenv("SECRET_KEY", "dev-only-insecure-key-do-not-use-in-production")
