@@ -31,6 +31,7 @@ from app.middleware.activity_tracking import ActivityTrackingMiddleware
 from app.middleware.auth_state import AuthStateMiddleware
 from app.middleware.csrf_protection import CSRFProtectionMiddleware
 from app.middleware.sticky_session import StickySessionMiddleware
+from app.middleware.https_redirect import HTTPSRedirectMiddleware
 from app.middleware.security_headers import SecurityHeadersMiddleware
 
 # Create tables
@@ -56,6 +57,10 @@ app.add_middleware(
         "sentry-trace", "baggage",
     ],
 )
+
+# Add HTTPS Redirect Middleware (defense-in-depth — fallback if ALB redirect fails)
+# Only active in production; checks X-Forwarded-Proto from reverse proxy
+app.add_middleware(HTTPSRedirectMiddleware)
 
 # Add CSRF Protection Middleware (after CORS, before activity tracking)
 # Validates Origin header and requires X-Requested-With on state-changing requests
