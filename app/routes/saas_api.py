@@ -1800,8 +1800,7 @@ async def salesforce_authorize(
         "client_id": settings.SALESFORCE_CLIENT_ID,
         "redirect_uri": settings.SALESFORCE_OAUTH_REDIRECT_URI,
         "response_type": "code",
-        "scope": "api offline_access",
-        "prompt": "consent",
+        "scope": "api refresh_token",
         "state": state
     }
 
