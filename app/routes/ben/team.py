@@ -54,6 +54,14 @@ async def get_team_members(
     ]
 
 
+def _validate_check_id(check_id: str) -> None:
+    """Raise 404 immediately if check_id is not a valid UUID, preventing a DB cast error."""
+    try:
+        uuid.UUID(check_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail=f"Check {check_id} not found")
+
+
 @router.get("/eligibility/checks/{check_id}/team", response_model=CheckTeamInfo)
 async def get_check_team_info(
     check_id: str,
@@ -61,6 +69,7 @@ async def get_check_team_info(
     ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get team-related info for an eligibility check."""
+    _validate_check_id(check_id)
     check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id, BenEligibilityCheck.organization_id == ctx.org_id).first()
     if not check:
         raise HTTPException(status_code=404, detail=f"Check {check_id} not found")
@@ -93,6 +102,7 @@ async def update_check_team_info(
     ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Update team assignment and workflow status for an eligibility check."""
+    _validate_check_id(check_id)
     check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id, BenEligibilityCheck.organization_id == ctx.org_id).first()
     if not check:
         raise HTTPException(status_code=404, detail=f"Check {check_id} not found")
@@ -139,6 +149,7 @@ async def get_check_notes(
     ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get all notes for an eligibility check."""
+    _validate_check_id(check_id)
     check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id, BenEligibilityCheck.organization_id == ctx.org_id).first()
     if not check:
         raise HTTPException(status_code=404, detail=f"Check {check_id} not found")
@@ -182,6 +193,7 @@ async def add_check_note(
     ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Add a note to an eligibility check."""
+    _validate_check_id(check_id)
     check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id, BenEligibilityCheck.organization_id == ctx.org_id).first()
     if not check:
         raise HTTPException(status_code=404, detail=f"Check {check_id} not found")
@@ -239,6 +251,7 @@ async def update_check_note(
     ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Update a note on an eligibility check."""
+    _validate_check_id(check_id)
     check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id, BenEligibilityCheck.organization_id == ctx.org_id).first()
     if not check:
         raise HTTPException(status_code=404, detail=f"Check {check_id} not found")
@@ -286,6 +299,7 @@ async def delete_check_note(
     ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Delete a note from an eligibility check."""
+    _validate_check_id(check_id)
     check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id, BenEligibilityCheck.organization_id == ctx.org_id).first()
     if not check:
         raise HTTPException(status_code=404, detail=f"Check {check_id} not found")

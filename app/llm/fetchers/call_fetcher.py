@@ -117,10 +117,15 @@ class CallFetcherMixin:
                 if filters.get('duration_max') is not None:
                     total_calls_query = total_calls_query.filter(CallLevelData.call_duration_seconds <= filters['duration_max'])
 
+            # Also compute avg talk_time (pure conversation, excludes ring)
+            total_calls_query = total_calls_query.add_columns(
+                func.avg(CallLevelData.talk_time).label('avg_talk_time')
+            )
             totals_result = total_calls_query.one()
             total_calls = totals_result.total_calls or 0
             total_duration = int(totals_result.total_duration or 0)
             avg_duration = float(totals_result.avg_duration or 0)
+            avg_talk_time = float(totals_result.avg_talk_time or 0)
 
             logger.info(f"Call data TRUE totals: {total_calls} calls, {total_duration}s total duration, {avg_duration:.2f}s avg")
 
@@ -214,23 +219,36 @@ class CallFetcherMixin:
                 for row in city_metrics_raw
             ]
 
+            # ----------------------------------------------------------------
+            # Keyword / UTM-content → call quality aggregation
+            # Used as ad copy intent proxy when RSA headline text is unavailable
+            # ----------------------------------------------------------------
+            keyword_quality = self._fetch_keyword_call_quality(
+                base_date_filter, campaign_ids, QUALIFIED_DURATION_THRESHOLD
+            )
+
             return {
                 'total_calls': total_calls,
                 'raw_total_calls': raw_total_calls,
                 'qualified_call_threshold_seconds': QUALIFIED_DURATION_THRESHOLD,
                 'total_duration_seconds': total_duration,
                 'average_duration_seconds': round(avg_duration, 2),
+                'average_talk_time_seconds': round(avg_talk_time, 2),
                 'call_outcomes': outcomes,
                 'gender_distribution': gender_dist,
                 'age_distribution': age_groups,
                 'state_metrics': state_metrics,
                 'city_metrics': city_metrics,
+                'keyword_call_quality': keyword_quality,
+                # NOTE: duration_seconds and talk_time are intentionally excluded
+                # from individual records. Individual values are NOT representative
+                # of keyword-level performance — use average_talk_time_seconds or
+                # keyword_call_quality for any duration/talk-time analysis.
                 'calls': [
                     {
                         'call_id': c.call_id,
                         'campaign_id': c.campaign_id,
                         'datetime': c.call_datetime.isoformat() if c.call_datetime else None,
-                        'duration_seconds': c.call_duration_seconds,
                         'outcome': c.call_outcome,
                         'gender': c.caller_gender,
                         'age': c.caller_age,
@@ -242,8 +260,6 @@ class CallFetcherMixin:
                         'tracking_source': c.tracking_source,
                         'source': c.source,
                         'ctm_account_id': c.ctm_account_id,
-                        'ring_time': c.ring_time,
-                        'talk_time': c.talk_time,
                         'is_first_call': c.is_first_call,
                         'agent_name': c.agent_name,
                         'city': c.city,
@@ -255,6 +271,93 @@ class CallFetcherMixin:
         except Exception as e:
             logger.error(f"Error fetching call data: {str(e)}")
             self.db.rollback()
+            return {}
+
+    def _fetch_keyword_call_quality(
+        self,
+        base_date_filter: list,
+        campaign_ids: Optional[List[int]],
+        duration_threshold: int,
+    ) -> Dict:
+        """
+        Aggregate call quality metrics by keyword and utm_content.
+
+        These are the best available proxies for ad copy intent when RSA
+        headline/description text is not populated in the ads_performance sync.
+
+        Returns a dict with two lists:
+          - by_keyword: top keywords ranked by avg talk time (min 3 calls)
+          - by_utm_content: utm_content variants ranked by avg talk time (min 3 calls)
+        """
+        try:
+            from sqlalchemy import case as sa_case
+
+            qualified_filter = [
+                *base_date_filter,
+                CallLevelData.direction == 'inbound',
+                CallLevelData.call_duration_seconds > duration_threshold,
+            ]
+
+            def _build_quality_rows(group_col, label_col_name: str, min_calls: int = 3) -> List[Dict]:
+                answered_expr = sa_case(
+                    (CallLevelData.call_outcome == 'answered', 1),
+                    else_=0,
+                )
+                five_min_expr = sa_case(
+                    (CallLevelData.talk_time >= 300, 1),
+                    else_=0,
+                )
+                q = (
+                    self.db.query(
+                        group_col.label('label'),
+                        func.count(CallLevelData.call_id).label('calls'),
+                        func.sum(answered_expr).label('answered'),
+                        func.sum(five_min_expr).label('five_min_plus'),
+                        func.avg(CallLevelData.talk_time).label('avg_talk_sec'),
+                        func.avg(CallLevelData.call_duration_seconds).label('avg_dur_sec'),
+                        func.avg(CallLevelData.likelihood).label('avg_likelihood'),
+                    )
+                    .filter(*qualified_filter, group_col.isnot(None), group_col != '')
+                )
+                if campaign_ids:
+                    q = q.filter(CallLevelData.campaign_id.in_(campaign_ids))
+                rows = (
+                    q.group_by(group_col)
+                    .having(func.count(CallLevelData.call_id) >= min_calls)
+                    .order_by(func.avg(CallLevelData.talk_time).desc().nullslast())
+                    .limit(25)
+                    .all()
+                )
+
+                result = []
+                for r in rows:
+                    calls = r.calls or 0
+                    answered = r.answered or 0
+                    five_min = r.five_min_plus or 0
+                    result.append({
+                        label_col_name: r.label,
+                        'calls': calls,
+                        'answer_rate_pct': round(answered / calls * 100, 1) if calls else 0,
+                        'pct_5min_plus': round(five_min / calls * 100, 1) if calls else 0,
+                        'avg_talk_sec': round(float(r.avg_talk_sec or 0)),
+                        'avg_duration_sec': round(float(r.avg_dur_sec or 0)),
+                        'avg_likelihood': round(float(r.avg_likelihood or 0), 1),
+                    })
+                return result
+
+            by_keyword = _build_quality_rows(CallLevelData.keyword, 'keyword')
+            by_utm = _build_quality_rows(CallLevelData.utm_content, 'utm_content')
+
+            return {
+                'note': (
+                    'RSA headline/description text is not available in the sync. '
+                    'Keyword and utm_content are the best proxies for ad copy intent.'
+                ),
+                'by_keyword': by_keyword,
+                'by_utm_content': by_utm,
+            }
+        except Exception as e:
+            logger.warning(f"Could not compute keyword_call_quality (non-blocking): {e}")
             return {}
 
     async def _fetch_aggregated_call_data(

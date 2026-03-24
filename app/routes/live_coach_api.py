@@ -6,17 +6,26 @@ Real-time AI coaching for intake reps during CTM calls.
 Flow:
   1. Rep opens /live-coach in browser → connects via WebSocket
   2. CTM fires /live-coach/webhook/call-start → we look up lead, notify rep
+     (fallback: rep's WS connect triggers CTM polling every 15s if webhook isn't configured)
   3. Browser streams PCM16 mic audio → OpenAI Realtime API → live transcription + coaching (<1s)
-  4. CTM live transcript polled every 3s (both sides, diarized)
-  5. Call ends → CTM fires post_back_url (/live-coach/webhook/transcription)
+  4. Call ends → CTM fires post_back_url (/live-coach/webhook/transcription)
        → CTM transcript polled → Claude post-call coaching card
-  6. CTM fires /live-coach/webhook/call-end → session UI closes
+  5. CTM fires /live-coach/webhook/call-end → session UI closes
 
 Configure in CTM:
-  - Call Start webhook: POST https://api.clarionlabs.ai/live-coach/webhook/call-start
-  - Call End webhook:   POST https://api.clarionlabs.ai/live-coach/webhook/call-end
-  - Call Setting → post_back_url: https://api.clarionlabs.ai/live-coach/webhook/transcription
+  - Call Start webhook: POST https://api.clarionlabs.ai/live-coach/webhook/call-start?secret=<CTM_WEBHOOK_SECRET>
+  - Call End webhook:   POST https://api.clarionlabs.ai/live-coach/webhook/call-end?secret=<CTM_WEBHOOK_SECRET>
+  - Call Setting → post_back_url: https://api.clarionlabs.ai/live-coach/webhook/transcription?secret=<CTM_WEBHOOK_SECRET>
   - Call Setting → Transcribe conversations: ON
+
+Polling fallback (when webhooks not configured):
+  - If CTM agent_id is resolved at WS connect: polls /calls?agent_id=X every 15s
+  - If CTM agent_id is NOT resolved: polls all in-progress calls every 15s, assigns any
+    unowned call to the connected rep. Works for single-rep setups without CTM email match.
+
+Testing without a live call:
+  - Send {"type": "manual_call_start", "caller_number": "<optional>"} over WS
+  - Creates a synthetic call and starts mic capture / Realtime session immediately
 """
 
 import asyncio
@@ -207,6 +216,7 @@ _active_realtime_sessions: Dict[str, "RealtimeSession"] = {}
 _active_caller_sessions: Dict[str, "RealtimeSession"] = {}
 
 _OPENAI_REALTIME_URL = "wss://api.openai.com/v1/realtime?model=gpt-4o-realtime-preview-2024-12-17"
+_AUDIO_QUEUE_MAX = 500  # Max buffered chunks before OpenAI WS connects (~100s of audio)
 
 
 class RealtimeSession:
@@ -223,7 +233,7 @@ class RealtimeSession:
         self._ws = None
         self._task: Optional[asyncio.Task] = None
         self._running = False
-        self._audio_queue: list = []  # Buffer chunks received before WS connects
+        self._audio_queue: list = []  # Buffer chunks received before WS connects (capped at _AUDIO_QUEUE_MAX)
         self._current_turn_deltas: list = []  # Accumulate deltas for current speech turn
 
     async def start(self):
@@ -242,22 +252,30 @@ class RealtimeSession:
             ) as ws:
                 self._ws = ws
 
-                # Transcription-only: no audio output, VAD handles turn detection
+                # Transcription-only session:
+                # - No audio output (modalities omitted — server default is audio+text, but we
+                #   suppress responses entirely via turn_detection so the model never generates)
+                # - VAD threshold 0.55: high enough to ignore ambient office noise / keyboard /
+                #   background chatter, low enough to catch a rep speaking at normal volume.
+                #   0.3 was too aggressive and triggered on any room noise.
+                # - silence_duration_ms 800 gives a natural pause before committing a turn
+                # - instructions: suppress response generation so we ONLY get transcription events
                 await ws.send(json.dumps({
                     "type": "session.update",
                     "session": {
                         "modalities": ["text"],
                         "input_audio_format": "pcm16",
                         "input_audio_transcription": {"model": "whisper-1"},
+                        "instructions": "Transcribe only. Do not generate any response text.",
                         "turn_detection": {
                             "type": "server_vad",
-                            "threshold": 0.5,
+                            "threshold": 0.55,
                             "prefix_padding_ms": 300,
-                            "silence_duration_ms": 500,
+                            "silence_duration_ms": 800,
                         },
                     },
                 }))
-                logger.info(f"[LiveCoach] Realtime session started for call {self.call_id}")
+                logger.info(f"[LiveCoach] Realtime session started for call {self.call_id} (speaker={self.speaker})")
 
                 # Flush any audio that arrived before the WS connected
                 if self._audio_queue:
@@ -278,6 +296,17 @@ class RealtimeSession:
             pass
         except Exception as e:
             logger.warning(f"[LiveCoach] Realtime session error for call {self.call_id}: {e}")
+            # Notify the rep so they know transcription is unavailable (silent failures are worst)
+            try:
+                await _redis_publish(self.rep_id, {
+                    "type": "realtime_status",
+                    "ctm_call_id": self.call_id,
+                    "speaker": self.speaker,
+                    "status": "error",
+                    "error": str(e),
+                })
+            except Exception:
+                pass
         finally:
             self._ws = None
             logger.info(f"[LiveCoach] Realtime session ended for call {self.call_id}")
@@ -285,11 +314,32 @@ class RealtimeSession:
     async def _handle_event(self, event: Dict[str, Any]):
         event_type = event.get("type", "")
 
-        if event_type == "conversation.item.input_audio_transcription.delta":
+        if event_type == "session.created":
+            # Connection confirmed — notify frontend so the rep knows transcription is live
+            logger.info(f"[LiveCoach] OpenAI Realtime session created for call {self.call_id} ({self.speaker})")
+            await _redis_publish(self.rep_id, {
+                "type": "realtime_status",
+                "ctm_call_id": self.call_id,
+                "speaker": self.speaker,
+                "status": "connected",
+            })
+
+        elif event_type == "conversation.item.input_audio_transcription.delta":
+            # Stream each delta immediately to the rep's transcript panel.
+            # This fires as soon as Whisper starts transcribing, WITHOUT waiting for
+            # VAD silence detection.  The frontend renders these as a live-updating
+            # "partial" line that gets replaced when the completed event arrives.
             delta = event.get("delta", "")
             if delta:
                 self._current_turn_deltas.append(delta)
-            # Do NOT publish to frontend — wait for completed event to send one clean line
+                partial_text = "".join(self._current_turn_deltas)
+                await _redis_publish(self.rep_id, {
+                    "type": "transcript_delta",
+                    "ctm_call_id": self.call_id,
+                    "speaker": self.speaker,
+                    "text": partial_text,
+                    "timestamp": datetime.utcnow().isoformat(),
+                })
 
         elif event_type == "conversation.item.input_audio_transcription.completed":
             transcript = event.get("transcript", "").strip()
@@ -302,13 +352,24 @@ class RealtimeSession:
             logger.info(f"[LiveCoach] Realtime turn complete ({self.speaker}) for call {self.call_id}: '{transcript[:80]}'")
             call_state = _active_calls.get(self.call_id)
             if call_state is None:
-                return
+                # Cross-ECS or lazy-init race: webhook registered call on a different task.
+                # Create a minimal stub so this transcript is not silently dropped.
+                call_state = {
+                    "rep_id": self.rep_id,
+                    "caller_number": "",
+                    "started_at": datetime.utcnow().isoformat(),
+                    "transcript_segments": [],
+                    "segment_count": 0,
+                    "lead_info": None,
+                }
+                _active_calls[self.call_id] = call_state
+                logger.warning(f"[LiveCoach] Created stub call_state for {self.call_id} ({self.speaker}) — webhook may have hit another ECS task")
             # Add one clean segment per completed turn (not per delta)
             call_state["transcript_segments"].append({"speaker": self.speaker, "text": transcript})
             if len(call_state["transcript_segments"]) > 200:
                 call_state["transcript_segments"] = call_state["transcript_segments"][-200:]
             call_state["segment_count"] += 1
-            # Send one clean line to the rep's transcript panel
+            # Send the finalized line — frontend replaces the partial delta line with this
             await _redis_publish(self.rep_id, {
                 "type": "transcript_chunk",
                 "ctm_call_id": self.call_id,
@@ -330,15 +391,32 @@ class RealtimeSession:
                     "timestamp": datetime.utcnow().isoformat(),
                 })
 
+        elif event_type == "response.created":
+            # The model started generating a text response — cancel it immediately.
+            # We only want transcription; responses waste tokens and add latency.
+            try:
+                await self._ws.send(json.dumps({"type": "response.cancel"}))
+            except Exception:
+                pass
+
         elif event_type == "error":
-            logger.warning(f"[LiveCoach] Realtime API error for call {self.call_id}: {event.get('error')}")
+            error_info = event.get("error", {})
+            logger.warning(f"[LiveCoach] Realtime API error for call {self.call_id}: {error_info}")
+            await _redis_publish(self.rep_id, {
+                "type": "realtime_status",
+                "ctm_call_id": self.call_id,
+                "speaker": self.speaker,
+                "status": "error",
+                "error": str(error_info.get("message", error_info)),
+            })
 
     async def send_audio(self, audio_b64: str):
         if not self._running:
             return
         if self._ws is None:
             # WS not connected yet — buffer the chunk and flush once connected
-            self._audio_queue.append(audio_b64)
+            if len(self._audio_queue) < _AUDIO_QUEUE_MAX:
+                self._audio_queue.append(audio_b64)
             return
         try:
             await self._ws.send(json.dumps({
@@ -445,13 +523,8 @@ async def _lookup_ctm_agent_id_by_email(email: str) -> Optional[str]:
     return None
 
 
-def _get_user_email(user_id: int) -> Optional[str]:
-    """Get a Clarion user's email from DB.
-
-    Falls back to UserEmailPreference (plain-text column) when User.email is
-    still encrypted — happens when PII_ENCRYPTION_KEY is absent from the ECS
-    task definition and decrypt_pii() returns raw ciphertext.
-    """
+def _get_user_email_blocking(user_id: int) -> Optional[str]:
+    """Sync DB lookup for user email — call via _get_user_email() to avoid blocking the event loop."""
     try:
         with SessionLocal() as db:
             user = db.query(User).filter(User.id == user_id).first()
@@ -480,6 +553,17 @@ def _get_user_email(user_id: int) -> Optional[str]:
     except Exception as e:
         logger.warning(f"[LiveCoach] DB email lookup failed for user {user_id}: {e}")
         return None
+
+
+async def _get_user_email(user_id: int) -> Optional[str]:
+    """Get a Clarion user's email from DB without blocking the event loop.
+
+    Falls back to UserEmailPreference (plain-text column) when User.email is
+    still encrypted — happens when PII_ENCRYPTION_KEY is absent from the ECS
+    task definition and decrypt_pii() returns raw ciphertext.
+    """
+    loop = asyncio.get_event_loop()
+    return await loop.run_in_executor(None, _get_user_email_blocking, user_id)
 
 
 # ─── Auth helper ─────────────────────────────────────────────────────────────
@@ -538,8 +622,19 @@ async def live_coach_ws(websocket: WebSocket, token: str = Query(...)):
 
     # Resolve email: SaaS tokens carry it in the payload (avoids PII-encrypted DB lookup).
     # Fall back to DB lookup for internal tokens that don't include email.
-    email = _get_email_from_token(token) or _get_user_email(user_id)
-    ctm_agent_id = await _lookup_ctm_agent_id_by_email(email) if email else None
+    email = _get_email_from_token(token) or await _get_user_email(user_id)
+
+    # Retry CTM agent_id lookup up to 3 times — CTM API can be momentarily slow.
+    ctm_agent_id = None
+    if email:
+        for attempt in range(3):
+            ctm_agent_id = await _lookup_ctm_agent_id_by_email(email)
+            if ctm_agent_id:
+                break
+            if attempt < 2:
+                logger.debug(f"[LiveCoach] CTM agent_id lookup attempt {attempt + 1} failed for {email}, retrying...")
+                await asyncio.sleep(2)
+
     if ctm_agent_id:
         _agent_to_rep[ctm_agent_id] = user_id
         # Store in Redis so other ECS tasks can route webhooks to this rep
@@ -553,7 +648,10 @@ async def live_coach_ws(websocket: WebSocket, token: str = Query(...)):
                 await r.aclose()
         logger.info(f"[LiveCoach] Rep {user_id} ({email}) mapped to CTM agent {ctm_agent_id}")
     else:
-        logger.warning(f"[LiveCoach] Rep {user_id} ({email}) not found in CTM")
+        logger.warning(
+            f"[LiveCoach] Rep {user_id} ({email}) not found in CTM after 3 attempts — "
+            f"falling back to account-wide call polling"
+        )
 
     # Catch up: send any active calls already in progress for this rep.
     # Snapshot the dict to avoid "dictionary changed size during iteration" if
@@ -568,10 +666,13 @@ async def live_coach_ws(websocket: WebSocket, token: str = Query(...)):
                 "started_at": state.get("started_at"),
             })
 
-    # Start polling CTM for this rep's active calls (covers outbound + inbound)
-    poll_task = None
+    # Start polling CTM for this rep's active calls.
+    # With agent_id: targeted poll (filtered to this rep's calls).
+    # Without agent_id: account-wide fallback poll (assigns any unowned call to this rep).
     if ctm_agent_id:
         poll_task = asyncio.create_task(_poll_rep_calls(user_id, ctm_agent_id))
+    else:
+        poll_task = asyncio.create_task(_poll_all_active_calls(user_id))
 
     # Subscribe to this rep's Redis pub/sub channel so events from any ECS task are delivered
     pubsub_task = asyncio.create_task(_ws_pubsub_task(user_id, websocket))
@@ -581,6 +682,9 @@ async def live_coach_ws(websocket: WebSocket, token: str = Query(...)):
             "type": "connected",
             "rep_id": user_id,
             "ctm_agent_id": ctm_agent_id,
+            "ctm_agent_resolved": ctm_agent_id is not None,
+            "polling_active": True,
+            "polling_mode": "targeted" if ctm_agent_id else "fallback",
         })
         while True:
             raw = await websocket.receive_text()
@@ -592,6 +696,21 @@ async def live_coach_ws(websocket: WebSocket, token: str = Query(...)):
                     call_id = msg.get("call_id", "")
                     audio_b64 = msg.get("audio", "")
                     if audio_b64 and call_id:
+                        # Lazy-init rep Realtime session on first audio chunk — handles the case
+                        # where the call-start webhook hit a different ECS task (session not yet
+                        # created here) or the poll hasn't fired yet (up to 15s delay).
+                        if call_id not in _active_realtime_sessions:
+                            if call_id not in _active_calls:
+                                _active_calls[call_id] = {
+                                    "rep_id": user_id,
+                                    "caller_number": "",
+                                    "started_at": datetime.utcnow().isoformat(),
+                                    "transcript_segments": [],
+                                    "segment_count": 0,
+                                    "lead_info": None,
+                                }
+                            asyncio.create_task(_start_realtime_session(call_id, user_id))
+                            logger.info(f"[LiveCoach] Rep Realtime session lazy-init for call {call_id}")
                         session = _active_realtime_sessions.get(call_id)
                         if session:
                             asyncio.create_task(session.send_audio(audio_b64))
@@ -601,6 +720,15 @@ async def live_coach_ws(websocket: WebSocket, token: str = Query(...)):
                     if audio_b64 and call_id:
                         # Lazy-init caller Realtime session on first audio chunk
                         if call_id not in _active_caller_sessions:
+                            if call_id not in _active_calls:
+                                _active_calls[call_id] = {
+                                    "rep_id": user_id,
+                                    "caller_number": "",
+                                    "started_at": datetime.utcnow().isoformat(),
+                                    "transcript_segments": [],
+                                    "segment_count": 0,
+                                    "lead_info": None,
+                                }
                             caller_session = RealtimeSession(call_id, user_id, speaker="caller")
                             _active_caller_sessions[call_id] = caller_session
                             asyncio.create_task(caller_session.start())
@@ -608,6 +736,46 @@ async def live_coach_ws(websocket: WebSocket, token: str = Query(...)):
                         session = _active_caller_sessions.get(call_id)
                         if session:
                             asyncio.create_task(session.send_audio(audio_b64))
+                elif msg.get("type") == "manual_call_start":
+                    # Test mode: synthesize a call to validate the audio→transcript pipeline
+                    # without needing a live CTM call or configured webhook.
+                    import uuid as _uuid
+                    test_call_id = f"manual-{_uuid.uuid4().hex[:8]}"
+                    caller_number = msg.get("caller_number", "")
+                    lead_info = _lookup_lead(caller_number) if caller_number else None
+                    started_at = datetime.utcnow().isoformat()
+                    _active_calls[test_call_id] = {
+                        "caller_number": caller_number,
+                        "tracking_number": "",
+                        "lead_info": lead_info,
+                        "transcript_segments": [],
+                        "started_at": started_at,
+                        "segment_count": 0,
+                        "rep_id": user_id,
+                    }
+                    await websocket.send_json({
+                        "type": "call_started",
+                        "ctm_call_id": test_call_id,
+                        "caller_number": caller_number,
+                        "lead": lead_info,
+                        "started_at": started_at,
+                        "test_mode": True,
+                    })
+                    asyncio.create_task(_start_realtime_session(test_call_id, user_id))
+                    logger.info(f"[LiveCoach] Manual test call started: {test_call_id} for rep {user_id}")
+                elif msg.get("type") == "manual_call_end":
+                    # End a manual test call
+                    call_id = msg.get("call_id", "")
+                    if call_id and call_id in _active_calls:
+                        call_state = _active_calls.pop(call_id, {})
+                        asyncio.create_task(_stop_realtime_session(call_id))
+                        await websocket.send_json({
+                            "type": "call_ended",
+                            "ctm_call_id": call_id,
+                            "duration_seconds": 0,
+                            "total_segments": len(call_state.get("transcript_segments", [])),
+                        })
+                        logger.info(f"[LiveCoach] Manual test call ended: {call_id} for rep {user_id}")
             except json.JSONDecodeError:
                 pass
     except WebSocketDisconnect:
@@ -621,15 +789,9 @@ async def live_coach_ws(websocket: WebSocket, token: str = Query(...)):
         await coach_manager.disconnect(websocket, user_id)
         if ctm_agent_id and _agent_to_rep.get(ctm_agent_id) == user_id:
             _agent_to_rep.pop(ctm_agent_id, None)
-            # Remove from Redis so other tasks stop routing to this rep
-            r = await _get_aioredis()
-            if r:
-                try:
-                    await r.delete(f"live_coach:active_rep:{ctm_agent_id}")
-                except Exception:
-                    pass
-                finally:
-                    await r.aclose()
+            # Keep the Redis key alive at its natural TTL so that the CTM post-call
+            # postback (which fires 10-60s after hang-up) can still resolve rep_id
+            # even after the WS disconnects. The key expires on its own after 2 hours.
 
 
 
@@ -680,6 +842,15 @@ async def _poll_rep_calls(rep_id: int, ctm_agent_id: str):
                             "rep_id": rep_id,
                             "rep_display_name": rep_display_name,
                         }
+                        # Persist call→rep in Redis so any ECS task can resolve it
+                        r_poll = await _get_aioredis()
+                        if r_poll:
+                            try:
+                                await r_poll.setex(f"live_coach:call_rep:{call_id}", _ACTIVE_REP_TTL, str(rep_id))
+                            except Exception as e:
+                                logger.warning(f"[LiveCoach] Redis call_rep store failed for {call_id}: {e}")
+                            finally:
+                                await r_poll.aclose()
                         await _redis_publish(rep_id, {
                             "type": "call_started",
                             "ctm_call_id": call_id,
@@ -695,10 +866,87 @@ async def _poll_rep_calls(rep_id: int, ctm_agent_id: str):
 
                     seen_calls.add(call_id)
 
+                # Prune seen_calls to only in-progress calls so the set stays bounded
+                seen_calls &= active_ids
+
             except asyncio.CancelledError:
                 raise
             except Exception as e:
                 logger.warning(f"[LiveCoach] Poll error for rep {rep_id}: {e}")
+    except asyncio.CancelledError:
+        pass
+
+
+async def _poll_all_active_calls(rep_id: int):
+    """
+    Fallback poll used when CTM agent_id could not be resolved at WS connect time.
+    Polls all in-progress calls for the account every 15s and assigns any unowned
+    call to this rep.  Works for single-rep setups and for cases where the rep's
+    Clarion email doesn't match their CTM user email.
+    """
+    seen_calls: set = set()
+    try:
+        while True:
+            await asyncio.sleep(15)
+            try:
+                async with httpx.AsyncClient(timeout=5) as client:
+                    resp = await client.get(
+                        f"https://api.calltrackingmetrics.com/api/v1/accounts/{_CTM_ACCOUNT_ID}/calls",
+                        headers={"Authorization": f"Basic {_CTM_AUTH}"},
+                        params={"per_page": 10},
+                    )
+                    calls = resp.json().get("calls", [])
+
+                active_ids = set()
+                for call in calls:
+                    if call.get("status") != "in progress":
+                        continue
+                    call_id = str(call["id"])
+                    active_ids.add(call_id)
+
+                    if call_id not in seen_calls and call_id not in _active_calls:
+                        # New untracked call — assign to this rep
+                        caller_number = call.get("caller_number", "")
+                        lead_info = _lookup_lead(caller_number)
+                        started_at = datetime.utcnow().isoformat()
+                        _active_calls[call_id] = {
+                            "caller_number": caller_number,
+                            "tracking_number": call.get("tracking_number", ""),
+                            "lead_info": lead_info,
+                            "transcript_segments": [],
+                            "started_at": started_at,
+                            "segment_count": 0,
+                            "rep_id": rep_id,
+                        }
+                        r_poll = await _get_aioredis()
+                        if r_poll:
+                            try:
+                                await r_poll.setex(f"live_coach:call_rep:{call_id}", _ACTIVE_REP_TTL, str(rep_id))
+                            except Exception as e:
+                                logger.warning(f"[LiveCoach] Redis call_rep store failed for {call_id}: {e}")
+                            finally:
+                                await r_poll.aclose()
+                        await _redis_publish(rep_id, {
+                            "type": "call_started",
+                            "ctm_call_id": call_id,
+                            "caller_number": caller_number,
+                            "lead": lead_info,
+                            "started_at": started_at,
+                            "direction": call.get("direction", ""),
+                        })
+                        asyncio.create_task(_start_realtime_session(call_id, rep_id))
+                        logger.info(f"[LiveCoach] Fallback poll detected call {call_id} for rep {rep_id}")
+                    elif call_id in _active_calls:
+                        _active_calls[call_id]["rep_id"] = rep_id
+
+                    seen_calls.add(call_id)
+
+                seen_calls &= active_ids
+
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.warning(f"[LiveCoach] Fallback poll error for rep {rep_id}: {e}")
     except asyncio.CancelledError:
         pass
 
@@ -719,6 +967,11 @@ async def webhook_call_start(request: Request, _auth: str = Depends(verify_ctm_w
 
         ctm_agent_id = str(payload.get("agent_id", payload.get("user_id", ""))).strip()
         logger.info(f"[LiveCoach] Call start: id={ctm_call_id} caller={caller_number} agent_id='{ctm_agent_id}'")
+
+        # If the poll task already registered this call, skip — rep already got call_started
+        if ctm_call_id in _active_calls:
+            logger.debug(f"[LiveCoach] Call {ctm_call_id} already tracked (poll detected first) — skipping duplicate start")
+            return {"status": "ok"}
 
         lead_info = _lookup_lead(caller_number)
         started_at = datetime.utcnow().isoformat()
@@ -758,6 +1011,15 @@ async def _resolve_and_notify_call(
         _active_calls[ctm_call_id]["rep_id"] = rep_id
         if agent_name:
             _active_calls[ctm_call_id]["rep_display_name"] = agent_name
+        # Persist call→rep in Redis so any ECS task can resolve it (postback, call-end)
+        r = await _get_aioredis()
+        if r:
+            try:
+                await r.setex(f"live_coach:call_rep:{ctm_call_id}", _ACTIVE_REP_TTL, str(rep_id))
+            except Exception as e:
+                logger.warning(f"[LiveCoach] Redis call_rep store failed for {ctm_call_id}: {e}")
+            finally:
+                await r.aclose()
         await _redis_publish(rep_id, {
             "type": "call_started",
             "ctm_call_id": ctm_call_id,
@@ -814,7 +1076,7 @@ async def _resolve_and_notify_call(
 async def _fetch_ctm_call_agent_id(ctm_call_id: str) -> tuple[Optional[str], str]:
     """Fetch a call record from CTM API and return (agent_id, agent_display_name)."""
     try:
-        async with httpx.AsyncClient(timeout=15) as client:
+        async with httpx.AsyncClient(timeout=5) as client:
             resp = await client.get(
                 f"https://api.calltrackingmetrics.com/api/v1/accounts/{_CTM_ACCOUNT_ID}/calls/{ctm_call_id}",
                 headers={"Authorization": f"Basic {_CTM_AUTH}"},
@@ -834,7 +1096,7 @@ async def _fetch_ctm_call_agent_id(ctm_call_id: str) -> tuple[Optional[str], str
 
 
 @router.post("/webhook/transcription")
-async def webhook_transcription(request: Request):
+async def webhook_transcription(request: Request, _auth: str = Depends(verify_ctm_webhook)):
     """
     Two modes:
     1. CTM post_back_url (post-call): payload has 'call' key with JSON string.
@@ -872,7 +1134,7 @@ async def _handle_ctm_postback(payload: Dict[str, Any]):
             logger.info(f"[LiveCoach] Skipping {ctm_call_id}: no audio or talk_time={talk_time}s")
             return {"status": "ok", "skipped": f"talk_time={talk_time}"}
 
-        # Resolve rep: try agent_id from call record first, then active_calls
+        # Resolve rep: in-memory → Redis call_rep → Redis active_rep
         ctm_agent_id = call_data.get("agent_id")
         if not ctm_agent_id and isinstance(call_data.get("agent"), dict):
             ctm_agent_id = call_data["agent"].get("id")
@@ -880,6 +1142,22 @@ async def _handle_ctm_postback(payload: Dict[str, Any]):
         rep_id = _agent_to_rep.get(ctm_agent_id) if ctm_agent_id else None
         if not rep_id:
             rep_id = _active_calls.get(ctm_call_id, {}).get("rep_id")
+        if not rep_id:
+            # Cross-ECS fallback: check Redis keys written by any task
+            r_post = await _get_aioredis()
+            if r_post:
+                try:
+                    val = await r_post.get(f"live_coach:call_rep:{ctm_call_id}")
+                    if val:
+                        rep_id = int(val)
+                    elif ctm_agent_id:
+                        val = await r_post.get(f"live_coach:active_rep:{ctm_agent_id}")
+                        if val:
+                            rep_id = int(val)
+                except Exception as e:
+                    logger.warning(f"[LiveCoach] Redis rep lookup failed in postback for {ctm_call_id}: {e}")
+                finally:
+                    await r_post.aclose()
 
         if not rep_id:
             logger.info(f"[LiveCoach] No connected rep for call {ctm_call_id} (agent {ctm_agent_id}) — skipping coaching")
@@ -892,8 +1170,10 @@ async def _handle_ctm_postback(payload: Dict[str, Any]):
             "message": "Transcribing call... coaching card coming shortly.",
         })
 
+        # Grab cached lead_info before _active_calls is potentially popped by call-end
+        cached_lead_info = _active_calls.get(ctm_call_id, {}).get("lead_info")
         asyncio.create_task(
-            _transcribe_and_coach_recording(ctm_call_id, rep_id, call_data)
+            _transcribe_and_coach_recording(ctm_call_id, rep_id, call_data, lead_info=cached_lead_info)
         )
         return {"status": "ok", "processing": True}
 
@@ -937,8 +1217,8 @@ async def _handle_realtime_chunk(payload: Dict[str, Any]):
 
         segment = {"speaker": speaker, "text": transcript_text}
         call_state["transcript_segments"].append(segment)
-        if len(call_state["transcript_segments"]) > 500:
-            call_state["transcript_segments"] = call_state["transcript_segments"][-500:]
+        if len(call_state["transcript_segments"]) > 200:
+            call_state["transcript_segments"] = call_state["transcript_segments"][-200:]
 
         rep_id = call_state.get("rep_id")
 
@@ -987,6 +1267,7 @@ async def _transcribe_and_coach_recording(
     ctm_call_id: str,
     rep_id: int,
     call_data: Dict[str, Any],
+    lead_info: Optional[Dict[str, Any]] = None,
 ):
     """
     Poll CTM's transcription endpoint (already running on their side) until data appears,
@@ -1064,8 +1345,8 @@ async def _transcribe_and_coach_recording(
             "talk_time": call_data.get("talk_time", 0),
         })
 
-        # Generate post-call coaching
-        lead_info = _lookup_lead(call_data.get("caller_number", ""))
+        # Generate post-call coaching — use cached lead_info if available (avoids redundant DB query)
+        lead_info = lead_info or _lookup_lead(call_data.get("caller_number", ""))
         coaching = await _generate_coaching(transcript_segments=segments, lead_info=lead_info)
 
         if coaching:
@@ -1136,76 +1417,62 @@ async def webhook_call_end(request: Request, _auth: str = Depends(verify_ctm_web
         return {"status": "error", "message": str(e)}
 
 
-# ─── Status Endpoint ──────────────────────────────────────────────────────────
+# ─── Debug Endpoint ───────────────────────────────────────────────────────────
 
 
-@router.get("/diag")
-async def live_coach_diag(token: str = Query(...)):
+@router.get("/debug")
+async def live_coach_debug(token: str = Query(...)):
     """
-    Authenticated diagnostic — tests the full resolution chain for the calling rep.
-    Requires a valid JWT. Returns email, CTM lookup result, Redis state, and outbound
-    connectivity so we can pinpoint where the agent_id resolution is breaking in ECS.
+    Full internal state dump for diagnosing transcript / call detection issues.
+    Requires a valid JWT.
     """
-    user_id = _get_user_id_from_token(token)
-    if not user_id:
+    if not _get_user_id_from_token(token):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
-    email = _get_user_email(user_id)
-
-    # Test CTM outbound HTTP directly
-    ctm_result = None
-    ctm_error = None
-    try:
-        async with httpx.AsyncClient(timeout=8) as client:
-            resp = await client.get(
-                f"https://api.calltrackingmetrics.com/api/v1/accounts/{_CTM_ACCOUNT_ID}/users",
-                headers={"Authorization": f"Basic {_CTM_AUTH}"},
-                params={"page": 1},
-            )
-            ctm_result = {"status_code": resp.status_code, "total_pages": resp.json().get("total_pages"), "user_count_p1": len(resp.json().get("users", []))}
-    except Exception as e:
-        ctm_error = f"{type(e).__name__}: {e}"
-
-    # Test full email→agent_id lookup (uses all pages)
-    ctm_agent_id = await _lookup_ctm_agent_id_by_email(email) if email else None
-
-    # Redis check
-    r = await _get_aioredis()
+    r = _get_redis()
     redis_ok = False
-    redis_active_rep_key = None
     if r:
         try:
-            await r.ping()
+            r.ping()
             redis_ok = True
-            if ctm_agent_id:
-                redis_active_rep_key = await r.get(f"live_coach:active_rep:{ctm_agent_id}")
         except Exception:
             pass
-        finally:
-            await r.aclose()
 
     return {
-        "user_id": user_id,
-        "email": email,
-        "ctm_auth_configured": bool(_CTM_AUTH),
-        "ctm_account_id": _CTM_ACCOUNT_ID,
-        "ctm_outbound_test": ctm_result,
-        "ctm_outbound_error": ctm_error,
-        "ctm_agent_id": ctm_agent_id,
-        "in_agent_map": ctm_agent_id in _agent_to_rep if ctm_agent_id else False,
+        "connected_reps": list(coach_manager.connections.keys()),
+        "agent_to_rep": dict(_agent_to_rep),
+        "active_calls": {
+            cid: {
+                "rep_id": s.get("rep_id"),
+                "caller_number": s.get("caller_number"),
+                "started_at": s.get("started_at"),
+                "segment_count": s.get("segment_count", 0),
+                "has_realtime_session": cid in _active_realtime_sessions,
+                "has_caller_session": cid in _active_caller_sessions,
+                "lead_name": (s.get("lead_info") or {}).get("name"),
+            }
+            for cid, s in _active_calls.items()
+        },
+        "active_realtime_sessions": list(_active_realtime_sessions.keys()),
+        "active_caller_sessions": list(_active_caller_sessions.keys()),
         "redis_ok": redis_ok,
-        "redis_active_rep_key": redis_active_rep_key,
+        "openai_key_set": bool(settings.OPENAI_API_KEY),
+        "ctm_account_id": _CTM_ACCOUNT_ID,
+        "ctm_auth_set": bool(_CTM_AUTH),
     }
 
 
+# ─── Status Endpoint ──────────────────────────────────────────────────────────
+
+
 @router.get("/status")
-async def live_coach_status():
-    """Health check — shows active reps and calls."""
+async def live_coach_status(token: str = Query(...)):
+    """Health check — shows active reps and calls. Requires a valid JWT."""
+    if not _get_user_id_from_token(token):
+        raise HTTPException(status_code=401, detail="Unauthorized")
     return {
         "active_reps": coach_manager.active_rep_count(),
         "active_calls": len(_active_calls),
-        # agent_ids of connected reps — used by test script to auto-route test calls
-        "connected_agent_ids": list(_agent_to_rep.keys()),
         "calls": [
             {
                 "ctm_call_id": cid,
@@ -1235,7 +1502,7 @@ async def ctm_phone_access(token: str = Query(...)):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
     # Look up the rep's CTM agent_id so the softphone is scoped to them
-    email = _get_user_email(user_id)
+    email = await _get_user_email(user_id)
     ctm_agent_id = await _lookup_ctm_agent_id_by_email(email) if email else None
     if ctm_agent_id:
         logger.info(f"[LiveCoach] ctm-phone-access for user {user_id} ({email}) → agent {ctm_agent_id}")
