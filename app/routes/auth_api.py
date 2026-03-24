@@ -9,8 +9,9 @@ from sqlalchemy.orm import Session
 from loguru import logger
 
 from app.db.session import get_db
-from app.models.sqlalchemy_models import User, FacilityService
+from app.models.sqlalchemy_models import User, FacilityService, OrganizationMember
 from app.core.pii_encryption import compute_pii_hash
+from app.core.tenant import TenantContext, get_tenant_context
 
 from app.core.saas_security import (
     verify_password as verify_saas_password,
@@ -321,6 +322,25 @@ async def login(
                             break
                     except Exception:
                         continue
+
+        # Production backfill: users created without email_hash (NULL) can still log in.
+        # Scans only users with NULL email_hash, compares decrypted email directly
+        # (EncryptedString auto-decrypts on access), then backfills the hash so future
+        # logins use the fast hash path. Safe: password still verified below.
+        if user is None and email_hash is not None:
+            login_email = credentials.email.strip().lower()
+            null_hash_users = db.query(User).filter(User.email_hash == None).all()
+            for candidate in null_hash_users:
+                try:
+                    # candidate.email is already plaintext (EncryptedString auto-decrypts)
+                    stored = (candidate.email or "").strip().lower()
+                    if stored == login_email:
+                        user = candidate
+                        user.email_hash = email_hash  # backfill so next login is fast
+                        logger.info(f"Backfilled email_hash for user_id={candidate.id}")
+                        break
+                except Exception:
+                    continue
 
         if user:
             user_type = getattr(user, 'user_type', 'internal')
@@ -1167,7 +1187,7 @@ def require_admin(current_user: User = Depends(get_current_active_user)) -> User
 @router.post("/reps", response_model=RepAccountResponse, status_code=status.HTTP_201_CREATED)
 async def create_rep_account(
     rep_data: CreateRepAccount,
-    current_user: User = Depends(require_admin),
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db)
 ):
     """
@@ -1175,6 +1195,9 @@ async def create_rep_account(
 
     Rep accounts can only access the Auto-Dialer page.
     """
+    if ctx.membership.role not in ('admin', 'owner'):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required")
+
     try:
         # Check if email already exists (via hash)
         rep_email_hash = compute_pii_hash(rep_data.email, "email")
@@ -1196,12 +1219,21 @@ async def create_rep_account(
             role='rep',  # Rep role - only sees Auto-Dialer
             email_hash=rep_email_hash,
         )
-
         db.add(new_rep)
+        db.flush()  # Get new_rep.id before creating membership
+
+        # Add rep to the admin's organization so tenant context resolves
+        membership = OrganizationMember(
+            organization_id=ctx.org_id,
+            user_id=new_rep.id,
+            role='member',
+            status='active',
+        )
+        db.add(membership)
         db.commit()
         db.refresh(new_rep)
 
-        logger.info(f"Rep account created: ID={new_rep.id} by admin ID={current_user.id}")
+        logger.info(f"Rep account created: ID={new_rep.id} by admin ID={ctx.user.id} for org={ctx.org_id}")
 
         return RepAccountResponse(
             id=new_rep.id,
