@@ -40,6 +40,11 @@ class User(Base):
     # Tokens issued before this time are invalid (set on password change/reset)
     tokens_invalidated_at = Column(DateTime, nullable=True)
 
+    # GDPR/CCPA deletion fields
+    deletion_requested_at = Column(DateTime, nullable=True)
+    deletion_scheduled_for = Column(DateTime, nullable=True, index=True)
+    deletion_status = Column(String(20), nullable=True)  # pending, cancelled, completed, anonymized
+
     # HMAC-SHA256 hash for email lookup (replaces plaintext email in WHERE clauses)
     email_hash = Column(String(64), nullable=True, unique=True, index=True)
 
@@ -304,6 +309,11 @@ class CRMEnhancement(Base):
     live_vob_wellness_haven = Column(Boolean, default=False)
     live_vob_flagler = Column(Boolean, default=False)
     live_vob_prism = Column(Boolean, default=False)
+
+    # Multi-org facility flags (replaces hardcoded live_vob_* / admit_alert_* booleans)
+    facility_vob_flags = Column(JSONB, default=dict, server_default='{}')
+    facility_admit_alerts = Column(JSONB, default=dict, server_default='{}')
+
     assessment_status = Column(String(50))
 
     # Financials
@@ -2961,6 +2971,10 @@ class BenEligibilityCheck(Base):
     pbm_phone = Column(String(50), nullable=True)
     pbm_member_id = Column(String(100), nullable=True)
     drug_formulary_number = Column(String(100), nullable=True)
+
+    # Administered by (BlueCard / delegated plan administrator)
+    administered_by_name = Column(String(255), nullable=True)
+    administered_by_id = Column(String(50), nullable=True)
 
     # Carve-outs
     mh_carveout_name = Column(String(255), nullable=True)

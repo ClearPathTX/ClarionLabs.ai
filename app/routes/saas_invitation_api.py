@@ -5,7 +5,7 @@ Endpoints for inviting team members, managing invitations, and member roles.
 """
 from typing import Optional, List
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, EmailStr, Field
 from loguru import logger
 from sqlalchemy.orm import Session
@@ -17,6 +17,7 @@ from app.models.sqlalchemy_models import (
 from app.core.tenant import TenantContext, get_tenant_context
 from app.core.feature_gate import require_admin_role
 from app.services import invitation_service
+from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
 from app.services.email_service import email_service
 
 router = APIRouter(prefix="/saas", tags=["SaaS Team"])
@@ -66,6 +67,7 @@ class MemberRoleUpdateRequest(BaseModel):
 @router.post("/invitations", response_model=InvitationResponse)
 async def create_invitation(
     request: InvitationCreateRequest,
+    http_request: Request,
     ctx: TenantContext = Depends(require_admin_role),
     db: Session = Depends(get_db),
 ):
@@ -80,6 +82,9 @@ async def create_invitation(
             role=request.role,
             invited_by_user_id=ctx.user.id,
         )
+        log_audit(db, ctx.org_id, ctx.user.id, ACTION_CREATE, "invitation",
+                  resource_id=invitation.id, ip_address=get_client_ip(http_request),
+                  changes={"email": "***", "role": request.role})
         db.commit()
 
         # Send invitation email
@@ -143,6 +148,7 @@ async def list_invitations(
 @router.delete("/invitations/{invitation_id}")
 async def revoke_invitation(
     invitation_id: str,
+    request: Request,
     ctx: TenantContext = Depends(require_admin_role),
     db: Session = Depends(get_db),
 ):
@@ -155,6 +161,8 @@ async def revoke_invitation(
             invitation_id=invitation_id,
             org_id=ctx.organization.id,
         )
+        log_audit(db, ctx.org_id, ctx.user.id, ACTION_DELETE, "invitation",
+                  resource_id=invitation_id, ip_address=get_client_ip(request))
         db.commit()
         return {"status": "revoked"}
     except ValueError as e:
@@ -243,6 +251,7 @@ async def list_members(
 async def update_member_role(
     member_id: str,
     request: MemberRoleUpdateRequest,
+    http_request: Request,
     ctx: TenantContext = Depends(require_admin_role),
     db: Session = Depends(get_db),
 ):
@@ -275,7 +284,11 @@ async def update_member_role(
         if owner_count <= 1:
             raise HTTPException(status_code=400, detail="Cannot change role of the last owner")
 
+    old_role = member.role
     member.role = request.role
+    log_audit(db, ctx.org_id, ctx.user.id, ACTION_UPDATE, "member_role",
+              resource_id=str(member_id), ip_address=get_client_ip(http_request),
+              changes={"old_role": old_role, "new_role": request.role, "target_user_id": member.user_id})
     db.commit()
 
     return {"status": "updated", "role": request.role}
@@ -284,6 +297,7 @@ async def update_member_role(
 @router.delete("/members/{member_id}")
 async def remove_member(
     member_id: str,
+    request: Request,
     ctx: TenantContext = Depends(require_admin_role),
     db: Session = Depends(get_db),
 ):
@@ -311,6 +325,9 @@ async def remove_member(
         if owner_count <= 1:
             raise HTTPException(status_code=400, detail="Cannot remove the last owner")
 
+    log_audit(db, ctx.org_id, ctx.user.id, ACTION_DELETE, "member",
+              resource_id=str(member_id), ip_address=get_client_ip(request),
+              changes={"target_user_id": member.user_id, "target_role": member.role})
     member.status = 'removed'
     db.commit()
 

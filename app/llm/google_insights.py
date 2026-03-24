@@ -1342,17 +1342,61 @@ search_term_analysis
             logger.info(f"[DataBudget] {len(_truncation_warnings)} truncation warning(s) injected into context")
 
         # 12b. Build system prompt
+        # Check data freshness first so latest_data_date is available for the no-data warning
+        data_freshness = self._get_google_data_freshness(
+            campaign_ids=effective_campaign_ids if effective_campaign_ids else None,
+            customer_ids=effective_customer_ids if effective_customer_ids else None,
+        )
+        data_age_hours = data_freshness.get("data_age_hours") or 0
+
+        # Hard block: data older than 30 days
+        if data_age_hours >= 720:
+            days_old = round(data_age_hours / 24)
+            return {
+                "response": (
+                    f"⚠️ **Data Too Stale to Answer Reliably**\n\n"
+                    f"The Google Ads data for the requested account(s) is **{days_old} days old** "
+                    f"(last synced: {data_freshness.get('latest_data_date', 'unknown')}).\n\n"
+                    f"Answering this question with {days_old}-day-old data would likely produce "
+                    f"misleading recommendations. Please contact support to trigger a data sync "
+                    f"before using the AI Analyst for this account."
+                ),
+                "needs_clarification": False,
+                "clarification": None,
+                "data_summary": {
+                    "data_freshness": data_freshness,
+                    "data_blocked": True,
+                    "block_reason": f"Data is {days_old} days old (threshold: 30 days)",
+                },
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+
         campaign_perf = comprehensive_data.get("campaign_performance", [])
-        smart_system_prompt = MARKETING_ANALYST_SYSTEM_PROMPT
         if not campaign_perf:
-            smart_system_prompt += (
-                f"\n\n## ⚠️ NO DATA AVAILABLE FOR THIS DATE RANGE — MANDATORY\n"
-                f"No campaign performance records were found for {start_date_dt} to {end_date_dt}.\n"
-                f"You MUST NOT report $0.00 spend or any zeroed metrics.\n"
-                f"Instead, tell the user that data for this period is not yet available.\n"
-                f"Explain that Google Ads data typically syncs within a few hours after the day ends.\n"
-                f"Suggest they check back later or ask about a confirmed past date range."
-            )
+            latest_data_date = data_freshness.get("latest_data_date", "unknown")
+            return {
+                "response": (
+                    f"No Google Ads data is available for {start_date_dt} to {end_date_dt} — "
+                    f"the database has no records for that date range yet.\n\n"
+                    f"**Most recent data available:** {latest_data_date}\n\n"
+                    f"This is a sync delay, not zero activity. Google Ads data is synced by a "
+                    f"background job that runs on weekdays — weekend dates (Sat/Sun) and very "
+                    f"recent dates may not appear until the next sync runs.\n\n"
+                    f"Try asking about **{latest_data_date}** instead, or check back later today."
+                ),
+                "needs_clarification": False,
+                "clarification": None,
+                "data_summary": {
+                    "campaigns_analyzed": 0,
+                    "date_range": {"start": str(start_date_dt), "end": str(end_date_dt)},
+                    "latest_data_date": latest_data_date,
+                    "data_freshness": data_freshness,
+                    "no_data_reason": "sync_gap",
+                },
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+
+        smart_system_prompt = MARKETING_ANALYST_SYSTEM_PROMPT
         smart_system_prompt += (
             "\n\n## ⚠️ KEYWORD STATUS RULES — MANDATORY\n"
             "Each keyword in the data includes a [STATUS] tag: ENABLED, PAUSED, or REMOVED.\n"
@@ -1383,35 +1427,7 @@ RULE: When asked "what's running" or "what's active", say "{len(enabled)} active
 Do NOT say "{len(campaign_perf)} campaigns" as if all are running.
 You MAY mention the {len(paused)} paused campaigns separately as context."""
 
-        # 12c. Check data freshness
-        data_freshness = self._get_google_data_freshness(
-            campaign_ids=effective_campaign_ids if effective_campaign_ids else None,
-            customer_ids=effective_customer_ids if effective_customer_ids else None,
-        )
-        data_age_hours = data_freshness.get("data_age_hours") or 0
-
-        # Hard block: data older than 30 days
-        if data_age_hours >= 720:
-            days_old = round(data_age_hours / 24)
-            return {
-                "response": (
-                    f"⚠️ **Data Too Stale to Answer Reliably**\n\n"
-                    f"The Google Ads data for the requested account(s) is **{days_old} days old** "
-                    f"(last synced: {data_freshness.get('latest_data_date', 'unknown')}).\n\n"
-                    f"Answering this question with {days_old}-day-old data would likely produce "
-                    f"misleading recommendations. Please contact support to trigger a data sync "
-                    f"before using the AI Analyst for this account."
-                ),
-                "needs_clarification": False,
-                "clarification": None,
-                "data_summary": {
-                    "data_freshness": data_freshness,
-                    "data_blocked": True,
-                    "block_reason": f"Data is {days_old} days old (threshold: 30 days)",
-                },
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-            }
-
+        # 12c. Freshness warning (hard block already handled above)
         global_freshness_warning = data_freshness.get("freshness_warning")
         if global_freshness_warning:
             days_old = round(data_age_hours / 24)

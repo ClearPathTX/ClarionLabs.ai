@@ -179,14 +179,28 @@ export const LeadDetailSalesforce = () => {
   }, [leadId, lead])
 
   const handleVobToggle = useCallback(async (facilityKey: string, checked: boolean) => {
-    const fieldKey = `live_vob_${facilityKey}` as keyof LeadUpdateRequest
-    await handleFieldSave(fieldKey, checked)
-  }, [handleFieldSave])
+    if (!leadId || !lead) return
+    try {
+      const updatedLead = await crmApi.updateLeadStatus(parseInt(leadId), {
+        facility_vob_flags: { [facilityKey]: checked }
+      } as any)
+      setLead(updatedLead)
+    } catch (err) {
+      console.error('Failed to update VOB toggle:', err)
+    }
+  }, [leadId, lead])
 
   const handleAdmitAlertToggle = useCallback(async (facilityKey: string, checked: boolean) => {
-    const fieldKey = `admit_alert_${facilityKey}` as keyof LeadUpdateRequest
-    await handleFieldSave(fieldKey, checked)
-  }, [handleFieldSave])
+    if (!leadId || !lead) return
+    try {
+      const updatedLead = await crmApi.updateLeadStatus(parseInt(leadId), {
+        facility_admit_alerts: { [facilityKey]: checked }
+      } as any)
+      setLead(updatedLead)
+    } catch (err) {
+      console.error('Failed to update Admit Alert toggle:', err)
+    }
+  }, [leadId, lead])
 
   if (isLoading) {
     return (
@@ -210,19 +224,33 @@ export const LeadDetailSalesforce = () => {
     )
   }
 
-  // Build VOB facilities list
-  const vobFacilities = FACILITIES.map(f => ({
-    key: f.key,
-    label: f.label,
-    checked: Boolean(lead[`live_vob_${f.key}` as keyof LeadDetail])
-  }))
+  // Build VOB facilities list — prefer JSONB, fall back to legacy boolean columns
+  const vobFlags = lead.facility_vob_flags as Record<string, boolean> | null | undefined
+  const vobFacilities = vobFlags
+    ? Object.entries(vobFlags).map(([key, checked]) => ({
+        key,
+        label: FACILITIES.find(f => f.key === key)?.label || key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()),
+        checked: Boolean(checked),
+      }))
+    : FACILITIES.map(f => ({
+        key: f.key,
+        label: f.label,
+        checked: Boolean(lead[`live_vob_${f.key}` as keyof LeadDetail]),
+      }))
 
-  // Build Admit Alert facilities list
-  const admitAlertFacilities = ADMIT_ALERT_FACILITIES.map(f => ({
-    key: f.key,
-    label: f.label,
-    checked: Boolean(lead[`admit_alert_${f.key}` as keyof LeadDetail])
-  }))
+  // Build Admit Alert facilities list — prefer JSONB, fall back to legacy boolean columns
+  const admitFlags = lead.facility_admit_alerts as Record<string, boolean> | null | undefined
+  const admitAlertFacilities = admitFlags
+    ? Object.entries(admitFlags).map(([key, checked]) => ({
+        key,
+        label: ADMIT_ALERT_FACILITIES.find(f => f.key === key)?.label || key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()),
+        checked: Boolean(checked),
+      }))
+    : ADMIT_ALERT_FACILITIES.map(f => ({
+        key: f.key,
+        label: f.label,
+        checked: Boolean(lead[`admit_alert_${f.key}` as keyof LeadDetail]),
+      }))
 
   // Status flag color
   const getFlagColor = (flag: string | null) => {
