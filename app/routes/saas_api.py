@@ -1800,8 +1800,9 @@ async def salesforce_authorize(
         "client_id": settings.SALESFORCE_CLIENT_ID,
         "redirect_uri": settings.SALESFORCE_OAUTH_REDIRECT_URI,
         "response_type": "code",
+        "scope": "api refresh_token",
+        "prompt": "consent",
         "state": state
-        # Note: Removed explicit scope - Connected App has "Full access (full)" configured
     }
 
     auth_url = f"https://login.salesforce.com/services/oauth2/authorize?{urllib.parse.urlencode(params)}"
@@ -1887,7 +1888,10 @@ async def salesforce_callback(
                 )
 
             if not refresh_token:
-                logger.warning("No refresh token received - user may need to re-authorize later")
+                logger.error("No refresh token in Salesforce response - CPTS sync will fail without it")
+                return RedirectResponse(
+                    url=f"{settings.FRONTEND_URL}/saas/connections?error=salesforce_oauth_failed&message=No+refresh+token+received.+Please+try+again."
+                )
 
             logger.info(f"Salesforce token exchange successful, instance: {instance_url}")
 
