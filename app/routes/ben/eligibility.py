@@ -51,6 +51,7 @@ from app.models.ben_schemas import (
 )
 from app.services.stedi_service import stedi_service
 from app.services.smart_payer_service import get_smart_payer_service
+from app.services.insurance_normalizer import normalize_insurance
 from app.routes.ben.helpers import build_check_response
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
@@ -136,9 +137,29 @@ async def check_eligibility(
     logger.info(f"Starting eligibility check: {check_id} for patient {patient.id}, payer {policy.payer_name}, provider_npi={provider_npi or 'NOT SET'}")
 
     try:
+        # Resolve payer ID: use stored ID, or normalize the payer name to get a valid Stedi ID
+        resolved_payer_id = policy.payer_id
+        if not resolved_payer_id and policy.payer_name:
+            norm = normalize_insurance(policy.payer_name)
+            if norm.stedi_payer_id:
+                resolved_payer_id = norm.stedi_payer_id
+                logger.info(f"Resolved payer '{policy.payer_name}' → {resolved_payer_id} via normalizer")
+            elif norm.search_query:
+                # Try live Stedi payer search as last resort
+                try:
+                    smart = get_smart_payer_service()
+                    payer_results = smart.search_payers(norm.search_query, limit=1)
+                    if payer_results:
+                        resolved_payer_id = payer_results[0].id
+                        logger.info(f"Resolved payer '{policy.payer_name}' → {resolved_payer_id} via Stedi search")
+                except Exception as pe:
+                    logger.warning(f"Payer search failed for '{policy.payer_name}': {pe}")
+        if not resolved_payer_id:
+            raise HTTPException(status_code=422, detail=f"Could not resolve a valid Stedi payer ID for '{policy.payer_name}'. Please select the payer using the payer search.")
+
         # Call Stedi API with user's facility info
         request_payload, response_payload = await stedi_service.check_eligibility(
-            payer_id=policy.payer_id or policy.payer_name.upper().replace(" ", "_"),
+            payer_id=resolved_payer_id,
             member_id=policy.member_id,
             first_name=patient.first_name,
             last_name=patient.last_name,
