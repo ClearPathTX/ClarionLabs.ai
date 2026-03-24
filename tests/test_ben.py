@@ -2634,6 +2634,48 @@ class TestParseResponse:
         assert parsed["stedi_eligibility_search_id"] == "srch-001"
         assert parsed["stedi_trace_id"] == "trace-001"
 
+    # 5.29 — Active planStatus + code "6" benefit entry must stay Active (CHLIC/CIGNA regression)
+    def test_active_plan_status_not_overridden_by_inactive_benefit(self):
+        """planStatus code '1' (Active) must not be overridden by a benefitsInformation
+        code '6' entry — CIGNA/CHLIC returns both in the same 271 response."""
+        svc = self._svc()
+        parsed = svc.parse_response(_base_response(
+            planStatus=[{"statusCode": "1", "planCoverage": "CHLIC PPO"}],
+            benefitsInformation=[
+                {"code": "1", "serviceTypeCodes": ["30"], "name": "Health Benefit Plan Coverage"},
+                {"code": "6", "serviceTypeCodes": ["88"], "name": "Pharmacy"},
+            ],
+        ))
+        assert parsed["is_active"] is True
+        assert parsed["coverage_status"] == "Active"
+
+    # 5.30 — Inactive stays Inactive when no active benefit or planStatus confirms active
+    def test_inactive_when_no_active_confirmed(self):
+        """A lone code '6' benefit with no code '1' or planStatus '1' must be Inactive."""
+        svc = self._svc()
+        parsed = svc.parse_response(_base_response(
+            planStatus=[{"statusCode": "6"}],
+            benefitsInformation=[
+                {"code": "6", "serviceTypeCodes": ["30"]},
+            ],
+        ))
+        assert parsed["is_active"] is False
+        assert parsed["coverage_status"] == "Inactive"
+
+    # 5.31 — benefitsInformation code "1" after code "6" must resolve to Active
+    def test_benefit_code_1_after_code_6_resolves_active(self):
+        """If benefitsInformation has code '6' before code '1', result must still be Active."""
+        svc = self._svc()
+        parsed = svc.parse_response(_base_response(
+            planStatus=[],
+            benefitsInformation=[
+                {"code": "6", "serviceTypeCodes": ["88"], "name": "Pharmacy"},
+                {"code": "1", "serviceTypeCodes": ["30"], "name": "Health Benefit Plan Coverage"},
+            ],
+        ))
+        assert parsed["is_active"] is True
+        assert parsed["coverage_status"] == "Active"
+
 
 # ===========================================================================
 # Section 6 — Benefit Extraction Tests (B.E.N.md)

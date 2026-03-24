@@ -2650,3 +2650,187 @@ class TestEndToEndFlows:
         state_codes = [s["state"] for s in data["states"]]
         assert "FL" in state_codes
         assert "CA" in state_codes
+
+
+# ===========================================================================
+# SECTION 18: Facility JSONB Flags (Multi-Org)
+# ===========================================================================
+
+class TestFacilityJsonbFlags:
+    """18. facility_vob_flags / facility_admit_alerts JSONB merge behavior."""
+
+    # 18.1 — Set facility_vob_flags via JSONB
+    def test_set_facility_vob_flags(self, client_a, db_session):
+        lead = _make_lead(db_session)
+        db_session.commit()
+        resp = client_a.patch(
+            f"/crm/leads/{lead.id}/status",
+            json={"facility_vob_flags": {"maple_moon": True, "nectar": False}},
+        )
+        assert resp.status_code == 200
+        flags = resp.json()["facility_vob_flags"]
+        if isinstance(flags, str):
+            import json as _json
+            flags = _json.loads(flags)
+        assert flags["maple_moon"] is True
+        assert flags["nectar"] is False
+
+    # 18.2 — JSONB merge preserves existing keys
+    def test_facility_vob_flags_merge(self, client_a, db_session):
+        lead = _make_lead(db_session)
+        db_session.commit()
+
+        # First update: set maple_moon
+        client_a.patch(
+            f"/crm/leads/{lead.id}/status",
+            json={"facility_vob_flags": {"maple_moon": True}},
+        )
+        # Second update: set nectar (should not overwrite maple_moon)
+        resp = client_a.patch(
+            f"/crm/leads/{lead.id}/status",
+            json={"facility_vob_flags": {"nectar": True}},
+        )
+        assert resp.status_code == 200
+        flags = resp.json()["facility_vob_flags"]
+        if isinstance(flags, str):
+            import json as _json
+            flags = _json.loads(flags)
+        assert flags.get("maple_moon") is True
+        assert flags.get("nectar") is True
+
+    # 18.3 — Set facility_admit_alerts via JSONB
+    def test_set_facility_admit_alerts(self, client_a, db_session):
+        lead = _make_lead(db_session)
+        db_session.commit()
+        resp = client_a.patch(
+            f"/crm/leads/{lead.id}/status",
+            json={"facility_admit_alerts": {"west_hollywood": True}},
+        )
+        assert resp.status_code == 200
+        alerts = resp.json()["facility_admit_alerts"]
+        if isinstance(alerts, str):
+            import json as _json
+            alerts = _json.loads(alerts)
+        assert alerts["west_hollywood"] is True
+
+    # 18.4 — Admit alerts JSONB merge
+    def test_facility_admit_alerts_merge(self, client_a, db_session):
+        lead = _make_lead(db_session)
+        db_session.commit()
+
+        client_a.patch(
+            f"/crm/leads/{lead.id}/status",
+            json={"facility_admit_alerts": {"maple_moon": True}},
+        )
+        resp = client_a.patch(
+            f"/crm/leads/{lead.id}/status",
+            json={"facility_admit_alerts": {"mindfree": True}},
+        )
+        assert resp.status_code == 200
+        alerts = resp.json()["facility_admit_alerts"]
+        if isinstance(alerts, str):
+            import json as _json
+            alerts = _json.loads(alerts)
+        assert alerts.get("maple_moon") is True
+        assert alerts.get("mindfree") is True
+
+    # 18.5 — Legacy boolean fields still work via dynamic setattr
+    def test_legacy_boolean_fields_still_work(self, client_a, db_session):
+        lead = _make_lead(db_session)
+        db_session.commit()
+        resp = client_a.patch(
+            f"/crm/leads/{lead.id}/status",
+            json={"live_vob_maple_moon": True},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["live_vob_maple_moon"] is True
+
+
+# ===========================================================================
+# SECTION 19: Data Completeness Indicators
+# ===========================================================================
+
+class TestDataCompleteness:
+    """19. data_completeness on lead detail endpoint."""
+
+    # 19.1 — Empty lead has low completeness
+    def test_empty_lead_completeness(self, client_a, db_session):
+        lead = _make_lead(db_session)
+        db_session.commit()
+        resp = client_a.get(f"/crm/leads/{lead.id}")
+        assert resp.status_code == 200
+        dc = resp.json()["data_completeness"]
+        assert dc is not None
+        assert dc["has_gclid"] is False
+        assert dc["has_campaign_match"] is False
+        assert dc["has_contact_info"] is False
+        assert dc["completeness_score"] == 0
+
+    # 19.2 — Lead with gclid + campaign has partial completeness
+    def test_partial_completeness(self, client_a, db_session):
+        lead = _make_lead(db_session, gclid="CL123abc", campaign_id=999)
+        db_session.commit()
+        resp = client_a.get(f"/crm/leads/{lead.id}")
+        assert resp.status_code == 200
+        dc = resp.json()["data_completeness"]
+        assert dc["has_gclid"] is True
+        assert dc["has_campaign_match"] is True
+        assert dc["completeness_score"] >= 2
+
+    # 19.3 — Lead with contact info
+    def test_contact_info_completeness(self, client_a, db_session):
+        lead = _make_lead(db_session, contact_name="John Doe", contact_phone="5551234567")
+        db_session.commit()
+        resp = client_a.get(f"/crm/leads/{lead.id}")
+        assert resp.status_code == 200
+        dc = resp.json()["data_completeness"]
+        assert dc["has_contact_info"] is True
+
+    # 19.4 — Lead with SF match (ben_patient_id)
+    def test_sf_match_completeness(self, client_a, db_session):
+        lead = _make_lead(db_session, ben_patient_id="abc-123-def")
+        db_session.commit()
+        resp = client_a.get(f"/crm/leads/{lead.id}")
+        assert resp.status_code == 200
+        dc = resp.json()["data_completeness"]
+        assert dc["has_sf_lead_match"] is True
+
+    # 19.5 — Lead with call data (GCLID match)
+    def test_call_data_completeness(self, client_a, db_session):
+        gclid = "CL-test-call-match"
+        lead = _make_lead(db_session, gclid=gclid)
+        _make_call(db_session, gclid=gclid)
+        db_session.commit()
+        resp = client_a.get(f"/crm/leads/{lead.id}")
+        assert resp.status_code == 200
+        dc = resp.json()["data_completeness"]
+        assert dc["has_call_data"] is True
+
+    # 19.6 — Full completeness (all 5 indicators)
+    def test_full_completeness(self, client_a, db_session):
+        gclid = "CL-full-complete"
+        lead = _make_lead(
+            db_session,
+            gclid=gclid,
+            campaign_id=42,
+            ben_patient_id="pat-xyz",
+            contact_name="Jane",
+            contact_phone="5559876543",
+        )
+        _make_call(db_session, gclid=gclid)
+        db_session.commit()
+        resp = client_a.get(f"/crm/leads/{lead.id}")
+        assert resp.status_code == 200
+        dc = resp.json()["data_completeness"]
+        assert dc["completeness_score"] == 5
+
+    # 19.7 — List endpoint has completeness_score
+    def test_list_completeness_score(self, client_a, db_session):
+        _make_lead(db_session, gclid="CL-list", campaign_id=10)
+        db_session.commit()
+        resp = client_a.get("/crm/leads")
+        assert resp.status_code == 200
+        leads = resp.json()["leads"]
+        assert len(leads) > 0
+        assert leads[0]["completeness_score"] is not None
+        assert leads[0]["completeness_score"] >= 2  # gclid + campaign

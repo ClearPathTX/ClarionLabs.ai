@@ -20,7 +20,7 @@ from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
-from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_VIEW
+from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_VIEW, ACTION_DELETE
 from app.models.sqlalchemy_models import (
     BenPatient,
     BenInsurancePolicy,
@@ -602,6 +602,11 @@ async def get_eligibility_check(
     """
     Get a specific eligibility check with full details.
     """
+    try:
+        uuid.UUID(check_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail=f"Eligibility check {check_id} not found")
+
     check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id, BenEligibilityCheck.organization_id == ctx.org_id).first()
     if not check:
         raise HTTPException(status_code=404, detail=f"Eligibility check {check_id} not found")
@@ -631,6 +636,11 @@ async def get_check_history(
     """
     Get history/audit log for an eligibility check.
     """
+    try:
+        uuid.UUID(check_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail=f"Eligibility check {check_id} not found")
+
     check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id, BenEligibilityCheck.organization_id == ctx.org_id).first()
     if not check:
         raise HTTPException(status_code=404, detail=f"Eligibility check {check_id} not found")
@@ -640,6 +650,36 @@ async def get_check_history(
     ).order_by(BenCheckHistory.created_at.desc()).all()
 
     return [CheckHistoryItem.model_validate(h) for h in history]
+
+
+@router.delete("/eligibility/checks/{check_id}", status_code=204)
+async def delete_eligibility_check(
+    check_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """
+    Delete an eligibility check and all associated benefits, notes, and history.
+    """
+    try:
+        uuid.UUID(check_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail=f"Eligibility check {check_id} not found")
+
+    check = db.query(BenEligibilityCheck).filter(
+        BenEligibilityCheck.id == check_id,
+        BenEligibilityCheck.organization_id == ctx.org_id,
+    ).first()
+    if not check:
+        raise HTTPException(status_code=404, detail=f"Eligibility check {check_id} not found")
+
+    db.delete(check)
+    log_audit(db, ctx.org_id, ctx.user.id if ctx.user else None, ACTION_DELETE,
+              "BenEligibilityCheck", resource_id=check_id,
+              ip_address=get_client_ip(request))
+    db.commit()
+    logger.info(f"Deleted eligibility check: {check_id}")
 
 
 # =============================================================================

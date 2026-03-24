@@ -48,6 +48,7 @@ celery_app = Celery(
         'app.workers.onboarding_email_tasks',
         'app.workers.demo_tasks',
         'app.workers.meta_leads_webhook_tasks',
+        'app.workers.meta_lead_transfer_tasks',
     ]
 )
 

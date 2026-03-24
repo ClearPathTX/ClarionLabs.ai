@@ -568,7 +568,7 @@ async def login(
 
     if not user:
         logger.warning(f"SaaS login failed - user not found: {_me(request.email)}")
-        log_audit(db, 'system', None, ACTION_LOGIN_FAILURE, "auth",
+        log_audit(db, '00000000-0000-4000-a000-000000000001', None, ACTION_LOGIN_FAILURE, "auth",
                   ip_address=get_client_ip(http_request), changes={"email": "***"})
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -578,7 +578,7 @@ async def login(
     # Verify password
     if not verify_password(request.password, user.hashed_password):
         logger.warning(f"SaaS login failed - invalid password: {_me(request.email)}")
-        log_audit(db, getattr(user, 'organization_id', None) or 'system',
+        log_audit(db, getattr(user, 'organization_id', None) or '00000000-0000-4000-a000-000000000001',
                   user.id, ACTION_LOGIN_FAILURE, "auth",
                   ip_address=get_client_ip(http_request), changes={"email": "***"})
         raise HTTPException(
@@ -593,7 +593,7 @@ async def login(
 
     if not user.is_active:
         logger.warning(f"SaaS login failed - inactive user: {_me(request.email)}")
-        log_audit(db, getattr(user, 'organization_id', None) or 'system',
+        log_audit(db, getattr(user, 'organization_id', None) or '00000000-0000-4000-a000-000000000001',
                   user.id, ACTION_LOGIN_FAILURE, "auth",
                   ip_address=get_client_ip(http_request), changes={"reason": "inactive"})
         raise HTTPException(
@@ -604,7 +604,7 @@ async def login(
     # Enforce email verification (HIPAA compliance)
     if not user.is_email_verified:
         logger.warning(f"SaaS login blocked - email not verified: user_id={user.id}")
-        log_audit(db, getattr(user, 'organization_id', None) or 'system',
+        log_audit(db, getattr(user, 'organization_id', None) or '00000000-0000-4000-a000-000000000001',
                   user.id, ACTION_LOGIN_FAILURE, "auth",
                   ip_address=get_client_ip(http_request), changes={"reason": "email_not_verified"})
         raise HTTPException(
@@ -616,7 +616,7 @@ async def login(
     user.last_login = datetime.utcnow()
 
     # HIPAA audit: log successful SaaS login
-    log_audit(db, getattr(user, 'organization_id', None) or 'system',
+    log_audit(db, getattr(user, 'organization_id', None) or '00000000-0000-4000-a000-000000000001',
               user.id, ACTION_LOGIN_SUCCESS, "auth",
               ip_address=get_client_ip(http_request),
               changes={"user_type": "saas", "method": "password"})
@@ -1801,7 +1801,9 @@ async def salesforce_authorize(
         "redirect_uri": settings.SALESFORCE_OAUTH_REDIRECT_URI,
         "response_type": "code",
         "state": state
-        # Note: Removed explicit scope - Connected App has "Full access (full)" configured
+        # Scope omitted — defaults to Connected App's configured scopes.
+        # The Connected App MUST have "Perform requests at any time
+        # (refresh_token, offline_access)" enabled to return a refresh token.
     }
 
     auth_url = f"https://login.salesforce.com/services/oauth2/authorize?{urllib.parse.urlencode(params)}"
@@ -1887,7 +1889,10 @@ async def salesforce_callback(
                 )
 
             if not refresh_token:
-                logger.warning("No refresh token received - user may need to re-authorize later")
+                logger.error("No refresh token in Salesforce response - CPTS sync will fail without it")
+                return RedirectResponse(
+                    url=f"{settings.FRONTEND_URL}/saas/connections?error=salesforce_oauth_failed&message=No+refresh+token+received.+Please+try+again."
+                )
 
             logger.info(f"Salesforce token exchange successful, instance: {instance_url}")
 
@@ -1975,8 +1980,18 @@ async def salesforce_callback(
 
     logger.info(f"Salesforce OAuth connected for org {org_id}: {instance_url}")
 
-    # CPTS backend detects accounts with historical_sync_status IS NULL
-    # and creates properly chunked backfill jobs with dynamic date detection
+    # Dispatch initial Salesforce setup to CPTS backend via shared Redis broker.
+    # This discovers queryable objects, detects earliest dates, and creates
+    # backfill jobs. Without this, no SF sync can run.
+    try:
+        from app.workers.celery_app import celery_app
+        celery_app.send_task(
+            "saas.salesforce_initial_setup",
+            args=[str(org_id)],
+        )
+        logger.info(f"Dispatched saas.salesforce_initial_setup for org {org_id}")
+    except Exception as e:
+        logger.error(f"Failed to dispatch Salesforce initial setup for org {org_id}: {e}")
 
     # Redirect to connections page with success
     return RedirectResponse(

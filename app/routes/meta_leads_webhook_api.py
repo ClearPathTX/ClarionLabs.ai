@@ -642,3 +642,282 @@ async def backfill_page_leads(
         until_date=request.until_date,
         status="started",
     )
+
+
+# =============================================================================
+# Webhook Diagnostic Endpoint
+# =============================================================================
+
+
+@router.get("/diagnose/{page_id}")
+async def diagnose_webhook(
+    page_id: str,
+    resubscribe: bool = Query(False, description="Re-subscribe page to leadgen webhook if token is valid"),
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """
+    Full diagnostic for Meta leadgen webhook delivery.
+
+    Checks:
+    1. Page record and stored token status
+    2. Token validity via /debug_token (type, expiry, scopes)
+    3. App-level webhook subscription (object, fields, active, callback_url)
+    4. Page-level subscribed_apps status
+    5. Optionally re-subscribes the page with the stored page token
+
+    Usage:
+        GET /meta-leads-webhook/diagnose/{page_id}
+        GET /meta-leads-webhook/diagnose/{page_id}?resubscribe=true
+    """
+    import httpx
+    from app.models.sqlalchemy_models import OrganizationOAuthConnection
+
+    diagnostics = {
+        "page_id": page_id,
+        "checks": {},
+        "errors": [],
+        "recommendations": [],
+    }
+
+    # --- Check 1: Page record exists and has a token ---
+    page_record = (
+        db.query(OrganizationMetaPage)
+        .filter(
+            OrganizationMetaPage.organization_id == tenant.org_id,
+            OrganizationMetaPage.page_id == page_id,
+        )
+        .first()
+    )
+
+    if not page_record:
+        raise HTTPException(status_code=404, detail="Page not found for this organization")
+
+    diagnostics["checks"]["page_record"] = {
+        "page_name": page_record.page_name,
+        "is_active": page_record.is_active,
+        "is_subscribed": page_record.is_subscribed,
+        "subscription_error": page_record.subscription_error,
+        "connected_at": str(page_record.connected_at) if page_record.connected_at else None,
+        "last_lead_received_at": str(page_record.last_lead_received_at) if page_record.last_lead_received_at else None,
+        "leads_count": page_record.leads_count,
+    }
+
+    # Decrypt page token
+    page_token = None
+    try:
+        page_token = page_record.get_page_access_token()
+        diagnostics["checks"]["page_token"] = {
+            "exists": bool(page_token),
+            "length": len(page_token) if page_token else 0,
+            "preview": f"{page_token[:20]}...{page_token[-10:]}" if page_token and len(page_token) > 30 else "TOO_SHORT",
+        }
+    except Exception as e:
+        diagnostics["checks"]["page_token"] = {"exists": False, "error": str(e)}
+        diagnostics["errors"].append(f"Cannot decrypt page token: {e}")
+
+    if not page_token:
+        diagnostics["errors"].append("No page token available — cannot proceed with API checks")
+        diagnostics["recommendations"].append("Re-connect the page via OAuth to get a fresh page token")
+        return diagnostics
+
+    app_id = settings.META_APP_ID
+    app_secret = settings.META_APP_SECRET
+
+    if not app_id or not app_secret:
+        diagnostics["errors"].append("META_APP_ID or META_APP_SECRET not configured")
+        return diagnostics
+
+    app_token = f"{app_id}|{app_secret}"
+
+    async with httpx.AsyncClient(timeout=30.0) as client:
+
+        # --- Check 2: Debug the page token ---
+        try:
+            resp = await client.get(
+                "https://graph.facebook.com/v21.0/debug_token",
+                params={"input_token": page_token, "access_token": app_token},
+            )
+            debug_data = resp.json().get("data", {})
+            diagnostics["checks"]["token_debug"] = {
+                "type": debug_data.get("type"),
+                "app_id": debug_data.get("app_id"),
+                "is_valid": debug_data.get("is_valid"),
+                "expires_at": debug_data.get("expires_at"),
+                "never_expires": debug_data.get("expires_at") == 0,
+                "scopes": debug_data.get("scopes", []),
+                "granular_scopes": debug_data.get("granular_scopes", []),
+                "profile_id": debug_data.get("profile_id"),
+                "error": debug_data.get("error"),
+            }
+
+            if not debug_data.get("is_valid"):
+                diagnostics["errors"].append("Page token is INVALID — subscription will not work")
+                diagnostics["recommendations"].append("Re-connect the page via OAuth to get a fresh token, then re-subscribe")
+
+            if debug_data.get("type") != "PAGE":
+                diagnostics["errors"].append(f"Token type is '{debug_data.get('type')}', expected 'PAGE'")
+                diagnostics["recommendations"].append("The stored token is not a page token — re-connect the page via OAuth")
+
+            if debug_data.get("expires_at") and debug_data.get("expires_at") != 0:
+                from datetime import timezone
+                expiry = datetime.fromtimestamp(debug_data["expires_at"], tz=timezone.utc)
+                if expiry < datetime.now(tz=timezone.utc):
+                    diagnostics["errors"].append(f"Page token EXPIRED at {expiry.isoformat()}")
+                    diagnostics["recommendations"].append("Token has expired — re-connect via OAuth")
+                else:
+                    diagnostics["checks"]["token_debug"]["expires_at_human"] = expiry.isoformat()
+                    diagnostics["recommendations"].append(
+                        f"Token is SHORT-LIVED (expires {expiry.isoformat()}). "
+                        "Subscriptions made with short-lived tokens may silently stop working. "
+                        "Ensure the user token used during OAuth was long-lived."
+                    )
+
+            scopes = debug_data.get("scopes", [])
+            if "pages_manage_metadata" not in scopes:
+                diagnostics["errors"].append("Token missing 'pages_manage_metadata' scope — required for webhook subscriptions")
+            if "leads_retrieval" not in scopes:
+                diagnostics["errors"].append("Token missing 'leads_retrieval' scope — required for leadgen webhooks")
+
+        except Exception as e:
+            diagnostics["checks"]["token_debug"] = {"error": str(e)}
+            diagnostics["errors"].append(f"debug_token call failed: {e}")
+
+        # --- Check 3: App-level webhook subscription ---
+        try:
+            resp = await client.get(
+                f"https://graph.facebook.com/v21.0/{app_id}/subscriptions",
+                params={"access_token": app_token},
+            )
+            subs = resp.json().get("data", [])
+            page_sub = next((s for s in subs if s.get("object") == "page"), None)
+
+            if page_sub:
+                diagnostics["checks"]["app_subscription"] = {
+                    "object": page_sub.get("object"),
+                    "callback_url": page_sub.get("callback_url"),
+                    "fields": [f.get("name") for f in page_sub.get("fields", [])],
+                    "active": page_sub.get("active"),
+                }
+
+                if not page_sub.get("active"):
+                    diagnostics["errors"].append("App-level webhook subscription is INACTIVE — Meta has disabled delivery")
+                    diagnostics["recommendations"].append("Re-verify the webhook from the Meta Developer Dashboard")
+
+                fields = [f.get("name") for f in page_sub.get("fields", [])]
+                if "leadgen" not in fields:
+                    diagnostics["errors"].append("'leadgen' field NOT in app-level subscription fields")
+                    diagnostics["recommendations"].append("Add 'leadgen' to the webhook subscription fields in Meta Developer Dashboard")
+
+                callback = page_sub.get("callback_url", "")
+                if "api.clarionlabs.ai" not in callback:
+                    diagnostics["errors"].append(f"Callback URL points to '{callback}' — should be api.clarionlabs.ai")
+            else:
+                diagnostics["checks"]["app_subscription"] = {"found": False, "all_subscriptions": subs}
+                diagnostics["errors"].append("No 'page' object subscription found at app level")
+                diagnostics["recommendations"].append("Set up the webhook subscription in Meta Developer Dashboard for object=page, field=leadgen")
+
+        except Exception as e:
+            diagnostics["checks"]["app_subscription"] = {"error": str(e)}
+            diagnostics["errors"].append(f"App subscription check failed: {e}")
+
+        # --- Check 4: Page-level subscribed_apps ---
+        try:
+            resp = await client.get(
+                f"https://graph.facebook.com/v21.0/{page_id}/subscribed_apps",
+                params={"access_token": page_token},
+            )
+            page_subs = resp.json()
+            diagnostics["checks"]["page_subscription"] = page_subs
+
+            sub_data = page_subs.get("data", [])
+            if not sub_data:
+                diagnostics["errors"].append("Page has NO subscribed apps — webhook events will not be delivered")
+                diagnostics["recommendations"].append("Re-subscribe the page (use ?resubscribe=true)")
+            else:
+                our_app = next((s for s in sub_data if s.get("id") == app_id), None)
+                if not our_app:
+                    diagnostics["errors"].append(f"Our app ({app_id}) not in page's subscribed_apps list")
+                    diagnostics["recommendations"].append("Re-subscribe the page (use ?resubscribe=true)")
+                else:
+                    fields = our_app.get("subscribed_fields", [])
+                    if "leadgen" not in fields:
+                        diagnostics["errors"].append("Our app is subscribed but 'leadgen' not in subscribed_fields")
+                        diagnostics["recommendations"].append("Re-subscribe with leadgen field (use ?resubscribe=true)")
+
+        except Exception as e:
+            diagnostics["checks"]["page_subscription"] = {"error": str(e)}
+            diagnostics["errors"].append(f"Page subscription check failed: {e}")
+
+        # --- Check 5: Verify user token and OAuth connection health ---
+        connection = (
+            db.query(OrganizationOAuthConnection)
+            .filter(
+                OrganizationOAuthConnection.id == page_record.oauth_connection_id,
+            )
+            .first()
+        )
+        if connection:
+            diagnostics["checks"]["oauth_connection"] = {
+                "service": connection.service,
+                "is_connected": connection.is_connected,
+                "is_healthy": connection.is_healthy,
+                "error_message": connection.error_message,
+                "token_expires_at": str(connection.token_expires_at) if connection.token_expires_at else None,
+                "last_refresh_at": str(connection.last_refresh_at) if connection.last_refresh_at else None,
+            }
+        else:
+            diagnostics["checks"]["oauth_connection"] = {"found": False}
+            diagnostics["errors"].append("OAuth connection record not found — page is orphaned")
+
+        # --- Optional: Re-subscribe ---
+        if resubscribe:
+            try:
+                resp = await client.post(
+                    f"https://graph.facebook.com/v21.0/{page_id}/subscribed_apps",
+                    params={
+                        "access_token": page_token,
+                        "subscribed_fields": "leadgen",
+                    },
+                )
+                resub_result = resp.json()
+                diagnostics["resubscribe"] = {
+                    "status_code": resp.status_code,
+                    "response": resub_result,
+                }
+
+                if resp.status_code == 200 and resub_result.get("success"):
+                    page_record.is_subscribed = True
+                    page_record.subscription_error = None
+                    db.commit()
+                    diagnostics["resubscribe"]["result"] = "SUCCESS — page re-subscribed to leadgen webhook"
+                    logger.info(f"Diagnostic re-subscribed page {page_id} for org {tenant.org_id}")
+                else:
+                    error_msg = resub_result.get("error", {}).get("message", "Unknown error")
+                    page_record.subscription_error = error_msg
+                    db.commit()
+                    diagnostics["resubscribe"]["result"] = f"FAILED: {error_msg}"
+                    diagnostics["errors"].append(f"Re-subscription failed: {error_msg}")
+
+            except Exception as e:
+                diagnostics["resubscribe"] = {"error": str(e)}
+                diagnostics["errors"].append(f"Re-subscribe call failed: {e}")
+
+    # --- Summary ---
+    if not diagnostics["errors"]:
+        diagnostics["summary"] = (
+            "All checks passed. Token is valid, subscriptions are active. "
+            "If webhooks still aren't arriving, the issue is likely Standard Access "
+            "on leads_retrieval (cannot be checked via API — verify in Meta Developer Dashboard "
+            "under App Review → Permissions and Features)."
+        )
+    else:
+        diagnostics["summary"] = f"{len(diagnostics['errors'])} issue(s) found. See errors and recommendations."
+
+    diagnostics["manual_check_required"] = (
+        "Check leads_retrieval permission level in Meta Developer Dashboard → "
+        "App Review → Permissions and Features. Standard Access may allow polling but block webhook delivery. "
+        "Submit for Advanced Access if currently Standard."
+    )
+
+    return diagnostics
