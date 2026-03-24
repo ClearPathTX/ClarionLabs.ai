@@ -155,7 +155,7 @@ export const LiveCallCoach = () => {
 
   // Connection diagnostics (from 'connected' event)
   const [ctmAgentResolved, setCtmAgentResolved] = useState<boolean | null>(null)
-  const [pollingMode, setPollingMode] = useState<string | null>(null)
+  const [, setPollingMode] = useState<string | null>(null)
 
   // App state
   const [appState, setAppState] = useState<AppState>('idle')
@@ -179,6 +179,7 @@ export const LiveCallCoach = () => {
   // Transcript
   const [transcript, setTranscript] = useState<TranscriptLine[]>([])
   const transcriptRef = useRef<HTMLDivElement>(null)
+  const transcriptBottomRef = useRef<HTMLDivElement>(null)
 
   // Call timer
   useEffect(() => {
@@ -204,11 +205,9 @@ export const LiveCallCoach = () => {
     }
   }, [coachingCards]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Auto-scroll transcript
+  // Auto-scroll transcript — use sentinel element so scroll fires after DOM paint
   useEffect(() => {
-    if (transcriptRef.current) {
-      transcriptRef.current.scrollTop = transcriptRef.current.scrollHeight
-    }
+    transcriptBottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [transcript])
 
   // ─── Audio Capture ───────────────────────────────────────────────────────────
@@ -314,7 +313,10 @@ export const LiveCallCoach = () => {
     stopMicCapture()
     setMicError(null)
 
-    navigator.mediaDevices.getUserMedia({ audio: true, video: false })
+    navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        video: false,
+      })
       .then(stream => {
         audioStreamRef.current = stream
         setMicActive(true)
@@ -358,7 +360,9 @@ export const LiveCallCoach = () => {
           }
 
           source.connect(workletNode)
-          workletNode.connect(audioContext.destination)
+          // Do NOT connect to audioContext.destination — would play mic back through speakers,
+          // causing the caller's voice to be re-captured by the mic and mixed into the agent
+          // audio stream sent to OpenAI, which destroys transcription quality.
 
           stopAudioRef.current = () => {
             active = false
@@ -451,7 +455,10 @@ export const LiveCallCoach = () => {
 
   // Pre-grant mic permission on page load so no dialog interrupts a live call
   useEffect(() => {
-    navigator.mediaDevices.getUserMedia({ audio: true, video: false })
+    navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      video: false,
+    })
       .then(stream => {
         stream.getTracks().forEach(t => t.stop())
         setMicError(null)
@@ -604,7 +611,6 @@ export const LiveCallCoach = () => {
         </div>
 
         <div className="flex items-center gap-3">
-          {/* WS connection status */}
           <div className={`flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full ${
             wsConnected
               ? 'bg-green-500/10 text-green-400 border border-green-500/30'
@@ -613,8 +619,6 @@ export const LiveCallCoach = () => {
             {wsConnected ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
             {wsConnected ? 'Connected' : 'Reconnecting...'}
           </div>
-
-          {/* Call status badge */}
           {appState === 'live' && (
             <div className="flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-red-500/10 text-red-400 border border-red-500/30">
               <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
@@ -626,61 +630,63 @@ export const LiveCallCoach = () => {
 
       {/* ── IDLE STATE ─────────────────────────────────────────────────────── */}
       {appState === 'idle' && (
-        <div className="flex-1 flex flex-col items-center justify-center gap-6 text-center px-4">
+        <div className="flex-1 flex flex-col items-center justify-center gap-5 text-center px-4">
           <div className="relative">
-            <div className="w-24 h-24 rounded-full bg-gray-800 flex items-center justify-center">
-              <Phone className="w-10 h-10 text-gray-500" />
+            <div className="w-20 h-20 rounded-full bg-gray-800 flex items-center justify-center">
+              <Phone className="w-9 h-9 text-gray-500" />
             </div>
             <span className="absolute inset-0 rounded-full border-2 border-cyan-500/30 animate-ping" />
           </div>
           <div>
-            <h2 className="text-2xl font-semibold text-gray-200 mb-2">Waiting for a call...</h2>
-            <p className="text-gray-500 max-w-sm">
+            <h2 className="text-2xl font-semibold text-gray-200 mb-1">Waiting for a call...</h2>
+            <p className="text-gray-500 text-sm max-w-sm">
               Use the phone widget below to take calls. Claude will appear here with real-time coaching as you talk.
             </p>
           </div>
 
-          {/* Connection diagnostics — shown once WS connects */}
-          {wsConnected && ctmAgentResolved !== null && (
-            <div className="flex flex-col gap-2 text-sm">
-              <div className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border ${
+          {/* Readiness checklist */}
+          <div className="flex flex-col gap-2 w-full max-w-xs text-sm">
+            <div className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border ${
+              !micError
+                ? 'bg-green-500/10 text-green-400 border-green-500/30'
+                : 'bg-red-500/10 text-red-400 border-red-500/30'
+            }`}>
+              <Mic className="w-4 h-4 shrink-0" />
+              <span>{!micError ? 'Microphone ready' : micError}</span>
+            </div>
+            <div className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border ${
+              wsConnected
+                ? 'bg-green-500/10 text-green-400 border-green-500/30'
+                : 'bg-yellow-500/10 text-yellow-400 border-yellow-500/30'
+            }`}>
+              {wsConnected ? <Wifi className="w-4 h-4 shrink-0" /> : <WifiOff className="w-4 h-4 shrink-0" />}
+              <span>{wsConnected ? 'Coaching server connected' : 'Connecting to server...'}</span>
+            </div>
+            {wsConnected && ctmAgentResolved !== null && (
+              <div className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border ${
                 ctmAgentResolved
                   ? 'bg-green-500/10 text-green-400 border-green-500/30'
                   : 'bg-yellow-500/10 text-yellow-400 border-yellow-500/30'
               }`}>
-                <span>{ctmAgentResolved ? '✓' : '⚠'}</span>
-                {ctmAgentResolved
-                  ? `CTM agent linked · ${pollingMode === 'targeted' ? 'targeted polling' : 'polling active'}`
-                  : 'CTM agent not matched — using account-wide polling (calls will still be detected)'
-                }
+                <Phone className="w-4 h-4 shrink-0" />
+                <span>
+                  {ctmAgentResolved
+                    ? 'CTM agent linked · calls will be auto-detected'
+                    : 'CTM agent not matched — account-wide polling active'
+                  }
+                </span>
               </div>
-            </div>
-          )}
+            )}
+          </div>
 
-          {!wsConnected && (
-            <div className="flex items-center gap-2 text-yellow-400 text-sm bg-yellow-400/10 px-4 py-2 rounded-lg border border-yellow-400/20">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              Connecting to coaching server...
-            </div>
-          )}
-          {micError && (
-            <div className="flex items-center gap-2 text-red-400 text-sm bg-red-400/10 px-4 py-2 rounded-lg border border-red-400/20">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              {micError}
-            </div>
-          )}
-
-          {/* Test mode — validate the transcript pipeline without a live CTM call */}
           {wsConnected && (
-            <div className="mt-2 flex flex-col items-center gap-2">
+            <div className="flex flex-col items-center gap-1.5">
               <p className="text-xs text-gray-600">Need to test transcription?</p>
               <button
-                onClick={() => {
-                  wsRef.current?.send(JSON.stringify({ type: 'manual_call_start', caller_number: '' }))
-                }}
+                onClick={() => wsRef.current?.send(JSON.stringify({ type: 'manual_call_start', caller_number: '' }))}
                 className="text-xs px-3 py-1.5 rounded-lg bg-gray-800 text-gray-400 border border-gray-700 hover:bg-gray-700 hover:text-gray-200 transition-colors"
               >
-                Start test call (mic only)
+                Start test call
               </button>
             </div>
           )}
@@ -690,23 +696,24 @@ export const LiveCallCoach = () => {
       {/* ── LIVE STATE ─────────────────────────────────────────────────────── */}
       {appState === 'live' && (
         <div className="flex-1 flex flex-col overflow-hidden">
-          {/* Top row: Lead info + timer */}
-          <div className="flex items-start gap-4 px-6 py-4 border-b border-gray-800 bg-gray-900/50">
-            <div className="w-10 h-10 rounded-full bg-cyan-500/20 flex items-center justify-center shrink-0">
-              <User className="w-5 h-5 text-cyan-400" />
+          {/* Lead info row + system status pills */}
+          <div className="flex items-center gap-4 px-6 py-3 border-b border-gray-800 bg-gray-900/50">
+            <div className="w-9 h-9 rounded-full bg-cyan-500/20 flex items-center justify-center shrink-0">
+              <User className="w-4 h-4 text-cyan-400" />
             </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-semibold text-white">
-                  {currentLead?.name || 'Unknown Caller'}
-                </span>
+                <span className="font-semibold text-white">{currentLead?.name || 'Unknown Caller'}</span>
                 {currentLead?.status && (
                   <span className="text-xs px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30">
                     {currentLead.status}
                   </span>
                 )}
+                {isTestCall && (
+                  <span className="text-xs px-1.5 py-0.5 rounded bg-yellow-500/20 text-yellow-400 border border-yellow-500/30">TEST</span>
+                )}
               </div>
-              <div className="flex flex-wrap gap-x-4 gap-y-1 mt-1 text-xs text-gray-400">
+              <div className="flex flex-wrap gap-x-4 gap-y-0.5 mt-0.5 text-xs text-gray-400">
                 {currentLead?.phone && <span>{currentLead.phone}</span>}
                 {currentLead?.insurance && <span>Insurance: <span className="text-gray-300">{currentLead.insurance}</span></span>}
                 {currentLead?.state && <span>State: <span className="text-gray-300">{currentLead.state}</span></span>}
@@ -715,38 +722,62 @@ export const LiveCallCoach = () => {
               </div>
             </div>
             <div className="flex items-center gap-3 shrink-0">
+              {/* System status pills */}
+              <div className="flex items-center gap-1.5 text-xs">
+                <span className={`flex items-center gap-1 px-2 py-1 rounded-md border ${
+                  micActive
+                    ? 'bg-red-500/10 text-red-400 border-red-500/30'
+                    : 'bg-gray-800 text-gray-500 border-gray-700'
+                }`}>
+                  <span className={`w-1.5 h-1.5 rounded-full ${micActive ? 'bg-red-400 animate-pulse' : 'bg-gray-600'}`} />
+                  Mic
+                </span>
+                <span className={`flex items-center gap-1 px-2 py-1 rounded-md border ${
+                  realtimeConnected
+                    ? 'bg-cyan-500/10 text-cyan-400 border-cyan-500/30'
+                    : realtimeError
+                      ? 'bg-orange-500/10 text-orange-400 border-orange-500/30'
+                      : 'bg-gray-800 text-gray-500 border-gray-700'
+                }`}>
+                  <span className={`w-1.5 h-1.5 rounded-full ${
+                    realtimeConnected ? 'bg-cyan-400 animate-pulse' : realtimeError ? 'bg-orange-400' : 'bg-gray-600'
+                  }`} />
+                  AI
+                </span>
+                <span className={`flex items-center gap-1 px-2 py-1 rounded-md border ${
+                  callerMicActive
+                    ? 'bg-green-500/10 text-green-400 border-green-500/30'
+                    : 'bg-gray-800 text-gray-500 border-gray-700'
+                }`}>
+                  <span className={`w-1.5 h-1.5 rounded-full ${callerMicActive ? 'bg-green-400 animate-pulse' : 'bg-gray-600'}`} />
+                  Caller
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 text-gray-400">
+                <Clock className="w-3.5 h-3.5" />
+                <span className="font-mono text-white text-sm">{formatDuration(callDuration)}</span>
+              </div>
               {isTestCall && (
                 <button
                   onClick={() => {
                     const callId = currentCallIdRef.current
-                    if (callId) {
-                      wsRef.current?.send(JSON.stringify({ type: 'manual_call_end', call_id: callId }))
-                    }
+                    if (callId) wsRef.current?.send(JSON.stringify({ type: 'manual_call_end', call_id: callId }))
                   }}
                   className="text-xs px-2.5 py-1 rounded-lg bg-gray-700 text-gray-300 border border-gray-600 hover:bg-gray-600 transition-colors"
                 >
-                  End test call
+                  End test
                 </button>
               )}
-              <div className="flex items-center gap-2 text-sm text-gray-400">
-                {isTestCall && (
-                  <span className="text-xs px-1.5 py-0.5 rounded bg-yellow-500/20 text-yellow-400 border border-yellow-500/30">TEST</span>
-                )}
-                <Clock className="w-4 h-4" />
-                <span className="font-mono text-white">{formatDuration(callDuration)}</span>
-              </div>
             </div>
           </div>
 
-          {/* Mic error banner */}
+          {/* Error banners */}
           {micError && (
             <div className="flex items-center gap-2 px-6 py-2 bg-red-900/40 border-b border-red-500/30 text-red-300 text-sm">
               <AlertCircle className="w-4 h-4 shrink-0" />
               {micError}
             </div>
           )}
-
-          {/* Realtime transcription status — only show problems */}
           {realtimeError && (
             <div className="flex items-center gap-2 px-6 py-2 bg-orange-900/40 border-b border-orange-500/30 text-orange-300 text-sm">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -757,112 +788,101 @@ export const LiveCallCoach = () => {
           {/* Main panels */}
           <div className="flex-1 flex overflow-hidden">
 
-            {/* Left — Coaching cards */}
-            <div className="flex-1 flex flex-col border-r border-gray-800 min-w-0">
-              <div className="px-4 py-2 border-b border-gray-800 flex items-center gap-2">
+            {/* Left — Coaching */}
+            <div className="flex-1 flex flex-col border-r border-gray-800 min-w-0 overflow-hidden">
+              <div className="px-4 py-2 border-b border-gray-800 flex items-center gap-2 shrink-0">
                 <Brain className="w-4 h-4 text-cyan-400" />
                 <span className="text-sm font-medium text-gray-300">AI Coaching</span>
-                {isProcessingTranscript ? (
+                {isProcessingTranscript && (
                   <span className="ml-auto text-xs text-cyan-400 flex items-center gap-1">
                     <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
-                    Transcribing...
+                    Processing...
                   </span>
-                ) : (
-                  <span className="ml-auto text-xs text-gray-500">{coachingCards.length} suggestions</span>
                 )}
               </div>
 
-              <div className="flex-1 flex items-center justify-center p-6">
-                {!displayedCard ? (
-                  <div className="flex flex-col items-center justify-center text-center text-gray-600 gap-2">
-                    <Mic className="w-8 h-8" />
-                    <p className="text-sm">Listening to the conversation...</p>
-                    <p className="text-xs">Coaching tips will appear as the patient speaks</p>
-                  </div>
-                ) : (
+              <div className="flex-1 flex flex-col overflow-hidden p-4 gap-4">
+                {/* Latest card — prominent */}
+                {displayedCard ? (
                   <CoachingCardDisplay card={displayedCard} visible={cardVisible} />
+                ) : (
+                  <div className="flex flex-col items-center justify-center text-center text-gray-600 gap-2 py-10">
+                    <Mic className="w-7 h-7" />
+                    <p className="text-sm">Listening to the conversation...</p>
+                  </div>
+                )}
+
+                {/* History — compact scrollable list */}
+                {coachingCards.length > 1 && (
+                  <div className="flex flex-col gap-1.5 overflow-y-auto min-h-0">
+                    <p className="text-xs text-gray-600 uppercase tracking-wider shrink-0">Earlier tips</p>
+                    {[...coachingCards].reverse().slice(1).map(card => {
+                      const { label, color, body } = parseLabel(card.suggestion)
+                      return (
+                        <div key={card.id} className={`rounded-lg border px-3 py-2 text-xs opacity-60 ${color}`}>
+                          {label && <span className="font-bold mr-1.5">{label.replace(/\[|\]/g, '')}</span>}
+                          {body || card.suggestion}
+                        </div>
+                      )
+                    })}
+                  </div>
                 )}
               </div>
             </div>
 
             {/* Right — Live transcript */}
-            <div className="w-80 flex flex-col shrink-0">
-              <div className="px-4 py-2 border-b border-gray-800 flex items-center gap-2">
+            <div className="w-[420px] flex flex-col shrink-0">
+              <div className="px-4 py-2 border-b border-gray-800 flex items-center gap-2 shrink-0">
                 <Mic className={`w-4 h-4 ${micActive ? 'text-red-400' : 'text-gray-400'}`} />
                 <span className="text-sm font-medium text-gray-300">Live Transcript</span>
-                {/* OpenAI Realtime connection status */}
-                {realtimeConnected && (
-                  <span className="flex items-center gap-1 text-xs text-cyan-500" title="OpenAI transcription active">
-                    <span className="w-1.5 h-1.5 rounded-full bg-cyan-500 animate-pulse" />
-                    AI
+                {!callerMicActive ? (
+                  <button
+                    onClick={() => startCallerAudioCapture(currentCallIdRef.current!)}
+                    className="ml-auto flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-400 border border-cyan-500/30 transition-colors"
+                    title="Share system audio to capture the caller's voice"
+                  >
+                    <Headphones className="w-3.5 h-3.5" />
+                    Add caller audio
+                  </button>
+                ) : (
+                  <span className="ml-auto text-xs text-green-400 flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse" />
+                    Both channels live
                   </span>
                 )}
-                {realtimeError && (
-                  <span className="text-xs text-orange-400" title={realtimeError}>⚠ AI</span>
-                )}
-                <div className="ml-auto flex items-center gap-2">
-                  {micActive && (
-                    <span className="flex items-center gap-1 text-xs text-red-400">
-                      <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse" />
-                      Rep
-                    </span>
-                  )}
-                  {callerMicActive ? (
-                    <span className="flex items-center gap-1 text-xs text-green-400">
-                      <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse" />
-                      Both
-                    </span>
-                  ) : (
-                    <button
-                      onClick={() => startCallerAudioCapture(currentCallIdRef.current!)}
-                      className="flex items-center gap-1 text-xs px-2 py-0.5 rounded bg-gray-700 hover:bg-gray-600 text-gray-300 hover:text-white transition-colors"
-                      title="Share your system audio to capture the caller's voice"
-                    >
-                      <Headphones className="w-3 h-3" />
-                      Caller
-                    </button>
-                  )}
-                  {micError && (
-                    <span className="text-xs text-red-400">Mic blocked</span>
-                  )}
-                </div>
               </div>
               {callerMicError && (
-                <div className="px-3 py-1.5 bg-yellow-900/40 border-b border-yellow-500/30 text-yellow-300 text-xs flex items-center gap-1.5">
+                <div className="px-3 py-1.5 bg-yellow-900/40 border-b border-yellow-500/30 text-yellow-300 text-xs flex items-center gap-1.5 shrink-0">
                   <AlertCircle className="w-3 h-3 shrink-0" />
                   {callerMicError}
                 </div>
               )}
 
-              <div
-                ref={transcriptRef}
-                className="flex-1 overflow-y-auto p-3 space-y-2"
-              >
+              <div ref={transcriptRef} className="flex-1 overflow-y-auto p-3 space-y-3">
                 {transcript.length === 0 ? (
-                  <div className="text-center mt-4 space-y-1">
-                    <p className="text-xs text-gray-500">Listening to conversation...</p>
-                  </div>
+                  <p className="text-center mt-4 text-xs text-gray-600">Listening to conversation...</p>
                 ) : (
                   transcript.map(line => {
                     const isCaller = line.speaker === 'caller' || line.speaker === 'unknown'
                     const isPartial = line.id.startsWith('partial-')
                     return (
                       <div key={line.id} className={`flex flex-col ${isCaller ? 'items-start' : 'items-end'}`}>
-                        <span className={`text-xs mb-0.5 ${isCaller ? 'text-cyan-500' : 'text-gray-500'}`}>
+                        <span className={`text-xs font-medium mb-1 ${isCaller ? 'text-cyan-400' : 'text-violet-400'}`}>
                           {isCaller ? 'Patient' : 'Rep'}
                         </span>
-                        <div className={`max-w-[90%] px-3 py-2 rounded-xl text-xs leading-relaxed ${
+                        <div className={`max-w-[88%] px-3 py-2 rounded-xl text-sm leading-relaxed ${
                           isCaller
-                            ? 'bg-gray-800 text-gray-200'
-                            : 'bg-gray-700 text-gray-300'
+                            ? 'bg-cyan-950 border border-cyan-800/50 text-cyan-50'
+                            : 'bg-violet-950 border border-violet-800/50 text-violet-50'
                         } ${isPartial ? 'opacity-60 italic' : ''}`}>
                           {line.text}
-                          {isPartial && <span className="inline-block w-1 h-3 ml-0.5 bg-current animate-pulse align-middle" />}
+                          {isPartial && <span className="inline-block w-1 h-3.5 ml-1 bg-current animate-pulse align-middle" />}
                         </div>
                       </div>
                     )
                   })
                 )}
+                <div ref={transcriptBottomRef} />
               </div>
             </div>
           </div>
