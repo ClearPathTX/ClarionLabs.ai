@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from loguru import logger
 
 from app.db.session import get_db
-from app.models.sqlalchemy_models import User, FacilityService
+from app.models.sqlalchemy_models import User, FacilityService, OrganizationMember
 from app.core.pii_encryption import compute_pii_hash
 
 from app.core.saas_security import (
@@ -108,6 +108,17 @@ class ResetPasswordRequest(BaseModel):
         if v.lower() in COMMON_PASSWORDS:
             raise ValueError('This password is too common. Please choose a stronger password.')
         return v
+
+
+class DeleteAccountRequest(BaseModel):
+    password: str
+    reason: Optional[str] = None
+
+
+class AdminDeletionOverride(BaseModel):
+    action: str  # "cancel" or "extend"
+    extend_days: Optional[int] = None
+    reason: str
 
 
 @router.post("/register", response_model=Token, status_code=status.HTTP_201_CREATED)
@@ -759,30 +770,261 @@ async def reset_password(
 
 
 @router.delete("/me")
-async def delete_account(
+async def delete_account_legacy(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db)
 ):
     """
-    Delete current user's account and all associated data.
-    This will cascade delete all conversations and messages.
+    DEPRECATED — Use POST /auth/delete-account instead.
+
+    Redirects to the new grace-period deletion flow with defaults.
     """
+    from app.services import gdpr_service
+
+    sole_owner_orgs = gdpr_service.check_sole_owner(db, current_user)
+    if sole_owner_orgs:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot delete: you are the sole owner of {len(sole_owner_orgs)} organization(s). Transfer ownership first.",
+        )
+
+    from app.core.config import settings as app_settings
+    scheduled_date = datetime.utcnow() + timedelta(days=app_settings.DELETION_GRACE_PERIOD_DAYS)
+
+    current_user.deletion_requested_at = datetime.utcnow()
+    current_user.deletion_scheduled_for = scheduled_date
+    current_user.deletion_status = "pending"
+    db.commit()
+
+    logger.warning(f"User {current_user.id} deletion requested via legacy DELETE /me — scheduled for {scheduled_date}")
+
+    return {
+        "message": "Account deletion scheduled. Use POST /auth/cancel-deletion to cancel.",
+        "deletion_scheduled_for": scheduled_date.isoformat(),
+    }
+
+
+# =============================================================================
+# GDPR/CCPA DATA EXPORT & DELETION ENDPOINTS
+# =============================================================================
+
+@router.get("/export-data")
+async def export_user_data(
+    download: bool = Query(False),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+    request: Request = None,
+):
+    """
+    Export all user data as JSON (GDPR Article 15 / CCPA right to know).
+    Pass ?download=true to get a file download with Content-Disposition header.
+    """
+    from app.services import gdpr_service
+    from app.services.audit_service import log_audit, ACTION_EXPORT, get_client_ip
+    from fastapi.responses import JSONResponse
+
+    data = gdpr_service.export_user_data(db, current_user)
+
+    # Audit log
+    _m = db.query(OrganizationMember).filter(OrganizationMember.user_id == current_user.id).first()
+    org_id = _m.organization_id if _m else None
+    ip = get_client_ip(request) if request else None
+    log_audit(db, org_id or "unknown", current_user.id, ACTION_EXPORT, "user_data", ip_address=ip)
+    db.commit()
+
+    if download:
+        return JSONResponse(
+            content=data,
+            headers={"Content-Disposition": f"attachment; filename=clarionlabs_data_export_{current_user.id}.json"},
+        )
+    return data
+
+
+@router.post("/delete-account")
+async def delete_account(
+    body: DeleteAccountRequest,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+    request: Request = None,
+):
+    """
+    Request account deletion with 30-day grace period (GDPR Article 17 / CCPA §1798.105).
+
+    Requires password re-authentication. Records the deletion request but does not
+    delete any data — actual deletion strategy is still being finalized.
+    """
+    from app.services import gdpr_service
+    from app.services.audit_service import log_audit, ACTION_DELETE, get_client_ip
+    from app.core.config import settings as app_settings
+
+    # Re-authenticate via password
+    if not verify_password(body.password, current_user.hashed_password):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Incorrect password")
+
+    # Block if sole owner
+    sole_owner_orgs = gdpr_service.check_sole_owner(db, current_user)
+    if sole_owner_orgs:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "message": "Cannot delete: you are the sole owner of organization(s). Transfer ownership first.",
+                "organizations": sole_owner_orgs,
+            },
+        )
+
+    _m = db.query(OrganizationMember).filter(OrganizationMember.user_id == current_user.id).first()
+    org_id = _m.organization_id if _m else None
+    ip = get_client_ip(request) if request else None
+
+    # Schedule deletion with grace period
+    # Keep is_active=True so user can still log in to cancel
+    scheduled_date = datetime.utcnow() + timedelta(days=app_settings.DELETION_GRACE_PERIOD_DAYS)
+    current_user.deletion_requested_at = datetime.utcnow()
+    current_user.deletion_scheduled_for = scheduled_date
+    current_user.deletion_status = "pending"
+
+    log_audit(db, org_id or "unknown", current_user.id, ACTION_DELETE, "user_deletion_request",
+              ip_address=ip, changes={"reason": body.reason, "scheduled_for": scheduled_date.isoformat()})
+    db.commit()
+
+    # Send notification email
     try:
-        user_email = current_user.email
-        db.delete(current_user)
+        email_service.send_deletion_requested_email(
+            to_email=current_user.email,
+            user_name=current_user.first_name or current_user.full_name,
+            scheduled_date=scheduled_date.strftime("%B %d, %Y"),
+        )
+    except Exception as e:
+        logger.error(f"Failed to send deletion request email for user {current_user.id}: {e}")
+
+    logger.warning(f"User {current_user.id} deletion requested — scheduled for {scheduled_date}")
+
+    return {
+        "message": "Account deletion scheduled.",
+        "deletion_scheduled_for": scheduled_date.isoformat(),
+        "grace_period_days": app_settings.DELETION_GRACE_PERIOD_DAYS,
+    }
+
+
+@router.post("/cancel-deletion")
+async def cancel_deletion(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    request: Request = None,
+):
+    """
+    Cancel a pending account deletion.
+
+    Uses get_current_user (not get_current_active_user) so deactivated users
+    with deletion_status='pending' can still cancel.
+    """
+    from app.services.audit_service import log_audit, ACTION_UPDATE, get_client_ip
+
+    if not current_user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
+
+    if current_user.deletion_status != "pending":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No pending deletion to cancel")
+
+    current_user.deletion_requested_at = None
+    current_user.deletion_scheduled_for = None
+    current_user.deletion_status = "cancelled"
+    current_user.is_active = True
+    current_user.tokens_invalidated_at = None
+
+    _m = db.query(OrganizationMember).filter(OrganizationMember.user_id == current_user.id).first()
+    org_id = _m.organization_id if _m else None
+    ip = get_client_ip(request) if request else None
+    log_audit(db, org_id or "unknown", current_user.id, ACTION_UPDATE, "user_deletion_cancel", ip_address=ip)
+    db.commit()
+
+    # Send cancellation email
+    try:
+        email_service.send_deletion_cancelled_email(
+            to_email=current_user.email,
+            user_name=current_user.first_name or current_user.full_name,
+        )
+    except Exception as e:
+        logger.error(f"Failed to send deletion cancel email for user {current_user.id}: {e}")
+
+    logger.info(f"User {current_user.id} deletion cancelled")
+
+    return {"message": "Account deletion cancelled. Your account is active again."}
+
+
+def require_admin(current_user: User = Depends(get_current_active_user)) -> User:
+    """Dependency to ensure user is an admin"""
+    role = getattr(current_user, 'role', 'admin')
+    # Allow admin, rep_admin roles, or users without a role set (legacy admin users)
+    if role not in ['admin', 'rep_admin', None, '']:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin access required"
+        )
+    return current_user
+
+
+@router.post("/admin/deletion-override/{user_id}")
+async def admin_deletion_override(
+    user_id: int,
+    body: AdminDeletionOverride,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+    request: Request = None,
+):
+    """
+    Admin override for user deletion: cancel or extend grace period.
+    """
+    from app.services.audit_service import log_audit, ACTION_UPDATE, get_client_ip
+
+    target_user = db.query(User).filter(User.id == user_id).first()
+    if not target_user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    _m = db.query(OrganizationMember).filter(OrganizationMember.user_id == target_user.id).first()
+    org_id = _m.organization_id if _m else None
+    ip = get_client_ip(request) if request else None
+
+    if body.action == "cancel":
+        target_user.deletion_requested_at = None
+        target_user.deletion_scheduled_for = None
+        target_user.deletion_status = "cancelled"
+        target_user.is_active = True
+        target_user.tokens_invalidated_at = None
+
+        log_audit(db, org_id or "unknown", current_user.id, ACTION_UPDATE, "admin_deletion_cancel",
+                  resource_id=str(user_id), ip_address=ip, changes={"reason": body.reason})
         db.commit()
 
-        logger.warning(f"User account deleted: user_id={current_user.id}")
+        try:
+            email_service.send_deletion_cancelled_email(
+                to_email=target_user.email, user_name=target_user.first_name or target_user.full_name)
+        except Exception:
+            pass
 
-        return {"message": "Account deleted successfully"}
+        return {"message": f"Deletion cancelled for user {user_id}"}
 
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Error deleting account: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to delete account"
-        )
+    elif body.action == "extend":
+        if not body.extend_days or body.extend_days < 1:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="extend_days must be >= 1")
+
+        if not target_user.deletion_scheduled_for:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No scheduled deletion to extend")
+
+        target_user.deletion_scheduled_for += timedelta(days=body.extend_days)
+
+        log_audit(db, org_id or "unknown", current_user.id, ACTION_UPDATE, "admin_deletion_extend",
+                  resource_id=str(user_id), ip_address=ip,
+                  changes={"extend_days": body.extend_days, "new_date": target_user.deletion_scheduled_for.isoformat(), "reason": body.reason})
+        db.commit()
+
+        return {
+            "message": f"Deletion extended by {body.extend_days} days for user {user_id}",
+            "new_scheduled_date": target_user.deletion_scheduled_for.isoformat(),
+        }
+
+    else:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="action must be 'cancel' or 'extend'")
 
 
 # =============================================================================
@@ -1150,18 +1392,6 @@ class UpdateRepAccount(BaseModel):
     full_name: Optional[str] = None
     is_active: Optional[bool] = None
     password: Optional[str] = Field(None, min_length=8, max_length=100)
-
-
-def require_admin(current_user: User = Depends(get_current_active_user)) -> User:
-    """Dependency to ensure user is an admin"""
-    role = getattr(current_user, 'role', 'admin')
-    # Allow admin, rep_admin roles, or users without a role set (legacy admin users)
-    if role not in ['admin', 'rep_admin', None, '']:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin access required"
-        )
-    return current_user
 
 
 @router.post("/reps", response_model=RepAccountResponse, status_code=status.HTTP_201_CREATED)

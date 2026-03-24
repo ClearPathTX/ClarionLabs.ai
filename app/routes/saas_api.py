@@ -1800,9 +1800,10 @@ async def salesforce_authorize(
         "client_id": settings.SALESFORCE_CLIENT_ID,
         "redirect_uri": settings.SALESFORCE_OAUTH_REDIRECT_URI,
         "response_type": "code",
-        "scope": "api offline_access",
-        "prompt": "consent",
         "state": state
+        # Scope omitted — defaults to Connected App's configured scopes.
+        # The Connected App MUST have "Perform requests at any time
+        # (refresh_token, offline_access)" enabled to return a refresh token.
     }
 
     auth_url = f"https://login.salesforce.com/services/oauth2/authorize?{urllib.parse.urlencode(params)}"

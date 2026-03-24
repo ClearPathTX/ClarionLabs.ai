@@ -245,6 +245,9 @@ class Settings(BaseSettings):
     # Inbound message notification - email domain to notify
     INBOUND_MESSAGE_NOTIFY_DOMAIN: str = os.getenv("INBOUND_MESSAGE_NOTIFY_DOMAIN", "clearpathtx.com")
 
+    # GDPR/CCPA — grace period before permanent deletion (days)
+    DELETION_GRACE_PERIOD_DAYS: int = int(os.getenv("DELETION_GRACE_PERIOD_DAYS", "30"))
+
     # App settings
     APP_VERSION: str = os.getenv("APP_VERSION", "0.1.0")
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
@@ -256,6 +259,10 @@ class Settings(BaseSettings):
 
     # CORS settings - include all common local dev ports
     ALLOWED_ORIGINS: str = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:5173,http://localhost:5174,http://localhost:5175,http://127.0.0.1:5173,http://127.0.0.1:5174,http://127.0.0.1:5175,http://127.0.0.1:8000")
+
+    # CSRF protection (defense-in-depth for state-changing endpoints)
+    CSRF_ENABLED: bool = os.getenv("CSRF_ENABLED", "true").lower() in ("true", "1", "yes")
+    CSRF_EXEMPT_PATHS: str = os.getenv("CSRF_EXEMPT_PATHS", "")
 
     # ==========================================================================
     # META (FACEBOOK) ADS OAUTH - For SaaS Client Onboarding

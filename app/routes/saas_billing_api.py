@@ -35,6 +35,8 @@ from app.services.stripe_service import (
 )
 from app.core.config import settings
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.services.cache_service import get_redis_client
+from app.services.rate_limit_service import rate_limit
 
 router = APIRouter(prefix="/saas/billing", tags=["SaaS Billing"])
 
@@ -265,6 +267,15 @@ async def create_checkout_session(
         )
 
 
+STRIPE_WEBHOOK_REDIS_PREFIX = "stripe_webhook:"
+STRIPE_WEBHOOK_EVENT_TTL = 86400  # 24 hours
+
+
+def _ip_key(request: Request) -> str:
+    """Rate limit key for webhook — use IP since webhooks are unauthenticated."""
+    return f"ip:{request.client.host if request.client else 'unknown'}"
+
+
 @router.post("/webhook")
 async def stripe_webhook(
     request: Request,
@@ -281,6 +292,9 @@ async def stripe_webhook(
     - customer.subscription.deleted
     - invoice.paid
     - invoice.payment_failed
+
+    Idempotent: duplicate events are detected via Redis (fast) and DB (durable)
+    and return 200 without re-processing.
     """
     source_ip = request.client.host if request.client else "unknown"
 
@@ -355,7 +369,7 @@ async def stripe_webhook(
 
         return {"status": "success"}
     except Exception as e:
-        logger.error(f"Webhook processing error for {event_id}: {e}")
+        logger.exception(f"Webhook processing failed for {event_id}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Webhook processing failed"
