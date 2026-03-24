@@ -243,7 +243,7 @@ export const LiveCallCoach = () => {
         setCallerMicActive(true)
 
         const audioContext = new AudioContext({ sampleRate: 24000 })
-        audioContext.audioWorklet.addModule('/pcm-processor.js').then(() => {
+        Promise.all([audioContext.resume(), audioContext.audioWorklet.addModule('/pcm-processor.js')]).then(() => {
           const source = audioContext.createMediaStreamSource(stream)
           const workletNode = new AudioWorkletNode(audioContext, 'pcm-processor')
           let active = true
@@ -313,7 +313,7 @@ export const LiveCallCoach = () => {
         setMicActive(true)
 
         const audioContext = new AudioContext({ sampleRate: 24000 })
-        audioContext.audioWorklet.addModule('/pcm-processor.js').then(() => {
+        Promise.all([audioContext.resume(), audioContext.audioWorklet.addModule('/pcm-processor.js')]).then(() => {
           const source = audioContext.createMediaStreamSource(stream)
           const workletNode = new AudioWorkletNode(audioContext, 'pcm-processor')
           let active = true

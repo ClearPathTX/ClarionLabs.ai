@@ -66,7 +66,6 @@ import { SaaSAdminRoute } from './components/saas/SaaSAdminRoute'
 
 const CtmPhoneWidgetGlobal = () => {
   const location = useLocation()
-  if (location.pathname === '/live-coach') return null
   if (location.pathname.startsWith('/saas/')) return null
   if (!authApi.isAuthenticated()) return null
   if (!authApi.isRep() && !authApi.isRepAdmin() && !authApi.isAdmin()) return null
