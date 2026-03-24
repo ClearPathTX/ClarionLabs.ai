@@ -141,14 +141,25 @@ def transfer_sf_leads_to_org(self, target_org_id: str, dry_run: bool = False):
                         last_synced_at = lead.synced_at
                     continue
 
-                # Copy lead to target org
+                # Copy lead to target org using savepoint for per-row error recovery
                 try:
-                    insert_data = _copy_lead(lead, target_org_id, db)
-                    db.begin_nested()
-                    db.execute(
-                        OrganizationSalesforceLead.__table__.insert().values(**insert_data)
-                    )
-                    db.flush()
+                    insert_data = _copy_lead(lead, target_org_id)
+                    savepoint = db.begin_nested()
+                    try:
+                        db.execute(
+                            OrganizationSalesforceLead.__table__.insert().values(**insert_data)
+                        )
+                        savepoint.commit()
+                    except IntegrityError:
+                        savepoint.rollback()
+                        skipped_dup += 1
+                        if lead.synced_at:
+                            last_synced_at = lead.synced_at
+                        continue
+                    except Exception:
+                        savepoint.rollback()
+                        raise
+
                     transferred += 1
 
                     # Add to dedup set so later leads in same batch are caught
@@ -158,13 +169,7 @@ def transfer_sf_leads_to_org(self, target_org_id: str, dry_run: bool = False):
                     if lead.synced_at:
                         last_synced_at = lead.synced_at
 
-                except IntegrityError:
-                    db.rollback()
-                    skipped_dup += 1
-                    if lead.synced_at:
-                        last_synced_at = lead.synced_at
                 except Exception as e:
-                    db.rollback()
                     skipped_err += 1
                     logger.warning(f"SF lead transfer: error copying lead {lead.id}: {e}")
 
@@ -215,7 +220,7 @@ def transfer_sf_leads_to_org(self, target_org_id: str, dry_run: bool = False):
 _SKIP_COLUMNS = {"id", "organization_id", "synced_at", "sync_hash"}
 
 
-def _copy_lead(source: OrganizationSalesforceLead, target_org_id: str, db) -> dict:
+def _copy_lead(source: OrganizationSalesforceLead, target_org_id: str) -> dict:
     """
     Build an INSERT dict for a new OrganizationSalesforceLead from source,
     overriding organization_id and synced_at.
@@ -225,6 +230,7 @@ def _copy_lead(source: OrganizationSalesforceLead, target_org_id: str, db) -> di
     encrypted in the DB — we copy the raw ciphertext directly.
     """
     from sqlalchemy import inspect as sa_inspect
+    from sqlalchemy.orm.attributes import NEVER_SET, NO_VALUE
 
     # Get raw DB values (bypasses ORM descriptors / EncryptedString)
     state = sa_inspect(source)
@@ -234,10 +240,13 @@ def _copy_lead(source: OrganizationSalesforceLead, target_org_id: str, db) -> di
     for col in table.columns:
         if col.name in _SKIP_COLUMNS:
             continue
-        # Use state.attrs to get the raw DB value without triggering descriptors
         attr = state.attrs.get(col.name)
         if attr is not None:
-            insert_data[col.name] = attr.loaded_value
+            val = attr.loaded_value
+            # Skip unloaded/sentinel values
+            if val is NEVER_SET or val is NO_VALUE:
+                val = None
+            insert_data[col.name] = val
         else:
             insert_data[col.name] = None
 
