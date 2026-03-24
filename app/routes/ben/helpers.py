@@ -185,6 +185,10 @@ def build_check_response(check: BenEligibilityCheck, db: Session) -> Eligibility
         pbm_member_id=check.pbm_member_id,
         drug_formulary_number=check.drug_formulary_number,
 
+        # Administered by
+        administered_by_name=check.administered_by_name,
+        administered_by_id=check.administered_by_id,
+
         # Carve-outs
         mh_carveout_name=check.mh_carveout_name,
         mh_carveout_phone=check.mh_carveout_phone,

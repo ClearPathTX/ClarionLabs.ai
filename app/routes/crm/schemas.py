@@ -12,6 +12,20 @@ from pydantic import BaseModel, Field
 
 
 # =============================================================================
+# DATA COMPLETENESS
+# =============================================================================
+
+class DataCompleteness(BaseModel):
+    """Data completeness indicators for a CRM lead."""
+    has_gclid: bool = False
+    has_campaign_match: bool = False
+    has_sf_lead_match: bool = False
+    has_call_data: bool = False
+    has_contact_info: bool = False
+    completeness_score: int = 0  # 0-5 count of True indicators
+
+
+# =============================================================================
 # LEAD MODELS
 # =============================================================================
 
@@ -44,6 +58,11 @@ class LeadListItem(BaseModel):
     facility_name: Optional[str] = None
     is_hotlist: Optional[bool] = False
     last_activity_at: Optional[datetime] = None
+    # Multi-org facility flags (JSONB)
+    facility_vob_flags: Optional[Dict[str, bool]] = None
+    facility_admit_alerts: Optional[Dict[str, bool]] = None
+    # Data completeness (lightweight — no call data check to avoid N+1)
+    completeness_score: Optional[int] = None
 
     class Config:
         from_attributes = True
@@ -158,6 +177,8 @@ class LeadDetail(BaseModel):
     live_vob_wellness_haven: Optional[bool] = False
     live_vob_flagler: Optional[bool] = False
     live_vob_prism: Optional[bool] = False
+    # Multi-org facility VOB flags (JSONB — replaces hardcoded live_vob_* booleans)
+    facility_vob_flags: Optional[Dict[str, bool]] = None
     assessment_status: Optional[str] = None
 
     # Financials
@@ -223,6 +244,11 @@ class LeadDetail(BaseModel):
     admit_alert_west_hollywood: Optional[bool] = False
     admit_alert_mindfree: Optional[bool] = False
     admit_alert_bright_mission: Optional[bool] = False
+    # Multi-org facility admit alert flags (JSONB — replaces hardcoded admit_alert_* booleans)
+    facility_admit_alerts: Optional[Dict[str, bool]] = None
+
+    # Data completeness indicators
+    data_completeness: Optional[DataCompleteness] = None
 
     # Business Development
     reason_for_refer_out: Optional[str] = None
@@ -357,6 +383,8 @@ class LeadUpdateRequest(BaseModel):
     live_vob_wellness_haven: Optional[bool] = None
     live_vob_flagler: Optional[bool] = None
     live_vob_prism: Optional[bool] = None
+    # Multi-org facility VOB flags (JSONB)
+    facility_vob_flags: Optional[Dict[str, bool]] = None
     assessment_status: Optional[str] = None
 
     # Financials
@@ -422,6 +450,8 @@ class LeadUpdateRequest(BaseModel):
     admit_alert_west_hollywood: Optional[bool] = None
     admit_alert_mindfree: Optional[bool] = None
     admit_alert_bright_mission: Optional[bool] = None
+    # Multi-org facility admit alert flags (JSONB)
+    facility_admit_alerts: Optional[Dict[str, bool]] = None
 
     # Business Development
     reason_for_refer_out: Optional[str] = None

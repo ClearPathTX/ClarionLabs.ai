@@ -37,42 +37,26 @@ class KeywordFetcherMixin:
             logger.info(f"  Campaign IDs: {campaign_ids}")
             logger.info(f"  Date Range: {start_date} to {end_date}")
 
-            # Fetch keyword rows, deduplicated per (keyword_text, match_type, campaign_id, date).
-            #
-            # CPTS sync creates one row per (keyword, date) per organization_id it syncs for,
-            # leading to duplicate rows across org_ids with identical or inconsistent values.
-            # Filtering by organization_id returns an incomplete subset; removing the filter
-            # and deduplicating at the DB level via DISTINCT ON gives accurate per-day rows.
-            # campaign_ids come from FacilityRegistry (org-scoped), so no org_id filter needed.
+            # Filter by organization_id first to ensure strict tenant isolation,
+            # then optionally narrow by campaign_ids.  The retag task copies
+            # identical rows for each org, so org_id filtering is both safe and
+            # necessary to avoid counting cross-org duplicates.
             query = self.db.query(KeywordPerformance).filter(
                 KeywordPerformance.date >= start_date,
-                KeywordPerformance.date <= end_date
+                KeywordPerformance.date <= end_date,
             )
+
+            if getattr(self, 'organization_id', None):
+                query = query.filter(
+                    KeywordPerformance.organization_id == self.organization_id
+                )
 
             if campaign_ids:
                 query = query.filter(KeywordPerformance.campaign_id.in_(campaign_ids))
-            elif getattr(self, 'organization_id', None):
-                # Fallback: no campaign scope → use org_id to prevent cross-org exposure.
-                query = query.filter(KeywordPerformance.organization_id == self.organization_id)
-
-            # DISTINCT ON (keyword_text, match_type, campaign_id, date) — pick the row with
-            # highest cost_micros per (keyword, date) combination to get the most complete value.
-            query = query.order_by(
-                KeywordPerformance.keyword_text,
-                KeywordPerformance.match_type,
-                KeywordPerformance.campaign_id,
-                KeywordPerformance.date,
-                KeywordPerformance.cost_micros.desc(),
-            ).distinct(
-                KeywordPerformance.keyword_text,
-                KeywordPerformance.match_type,
-                KeywordPerformance.campaign_id,
-                KeywordPerformance.date,
-            )
 
             all_keywords = query.all()
 
-            logger.info(f"  Retrieved {len(all_keywords)} deduplicated keyword rows")
+            logger.info(f"  Retrieved {len(all_keywords)} keyword rows")
 
             # Aggregate by keyword_text + match_type + campaign_id
             keyword_aggregates = {}

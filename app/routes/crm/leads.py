@@ -30,13 +30,14 @@ from .schemas import (
     BulkUpdateResponse,
     BulkDeleteRequest,
     CallDetail,
+    DataCompleteness,
 )
 from .helpers import get_user_or_api_key, get_org_id_for_user
 from app.core.security import get_api_key, get_current_user
 from app.db.session import get_db
 from app.models.sqlalchemy_models import User, CRMEnhancement, CallLevelData, PowerDialerLead
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
-from app.services.audit_service import log_audit, compute_changes, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
+from app.services.audit_service import log_audit, compute_changes, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE, ACTION_VIEW, ACTION_EXPORT
 
 
 router = APIRouter(tags=["CRM - Leads"])
@@ -49,6 +50,7 @@ router = APIRouter(tags=["CRM - Leads"])
 
 @router.get("/leads", response_model=LeadsListResponse)
 async def get_leads(
+    request: Request,
     status: Optional[str] = Query(None, description="Filter by lead status"),
     vob_verified: Optional[bool] = Query(None, description="Filter by VOB verification"),
     admitted: Optional[bool] = Query(None, description="Filter by admission status"),
@@ -180,8 +182,26 @@ async def get_leads(
         # Calculate total pages
         total_pages = (total + page_size - 1) // page_size
 
+        # HIPAA audit: log list access with filter params
+        log_audit(db, org_id, user.id if hasattr(user, 'id') else None,
+                  ACTION_VIEW, "lead_list", ip_address=get_client_ip(request),
+                  changes={"status": status, "search": search, "date_from": str(date_from) if date_from else None,
+                           "date_to": str(date_to) if date_to else None, "page": page, "results": total})
+
+        # Build list items with lightweight completeness score
+        lead_items = []
+        for lead in leads:
+            item = LeadListItem.model_validate(lead)
+            item.completeness_score = sum([
+                bool(lead.gclid),
+                bool(lead.campaign_id),
+                bool(lead.ben_patient_id),
+                bool(lead.contact_name or lead.contact_phone or lead.contact_email),
+            ])
+            lead_items.append(item)
+
         return LeadsListResponse(
-            leads=[LeadListItem.model_validate(lead) for lead in leads],
+            leads=lead_items,
             total=total,
             page=page,
             page_size=page_size,
@@ -195,6 +215,7 @@ async def get_leads(
 
 @router.get("/leads/deleted", response_model=LeadsListResponse)
 async def get_deleted_leads(
+    request: Request,
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(50, ge=1, le=100, description="Items per page"),
     db: Session = Depends(get_db),
@@ -230,6 +251,10 @@ async def get_deleted_leads(
 
         total_pages = (total + page_size - 1) // page_size
 
+        log_audit(db, org_id, user.id if hasattr(user, 'id') else None,
+                  ACTION_VIEW, "deleted_leads", ip_address=get_client_ip(request),
+                  changes={"page": page, "results": total})
+
         return LeadsListResponse(
             leads=[LeadListItem.model_validate(lead) for lead in leads],
             total=total,
@@ -245,6 +270,7 @@ async def get_deleted_leads(
 
 @router.get("/leads/{lead_id}", response_model=LeadDetail)
 async def get_lead_by_id(
+    request: Request,
     lead_id: int = Path(..., description="Lead database ID"),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
@@ -265,6 +291,11 @@ async def get_lead_by_id(
 
         if not lead:
             raise HTTPException(status_code=404, detail="Lead not found")
+
+        # HIPAA audit: log PHI access
+        log_audit(db, org_id, user.id if hasattr(user, 'id') else None,
+                  ACTION_VIEW, "lead", resource_id=str(lead_id),
+                  ip_address=get_client_ip(request))
 
         # Convert to dict for potential enrichment
         lead_data = LeadDetail.model_validate(lead).model_dump()
@@ -315,6 +346,36 @@ async def get_lead_by_id(
 
                 if power_dialer_lead.facility_name and not lead_data.get('facility_name'):
                     lead_data['facility_name'] = power_dialer_lead.facility_name
+
+        # Compute data completeness indicators
+        has_gclid = bool(lead.gclid)
+        has_campaign_match = bool(lead.campaign_id)
+        has_sf_lead_match = bool(lead.ben_patient_id)
+        has_contact_info = bool(
+            lead.contact_name or lead.contact_phone or lead.contact_email
+            or (hasattr(lead, 'name') and lead.name)
+            or (hasattr(lead, 'phone') and lead.phone)
+        )
+        has_call_data = False
+        if lead.gclid:
+            has_call_data = db.query(
+                db.query(CallLevelData).filter(
+                    CallLevelData.gclid == lead.gclid,
+                    CallLevelData.organization_id == org_id
+                ).exists()
+            ).scalar()
+        completeness_score = sum([
+            has_gclid, has_campaign_match, has_sf_lead_match,
+            has_call_data, has_contact_info
+        ])
+        lead_data['data_completeness'] = DataCompleteness(
+            has_gclid=has_gclid,
+            has_campaign_match=has_campaign_match,
+            has_sf_lead_match=has_sf_lead_match,
+            has_call_data=has_call_data,
+            has_contact_info=has_contact_info,
+            completeness_score=completeness_score,
+        ).model_dump()
 
         return LeadDetail(**lead_data)
 
@@ -732,6 +793,22 @@ async def update_lead_status(
             existing_custom.update(update_data.custom_fields)
             lead.custom_fields = existing_custom
 
+        # Update facility JSONB flags (merge, not replace)
+        # Use dict copy to ensure SQLAlchemy detects the change (especially on SQLite TEXT backend)
+        if update_data.facility_vob_flags is not None:
+            import json as _json
+            raw = lead.facility_vob_flags or {}
+            existing = _json.loads(raw) if isinstance(raw, str) else dict(raw)
+            existing.update(update_data.facility_vob_flags)
+            lead.facility_vob_flags = existing
+
+        if update_data.facility_admit_alerts is not None:
+            import json as _json
+            raw = lead.facility_admit_alerts or {}
+            existing = _json.loads(raw) if isinstance(raw, str) else dict(raw)
+            existing.update(update_data.facility_admit_alerts)
+            lead.facility_admit_alerts = existing
+
         # Update all remaining fields from LeadUpdateRequest dynamically.
         # Fields already handled above (status, vob_verified, admitted, etc.)
         # are skipped via the _handled set to avoid double-setting.
@@ -740,7 +817,7 @@ async def update_lead_status(
             'contact_name', 'contact_phone', 'contact_email', 'contact_address',
             'contact_city', 'contact_state', 'contact_zip',
             'assigned_to_user_id', 'next_follow_up_at', 'follow_up_notes',
-            'custom_fields',
+            'custom_fields', 'facility_vob_flags', 'facility_admit_alerts',
         }
         for field_name, value in update_data.model_dump(exclude_unset=True).items():
             if field_name in _handled:
@@ -768,6 +845,7 @@ async def update_lead_status(
 
 @router.get("/leads/{lead_id}/calls", response_model=List[CallDetail])
 async def get_lead_calls(
+    request: Request,
     lead_id: int = Path(..., description="Lead database ID"),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
@@ -787,6 +865,11 @@ async def get_lead_calls(
 
         if not lead:
             raise HTTPException(status_code=404, detail="Lead not found")
+
+        # HIPAA audit: log call record access
+        log_audit(db, org_id, user.id if hasattr(user, 'id') else None,
+                  ACTION_VIEW, "call_records", resource_id=str(lead_id),
+                  ip_address=get_client_ip(request))
 
         if not lead.gclid:
             return []

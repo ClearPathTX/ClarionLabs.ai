@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 import {
   TrendingUp,
@@ -63,7 +63,7 @@ import type {
 import type { VideoPerformance } from '../services/saasMetaAdsApi'
 import { USMapChart } from '../components/USMapChart'
 
-type TabType = 'summary' | 'campaigns' | 'audience' | 'creative'
+type TabType = 'summary' | 'campaigns' | 'audience' | 'creative' | 'leads'
 
 // API Service interface for dependency injection
 export interface MetaAdsApiService {
@@ -111,6 +111,10 @@ export interface MetaDashboardProps {
   headerRight?: React.ReactNode
   /** Sections to hide (no data available). Values: 'interest' | 'location' | 'cta' | 'quality' */
   hiddenSections?: string[]
+  /** Additional tabs to append (e.g. Leads tab in SaaS) */
+  extraTabs?: Array<{ id: TabType; label: string; icon: React.ComponentType<{ className?: string }>; badge?: React.ReactNode }>
+  /** Renderer for extra tab content */
+  renderExtraTab?: (tabId: TabType) => React.ReactNode | null
 }
 
 const COLORS = ['#06b6d4', '#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#10b981']
@@ -122,15 +126,19 @@ export const MetaDashboard = ({
   showHomeNav = true,
   homeUrl = '/home',
   headerRight,
-  hiddenSections = []
+  hiddenSections = [],
+  extraTabs = [],
+  renderExtraTab
 }: MetaDashboardProps) => {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
 
   // Use the injected API service
   const api = apiService
 
-  // Tab state
-  const [activeTab, setActiveTab] = useState<TabType>('summary')
+  // Tab state — support deep-linking via ?tab= query param
+  const initialTab = (searchParams.get('tab') as TabType) || 'summary'
+  const [activeTab, setActiveTab] = useState<TabType>(initialTab)
 
   // Filter state
   const [dateRange, setDateRange] = useState<number>(30)
@@ -234,6 +242,9 @@ export const MetaDashboard = ({
   }
 
   const loadData = async () => {
+    // Leads tab manages its own data loading
+    if (activeTab === 'leads') return
+
     setIsLoading(true)
     setError(null)
 
@@ -330,12 +341,13 @@ export const MetaDashboard = ({
     }
   }
 
-  const tabs = [
+  const baseTabs = [
     { id: 'summary' as TabType, label: 'Executive Summary', icon: BarChart3 },
     { id: 'campaigns' as TabType, label: 'Campaigns & Ads', icon: Target },
     { id: 'audience' as TabType, label: 'Audience Analysis', icon: Users },
     { id: 'creative' as TabType, label: 'Creative Analysis', icon: Palette },
   ]
+  const tabs = [...baseTabs, ...extraTabs]
 
 
   return (
@@ -381,12 +393,13 @@ export const MetaDashboard = ({
               >
                 <tab.icon className="w-4 h-4" />
                 <span className="hidden sm:inline">{tab.label}</span>
+                {'badge' in tab && tab.badge}
               </button>
             ))}
           </div>
 
-          {/* Filters Row - Account, Campaign & Date */}
-          <div className="flex items-center gap-4 flex-wrap">
+          {/* Filters Row - Account, Campaign & Date (hidden for leads tab) */}
+          <div className={`flex items-center gap-4 flex-wrap ${activeTab === 'leads' ? 'hidden' : ''}`}>
             {/* Account Filter */}
             <Select
               value={selectedAccountId || 'all'}
@@ -664,6 +677,8 @@ export const MetaDashboard = ({
                 hiddenSections={hiddenSections}
               />
             )}
+
+            {renderExtraTab && renderExtraTab(activeTab)}
           </>
         )}
       </main>

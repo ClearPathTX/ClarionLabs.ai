@@ -13,8 +13,6 @@ Tasks:
 from datetime import datetime, timedelta
 from loguru import logger
 
-import httpx
-
 from app.workers.celery_app import celery_app
 from app.db.session import SessionLocal
 from app.models.sqlalchemy_models import (
@@ -26,7 +24,6 @@ from app.models.sqlalchemy_models import (
     DataSyncJob,
     Notification,
 )
-from app.core.encryption import decrypt_token, is_encrypted
 from sqlalchemy import func
 
 
@@ -106,7 +103,7 @@ def _check_org_connections(org_id: str, db) -> dict:
     for acct in google_accounts:
         results.append(_get_account_health(acct, "google_ads"))
 
-    # CTM connections — validate API credentials are still accepted
+    # CTM connections — check health via CPTS sync job status (CPTS owns CTM credentials)
     ctm_connections = db.query(OrganizationOAuthConnection).filter(
         OrganizationOAuthConnection.organization_id == org_id,
         OrganizationOAuthConnection.service == "ctm",
@@ -115,25 +112,43 @@ def _check_org_connections(org_id: str, db) -> dict:
 
     for conn in ctm_connections:
         conn_label = conn.label or conn.account_name or "CTM"
-        healthy = False
+        now = datetime.utcnow()
         try:
-            raw_creds = conn.access_token_encrypted
-            if raw_creds and is_encrypted(raw_creds):
-                raw_creds = decrypt_token(raw_creds)
-            if not raw_creds:
-                raise ValueError("No credentials stored")
-            r = httpx.get(
-                "https://api.calltrackingmetrics.com/api/v1/accounts.json",
-                headers={"Authorization": f"Basic {raw_creds}"},
-                timeout=5.0,
-            )
-            healthy = r.status_code == 200
-            conn.is_healthy = healthy
-            conn.error_message = None if healthy else f"CTM API returned {r.status_code}"
+            # Look for recent CTM sync jobs from CPTS for this org
+            recent_sync = db.query(DataSyncJob).filter(
+                DataSyncJob.organization_id == org_id,
+                DataSyncJob.platform == "ctm",
+                DataSyncJob.status == "completed",
+                DataSyncJob.completed_at >= now - timedelta(hours=STALE_HOURS),
+            ).order_by(DataSyncJob.completed_at.desc()).first()
+
+            if recent_sync:
+                healthy = True
+                conn.is_healthy = True
+                conn.error_message = None
+            else:
+                # Check if there are recent failed syncs
+                recent_failed = db.query(DataSyncJob).filter(
+                    DataSyncJob.organization_id == org_id,
+                    DataSyncJob.platform == "ctm",
+                    DataSyncJob.status == "failed",
+                    DataSyncJob.created_at >= now - timedelta(hours=STALE_HOURS),
+                ).order_by(DataSyncJob.created_at.desc()).first()
+
+                if recent_failed:
+                    healthy = False
+                    conn.is_healthy = False
+                    conn.error_message = f"CTM sync failing: {recent_failed.error_message or 'unknown error'}"
+                else:
+                    # No recent syncs at all — stale
+                    healthy = False
+                    conn.is_healthy = False
+                    conn.error_message = "No CTM sync completed in the last 48 hours"
         except Exception as e:
+            healthy = False
             conn.is_healthy = False
             conn.error_message = f"Health check failed: {str(e)[:200]}"
-        conn.last_health_check = datetime.utcnow()
+        conn.last_health_check = now
         results.append({
             "account_id": conn.account_id or conn.id,
             "account_name": conn_label,

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Database, BarChart3, MessageSquare, Zap, Calendar, Clock, FileText, Megaphone, Users, MessagesSquare, Search, CheckSquare, Globe, Video, Facebook, Shield, Phone, Activity, Send, RefreshCw, Brain } from 'lucide-react'
+import { Database, BarChart3, MessageSquare, Zap, Calendar, Clock, FileText, Megaphone, Users, MessagesSquare, Search, CheckSquare, Globe, Video, Facebook, Shield, Phone, Activity, Send, RefreshCw, Brain, TrendingUp } from 'lucide-react'
 import { ProfileButton } from '../components/ProfileButton'
 import NotificationBell from '../components/NotificationBell'
 import { authApi } from '../services/authApi'
@@ -95,6 +95,15 @@ export const Home = () => {
           path: '/meta-dashboard',
           gradient: 'from-blue-600 to-indigo-700',
           requiresAdmin: true,
+        },
+        {
+          id: 'synth-report',
+          title: 'SynthReport',
+          description: 'Unified performance dashboard',
+          icon: TrendingUp,
+          path: '/synth-report',
+          gradient: 'from-violet-500 to-purple-700',
+          requiresAdmin: false,
         },
         {
           id: 'ben',

@@ -32,6 +32,7 @@ celery_app = Celery(
         'app.workers.call_notes_embedding_tasks',
         'app.workers.mac_mini_polling_tasks',
         'app.workers.meta_leads_sync_tasks',
+        'app.workers.meta_leads_webhook_tasks',
         'app.workers.connection_health_tasks',
         'app.workers.meta_sync_health_tasks',
         'app.workers.learning_quality_tasks',
@@ -45,6 +46,7 @@ celery_app = Celery(
         'app.workers.task_failure_tasks',
         'app.workers.db_pool_metrics_tasks',
         'app.workers.gdpr_tasks',
+        'app.workers.meta_lead_transfer_tasks',
     ]
 )
 
@@ -386,6 +388,14 @@ celery_app.conf.beat_schedule = {
         'task': 'send_deletion_reminders',
         'schedule': crontab(hour=9, minute=0),  # Daily at 9 AM UTC
         'options': {'expires': 3600}
+    },
+    # =========================================================================
+    # SF LEAD TRANSFER (Meta-originated leads to tenant orgs)
+    # =========================================================================
+    'transfer-sf-leads-to-tenant-orgs': {
+        'task': 'app.workers.meta_lead_transfer_tasks.sync_all_sf_lead_transfers',
+        'schedule': crontab(minute='*/15'),
+        'options': {'expires': 900},
     },
 }
 

@@ -31,8 +31,8 @@ from app.db.session import get_db, activate_rls
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember, OrganizationOAuthConnection,
     OrganizationGoogleAdsAccount, OrganizationGA4Account,
-    OrganizationMetaAdsAccount, DataSyncJob, BAAAcceptance,
-    OrganizationInvitation,
+    OrganizationMetaAdsAccount, OrganizationMetaPage,
+    DataSyncJob, BAAAcceptance, OrganizationInvitation,
 )
 from app.services.organization_service import initialize_organization_settings, ensure_default_settings, deep_merge
 from app.services.oauth_state_service import create_oauth_state, consume_oauth_state
@@ -50,6 +50,7 @@ from app.core.saas_security import (
     ACCESS_TOKEN_EXPIRE_MINUTES
 )
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.services.audit_service import log_audit, get_client_ip, ACTION_LOGIN_SUCCESS, ACTION_LOGIN_FAILURE, ACTION_CREATE, ACTION_DELETE
 from app.services.email_service import email_service
 from app.services.oauth_token_service import (
     get_valid_token,
@@ -63,6 +64,8 @@ from app.services.oauth_token_service import (
 # ---------------------------------------------------------------------------
 DISCOVERY_STATUS_PREFIX = "discovery_status:"
 DISCOVERY_STATUS_TTL = 300  # 5 minutes (discovery should finish well before this)
+DISCOVERED_ACCOUNTS_PREFIX = "discovered_accounts:"
+DISCOVERED_ACCOUNTS_TTL = 3600  # 1 hour — picker must be used within this window
 
 
 def _set_discovery_status(
@@ -98,6 +101,42 @@ def _get_discovery_status(org_id: str, platform: str) -> Optional[dict]:
             return None
         import json
         key = f"{DISCOVERY_STATUS_PREFIX}{org_id}:{platform}"
+        data = redis_client.get(key)
+        return json.loads(data) if data else None
+    except Exception:
+        return None
+
+
+def _cache_discovered_accounts(
+    org_id: str, platform: str, connection_id: str,
+    mcc_accounts: list = None, regular_accounts: list = None,
+):
+    """Cache discovered accounts in Redis so the picker can serve them without DB rows."""
+    try:
+        from app.services.security_service import redis_client
+        if not redis_client:
+            return
+        import json
+        key = f"{DISCOVERED_ACCOUNTS_PREFIX}{org_id}:{platform}"
+        data = {
+            "connection_id": connection_id,
+            "mcc_accounts": mcc_accounts or [],
+            "regular_accounts": regular_accounts or [],
+            "cached_at": datetime.utcnow().isoformat(),
+        }
+        redis_client.setex(key, DISCOVERED_ACCOUNTS_TTL, json.dumps(data))
+    except Exception as e:
+        logger.warning(f"Failed to cache discovered accounts: {e}")
+
+
+def _get_cached_discovered_accounts(org_id: str, platform: str) -> Optional[dict]:
+    """Read cached discovered accounts from Redis."""
+    try:
+        from app.services.security_service import redis_client
+        if not redis_client:
+            return None
+        import json
+        key = f"{DISCOVERED_ACCOUNTS_PREFIX}{org_id}:{platform}"
         data = redis_client.get(key)
         return json.loads(data) if data else None
     except Exception:
@@ -457,6 +496,14 @@ async def register(
     db.commit()
     db.refresh(user)
 
+    # HIPAA audit: log registration
+    log_audit(db, org_id, user.id, ACTION_CREATE, "user",
+              resource_id=str(user.id), ip_address=get_client_ip(http_request),
+              changes={"user_type": "saas"})
+    log_audit(db, org_id, user.id, ACTION_CREATE, "organization",
+              resource_id=org_id, ip_address=get_client_ip(http_request))
+    db.commit()
+
     # Generate email verification token
     verification_token = secrets.token_urlsafe(32)
     user.email_verification_token = verification_token
@@ -521,6 +568,8 @@ async def login(
 
     if not user:
         logger.warning(f"SaaS login failed - user not found: {_me(request.email)}")
+        log_audit(db, '00000000-0000-4000-a000-000000000001', None, ACTION_LOGIN_FAILURE, "auth",
+                  ip_address=get_client_ip(http_request), changes={"email": "***"})
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password"
@@ -529,6 +578,9 @@ async def login(
     # Verify password
     if not verify_password(request.password, user.hashed_password):
         logger.warning(f"SaaS login failed - invalid password: {_me(request.email)}")
+        log_audit(db, getattr(user, 'organization_id', None) or '00000000-0000-4000-a000-000000000001',
+                  user.id, ACTION_LOGIN_FAILURE, "auth",
+                  ip_address=get_client_ip(http_request), changes={"email": "***"})
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password"
@@ -541,6 +593,9 @@ async def login(
 
     if not user.is_active:
         logger.warning(f"SaaS login failed - inactive user: {_me(request.email)}")
+        log_audit(db, getattr(user, 'organization_id', None) or '00000000-0000-4000-a000-000000000001',
+                  user.id, ACTION_LOGIN_FAILURE, "auth",
+                  ip_address=get_client_ip(http_request), changes={"reason": "inactive"})
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Account is disabled"
@@ -549,6 +604,9 @@ async def login(
     # Enforce email verification (HIPAA compliance)
     if not user.is_email_verified:
         logger.warning(f"SaaS login blocked - email not verified: user_id={user.id}")
+        log_audit(db, getattr(user, 'organization_id', None) or '00000000-0000-4000-a000-000000000001',
+                  user.id, ACTION_LOGIN_FAILURE, "auth",
+                  ip_address=get_client_ip(http_request), changes={"reason": "email_not_verified"})
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Please verify your email address before logging in. Check your inbox for a verification link, or request a new one."
@@ -556,6 +614,13 @@ async def login(
 
     # Update last login
     user.last_login = datetime.utcnow()
+
+    # HIPAA audit: log successful SaaS login
+    log_audit(db, getattr(user, 'organization_id', None) or '00000000-0000-4000-a000-000000000001',
+              user.id, ACTION_LOGIN_SUCCESS, "auth",
+              ip_address=get_client_ip(http_request),
+              changes={"user_type": "saas", "method": "password"})
+
     db.commit()
 
     logger.info(f"SaaS login successful: user_id={user.id}")
@@ -1098,35 +1163,86 @@ async def get_discovered_google_ads_accounts(
 ):
     """
     Return discovered Google Ads accounts for the account picker.
-    If connection_id is provided, only returns accounts from that connection's
-    discovery (excludes accounts already active under other connections).
+    Reads from Redis cache (populated by discovery background task).
+    Already-active accounts from DB are merged in for reconnect scenarios.
     """
     org_id = _get_user_org_id(current_user.id, db)
 
-    query = db.query(OrganizationGoogleAdsAccount).filter(
+    # Get cached discovery results from Redis
+    cached = _get_cached_discovered_accounts(org_id, "google_ads")
+
+    # Build result from Redis cache
+    result = []
+
+    if cached:
+        # Filter by connection_id if provided
+        if connection_id and cached.get("connection_id") != connection_id:
+            cached = None
+
+    if cached:
+        # Add MCC accounts from cache
+        for mcc in cached.get("mcc_accounts", []):
+            result.append({
+                "id": None,
+                "customer_id": mcc["customer_id"],
+                "customer_name": mcc["customer_name"],
+                "is_active": False,
+                "sync_enabled": False,
+                "is_manager_account": True,
+                "access_level": "mcc",
+                "historical_sync_status": "awaiting_selection",
+            })
+
+        # Add regular accounts from cache
+        for acct in cached.get("regular_accounts", []):
+            result.append({
+                "id": None,
+                "customer_id": acct["customer_id"],
+                "customer_name": acct["customer_name"],
+                "is_active": False,
+                "sync_enabled": False,
+                "is_manager_account": False,
+                "access_level": acct.get("access_level", "standalone"),
+                "historical_sync_status": "awaiting_selection",
+            })
+
+    # Merge in already-active accounts from DB (reconnect scenario)
+    # These override the cached version so the picker shows their active state
+    active_query = db.query(OrganizationGoogleAdsAccount).filter(
         OrganizationGoogleAdsAccount.organization_id == org_id,
+        OrganizationGoogleAdsAccount.is_active == True,
     )
     if connection_id:
-        # Only show accounts discovered under this connection
-        # (excludes accounts already active under a different connection)
-        query = query.filter(
+        active_query = active_query.filter(
             OrganizationGoogleAdsAccount.oauth_connection_id == connection_id,
         )
-    accounts = query.order_by(OrganizationGoogleAdsAccount.customer_name).all()
+    active_accounts = {a.customer_id: a for a in active_query.all()}
 
-    return [
-        {
-            "id": str(acct.id),
-            "customer_id": acct.customer_id,
-            "customer_name": acct.customer_name,
-            "is_active": acct.is_active,
-            "sync_enabled": acct.sync_enabled,
-            "is_manager_account": acct.is_manager_account or False,
-            "access_level": acct.access_level,
-            "historical_sync_status": acct.historical_sync_status,
-        }
-        for acct in accounts
-    ]
+    # Update cached entries with DB state for active accounts
+    for item in result:
+        db_acct = active_accounts.pop(item["customer_id"], None)
+        if db_acct:
+            item["id"] = str(db_acct.id)
+            item["is_active"] = True
+            item["sync_enabled"] = db_acct.sync_enabled
+            item["historical_sync_status"] = db_acct.historical_sync_status
+
+    # Add any active DB accounts not in cache (e.g. cache expired)
+    for cid, db_acct in active_accounts.items():
+        result.append({
+            "id": str(db_acct.id),
+            "customer_id": db_acct.customer_id,
+            "customer_name": db_acct.customer_name,
+            "is_active": True,
+            "sync_enabled": db_acct.sync_enabled,
+            "is_manager_account": db_acct.is_manager_account or False,
+            "access_level": db_acct.access_level,
+            "historical_sync_status": db_acct.historical_sync_status,
+        })
+
+    # Sort by name
+    result.sort(key=lambda x: (x.get("customer_name") or "").lower())
+    return result
 
 
 @router.post("/google-ads/accounts/activate")
@@ -1137,7 +1253,7 @@ async def activate_google_ads_accounts(
 ):
     """
     Activate selected Google Ads accounts for data syncing.
-    Called after the user picks which accounts to connect from the discovery results.
+    Creates DB rows ONLY for selected accounts (discovery stores in Redis, not DB).
     Sets historical_sync_status=NULL so the CPTS backend creates chunked backfill jobs.
     """
     org_id = _get_user_org_id(current_user.id, db)
@@ -1145,45 +1261,130 @@ async def activate_google_ads_accounts(
     if not request.account_ids:
         raise HTTPException(status_code=400, detail="No accounts selected")
 
-    # Get discovered non-MCC accounts — scoped to specific connection if provided
-    acct_query = db.query(OrganizationGoogleAdsAccount).filter(
-        OrganizationGoogleAdsAccount.organization_id == org_id,
-        OrganizationGoogleAdsAccount.is_manager_account == False,
-    )
-    if request.connection_id:
-        acct_query = acct_query.filter(
-            OrganizationGoogleAdsAccount.oauth_connection_id == request.connection_id,
-        )
-    all_accounts = acct_query.all()
+    # Get cached discovery data from Redis to look up account metadata
+    cached = _get_cached_discovered_accounts(org_id, "google_ads")
+    cached_accounts_by_cid = {}
+    if cached:
+        for acct in cached.get("mcc_accounts", []):
+            cached_accounts_by_cid[acct["customer_id"]] = {
+                **acct, "is_manager_account": True, "access_level": "mcc"
+            }
+        for acct in cached.get("regular_accounts", []):
+            cached_accounts_by_cid[acct["customer_id"]] = {
+                **acct, "is_manager_account": False
+            }
+
+    # Determine connection_id — from request, from cache, or from DB
+    conn_id = request.connection_id
+    if not conn_id and cached:
+        conn_id = cached.get("connection_id")
+    if not conn_id:
+        conn = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.organization_id == org_id,
+            OrganizationOAuthConnection.service == "google_ads",
+            OrganizationOAuthConnection.is_connected == True,
+        ).first()
+        conn_id = conn.id if conn else None
 
     activated = []
-    for acct in all_accounts:
-        if acct.customer_id in request.account_ids:
-            # Activate selected accounts
-            acct.is_active = True
-            acct.sync_enabled = True
-            if acct.historical_sync_status == "awaiting_selection":
-                acct.historical_sync_status = None  # CPTS backend detects NULL and creates chunked backfill
+    for cid in request.account_ids:
+        # Check if already exists in DB (reconnect scenario)
+        existing = db.query(OrganizationGoogleAdsAccount).filter(
+            OrganizationGoogleAdsAccount.organization_id == org_id,
+            OrganizationGoogleAdsAccount.customer_id == cid,
+        ).first()
 
+        cached_meta = cached_accounts_by_cid.get(cid, {})
+
+        if existing:
+            # Re-activate existing account
+            existing.is_active = True
+            existing.sync_enabled = True
+            existing.oauth_connection_id = conn_id or existing.oauth_connection_id
+            if cached_meta:
+                existing.customer_name = cached_meta.get("customer_name", existing.customer_name)
+                existing.access_level = cached_meta.get("access_level", existing.access_level)
+            if existing.historical_sync_status in ("awaiting_selection", None):
+                existing.historical_sync_status = None  # CPTS detects NULL → creates chunked backfill
             activated.append({
-                "customer_id": acct.customer_id,
-                "customer_name": acct.customer_name,
+                "customer_id": existing.customer_id,
+                "customer_name": existing.customer_name,
+            })
+        elif cached_meta:
+            # Create new DB row — account was only in Redis cache until now
+            new_acct = OrganizationGoogleAdsAccount(
+                organization_id=org_id,
+                customer_id=cid,
+                customer_name=cached_meta.get("customer_name", f"Account {cid}"),
+                is_active=True,
+                sync_enabled=True,
+                is_manager_account=cached_meta.get("is_manager_account", False),
+                access_level=cached_meta.get("access_level", "standalone"),
+                historical_sync_status=None,  # CPTS detects NULL → creates chunked backfill
+                oauth_connection_id=conn_id,
+            )
+            db.add(new_acct)
+            db.flush()
+            activated.append({
+                "customer_id": cid,
+                "customer_name": cached_meta.get("customer_name", f"Account {cid}"),
             })
         else:
-            # Delete unselected accounts so CPTS never dispatches jobs for them
-            # Cancel any existing jobs first
+            logger.warning(f"Google Ads activate: account {cid} not found in cache or DB for org {org_id}")
+
+    # Also store the MCC row if selected accounts are MCC children
+    # (needed for display grouping in the connections page)
+    if cached:
+        for mcc in cached.get("mcc_accounts", []):
+            mcc_cid = mcc["customer_id"]
+            existing_mcc = db.query(OrganizationGoogleAdsAccount).filter(
+                OrganizationGoogleAdsAccount.organization_id == org_id,
+                OrganizationGoogleAdsAccount.customer_id == mcc_cid,
+            ).first()
+            # Only create MCC row if at least one child was selected under it
+            has_selected_child = any(
+                cached_accounts_by_cid.get(cid, {}).get("access_level", "").startswith(f"mcc_child:{mcc_cid}")
+                for cid in request.account_ids
+            )
+            if has_selected_child and not existing_mcc:
+                existing_mcc = OrganizationGoogleAdsAccount(
+                    organization_id=org_id,
+                    customer_id=mcc_cid,
+                    customer_name=mcc["customer_name"],
+                    is_active=False,
+                    sync_enabled=False,
+                    is_manager_account=True,
+                    access_level="mcc",
+                    historical_sync_status="awaiting_selection",
+                    oauth_connection_id=conn_id,
+                )
+                db.add(existing_mcc)
+
+    # Deactivate any previously-active accounts that were NOT re-selected
+    # (reconnect scenario where user changes their selection)
+    if conn_id:
+        previously_active = db.query(OrganizationGoogleAdsAccount).filter(
+            OrganizationGoogleAdsAccount.organization_id == org_id,
+            OrganizationGoogleAdsAccount.oauth_connection_id == conn_id,
+            OrganizationGoogleAdsAccount.is_active == True,
+            OrganizationGoogleAdsAccount.is_manager_account == False,
+            OrganizationGoogleAdsAccount.customer_id.notin_(request.account_ids),
+        ).all()
+        for old_acct in previously_active:
+            # Cancel pending jobs and deactivate
             db.query(DataSyncJob).filter(
                 DataSyncJob.organization_id == org_id,
                 DataSyncJob.platform == "google_ads",
-                DataSyncJob.account_id == str(acct.customer_id),
+                DataSyncJob.account_id == str(old_acct.customer_id),
                 DataSyncJob.status.in_(["pending", "running", "dispatched"]),
-            ).update({"status": "cancelled", "error_message": "Account not selected"}, synchronize_session=False)
-            db.delete(acct)
+            ).update({"status": "cancelled", "error_message": "Account deselected"}, synchronize_session=False)
+            old_acct.is_active = False
+            old_acct.sync_enabled = False
 
     # Update the connection display info
-    if request.connection_id:
+    if conn_id:
         conn = db.query(OrganizationOAuthConnection).filter(
-            OrganizationOAuthConnection.id == request.connection_id,
+            OrganizationOAuthConnection.id == conn_id,
             OrganizationOAuthConnection.organization_id == org_id,
         ).first()
     else:
@@ -1600,7 +1801,9 @@ async def salesforce_authorize(
         "redirect_uri": settings.SALESFORCE_OAUTH_REDIRECT_URI,
         "response_type": "code",
         "state": state
-        # Note: Removed explicit scope - Connected App has "Full access (full)" configured
+        # Scope omitted — defaults to Connected App's configured scopes.
+        # The Connected App MUST have "Perform requests at any time
+        # (refresh_token, offline_access)" enabled to return a refresh token.
     }
 
     auth_url = f"https://login.salesforce.com/services/oauth2/authorize?{urllib.parse.urlencode(params)}"
@@ -1686,7 +1889,10 @@ async def salesforce_callback(
                 )
 
             if not refresh_token:
-                logger.warning("No refresh token received - user may need to re-authorize later")
+                logger.error("No refresh token in Salesforce response - CPTS sync will fail without it")
+                return RedirectResponse(
+                    url=f"{settings.FRONTEND_URL}/saas/connections?error=salesforce_oauth_failed&message=No+refresh+token+received.+Please+try+again."
+                )
 
             logger.info(f"Salesforce token exchange successful, instance: {instance_url}")
 
@@ -1774,8 +1980,18 @@ async def salesforce_callback(
 
     logger.info(f"Salesforce OAuth connected for org {org_id}: {instance_url}")
 
-    # CPTS backend detects accounts with historical_sync_status IS NULL
-    # and creates properly chunked backfill jobs with dynamic date detection
+    # Dispatch initial Salesforce setup to CPTS backend via shared Redis broker.
+    # This discovers queryable objects, detects earliest dates, and creates
+    # backfill jobs. Without this, no SF sync can run.
+    try:
+        from app.workers.celery_app import celery_app
+        celery_app.send_task(
+            "saas.salesforce_initial_setup",
+            args=[str(org_id)],
+        )
+        logger.info(f"Dispatched saas.salesforce_initial_setup for org {org_id}")
+    except Exception as e:
+        logger.error(f"Failed to dispatch Salesforce initial setup for org {org_id}: {e}")
 
     # Redirect to connections page with success
     return RedirectResponse(
@@ -2099,6 +2315,9 @@ async def disconnect_service(
             )
 
         cleanup = _cleanup_on_disconnect(db, org_id, service, connection_id=connection_id)
+        log_audit(db, org_id, current_user.id, ACTION_DELETE, "oauth_connection",
+                  resource_id=connection_id,
+                  changes={"service": service})
         db.delete(connection)
         db.commit()
         logger.info(
@@ -2126,6 +2345,8 @@ async def disconnect_service(
 
         cleanup = _cleanup_on_disconnect(db, org_id, service)
         count = len(connections)
+        log_audit(db, org_id, current_user.id, ACTION_DELETE, "oauth_connection",
+                  changes={"service": service, "count": count})
         for c in connections:
             db.delete(c)
         db.commit()
@@ -2234,6 +2455,9 @@ async def connect_ctm(
     # CPTS backend detects accounts with historical_sync_status IS NULL
     # and creates properly chunked backfill jobs with dynamic date detection
 
+    log_audit(db, org_id, current_user.id, ACTION_CREATE, "oauth_connection",
+              resource_id=conn.id if hasattr(conn, 'id') else None,
+              changes={"service": "ctm"})
     db.commit()
     logger.info(f"CTM connected for user: {current_user.id}, org: {org_id}")
 
@@ -2860,6 +3084,21 @@ async def select_meta_ad_account(
 
     # Update connection with first selected account (for display purposes)
     first_id = account_ids_input[0]
+
+    # Check if another connection already holds this account_id (e.g. system user token)
+    existing_conn = db.query(OrganizationOAuthConnection).filter(
+        OrganizationOAuthConnection.organization_id == org_id,
+        OrganizationOAuthConnection.service == "meta_ads",
+        OrganizationOAuthConnection.account_id == first_id,
+        OrganizationOAuthConnection.id != connection.id,
+    ).first()
+
+    if existing_conn:
+        # Clear account_id on the old connection so the new OAuth one can claim it
+        existing_conn.account_id = None
+        existing_conn.updated_at = now
+        db.flush()
+
     connection.account_id = first_id
     connection.account_name = account_name_map.get(first_id, "Unknown")
     connection.label = account_name_map.get(first_id, "Unknown")
@@ -2908,6 +3147,308 @@ async def select_meta_ad_account(
         "message": f"{len(results)} ad account(s) connected successfully",
         "accounts": results,
     }
+
+
+# =============================================================================
+# META PAGES — List & Select Pages for Lead Retrieval
+# =============================================================================
+
+
+@router.get("/oauth/meta-ads/pages")
+async def get_meta_pages(
+    connection_id: Optional[str] = None,
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db)
+):
+    """
+    List Facebook Pages accessible via the Meta OAuth connection.
+
+    Returns pages with their lead form availability and selection status.
+    Used by the MetaPagePicker component after ad account selection.
+    """
+    org_id = _get_user_org_id(current_user.id, db)
+
+    if connection_id:
+        connection = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.id == connection_id,
+            OrganizationOAuthConnection.organization_id == org_id,
+            OrganizationOAuthConnection.is_connected == True,
+        ).first()
+    else:
+        connection = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.organization_id == org_id,
+            OrganizationOAuthConnection.service == "meta_ads",
+            OrganizationOAuthConnection.is_connected == True,
+        ).first()
+
+    if not connection:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No Meta Ads connection found"
+        )
+
+    try:
+        access_token = await get_valid_token(connection, db)
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            # Fetch pages the user manages
+            response = await client.get(
+                "https://graph.facebook.com/v21.0/me/accounts",
+                params={
+                    "access_token": access_token,
+                    "fields": "id,name,access_token",
+                    "limit": 200,
+                }
+            )
+
+            if response.status_code != 200:
+                error_msg = response.json().get("error", {}).get("message", "Unknown error")
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=f"Failed to fetch pages from Meta: {error_msg}"
+                )
+
+            pages_data = response.json().get("data", [])
+
+            # Get already-connected pages for this org
+            connected_pages = {
+                p.page_id: p
+                for p in db.query(OrganizationMetaPage).filter(
+                    OrganizationMetaPage.organization_id == org_id,
+                ).all()
+            }
+
+            # Check for lead forms on each page (quick check)
+            result_pages = []
+            for page in pages_data:
+                page_id = page["id"]
+                page_name = page.get("name", "Unknown")
+
+                # Quick check for leadgen forms
+                has_forms = False
+                try:
+                    forms_response = await client.get(
+                        f"https://graph.facebook.com/v21.0/{page_id}/leadgen_forms",
+                        params={
+                            "access_token": page.get("access_token", access_token),
+                            "limit": 1,
+                            "fields": "id",
+                        }
+                    )
+                    if forms_response.status_code == 200:
+                        has_forms = len(forms_response.json().get("data", [])) > 0
+                except Exception:
+                    pass  # Non-critical: just mark as unknown
+
+                connected_page = connected_pages.get(page_id)
+                result_pages.append({
+                    "id": page_id,
+                    "name": page_name,
+                    "has_leadgen_forms": has_forms,
+                    "is_selected": connected_page is not None and connected_page.is_active,
+                    "is_subscribed": connected_page.is_subscribed if connected_page else False,
+                    "leads_count": connected_page.leads_count if connected_page else 0,
+                })
+
+        return {
+            "pages": result_pages,
+            "connection_id": connection.id,
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching Meta pages: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Error fetching pages from Meta"
+        )
+
+
+@router.post("/oauth/meta-ads/select-pages")
+async def select_meta_pages(
+    request: Request,
+    connection_id: Optional[str] = None,
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Connect selected Facebook Pages for lead retrieval via webhooks.
+
+    For each selected page:
+    1. Stores the OrganizationMetaPage record with encrypted page token
+    2. Subscribes the page to leadgen webhooks
+    3. Sets is_subscribed based on subscription result
+
+    Idempotent: re-selecting an existing page is a no-op (upsert).
+    """
+    body = await request.json()
+    page_ids = body.get("page_ids", [])
+
+    if not page_ids:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="page_ids is required"
+        )
+
+    org_id = _get_user_org_id(current_user.id, db)
+
+    if connection_id:
+        connection = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.id == connection_id,
+            OrganizationOAuthConnection.organization_id == org_id,
+            OrganizationOAuthConnection.is_connected == True,
+        ).first()
+    else:
+        connection = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.organization_id == org_id,
+            OrganizationOAuthConnection.service == "meta_ads",
+            OrganizationOAuthConnection.is_connected == True,
+        ).first()
+
+    if not connection:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No Meta Ads connection found"
+        )
+
+    try:
+        access_token = await get_valid_token(connection, db)
+
+        # Fetch pages to get page-specific tokens
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.get(
+                "https://graph.facebook.com/v21.0/me/accounts",
+                params={
+                    "access_token": access_token,
+                    "fields": "id,name,access_token",
+                    "limit": 200,
+                }
+            )
+
+            if response.status_code != 200:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="Failed to fetch pages from Meta"
+                )
+
+            pages_data = response.json().get("data", [])
+            page_map = {p["id"]: p for p in pages_data}
+
+            # Validate all requested pages belong to this user
+            invalid = [pid for pid in page_ids if pid not in page_map]
+            if invalid:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Pages not accessible: {', '.join(invalid)}"
+                )
+
+            now = datetime.utcnow()
+            results = []
+
+            for pid in page_ids:
+                page_info = page_map[pid]
+                page_token = page_info.get("access_token")
+                page_name = page_info.get("name", "Unknown")
+
+                # Upsert OrganizationMetaPage
+                page_record = db.query(OrganizationMetaPage).filter(
+                    OrganizationMetaPage.organization_id == org_id,
+                    OrganizationMetaPage.page_id == pid,
+                ).first()
+
+                if not page_record:
+                    page_record = OrganizationMetaPage(
+                        organization_id=org_id,
+                        oauth_connection_id=connection.id,
+                        page_id=pid,
+                        page_name=page_name,
+                        is_active=True,
+                        connected_at=now,
+                    )
+                    db.add(page_record)
+                else:
+                    page_record.oauth_connection_id = connection.id
+                    page_record.page_name = page_name
+                    page_record.is_active = True
+
+                # Store encrypted page token
+                if page_token:
+                    page_record.set_page_access_token(page_token)
+
+                db.flush()
+
+                # Subscribe to leadgen webhook
+                subscription_success = False
+                subscription_error = None
+                if page_token:
+                    try:
+                        sub_response = await client.post(
+                            f"https://graph.facebook.com/v21.0/{pid}/subscribed_apps",
+                            params={
+                                "access_token": page_token,
+                                "subscribed_fields": "leadgen",
+                            }
+                        )
+
+                        if sub_response.status_code == 200 and sub_response.json().get("success"):
+                            subscription_success = True
+                            logger.info(f"Subscribed page {pid} to leadgen webhook for org {org_id}")
+                        else:
+                            error_data = sub_response.json().get("error", {})
+                            subscription_error = error_data.get("message", f"HTTP {sub_response.status_code}")
+                            logger.warning(f"Failed to subscribe page {pid}: {subscription_error}")
+                    except Exception as sub_err:
+                        subscription_error = str(sub_err)
+                        logger.error(f"Error subscribing page {pid}: {sub_err}")
+
+                page_record.is_subscribed = subscription_success
+                page_record.subscription_error = subscription_error
+
+                results.append({
+                    "page_id": pid,
+                    "page_name": page_name,
+                    "is_subscribed": subscription_success,
+                    "subscription_error": subscription_error,
+                })
+
+            db.commit()
+
+        # Trigger historical backfill for each successfully subscribed page
+        from app.workers.meta_leads_webhook_tasks import backfill_meta_leads_for_page
+        for result_item in results:
+            if result_item["is_subscribed"]:
+                page_rec = (
+                    db.query(OrganizationMetaPage)
+                    .filter(
+                        OrganizationMetaPage.organization_id == org_id,
+                        OrganizationMetaPage.page_id == result_item["page_id"],
+                    )
+                    .first()
+                )
+                if page_rec:
+                    backfill_meta_leads_for_page.delay(
+                        page_record_id=page_rec.id,
+                        organization_id=org_id,
+                        since_timestamp=None,  # Fetch all available leads
+                    )
+                    logger.info(f"Backfill dispatched for page {result_item['page_id']} (org={org_id})")
+
+        logger.info(f"User {current_user.id} connected {len(page_ids)} Meta page(s) for lead retrieval")
+
+        return {
+            "message": f"{len(results)} page(s) connected for lead retrieval",
+            "pages": results,
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error selecting Meta pages: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Error connecting pages"
+        )
 
 
 # =============================================================================
@@ -3063,35 +3604,12 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
 
         logger.info(f"Google Ads discovery: found {len(regular_accounts)} accounts for org {organization_id}")
 
-        # Step 4: Upsert accounts — store as inactive for user selection
-        # First, store MCC rows so the picker can group accounts
-        for mcc in mcc_accounts:
-            mcc_cid = mcc["customer_id"]
-            existing_mcc = db.query(OrganizationGoogleAdsAccount).filter(
-                OrganizationGoogleAdsAccount.organization_id == organization_id,
-                OrganizationGoogleAdsAccount.customer_id == mcc_cid,
-            ).first()
-            if not existing_mcc:
-                existing_mcc = OrganizationGoogleAdsAccount(
-                    organization_id=organization_id,
-                    customer_id=mcc_cid,
-                    customer_name=mcc["customer_name"],
-                    is_active=False,
-                    sync_enabled=False,
-                    is_manager_account=True,
-                    access_level="mcc",
-                    historical_sync_status="awaiting_selection",
-                    oauth_connection_id=connection_id,
-                )
-                db.add(existing_mcc)
-            else:
-                existing_mcc.customer_name = mcc["customer_name"]
-                existing_mcc.is_manager_account = True
-                existing_mcc.access_level = "mcc"
-                existing_mcc.oauth_connection_id = connection_id
-            db.flush()
+        # Step 4: Store discovered accounts in Redis (NOT the database).
+        # Only accounts the user explicitly selects in the picker get written
+        # to organization_google_ads_accounts (via the /activate endpoint).
+        # This prevents CPTS from creating backfill jobs for unselected accounts.
 
-        # Store connection display info
+        # Store connection display info on the OAuth connection row
         if oauth_conn and mcc_id:
             oauth_conn.account_id = mcc_id
             oauth_conn.account_name = mcc_name or f"MCC {mcc_id}"
@@ -3107,50 +3625,42 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
             if not oauth_conn.label:
                 oauth_conn.label = oauth_conn.account_name
 
-        # Check if any accounts were previously activated (reconnect scenario)
-        has_previously_activated = db.query(OrganizationGoogleAdsAccount).filter(
+        # For reconnected active accounts, reset historical_sync_status so
+        # CPTS backend re-detects and creates properly chunked backfill jobs
+        active_account_cids = {a.customer_id for a in db.query(OrganizationGoogleAdsAccount).filter(
             OrganizationGoogleAdsAccount.organization_id == organization_id,
             OrganizationGoogleAdsAccount.is_active == True,
-        ).count() > 0
+        ).all()}
+        for acct_row in db.query(OrganizationGoogleAdsAccount).filter(
+            OrganizationGoogleAdsAccount.organization_id == organization_id,
+            OrganizationGoogleAdsAccount.is_active == True,
+        ).all():
+            # Update name/access_level from fresh discovery data
+            for discovered in regular_accounts:
+                if discovered["customer_id"] == acct_row.customer_id:
+                    acct_row.customer_name = discovered["customer_name"]
+                    acct_row.access_level = discovered.get("access_level", acct_row.access_level)
+                    if not acct_row.is_active or acct_row.oauth_connection_id == connection_id:
+                        acct_row.oauth_connection_id = connection_id
+                    acct_row.historical_sync_status = None
+                    break
 
-        for acct in regular_accounts:
-            existing = db.query(OrganizationGoogleAdsAccount).filter(
-                OrganizationGoogleAdsAccount.organization_id == organization_id,
-                OrganizationGoogleAdsAccount.customer_id == acct["customer_id"],
-            ).first()
-
-            if not existing:
-                existing = OrganizationGoogleAdsAccount(
-                    organization_id=organization_id,
-                    customer_id=acct["customer_id"],
-                    customer_name=acct["customer_name"],
-                    is_active=False,
-                    sync_enabled=False,
-                    access_level=acct.get("access_level", "standalone"),
-                    historical_sync_status="awaiting_selection",
-                    oauth_connection_id=connection_id,
-                )
-                db.add(existing)
-            else:
-                existing.customer_name = acct["customer_name"]
-                existing.access_level = acct.get("access_level", "standalone")
-                # Don't reassign accounts that are already active under a different connection
-                if not existing.is_active or existing.oauth_connection_id == connection_id:
-                    existing.oauth_connection_id = connection_id
-
-            db.flush()
-
-            # For reconnected active accounts, reset historical_sync_status so
-            # CPTS backend re-detects and creates properly chunked backfill jobs
-            if existing.is_active:
-                existing.historical_sync_status = None
+        has_previously_activated = len(active_account_cids) > 0
 
         db.commit()
-        logger.info(f"Google Ads discovery complete for org {organization_id}: {len(regular_accounts)} accounts stored")
+        logger.info(f"Google Ads discovery complete for org {organization_id}: {len(regular_accounts)} accounts found")
+
+        # Cache discovered accounts in Redis so the picker endpoint can serve them
+        # without needing DB rows. TTL = 1 hour (plenty of time to pick).
+        _cache_discovered_accounts(
+            organization_id, "google_ads", connection_id,
+            mcc_accounts=mcc_accounts,
+            regular_accounts=regular_accounts,
+        )
 
         # Always show the account picker when multiple accounts are discovered
         # (even on reconnect, so users can change their selection).
-        # For single account, auto-activate and go straight to completed.
+        # For single account with prior activation, auto-complete.
         if len(regular_accounts) == 1 and has_previously_activated:
             _set_discovery_status(organization_id, "google_ads", "completed", accounts_found=len(regular_accounts), connection_id=connection_id)
         else:

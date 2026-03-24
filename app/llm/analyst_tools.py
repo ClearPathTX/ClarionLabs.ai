@@ -482,23 +482,26 @@ class AnalystToolExecutor:
 
     async def _handle_get_ad_accounts(self, params: Dict[str, Any]) -> str:
         """List available facilities for this org."""
-        accounts = self.registry.get_available_accounts_for_parser(Platform.BOTH)
+        # get_available_accounts_for_parser only handles GOOGLE or META individually
+        google_accounts = self.registry.get_available_accounts_for_parser(Platform.GOOGLE)
+        meta_accounts = self.registry.get_available_accounts_for_parser(Platform.META)
 
-        if not accounts:
+        if not google_accounts and not meta_accounts:
             return "No advertising accounts are connected for this organization."
 
         lines = ["## Available Ad Accounts\n"]
-        for acct in accounts:
+        seen_names: set = set()
+
+        for acct in google_accounts:
             name = acct.get("name", "Unknown")
-            platforms = []
-            if acct.get("google_customer_ids"):
-                platforms.append("Google Ads")
-            if acct.get("meta_account_ids"):
-                platforms.append("Meta Ads")
-            if acct.get("ga4_property_ids"):
-                platforms.append("GA4")
-            platform_str = ", ".join(platforms) if platforms else "No platforms connected"
-            lines.append(f"- **{name}**: {platform_str}")
+            account_id = acct.get("account_id", "")
+            lines.append(f"- **{name}** (Google Ads, customer_id={account_id})")
+            seen_names.add(name)
+
+        for acct in meta_accounts:
+            name = acct.get("name", "Unknown")
+            account_id = acct.get("account_id", "")
+            lines.append(f"- **{name}** (Meta Ads, account_id={account_id})")
 
         return "\n".join(lines)
 
@@ -550,8 +553,8 @@ def _format_data_for_claude(data: Dict[str, Any], platform_label: str) -> str:
     # Use JSON with size limit for structured data
     try:
         text = json.dumps(data, indent=2, default=str)
-        # Truncate if too large (keep ~80K chars ≈ ~20K tokens)
-        max_chars = 80_000
+        # Truncate if too large (keep ~200K chars ≈ ~50K tokens)
+        max_chars = 200_000
         if len(text) > max_chars:
             text = text[:max_chars] + "\n\n... [data truncated for size]"
         return f"## {platform_label} Data\n\n```json\n{text}\n```"

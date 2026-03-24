@@ -277,7 +277,7 @@ async def salesforce_dnc_webhook(
                 logger.warning(f"[SF-WEBHOOK] No meta_lead_id for SF Lead {sf_id}, falling back to phone hash matching")
 
             # ================================================================
-            # SPECIAL CASE: "Attempted Contact" → schedule for dialer in 24h
+            # SPECIAL CASE: "Attempted Contact" → schedule for dialer in 30min
             # ================================================================
             if status == "attempted contact":
                 ac_query = db.query(PowerDialerLead).filter(match_filter)
@@ -290,7 +290,7 @@ async def salesforce_dnc_webhook(
                     continue
 
                 now = datetime.utcnow()
-                activate_at = now + timedelta(hours=24)
+                activate_at = now + timedelta(minutes=30)
                 for lead in matching_leads:
                     lead.sf_status_override = raw_status
                     lead.updated_at = now

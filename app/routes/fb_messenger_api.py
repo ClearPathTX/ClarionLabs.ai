@@ -40,10 +40,11 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/fb-messenger", tags=["Facebook Messenger"])
 
-META_APP_SECRET = os.getenv("META_APP_SECRET", "")
-META_MESSENGER_VERIFY_TOKEN = os.getenv(
-    "META_MESSENGER_VERIFY_TOKEN",
-    os.getenv("META_WEBHOOK_VERIFY_TOKEN", ""),
+META_APP_SECRET = os.getenv("META_APP_SECRET") or None
+META_MESSENGER_VERIFY_TOKEN = (
+    os.getenv("META_MESSENGER_VERIFY_TOKEN")
+    or os.getenv("META_WEBHOOK_VERIFY_TOKEN")
+    or None
 )
 
 MESSENGER_PROVIDER = "messenger"
@@ -61,6 +62,10 @@ async def verify_messenger_webhook(request: Request):
     Facebook sends hub.mode=subscribe, hub.verify_token, and hub.challenge.
     We return the challenge if the token matches.
     """
+    if not META_MESSENGER_VERIFY_TOKEN:
+        logger.error("Messenger webhook verify token not configured")
+        raise HTTPException(status_code=503, detail="Webhook not configured")
+
     params = request.query_params
     mode = params.get("hub.mode")
     token = params.get("hub.verify_token")
@@ -94,18 +99,21 @@ async def receive_messenger_webhook(request: Request):
     }
     """
     # Verify webhook signature
+    if not META_APP_SECRET:
+        logger.error("Messenger webhook app secret not configured")
+        raise HTTPException(status_code=503, detail="Webhook not configured")
+
     body = await request.body()
-    if META_APP_SECRET:
-        signature = request.headers.get("X-Hub-Signature-256")
-        if not signature:
-            logger.warning("Messenger webhook: missing signature header")
-            raise HTTPException(status_code=403, detail="Missing signature")
-        expected = "sha256=" + hmac.new(
-            META_APP_SECRET.encode(), body, hashlib.sha256
-        ).hexdigest()
-        if not hmac.compare_digest(signature, expected):
-            logger.warning("Messenger webhook: invalid signature")
-            raise HTTPException(status_code=403, detail="Invalid signature")
+    signature = request.headers.get("X-Hub-Signature-256")
+    if not signature:
+        logger.warning("Messenger webhook: missing signature header")
+        raise HTTPException(status_code=403, detail="Missing signature")
+    expected = "sha256=" + hmac.new(
+        META_APP_SECRET.encode(), body, hashlib.sha256
+    ).hexdigest()
+    if not hmac.compare_digest(signature, expected):
+        logger.warning("Messenger webhook: invalid signature")
+        raise HTTPException(status_code=403, detail="Invalid signature")
 
     payload = await request.json()
 

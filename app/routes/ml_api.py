@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.core.security import get_api_key
+from app.core.security import get_api_key, get_api_key_audited
 from app.core.task_manager import example_ml_task
 from app.db.session import get_db
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
@@ -33,7 +33,7 @@ class MLTaskResponse(BaseModel):
 @router.post("/train", response_model=MLTaskResponse)
 async def trigger_model_training(
     request: MLTaskRequest,
-    api_key: str = Depends(get_api_key),
+    api_key: str = Depends(get_api_key_audited),
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context)
 ):
@@ -63,7 +63,7 @@ async def trigger_model_training(
 @router.get("/predict")
 async def get_predictions(
     campaign_id: int,
-    api_key: str = Depends(get_api_key),
+    api_key: str = Depends(get_api_key_audited),
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context)
 ):
@@ -90,7 +90,7 @@ async def get_predictions(
 @router.get("/task/{task_id}")
 async def get_task_status(
     task_id: str,
-    api_key: str = Depends(get_api_key)
+    api_key: str = Depends(get_api_key_audited)
 ):
     """
     Get the status of a running ML task
@@ -113,7 +113,7 @@ async def get_task_status(
 
 @router.get("/quality/metrics")
 async def get_learning_quality_metrics(
-    api_key: str = Depends(get_api_key),
+    api_key: str = Depends(get_api_key_audited),
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
     source: str = Query("auto", description="'redis' for cached, 'live' for fresh query, 'auto' tries Redis first"),
@@ -147,7 +147,7 @@ async def get_learning_quality_metrics(
 
 @router.get("/quality/history")
 async def get_learning_quality_history(
-    api_key: str = Depends(get_api_key),
+    api_key: str = Depends(get_api_key_audited),
     ctx: TenantContext = Depends(get_tenant_context),
     limit: int = Query(12, ge=1, le=52, description="Number of weekly evaluations to return"),
 ):
@@ -176,7 +176,7 @@ async def get_learning_quality_history(
 
 @router.post("/quality/evaluate")
 async def trigger_quality_evaluation(
-    api_key: str = Depends(get_api_key),
+    api_key: str = Depends(get_api_key_audited),
     ctx: TenantContext = Depends(get_tenant_context),
 ):
     """

@@ -36,6 +36,8 @@ import {
   Timer,
   Play,
   Pause,
+  Copy,
+  Check,
 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { API_URL } from '../config'
@@ -168,8 +170,10 @@ interface EligibilityCheck {
 
   // Deductibles (out-of-network)
   ind_deductible_oon_total?: number
+  ind_deductible_oon_met?: number
   ind_deductible_oon_remaining?: number
   fam_deductible_oon_total?: number
+  fam_deductible_oon_met?: number
   fam_deductible_oon_remaining?: number
 
   // Out-of-pocket (in-network)
@@ -182,8 +186,10 @@ interface EligibilityCheck {
 
   // Out-of-pocket (out-of-network)
   ind_oop_oon_max?: number
+  ind_oop_oon_met?: number
   ind_oop_oon_remaining?: number
   fam_oop_oon_max?: number
+  fam_oop_oon_met?: number
   fam_oop_oon_remaining?: number
 
   // Copay/coinsurance
@@ -255,6 +261,8 @@ interface EligibilityCheck {
   sa_carveout_name?: string
   sa_carveout_phone?: string
   sa_carveout_member_id?: string
+  administered_by_name?: string
+  administered_by_id?: string
 
   // Lifetime/annual limits
   lifetime_max?: number
@@ -484,6 +492,13 @@ export const BEN = () => {
   const navigate = useNavigate()
 
   // State
+  const [copiedField, setCopiedField] = useState<string | null>(null)
+  const copyField = (key: string, value: string) => {
+    if (!value || value === '-') return
+    navigator.clipboard.writeText(value)
+    setCopiedField(key)
+    setTimeout(() => setCopiedField(null), 1500)
+  }
   const [showModal, setShowModal] = useState(false)
   const [showAdditionalInfo, setShowAdditionalInfo] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -491,6 +506,7 @@ export const BEN = () => {
   const [view, setView] = useState<'list' | 'results' | 'dashboard'>('list')
   const [payerSearch, setPayerSearch] = useState('')
   const [showPayerDropdown, setShowPayerDropdown] = useState(false)
+  const [payerAutoMatched, setPayerAutoMatched] = useState(false)
 
   // Dashboard state
   const [dashboardData, setDashboardData] = useState<DashboardData | null>(null)
@@ -510,6 +526,16 @@ export const BEN = () => {
   const [discoveryLoading, setDiscoveryLoading] = useState(false)
   const [discoveryResults, setDiscoveryResults] = useState<DiscoveredCoverage[] | null>(null)
   const [discoveryError, setDiscoveryError] = useState<string | null>(null)
+
+  // Smart Verify state
+  const [showSmartVerifyModal, setShowSmartVerifyModal] = useState(false)
+  const [smartVerifyLoading, setSmartVerifyLoading] = useState(false)
+  const [smartVerifyResult, setSmartVerifyResult] = useState<any | null>(null)
+  const [smartVerifyError, setSmartVerifyError] = useState<string | null>(null)
+  const [smartVerifyForm, setSmartVerifyForm] = useState({
+    first_name: '', last_name: '', date_of_birth: '', member_id: '', gender: '',
+    state: '', payer_stedi_id: '', payer_name: '',
+  })
 
   // Batch upload state
   const [showBatchModal, setShowBatchModal] = useState(false)
@@ -542,6 +568,28 @@ export const BEN = () => {
   // Bulk selection state
   const [selectedChecks, setSelectedChecks] = useState<Set<string>>(new Set())
   const [selectAll, setSelectAll] = useState(false)
+
+  // Edit modal state
+  const [showEditModal, setShowEditModal] = useState(false)
+  const [editTab, setEditTab] = useState<'workflow' | 'patient' | 'policy'>('workflow')
+  const [editLoading, setEditLoading] = useState(false)
+  const [editFetching, setEditFetching] = useState(false)
+  const [editError, setEditError] = useState<string | null>(null)
+  const [editPatientForm, setEditPatientForm] = useState({ first_name: '', last_name: '', date_of_birth: '', gender: '', phone: '' })
+  const [editPolicyForm, setEditPolicyForm] = useState({ payer_name: '', member_id: '', group_number: '', plan_type: '', subscriber_relationship: 'self' })
+  const [editWorkflowForm, setEditWorkflowForm] = useState({ workflow_status: 'new', priority: 'normal', internal_notes: '', due_date: '', tags: [] as string[] })
+
+  // Re-verify state
+  const [reVerifyLoading, setReVerifyLoading] = useState(false)
+
+  // Delete state
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  const [deleteLoading, setDeleteLoading] = useState(false)
+  const [deleteMode, setDeleteMode] = useState<'single' | 'bulk'>('single')
+  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null)
+
+  // More options dropdown
+  const [showMoreOptions, setShowMoreOptions] = useState(false)
 
   // Data
   const [payers, setPayers] = useState<Payer[]>([])
@@ -733,7 +781,7 @@ export const BEN = () => {
   }
 
   // Smart payer search - calls API with search query and patient state
-  const searchPayers = async (query: string, patientState?: string) => {
+  const searchPayers = async (query: string, patientState?: string, autoSelect = false) => {
     try {
       if (!query || query.length < 2) {
         // Load all payers if no search query
@@ -745,7 +793,7 @@ export const BEN = () => {
         return
       }
 
-      // Smart search with state prioritization
+      // Smart search with state prioritization and member ID scoring
       const params = new URLSearchParams({ q: query })
       if (patientState) {
         params.append('state', patientState)
@@ -759,6 +807,18 @@ export const BEN = () => {
       })
       const data = await res.json()
       setPayers(data.payers || [])
+
+      // Auto-select if backend returned a high-confidence best match
+      if (autoSelect && data.best_match && !formData.payer_id) {
+        setFormData(prev => ({
+          ...prev,
+          payer_id: data.best_match.id,
+          payer_name: data.best_match.name,
+        }))
+        setPayerSearch(data.best_match.name)
+        setShowPayerDropdown(false)
+        setPayerAutoMatched(true)
+      }
     } catch (err) {
       console.error('Failed to search payers:', err)
     }
@@ -768,11 +828,73 @@ export const BEN = () => {
   useEffect(() => {
     const timer = setTimeout(() => {
       if (showPayerDropdown) {
-        searchPayers(payerSearch, formData.state)
+        searchPayers(payerSearch, formData.state, true)
       }
-    }, 200) // 200ms debounce
+    }, 300)
     return () => clearTimeout(timer)
   }, [payerSearch, formData.state, showPayerDropdown])
+
+  // When member_id or state changes while a BCBS payer is searched but not yet
+  // precisely identified: re-run the search so the backend can use the alpha prefix
+  // or state to resolve the correct home plan (e.g. VMY → Florida Blue).
+  useEffect(() => {
+    if (!payerSearch) return
+    const isBcbsSearch = ['blue cross', 'bcbs', 'bluecross', 'blue shield'].some(kw =>
+      payerSearch.toLowerCase().includes(kw)
+    )
+    const isUnresolved = !formData.payer_id || formData.payer_id === ''
+    if (isBcbsSearch && isUnresolved && (formData.member_id?.length >= 6 || formData.state)) {
+      searchPayers(payerSearch, formData.state, true)
+    }
+  }, [formData.member_id, formData.state])
+
+  // Auto-identify payer from member ID alone — no need to touch the Insurance Payer field.
+  // If member ID looks like a BCBS ID (2-5 alpha prefix + digits) and no payer is set yet,
+  // silently search for the payer and auto-fill the field.
+  useEffect(() => {
+    const mid = formData.member_id
+    if (!mid || mid.length < 6) return
+    if (formData.payer_id) return
+    if (/^[A-Z]{2,5}\d/i.test(mid)) {
+      searchPayers('blue cross', formData.state, true)
+      setPayerSearch('blue cross')
+    }
+  }, [formData.member_id])
+
+  const runSmartVerify = async () => {
+    const { first_name, last_name, date_of_birth, member_id } = smartVerifyForm
+    if (!first_name || !last_name || !date_of_birth || !member_id) return
+    setSmartVerifyLoading(true)
+    setSmartVerifyError(null)
+    setSmartVerifyResult(null)
+    try {
+      const res = await fetch(`${API_BASE}/ben/smart-verify`, {
+        method: 'POST',
+        headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          first_name: first_name.trim(),
+          last_name: last_name.trim(),
+          date_of_birth,
+          member_id: member_id.trim(),
+          gender: smartVerifyForm.gender || undefined,
+          state: smartVerifyForm.state || undefined,
+          payer_stedi_id: smartVerifyForm.payer_stedi_id || undefined,
+          payer_name: smartVerifyForm.payer_name || undefined,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.detail || 'Smart verify failed')
+      setSmartVerifyResult(data)
+      if (data.status === 'verified') {
+        // Refresh checks list so new check appears if it was saved
+        loadRecentChecks()
+      }
+    } catch (err: any) {
+      setSmartVerifyError(err.message || 'Verification failed')
+    } finally {
+      setSmartVerifyLoading(false)
+    }
+  }
 
   const loadPayers = async () => {
     try {
@@ -972,9 +1094,228 @@ export const BEN = () => {
     setSelectAll(newSelected.size === paginatedChecks.length)
   }
 
+  // ---- EDIT MODAL ----
+  const openEditModal = async () => {
+    if (!currentCheck) return
+    setEditError(null)
+    setEditTab('workflow')
+    setEditFetching(true)
+    setShowEditModal(true)
+
+    try {
+      // Fetch real values from DB — EligibilityCheckResponse doesn't include
+      // workflow fields, patient demographics, or stored policy data
+      const [teamRes, patientRes, policyRes] = await Promise.all([
+        fetch(`${API_BASE}/ben/eligibility/checks/${currentCheck.id}/team`, { headers: getAuthHeaders() }),
+        fetch(`${API_BASE}/ben/patients/${currentCheck.patient_id}`, { headers: getAuthHeaders() }),
+        fetch(`${API_BASE}/ben/policies/${currentCheck.policy_id}`, { headers: getAuthHeaders() }),
+      ])
+
+      const [team, patient, policy]: [any, any, any] = await Promise.all([
+        teamRes.ok ? teamRes.json() : {},
+        patientRes.ok ? patientRes.json() : {},
+        policyRes.ok ? policyRes.json() : {},
+      ])
+
+      setEditWorkflowForm({
+        workflow_status: team.workflow_status || 'new',
+        priority: team.priority || 'normal',
+        internal_notes: team.internal_notes || '',
+        due_date: team.due_date ? team.due_date.split('T')[0] : '',
+        tags: team.tags || [],
+      })
+      setEditPatientForm({
+        first_name: patient.first_name || '',
+        last_name: patient.last_name || '',
+        date_of_birth: patient.date_of_birth ? patient.date_of_birth.split('T')[0] : '',
+        gender: patient.gender || '',
+        phone: patient.phone || '',
+      })
+      setEditPolicyForm({
+        payer_name: policy.payer_name || '',
+        member_id: policy.member_id || '',
+        group_number: policy.group_number || '',
+        plan_type: policy.plan_type || '',
+        subscriber_relationship: policy.subscriber_relationship || 'self',
+      })
+    } catch {
+      setEditError('Failed to load current values')
+    } finally {
+      setEditFetching(false)
+    }
+  }
+
+  const handleSavePatient = async () => {
+    if (!currentCheck?.patient_id) return
+    setEditLoading(true)
+    setEditError(null)
+    try {
+      const body: Record<string, string | undefined> = {}
+      if (editPatientForm.first_name) body.first_name = editPatientForm.first_name
+      if (editPatientForm.last_name) body.last_name = editPatientForm.last_name
+      if (editPatientForm.date_of_birth) body.date_of_birth = editPatientForm.date_of_birth
+      if (editPatientForm.gender) body.gender = editPatientForm.gender
+      if (editPatientForm.phone) body.phone = editPatientForm.phone
+      const res = await fetch(`${API_BASE}/ben/patients/${currentCheck.patient_id}`, {
+        method: 'PATCH',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify(body),
+      })
+      if (!res.ok) {
+        const err = await res.json()
+        throw new Error(err.detail || 'Failed to update patient')
+      }
+      setShowEditModal(false)
+      const updatedRes = await fetch(`${API_BASE}/ben/eligibility/checks/${currentCheck.id}`, { headers: getAuthHeaders() })
+      if (updatedRes.ok) setCurrentCheck(await updatedRes.json())
+      loadRecentChecks()
+    } catch (err: any) {
+      setEditError(err.message || 'Failed to update patient')
+    } finally {
+      setEditLoading(false)
+    }
+  }
+
+  const handleSavePolicy = async () => {
+    if (!currentCheck?.policy_id) return
+    setEditLoading(true)
+    setEditError(null)
+    try {
+      const body: Record<string, string | undefined> = {}
+      if (editPolicyForm.payer_name) body.payer_name = editPolicyForm.payer_name
+      if (editPolicyForm.member_id) body.member_id = editPolicyForm.member_id
+      if (editPolicyForm.group_number) body.group_number = editPolicyForm.group_number
+      if (editPolicyForm.plan_type) body.plan_type = editPolicyForm.plan_type
+      if (editPolicyForm.subscriber_relationship) body.subscriber_relationship = editPolicyForm.subscriber_relationship
+      const res = await fetch(`${API_BASE}/ben/policies/${currentCheck.policy_id}`, {
+        method: 'PATCH',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify(body),
+      })
+      if (!res.ok) {
+        const err = await res.json()
+        throw new Error(err.detail || 'Failed to update policy')
+      }
+      setShowEditModal(false)
+      const updatedRes = await fetch(`${API_BASE}/ben/eligibility/checks/${currentCheck.id}`, { headers: getAuthHeaders() })
+      if (updatedRes.ok) setCurrentCheck(await updatedRes.json())
+      loadRecentChecks()
+    } catch (err: any) {
+      setEditError(err.message || 'Failed to update policy')
+    } finally {
+      setEditLoading(false)
+    }
+  }
+
+  const handleSaveWorkflow = async () => {
+    if (!currentCheck?.id) return
+    setEditLoading(true)
+    setEditError(null)
+    try {
+      const body: Record<string, any> = {}
+      if (editWorkflowForm.workflow_status) body.workflow_status = editWorkflowForm.workflow_status
+      if (editWorkflowForm.priority) body.priority = editWorkflowForm.priority
+      if (editWorkflowForm.internal_notes !== undefined) body.internal_notes = editWorkflowForm.internal_notes
+      if (editWorkflowForm.due_date) body.due_date = editWorkflowForm.due_date
+      if (editWorkflowForm.tags.length > 0) body.tags = editWorkflowForm.tags
+      const res = await fetch(`${API_BASE}/ben/eligibility/checks/${currentCheck.id}/team`, {
+        method: 'PATCH',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify(body),
+      })
+      if (!res.ok) {
+        const err = await res.json()
+        throw new Error(err.detail || 'Failed to update workflow')
+      }
+      setShowEditModal(false)
+      loadRecentChecks()
+    } catch (err: any) {
+      setEditError(err.message || 'Failed to update workflow')
+    } finally {
+      setEditLoading(false)
+    }
+  }
+
+  // ---- RE-VERIFY ----
+  const handleReVerify = async () => {
+    if (!currentCheck?.patient_id || reVerifyLoading) return
+    setReVerifyLoading(true)
+    setError(null)
+    try {
+      const res = await fetch(`${API_BASE}/ben/eligibility/refresh/${currentCheck.patient_id}`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+      })
+      if (!res.ok) {
+        const err = await res.json()
+        throw new Error(err.detail || 'Re-verification failed')
+      }
+      const updated = await res.json()
+      setCurrentCheck(updated)
+      loadRecentChecks()
+    } catch (err: any) {
+      setError(err.message || 'Re-verification failed')
+    } finally {
+      setReVerifyLoading(false)
+    }
+  }
+
+  // ---- DELETE ----
+  const handleDeleteCheck = async () => {
+    const id = deleteTargetId || currentCheck?.id
+    if (!id) return
+    setDeleteLoading(true)
+    try {
+      const res = await fetch(`${API_BASE}/ben/eligibility/checks/${id}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+      })
+      if (!res.ok && res.status !== 204) {
+        const err = await res.json()
+        throw new Error(err.detail || 'Delete failed')
+      }
+      setShowDeleteConfirm(false)
+      setDeleteTargetId(null)
+      setShowMoreOptions(false)
+      setRecentChecks(prev => prev.filter(c => c.id !== id))
+      setSelectedChecks(prev => { const next = new Set(prev); next.delete(id); return next })
+      if (currentCheck?.id === id) {
+        setCurrentCheck(null)
+        setView('list')
+      }
+    } catch (err: any) {
+      setError(err.message || 'Delete failed')
+      setShowDeleteConfirm(false)
+    } finally {
+      setDeleteLoading(false)
+    }
+  }
+
+  const handleBulkDelete = async () => {
+    if (selectedChecks.size === 0) return
+    setDeleteLoading(true)
+    const ids = Array.from(selectedChecks)
+    try {
+      await Promise.all(ids.map(id =>
+        fetch(`${API_BASE}/ben/eligibility/checks/${id}`, { method: 'DELETE', headers: getAuthHeaders() })
+      ))
+      setRecentChecks(prev => prev.filter(c => !ids.includes(c.id)))
+      setSelectedChecks(new Set())
+      setSelectAll(false)
+      setShowDeleteConfirm(false)
+    } catch (err: any) {
+      setError(err.message || 'Bulk delete failed')
+      setShowDeleteConfirm(false)
+    } finally {
+      setDeleteLoading(false)
+    }
+  }
+
+  const confirmDelete = () => deleteMode === 'bulk' ? handleBulkDelete() : handleDeleteCheck()
+
   const handleSubmit = async () => {
-    if (!formData.payer_id || !formData.member_id || !formData.first_name || !formData.last_name || !formData.date_of_birth) {
-      setError('Please fill in all required fields (including Insurance Payer)')
+    if (!formData.member_id || !formData.first_name || !formData.last_name || !formData.date_of_birth) {
+      setError('Please fill in all required fields')
       return
     }
 
@@ -982,70 +1323,114 @@ export const BEN = () => {
     setError(null)
 
     try {
-      // Step 1: Create patient
-      const patientRes = await fetch(`${API_BASE}/ben/patients`, {
-        method: 'POST',
-        headers: getAuthHeaders(true),
-        body: JSON.stringify({
-          first_name: formData.first_name,
-          last_name: formData.last_name,
-          date_of_birth: formData.date_of_birth,
-          gender: formData.gender || undefined,
-          phone: formData.phone || undefined,
-          // Address fields for dashboard state tracking
-          address_line1: formData.address_line1 || undefined,
-          city: formData.city || undefined,
-          state: formData.state || undefined,
-          zip_code: formData.zip_code || undefined,
-        }),
-      })
+      // -----------------------------------------------------------------------
+      // PATH A: Payer unknown — use smart-verify (auto-detects + checks in one call)
+      // PATH B: Payer known — manual 3-step: create patient → policy → check
+      // -----------------------------------------------------------------------
 
-      if (!patientRes.ok) throw new Error('Failed to create patient')
-      const patient = await patientRes.json()
+      let check: any
+      let resolvedPayerName = formData.payer_name || 'Unknown Payer'
 
-      // Step 2: Create policy
-      const policyRes = await fetch(`${API_BASE}/ben/policies`, {
-        method: 'POST',
-        headers: getAuthHeaders(true),
-        body: JSON.stringify({
-          patient_id: patient.id,
-          payer_id: formData.payer_id || undefined,
-          payer_name: formData.payer_name || 'Unknown Payer',
-          member_id: formData.member_id,
-          group_number: formData.group_number || undefined,
-        }),
-      })
+      if (!formData.payer_id) {
+        // PATH A: smart-verify handles payer identification + discovery fallback
+        setError(null)
+        const svRes = await fetch(`${API_BASE}/ben/smart-verify`, {
+          method: 'POST',
+          headers: getAuthHeaders(true),
+          body: JSON.stringify({
+            first_name: formData.first_name.trim(),
+            last_name: formData.last_name.trim(),
+            date_of_birth: formData.date_of_birth,
+            member_id: formData.member_id.trim(),
+            gender: formData.gender || undefined,
+            state: formData.state || undefined,
+            date_of_service: formData.as_of_date || undefined,
+          }),
+        })
 
-      if (!policyRes.ok) throw new Error('Failed to create policy')
-      const policy = await policyRes.json()
+        const svData = await svRes.json()
+        if (!svRes.ok) throw new Error(svData.detail || 'Verification failed')
+        if (svData.status === 'error' || svData.status === 'not_found') {
+          // Auto-open the payer picker so the user can select manually without re-filling the form
+          setShowPayerDropdown(true)
+          setError("Couldn't auto-detect insurance. Select the Insurance Company below and click Verify again.")
+          setLoading(false)
+          return
+        }
 
-      // Step 3: Run eligibility check
-      const checkRes = await fetch(`${API_BASE}/ben/eligibility/check`, {
-        method: 'POST',
-        headers: getAuthHeaders(true),
-        body: JSON.stringify({
-          patient_id: patient.id,
-          policy_id: policy.id,
-          service_type_codes: ['30', 'MH', 'AJ'],
-          date_of_service: formData.as_of_date,
-        }),
-      })
+        resolvedPayerName = svData.payer_name || 'Unknown Payer'
 
-      if (!checkRes.ok) {
-        const errData = await checkRes.json()
-        throw new Error(errData.detail || 'Eligibility check failed')
+        // smart-verify saves the check and returns check_id — fetch full check
+        if (svData.check_id) {
+          const checkRes = await fetch(`${API_BASE}/ben/eligibility/checks/${svData.check_id}`, {
+            headers: getAuthHeaders(),
+          })
+          check = checkRes.ok ? await checkRes.json() : svData
+        } else {
+          check = svData
+        }
+      } else {
+        // PATH B: payer already known — direct 3-step flow
+        // Step 1: Create patient
+        const patientRes = await fetch(`${API_BASE}/ben/patients`, {
+          method: 'POST',
+          headers: getAuthHeaders(true),
+          body: JSON.stringify({
+            first_name: formData.first_name,
+            last_name: formData.last_name,
+            date_of_birth: formData.date_of_birth,
+            gender: formData.gender || undefined,
+            phone: formData.phone || undefined,
+            address_line1: formData.address_line1 || undefined,
+            city: formData.city || undefined,
+            state: formData.state || undefined,
+            zip_code: formData.zip_code || undefined,
+          }),
+        })
+        if (!patientRes.ok) throw new Error('Failed to create patient')
+        const patient = await patientRes.json()
+
+        // Step 2: Create policy
+        const policyRes = await fetch(`${API_BASE}/ben/policies`, {
+          method: 'POST',
+          headers: getAuthHeaders(true),
+          body: JSON.stringify({
+            patient_id: patient.id,
+            payer_id: formData.payer_id,
+            payer_name: formData.payer_name,
+            member_id: formData.member_id,
+            group_number: formData.group_number || undefined,
+          }),
+        })
+        if (!policyRes.ok) throw new Error('Failed to create policy')
+        const policy = await policyRes.json()
+
+        // Step 3: Run eligibility check
+        const checkRes = await fetch(`${API_BASE}/ben/eligibility/check`, {
+          method: 'POST',
+          headers: getAuthHeaders(true),
+          body: JSON.stringify({
+            patient_id: patient.id,
+            policy_id: policy.id,
+            service_type_codes: ['30', 'MH', 'AJ'],
+            date_of_service: formData.as_of_date,
+          }),
+        })
+        if (!checkRes.ok) {
+          const errData = await checkRes.json()
+          throw new Error(errData.detail || 'Eligibility check failed')
+        }
+        check = await checkRes.json()
       }
 
-      const check = await checkRes.json()
-
-      // Extend check with patient/policy info
+      // Extend check with patient/policy info for display
       const extendedCheck: ExtendedCheck = {
         ...check,
         patient_first_name: formData.first_name,
         patient_last_name: formData.last_name,
         patient_dob: formData.date_of_birth,
         patient_gender: formData.gender,
-        payer_name: formData.payer_name || 'Unknown Payer',
+        payer_name: resolvedPayerName,
         member_id: formData.member_id,
         group_number: formData.group_number,
         subscriber_relationship: 'Self',
@@ -1074,6 +1459,8 @@ export const BEN = () => {
         state: '',
         zip_code: '',
       })
+      setPayerSearch('')
+      setPayerAutoMatched(false)
     } catch (err: unknown) {
       const errorMessage = err instanceof Error ? err.message : 'Verification failed'
       setError(errorMessage)
@@ -1422,20 +1809,33 @@ export const BEN = () => {
           <div className="space-y-5">
             <div style={{ position: 'relative', zIndex: showPayerDropdown ? 1000 : 1 }}>
               <label className="block text-sm font-medium text-gray-300 mb-1">
-                Insurance Payer <span className="text-emerald-400">*</span>
+                Insurance Company
+                <span className="ml-2 text-xs text-gray-500 font-normal">— leave blank to auto-detect</span>
               </label>
+              {payerAutoMatched && formData.payer_id ? (
+                <div className="flex items-center justify-between w-full px-4 py-3 bg-navy-800 border border-emerald-600/50 rounded-lg">
+                  <div className="flex items-center gap-2 text-emerald-400">
+                    <svg className="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                    </svg>
+                    <span className="text-sm text-white">Identified from Member ID</span>
+                  </div>
+                  <button type="button" className="text-xs text-emerald-400 underline hover:text-emerald-300" onClick={() => { setPayerAutoMatched(false); setFormData({ ...formData, payer_id: '', payer_name: '' }); setPayerSearch(''); setShowPayerDropdown(true) }}>change</button>
+                </div>
+              ) : (
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-500" />
                 <input
                   type="text"
-                  placeholder="Search insurance payer..."
+                  placeholder="Search insurance company..."
                   value={payerSearch}
                   onChange={(e) => {
                     setPayerSearch(e.target.value)
                     setShowPayerDropdown(true)
-                    // Clear selection if user is typing
+                    // Clear selection if user is typing a different value
                     if (formData.payer_id && e.target.value !== formData.payer_name) {
                       setFormData({ ...formData, payer_id: '', payer_name: '' })
+                      setPayerAutoMatched(false)
                     }
                   }}
                   onFocus={() => setShowPayerDropdown(true)}
@@ -1447,6 +1847,7 @@ export const BEN = () => {
                     onClick={() => {
                       setFormData({ ...formData, payer_id: '', payer_name: '' })
                       setPayerSearch('')
+                      setPayerAutoMatched(false)
                     }}
                     className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white"
                   >
@@ -1454,6 +1855,7 @@ export const BEN = () => {
                   </button>
                 )}
               </div>
+              )}
               {/* Dropdown overlay and list */}
               {showPayerDropdown && (
                 <>
@@ -1608,7 +2010,7 @@ export const BEN = () => {
                 <div className="px-4 pb-4 space-y-4 border-t border-navy-700">
                   <div className="pt-4">
                     <div className="mb-4">
-                      <label className="block text-sm font-medium text-gray-300 mb-1">Insurance Payer</label>
+                      <label className="block text-sm font-medium text-gray-300 mb-1">Insurance Company</label>
                       <Select
                         value={formData.payer_id || '__none__'}
                         onValueChange={(val) => {
@@ -1744,7 +2146,7 @@ export const BEN = () => {
             {loading ? (
               <>
                 <RefreshCw className="w-5 h-5 animate-spin" />
-                Verifying...
+                {!formData.payer_id ? 'Detecting insurance...' : 'Verifying...'}
               </>
             ) : (
               <>
@@ -2087,6 +2489,200 @@ export const BEN = () => {
       </div>
     </div>
   )
+
+  // Edit check modal (workflow, patient demographics, policy info)
+  const renderEditModal = () => {
+    if (!currentCheck) return null
+    const saveHandler = editTab === 'workflow' ? handleSaveWorkflow : editTab === 'patient' ? handleSavePatient : handleSavePolicy
+    return (
+      <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4 backdrop-blur-sm">
+        <div className="bg-navy-900 border border-navy-700 rounded-2xl w-full max-w-lg shadow-2xl">
+          <div className="flex items-center justify-between p-6 border-b border-navy-700">
+            <div className="flex items-center gap-3">
+              <div className="p-2 bg-emerald-500/20 rounded-lg"><Edit3 className="w-5 h-5 text-emerald-400" /></div>
+              <div>
+                <h2 className="text-lg font-semibold text-white">Edit Check</h2>
+                <p className="text-xs text-gray-400">{currentCheck.subscriber_name || `${currentCheck.patient_first_name} ${currentCheck.patient_last_name}`}</p>
+              </div>
+            </div>
+            <button onClick={() => setShowEditModal(false)} className="text-gray-400 hover:text-white p-1 rounded">✕</button>
+          </div>
+
+          {/* Tabs */}
+          <div className="flex border-b border-navy-700">
+            {(['workflow', 'patient', 'policy'] as const).map(tab => (
+              <button
+                key={tab}
+                onClick={() => { setEditTab(tab); setEditError(null) }}
+                className={`flex-1 py-3 text-sm font-medium transition-colors ${editTab === tab ? 'text-emerald-400 border-b-2 border-emerald-500' : 'text-gray-400 hover:text-white'}`}
+              >
+                {tab === 'workflow' ? 'Workflow' : tab === 'patient' ? 'Patient' : 'Policy'}
+              </button>
+            ))}
+          </div>
+
+          <div className="p-6 space-y-4">
+            {editFetching && (
+              <div className="flex items-center justify-center py-8 gap-3">
+                <div className="w-5 h-5 border-2 border-emerald-500/30 border-t-emerald-500 rounded-full animate-spin" />
+                <span className="text-sm text-gray-400">Loading current values...</span>
+              </div>
+            )}
+            {!editFetching && editTab === 'workflow' && (
+              <>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Workflow Status</label>
+                    <select value={editWorkflowForm.workflow_status} onChange={e => setEditWorkflowForm(p => ({ ...p, workflow_status: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500">
+                      <option value="new">New</option>
+                      <option value="in_review">In Review</option>
+                      <option value="pending_auth">Pending Auth</option>
+                      <option value="approved">Approved</option>
+                      <option value="denied">Denied</option>
+                      <option value="completed">Completed</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Priority</label>
+                    <select value={editWorkflowForm.priority} onChange={e => setEditWorkflowForm(p => ({ ...p, priority: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500">
+                      <option value="urgent">Urgent</option>
+                      <option value="high">High</option>
+                      <option value="normal">Normal</option>
+                      <option value="low">Low</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs text-gray-400 mb-1">Due Date <span className="text-gray-600">(optional)</span></label>
+                  <input type="date" value={editWorkflowForm.due_date} onChange={e => setEditWorkflowForm(p => ({ ...p, due_date: e.target.value }))}
+                    className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500" />
+                </div>
+                <div>
+                  <label className="block text-xs text-gray-400 mb-1">Internal Notes <span className="text-gray-600">(not shared with payer)</span></label>
+                  <textarea value={editWorkflowForm.internal_notes} onChange={e => setEditWorkflowForm(p => ({ ...p, internal_notes: e.target.value }))} rows={3}
+                    className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500 resize-none"
+                    placeholder="Add internal notes..." />
+                </div>
+                <div>
+                  <label className="block text-xs text-gray-400 mb-1">Tags <span className="text-gray-600">(comma-separated)</span></label>
+                  <input
+                    value={editWorkflowForm.tags.join(', ')}
+                    onChange={e => setEditWorkflowForm(p => ({ ...p, tags: e.target.value.split(',').map(t => t.trim()).filter(Boolean) }))}
+                    className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500"
+                    placeholder="e.g. rush, medicaid, prior-auth" />
+                </div>
+              </>
+            )}
+
+            {!editFetching && editTab === 'patient' && (
+              <>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">First Name</label>
+                    <input value={editPatientForm.first_name} onChange={e => setEditPatientForm(p => ({ ...p, first_name: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Last Name</label>
+                    <input value={editPatientForm.last_name} onChange={e => setEditPatientForm(p => ({ ...p, last_name: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500" />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Date of Birth</label>
+                    <input type="date" value={editPatientForm.date_of_birth} onChange={e => setEditPatientForm(p => ({ ...p, date_of_birth: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Gender</label>
+                    <select value={editPatientForm.gender} onChange={e => setEditPatientForm(p => ({ ...p, gender: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500">
+                      <option value="">Unknown</option>
+                      <option value="M">Male</option>
+                      <option value="F">Female</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs text-gray-400 mb-1">Phone</label>
+                  <input value={editPatientForm.phone} onChange={e => setEditPatientForm(p => ({ ...p, phone: e.target.value }))}
+                    className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500"
+                    placeholder="555-555-5555" />
+                </div>
+              </>
+            )}
+
+            {!editFetching && editTab === 'policy' && (
+              <>
+                <div>
+                  <label className="block text-xs text-gray-400 mb-1">Insurance Company</label>
+                  <input value={editPolicyForm.payer_name} onChange={e => setEditPolicyForm(p => ({ ...p, payer_name: e.target.value }))}
+                    className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500" />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Member ID</label>
+                    <input value={editPolicyForm.member_id} onChange={e => setEditPolicyForm(p => ({ ...p, member_id: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500 font-mono" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Group Number</label>
+                    <input value={editPolicyForm.group_number} onChange={e => setEditPolicyForm(p => ({ ...p, group_number: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500 font-mono" />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Plan Type</label>
+                    <select value={editPolicyForm.plan_type} onChange={e => setEditPolicyForm(p => ({ ...p, plan_type: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500">
+                      <option value="">Unknown</option>
+                      <option value="PPO">PPO</option>
+                      <option value="HMO">HMO</option>
+                      <option value="EPO">EPO</option>
+                      <option value="POS">POS</option>
+                      <option value="HDHP">HDHP</option>
+                      <option value="Medicare">Medicare</option>
+                      <option value="Medicaid">Medicaid</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Relationship</label>
+                    <select value={editPolicyForm.subscriber_relationship} onChange={e => setEditPolicyForm(p => ({ ...p, subscriber_relationship: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500">
+                      <option value="self">Self</option>
+                      <option value="spouse">Spouse</option>
+                      <option value="child">Child</option>
+                      <option value="other">Other</option>
+                    </select>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {editError && (
+              <div className="bg-red-500/10 border border-red-500/30 rounded-lg p-3 text-sm text-red-400">{editError}</div>
+            )}
+            {!editFetching && (
+              <div className="flex gap-2 pt-2">
+                <button onClick={() => setShowEditModal(false)}
+                  className="flex-1 py-2.5 bg-navy-800 border border-navy-600 hover:border-gray-500 text-gray-300 text-sm rounded-lg transition-all">
+                  Cancel
+                </button>
+                <button onClick={saveHandler} disabled={editLoading}
+                  className="flex-1 py-2.5 bg-gradient-to-r from-emerald-600 to-green-700 hover:from-emerald-500 hover:to-green-600 disabled:opacity-50 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-2 transition-all">
+                  {editLoading ? <><div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />Saving...</> : 'Save Changes'}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    )
+  }
 
   // Dashboard analytics view
   const renderDashboard = () => {
@@ -2873,6 +3469,19 @@ export const BEN = () => {
                   <span className="hidden sm:inline">Batch</span>
                 </button>
                 <button
+                  onClick={() => {
+                    setSmartVerifyForm({ first_name: '', last_name: '', date_of_birth: '', member_id: '', gender: '', state: '', payer_stedi_id: '', payer_name: '' })
+                    setSmartVerifyResult(null)
+                    setSmartVerifyError(null)
+                    setShowSmartVerifyModal(true)
+                  }}
+                  className="px-4 py-2.5 bg-gradient-to-r from-violet-600 to-purple-700 hover:from-violet-500 hover:to-purple-600 text-white font-medium rounded-lg flex items-center gap-2 transition-all shadow-lg shadow-purple-500/20"
+                  title="Quick Verify — enter name, DOB, member ID and we'll find & verify automatically"
+                >
+                  <Zap className="w-4 h-4" />
+                  <span className="hidden sm:inline">Quick Verify</span>
+                </button>
+                <button
                   onClick={() => setShowDiscoveryModal(true)}
                   className="px-4 py-2.5 bg-navy-800 border border-navy-600 hover:border-cyan-500/50 text-gray-300 hover:text-white font-medium rounded-lg flex items-center gap-2 transition-all"
                   title="Find Insurance"
@@ -3110,6 +3719,14 @@ export const BEN = () => {
                       className="px-3 py-1.5 text-gray-400 hover:text-white text-sm"
                     >
                       Clear selection
+                    </button>
+                    <button
+                      onClick={() => { setDeleteMode('bulk'); setShowDeleteConfirm(true) }}
+                      disabled={deleteLoading}
+                      className="px-3 py-1.5 bg-red-500/20 border border-red-500/50 rounded-lg text-red-400 text-sm flex items-center gap-2 hover:bg-red-500/30 disabled:opacity-50 transition-colors"
+                    >
+                      <X className="w-4 h-4" />
+                      Delete Selected
                     </button>
                     <button
                       onClick={() => {
@@ -3525,7 +4142,7 @@ export const BEN = () => {
           <div className="bg-navy-800/50 rounded-xl p-4 border border-navy-700">
             <h3 className="text-sm font-medium text-gray-400 mb-3">Insurance</h3>
             <p className="text-xl font-bold text-white">
-              {currentCheck.payer_name_from_response || currentCheck.payer_name}
+              {currentCheck.administered_by_name || currentCheck.payer_name_from_response || currentCheck.payer_name}
             </p>
             <p className="text-sm text-gray-400">
               Plan: {currentCheck.plan_name || '-'} |
@@ -3987,77 +4604,137 @@ export const BEN = () => {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Left Column - Patient Info */}
           <div className="space-y-4">
-            <div className="flex justify-between py-3 border-b border-navy-700">
+            <div className="flex justify-between items-center py-3 border-b border-navy-700">
               <span className="text-gray-400">Name</span>
-              <span className="text-white font-medium uppercase">
-                {currentCheck.subscriber_name || `${currentCheck.patient_first_name} ${currentCheck.patient_last_name}`}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-white font-medium uppercase">
+                  {currentCheck.subscriber_name || `${currentCheck.patient_first_name} ${currentCheck.patient_last_name}`}
+                </span>
+                <button onClick={() => copyField('name', currentCheck.subscriber_name || `${currentCheck.patient_first_name} ${currentCheck.patient_last_name}`)} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                  {copiedField === 'name' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
-            <div className="flex justify-between py-3 border-b border-navy-700">
+            <div className="flex justify-between items-center py-3 border-b border-navy-700">
               <span className="text-gray-400">Date of Birth</span>
-              <span className="text-white">
-                {(currentCheck.subscriber_dob_from_response || currentCheck.patient_dob)
-                  ? formatDate(currentCheck.subscriber_dob_from_response || currentCheck.patient_dob || '')
-                  : '-'}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-white">
+                  {(currentCheck.subscriber_dob_from_response || currentCheck.patient_dob)
+                    ? formatDate(currentCheck.subscriber_dob_from_response || currentCheck.patient_dob || '')
+                    : '-'}
+                </span>
+                <button onClick={() => copyField('dob', (currentCheck.subscriber_dob_from_response || currentCheck.patient_dob) ? formatDate(currentCheck.subscriber_dob_from_response || currentCheck.patient_dob || '') : '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                  {copiedField === 'dob' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
-            <div className="flex justify-between py-3 border-b border-navy-700">
+            <div className="flex justify-between items-center py-3 border-b border-navy-700">
               <span className="text-gray-400">Age</span>
-              <span className="text-white">{calculateAge(currentCheck.subscriber_dob_from_response || currentCheck.patient_dob)}</span>
+              <div className="flex items-center gap-2">
+                <span className="text-white">{calculateAge(currentCheck.subscriber_dob_from_response || currentCheck.patient_dob)}</span>
+                <button onClick={() => copyField('age', String(calculateAge(currentCheck.subscriber_dob_from_response || currentCheck.patient_dob)))} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                  {copiedField === 'age' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
-            <div className="flex justify-between py-3 border-b border-navy-700">
+            <div className="flex justify-between items-center py-3 border-b border-navy-700">
               <span className="text-gray-400">Gender</span>
-              <span className="text-white">
-                {(currentCheck.subscriber_gender_from_response || currentCheck.patient_gender) === 'M' ? 'Male' :
-                 (currentCheck.subscriber_gender_from_response || currentCheck.patient_gender) === 'F' ? 'Female' : '-'}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-white">
+                  {(currentCheck.subscriber_gender_from_response || currentCheck.patient_gender) === 'M' ? 'Male' :
+                   (currentCheck.subscriber_gender_from_response || currentCheck.patient_gender) === 'F' ? 'Female' : '-'}
+                </span>
+                <button onClick={() => copyField('gender', (currentCheck.subscriber_gender_from_response || currentCheck.patient_gender) === 'M' ? 'Male' : (currentCheck.subscriber_gender_from_response || currentCheck.patient_gender) === 'F' ? 'Female' : '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                  {copiedField === 'gender' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
             {currentCheck.subscriber_address && (
-              <div className="flex justify-between py-3 border-b border-navy-700">
+              <div className="flex justify-between items-center py-3 border-b border-navy-700">
                 <span className="text-gray-400">Address</span>
-                <span className="text-white text-right text-sm">
-                  {currentCheck.subscriber_address.line1 && <div>{currentCheck.subscriber_address.line1}</div>}
-                  {currentCheck.subscriber_address.city && (
-                    <div>{currentCheck.subscriber_address.city}, {currentCheck.subscriber_address.state} {currentCheck.subscriber_address.zip}</div>
-                  )}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-white text-right text-sm">
+                    {currentCheck.subscriber_address.line1 && <div>{currentCheck.subscriber_address.line1}</div>}
+                    {currentCheck.subscriber_address.city && (
+                      <div>{currentCheck.subscriber_address.city}, {currentCheck.subscriber_address.state} {currentCheck.subscriber_address.zip}</div>
+                    )}
+                  </span>
+                  <button onClick={() => copyField('address', [currentCheck.subscriber_address?.line1, currentCheck.subscriber_address?.city ? `${currentCheck.subscriber_address.city}, ${currentCheck.subscriber_address.state} ${currentCheck.subscriber_address.zip}` : ''].filter(Boolean).join('\n'))} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                    {copiedField === 'address' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
               </div>
             )}
           </div>
 
           {/* Right Column - Insurance Info */}
           <div className="space-y-4">
-            <div className="flex justify-between py-3 border-b border-navy-700">
+            <div className="flex justify-between items-center py-3 border-b border-navy-700">
               <span className="text-gray-400">Insurance Company</span>
-              <span className="text-white">{currentCheck.payer_name_from_response || currentCheck.payer_name || '-'}</span>
+              <div className="flex items-center gap-2">
+                <span className="text-white">{currentCheck.administered_by_name || currentCheck.payer_name_from_response || currentCheck.payer_name || '-'}</span>
+                <button onClick={() => copyField('insurance', currentCheck.administered_by_name || currentCheck.payer_name_from_response || currentCheck.payer_name || '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                  {copiedField === 'insurance' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
-            <div className="flex justify-between py-3 border-b border-navy-700">
+            <div className="flex justify-between items-center py-3 border-b border-navy-700">
               <span className="text-gray-400">Member ID</span>
-              <span className="text-white">{currentCheck.subscriber_member_id || currentCheck.member_id || '-'}</span>
+              <div className="flex items-center gap-2">
+                <span className="text-white">{currentCheck.subscriber_member_id || currentCheck.member_id || '-'}</span>
+                <button onClick={() => copyField('memberId', currentCheck.subscriber_member_id || currentCheck.member_id || '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                  {copiedField === 'memberId' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
-            <div className="flex justify-between py-3 border-b border-navy-700">
+            <div className="flex justify-between items-center py-3 border-b border-navy-700">
               <span className="text-gray-400">Group Number</span>
-              <span className="text-white">{currentCheck.group_number_from_response || currentCheck.subscriber_group_number || currentCheck.group_number || '-'}</span>
+              <div className="flex items-center gap-2">
+                <span className="text-white">{currentCheck.group_number_from_response || currentCheck.subscriber_group_number || currentCheck.group_number || '-'}</span>
+                <button onClick={() => copyField('groupNumber', currentCheck.group_number_from_response || currentCheck.subscriber_group_number || currentCheck.group_number || '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                  {copiedField === 'groupNumber' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
             {currentCheck.group_name && (
-              <div className="flex justify-between py-3 border-b border-navy-700">
+              <div className="flex justify-between items-center py-3 border-b border-navy-700">
                 <span className="text-gray-400">Group Name</span>
-                <span className="text-white">{currentCheck.group_name}</span>
+                <div className="flex items-center gap-2">
+                  <span className="text-white">{currentCheck.group_name}</span>
+                  <button onClick={() => copyField('groupName', currentCheck.group_name || '')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                    {copiedField === 'groupName' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
               </div>
             )}
-            <div className="flex justify-between py-3 border-b border-navy-700">
+            <div className="flex justify-between items-center py-3 border-b border-navy-700">
               <span className="text-gray-400">Subscriber Relation</span>
-              <span className="text-white">{currentCheck.dependent_relationship || currentCheck.subscriber_relationship || 'Self'}</span>
+              <div className="flex items-center gap-2">
+                <span className="text-white">{currentCheck.dependent_relationship || currentCheck.subscriber_relationship || 'Self'}</span>
+                <button onClick={() => copyField('subRelation', currentCheck.dependent_relationship || currentCheck.subscriber_relationship || 'Self')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                  {copiedField === 'subRelation' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
             {currentCheck.payer_contact_info?.phone && (
-              <div className="flex justify-between py-3 border-b border-navy-700">
+              <div className="flex justify-between items-center py-3 border-b border-navy-700">
                 <span className="text-gray-400">Payer Phone</span>
-                <span className="text-white">{currentCheck.payer_contact_info.phone}</span>
+                <div className="flex items-center gap-2">
+                  <span className="text-white">{currentCheck.payer_contact_info.phone}</span>
+                  <button onClick={() => copyField('payerPhone', currentCheck.payer_contact_info?.phone || '')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                    {copiedField === 'payerPhone' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
               </div>
             )}
-            <div className="flex justify-between py-3 border-b border-navy-700">
+            <div className="flex justify-between items-center py-3 border-b border-navy-700">
               <span className="text-gray-400">As of Date</span>
-              <span className="text-white">{formatDate(currentCheck.created_at)}</span>
+              <div className="flex items-center gap-2">
+                <span className="text-white">{formatDate(currentCheck.created_at)}</span>
+                <button onClick={() => copyField('asOfDate', formatDate(currentCheck.created_at))} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                  {copiedField === 'asOfDate' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -4071,87 +4748,157 @@ export const BEN = () => {
           <div className="bg-navy-800/30 p-4 rounded-b-lg">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               <div className="space-y-4">
-                <div className="flex justify-between py-3 border-b border-navy-700">
+                <div className="flex justify-between items-center py-3 border-b border-navy-700">
                   <span className="text-gray-400">Coverage</span>
-                  <span className={`font-medium ${currentCheck.is_active ? 'text-emerald-400' : 'text-red-400'}`}>
-                    {currentCheck.coverage_status || (currentCheck.is_active ? 'Active Coverage' : 'Inactive')}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className={`font-medium ${currentCheck.is_active ? 'text-emerald-400' : 'text-red-400'}`}>
+                      {currentCheck.coverage_status || (currentCheck.is_active ? 'Active Coverage' : 'Inactive')}
+                    </span>
+                    <button onClick={() => copyField('coverage', currentCheck.coverage_status || (currentCheck.is_active ? 'Active Coverage' : 'Inactive'))} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                      {copiedField === 'coverage' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                 </div>
-                <div className="flex justify-between py-3 border-b border-navy-700">
+                <div className="flex justify-between items-center py-3 border-b border-navy-700">
                   <span className="text-gray-400">Plan Name</span>
-                  <span className="text-white">{currentCheck.plan_name || '-'}</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-white">{currentCheck.plan_name || '-'}</span>
+                    <button onClick={() => copyField('planName', currentCheck.plan_name || '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                      {copiedField === 'planName' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                 </div>
-                <div className="flex justify-between py-3 border-b border-navy-700">
+                <div className="flex justify-between items-center py-3 border-b border-navy-700">
                   <span className="text-gray-400">Plan Type</span>
-                  <span className="text-white">{currentCheck.plan_type || '-'}</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-white">{currentCheck.plan_type || '-'}</span>
+                    <button onClick={() => copyField('planType', currentCheck.plan_type || '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                      {copiedField === 'planType' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                 </div>
                 {currentCheck.plan_network_description && (
-                  <div className="flex justify-between py-3 border-b border-navy-700">
+                  <div className="flex justify-between items-center py-3 border-b border-navy-700">
                     <span className="text-gray-400">Network</span>
-                    <span className="text-white">{currentCheck.plan_network_description}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-white">{currentCheck.plan_network_description}</span>
+                      <button onClick={() => copyField('network', currentCheck.plan_network_description || '')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                        {copiedField === 'network' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
                   </div>
                 )}
-                <div className="flex justify-between py-3 border-b border-navy-700">
+                <div className="flex justify-between items-center py-3 border-b border-navy-700">
                   <span className="text-gray-400">Plan Start</span>
-                  <span className="text-white">
-                    {currentCheck.plan_begin_date ? formatDate(currentCheck.plan_begin_date) : '-'}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-white">
+                      {currentCheck.plan_begin_date ? formatDate(currentCheck.plan_begin_date) : '-'}
+                    </span>
+                    <button onClick={() => copyField('planStart', currentCheck.plan_begin_date ? formatDate(currentCheck.plan_begin_date) : '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                      {copiedField === 'planStart' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                 </div>
                 {currentCheck.plan_end_date && (
-                  <div className="flex justify-between py-3 border-b border-navy-700">
+                  <div className="flex justify-between items-center py-3 border-b border-navy-700">
                     <span className="text-gray-400">Plan End</span>
-                    <span className="text-white">{formatDate(currentCheck.plan_end_date)}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-white">{formatDate(currentCheck.plan_end_date)}</span>
+                      <button onClick={() => copyField('planEnd', formatDate(currentCheck.plan_end_date || ''))} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                        {copiedField === 'planEnd' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
 
               <div className="space-y-4">
-                <div className="flex justify-between py-3 border-b border-navy-700">
+                <div className="flex justify-between items-center py-3 border-b border-navy-700">
                   <span className="text-gray-400">Prior Auth Required</span>
-                  <span className={`font-medium ${currentCheck.prior_auth_required ? 'text-amber-400' : 'text-emerald-400'}`}>
-                    {currentCheck.prior_auth_required ? 'Yes' : 'No'}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className={`font-medium ${currentCheck.prior_auth_required ? 'text-amber-400' : 'text-emerald-400'}`}>
+                      {currentCheck.prior_auth_required ? 'Yes' : 'No'}
+                    </span>
+                    <button onClick={() => copyField('priorAuth', currentCheck.prior_auth_required ? 'Yes' : 'No')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                      {copiedField === 'priorAuth' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                 </div>
                 {currentCheck.prior_auth_phone && (
-                  <div className="flex justify-between py-3 border-b border-navy-700">
+                  <div className="flex justify-between items-center py-3 border-b border-navy-700">
                     <span className="text-gray-400">Prior Auth Phone</span>
-                    <span className="text-white">{currentCheck.prior_auth_phone}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-white">{currentCheck.prior_auth_phone}</span>
+                      <button onClick={() => copyField('priorAuthPhone', currentCheck.prior_auth_phone || '')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                        {copiedField === 'priorAuthPhone' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
                   </div>
                 )}
-                <div className="flex justify-between py-3 border-b border-navy-700">
+                <div className="flex justify-between items-center py-3 border-b border-navy-700">
                   <span className="text-gray-400">Referral Required</span>
-                  <span className={`font-medium ${currentCheck.referral_required ? 'text-amber-400' : 'text-emerald-400'}`}>
-                    {currentCheck.referral_required ? 'Yes' : 'No'}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className={`font-medium ${currentCheck.referral_required ? 'text-amber-400' : 'text-emerald-400'}`}>
+                      {currentCheck.referral_required ? 'Yes' : 'No'}
+                    </span>
+                    <button onClick={() => copyField('referral', currentCheck.referral_required ? 'Yes' : 'No')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                      {copiedField === 'referral' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                 </div>
-                <div className="flex justify-between py-3 border-b border-navy-700">
+                <div className="flex justify-between items-center py-3 border-b border-navy-700">
                   <span className="text-gray-400">Reference Number</span>
-                  <span className="text-white text-sm">{currentCheck.stedi_eligibility_search_id || '-'}</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-white text-sm">{currentCheck.stedi_eligibility_search_id || '-'}</span>
+                    <button onClick={() => copyField('refNumber', currentCheck.stedi_eligibility_search_id || '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                      {copiedField === 'refNumber' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                 </div>
                 {(currentCheck.is_medicare || currentCheck.is_medicaid) && (
-                  <div className="flex justify-between py-3 border-b border-navy-700">
+                  <div className="flex justify-between items-center py-3 border-b border-navy-700">
                     <span className="text-gray-400">Coverage Type</span>
-                    <span className="text-cyan-400 font-medium">
-                      {currentCheck.is_medicare ? `Medicare ${currentCheck.medicare_part || ''}` : 'Medicaid'}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-cyan-400 font-medium">
+                        {currentCheck.is_medicare ? `Medicare ${currentCheck.medicare_part || ''}` : 'Medicaid'}
+                      </span>
+                      <button onClick={() => copyField('coverageType', currentCheck.is_medicare ? `Medicare ${currentCheck.medicare_part || ''}` : 'Medicaid')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                        {copiedField === 'coverageType' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
                   </div>
                 )}
                 {currentCheck.medicare_mbi && (
-                  <div className="flex justify-between py-3 border-b border-navy-700">
+                  <div className="flex justify-between items-center py-3 border-b border-navy-700">
                     <span className="text-gray-400">Medicare MBI</span>
-                    <span className="text-white">{currentCheck.medicare_mbi}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-white">{currentCheck.medicare_mbi}</span>
+                      <button onClick={() => copyField('medicareMbi', currentCheck.medicare_mbi || '')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                        {copiedField === 'medicareMbi' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
                   </div>
                 )}
                 {currentCheck.medicaid_recipient_id && (
-                  <div className="flex justify-between py-3 border-b border-navy-700">
+                  <div className="flex justify-between items-center py-3 border-b border-navy-700">
                     <span className="text-gray-400">Medicaid Recipient ID</span>
-                    <span className="text-white">{currentCheck.medicaid_recipient_id}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-white">{currentCheck.medicaid_recipient_id}</span>
+                      <button onClick={() => copyField('medicaidId', currentCheck.medicaid_recipient_id || '')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                        {copiedField === 'medicaidId' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
                   </div>
                 )}
                 {currentCheck.is_managed_care && (
-                  <div className="flex justify-between py-3 border-b border-navy-700">
+                  <div className="flex justify-between items-center py-3 border-b border-navy-700">
                     <span className="text-gray-400">Managed Care</span>
-                    <span className="text-cyan-400 font-medium">Yes</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-cyan-400 font-medium">Yes</span>
+                      <button onClick={() => copyField('managedCare', 'Yes')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                        {copiedField === 'managedCare' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -5066,12 +5813,18 @@ export const BEN = () => {
             <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Ind. Deductible</p>
             <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.ind_deductible_oon_remaining)}</p>
             <p className="text-xs text-gray-500 mt-1">of {formatCurrency(currentCheck?.ind_deductible_oon_total)} total</p>
+            {currentCheck?.ind_deductible_oon_met != null && (
+              <p className="text-xs text-emerald-400 mt-0.5">{formatCurrency(currentCheck.ind_deductible_oon_met)} met</p>
+            )}
           </div>
           <div className="bg-gradient-to-br from-red-500/10 to-navy-900 rounded-xl p-4 border border-red-500/20 relative overflow-hidden">
             <div className="absolute top-0 right-0 w-16 h-16 bg-red-500/5 rounded-full -mr-8 -mt-8" />
             <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Ind. OOP Max</p>
             <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.ind_oop_oon_remaining)}</p>
             <p className="text-xs text-gray-500 mt-1">of {formatCurrency(currentCheck?.ind_oop_oon_max)} total</p>
+            {currentCheck?.ind_oop_oon_met != null && (
+              <p className="text-xs text-emerald-400 mt-0.5">{formatCurrency(currentCheck.ind_oop_oon_met)} met</p>
+            )}
           </div>
           <div className="bg-gradient-to-br from-red-500/10 to-navy-900 rounded-xl p-4 border border-red-500/20 relative overflow-hidden">
             <div className="absolute top-0 right-0 w-16 h-16 bg-red-500/5 rounded-full -mr-8 -mt-8" />
@@ -5095,12 +5848,18 @@ export const BEN = () => {
               <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Family Deductible</p>
               <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.fam_deductible_oon_remaining)}</p>
               <p className="text-xs text-gray-500 mt-1">of {formatCurrency(currentCheck?.fam_deductible_oon_total)} total</p>
+              {currentCheck?.fam_deductible_oon_met != null && (
+                <p className="text-xs text-cyan-400 mt-0.5">{formatCurrency(currentCheck.fam_deductible_oon_met)} met</p>
+              )}
             </div>
             <div className="bg-gradient-to-br from-orange-500/10 to-navy-900 rounded-xl p-4 border border-orange-500/20 relative overflow-hidden">
               <div className="absolute top-0 right-0 w-16 h-16 bg-orange-500/5 rounded-full -mr-8 -mt-8" />
               <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Family OOP Max</p>
               <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.fam_oop_oon_remaining)}</p>
               <p className="text-xs text-gray-500 mt-1">of {formatCurrency(currentCheck?.fam_oop_oon_max)} total</p>
+              {currentCheck?.fam_oop_oon_met != null && (
+                <p className="text-xs text-cyan-400 mt-0.5">{formatCurrency(currentCheck.fam_oop_oon_met)} met</p>
+              )}
             </div>
           </div>
         )}
@@ -5276,10 +6035,31 @@ export const BEN = () => {
 
               {/* Action Buttons */}
               <div className="flex items-center gap-2">
-                <button className="p-2 text-gray-400 hover:text-white hover:bg-navy-700 rounded-lg transition-colors" title="More options">
-                  <MoreHorizontal className="w-5 h-5" />
-                </button>
-                <button className="p-2 text-gray-400 hover:text-white hover:bg-navy-700 rounded-lg transition-colors" title="Edit">
+                <div className="relative">
+                  <button
+                    onClick={() => setShowMoreOptions(p => !p)}
+                    className="p-2 text-gray-400 hover:text-white hover:bg-navy-700 rounded-lg transition-colors"
+                    title="More options"
+                  >
+                    <MoreHorizontal className="w-5 h-5" />
+                  </button>
+                  {showMoreOptions && (
+                    <div className="absolute right-0 top-full mt-1 w-44 bg-navy-800 border border-navy-600 rounded-lg shadow-xl z-20">
+                      <button
+                        onClick={() => { setDeleteMode('single'); setDeleteTargetId(currentCheck?.id || null); setShowDeleteConfirm(true); setShowMoreOptions(false) }}
+                        className="w-full px-4 py-2.5 text-left text-sm text-red-400 hover:bg-navy-700 rounded-lg flex items-center gap-2 transition-colors"
+                      >
+                        <X className="w-4 h-4" />
+                        Delete Check
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <button
+                  onClick={openEditModal}
+                  className="p-2 text-gray-400 hover:text-white hover:bg-navy-700 rounded-lg transition-colors"
+                  title="Edit"
+                >
                   <Edit3 className="w-5 h-5" />
                 </button>
                 <div className="relative group">
@@ -5301,9 +6081,13 @@ export const BEN = () => {
                     </button>
                   </div>
                 </div>
-                <button className="ml-2 px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-400 hover:to-emerald-500 text-white text-sm font-medium rounded-lg transition-colors flex items-center gap-2 shadow-lg shadow-emerald-500/20">
-                  <RefreshCw className="w-4 h-4" />
-                  Re-Verify
+                <button
+                  onClick={handleReVerify}
+                  disabled={reVerifyLoading}
+                  className="ml-2 px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-400 hover:to-emerald-500 disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg transition-colors flex items-center gap-2 shadow-lg shadow-emerald-500/20"
+                >
+                  <RefreshCw className={`w-4 h-4 ${reVerifyLoading ? 'animate-spin' : ''}`} />
+                  {reVerifyLoading ? 'Verifying...' : 'Re-Verify'}
                 </button>
               </div>
             </div>
@@ -5335,7 +6119,7 @@ export const BEN = () => {
                 <div className="flex items-center gap-6">
                   <div className="text-right">
                     <p className="text-xs text-gray-500 uppercase tracking-wide">Payer</p>
-                    <p className="text-sm text-white font-medium">{currentCheck.payer_name_from_response || currentCheck.payer_name || '-'}</p>
+                    <p className="text-sm text-white font-medium">{currentCheck.administered_by_name || currentCheck.payer_name_from_response || currentCheck.payer_name || '-'}</p>
                   </div>
                   <div className="h-8 w-px bg-navy-700" />
                   <div className="text-right">
@@ -5428,7 +6212,188 @@ export const BEN = () => {
       {view === 'dashboard' && renderDashboard()}
       {showModal && renderModal()}
       {showDiscoveryModal && renderDiscoveryModal()}
+      {showSmartVerifyModal && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4 backdrop-blur-sm">
+          <div className="bg-navy-900 border border-navy-700 rounded-2xl w-full max-w-lg shadow-2xl">
+            {/* Header */}
+            <div className="flex items-center justify-between p-6 border-b border-navy-700">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-violet-500/20 rounded-lg"><Zap className="w-5 h-5 text-violet-400" /></div>
+                <div>
+                  <h2 className="text-lg font-semibold text-white">Quick Verify</h2>
+                  <p className="text-xs text-gray-400">We'll find & verify insurance automatically</p>
+                </div>
+              </div>
+              <button onClick={() => setShowSmartVerifyModal(false)} className="text-gray-400 hover:text-white p-1 rounded">✕</button>
+            </div>
+
+            {/* Form */}
+            {!smartVerifyResult && (
+              <div className="p-6 space-y-4">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">First Name *</label>
+                    <input value={smartVerifyForm.first_name} onChange={e => setSmartVerifyForm(p => ({ ...p, first_name: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-violet-500" placeholder="First" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Last Name *</label>
+                    <input value={smartVerifyForm.last_name} onChange={e => setSmartVerifyForm(p => ({ ...p, last_name: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-violet-500" placeholder="Last" />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Date of Birth *</label>
+                    <input type="date" value={smartVerifyForm.date_of_birth} onChange={e => setSmartVerifyForm(p => ({ ...p, date_of_birth: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-violet-500" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Gender</label>
+                    <select value={smartVerifyForm.gender} onChange={e => setSmartVerifyForm(p => ({ ...p, gender: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-violet-500">
+                      <option value="">Unknown</option>
+                      <option value="M">Male</option>
+                      <option value="F">Female</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Member ID *</label>
+                    <input value={smartVerifyForm.member_id} onChange={e => setSmartVerifyForm(p => ({ ...p, member_id: e.target.value }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-violet-500 font-mono" placeholder="e.g. VMYH75857160" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">State <span className="text-gray-600">(optional)</span></label>
+                    <input value={smartVerifyForm.state} onChange={e => setSmartVerifyForm(p => ({ ...p, state: e.target.value.toUpperCase().slice(0, 2) }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-violet-500 uppercase" placeholder="FL" maxLength={2} />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs text-gray-400 mb-1">
+                    Payer <span className="text-gray-600">(optional — leave blank to auto-identify)</span>
+                  </label>
+                  <input value={smartVerifyForm.payer_name} onChange={e => setSmartVerifyForm(p => ({ ...p, payer_name: e.target.value, payer_stedi_id: '' }))}
+                    className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-violet-500" placeholder="e.g. Florida Blue — only if known" />
+                  <p className="text-xs text-gray-500 mt-1">Payer is identified automatically from member ID. State helps when prefix is unknown.</p>
+                </div>
+                {smartVerifyError && (
+                  <div className="bg-red-500/10 border border-red-500/30 rounded-lg p-3 text-sm text-red-400">{smartVerifyError}</div>
+                )}
+                <button
+                  onClick={runSmartVerify}
+                  disabled={smartVerifyLoading || !smartVerifyForm.first_name || !smartVerifyForm.last_name || !smartVerifyForm.date_of_birth || !smartVerifyForm.member_id}
+                  className="w-full py-3 bg-gradient-to-r from-violet-600 to-purple-700 hover:from-violet-500 hover:to-purple-600 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold rounded-lg flex items-center justify-center gap-2 transition-all"
+                >
+                  {smartVerifyLoading ? (
+                    <><div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />Identifying payer & verifying...</>
+                  ) : (
+                    <><Zap className="w-4 h-4" />Verify Insurance</>
+                  )}
+                </button>
+              </div>
+            )}
+
+            {/* Results */}
+            {smartVerifyResult && (
+              <div className="p-6 space-y-4">
+                {smartVerifyResult.status === 'verified' ? (
+                  <>
+                    <div className="flex items-center gap-3 p-3 bg-green-500/10 border border-green-500/30 rounded-lg">
+                      <div className="w-2 h-2 bg-green-400 rounded-full" />
+                      <div>
+                        <p className="text-sm font-medium text-green-400">Coverage Verified — {smartVerifyResult.is_active ? 'Active' : 'Inactive'}</p>
+                        <p className="text-xs text-gray-400">
+                          Identified via {smartVerifyResult.identification_method === 'alpha_prefix' ? 'member ID prefix' : smartVerifyResult.identification_method === 'member_id_pattern' ? 'member ID pattern' : 'insurance discovery'}
+                          {' '}· Confidence {smartVerifyResult.confidence}%
+                        </p>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
+                      <div><p className="text-gray-400 text-xs">Payer</p><p className="text-white font-medium">{smartVerifyResult.administered_by_name || smartVerifyResult.payer_name}</p></div>
+                      <div><p className="text-gray-400 text-xs">Plan</p><p className="text-white">{smartVerifyResult.plan_name || '—'}</p></div>
+                      <div><p className="text-gray-400 text-xs">Plan Type</p><p className="text-white">{smartVerifyResult.plan_type || '—'}</p></div>
+                      <div><p className="text-gray-400 text-xs">Group #</p><p className="text-white font-mono text-xs">{smartVerifyResult.group_number || '—'}</p></div>
+                      {smartVerifyResult.ind_deductible_remaining != null && (
+                        <div><p className="text-gray-400 text-xs">Deductible Remaining</p><p className="text-white">${smartVerifyResult.ind_deductible_remaining?.toLocaleString()}</p></div>
+                      )}
+                      {smartVerifyResult.ind_oop_remaining != null && (
+                        <div><p className="text-gray-400 text-xs">OOP Remaining</p><p className="text-white">${smartVerifyResult.ind_oop_remaining?.toLocaleString()}</p></div>
+                      )}
+                      {smartVerifyResult.mh_inpatient_days_remaining != null && (
+                        <div><p className="text-gray-400 text-xs">MH Inpatient Days Left</p><p className="text-white">{smartVerifyResult.mh_inpatient_days_remaining}</p></div>
+                      )}
+                      {smartVerifyResult.sa_detox_days_remaining != null && (
+                        <div><p className="text-gray-400 text-xs">Detox Days Left</p><p className="text-white">{smartVerifyResult.sa_detox_days_remaining}</p></div>
+                      )}
+                    </div>
+                    {smartVerifyResult.prior_auth_required && (
+                      <div className="flex items-center gap-2 p-2 bg-yellow-500/10 border border-yellow-500/30 rounded text-xs text-yellow-400">
+                        Prior authorization required
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="p-4 bg-red-500/10 border border-red-500/30 rounded-lg">
+                    <p className="text-sm font-medium text-red-400 mb-1">
+                      {smartVerifyResult.status === 'not_found' ? 'Payer Not Identified' : 'Verification Failed'}
+                    </p>
+                    <p className="text-xs text-gray-400">{smartVerifyResult.error_message}</p>
+                    <p className="text-xs text-gray-500 mt-2">Try using New Search to select the payer manually.</p>
+                  </div>
+                )}
+                <div className="flex gap-2 pt-2">
+                  <button onClick={() => { setSmartVerifyResult(null); setSmartVerifyError(null) }}
+                    className="flex-1 py-2 bg-navy-800 border border-navy-600 hover:border-violet-500 text-gray-300 text-sm rounded-lg transition-all">
+                    Verify Another
+                  </button>
+                  <button onClick={() => setShowSmartVerifyModal(false)}
+                    className="flex-1 py-2 bg-navy-700 text-gray-300 hover:text-white text-sm rounded-lg transition-all">
+                    Close
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
       {showBatchModal && renderBatchModal()}
+      {showEditModal && renderEditModal()}
+      {showDeleteConfirm && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-[60] p-4 backdrop-blur-sm">
+          <div className="bg-navy-900 border border-red-500/40 rounded-2xl w-full max-w-sm shadow-2xl p-6">
+            <div className="flex items-center gap-3 mb-3">
+              <div className="p-2 bg-red-500/20 rounded-lg">
+                <AlertCircle className="w-5 h-5 text-red-400" />
+              </div>
+              <h3 className="text-lg font-semibold text-white">
+                {deleteMode === 'bulk' ? `Delete ${selectedChecks.size} Check${selectedChecks.size !== 1 ? 's' : ''}?` : 'Delete Check?'}
+              </h3>
+            </div>
+            <p className="text-sm text-gray-400 mb-6">
+              This action cannot be undone. The eligibility check{deleteMode === 'bulk' ? 's' : ''} and all associated notes will be permanently deleted.
+            </p>
+            <div className="flex gap-3">
+              <button
+                onClick={() => { setShowDeleteConfirm(false); setDeleteTargetId(null) }}
+                className="flex-1 py-2.5 bg-navy-800 border border-navy-600 text-gray-300 hover:text-white text-sm rounded-lg transition-all"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={confirmDelete}
+                disabled={deleteLoading}
+                className="flex-1 py-2.5 bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-2 transition-all"
+              >
+                {deleteLoading
+                  ? <><div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />Deleting...</>
+                  : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   )
 }

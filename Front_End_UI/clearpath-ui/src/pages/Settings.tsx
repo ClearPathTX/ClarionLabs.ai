@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { User, Lock, Bell, Database, Save, AlertCircle, Mail, Plus, Trash2, Check, X, TrendingUp, Building2, Shield, DollarSign, Calendar, Edit2, Coins, Zap, BarChart3, Clock, ArrowLeft, Settings as SettingsIcon } from 'lucide-react'
+import { User, Lock, Bell, Database, Save, AlertCircle, Mail, Plus, Trash2, Check, X, TrendingUp, Building2, Shield, DollarSign, Calendar, Edit2, Coins, Zap, BarChart3, Clock, ArrowLeft, Settings as SettingsIcon, ArrowRightLeft, Play, Power, RefreshCw } from 'lucide-react'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
@@ -13,7 +13,7 @@ import * as tokenUsageApi from '../services/tokenUsageApi'
 import type { TokenUsageSummary, EndpointUsage, DailyUsage } from '../services/tokenUsageApi'
 import { API_URL } from '../config'
 
-type TabType = 'account' | 'facility' | 'preferences' | 'notifications' | 'emails' | 'alerts' | 'usage'
+type TabType = 'account' | 'facility' | 'preferences' | 'notifications' | 'emails' | 'alerts' | 'usage' | 'lead-transfer'
 
 interface FacilitySettings {
   facility_name: string | null
@@ -136,6 +136,19 @@ export const Settings = () => {
   const [usageDays, setUsageDays] = useState(30)
   const [isUsageLoading, setIsUsageLoading] = useState(false)
 
+  // Lead Transfer State (admin only)
+  const [transferConfigs, setTransferConfigs] = useState<any[]>([])
+  const [transferStatuses, setTransferStatuses] = useState<any[]>([])
+  const [availableOrgs, setAvailableOrgs] = useState<{id: string, name: string}[]>([])
+  const [availableLeadSources, setAvailableLeadSources] = useState<string[]>([])
+  const [isTransferLoading, setIsTransferLoading] = useState(false)
+  const [showAddTransferForm, setShowAddTransferForm] = useState(false)
+  const [newTransferOrgId, setNewTransferOrgId] = useState('')
+  const [newTransferSources, setNewTransferSources] = useState<string[]>([])
+  const [editingTransferOrgId, setEditingTransferOrgId] = useState<string | null>(null)
+  const [editingTransferSources, setEditingTransferSources] = useState<string[]>([])
+  const [triggeringOrgId, setTriggeringOrgId] = useState<string | null>(null)
+
   // Fetch email preferences, campaign alerts, facility settings, and token usage
   useEffect(() => {
     if (activeTab === 'emails') {
@@ -148,6 +161,8 @@ export const Settings = () => {
       fetchServiceRates()
     } else if (activeTab === 'usage') {
       fetchTokenUsage()
+    } else if (activeTab === 'lead-transfer') {
+      fetchTransferData()
     }
   }, [activeTab, usageDays])
 
@@ -167,6 +182,146 @@ export const Settings = () => {
       setErrorMessage('Failed to load token usage data')
     } finally {
       setIsUsageLoading(false)
+    }
+  }
+
+  // Lead Transfer data fetching
+  const fetchTransferData = async () => {
+    setIsTransferLoading(true)
+    try {
+      const token = authApi.getToken()
+      const headers = { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }
+
+      const [configsRes, statusRes, orgsRes, sourcesRes] = await Promise.all([
+        fetch(`${API_URL}/admin/sf-lead-transfer/configs`, { headers }),
+        fetch(`${API_URL}/admin/sf-lead-transfer/status`, { headers }),
+        fetch(`${API_URL}/admin/sf-lead-transfer/available-orgs`, { headers }),
+        fetch(`${API_URL}/admin/sf-lead-transfer/available-lead-sources`, { headers }),
+      ])
+
+      if (configsRes.ok) {
+        const data = await configsRes.json()
+        setTransferConfigs(data.configs || [])
+      }
+      if (statusRes.ok) {
+        const data = await statusRes.json()
+        setTransferStatuses(data.statuses || [])
+      }
+      if (orgsRes.ok) {
+        const data = await orgsRes.json()
+        setAvailableOrgs(data.orgs || [])
+      }
+      if (sourcesRes.ok) {
+        const data = await sourcesRes.json()
+        setAvailableLeadSources(data.lead_sources || [])
+      }
+    } catch (error) {
+      console.error('Failed to fetch transfer data:', error)
+      setErrorMessage('Failed to load lead transfer data')
+    } finally {
+      setIsTransferLoading(false)
+    }
+  }
+
+  const handleCreateTransferConfig = async () => {
+    if (!newTransferOrgId || newTransferSources.length === 0) {
+      setErrorMessage('Select a target org and at least one lead source')
+      return
+    }
+    try {
+      const token = authApi.getToken()
+      const response = await fetch(`${API_URL}/admin/sf-lead-transfer/configs`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target_org_id: newTransferOrgId, source_lead_sources: newTransferSources }),
+      })
+      if (response.ok) {
+        setSuccessMessage('Transfer configuration created')
+        setShowAddTransferForm(false)
+        setNewTransferOrgId('')
+        setNewTransferSources([])
+        fetchTransferData()
+      } else {
+        const err = await response.json()
+        setErrorMessage(err.detail || 'Failed to create config')
+      }
+    } catch (error) {
+      setErrorMessage('Failed to create transfer config')
+    }
+  }
+
+  const handleUpdateTransferConfig = async (orgId: string, sources: string[], enabled?: boolean) => {
+    try {
+      const token = authApi.getToken()
+      const body: any = {}
+      if (sources) body.source_lead_sources = sources
+      if (enabled !== undefined) body.enabled = enabled
+      const response = await fetch(`${API_URL}/admin/sf-lead-transfer/configs/${orgId}`, {
+        method: 'PUT',
+        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      if (response.ok) {
+        setSuccessMessage('Transfer configuration updated')
+        setEditingTransferOrgId(null)
+        fetchTransferData()
+      } else {
+        const err = await response.json()
+        setErrorMessage(err.detail || 'Failed to update config')
+      }
+    } catch (error) {
+      setErrorMessage('Failed to update transfer config')
+    }
+  }
+
+  const handleDeleteTransferConfig = async (orgId: string) => {
+    if (!confirm('Remove this transfer configuration?')) return
+    try {
+      const token = authApi.getToken()
+      const response = await fetch(`${API_URL}/admin/sf-lead-transfer/configs/${orgId}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${token}` },
+      })
+      if (response.ok) {
+        setSuccessMessage('Transfer configuration removed')
+        fetchTransferData()
+      } else {
+        setErrorMessage('Failed to delete config')
+      }
+    } catch (error) {
+      setErrorMessage('Failed to delete transfer config')
+    }
+  }
+
+  const handleTriggerTransfer = async (orgId?: string, dryRun: boolean = false) => {
+    try {
+      setTriggeringOrgId(orgId || 'all')
+      const token = authApi.getToken()
+      const response = await fetch(`${API_URL}/admin/sf-lead-transfer/trigger`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target_org_id: orgId || null, dry_run: dryRun }),
+      })
+      if (response.ok) {
+        const data = await response.json()
+        setSuccessMessage(`Transfer ${dryRun ? 'dry run' : ''} dispatched (task: ${data.task_id?.slice(0, 8)}...)`)
+        // Refresh status after a short delay
+        setTimeout(() => fetchTransferData(), 3000)
+      } else {
+        setErrorMessage('Failed to trigger transfer')
+      }
+    } catch (error) {
+      setErrorMessage('Failed to trigger transfer')
+    } finally {
+      setTriggeringOrgId(null)
+    }
+  }
+
+  const toggleLeadSource = (source: string, sources: string[], setSources: (s: string[]) => void) => {
+    if (sources.includes(source)) {
+      setSources(sources.filter(s => s !== source))
+    } else {
+      setSources([...sources, source])
     }
   }
 
@@ -551,6 +706,7 @@ export const Settings = () => {
     { id: 'emails' as TabType, label: 'Email Management', icon: Mail },
     { id: 'alerts' as TabType, label: 'Campaign Alerts', icon: Bell },
     { id: 'usage' as TabType, label: 'Token Usage', icon: Coins },
+    ...(authApi.isAdmin() ? [{ id: 'lead-transfer' as TabType, label: 'Lead Transfer', icon: ArrowRightLeft }] : []),
   ]
 
   return (
@@ -1690,6 +1846,245 @@ export const Settings = () => {
                     )}
                   </div>
                 </div>
+              </>
+            )}
+
+            {/* Lead Transfer Tab (Admin Only) */}
+            {activeTab === 'lead-transfer' && (
+              <>
+                {/* Header Card */}
+                <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+                  <div className="flex items-center justify-between mb-6">
+                    <div className="flex items-center gap-3">
+                      <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-orange-500 to-amber-600 flex items-center justify-center shadow-lg shadow-orange-500/20">
+                        <ArrowRightLeft className="w-6 h-6 text-white" />
+                      </div>
+                      <div>
+                        <h3 className="text-lg font-semibold text-white">SF Lead Transfer</h3>
+                        <p className="text-sm text-gray-400">
+                          Transfer Meta-originated Salesforce leads to external tenant orgs
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => fetchTransferData()}
+                        className="px-3 py-2 rounded-xl text-sm text-gray-400 hover:text-white hover:bg-white/5 transition-all"
+                        title="Refresh"
+                      >
+                        <RefreshCw className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() => handleTriggerTransfer(undefined, false)}
+                        disabled={triggeringOrgId === 'all'}
+                        className="px-4 py-2 rounded-xl text-sm bg-gradient-to-r from-cyan-500/20 to-blue-500/10 text-cyan-400 hover:from-cyan-500/30 hover:to-blue-500/20 transition-all disabled:opacity-50"
+                      >
+                        {triggeringOrgId === 'all' ? 'Running...' : 'Run All Now'}
+                      </button>
+                      <button
+                        onClick={() => { setShowAddTransferForm(true); setNewTransferOrgId(''); setNewTransferSources([]) }}
+                        className="px-4 py-2 rounded-xl text-sm bg-gradient-to-r from-emerald-500 to-green-600 text-white hover:from-emerald-600 hover:to-green-700 transition-all flex items-center gap-2"
+                      >
+                        <Plus className="w-4 h-4" />
+                        Add Configuration
+                      </button>
+                    </div>
+                  </div>
+
+                  {isTransferLoading ? (
+                    <div className="py-8 text-center text-gray-400">
+                      <div className="animate-spin w-8 h-8 border-2 border-orange-500 border-t-transparent rounded-full mx-auto"></div>
+                      <p className="mt-3 text-sm">Loading transfer configurations...</p>
+                    </div>
+                  ) : transferConfigs.length === 0 && !showAddTransferForm ? (
+                    <div className="py-8 text-center text-gray-400">
+                      <ArrowRightLeft className="w-10 h-10 mx-auto mb-3 opacity-30" />
+                      <p className="text-sm">No transfer configurations yet</p>
+                      <p className="text-xs mt-1">Click "Add Configuration" to set up lead transfers for a tenant org</p>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {transferConfigs.map((config: any) => {
+                        const status = transferStatuses.find((s: any) => s.org_id === config.org_id)
+                        const isEditing = editingTransferOrgId === config.org_id
+                        return (
+                          <div key={config.org_id} className="bg-navy-700/50 rounded-2xl p-4">
+                            <div className="flex items-center justify-between">
+                              <div className="flex-1">
+                                <div className="flex items-center gap-3">
+                                  <h4 className="text-white font-medium">{config.org_name}</h4>
+                                  <span className={`px-2 py-0.5 rounded-full text-xs ${config.enabled ? 'bg-emerald-500/20 text-emerald-400' : 'bg-gray-500/20 text-gray-400'}`}>
+                                    {config.enabled ? 'Active' : 'Disabled'}
+                                  </span>
+                                </div>
+                                {!isEditing && (
+                                  <div className="mt-2 flex flex-wrap gap-1.5">
+                                    {config.source_lead_sources?.map((src: string) => (
+                                      <span key={src} className="px-2 py-1 rounded-lg text-xs bg-orange-500/10 text-orange-300 border border-orange-500/20">
+                                        {src}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                                {isEditing && (
+                                  <div className="mt-3 space-y-2">
+                                    <p className="text-xs text-gray-400">Select lead sources:</p>
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {availableLeadSources.map(source => (
+                                        <button
+                                          key={source}
+                                          onClick={() => toggleLeadSource(source, editingTransferSources, setEditingTransferSources)}
+                                          className={`px-2 py-1 rounded-lg text-xs border transition-all ${
+                                            editingTransferSources.includes(source)
+                                              ? 'bg-orange-500/20 text-orange-300 border-orange-500/40'
+                                              : 'bg-navy-600/50 text-gray-400 border-gray-600/30 hover:border-gray-500/50'
+                                          }`}
+                                        >
+                                          {source}
+                                        </button>
+                                      ))}
+                                    </div>
+                                    <div className="flex gap-2 mt-2">
+                                      <button
+                                        onClick={() => { handleUpdateTransferConfig(config.org_id, editingTransferSources); }}
+                                        className="px-3 py-1.5 rounded-lg text-xs bg-cyan-500/20 text-cyan-400 hover:bg-cyan-500/30"
+                                      >
+                                        Save
+                                      </button>
+                                      <button
+                                        onClick={() => setEditingTransferOrgId(null)}
+                                        className="px-3 py-1.5 rounded-lg text-xs text-gray-400 hover:text-white hover:bg-white/5"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
+                                {/* Stats row */}
+                                {status?.last_run && (
+                                  <div className="mt-2 flex items-center gap-4 text-xs text-gray-500">
+                                    <span>Last run: {new Date(status.last_run.ran_at).toLocaleString()}</span>
+                                    <span>Transferred: {status.last_run.transferred}</span>
+                                    <span>Skipped: {status.last_run.skipped_dup}</span>
+                                    {status.pending_count > 0 && (
+                                      <span className="text-amber-400">{status.pending_count} pending</span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1 ml-4">
+                                <button
+                                  onClick={() => handleUpdateTransferConfig(config.org_id, config.source_lead_sources, !config.enabled)}
+                                  className={`p-2 rounded-xl transition-all ${config.enabled ? 'text-emerald-400 hover:bg-emerald-500/10' : 'text-gray-500 hover:bg-white/5'}`}
+                                  title={config.enabled ? 'Disable' : 'Enable'}
+                                >
+                                  <Power className="w-4 h-4" />
+                                </button>
+                                <button
+                                  onClick={() => { setEditingTransferOrgId(config.org_id); setEditingTransferSources(config.source_lead_sources || []) }}
+                                  className="p-2 rounded-xl text-gray-400 hover:text-white hover:bg-white/5 transition-all"
+                                  title="Edit lead sources"
+                                >
+                                  <Edit2 className="w-4 h-4" />
+                                </button>
+                                <button
+                                  onClick={() => handleTriggerTransfer(config.org_id, false)}
+                                  disabled={triggeringOrgId === config.org_id}
+                                  className="p-2 rounded-xl text-cyan-400 hover:bg-cyan-500/10 transition-all disabled:opacity-50"
+                                  title="Trigger transfer now"
+                                >
+                                  <Play className="w-4 h-4" />
+                                </button>
+                                <button
+                                  onClick={() => handleDeleteTransferConfig(config.org_id)}
+                                  className="p-2 rounded-xl text-red-400 hover:bg-red-500/10 transition-all"
+                                  title="Remove configuration"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Add Configuration Form */}
+                {showAddTransferForm && (
+                  <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm mt-4">
+                    <div className="flex items-center gap-3 mb-5">
+                      <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-emerald-500 to-green-600 flex items-center justify-center shadow-lg shadow-emerald-500/20">
+                        <Plus className="w-5 h-5 text-white" />
+                      </div>
+                      <h3 className="text-lg font-semibold text-white">New Transfer Configuration</h3>
+                    </div>
+
+                    <div className="space-y-4">
+                      {/* Target Org Selector */}
+                      <div>
+                        <label className="block text-sm text-gray-400 mb-2">Target Organization</label>
+                        <select
+                          value={newTransferOrgId}
+                          onChange={(e) => setNewTransferOrgId(e.target.value)}
+                          className="w-full bg-navy-700/50 border border-gray-600/30 rounded-xl px-4 py-2.5 text-white text-sm focus:outline-none focus:border-cyan-500/50"
+                        >
+                          <option value="">Select an organization...</option>
+                          {availableOrgs
+                            .filter(org => !transferConfigs.some((c: any) => c.org_id === org.id))
+                            .map(org => (
+                              <option key={org.id} value={org.id}>{org.name}</option>
+                            ))
+                          }
+                        </select>
+                      </div>
+
+                      {/* Lead Sources Multi-select */}
+                      <div>
+                        <label className="block text-sm text-gray-400 mb-2">Lead Sources to Transfer</label>
+                        <div className="flex flex-wrap gap-2">
+                          {availableLeadSources.map(source => (
+                            <button
+                              key={source}
+                              onClick={() => toggleLeadSource(source, newTransferSources, setNewTransferSources)}
+                              className={`px-3 py-1.5 rounded-xl text-sm border transition-all ${
+                                newTransferSources.includes(source)
+                                  ? 'bg-orange-500/20 text-orange-300 border-orange-500/40'
+                                  : 'bg-navy-600/50 text-gray-400 border-gray-600/30 hover:border-gray-500/50'
+                              }`}
+                            >
+                              {source}
+                            </button>
+                          ))}
+                          {availableLeadSources.length === 0 && (
+                            <p className="text-xs text-gray-500">No lead sources found in ClearPath's Salesforce leads</p>
+                          )}
+                        </div>
+                        {newTransferSources.length > 0 && (
+                          <p className="mt-2 text-xs text-gray-500">{newTransferSources.length} source{newTransferSources.length !== 1 ? 's' : ''} selected</p>
+                        )}
+                      </div>
+
+                      {/* Actions */}
+                      <div className="flex gap-3 pt-2">
+                        <button
+                          onClick={handleCreateTransferConfig}
+                          disabled={!newTransferOrgId || newTransferSources.length === 0}
+                          className="px-5 py-2.5 rounded-xl text-sm bg-gradient-to-r from-emerald-500 to-green-600 text-white hover:from-emerald-600 hover:to-green-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          Create Configuration
+                        </button>
+                        <button
+                          onClick={() => setShowAddTransferForm(false)}
+                          className="px-5 py-2.5 rounded-xl text-sm text-gray-400 hover:text-white hover:bg-white/5 transition-all"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </>
             )}
           </div>
