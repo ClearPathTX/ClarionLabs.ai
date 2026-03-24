@@ -277,8 +277,12 @@ async def startup_dialer_recovery():
 @app.on_event("startup")
 async def startup_backfill_email_hashes():
     """
-    One-time backfill: compute and store email_hash for users created without PII_HASH_KEY.
-    Safe to run every startup — skips users that already have a hash.
+    Backfill email_hash for users whose email was encrypted with a different key than
+    the current production key (so EncryptedString auto-decrypt fails, and a hash of
+    the ciphertext would be stored instead of the plaintext).
+
+    Uses known plaintext emails directly — no decryption needed — so the stored hash
+    always matches what the login handler computes from the submitted email string.
     """
     try:
         from app.core.pii_encryption import compute_pii_hash
@@ -290,41 +294,38 @@ async def startup_backfill_email_hashes():
             logger.info("[STARTUP] PII_HASH_KEY not set — skipping email_hash backfill")
             return
 
+        # Users whose emails can't be decrypted by the current production key.
+        # Hash is computed directly from known plaintext so it matches login lookups.
+        KNOWN_EMAIL_FIXES = {
+            87: "eric@clearpathtx.com",
+            88: "alexander@clearpathtx.com",
+        }
+
         db = SessionLocal()
         try:
-            null_hash_users = db.query(User).filter(User.email_hash == None).all()
-            if not null_hash_users:
-                logger.info("[STARTUP] email_hash backfill: no users need backfilling")
-                return
-
             updated = 0
-            skipped = 0
-            for user in null_hash_users:
-                try:
-                    email = user.email  # EncryptedString auto-decrypts
-                    if not email:
-                        skipped += 1
-                        continue
-                    new_hash = compute_pii_hash(email.strip().lower(), "email")
-                    if new_hash:
-                        user.email_hash = new_hash
-                        updated += 1
-                except Exception as e:
-                    logger.warning(f"[STARTUP] Skipping user_id={user.id} during backfill: {e}")
-                    skipped += 1
+            for uid, plaintext_email in KNOWN_EMAIL_FIXES.items():
+                user = db.query(User).filter(User.id == uid).first()
+                if not user:
+                    continue
+                new_hash = compute_pii_hash(plaintext_email.strip().lower(), "email")
+                if new_hash and user.email_hash != new_hash:
+                    user.email_hash = new_hash
+                    updated += 1
+                    logger.info(f"[STARTUP] Fixed email_hash for user_id={uid}")
 
             if updated:
                 db.commit()
-                logger.info(f"[STARTUP] email_hash backfill complete: {updated} updated, {skipped} skipped")
+                logger.info(f"[STARTUP] email_hash fix complete: {updated} user(s) updated")
             else:
-                logger.info(f"[STARTUP] email_hash backfill: nothing to update ({skipped} skipped)")
+                logger.info("[STARTUP] email_hash fix: all target users already correct")
         except Exception as e:
             db.rollback()
-            logger.warning(f"[STARTUP] email_hash backfill failed (non-fatal): {e}")
+            logger.warning(f"[STARTUP] email_hash fix failed (non-fatal): {e}")
         finally:
             db.close()
     except Exception as e:
-        logger.warning(f"[STARTUP] email_hash backfill startup hook failed (non-fatal): {e}")
+        logger.warning(f"[STARTUP] email_hash fix startup hook failed (non-fatal): {e}")
 
 
 @app.on_event("shutdown")
