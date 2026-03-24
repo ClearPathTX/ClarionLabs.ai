@@ -13,6 +13,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from loguru import logger
 
+from sqlalchemy.orm.attributes import flag_modified
+
 from app.db.session import get_db, get_unscoped_session
 from app.models.sqlalchemy_models import Organization, OrganizationSalesforceLead
 from app.core.tenant import TenantContext, get_tenant_context
@@ -120,6 +122,7 @@ async def create_transfer_config(
             "source_lead_sources": body.source_lead_sources,
         }
         org.settings = settings
+        flag_modified(org, "settings")
         db.commit()
 
         logger.info(f"SF lead transfer config created for org {org.name} ({org.id})")
@@ -159,6 +162,7 @@ async def update_transfer_config(
 
         settings["sf_lead_transfer"] = transfer_config
         org.settings = settings
+        flag_modified(org, "settings")
         db.commit()
 
         logger.info(f"SF lead transfer config updated for org {org.name} ({org.id})")
@@ -191,6 +195,7 @@ async def delete_transfer_config(
 
         del settings["sf_lead_transfer"]
         org.settings = settings
+        flag_modified(org, "settings")
         db.commit()
 
         logger.info(f"SF lead transfer config deleted for org {org.name} ({org.id})")
