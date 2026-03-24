@@ -153,6 +153,10 @@ export const LiveCallCoach = () => {
   const [callerMicActive, setCallerMicActive] = useState(false)
   const [callerMicError, setCallerMicError] = useState<string | null>(null)
 
+  // Connection diagnostics (from 'connected' event)
+  const [ctmAgentResolved, setCtmAgentResolved] = useState<boolean | null>(null)
+  const [pollingMode, setPollingMode] = useState<string | null>(null)
+
   // App state
   const [appState, setAppState] = useState<AppState>('idle')
   const [, setCurrentCallId] = useState<string | null>(null)
@@ -162,6 +166,9 @@ export const LiveCallCoach = () => {
   const [endedDuration, setEndedDuration] = useState(0)
   const [micActive, setMicActive] = useState(false)
   const [micError, setMicError] = useState<string | null>(null)
+  const [isTestCall, setIsTestCall] = useState(false)
+  const [realtimeError, setRealtimeError] = useState<string | null>(null)
+  const [realtimeConnected, setRealtimeConnected] = useState(false)
   // Coaching
   const [coachingCards, setCoachingCards] = useState<CoachingCard[]>([])
   const [displayedCard, setDisplayedCard] = useState<CoachingCard | null>(null)
@@ -461,6 +468,11 @@ export const LiveCallCoach = () => {
     console.log('[LiveCoach] WS message received:', msg.type, msg)
     const type = msg.type as string
 
+    if (type === 'connected') {
+      setCtmAgentResolved(msg.ctm_agent_resolved as boolean)
+      setPollingMode(msg.polling_mode as string)
+    }
+
     if (type === 'call_started') {
       const callId = msg.ctm_call_id as string
       const callerNumber = msg.caller_number as string
@@ -474,6 +486,9 @@ export const LiveCallCoach = () => {
       setCardVisible(true)
       setTranscript([])
       setIsProcessingTranscript(false)
+      setIsTestCall(!!(msg.test_mode))
+      setRealtimeError(null)
+      setRealtimeConnected(false)
       setAppState('live')
       startMicCapture(callId)
     }
@@ -487,6 +502,17 @@ export const LiveCallCoach = () => {
       setAppState('ended')
       stopMicCapture()
       stopCallerCapture()
+    }
+
+    if (type === 'realtime_status') {
+      const status = msg.status as string
+      if (status === 'connected') {
+        setRealtimeConnected(true)
+        setRealtimeError(null)
+      } else if (status === 'error') {
+        setRealtimeConnected(false)
+        setRealtimeError(msg.error as string || 'OpenAI transcription unavailable')
+      }
     }
 
     if (type === 'processing_transcript') {
@@ -505,16 +531,39 @@ export const LiveCallCoach = () => {
       setTranscript(lines)
     }
 
-    if (type === 'transcript_chunk') {
-      const speakerName = msg.speaker_name as string | undefined
+    // Streaming partial transcript — update the last line for this speaker in-place
+    if (type === 'transcript_delta') {
       const speaker = msg.speaker as string
-      const line: TranscriptLine = {
+      const partialId = `partial-${speaker}`
+      setTranscript(prev => {
+        const last = prev[prev.length - 1]
+        if (last && last.id === partialId) {
+          return [...prev.slice(0, -1), { ...last, text: msg.text as string }]
+        }
+        return [...prev.slice(-199), {
+          id: partialId,
+          speaker,
+          text: msg.text as string,
+          timestamp: msg.timestamp as string,
+        }]
+      })
+    }
+
+    if (type === 'transcript_chunk') {
+      const speaker = msg.speaker as string
+      const partialId = `partial-${speaker}`
+      const speakerName = msg.speaker_name as string | undefined
+      const finalLine: TranscriptLine = {
         id: `${Date.now()}-${Math.random()}`,
         speaker,
         text: speakerName ? `${speakerName}: ${msg.text as string}` : msg.text as string,
         timestamp: msg.timestamp as string,
       }
-      setTranscript(prev => [...prev.slice(-200), line])
+      // Replace the partial delta line (if present) with the finalized transcript line
+      setTranscript(prev => {
+        const withoutPartial = prev.filter(l => l.id !== partialId)
+        return [...withoutPartial.slice(-199), finalLine]
+      })
     }
 
     if (type === 'coaching_suggestion') {
@@ -590,6 +639,24 @@ export const LiveCallCoach = () => {
               Use the phone widget below to take calls. Claude will appear here with real-time coaching as you talk.
             </p>
           </div>
+
+          {/* Connection diagnostics — shown once WS connects */}
+          {wsConnected && ctmAgentResolved !== null && (
+            <div className="flex flex-col gap-2 text-sm">
+              <div className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border ${
+                ctmAgentResolved
+                  ? 'bg-green-500/10 text-green-400 border-green-500/30'
+                  : 'bg-yellow-500/10 text-yellow-400 border-yellow-500/30'
+              }`}>
+                <span>{ctmAgentResolved ? '✓' : '⚠'}</span>
+                {ctmAgentResolved
+                  ? `CTM agent linked · ${pollingMode === 'targeted' ? 'targeted polling' : 'polling active'}`
+                  : 'CTM agent not matched — using account-wide polling (calls will still be detected)'
+                }
+              </div>
+            </div>
+          )}
+
           {!wsConnected && (
             <div className="flex items-center gap-2 text-yellow-400 text-sm bg-yellow-400/10 px-4 py-2 rounded-lg border border-yellow-400/20">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -600,6 +667,21 @@ export const LiveCallCoach = () => {
             <div className="flex items-center gap-2 text-red-400 text-sm bg-red-400/10 px-4 py-2 rounded-lg border border-red-400/20">
               <AlertCircle className="w-4 h-4 shrink-0" />
               {micError}
+            </div>
+          )}
+
+          {/* Test mode — validate the transcript pipeline without a live CTM call */}
+          {wsConnected && (
+            <div className="mt-2 flex flex-col items-center gap-2">
+              <p className="text-xs text-gray-600">Need to test transcription?</p>
+              <button
+                onClick={() => {
+                  wsRef.current?.send(JSON.stringify({ type: 'manual_call_start', caller_number: '' }))
+                }}
+                className="text-xs px-3 py-1.5 rounded-lg bg-gray-800 text-gray-400 border border-gray-700 hover:bg-gray-700 hover:text-gray-200 transition-colors"
+              >
+                Start test call (mic only)
+              </button>
             </div>
           )}
         </div>
@@ -632,9 +714,27 @@ export const LiveCallCoach = () => {
                 {currentLead?.campaign && <span>Campaign: <span className="text-gray-300">{currentLead.campaign}</span></span>}
               </div>
             </div>
-            <div className="flex items-center gap-2 text-sm text-gray-400 shrink-0">
-              <Clock className="w-4 h-4" />
-              <span className="font-mono text-white">{formatDuration(callDuration)}</span>
+            <div className="flex items-center gap-3 shrink-0">
+              {isTestCall && (
+                <button
+                  onClick={() => {
+                    const callId = currentCallIdRef.current
+                    if (callId) {
+                      wsRef.current?.send(JSON.stringify({ type: 'manual_call_end', call_id: callId }))
+                    }
+                  }}
+                  className="text-xs px-2.5 py-1 rounded-lg bg-gray-700 text-gray-300 border border-gray-600 hover:bg-gray-600 transition-colors"
+                >
+                  End test call
+                </button>
+              )}
+              <div className="flex items-center gap-2 text-sm text-gray-400">
+                {isTestCall && (
+                  <span className="text-xs px-1.5 py-0.5 rounded bg-yellow-500/20 text-yellow-400 border border-yellow-500/30">TEST</span>
+                )}
+                <Clock className="w-4 h-4" />
+                <span className="font-mono text-white">{formatDuration(callDuration)}</span>
+              </div>
             </div>
           </div>
 
@@ -643,6 +743,14 @@ export const LiveCallCoach = () => {
             <div className="flex items-center gap-2 px-6 py-2 bg-red-900/40 border-b border-red-500/30 text-red-300 text-sm">
               <AlertCircle className="w-4 h-4 shrink-0" />
               {micError}
+            </div>
+          )}
+
+          {/* Realtime transcription status — only show problems */}
+          {realtimeError && (
+            <div className="flex items-center gap-2 px-6 py-2 bg-orange-900/40 border-b border-orange-500/30 text-orange-300 text-sm">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              Transcription error: {realtimeError} — transcript unavailable for this call
             </div>
           )}
 
@@ -682,6 +790,16 @@ export const LiveCallCoach = () => {
               <div className="px-4 py-2 border-b border-gray-800 flex items-center gap-2">
                 <Mic className={`w-4 h-4 ${micActive ? 'text-red-400' : 'text-gray-400'}`} />
                 <span className="text-sm font-medium text-gray-300">Live Transcript</span>
+                {/* OpenAI Realtime connection status */}
+                {realtimeConnected && (
+                  <span className="flex items-center gap-1 text-xs text-cyan-500" title="OpenAI transcription active">
+                    <span className="w-1.5 h-1.5 rounded-full bg-cyan-500 animate-pulse" />
+                    AI
+                  </span>
+                )}
+                {realtimeError && (
+                  <span className="text-xs text-orange-400" title={realtimeError}>⚠ AI</span>
+                )}
                 <div className="ml-auto flex items-center gap-2">
                   {micActive && (
                     <span className="flex items-center gap-1 text-xs text-red-400">
@@ -727,6 +845,7 @@ export const LiveCallCoach = () => {
                 ) : (
                   transcript.map(line => {
                     const isCaller = line.speaker === 'caller' || line.speaker === 'unknown'
+                    const isPartial = line.id.startsWith('partial-')
                     return (
                       <div key={line.id} className={`flex flex-col ${isCaller ? 'items-start' : 'items-end'}`}>
                         <span className={`text-xs mb-0.5 ${isCaller ? 'text-cyan-500' : 'text-gray-500'}`}>
@@ -736,8 +855,9 @@ export const LiveCallCoach = () => {
                           isCaller
                             ? 'bg-gray-800 text-gray-200'
                             : 'bg-gray-700 text-gray-300'
-                        }`}>
+                        } ${isPartial ? 'opacity-60 italic' : ''}`}>
                           {line.text}
+                          {isPartial && <span className="inline-block w-1 h-3 ml-0.5 bg-current animate-pulse align-middle" />}
                         </div>
                       </div>
                     )
