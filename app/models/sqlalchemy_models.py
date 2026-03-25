@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 
+import sqlalchemy as sa
 from sqlalchemy import Column, Integer, String, Float, DateTime, Date, ForeignKey, ForeignKeyConstraint, Text, Boolean, BigInteger, Double, \
     Index, UniqueConstraint, Numeric, func, JSON
 from sqlalchemy.dialects.postgresql import JSONB, ARRAY
@@ -68,6 +69,11 @@ class User(Base):
     facility_tax_id = Column(EncryptedString, nullable=True)  # Tax ID / EIN (optional)
     facility_service_codes = Column(JSONB, nullable=True)  # Service type codes offered (e.g., ["BJ", "AI", "MH"])
 
+    # SSO identity linking
+    sso_provider = Column(String(50), nullable=True, index=True)  # 'saml', 'oidc'
+    sso_subject_id = Column(String(255), nullable=True)  # IdP NameID or OIDC sub claim
+    sso_linked_at = Column(DateTime, nullable=True)
+
     # Relationship to conversations
     conversations = relationship("Conversation", back_populates="user", cascade="all, delete-orphan")
     facility_services = relationship("FacilityService", back_populates="user", cascade="all, delete-orphan")
@@ -77,6 +83,8 @@ class User(Base):
     __table_args__ = (
         Index('ix_user_email_hash_active', 'email_hash', 'is_active'),
         Index('ix_user_role', 'role'),
+        Index('ix_user_sso_identity', 'sso_provider', 'sso_subject_id', unique=True,
+              postgresql_where=sa.text('sso_provider IS NOT NULL AND sso_subject_id IS NOT NULL')),
     )
 
 
@@ -3465,6 +3473,9 @@ class Organization(Base):
 
     # Add-on modules (e.g. {"ben": True, "media_generator": True})
     add_ons = Column(JSONB, default=dict)
+
+    # SSO/SAML configuration (per-organization)
+    sso_config = Column(JSONB, nullable=True)
 
     # Stripe billing (for SaaS customers)
     stripe_customer_id = Column(String(255), nullable=True, unique=True, index=True)

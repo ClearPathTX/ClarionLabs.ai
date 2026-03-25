@@ -575,6 +575,24 @@ async def login(
             detail="Invalid email or password"
         )
 
+    # Check if user's organization enforces SSO-only login
+    from app.models.sqlalchemy_models import OrganizationMember, Organization as OrgModel
+    _member = db.query(OrganizationMember).filter(
+        OrganizationMember.user_id == user.id,
+        OrganizationMember.status == 'active'
+    ).first()
+    if _member:
+        _org = db.query(OrgModel).filter(OrgModel.id == _member.organization_id).first()
+        _sso_cfg = _org.sso_config if _org else None
+        if _sso_cfg and _sso_cfg.get('enabled') and _sso_cfg.get('enforce_sso'):
+            # Superusers can bypass SSO enforcement
+            if not user.is_superuser:
+                logger.warning(f"SaaS login blocked - SSO enforced for org: {_me(request.email)}")
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="This organization requires SSO login. Please use the 'Sign in with SSO' button."
+                )
+
     # Verify password
     if not verify_password(request.password, user.hashed_password):
         logger.warning(f"SaaS login failed - invalid password: {_me(request.email)}")

@@ -242,6 +242,10 @@ class Settings(BaseSettings):
     # API Base URL (for internal service-to-service calls, e.g. Celery tasks)
     API_BASE_URL: str = os.getenv("API_BASE_URL", "https://api.clarionlabs.ai")
 
+    # SSO/SAML configuration
+    SSO_SP_ENTITY_ID: str = os.getenv("SSO_SP_ENTITY_ID", "https://app.clarionlabs.ai")
+    SSO_ACS_URL_BASE: str = os.getenv("SSO_ACS_URL_BASE", "https://api.clarionlabs.ai/sso/saml/acs")
+
     # Inbound message notification - email domain to notify
     INBOUND_MESSAGE_NOTIFY_DOMAIN: str = os.getenv("INBOUND_MESSAGE_NOTIFY_DOMAIN", "clearpathtx.com")
 

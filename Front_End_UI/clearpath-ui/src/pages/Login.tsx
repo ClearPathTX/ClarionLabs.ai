@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { Card } from '../components/ui/Card'
-import { Sparkles, FlaskConical } from 'lucide-react'
+import { Sparkles, FlaskConical, Shield } from 'lucide-react'
 import { authApi } from '../services/authApi'
 import { saasApi } from '../services/saasApi'
 import { ForgotPasswordModal } from '../components/auth/ForgotPasswordModal'
@@ -21,6 +21,23 @@ export const Login = () => {
   const [showForgotPassword, setShowForgotPassword] = useState(false)
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({})
 
+  // SSO state
+  const [ssoInfo, setSsoInfo] = useState<{
+    sso_enabled: boolean
+    provider_type: string | null
+    org_slug: string | null
+  } | null>(null)
+  const [checkingSso, setCheckingSso] = useState(false)
+  const [showPasswordFallback, setShowPasswordFallback] = useState(false)
+
+  // Check for SSO error in URL params
+  useEffect(() => {
+    const ssoError = searchParams.get('sso_error')
+    if (ssoError) {
+      setErrors({ password: decodeURIComponent(ssoError) })
+    }
+  }, [searchParams])
+
   // Clear ALL auth data on mount to ensure fresh login
   useEffect(() => {
     // Clear internal auth
@@ -33,6 +50,31 @@ export const Login = () => {
     localStorage.removeItem('is_saas_user')
     localStorage.removeItem('is_demo_user')
   }, [])
+
+  // Check if email domain has SSO configured (debounced on blur)
+  const checkSSODomain = async (emailValue: string) => {
+    if (!emailValue || !emailValue.includes('@')) {
+      setSsoInfo(null)
+      return
+    }
+    setCheckingSso(true)
+    try {
+      const result = await saasApi.checkSSODomain(emailValue)
+      setSsoInfo(result)
+      if (result.sso_enabled) {
+        setShowPasswordFallback(false)
+      }
+    } catch {
+      setSsoInfo(null)
+    } finally {
+      setCheckingSso(false)
+    }
+  }
+
+  const handleSSOLogin = () => {
+    if (!ssoInfo?.org_slug || !ssoInfo?.provider_type) return
+    window.location.href = saasApi.getSSOLoginUrl(ssoInfo.org_slug, ssoInfo.provider_type)
+  }
 
   const handleDemoLogin = async () => {
     setIsDemoLoading(true)
@@ -191,45 +233,84 @@ export const Login = () => {
               name="email"
               placeholder="you@example.com"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                setEmail(e.target.value)
+                // Reset SSO info when email changes
+                if (ssoInfo) setSsoInfo(null)
+              }}
+              onBlur={() => checkSSODomain(email)}
               error={errors.email}
               autoComplete="email"
             />
 
-            <Input
-              label="Password"
-              type="password"
-              name="password"
-              placeholder="Enter your password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              error={errors.password}
-              autoComplete="current-password"
-            />
+            {/* SSO detected — show SSO button */}
+            {ssoInfo?.sso_enabled && !showPasswordFallback ? (
+              <div className="space-y-4">
+                <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-cyan-500/10 border border-cyan-500/30">
+                  <Shield className="w-4 h-4 text-cyan-400 flex-shrink-0" />
+                  <p className="text-sm text-cyan-300">Your organization uses Single Sign-On</p>
+                </div>
 
-            <div className="flex items-center justify-between pt-1">
-              <label className="flex items-center cursor-pointer group">
-                <input
-                  type="checkbox"
-                  checked={rememberMe}
-                  onChange={(e) => setRememberMe(e.target.checked)}
-                  className="rounded border-navy-500 bg-surface text-primary-500 focus:ring-primary-500 focus:ring-offset-surface cursor-pointer"
+                <Button
+                  type="button"
+                  variant="glow"
+                  className="w-full"
+                  onClick={handleSSOLogin}
+                >
+                  <Shield className="w-4 h-4 mr-2" />
+                  Sign in with SSO
+                </Button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowPasswordFallback(true)}
+                  className="w-full text-xs text-gray-500 hover:text-gray-400 transition-colors"
+                >
+                  Use password instead
+                </button>
+              </div>
+            ) : (
+              <>
+                {checkingSso && (
+                  <p className="text-xs text-gray-500 animate-pulse">Checking SSO...</p>
+                )}
+
+                <Input
+                  label="Password"
+                  type="password"
+                  name="password"
+                  placeholder="Enter your password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  error={errors.password}
+                  autoComplete="current-password"
                 />
-                <span className="ml-2 text-sm text-gray-400 group-hover:text-gray-300 transition-colors">Remember me</span>
-              </label>
 
-              <button
-                type="button"
-                onClick={() => setShowForgotPassword(true)}
-                className="text-sm text-primary-400 hover:text-primary-300 transition-colors"
-              >
-                Forgot password?
-              </button>
-            </div>
+                <div className="flex items-center justify-between pt-1">
+                  <label className="flex items-center cursor-pointer group">
+                    <input
+                      type="checkbox"
+                      checked={rememberMe}
+                      onChange={(e) => setRememberMe(e.target.checked)}
+                      className="rounded border-navy-500 bg-surface text-primary-500 focus:ring-primary-500 focus:ring-offset-surface cursor-pointer"
+                    />
+                    <span className="ml-2 text-sm text-gray-400 group-hover:text-gray-300 transition-colors">Remember me</span>
+                  </label>
 
-            <Button type="submit" variant="glow" className="w-full !mt-6" isLoading={isLoading}>
-              {isLoading ? 'Authenticating...' : 'Access Platform'}
-            </Button>
+                  <button
+                    type="button"
+                    onClick={() => setShowForgotPassword(true)}
+                    className="text-sm text-primary-400 hover:text-primary-300 transition-colors"
+                  >
+                    Forgot password?
+                  </button>
+                </div>
+
+                <Button type="submit" variant="glow" className="w-full !mt-6" isLoading={isLoading}>
+                  {isLoading ? 'Authenticating...' : 'Access Platform'}
+                </Button>
+              </>
+            )}
           </form>
 
           {/* Divider */}

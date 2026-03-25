@@ -10,6 +10,9 @@ RUN apt-get update && apt-get install -y \
     g++ \
     libpq-dev \
     curl \
+    libxmlsec1-dev \
+    libxmlsec1-openssl \
+    pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Poetry
@@ -37,6 +40,8 @@ RUN apt-get update && apt-get install -y \
     libgomp1 \
     fonts-dejavu-core \
     ffmpeg \
+    libxmlsec1 \
+    libxmlsec1-openssl \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy installed packages from builder

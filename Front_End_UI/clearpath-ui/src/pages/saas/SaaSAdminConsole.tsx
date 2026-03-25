@@ -6,14 +6,14 @@ import {
   BellRing, Clock, CheckCircle2, Palette, Database, AlertTriangle,
 } from 'lucide-react'
 import { saasApi } from '../../services/saasApi'
-import type { BillingEvent } from '../../services/saasApi'
+import type { BillingEvent, SSOConfigResponse, SSOConfigUpdate } from '../../services/saasApi'
 import { SaaSProfileButton } from '../../components/saas/SaaSProfileButton'
 import { ProductTour, getAdminTourSteps } from '../../components/saas/ProductTour'
 import { ContactSupportModal } from '../../components/saas/ContactSupportModal'
 import { TeamPanel } from './SaaSTeamManagement'
 import { ConnectionsPanel } from './SaaSConnections'
 
-type Tab = 'overview' | 'team' | 'connections' | 'billing' | 'settings'
+type Tab = 'overview' | 'team' | 'connections' | 'billing' | 'settings' | 'sso'
 
 interface AdminOverview {
   organization: { id: string; name: string; industry: string }
@@ -42,6 +42,7 @@ const TAB_CONFIG: { key: Tab; label: string; icon: React.ComponentType<{ classNa
   { key: 'team', label: 'Team', icon: Users },
   { key: 'connections', label: 'Connections', icon: Link2 },
   { key: 'billing', label: 'Billing', icon: CreditCard },
+  { key: 'sso', label: 'SSO', icon: Shield },
   { key: 'settings', label: 'Settings', icon: Settings },
 ]
 
@@ -539,6 +540,11 @@ export const SaaSAdminConsole = () => {
         )}
 
         {/* ================================================================ */}
+        {/* SSO Tab                                                          */}
+        {/* ================================================================ */}
+        {activeTab === 'sso' && <SSOPanel />}
+
+        {/* ================================================================ */}
         {/* Settings Tab                                                     */}
         {/* ================================================================ */}
         {activeTab === 'settings' && (
@@ -757,6 +763,431 @@ export const SaaSAdminConsole = () => {
           initialSubject={`Add-on inquiry: ${contactSalesAddon}`}
           initialCategory="Billing Question"
         />
+      )}
+    </div>
+  )
+}
+
+
+// =============================================================================
+// SSO Configuration Panel
+// =============================================================================
+
+const SSOPanel = () => {
+  const [config, setConfig] = useState<SSOConfigResponse | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [testing, setTesting] = useState(false)
+  const [testResult, setTestResult] = useState<{ success: boolean; error?: string } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  // Form state
+  const [enabled, setEnabled] = useState(false)
+  const [enforceSso, setEnforceSso] = useState(false)
+  const [providerType, setProviderType] = useState<'saml' | 'oidc'>('saml')
+  const [allowedDomains, setAllowedDomains] = useState('')
+
+  // SAML fields
+  const [idpEntityId, setIdpEntityId] = useState('')
+  const [idpSsoUrl, setIdpSsoUrl] = useState('')
+  const [idpCertificate, setIdpCertificate] = useState('')
+  const [idpMetadataUrl, setIdpMetadataUrl] = useState('')
+
+  // OIDC fields
+  const [oidcClientId, setOidcClientId] = useState('')
+  const [oidcClientSecret, setOidcClientSecret] = useState('')
+  const [oidcDiscoveryUrl, setOidcDiscoveryUrl] = useState('')
+
+  // Role mapping
+  const [adminGroups, setAdminGroups] = useState('')
+  const [defaultRole, setDefaultRole] = useState('member')
+
+  useEffect(() => {
+    loadConfig()
+  }, [])
+
+  const loadConfig = async () => {
+    setLoading(true)
+    try {
+      const data = await saasApi.getSSOConfig()
+      setConfig(data)
+      setEnabled(data.enabled)
+      setEnforceSso(data.enforce_sso)
+      setProviderType((data.provider_type as 'saml' | 'oidc') || 'saml')
+      setAllowedDomains(data.allowed_domains.join(', '))
+
+      if (data.saml) {
+        setIdpEntityId(data.saml.idp_entity_id || '')
+        setIdpSsoUrl(data.saml.idp_sso_url || '')
+        setIdpCertificate(data.saml.idp_certificate === '***' ? '' : data.saml.idp_certificate || '')
+        setIdpMetadataUrl(data.saml.idp_metadata_url || '')
+        const roleMapping = data.saml.role_mapping || {}
+        setAdminGroups(((roleMapping as Record<string, unknown>).admin_groups as string[] || []).join(', '))
+        setDefaultRole((roleMapping as Record<string, string>).default_role || 'member')
+      }
+      if (data.oidc) {
+        setOidcClientId(data.oidc.client_id || '')
+        setOidcDiscoveryUrl(data.oidc.discovery_url || '')
+      }
+    } catch {
+      // Config not set yet — show empty form
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleSave = async () => {
+    setSaving(true)
+    setError(null)
+    setTestResult(null)
+
+    const domains = allowedDomains.split(',').map(d => d.trim()).filter(Boolean)
+    if (domains.length === 0) {
+      setError('At least one email domain is required')
+      setSaving(false)
+      return
+    }
+
+    const update: SSOConfigUpdate = {
+      enabled,
+      enforce_sso: enforceSso,
+      provider_type: providerType,
+      allowed_domains: domains,
+    }
+
+    if (providerType === 'saml') {
+      update.saml = {
+        idp_entity_id: idpEntityId,
+        idp_sso_url: idpSsoUrl,
+        ...(idpCertificate ? { idp_certificate: idpCertificate } : {}),
+        idp_metadata_url: idpMetadataUrl,
+        role_mapping: {
+          admin_groups: adminGroups.split(',').map(g => g.trim()).filter(Boolean),
+          default_role: defaultRole,
+        },
+      }
+    } else {
+      update.oidc = {
+        client_id: oidcClientId,
+        ...(oidcClientSecret ? { client_secret: oidcClientSecret } : {}),
+        discovery_url: oidcDiscoveryUrl,
+      }
+    }
+
+    try {
+      await saasApi.updateSSOConfig(update)
+      await loadConfig()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save SSO config')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleTest = async () => {
+    setTesting(true)
+    setTestResult(null)
+    try {
+      const result = await saasApi.testSSOConfig()
+      setTestResult(result)
+    } catch {
+      setTestResult({ success: false, error: 'Test request failed' })
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  const handleDelete = async () => {
+    if (!confirm('Are you sure you want to disable SSO? Users will need to use password login.')) return
+    try {
+      await saasApi.deleteSSOConfig()
+      await loadConfig()
+      setEnabled(false)
+    } catch {
+      setError('Failed to remove SSO configuration')
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-16">
+        <Loader2 className="w-8 h-8 text-gray-500 animate-spin" />
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h3 className="text-lg font-semibold text-gray-200">Single Sign-On (SSO)</h3>
+          <p className="text-sm text-gray-400 mt-1">Configure SAML 2.0 or OIDC authentication for your organization</p>
+        </div>
+        {config?.enabled && (
+          <button
+            onClick={handleDelete}
+            className="text-sm text-red-400 hover:text-red-300 transition-colors"
+          >
+            Remove SSO
+          </button>
+        )}
+      </div>
+
+      {error && (
+        <div className="flex items-center gap-2 px-4 py-3 rounded-lg bg-red-500/10 border border-red-500/30">
+          <AlertTriangle className="w-4 h-4 text-red-400 flex-shrink-0" />
+          <p className="text-sm text-red-300">{error}</p>
+        </div>
+      )}
+
+      {/* Enable toggle */}
+      <div className="bg-navy-800/50 border border-navy-700 rounded-xl p-5">
+        <label className="flex items-center justify-between cursor-pointer">
+          <div>
+            <p className="text-sm font-medium text-gray-200">Enable SSO</p>
+            <p className="text-xs text-gray-400 mt-0.5">Allow users to sign in via your identity provider</p>
+          </div>
+          <input
+            type="checkbox"
+            checked={enabled}
+            onChange={(e) => setEnabled(e.target.checked)}
+            className="rounded border-navy-500 bg-surface text-cyan-500 focus:ring-cyan-500"
+          />
+        </label>
+      </div>
+
+      {enabled && (
+        <>
+          {/* Provider type */}
+          <div className="bg-navy-800/50 border border-navy-700 rounded-xl p-5 space-y-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-300 mb-1.5">Provider Type</label>
+              <select
+                value={providerType}
+                onChange={(e) => setProviderType(e.target.value as 'saml' | 'oidc')}
+                className="w-full bg-navy-900 border border-navy-600 rounded-lg px-3 py-2 text-sm text-gray-200"
+              >
+                <option value="saml">SAML 2.0 (Okta, Azure AD, OneLogin)</option>
+                <option value="oidc">OpenID Connect (Google Workspace)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-300 mb-1.5">Allowed Email Domains</label>
+              <input
+                type="text"
+                value={allowedDomains}
+                onChange={(e) => setAllowedDomains(e.target.value)}
+                placeholder="example.com, subsidiary.com"
+                className="w-full bg-navy-900 border border-navy-600 rounded-lg px-3 py-2 text-sm text-gray-200 placeholder-gray-500"
+              />
+              <p className="text-xs text-gray-500 mt-1">Comma-separated list of email domains that can use SSO</p>
+            </div>
+          </div>
+
+          {/* SAML config */}
+          {providerType === 'saml' && (
+            <div className="bg-navy-800/50 border border-navy-700 rounded-xl p-5 space-y-4">
+              <h4 className="text-sm font-semibold text-gray-300">SAML 2.0 Configuration</h4>
+
+              <div>
+                <label className="block text-xs font-medium text-gray-400 mb-1">IdP Entity ID</label>
+                <input
+                  type="text"
+                  value={idpEntityId}
+                  onChange={(e) => setIdpEntityId(e.target.value)}
+                  placeholder="https://idp.example.com/saml/metadata"
+                  className="w-full bg-navy-900 border border-navy-600 rounded-lg px-3 py-2 text-sm text-gray-200 placeholder-gray-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-gray-400 mb-1">IdP SSO URL</label>
+                <input
+                  type="text"
+                  value={idpSsoUrl}
+                  onChange={(e) => setIdpSsoUrl(e.target.value)}
+                  placeholder="https://idp.example.com/saml/sso"
+                  className="w-full bg-navy-900 border border-navy-600 rounded-lg px-3 py-2 text-sm text-gray-200 placeholder-gray-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-gray-400 mb-1">IdP Certificate (PEM)</label>
+                <textarea
+                  value={idpCertificate}
+                  onChange={(e) => setIdpCertificate(e.target.value)}
+                  placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"
+                  rows={4}
+                  className="w-full bg-navy-900 border border-navy-600 rounded-lg px-3 py-2 text-sm text-gray-200 placeholder-gray-500 font-mono"
+                />
+                {config?.saml?.idp_certificate === '***' && !idpCertificate && (
+                  <p className="text-xs text-green-400 mt-1">Certificate is configured (hidden for security)</p>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-gray-400 mb-1">IdP Metadata URL (optional)</label>
+                <input
+                  type="text"
+                  value={idpMetadataUrl}
+                  onChange={(e) => setIdpMetadataUrl(e.target.value)}
+                  placeholder="https://idp.example.com/saml/metadata"
+                  className="w-full bg-navy-900 border border-navy-600 rounded-lg px-3 py-2 text-sm text-gray-200 placeholder-gray-500"
+                />
+              </div>
+
+              {config?.sp_metadata_url && (
+                <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-cyan-500/10 border border-cyan-500/20">
+                  <Globe className="w-4 h-4 text-cyan-400" />
+                  <span className="text-xs text-gray-300">SP Metadata URL:</span>
+                  <a
+                    href={config.sp_metadata_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-xs text-cyan-400 hover:text-cyan-300 underline break-all"
+                  >
+                    {config.sp_metadata_url}
+                  </a>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* OIDC config */}
+          {providerType === 'oidc' && (
+            <div className="bg-navy-800/50 border border-navy-700 rounded-xl p-5 space-y-4">
+              <h4 className="text-sm font-semibold text-gray-300">OpenID Connect Configuration</h4>
+
+              <div>
+                <label className="block text-xs font-medium text-gray-400 mb-1">Client ID</label>
+                <input
+                  type="text"
+                  value={oidcClientId}
+                  onChange={(e) => setOidcClientId(e.target.value)}
+                  placeholder="your-client-id"
+                  className="w-full bg-navy-900 border border-navy-600 rounded-lg px-3 py-2 text-sm text-gray-200 placeholder-gray-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-gray-400 mb-1">Client Secret</label>
+                <input
+                  type="password"
+                  value={oidcClientSecret}
+                  onChange={(e) => setOidcClientSecret(e.target.value)}
+                  placeholder={config?.oidc?.client_secret_encrypted === '***' ? 'Secret is configured (leave blank to keep)' : 'Enter client secret'}
+                  className="w-full bg-navy-900 border border-navy-600 rounded-lg px-3 py-2 text-sm text-gray-200 placeholder-gray-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-gray-400 mb-1">Discovery URL</label>
+                <input
+                  type="text"
+                  value={oidcDiscoveryUrl}
+                  onChange={(e) => setOidcDiscoveryUrl(e.target.value)}
+                  placeholder="https://accounts.google.com/.well-known/openid-configuration"
+                  className="w-full bg-navy-900 border border-navy-600 rounded-lg px-3 py-2 text-sm text-gray-200 placeholder-gray-500"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Role mapping */}
+          <div className="bg-navy-800/50 border border-navy-700 rounded-xl p-5 space-y-4">
+            <h4 className="text-sm font-semibold text-gray-300">Role Mapping</h4>
+
+            <div>
+              <label className="block text-xs font-medium text-gray-400 mb-1">Admin Groups (comma-separated)</label>
+              <input
+                type="text"
+                value={adminGroups}
+                onChange={(e) => setAdminGroups(e.target.value)}
+                placeholder="IT Admins, Platform Admins"
+                className="w-full bg-navy-900 border border-navy-600 rounded-lg px-3 py-2 text-sm text-gray-200 placeholder-gray-500"
+              />
+              <p className="text-xs text-gray-500 mt-1">Users in these IdP groups will be assigned the admin role</p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-gray-400 mb-1">Default Role</label>
+              <select
+                value={defaultRole}
+                onChange={(e) => setDefaultRole(e.target.value)}
+                className="w-full bg-navy-900 border border-navy-600 rounded-lg px-3 py-2 text-sm text-gray-200"
+              >
+                <option value="member">Member</option>
+                <option value="viewer">Viewer</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Enforce SSO toggle */}
+          <div className="bg-navy-800/50 border border-navy-700 rounded-xl p-5">
+            <label className="flex items-center justify-between cursor-pointer">
+              <div>
+                <p className="text-sm font-medium text-gray-200">Enforce SSO-only Login</p>
+                <p className="text-xs text-gray-400 mt-0.5">When enabled, users cannot sign in with passwords</p>
+              </div>
+              <input
+                type="checkbox"
+                checked={enforceSso}
+                onChange={(e) => setEnforceSso(e.target.checked)}
+                className="rounded border-navy-500 bg-surface text-cyan-500 focus:ring-cyan-500"
+              />
+            </label>
+            {enforceSso && (
+              <div className="flex items-center gap-2 mt-3 px-3 py-2 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
+                <AlertTriangle className="w-4 h-4 text-yellow-400 flex-shrink-0" />
+                <p className="text-xs text-yellow-300">
+                  Password login will be disabled for all users in this organization.
+                  Ensure your IdP is configured and tested before enabling.
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Test & Save buttons */}
+          <div className="flex items-center gap-3">
+            <button
+              onClick={handleSave}
+              disabled={saving}
+              className="px-5 py-2.5 bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white rounded-lg transition-colors text-sm font-medium flex items-center gap-2"
+            >
+              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+              {saving ? 'Saving...' : 'Save Configuration'}
+            </button>
+
+            {config?.enabled && (
+              <button
+                onClick={handleTest}
+                disabled={testing}
+                className="px-5 py-2.5 border border-navy-600 hover:border-navy-500 text-gray-300 rounded-lg transition-colors text-sm font-medium flex items-center gap-2"
+              >
+                {testing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />}
+                {testing ? 'Testing...' : 'Test Configuration'}
+              </button>
+            )}
+          </div>
+
+          {testResult && (
+            <div className={`flex items-center gap-2 px-4 py-3 rounded-lg border ${
+              testResult.success
+                ? 'bg-green-500/10 border-green-500/30'
+                : 'bg-red-500/10 border-red-500/30'
+            }`}>
+              {testResult.success ? (
+                <CheckCircle2 className="w-4 h-4 text-green-400" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 text-red-400" />
+              )}
+              <p className={`text-sm ${testResult.success ? 'text-green-300' : 'text-red-300'}`}>
+                {testResult.success ? 'SSO configuration is valid' : testResult.error}
+              </p>
+            </div>
+          )}
+        </>
       )}
     </div>
   )
