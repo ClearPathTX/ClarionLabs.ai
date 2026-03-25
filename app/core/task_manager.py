@@ -680,4 +680,12 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(hour='*/6', minute=45),
         'options': {'expires': 3600}
     },
+    # =========================================================================
+    # SF LEAD TRANSFER (Meta leads → tenant orgs)
+    # =========================================================================
+    'transfer-sf-leads-to-tenant-orgs': {
+        'task': 'app.workers.meta_lead_transfer_tasks.sync_all_sf_lead_transfers',
+        'schedule': crontab(minute='*/15'),
+        'options': {'expires': 600}
+    },
 }
