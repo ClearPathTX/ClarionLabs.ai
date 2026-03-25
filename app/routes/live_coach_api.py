@@ -332,20 +332,24 @@ class RealtimeSession:
                 # - VAD threshold 0.55: high enough to ignore ambient office noise / keyboard /
                 #   background chatter, low enough to catch a rep speaking at normal volume.
                 #   0.3 was too aggressive and triggered on any room noise.
-                # - silence_duration_ms 800 gives a natural pause before committing a turn
+                # - silence_duration_ms 1200: increased from 800ms — gives short words (insurance
+                #   names, single-word answers) more audio context before the turn commits.
+                #   Test data showed single words like "Aetna" were mis-transcribed at 800ms.
+                # - gpt-4o-transcribe: upgraded from whisper-1 — better proper-noun handling
+                #   (e.g. "Blue Cross Blue Shield" capitalization) and ~5% lower WER overall.
                 # - instructions: suppress response generation so we ONLY get transcription events
                 await ws.send(json.dumps({
                     "type": "session.update",
                     "session": {
                         "modalities": ["text"],
                         "input_audio_format": "pcm16",
-                        "input_audio_transcription": {"model": "whisper-1"},
+                        "input_audio_transcription": {"model": "gpt-4o-transcribe"},
                         "instructions": "Transcribe only. Do not generate any response text.",
                         "turn_detection": {
                             "type": "server_vad",
                             "threshold": 0.55,
                             "prefix_padding_ms": 300,
-                            "silence_duration_ms": 800,
+                            "silence_duration_ms": 1200,
                         },
                     },
                 }))
