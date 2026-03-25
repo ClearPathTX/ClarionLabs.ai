@@ -8,9 +8,10 @@ from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy.orm import Session
 from loguru import logger
 
+from sqlalchemy import func
+
 from app.db.session import get_db
 from app.models.sqlalchemy_models import User, FacilityService, OrganizationMember
-from app.core.pii_encryption import compute_pii_hash
 
 from app.core.saas_security import (
     verify_password as verify_saas_password,
@@ -134,9 +135,8 @@ async def register(
     - **full_name**: Optional display name
     """
     try:
-        # Check if user already exists (via email hash)
-        email_hash = compute_pii_hash(user_data.email, "email")
-        existing_user = db.query(User).filter(User.email_hash == email_hash).first()
+        # Check if user already exists
+        existing_user = db.query(User).filter(func.lower(User.email) == user_data.email.strip().lower()).first()
         if existing_user:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -146,12 +146,11 @@ async def register(
         # Create new user
         hashed_password = get_password_hash(user_data.password)
         new_user = User(
-            email=user_data.email,
+            email=user_data.email.strip().lower(),
             hashed_password=hashed_password,
             full_name=user_data.full_name,
             is_active=True,
             is_superuser=False,
-            email_hash=email_hash,
         )
 
         db.add(new_user)
@@ -314,24 +313,8 @@ async def login(
         from app.core.pii_masking import mask_email
         logger.info(f"Login attempt for email: {mask_email(credentials.email)}")
 
-        # Look up user via email hash (handles both internal and SaaS users)
-        email_hash = compute_pii_hash(credentials.email, "email")
-        user = db.query(User).filter(User.email_hash == email_hash).first()
-
-        # Dev-mode fallback: if hash lookup fails (PII_HASH_KEY not set), scan by decrypted email
-        if user is None:
-            from app.core.config import settings
-            from app.core.pii_encryption import decrypt_pii
-            if getattr(settings, "ENVIRONMENT", "production").lower() != "production":
-                login_email = credentials.email.strip().lower()
-                for candidate in db.query(User).all():
-                    try:
-                        stored = decrypt_pii(candidate.email)
-                        if stored and stored.strip().lower() == login_email:
-                            user = candidate
-                            break
-                    except Exception:
-                        continue
+        # Look up user by email (handles both internal and SaaS users)
+        user = db.query(User).filter(func.lower(User.email) == credentials.email.strip().lower()).first()
 
         if user:
             user_type = getattr(user, 'user_type', 'internal')
@@ -650,10 +633,9 @@ async def forgot_password(
     Always returns success to prevent email enumeration attacks.
     Rate limited to 5 requests per 5 minutes per IP.
     """
-    # Look up user by email hash — but always return the same response
-    email_hash = compute_pii_hash(request.email, "email")
+    # Look up user by email — but always return the same response
     user = db.query(User).filter(
-        User.email_hash == email_hash,
+        func.lower(User.email) == request.email.strip().lower(),
         User.is_active == True,
     ).first()
 
@@ -1406,9 +1388,8 @@ async def create_rep_account(
     Rep accounts can only access the Auto-Dialer page.
     """
     try:
-        # Check if email already exists (via hash)
-        rep_email_hash = compute_pii_hash(rep_data.email, "email")
-        existing_user = db.query(User).filter(User.email_hash == rep_email_hash).first()
+        # Check if email already exists
+        existing_user = db.query(User).filter(func.lower(User.email) == rep_data.email.strip().lower()).first()
         if existing_user:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -1418,13 +1399,12 @@ async def create_rep_account(
         # Create rep user
         hashed_password = get_password_hash(rep_data.password)
         new_rep = User(
-            email=rep_data.email,
+            email=rep_data.email.strip().lower(),
             hashed_password=hashed_password,
             full_name=rep_data.full_name,
             is_active=True,
             is_superuser=False,
             role='rep',  # Rep role - only sees Auto-Dialer
-            email_hash=rep_email_hash,
         )
 
         db.add(new_rep)

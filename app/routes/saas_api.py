@@ -385,8 +385,7 @@ async def register(
     logger.info(f"SaaS registration attempt: {_me(request.email)}")
 
     # Check if email already exists in unified users table
-    from app.core.pii_encryption import compute_pii_hash
-    existing_user = db.query(User).filter(User.email_hash == compute_pii_hash(request.email, "email")).first()
+    existing_user = db.query(User).filter(sa_func.lower(User.email) == request.email.strip().lower()).first()
     if existing_user:
         logger.warning(f"SaaS registration failed - email exists: {_me(request.email)}")
         raise HTTPException(
@@ -418,7 +417,7 @@ async def register(
 
     # 1. Create unified User
     user = User(
-        email=request.email,
+        email=request.email.strip().lower(),
         hashed_password=get_password_hash(request.password),
         full_name=full_name,
         first_name=request.first_name,
@@ -428,7 +427,6 @@ async def register(
         role='client',
         is_active=True,
         is_email_verified=False,
-        email_hash=compute_pii_hash(request.email, "email"),
     )
     db.add(user)
     db.flush()  # Get user.id
@@ -560,9 +558,8 @@ async def login(
     logger.info(f"SaaS login attempt: {_me(request.email)}")
 
     # Find user in unified table
-    from app.core.pii_encryption import compute_pii_hash
     user = db.query(User).filter(
-        User.email_hash == compute_pii_hash(request.email, "email"),
+        sa_func.lower(User.email) == request.email.strip().lower(),
         User.user_type == 'saas'
     ).first()
 
@@ -723,9 +720,8 @@ async def resend_verification_email(
     logger.info(f"Resend verification email request for: {_me(request.email)}")
 
     # Find user in unified table
-    from app.core.pii_encryption import compute_pii_hash
     user = db.query(User).filter(
-        User.email_hash == compute_pii_hash(request.email, "email"),
+        sa_func.lower(User.email) == request.email.strip().lower(),
         User.user_type == 'saas'
     ).first()
 
@@ -4389,9 +4385,8 @@ async def demo_login(db: Session = Depends(get_db)):
     from app.services.demo_service import DEMO_ORG_ID, DEMO_USER_EMAIL, seed_all_demo_data
     from app.models.sqlalchemy_models import CampaignPerformance
 
-    from app.core.pii_encryption import compute_pii_hash
     user = db.query(User).filter(
-        User.email_hash == compute_pii_hash(DEMO_USER_EMAIL, "email"),
+        sa_func.lower(User.email) == DEMO_USER_EMAIL.strip().lower(),
         User.user_type == "saas",
     ).first()
 
@@ -4401,7 +4396,7 @@ async def demo_login(db: Session = Depends(get_db)):
             logger.info("Demo environment not found — auto-provisioning...")
             seed_all_demo_data(db)
             user = db.query(User).filter(
-                User.email_hash == compute_pii_hash(DEMO_USER_EMAIL, "email"),
+                sa_func.lower(User.email) == DEMO_USER_EMAIL.strip().lower(),
                 User.user_type == "saas",
             ).first()
         except Exception as e:

@@ -28,9 +28,9 @@ class User(Base):
     __tablename__ = "users"
 
     id = Column(Integer, primary_key=True, index=True)
-    email = Column(EncryptedString, nullable=False)  # uniqueness enforced via email_hash
+    email = Column(String(255), nullable=False, unique=True, index=True)
     hashed_password = Column(String(255), nullable=False)
-    full_name = Column(EncryptedString, nullable=True)
+    full_name = Column(String(255), nullable=True)
     is_active = Column(Boolean, default=True, index=True)
     is_superuser = Column(Boolean, default=False)
     role = Column(String(50), default='client', nullable=False, index=True)  # 'clearpath_employee' or 'client'
@@ -51,21 +51,21 @@ class User(Base):
     # SaaS user fields (added for unified auth)
     user_type = Column(String(20), default='internal', nullable=False, index=True)  # 'internal' or 'saas'
     company_name = Column(String(255), nullable=True)
-    first_name = Column(EncryptedString, nullable=True)
-    last_name = Column(EncryptedString, nullable=True)
+    first_name = Column(String(255), nullable=True)
+    last_name = Column(String(255), nullable=True)
     is_email_verified = Column(Boolean, default=True)  # True for internal users by default
     email_verification_token = Column(String(64), nullable=True, index=True)
     email_verification_token_expires = Column(DateTime, nullable=True)
     # Timezone preference for date range calculations in AI Analyst
     timezone = Column(String(50), default="America/New_York", nullable=False)
 
-    # Facility/Provider info for insurance eligibility checks (B.E.N.) — encrypted at rest
-    facility_name = Column(EncryptedString, nullable=True)  # Legal business name
+    # Facility/Provider info for insurance eligibility checks (B.E.N.)
+    facility_name = Column(String(255), nullable=True)  # Legal business name
     facility_npi = Column(String(10), nullable=True)  # 10-digit NPI
     facility_taxonomy = Column(String(20), nullable=True)  # Provider taxonomy code (e.g., 261QR0405X)
-    facility_address = Column(EncryptedString, nullable=True)  # Full address
-    facility_phone = Column(EncryptedString, nullable=True)  # Contact phone
-    facility_tax_id = Column(EncryptedString, nullable=True)  # Tax ID / EIN (optional)
+    facility_address = Column(String(500), nullable=True)  # Full address
+    facility_phone = Column(String(50), nullable=True)  # Contact phone
+    facility_tax_id = Column(String(255), nullable=True)  # Tax ID / EIN (optional)
     facility_service_codes = Column(JSONB, nullable=True)  # Service type codes offered (e.g., ["BJ", "AI", "MH"])
 
     # Relationship to conversations
@@ -75,7 +75,7 @@ class User(Base):
     prospector_folders = relationship("ProspectorFolder", back_populates="user", cascade="all, delete-orphan")
 
     __table_args__ = (
-        Index('ix_user_email_hash_active', 'email_hash', 'is_active'),
+        Index('ix_user_email_active', 'email', 'is_active'),
         Index('ix_user_role', 'role'),
     )
 

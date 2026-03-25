@@ -190,9 +190,9 @@ async def accept_invitation(
     if not invitation:
         raise HTTPException(status_code=404, detail="Invalid invitation token")
 
-    # Find or require the user by email hash
-    from app.core.pii_encryption import compute_pii_hash
-    user = db.query(User).filter(User.email_hash == compute_pii_hash(invitation.email, "email")).first()
+    # Find user by email
+    from sqlalchemy import func as sa_func
+    user = db.query(User).filter(sa_func.lower(User.email) == invitation.email.strip().lower()).first()
     if not user:
         raise HTTPException(
             status_code=400,
