@@ -1,10 +1,10 @@
-i have th# ClearPath ML Analytics
+# ClearPath ML Analytics
 
 > **Production-ready marketing analytics platform powered by AI, machine learning, and real-time data analytics for behavioral health facilities.**
 
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-green.svg)](https://fastapi.tiangolo.com)
-[![React](https://img.shields.io/badge/React-18+-blue.svg)](https://react.dev)
-[![Python](https://img.shields.io/badge/Python-3.11+-yellow.svg)](https://www.python.org)
+[![React](https://img.shields.io/badge/React-19+-blue.svg)](https://react.dev)
+[![Python](https://img.shields.io/badge/Python-3.9+-yellow.svg)](https://www.python.org)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-14+-blue.svg)](https://www.postgresql.org)
 [![Docker](https://img.shields.io/badge/Docker-Ready-blue.svg)](https://www.docker.com)
 
@@ -121,7 +121,7 @@ Automated data quality checks with A-F grading.
 - **Scikit-learn** 1.3+ - Feature engineering
 
 ### Frontend
-- **React** 18+ with **TypeScript**
+- **React** 19+ with **TypeScript**
 - **Vite** - Build tool and dev server
 
 ### Infrastructure
@@ -139,7 +139,7 @@ Automated data quality checks with A-F grading.
 
 ### Prerequisites
 
-- Python 3.11+
+- Python 3.9+
 - Node.js 18+
 - Docker & Docker Compose
 - PostgreSQL 14+ (or use Docker)
@@ -523,7 +523,7 @@ CTM webhook validation is **enabled in production**. The CTM dashboard webhook U
 In the CTM dashboard, set:
 - **Call Start webhook:** `https://api.clarionlabs.ai/live-coach/webhook/call-start?secret=<CTM_WEBHOOK_SECRET>`
 - **Call End webhook:** `https://api.clarionlabs.ai/live-coach/webhook/call-end?secret=<CTM_WEBHOOK_SECRET>`
-- **Post-call transcription (post_back_url):** `https://api.clarionlabs.ai/live-coach/webhook/transcription`
+- **Post-call transcription (post_back_url):** `https://api.clarionlabs.ai/live-coach/webhook/transcription?secret=<CTM_WEBHOOK_SECRET>`
 
 The secret value is in `.env` under `CTM_WEBHOOK_SECRET`.
 
@@ -598,6 +598,6 @@ python scripts/validation/test_analyst_query.py
 
 ---
 
-**Last Updated:** 2026-02-12
-**Version:** 1.4
+**Last Updated:** 2026-03-25
+**Version:** 1.5
 **Status:** Production on AWS ECS Fargate (cluster: `clearpath-prod`)

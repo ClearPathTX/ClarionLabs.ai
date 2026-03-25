@@ -59,6 +59,10 @@ class User(Base):
     # Timezone preference for date range calculations in AI Analyst
     timezone = Column(String(50), default="America/New_York", nullable=False)
 
+    # CTM agent ID override — set when the rep's CTM account email differs from their Clarion login.
+    # When set, the Live Call Coach uses this directly and skips the email→agent_id lookup entirely.
+    ctm_agent_id = Column(String(64), nullable=True)
+
     # Facility/Provider info for insurance eligibility checks (B.E.N.)
     facility_name = Column(String(255), nullable=True)  # Legal business name
     facility_npi = Column(String(10), nullable=True)  # 10-digit NPI

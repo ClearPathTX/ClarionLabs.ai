@@ -155,11 +155,9 @@ export const LiveCallCoach = () => {
 
   // Connection diagnostics (from 'connected' event)
   const [ctmAgentResolved, setCtmAgentResolved] = useState<boolean | null>(null)
-  const [, setPollingMode] = useState<string | null>(null)
 
   // App state
   const [appState, setAppState] = useState<AppState>('idle')
-  const [, setCurrentCallId] = useState<string | null>(null)
   const [currentLead, setCurrentLead] = useState<LeadInfo | null>(null)
   const [callStartTime, setCallStartTime] = useState<Date | null>(null)
   const [callDuration, setCallDuration] = useState(0)
@@ -175,6 +173,7 @@ export const LiveCallCoach = () => {
   const [cardVisible, setCardVisible] = useState(true)
   const cardSwapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [isProcessingTranscript, setIsProcessingTranscript] = useState(false)
+  const [sessionResumedWarning, setSessionResumedWarning] = useState(false)
 
   // Transcript
   const [transcript, setTranscript] = useState<TranscriptLine[]>([])
@@ -253,7 +252,7 @@ export const LiveCallCoach = () => {
           const source = audioContext.createMediaStreamSource(stream)
           const workletNode = new AudioWorkletNode(audioContext, 'pcm-processor')
           let active = true
-          const BATCH_SAMPLES = 4800
+          const BATCH_SAMPLES = 2400  // 100ms @ 24kHz
           let batchBuf: Float32Array[] = []
           let batchLen = 0
 
@@ -335,9 +334,10 @@ export const LiveCallCoach = () => {
           const source = audioContext.createMediaStreamSource(stream)
           const workletNode = new AudioWorkletNode(audioContext, 'pcm-processor')
           let active = true
-          // Batch 200ms of audio (4800 samples @ 24kHz) before sending — sending 128-sample
-          // chunks individually (~190 msg/sec) overwhelms the connection and degrades Whisper quality
-          const BATCH_SAMPLES = 4800
+          // Batch 100ms of audio (2400 samples @ 24kHz) before sending — sending 128-sample
+          // chunks individually (~190 msg/sec) overwhelms the connection and degrades Whisper quality.
+          // 100ms halves first-word latency vs 200ms while keeping message rate at ~10/sec (well under the limit).
+          const BATCH_SAMPLES = 2400
           let batchBuf: Float32Array[] = []
           let batchLen = 0
 
@@ -399,18 +399,28 @@ export const LiveCallCoach = () => {
     const token = authApi.getToken()
     if (!token) return
 
+    const _viteDevPorts = ['5173', '5174', '5175', '5176', '3000', '3001', '3002']
     const wsBase = import.meta.env.VITE_WS_BASE_URL ||
       (import.meta.env.VITE_API_URL
         ? import.meta.env.VITE_API_URL.replace(/^https/, 'wss').replace(/^http/, 'ws')
-        : window.location.origin.replace(/^http/, 'ws').replace(':5173', ':8000'))
+        : (() => {
+            const { protocol, hostname, port } = window.location
+            const wsProtocol = protocol === 'https:' ? 'wss:' : 'ws:'
+            const backendPort = _viteDevPorts.includes(port) ? '8000' : port
+            return `${wsProtocol}//${hostname}${backendPort ? `:${backendPort}` : ''}`
+          })())
 
-    const url = `${wsBase}/live-coach/ws?token=${token}`
+    // Token is NOT in the URL — sent as the first message after connection to prevent
+    // JWT exposure in nginx access logs and CloudWatch.
+    const url = `${wsBase}/live-coach/ws`
 
     try {
       const ws = new WebSocket(url)
       wsRef.current = ws
 
       ws.onopen = () => {
+        // Send auth as first message before any other traffic
+        ws.send(JSON.stringify({ type: 'auth', token }))
         setWsConnected(true)
         reconnectAttempts.current = 0
       }
@@ -427,6 +437,7 @@ export const LiveCallCoach = () => {
       ws.onclose = () => {
         setWsConnected(false)
         wsRef.current = null
+        stopMicCapture()
         scheduleReconnect()
       }
 
@@ -486,16 +497,23 @@ export const LiveCallCoach = () => {
 
     if (type === 'connected') {
       setCtmAgentResolved(msg.ctm_agent_resolved as boolean)
-      setPollingMode(msg.polling_mode as string)
     }
 
     if (type === 'call_started') {
       const callId = msg.ctm_call_id as string
       const callerNumber = msg.caller_number as string
+
+      // Dedup: ref is set synchronously on first call_started, so any duplicate
+      // (from both webhook + poller firing, or WS reconnect catch-up) is caught here
+      // before appState has re-rendered to 'live'. Never wipe an in-progress transcript.
+      if (currentCallIdRef.current === callId) {
+        if (appState === 'live') startMicCapture(callId)
+        return
+      }
+
       currentCallIdRef.current = callId
-      setCurrentCallId(callId)
       setCurrentLead((msg.lead as LeadInfo) || { name: 'Unknown Caller', phone: callerNumber })
-      setCallStartTime(new Date())
+      setCallStartTime(msg.started_at ? new Date(msg.started_at as string) : new Date())
       setCallDuration(0)
       setCoachingCards([])
       setDisplayedCard(null)
@@ -531,6 +549,12 @@ export const LiveCallCoach = () => {
       }
     }
 
+    if (type === 'session_resumed') {
+      setSessionResumedWarning(true)
+      // Auto-dismiss after 8s — it's informational, not an error
+      setTimeout(() => setSessionResumedWarning(false), 8000)
+    }
+
     if (type === 'processing_transcript') {
       setIsProcessingTranscript(true)
     }
@@ -547,14 +571,22 @@ export const LiveCallCoach = () => {
       setTranscript(lines)
     }
 
-    // Streaming partial transcript — update the last line for this speaker in-place
+    // Streaming partial transcript — update the existing partial for this speaker in-place.
+    // Scan backwards rather than only checking the last line: during crosstalk both speakers
+    // produce deltas concurrently, so partial-agent and partial-caller interleave and the
+    // target partial is often not the last entry.
     if (type === 'transcript_delta') {
       const speaker = msg.speaker as string
       const partialId = `partial-${speaker}`
       setTranscript(prev => {
-        const last = prev[prev.length - 1]
-        if (last && last.id === partialId) {
-          return [...prev.slice(0, -1), { ...last, text: msg.text as string }]
+        let idx = -1
+        for (let i = prev.length - 1; i >= 0; i--) {
+          if (prev[i].id === partialId) { idx = i; break }
+        }
+        if (idx !== -1) {
+          const updated = [...prev]
+          updated[idx] = { ...updated[idx], text: msg.text as string }
+          return updated
         }
         return [...prev.slice(-199), {
           id: partialId,
@@ -793,6 +825,12 @@ export const LiveCallCoach = () => {
               Transcription error: {realtimeError} — transcript unavailable for this call
             </div>
           )}
+          {sessionResumedWarning && (
+            <div className="flex items-center gap-2 px-6 py-2 bg-yellow-900/40 border-b border-yellow-500/30 text-yellow-300 text-sm">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              Coaching session resumed — some audio may have been missed during the server transition
+            </div>
+          )}
 
           {/* Main panels */}
           <div className="flex-1 flex overflow-hidden">
@@ -936,7 +974,6 @@ export const LiveCallCoach = () => {
           <button
             onClick={() => {
               setAppState('idle')
-              setCurrentCallId(null)
               setCurrentLead(null)
               setCoachingCards([])
               setTranscript([])
