@@ -1,15 +1,15 @@
 """Add GDPR/CCPA deletion fields to users table
 
-Revision ID: 093_add_user_deletion_fields
-Revises: 092_merge_pii_and_campaign_id
+Revision ID: 098_add_user_deletion_fields
+Revises: 097_revert_power_dialer_facility_jsonb
 Create Date: 2026-03-19
 """
 from alembic import op
 import sqlalchemy as sa
 
 # revision identifiers
-revision = '093_add_user_deletion_fields'
-down_revision = '092_merge_pii_and_campaign_id'
+revision = '098_add_user_deletion_fields'
+down_revision = '097_revert_power_dialer_facility_jsonb'
 branch_labels = None
 depends_on = None
 
