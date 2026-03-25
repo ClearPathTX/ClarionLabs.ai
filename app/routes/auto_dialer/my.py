@@ -22,6 +22,7 @@ from app.models.sqlalchemy_models import (
     User,
     PowerDialerLead,
     RepDialerSessionDB,
+    RepActiveCallDB,
     FacilityRepAssignmentDB,
 )
 from app.services.lead_duplicate_sync import sync_lead_status_to_duplicates
@@ -459,6 +460,52 @@ async def reset_my_lead(
     db.commit()
 
     return {"success": True, "message": f"Lead {request.lead_id} reset successfully"}
+
+
+@router.post("/my/force-reset")
+async def force_reset_my_dialer(
+    http_request: Request,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """
+    Force-reset the dialer session by clearing ALL Redis state.
+
+    Use when the dialer is stuck in a calling/dialing state that won't
+    clear through normal stop. This removes all active call records,
+    session state, and ownership from Redis.
+    """
+    from app.services.dialer_redis_store import get_dialer_store
+
+    rep_id = current_user.id
+    store = get_dialer_store()
+
+    # First try normal stop
+    session = get_rep_dialer_session_sync(
+        rep_id=rep_id,
+        rep_name=current_user.full_name or current_user.email,
+        organization_id=ctx.org_id,
+    )
+    try:
+        await session.stop()
+    except Exception:
+        pass
+
+    # Nuclear option: wipe all Redis keys for this rep's session
+    store.cleanup_session(rep_id)
+
+    # Also clear any DB active call records
+    db.query(RepActiveCallDB).filter(RepActiveCallDB.rep_id == rep_id).delete()
+    db.commit()
+
+    log_audit(db, ctx.org_id, current_user.id, ACTION_UPDATE, "DialerSession",
+              resource_id=str(rep_id), ip_address=get_client_ip(http_request),
+              changes={"action": "force_reset"})
+    db.commit()
+
+    logger.info(f"Force-reset dialer session for rep {rep_id}")
+    return {"success": True, "message": "Dialer session force-reset. All active calls cleared."}
 
 
 @router.get("/my/blocked")
