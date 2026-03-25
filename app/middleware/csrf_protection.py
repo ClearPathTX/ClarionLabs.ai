@@ -35,6 +35,8 @@ _EXEMPT_PATH_PREFIXES = (
     "/saas/verify-email",
     "/saas/resend-verification",
     "/saas/demo-login",
+    # Public legal endpoints — cookie consent works for unauthenticated visitors
+    "/legal/cookie-consent",
     # Webhooks — called by external services, not browsers
     "/salesforce/",
     "/meta-leads-webhook/",
