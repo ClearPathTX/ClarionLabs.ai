@@ -252,7 +252,7 @@ export const LiveCallCoach = () => {
           const source = audioContext.createMediaStreamSource(stream)
           const workletNode = new AudioWorkletNode(audioContext, 'pcm-processor')
           let active = true
-          const BATCH_SAMPLES = 4800
+          const BATCH_SAMPLES = 2400  // 100ms @ 24kHz
           let batchBuf: Float32Array[] = []
           let batchLen = 0
 
@@ -334,9 +334,10 @@ export const LiveCallCoach = () => {
           const source = audioContext.createMediaStreamSource(stream)
           const workletNode = new AudioWorkletNode(audioContext, 'pcm-processor')
           let active = true
-          // Batch 200ms of audio (4800 samples @ 24kHz) before sending — sending 128-sample
-          // chunks individually (~190 msg/sec) overwhelms the connection and degrades Whisper quality
-          const BATCH_SAMPLES = 4800
+          // Batch 100ms of audio (2400 samples @ 24kHz) before sending — sending 128-sample
+          // chunks individually (~190 msg/sec) overwhelms the connection and degrades Whisper quality.
+          // 100ms halves first-word latency vs 200ms while keeping message rate at ~10/sec (well under the limit).
+          const BATCH_SAMPLES = 2400
           let batchBuf: Float32Array[] = []
           let batchLen = 0
 

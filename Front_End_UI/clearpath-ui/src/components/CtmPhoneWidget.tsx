@@ -51,7 +51,7 @@ export const CtmPhoneWidget = () => {
       const source = audioContext.createMediaStreamSource(stream)
       const workletNode = new AudioWorkletNode(audioContext, 'pcm-processor')
       let active = true
-      const BATCH_SAMPLES = 4800
+      const BATCH_SAMPLES = 2400  // 100ms @ 24kHz
       let batchBuf: Float32Array[] = []
       let batchLen = 0
 
