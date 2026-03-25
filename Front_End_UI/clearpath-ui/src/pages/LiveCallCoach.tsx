@@ -179,6 +179,7 @@ export const LiveCallCoach = () => {
   const [transcript, setTranscript] = useState<TranscriptLine[]>([])
   const transcriptRef = useRef<HTMLDivElement>(null)
   const transcriptBottomRef = useRef<HTMLDivElement>(null)
+  const lastChunkTimeRef = useRef<Record<string, number>>({})
 
   // Call timer
   useEffect(() => {
@@ -577,6 +578,8 @@ export const LiveCallCoach = () => {
     // target partial is often not the last entry.
     if (type === 'transcript_delta') {
       const speaker = msg.speaker as string
+      // Ignore stale deltas that arrive after a chunk has already committed for this speaker
+      if (Date.now() - (lastChunkTimeRef.current[speaker] || 0) < 2000) return
       const partialId = `partial-${speaker}`
       setTranscript(prev => {
         let idx = -1
@@ -607,6 +610,8 @@ export const LiveCallCoach = () => {
         text: speakerName ? `${speakerName}: ${msg.text as string}` : msg.text as string,
         timestamp: msg.timestamp as string,
       }
+      // Record when this chunk fired so stale deltas can be suppressed
+      lastChunkTimeRef.current[speaker] = Date.now()
       // Replace the partial delta line (if present) with the finalized transcript line
       setTranscript(prev => {
         const withoutPartial = prev.filter(l => l.id !== partialId)

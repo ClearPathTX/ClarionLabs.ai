@@ -290,7 +290,7 @@ _active_caller_sessions: Dict[str, "RealtimeSession"] = {}
 
 _OPENAI_REALTIME_URL = f"wss://api.openai.com/v1/realtime?model={settings.OPENAI_REALTIME_MODEL}"
 _AUDIO_QUEUE_MAX = 500  # Max buffered chunks before OpenAI WS connects (~100s of audio)
-_COACHING_MIN_INTERVAL = 15  # Minimum seconds between Claude coaching calls per active call
+_COACHING_MIN_INTERVAL = 8  # Minimum seconds between Claude coaching calls per active call
 
 
 class RealtimeSession:
@@ -2033,7 +2033,7 @@ async def _generate_coaching(
         response = await loop.run_in_executor(
             None,
             lambda: _anthropic_client.messages.create(
-                model=settings.ANTHROPIC_MODEL,
+                model="claude-haiku-4-5-20251001",
                 max_tokens=120,
                 system=_COACHING_SYSTEM,
                 messages=[{"role": "user", "content": user_message}],
