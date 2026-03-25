@@ -2457,6 +2457,25 @@ class AutoDialerService:
                         self._store.update_state_fields(self._rep_id, rep_available=True)
                     self.clear_pending_decision()
 
+                # Handle completed call whose webhook was never processed (e.g. CSRF blocked it)
+                elif twilio_call.status == 'completed':
+                    redis_result2 = self._store.get_active_call(call_sid)
+                    if redis_result2:
+                        sys.stderr.write(f"[TIMEOUT-HANDLER] Call {call_sid} completed on Twilio but still active in Redis - webhook likely blocked, cleaning up\n")
+                        sys.stderr.flush()
+                        logger.warning(f"[TIMEOUT] Call {call_sid} completed but webhook never processed - cleaning up ghost call")
+                        call_record.status = "completed"
+                        call_record.ended_at = datetime.utcnow()
+                        self._append_to_call_history(call_record)
+                        if self._rep_id:
+                            self._store.remove_active_call(self._rep_id, call_sid)
+                        self._clear_current_call_tracking(call_sid)
+                        if self._rep_id:
+                            self._store.update_state_fields(self._rep_id, rep_available=True)
+                        self.clear_pending_decision()
+                        sys.stderr.write(f"[TIMEOUT-HANDLER] Ghost call {call_sid} cleaned up successfully\n")
+                        sys.stderr.flush()
+
                 # Handle case where call is in-progress but webhooks never arrived (local testing without ngrok)
                 elif twilio_call.status == 'in-progress':
                     # Re-check from Redis

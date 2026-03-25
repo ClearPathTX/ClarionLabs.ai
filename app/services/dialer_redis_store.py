@@ -412,10 +412,30 @@ class DialerRedisStore:
         return self.client.smembers(_session_key(rep_id, "active_calls")) or set()
 
     def get_active_calls_count(self, rep_id: int) -> int:
-        """Get count of active calls for a rep."""
+        """Get count of active calls for a rep.
+
+        Prunes stale SIDs whose call data has expired (e.g. webhook never
+        fired due to CSRF or network issues) so the dialer doesn't get stuck.
+        """
         if not self.client:
             return self._safe("get_active_calls_count", 0)
-        return self.client.scard(_session_key(rep_id, "active_calls")) or 0
+        set_key = _session_key(rep_id, "active_calls")
+        sids = self.client.smembers(set_key)
+        if not sids:
+            return 0
+        # Verify each SID still has call data; prune orphans
+        stale = []
+        pipe = self.client.pipeline()
+        for sid in sids:
+            pipe.exists(_call_key(sid))
+        results = pipe.execute()
+        for sid, exists in zip(sids, results):
+            if not exists:
+                stale.append(sid)
+        if stale:
+            self.client.srem(set_key, *stale)
+            logger.warning(f"[REDIS] Pruned {len(stale)} stale active call SIDs for rep {rep_id}: {stale}")
+        return len(sids) - len(stale)
 
     def get_all_active_calls(self, rep_id: int) -> List[DialerCall]:
         """Get all active DialerCall objects for a rep (for /my/calls endpoint)."""
