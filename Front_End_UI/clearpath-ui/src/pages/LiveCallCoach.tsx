@@ -200,7 +200,7 @@ export const LiveCallCoach = () => {
     cardSwapTimerRef.current = setTimeout(() => {
       setDisplayedCard(latest)
       setCardVisible(true)
-    }, 300)
+    }, 100)
     return () => {
       if (cardSwapTimerRef.current) clearTimeout(cardSwapTimerRef.current)
     }
@@ -979,13 +979,20 @@ export const LiveCallCoach = () => {
 
           <button
             onClick={() => {
+              currentCallIdRef.current = null
               setAppState('idle')
               setCurrentLead(null)
               setCoachingCards([])
+              setDisplayedCard(null)
               setTranscript([])
               setCallDuration(0)
               stopCallerCapture()
               setCallerMicError(null)
+              // Ask backend if a new call is already active — handles race where
+              // call_started fired while rep was on the ended screen
+              if (wsRef.current?.readyState === WebSocket.OPEN) {
+                wsRef.current.send(JSON.stringify({ type: 'request_status' }))
+              }
             }}
             className="mt-2 px-6 py-2.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg text-sm font-medium transition-colors"
           >

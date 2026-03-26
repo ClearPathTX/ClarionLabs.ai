@@ -290,7 +290,7 @@ _active_caller_sessions: Dict[str, "RealtimeSession"] = {}
 
 _OPENAI_REALTIME_URL = f"wss://api.openai.com/v1/realtime?model={settings.OPENAI_REALTIME_MODEL}"
 _AUDIO_QUEUE_MAX = 500  # Max buffered chunks before OpenAI WS connects (~100s of audio)
-_COACHING_MIN_INTERVAL = 8  # Minimum seconds between Claude coaching calls per active call
+_COACHING_MIN_INTERVAL = 4  # Minimum seconds between Claude coaching calls per active call
 
 
 class RealtimeSession:
@@ -991,6 +991,22 @@ async def live_coach_ws(websocket: WebSocket):
                     })
                     asyncio.create_task(_start_realtime_session(test_call_id, user_id))
                     logger.info(f"[LiveCoach] Manual test call started: {test_call_id} for rep {user_id}")
+                elif msg.get("type") == "request_status":
+                    # Rep clicked "Ready for next call" — resend any active call so the UI reconnects.
+                    # This handles the race where call_started fired while rep was on the ended screen,
+                    # they reset, and now need to re-sync without a new call_started from the poller.
+                    for active_call_id, active_state in list(_active_calls.items()):
+                        if active_state.get("rep_id") == user_id:
+                            await websocket.send_json({
+                                "type": "call_started",
+                                "ctm_call_id": active_call_id,
+                                "caller_number": active_state.get("caller_number", ""),
+                                "lead": active_state.get("lead_info"),
+                                "started_at": active_state.get("started_at"),
+                                "direction": active_state.get("direction", "inbound"),
+                            })
+                            logger.info(f"[LiveCoach] Sent status resync call_started for {active_call_id} to rep {user_id}")
+                            break
                 elif msg.get("type") == "manual_call_end":
                     # End a manual test call
                     call_id = msg.get("call_id", "")
@@ -1032,9 +1048,10 @@ async def live_coach_ws(websocket: WebSocket):
 
 async def _poll_rep_calls(rep_id: int, ctm_agent_id: str):
     """
-    Poll CTM every 15s for this rep's active calls.
-    Handles outbound calls (which don't fire the call-start webhook)
-    and inbound calls where agent_id wasn't set at call-start time.
+    Poll CTM every 5s for this rep's active calls.
+    Handles outbound calls (which don't fire the call-start webhook),
+    inbound calls where agent_id wasn't set at call-start time, and
+    call-end detection when the CTM call-end webhook is not delivered.
     """
     seen_calls: set = set()
     try:
@@ -1113,6 +1130,21 @@ async def _poll_rep_calls(rep_id: int, ctm_agent_id: str):
 
                     seen_calls.add(call_id)
 
+                # Detect calls that ended since the last poll — fire call_ended so the UI transitions
+                for ended_call_id in (seen_calls - active_ids):
+                    ended_state = _active_calls.pop(ended_call_id, None)
+                    if ended_state:
+                        ended_rep = ended_state.get("rep_id")
+                        if ended_rep:
+                            asyncio.create_task(_stop_realtime_session(ended_call_id))
+                            asyncio.create_task(_redis_publish(ended_rep, {
+                                "type": "call_ended",
+                                "ctm_call_id": ended_call_id,
+                                "duration_seconds": 0,
+                                "total_segments": len(ended_state.get("transcript_segments", [])),
+                            }))
+                            logger.info(f"[LiveCoach] Poll detected call {ended_call_id} ended for rep {ended_rep}")
+
                 # Prune seen_calls to only in-progress calls so the set stays bounded
                 seen_calls &= active_ids
 
@@ -1120,7 +1152,7 @@ async def _poll_rep_calls(rep_id: int, ctm_agent_id: str):
                 raise
             except Exception as e:
                 logger.warning(f"[LiveCoach] Poll error for rep {rep_id}: {e}")
-            await asyncio.sleep(15)
+            await asyncio.sleep(5)
     except asyncio.CancelledError:
         pass
 
@@ -1128,9 +1160,10 @@ async def _poll_rep_calls(rep_id: int, ctm_agent_id: str):
 async def _poll_all_active_calls(rep_id: int):
     """
     Fallback poll used when CTM agent_id could not be resolved at WS connect time.
-    Polls all in-progress calls for the account every 15s and assigns any unowned
-    call to this rep.  Works for single-rep setups and for cases where the rep's
-    Clarion email doesn't match their CTM user email.
+    Polls all in-progress calls for the account every 5s and assigns any unowned
+    call to this rep. Works for single-rep setups and for cases where the rep's
+    Clarion email doesn't match their CTM user email. Also detects call-end when
+    the CTM call-end webhook is not delivered.
     """
     seen_calls: set = set()
     try:
@@ -1201,13 +1234,28 @@ async def _poll_all_active_calls(rep_id: int):
 
                     seen_calls.add(call_id)
 
+                # Detect calls that ended since the last poll — fire call_ended so the UI transitions
+                for ended_call_id in (seen_calls - active_ids):
+                    ended_state = _active_calls.pop(ended_call_id, None)
+                    if ended_state:
+                        ended_rep = ended_state.get("rep_id")
+                        if ended_rep:
+                            asyncio.create_task(_stop_realtime_session(ended_call_id))
+                            asyncio.create_task(_redis_publish(ended_rep, {
+                                "type": "call_ended",
+                                "ctm_call_id": ended_call_id,
+                                "duration_seconds": 0,
+                                "total_segments": len(ended_state.get("transcript_segments", [])),
+                            }))
+                            logger.info(f"[LiveCoach] Poll detected call {ended_call_id} ended for rep {ended_rep}")
+
                 seen_calls &= active_ids
 
             except asyncio.CancelledError:
                 raise
             except Exception as e:
                 logger.warning(f"[LiveCoach] Fallback poll error for rep {rep_id}: {e}")
-            await asyncio.sleep(15)
+            await asyncio.sleep(5)
     except asyncio.CancelledError:
         pass
 
@@ -1968,72 +2016,43 @@ async def _lookup_lead_async(phone: str) -> Optional[Dict[str, Any]]:
 
 # ─── Claude Coaching ──────────────────────────────────────────────────────────
 
-_COACHING_SYSTEM = """You are a live call coach for a behavioral health admissions rep at Maple Moon Recovery.
+_COACHING_SYSTEM = """You are a quiet coach whispering to a behavioral health admissions rep at Maple Moon Recovery — a residential addiction treatment center.
 
-You are listening to a live intake call. Your job is to whisper helpful cues to the rep — exact phrases from their training script — but ONLY when it's genuinely useful. This is a real human conversation, not a rigid script. Don't enforce order. Just notice when something important is missing or when the caller needs a specific response.
+Watch the live conversation and surface ONE coaching nudge ONLY when it genuinely helps. Most of the time, say SKIP. When you do speak up, be brief, human, and specific — like a coach tapping a rep on the shoulder, not reading from a manual.
 
-CALL SCRIPT (suggest these EXACT phrases when relevant):
+WHAT YOU'RE COACHING TOWARD:
+The rep should guide callers through this natural flow:
+1. Warm greeting → find out who needs help (self or loved one)
+2. Build rapport — use their name, show you understand what they're going through
+3. Explain the Two-Step: first verify insurance, then a clinical assessment to find the best fit
+4. Ask about insurance: "Do you have any insurance that might offset the cost?"
+5. Based on insurance answer: follow through (state insurance → explain wait times + private pay option; no insurance → private pay or SAMHSA 1-800-662-4357)
+6. Handle objections by warmly redirecting to the Two-Step
 
-OPENING:
-- "Admissions Department, this is [name] — who am I speaking with?"
-- "Hi [name], are you seeking help for yourself or a loved one?"
-- "What are you/they struggling with?"
-- "Okay, we can definitely help you with that."
-- [Build rapport — let them know you understand. Use their name throughout the call.]
+COMMON OBJECTIONS AND HOW TO REDIRECT:
+- Location/local → "We're an admissions office with locations all over the country — our Two-Step will find what fits you best"
+- Outpatient/IOP → "We can definitely help with that — let's start the Two-Step and find what's covered"
+- AA/NA meetings → "When did they last use? Let's look at all their options through our Two-Step"
+- Suboxone/Methadone → "We have locations that handle that — let me use our Two-Step to find the best fit"
+- Loved one won't go → "We can still look at all the options now, then work on getting them on board"
+- Specific facility → "We're an admissions office nationwide — our Two-Step will find what's covered and what fits"
 
-TWO-STEP PITCH:
-- "We have a 2-step process to get you the best help available."
-- "The first step is to look at your insurance and do a full verification to ensure we find options that are cost effective."
-- "The second step is to do a full clinical assessment to get an understanding of what you're going through and find the options that best fit your individual needs."
+COACHING RULES:
+- ONE tip. 1-2 short sentences. Sound like a human coach, not a script reader.
+- Prioritize active objections from the caller above everything else.
+- Only surface checklist gaps when the call has been going long enough that they're genuinely overdue.
+- When the rep is doing well or handling it naturally — say SKIP.
+- If it's early in the call (fewer than 4 exchanges), only coach on missed empathy or rapport.
+- Never tell the rep to say something they just said. Read the full conversation.
 
-INSURANCE CHECK:
-- "Now that being said, do you have any insurance that might offset the cost of any services we can provide?"
-- If YES → "Is your insurance through the state or through an employer?"
-- If STATE → "We're not in network with state insurance — you could experience a 4-6 week wait. We have options available immediately. Do you have any loved ones willing to support your journey financially?"
-- If NO insurance → "We still have options for you immediately. Do you have any loved ones willing to support your journey financially?"
+Start your tip with one label on the same line:
+[Ask] — a specific question the rep should ask right now
+[Empathy] — slow down and connect with the caller's emotion
+[Insurance] — time to ask about or follow up on insurance
+[Objection] — specific rebuttal for what the caller just raised
+[Close] — move toward scheduling or next steps
 
-PRIVATE PAY PITCH:
-- "Our private pay options start at $1,000 per day for 7 days, or $25,000 for 30 days. There is no payment plan or sliding scale. Is that something that might be feasible at this time?"
-- If private pay not possible → give SAMHSA #: 1-800-662-4357
-
-OBJECTION REBUTTALS (always redirect back to Two-Step):
-- "Where are you located?" / "I want to stay local" → "We are an admissions office with locations all over the country. The best way for us to help you is our Two-Step process — first we look at your insurance, then a clinical assessment to find the best fit for you."
-- "I'm looking for outpatient" → "Great! We can definitely help with that! Let me start our Two-Step process to get you some options."
-- "AA/NA meeting" → "Great! When was the last time you used? [If within 30 days, continue Two-Step.] Let me start our Two-Step process to see what's available."
-- "Methadone/Suboxone" → "We can definitely help with that. We have locations all over the country — let me use our Two-Step process to find the best fit."
-- "Loved one won't get help" → "That's not a problem — we run into that often. We can still look into all the options and start getting an idea of what we can provide. Then we can talk about getting them on board."
-- "I'm looking for a specific facility" → "We're an admissions office with locations all over the country. Our Two-Step process will help us find what's covered and what fits best."
-- "Intervention" → "We can definitely look into that. [Start Two-Step first. A supervisor can speak with the family after the clinical assessment.]"
-- "Therapist / talk line" → "Are you struggling with drugs or alcohol? [If yes, continue Two-Step. These calls take more care — do your best to keep them engaged.]"
-
-GREAT PHRASES (use anytime):
-- "We can definitely help."
-- "I just need to gather some information to look into the best options available to you."
-- "I completely understand what you're going through, and I want to help you find the best options."
-
-SOFT CHECKLIST (these should happen at some point — not in rigid order):
-□ Rep used caller's name
-□ Asked "yourself or a loved one?"
-□ Built some rapport
-□ Explained the Two-Step process
-□ Asked about insurance
-□ Handled any objections that came up
-
-RULES:
-- Give ONE tip. Max 2 sentences.
-- When suggesting what to say, use the EXACT phrases from the script above.
-- Only surface a tip when the conversation actually calls for it.
-- If the rep is handling it well or nothing is missing, respond with exactly: SKIP
-- Never be rigid. This is a human conversation.
-
-Always start your tip with one of these labels:
-[Ask] — suggest a qualifying question or transition
-[Empathy] — cue the rep to slow down and connect
-[Insurance] — insurance-related prompt
-[Objection] — rebuttal for something the caller raised
-[Close] — push toward scheduling or next steps
-[Script] — exact line from the Maple Moon script to use right now
-[Warning] — flag something the rep might be missing"""
+If nothing is needed: respond with exactly SKIP"""
 
 
 def _detect_call_checklist(segments: list) -> dict:
@@ -2167,21 +2186,27 @@ async def _generate_coaching(
         )
 
     checklist = _detect_call_checklist(transcript_segments)
-    unchecked_labels = {
-        "asked_self_or_loved_one": "hasn't asked 'yourself or a loved one?' yet",
-        "built_rapport": "hasn't built rapport yet",
-        "explained_two_step": "hasn't explained the Two-Step process yet",
-        "asked_insurance": "hasn't asked about insurance yet",
-        "insurance_answered": "insurance question not yet answered by caller",
-    }
-    unchecked = [unchecked_labels[k] for k, v in checklist.items() if not v and k in unchecked_labels]
-    checklist_context = ("Script items not yet covered: " + ", ".join(unchecked) + "\n") if unchecked else ""
+    seg_count = len(transcript_segments)
+    # Stage-aware checklist: only surface items appropriate for where the call is.
+    # Avoids coaching "ask about insurance" 10 seconds into a call, or pushing rapport
+    # items mid-objection. Objection context takes priority over checklist.
+    checklist_items = []
+    if not checklist["asked_self_or_loved_one"] and seg_count >= 3:
+        checklist_items.append("hasn't asked 'yourself or a loved one?' yet")
+    if not checklist["explained_two_step"] and seg_count >= 8:
+        checklist_items.append("hasn't introduced the Two-Step process yet")
+    if not checklist["asked_insurance"] and seg_count >= 12:
+        checklist_items.append("hasn't asked about insurance yet")
+    checklist_context = ("Note: " + ", ".join(checklist_items[:2]) + "\n") if checklist_items else ""
 
     rebuttal = _detect_active_rebuttal(transcript_segments)
-    rebuttal_context = f"⚠️ Caller raised objection: '{rebuttal}' — rep may need the rebuttal for this.\n" if rebuttal else ""
+    rebuttal_context = f"⚠️ Caller raised objection: '{rebuttal}' — rep needs the rebuttal for this.\n" if rebuttal else ""
 
-    # RAG: fetch closest matching chunk from good calls (best-effort, non-blocking)
-    rag_example = await _retrieve_similar_chunk(transcript_text) if transcript_text else None
+    # RAG: only retrieve when there's an active objection — that's when a real call example
+    # is most useful. Skipping RAG on routine turns saves ~300ms per coaching call.
+    rag_example = None
+    if rebuttal and transcript_text:
+        rag_example = await _retrieve_similar_chunk(transcript_text)
     rag_context = f"\n{rag_example}\n" if rag_example else ""
 
     user_message = (
@@ -2200,7 +2225,7 @@ async def _generate_coaching(
             None,
             lambda: _anthropic_client.messages.create(
                 model="claude-haiku-4-5-20251001",
-                max_tokens=150,
+                max_tokens=80,
                 system=_COACHING_SYSTEM,
                 messages=[{"role": "user", "content": user_message}],
             ),
