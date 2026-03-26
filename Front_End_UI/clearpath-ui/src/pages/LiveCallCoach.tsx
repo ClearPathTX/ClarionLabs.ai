@@ -68,6 +68,7 @@ const LABEL_COLORS: Record<string, string> = {
   '[Objection]': 'border-orange-500 bg-orange-500/10 text-orange-300',
   '[Close]': 'border-emerald-500 bg-emerald-500/10 text-emerald-300',
   '[Warning]': 'border-red-500 bg-red-500/10 text-red-300',
+  '[Script]': 'border-yellow-500 bg-yellow-500/10 text-yellow-300',
 }
 
 const DEFAULT_COLOR = 'border-slate-500 bg-slate-500/10 text-slate-300'

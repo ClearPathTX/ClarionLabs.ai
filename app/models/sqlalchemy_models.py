@@ -4817,3 +4817,43 @@ class OrganizationMetaLead(Base):
 
     def __repr__(self):
         return f"<OrganizationMetaLead(id={self.id}, org={self.organization_id}, meta_lead_id={self.meta_lead_id}, status={self.status})>"
+
+
+class GoodCallChunk(Base):
+    """
+    Chunked windows of high-quality CTM call transcripts for RAG-based live coaching.
+
+    Each row is a ~10-turn window from a real admissions call. At coaching time,
+    the live transcript is embedded and the most similar chunk is retrieved and
+    injected into Claude's prompt as a concrete example of a good call.
+    """
+    __tablename__ = "good_call_chunks"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+
+    # Source call metadata
+    ctm_call_id = Column(String(50), nullable=False, index=True)
+    call_date = Column(String(50), nullable=True)
+    agent_name = Column(String(100), nullable=True)
+    duration_seconds = Column(Integer, nullable=True)
+    outcome = Column(String(200), nullable=True)   # "admitted", "booked", "vob", etc.
+
+    # Chunk position within the call
+    chunk_index = Column(Integer, nullable=False)   # 0-based position in call
+    total_chunks = Column(Integer, nullable=False)  # total chunks for this call
+    call_stage = Column(String(50), nullable=True)  # open, pitch, insurance, close
+
+    # The actual text of this chunk (10 turns)
+    chunk_text = Column(Text, nullable=False)
+
+    # Embedding (OpenAI text-embedding-3-small, 1536 dims)
+    embedding = Column(Vector(1536), nullable=True)
+    embedded_at = Column(DateTime, nullable=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        Index("ix_good_call_chunks_call_id", "ctm_call_id"),
+        Index("ix_good_call_chunks_outcome", "outcome"),
+        Index("ix_good_call_chunks_stage", "call_stage"),
+    )

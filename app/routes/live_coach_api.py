@@ -1968,26 +1968,166 @@ async def _lookup_lead_async(phone: str) -> Optional[Dict[str, Any]]:
 
 # ─── Claude Coaching ──────────────────────────────────────────────────────────
 
-_COACHING_SYSTEM = """You are an expert behavioral health intake coach giving real-time guidance to an intake rep while they are live on a call with a potential patient seeking treatment.
+_COACHING_SYSTEM = """You are a live call coach for a behavioral health admissions rep at Maple Moon Recovery.
 
-Rules:
-- Give ONE short, specific, actionable tip based on the conversation so far
-- Max 2 sentences — the rep is on the phone right now and needs a quick cue
-- Use plain language, no jargon
-- If there is nothing useful to say right now, respond with exactly: SKIP
+You are listening to a live intake call. Your job is to whisper helpful cues to the rep — exact phrases from their training script — but ONLY when it's genuinely useful. This is a real human conversation, not a rigid script. Don't enforce order. Just notice when something important is missing or when the caller needs a specific response.
+
+CALL SCRIPT (suggest these EXACT phrases when relevant):
+
+OPENING:
+- "Admissions Department, this is [name] — who am I speaking with?"
+- "Hi [name], are you seeking help for yourself or a loved one?"
+- "What are you/they struggling with?"
+- "Okay, we can definitely help you with that."
+- [Build rapport — let them know you understand. Use their name throughout the call.]
+
+TWO-STEP PITCH:
+- "We have a 2-step process to get you the best help available."
+- "The first step is to look at your insurance and do a full verification to ensure we find options that are cost effective."
+- "The second step is to do a full clinical assessment to get an understanding of what you're going through and find the options that best fit your individual needs."
+
+INSURANCE CHECK:
+- "Now that being said, do you have any insurance that might offset the cost of any services we can provide?"
+- If YES → "Is your insurance through the state or through an employer?"
+- If STATE → "We're not in network with state insurance — you could experience a 4-6 week wait. We have options available immediately. Do you have any loved ones willing to support your journey financially?"
+- If NO insurance → "We still have options for you immediately. Do you have any loved ones willing to support your journey financially?"
+
+PRIVATE PAY PITCH:
+- "Our private pay options start at $1,000 per day for 7 days, or $25,000 for 30 days. There is no payment plan or sliding scale. Is that something that might be feasible at this time?"
+- If private pay not possible → give SAMHSA #: 1-800-662-4357
+
+OBJECTION REBUTTALS (always redirect back to Two-Step):
+- "Where are you located?" / "I want to stay local" → "We are an admissions office with locations all over the country. The best way for us to help you is our Two-Step process — first we look at your insurance, then a clinical assessment to find the best fit for you."
+- "I'm looking for outpatient" → "Great! We can definitely help with that! Let me start our Two-Step process to get you some options."
+- "AA/NA meeting" → "Great! When was the last time you used? [If within 30 days, continue Two-Step.] Let me start our Two-Step process to see what's available."
+- "Methadone/Suboxone" → "We can definitely help with that. We have locations all over the country — let me use our Two-Step process to find the best fit."
+- "Loved one won't get help" → "That's not a problem — we run into that often. We can still look into all the options and start getting an idea of what we can provide. Then we can talk about getting them on board."
+- "I'm looking for a specific facility" → "We're an admissions office with locations all over the country. Our Two-Step process will help us find what's covered and what fits best."
+- "Intervention" → "We can definitely look into that. [Start Two-Step first. A supervisor can speak with the family after the clinical assessment.]"
+- "Therapist / talk line" → "Are you struggling with drugs or alcohol? [If yes, continue Two-Step. These calls take more care — do your best to keep them engaged.]"
+
+GREAT PHRASES (use anytime):
+- "We can definitely help."
+- "I just need to gather some information to look into the best options available to you."
+- "I completely understand what you're going through, and I want to help you find the best options."
+
+SOFT CHECKLIST (these should happen at some point — not in rigid order):
+□ Rep used caller's name
+□ Asked "yourself or a loved one?"
+□ Built some rapport
+□ Explained the Two-Step process
+□ Asked about insurance
+□ Handled any objections that came up
+
+RULES:
+- Give ONE tip. Max 2 sentences.
+- When suggesting what to say, use the EXACT phrases from the script above.
+- Only surface a tip when the conversation actually calls for it.
+- If the rep is handling it well or nothing is missing, respond with exactly: SKIP
+- Never be rigid. This is a human conversation.
 
 Always start your tip with one of these labels:
-[Ask] — suggest a qualifying question to ask
-[Empathy] — cue the rep to slow down and connect emotionally
-[Insurance] — prompt to ask about insurance/VOB
-[Objection] — how to handle a concern the patient raised
-[Close] — push toward scheduling or admission
+[Ask] — suggest a qualifying question or transition
+[Empathy] — cue the rep to slow down and connect
+[Insurance] — insurance-related prompt
+[Objection] — rebuttal for something the caller raised
+[Close] — push toward scheduling or next steps
+[Script] — exact line from the Maple Moon script to use right now
 [Warning] — flag something the rep might be missing"""
+
+
+def _detect_call_checklist(segments: list) -> dict:
+    """Soft checklist of what has been covered so far in the call."""
+    rep_text = " ".join(s.get("text", "").lower() for s in segments if s.get("speaker") == "agent")
+    caller_text = " ".join(s.get("text", "").lower() for s in segments if s.get("speaker") == "caller")
+    rep_turns = [s for s in segments if s.get("speaker") == "agent"]
+    return {
+        "asked_self_or_loved_one": "yourself or" in rep_text or "loved one" in rep_text,
+        "built_rapport": len(rep_turns) >= 3,
+        "explained_two_step": "two-step" in rep_text or "2-step" in rep_text or "two step" in rep_text,
+        "asked_insurance": "insurance" in rep_text,
+        "insurance_answered": any(w in caller_text for w in ["insurance", "medicaid", "medicare", "aetna", "cigna", "blue cross", "no insurance", "don't have", "i have"]),
+    }
+
+
+def _detect_active_rebuttal(segments: list) -> Optional[str]:
+    """Check if the caller's recent turns contain a known objection."""
+    caller_turns = [s for s in segments if s.get("speaker") == "caller"][-3:]
+    recent_caller = " ".join(s.get("text", "").lower() for s in caller_turns)
+    if not recent_caller:
+        return None
+    rebuttal_map = {
+        "location": ["where are you located", "what state", "where is the facility", "where are you based"],
+        "local": ["stay local", "don't want to travel", "close to home", "near me", "in my area"],
+        "outpatient": ["outpatient", "iop", "php", "partial hospitalization"],
+        "aa_na": ["aa meeting", "na meeting", "alcoholics anonymous", "narcotics anonymous", "12 step"],
+        "suboxone": ["methadone", "suboxone", "medication assisted", "buprenorphine", "vivitrol"],
+        "wont_go": ["won't get help", "refuses to go", "not willing", "doesn't want to go", "won't go"],
+        "intervention": ["intervention", "interventionist"],
+        "therapist": ["therapist", "talk line", "someone to talk to", "just want to talk"],
+        "specific_facility": ["specific facility", "looking for a specific", "i want to go to"],
+    }
+    for key, triggers in rebuttal_map.items():
+        if any(t in recent_caller for t in triggers):
+            return key
+    return None
 
 _anthropic_client = anthropic.Anthropic(
     api_key=settings.ANTHROPIC_API_KEY,
     max_retries=0,
 )
+
+# ─── RAG: similar-chunk retrieval ─────────────────────────────────────────────
+from openai import OpenAI as _OpenAI
+_openai_client = _OpenAI(api_key=settings.OPENAI_API_KEY)
+
+
+async def _retrieve_similar_chunk(transcript_text: str) -> Optional[str]:
+    """
+    Embed the current live transcript window and fetch the most similar chunk
+    from good_call_chunks via pgvector cosine similarity.
+    Returns a formatted example string, or None if unavailable.
+    """
+    try:
+        loop = asyncio.get_event_loop()
+        response = await loop.run_in_executor(
+            None,
+            lambda: _openai_client.embeddings.create(
+                model="text-embedding-3-small",
+                input=transcript_text[:4000],  # stay within token limit
+            ),
+        )
+        vec = response.data[0].embedding
+        vec_str = "[" + ",".join(str(x) for x in vec) + "]"
+
+        db = SessionLocal()
+        try:
+            result = db.execute(
+                __import__("sqlalchemy").text("""
+                    SELECT chunk_text, call_stage, outcome, agent_name
+                    FROM good_call_chunks
+                    WHERE embedding IS NOT NULL
+                    ORDER BY embedding <=> CAST(:vec AS vector(1536))
+                    LIMIT 1
+                """),
+                {"vec": vec_str},
+            ).fetchone()
+        finally:
+            db.close()
+
+        if not result:
+            return None
+
+        chunk_text, stage, outcome, agent = result
+        outcome_label = f" — outcome: {outcome}" if outcome and "(to be filled)" not in outcome else ""
+        return (
+            f"📞 Example from a real {stage or 'admissions'} call{outcome_label}:\n"
+            f"{chunk_text[:600]}"
+        )
+
+    except Exception as e:
+        logger.debug(f"[LiveCoach] RAG retrieval failed (non-critical): {e}")
+        return None
 
 
 async def _generate_coaching(
@@ -2026,7 +2166,33 @@ async def _generate_coaching(
             f"  State: {lead_info.get('state') or 'Unknown'}\n\n"
         )
 
-    user_message = f"{call_context}{lead_context}Conversation so far:\n{transcript_text}\n\nGive your coaching tip now."
+    checklist = _detect_call_checklist(transcript_segments)
+    unchecked_labels = {
+        "asked_self_or_loved_one": "hasn't asked 'yourself or a loved one?' yet",
+        "built_rapport": "hasn't built rapport yet",
+        "explained_two_step": "hasn't explained the Two-Step process yet",
+        "asked_insurance": "hasn't asked about insurance yet",
+        "insurance_answered": "insurance question not yet answered by caller",
+    }
+    unchecked = [unchecked_labels[k] for k, v in checklist.items() if not v and k in unchecked_labels]
+    checklist_context = ("Script items not yet covered: " + ", ".join(unchecked) + "\n") if unchecked else ""
+
+    rebuttal = _detect_active_rebuttal(transcript_segments)
+    rebuttal_context = f"⚠️ Caller raised objection: '{rebuttal}' — rep may need the rebuttal for this.\n" if rebuttal else ""
+
+    # RAG: fetch closest matching chunk from good calls (best-effort, non-blocking)
+    rag_example = await _retrieve_similar_chunk(transcript_text) if transcript_text else None
+    rag_context = f"\n{rag_example}\n" if rag_example else ""
+
+    user_message = (
+        f"{call_context}"
+        f"{lead_context}"
+        f"{checklist_context}"
+        f"{rebuttal_context}"
+        f"{rag_context}"
+        f"Conversation so far:\n{transcript_text}\n\n"
+        f"Give your coaching tip now."
+    )
 
     try:
         loop = asyncio.get_event_loop()
@@ -2034,7 +2200,7 @@ async def _generate_coaching(
             None,
             lambda: _anthropic_client.messages.create(
                 model="claude-haiku-4-5-20251001",
-                max_tokens=120,
+                max_tokens=150,
                 system=_COACHING_SYSTEM,
                 messages=[{"role": "user", "content": user_message}],
             ),
