@@ -1,9 +1,11 @@
 # Meta App Review Screencast Plan
 
 ## Goal
-Record **one screencast** that covers all six permissions needed for Advanced Access:
+Record **one screencast** that covers all eight permissions needed for Advanced Access:
 - `pages_read_engagement`
 - `pages_manage_metadata`
+- `pages_manage_ads`
+- `pages_show_list`
 - `leads_retrieval`
 - `ads_read`
 - `ads_management`
@@ -12,8 +14,8 @@ Record **one screencast** that covers all six permissions needed for Advanced Ac
 Submit to Meta App Review so any external tenant can connect via OAuth (not just app testers), and so webhook delivery (leadgen events) works reliably in production.
 
 ## App Details
-- **App ID**: `1590484125710545`
-- **App Name**: ClarionDB
+- **App ID**: `939439972419910`
+- **App Name**: ClarionLabs.AI
 - **App Type**: Business (Facebook Login for Business)
 
 ---
@@ -26,7 +28,7 @@ Submit to Meta App Review so any external tenant can connect via OAuth (not just
 | Audio | **No audio** — reviewers won't listen to it |
 | Language | English UI |
 | Format | MP4 (use OBS, Camtasia, Snagit, or similar) |
-| Length | Aim for 4-6 minutes (6 permissions need slightly more time) |
+| Length | Aim for 5-7 minutes (8 permissions need slightly more time) |
 | Captions | Add text annotations/captions to explain what's happening |
 
 ---
@@ -65,12 +67,12 @@ Before recording, verify:
 4. **Caption**: "The user clicks Connect to authorize ClarionLabs.ai to access their Meta Ads and Pages data via OAuth."
 5. The browser redirects to Facebook's login/authorization page
 6. Show the **permission consent screen** — it will display all scopes being requested
-7. **Caption**: "The app requests ads_read, ads_management, business_management, pages_read_engagement, pages_manage_metadata, and leads_retrieval permissions to sync campaign data, page insights, and lead form submissions."
+7. **Caption**: "The app requests ads_read, ads_management, business_management, pages_read_engagement, pages_manage_metadata, pages_manage_ads, pages_show_list, and leads_retrieval permissions to sync campaign data, page insights, and lead form submissions."
 8. Authorize the app
 
-### Scene 3: Account & Page Selection — `business_management`, `pages_manage_metadata` (45 sec)
+### Scene 3: Account & Page Selection — `business_management`, `pages_show_list`, `pages_manage_metadata` (45 sec)
 **What to show**: Selecting which ad account(s) and page(s) to connect
-**Permissions demonstrated**: `business_management`, `pages_manage_metadata`
+**Permissions demonstrated**: `business_management`, `pages_show_list`, `pages_manage_metadata`
 
 1. After OAuth callback, the app redirects to the **account selection page** (`/saas/meta-accounts`)
 2. Show the list of ad accounts discovered (these come from `business_management` — accessing business assets)
@@ -78,7 +80,7 @@ Before recording, verify:
 4. Select an ad account and confirm
 5. Navigate to the **page selection** step (or show it as part of the same flow)
 6. Show the list of Facebook Pages available for connection
-7. **Caption**: "pages_manage_metadata allows the app to subscribe the selected pages to leadgen webhooks, so new leads are delivered in real-time. The user selects which pages to connect."
+7. **Caption**: "pages_show_list allows the app to list all Facebook Pages the user manages. pages_manage_metadata allows the app to subscribe the selected pages to leadgen webhooks, so new leads are delivered in real-time."
 8. Select a page (e.g., Flagler Health & Wellness) and confirm
 9. Show the confirmation that the page is now subscribed for lead notifications
 
@@ -102,13 +104,13 @@ Before recording, verify:
 3. **Caption**: "pages_read_engagement allows the app to read page metadata and engagement data. This is used to display connected page information and verify page identity during the connection flow."
 4. Show the connected pages list with page details
 
-### Scene 6: Lead Sync & Retrieval — `leads_retrieval`, `ads_management` (60 sec)
+### Scene 6: Lead Sync & Retrieval — `leads_retrieval`, `ads_management`, `pages_manage_ads` (60 sec)
 **What to show**: Lead forms, synced leads, and real-time lead delivery
-**Permissions demonstrated**: `leads_retrieval`, `ads_management`
+**Permissions demonstrated**: `leads_retrieval`, `ads_management`, `pages_manage_ads`
 
 1. Navigate to the **Meta Leads** page that shows leads synced from lead forms
 2. Show the list of lead forms discovered across connected pages
-3. **Caption**: "ads_management enables access to lead ad form structure. leads_retrieval allows the app to read the actual lead data submitted through those forms — name, phone, email, and form responses."
+3. **Caption**: "pages_manage_ads and ads_management enable access to lead ad forms on connected pages. leads_retrieval allows the app to read the actual lead data submitted through those forms — name, phone, email, and form responses."
 4. Show leads that have been synced with their field data (name, phone, etc.)
 5. Show lead detail view with the full form submission data
 6. **Caption**: "Leads are synced both via real-time webhook delivery (using the leadgen subscription from pages_manage_metadata) and periodic polling (using leads_retrieval). This ensures no leads are missed."
@@ -138,11 +140,13 @@ Before recording, verify:
 | Permission | Primary Scene(s) | What to Show |
 |---|---|---|
 | `business_management` | Scene 2, 3 | OAuth consent screen, ad account discovery |
+| `pages_show_list` | Scene 3 | Listing Facebook Pages the user manages |
 | `pages_manage_metadata` | Scene 3 | Page selection, webhook subscription confirmation |
 | `ads_read` | Scene 4 | Campaign/ad set/ad data, performance metrics |
 | `pages_read_engagement` | Scene 5 | Connected page details, page metadata |
 | `leads_retrieval` | Scene 6 | Lead data from forms (name, phone, email) |
 | `ads_management` | Scene 6 | Lead form structure, form discovery |
+| `pages_manage_ads` | Scene 6 | Access to lead ad forms on connected pages |
 
 ---
 
@@ -153,6 +157,12 @@ Before recording, verify:
 
 ### `pages_manage_metadata` — Description
 > ClarionLabs.ai uses pages_manage_metadata to subscribe our clients' Facebook Pages to leadgen webhooks during the onboarding flow. When a client connects a page, we call the subscribed_apps API to register for real-time lead notifications — so when a potential patient submits a lead form on Facebook, our platform receives the event instantly and routes it to the client's CRM and auto-dialer for immediate follow-up. We do not modify any page content, settings, or metadata — our use is limited to managing webhook subscriptions for lead delivery. Without pages_manage_metadata, we would be unable to receive real-time lead notifications and would have to rely solely on delayed polling.
+
+### `pages_manage_ads` — Description
+> ClarionLabs.ai uses pages_manage_ads to access lead ad forms associated with our clients' Facebook Pages. When a client connects a page, we use this permission to discover and read leadgen forms attached to that page — including form names, field configurations, and submission endpoints. This is essential for our lead sync pipeline, which maps form fields to our CRM schema and retrieves submitted leads for immediate follow-up by the client's admissions team. We do not create, modify, or delete any ads — our access is read-only for lead form discovery on connected pages. Without pages_manage_ads, we would be unable to discover lead forms on connected pages or sync lead submissions.
+
+### `pages_show_list` — Description
+> ClarionLabs.ai uses pages_show_list to retrieve the list of Facebook Pages managed by our clients during the OAuth onboarding flow. After a user authenticates, we call the /me/accounts endpoint to display all pages they manage, allowing them to select which page(s) to connect to our platform for lead form syncing and webhook subscriptions. This is a prerequisite step before we can subscribe pages to leadgen webhooks or access lead forms. Without pages_show_list, we would be unable to present the user with their available pages during the connection flow.
 
 ### `leads_retrieval` — Description
 > ClarionLabs.ai uses leads_retrieval to read lead data submitted through our clients' Meta Lead Ad forms. When a potential patient fills out a lead form on Facebook or Instagram, we retrieve the submitted field data (name, phone number, email, and custom form responses) and sync it into our integrated CRM and auto-dialer system. This enables our clients' admissions teams to contact leads within minutes of submission — which is critical in behavioral health where timely outreach significantly impacts patient outcomes. Without leads_retrieval, we would be unable to access the actual lead submission data from Meta's lead forms.
@@ -186,7 +196,7 @@ Before recording, verify:
 
 - Expect review within **1-7 business days**
 - If rejected, Meta provides specific feedback on what to fix
-- Once approved, all six permissions get Advanced Access and any Meta user can connect via OAuth
+- Once approved, all eight permissions get Advanced Access and any Meta user can connect via OAuth
 - **Critical**: Advanced Access on `leads_retrieval` is likely required for Meta to deliver leadgen webhook events to our endpoint — this is the primary motivation for this submission
 - Apps with Advanced Access require **Ongoing Review** (annual), but Facebook Login for Business apps have reduced compliance requirements
 
