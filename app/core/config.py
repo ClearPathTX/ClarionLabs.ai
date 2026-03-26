@@ -281,7 +281,7 @@ class Settings(BaseSettings):
     # Scopes for Meta Ads API access + lead retrieval
     META_OAUTH_SCOPES: str = os.getenv(
         "META_OAUTH_SCOPES",
-        "ads_read,ads_management,business_management,leads_retrieval,pages_read_engagement,pages_manage_metadata"
+        "ads_read,ads_management,business_management,leads_retrieval,pages_read_engagement,pages_manage_metadata,pages_manage_ads,pages_show_list"
     )
     # Webhook verify token for Meta leadgen subscriptions
     META_WEBHOOK_VERIFY_TOKEN: Optional[str] = os.getenv("META_WEBHOOK_VERIFY_TOKEN")
