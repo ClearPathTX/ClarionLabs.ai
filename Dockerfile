@@ -53,6 +53,7 @@ COPY ./app ./app
 COPY ./alembic ./alembic
 COPY ./alembic.ini ./alembic.ini
 COPY ./scripts ./scripts
+RUN sed -i 's/\r$//' scripts/*.sh
 COPY ./migrations ./migrations
 COPY ./area_code_to_state_mapping.py ./area_code_to_state_mapping.py
 
