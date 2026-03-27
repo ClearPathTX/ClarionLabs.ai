@@ -147,6 +147,7 @@ export const LiveCallCoach = () => {
   const audioStreamRef = useRef<MediaStream | null>(null)
   const stopAudioRef = useRef<(() => void) | null>(null)
   const currentCallIdRef = useRef<string | null>(null)
+  const recentlyEndedCallIdRef = useRef<string | null>(null)
 
   // Audio capture — caller (system audio via getDisplayMedia)
   const callerAudioStreamRef = useRef<MediaStream | null>(null)
@@ -505,6 +506,14 @@ export const LiveCallCoach = () => {
       const callId = msg.ctm_call_id as string
       const callerNumber = msg.caller_number as string
 
+      // Ignore stale call_started for a call we just ended. Happens when request_status
+      // races with the backend's call-end cleanup — the ended call is still in _active_calls
+      // on the backend and gets re-sent, bouncing the UI back to live state.
+      if (recentlyEndedCallIdRef.current === callId) {
+        console.log(`[LiveCoach] Ignoring call_started for recently ended call ${callId}`)
+        return
+      }
+
       // Dedup: ref is set synchronously on first call_started, so any duplicate
       // (from both webhook + poller firing, or WS reconnect catch-up) is caught here
       // before appState has re-rendered to 'live'. Never wipe an in-progress transcript.
@@ -534,6 +543,7 @@ export const LiveCallCoach = () => {
         console.log(`[LiveCoach] Ignoring call_ended for ${msg.ctm_call_id} — current call is ${currentCallIdRef.current}`)
         return
       }
+      recentlyEndedCallIdRef.current = currentCallIdRef.current
       setEndedDuration(msg.duration_seconds as number || callDuration)
       setAppState('ended')
       stopMicCapture()
@@ -989,10 +999,13 @@ export const LiveCallCoach = () => {
               stopCallerCapture()
               setCallerMicError(null)
               // Ask backend if a new call is already active — handles race where
-              // call_started fired while rep was on the ended screen
+              // call_started fired while rep was on the ended screen.
+              // Clear recentlyEndedCallIdRef after 5s so a genuinely new call on
+              // the same CTM id (rare) won't be silently blocked.
               if (wsRef.current?.readyState === WebSocket.OPEN) {
                 wsRef.current.send(JSON.stringify({ type: 'request_status' }))
               }
+              setTimeout(() => { recentlyEndedCallIdRef.current = null }, 5000)
             }}
             className="mt-2 px-6 py-2.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg text-sm font-medium transition-colors"
           >
