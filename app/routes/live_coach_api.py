@@ -18,10 +18,10 @@ Configure in CTM:
   - Call Setting → post_back_url: https://api.clarionlabs.ai/live-coach/webhook/transcription?secret=<CTM_WEBHOOK_SECRET>
   - Call Setting → Transcribe conversations: ON
 
-Polling fallback (when webhooks not configured):
+Polling (when webhooks not configured):
   - If CTM agent_id is resolved at WS connect: polls /calls?agent_id=X every 15s
-  - If CTM agent_id is NOT resolved: polls all in-progress calls every 15s, assigns any
-    unowned call to the connected rep. Works for single-rep setups without CTM email match.
+  - If CTM agent_id is NOT resolved (email mismatch): call detection is disabled.
+    Rep sees an error on the idle screen. No fallback account-wide polling.
 
 Testing without a live call:
   - Send {"type": "manual_call_start", "caller_number": "<optional>"} over WS
@@ -870,7 +870,7 @@ async def live_coach_ws(websocket: WebSocket):
     else:
         logger.warning(
             f"[LiveCoach] Rep {user_id} ({email}) not found in CTM after 3 attempts — "
-            f"falling back to account-wide call polling"
+            f"call detection disabled (email mismatch between ClarionLabs and CTM)"
         )
 
     # Catch up: send any active calls already in progress for this rep.
@@ -886,13 +886,13 @@ async def live_coach_ws(websocket: WebSocket):
                 "started_at": state.get("started_at"),
             })
 
-    # Start polling CTM for this rep's active calls.
-    # With agent_id: targeted poll (filtered to this rep's calls).
-    # Without agent_id: account-wide fallback poll (assigns any unowned call to this rep).
+    # Only poll if agent_id was resolved. If not, the rep's ClarionLabs email does not
+    # match their CTM email — call detection is disabled rather than falling back to
+    # account-wide polling, which would risk routing another rep's call to this user.
     if ctm_agent_id:
         poll_task = asyncio.create_task(_poll_rep_calls(user_id, ctm_agent_id))
     else:
-        poll_task = asyncio.create_task(_poll_all_active_calls(user_id))
+        poll_task = None
 
     # Subscribe to this rep's Redis pub/sub channel so events from any ECS task are delivered
     pubsub_task = asyncio.create_task(_ws_pubsub_task(user_id, websocket))
@@ -903,8 +903,8 @@ async def live_coach_ws(websocket: WebSocket):
             "rep_id": user_id,
             "ctm_agent_id": ctm_agent_id,
             "ctm_agent_resolved": ctm_agent_id is not None,
-            "polling_active": True,
-            "polling_mode": "targeted" if ctm_agent_id else "fallback",
+            "polling_active": ctm_agent_id is not None,
+            "polling_mode": "targeted" if ctm_agent_id else "disabled",
         })
         # Deliver any post-call coaching cards stored while the rep was away
         await _deliver_pending_coaching(user_id, websocket)

@@ -713,20 +713,20 @@ export const LiveCallCoach = () => {
               <div className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border ${
                 ctmAgentResolved
                   ? 'bg-green-500/10 text-green-400 border-green-500/30'
-                  : 'bg-yellow-500/10 text-yellow-400 border-yellow-500/30'
+                  : 'bg-red-500/10 text-red-400 border-red-500/30'
               }`}>
                 <Phone className="w-4 h-4 shrink-0" />
                 <span>
                   {ctmAgentResolved
                     ? 'CTM agent linked · calls will be auto-detected'
-                    : 'CTM agent not matched — account-wide polling active'
+                    : 'CTM email mismatch — call detection disabled. Contact your admin.'
                   }
                 </span>
               </div>
             )}
           </div>
 
-          {wsConnected && (
+          {wsConnected && ctmAgentResolved && (
             <div className="flex flex-col items-center gap-1.5">
               <p className="text-xs text-gray-600">Need to test transcription?</p>
               <button
