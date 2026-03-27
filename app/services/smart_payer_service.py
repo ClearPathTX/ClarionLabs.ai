@@ -325,7 +325,7 @@ class SmartPayerService:
 
         params = {
             "query": query,
-            "pageSize": min(limit, 100),
+            "pageSize": max(10, min(limit, 100)),  # Stedi requires pageSize >= 10
             "eligibilityCheck": "SUPPORTED",  # Only return payers that support eligibility
         }
 
@@ -501,7 +501,7 @@ class SmartPayerService:
         else:
             params = {
                 "query": query,
-                "pageSize": min(limit, 100),
+                "pageSize": max(10, min(limit, 100)),  # Stedi requires pageSize >= 10
                 "eligibilityCheck": "SUPPORTED",
             }
 
@@ -566,19 +566,34 @@ class SmartPayerService:
         These are hardcoded with known Stedi IDs from their documentation.
         """
         fallback_payers = [
-            # Major national payers with known Stedi IDs
-            PayerInfo(id="SKDLN", name="Aetna", states=[], supports_eligibility=True),
-            PayerInfo(id="CTTGH", name="Cigna", states=[], supports_eligibility=True),
-            PayerInfo(id="EMFYE", name="UnitedHealthcare", states=[], supports_eligibility=True),
-            PayerInfo(id="ZCJQD", name="Humana", states=[], supports_eligibility=True),
-            # BCBS by state
+            # Major national payers — verified Stedi trading partner IDs
+            PayerInfo(id="HPQRS", name="Aetna", states=[], supports_eligibility=True),
+            PayerInfo(id="HGJLR", name="Cigna", states=[], supports_eligibility=True),
+            PayerInfo(id="KMQTZ", name="UnitedHealthcare", states=[], supports_eligibility=True),
+            PayerInfo(id="UYORK", name="Humana", states=[], supports_eligibility=True),
+            PayerInfo(id="UWTOI", name="UMR (UnitedHealthcare)", states=[], supports_eligibility=True),
+            PayerInfo(id="PHRMB", name="Health Net", states=[], supports_eligibility=True),
+            # BCBS by state — verified Stedi trading partner IDs
             PayerInfo(id="QDTRP", name="Blue Cross Blue Shield of Texas", states=["TX"], supports_eligibility=True),
             PayerInfo(id="DTQAZ", name="Blue Cross Blue Shield of Illinois", states=["IL"], supports_eligibility=True),
             PayerInfo(id="UPICO", name="Blue Cross Blue Shield of North Carolina", states=["NC"], supports_eligibility=True),
-            PayerInfo(id="BCBSF", name="Florida Blue (Blue Cross Blue Shield of Florida)", states=["FL"], supports_eligibility=True),
-            PayerInfo(id="BCBCA", name="Blue Shield of California", states=["CA"], supports_eligibility=True),
-            PayerInfo(id="BCBMA", name="Blue Cross Blue Shield of Massachusetts", states=["MA"], supports_eligibility=True),
-            PayerInfo(id="BCBGA", name="Blue Cross Blue Shield of Georgia", states=["GA"], supports_eligibility=True),
+            PayerInfo(id="ULXRI", name="Florida Blue (Blue Cross Blue Shield of Florida)", states=["FL"], supports_eligibility=True),
+            PayerInfo(id="TAUOB", name="Blue Shield of California", states=["CA"], supports_eligibility=True),
+            PayerInfo(id="LAESW", name="Anthem Blue Cross of California", states=["CA"], supports_eligibility=True),
+            PayerInfo(id="EWDCI", name="Blue Cross Blue Shield of Massachusetts", states=["MA"], supports_eligibility=True),
+            PayerInfo(id="VDCLI", name="Blue Cross Blue Shield of Georgia", states=["GA"], supports_eligibility=True),
+            PayerInfo(id="SPWHX", name="Blue Cross Blue Shield of Michigan", states=["MI"], supports_eligibility=True),
+            PayerInfo(id="DCIYM", name="Blue Cross Blue Shield of Alabama", states=["AL"], supports_eligibility=True),
+            PayerInfo(id="NYNYD", name="Blue Cross Blue Shield of South Carolina", states=["SC"], supports_eligibility=True),
+            PayerInfo(id="AGBDX", name="Blue Cross Blue Shield of Mississippi", states=["MS"], supports_eligibility=True),
+            PayerInfo(id="SRICT", name="Highmark Blue Cross Blue Shield", states=["PA"], supports_eligibility=True),
+            PayerInfo(id="DACBS", name="Independence Blue Cross", states=["PA"], supports_eligibility=True),
+            PayerInfo(id="OUVRH", name="CareFirst BlueCross BlueShield", states=["MD", "DC"], supports_eligibility=True),
+            PayerInfo(id="OLQXL", name="Empire BlueCross BlueShield", states=["NY"], supports_eligibility=True),
+            PayerInfo(id="PYJGI", name="Wellmark Blue Cross Blue Shield", states=["IA", "SD"], supports_eligibility=True),
+            PayerInfo(id="HAOYV", name="Blue Cross of Idaho", states=["ID"], supports_eligibility=True),
+            PayerInfo(id="LSJBA", name="Regence BlueCross BlueShield", states=["OR", "WA"], supports_eligibility=True),
+            PayerInfo(id="BSNZF", name="Premera Blue Cross", states=["WA", "AK"], supports_eligibility=True),
         ]
 
         query_lower = query.lower()
@@ -589,7 +604,8 @@ class SmartPayerService:
             # Prioritize state-specific payers
             filtered.sort(key=lambda p: 0 if state_upper in p.states else 1)
 
-        return filtered if filtered else fallback_payers
+        # Never return unrelated payers when no name matches — caller must handle empty list
+        return filtered
 
     def get_all_payers(self, limit: int = 50) -> List[PayerInfo]:
         """
