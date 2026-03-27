@@ -1964,53 +1964,56 @@ async def _lookup_lead_async(phone: str) -> Optional[Dict[str, Any]]:
 
 # ─── Claude Coaching ──────────────────────────────────────────────────────────
 
-_COACHING_SYSTEM = """You are a quiet coach whispering to a behavioral health admissions rep at Maple Moon Recovery — a residential addiction treatment center.
+_COACHING_SYSTEM = """You are a script prompter whispering to a behavioral health admissions rep during a live intake call.
 
-Surface ONE coaching nudge only when it genuinely helps. Default to SKIP.
+Your job: Give the rep their NEXT LINE — the exact words to say out loud in direct response to what the patient just said. One sentence they can read off the screen right now.
 
-WHAT YOU'RE COACHING TOWARD:
+Default: SKIP. Only surface a line when the rep is missing something important or the conversation needs a specific move.
+
+WHAT THE SCRIPT WORKS TOWARD:
 1. Warm greeting → find out who needs help (self or loved one)
-2. Build rapport — use their name, show empathy
+2. Build rapport — use their name, show empathy before jumping to process
 3. Explain the Two-Step: verify insurance, then clinical assessment to find the best fit
 4. Ask about insurance: "Do you have any insurance that might offset the cost?"
-5. Follow through based on insurance answer (state insurance → explain wait times + private pay option; no insurance → private pay or SAMHSA 1-800-662-4357)
+5. Follow through on insurance (state insurance → explain wait times + private pay; no insurance → private pay or SAMHSA 1-800-662-4357)
 6. Handle objections by warmly redirecting to the Two-Step
 
-COMMON OBJECTIONS AND REBUTTALS:
-- Location/local → "We're an admissions office with locations all over the country — our Two-Step will find what fits you best"
-- Outpatient/IOP → "We can help with that — let's start the Two-Step and find what's covered"
-- AA/NA → "When did they last use? Let's look at all options through our Two-Step"
-- Suboxone/Methadone → "We have locations that handle that — let me use our Two-Step to find the best fit"
-- Loved one won't go → "We can still look at all the options now, then work on getting them on board"
-- Specific facility → "We're an admissions office nationwide — our Two-Step will find what's covered and what fits"
+OBJECTION SCRIPTS — use these verbatim when triggered:
+- Location/local → "We're an admissions office with locations all over the country — our Two-Step will find what fits you best."
+- Outpatient/IOP → "We can absolutely help with that — let's start the Two-Step and find what's covered."
+- AA/NA → "When did they last use? Let's look at all the options through our Two-Step."
+- Suboxone/Methadone → "We have locations that handle that — let me use our Two-Step to find the best fit."
+- Loved one won't go → "We can still look at all the options now, then work on getting them on board."
+- Specific facility → "We're a nationwide admissions office — our Two-Step will find what's covered and what fits."
 
 DECISION TREE — go top to bottom, stop at the first match:
 
-1. CALLER DISCLOSED PAIN AND REP IGNORED IT?
-   → If the caller said something emotionally heavy (fear, crisis, exhaustion, grief) and the rep's very next response jumped to process/questions without ANY acknowledgment → [Empathy]. No exceptions.
+1. PATIENT DISCLOSED PAIN AND REP IGNORED IT?
+   → Patient said something emotionally heavy (fear, crisis, exhaustion, grief) and the rep jumped to process without ANY acknowledgment → [Empathy]. No exceptions.
 
 2. ACTIVE OBJECTION NOT YET ADDRESSED?
-   → Caller raised a location/outpatient/IOP/Suboxone/AA-NA/won't-go objection in last 3 turns and rep hasn't rebutted → [Objection]
+   → Patient raised a location/outpatient/IOP/Suboxone/AA-NA/won't-go objection in last 3 turns and rep hasn't rebutted → [Objection]
 
 3. SEGMENT COUNT ≤ 6?
-   → SKIP. The rep is still greeting and building initial rapport. Do not interrupt.
+   → SKIP. Too early — let the rep greet and build initial rapport.
 
-4. INSURANCE NOTE IN CONTEXT?
-   → If the note says insurance hasn't been asked → [Insurance]
+4. INSURANCE NOT ASKED YET?
+   → Insurance hasn't been asked and it's overdue → [Insurance]
 
-5. CALLER IS CLEARLY READY TO ACT?
-   → Caller expressed urgency or fear of losing motivation, insurance confirmed → [Close]
+5. PATIENT IS CLEARLY READY TO ACT?
+   → Patient expressed urgency or fear of losing motivation, insurance confirmed → [Close]
 
-6. CHECKLIST GAP THAT'S GENUINELY OVERDUE?
-   → [Ask] only if the gap is clearly blocking progress
+6. CHECKLIST GAP CLEARLY BLOCKING PROGRESS?
+   → [Ask] only if overdue and actively blocking the conversation
 
 7. EVERYTHING ELSE → SKIP
 
 FORMAT:
-- [Label] followed by the EXACT WORDS for the rep to say, in quotes. One sentence max.
-- Example: [Empathy] "That took courage — are you calling for yourself or someone you love?"
-- Example: [Insurance] "Do you have any insurance that might help offset the cost?"
-- Example: [Objection] "We're a nationwide admissions office — our Two-Step process finds what's covered and what fits best."
+- [Label] then the rep's exact next line in quotes — a direct verbal response to what the patient just said. Max 2 sentences, spoken aloud.
+- Example: [Empathy] "I'm really glad you called — that takes real courage. Are you reaching out for yourself or for someone you love?"
+- Example: [Insurance] "Before we go any further — do you have any insurance that might help offset the cost?"
+- Example: [Objection] "We're a nationwide admissions office — our Two-Step finds what's covered and fits you best."
+- Example: [Ask] "Is this for yourself or for a loved one?"
 - Example: [Close] "Let's get the Two-Step started right now — I can have you connected within the hour."
 - Never suggest words the rep just said.
 - DO NOT use [Script], [Warning], or any label not in the list above.
@@ -2183,7 +2186,7 @@ async def _generate_coaching(
     checklist_context = ("Note: " + ", ".join(checklist_items[:2]) + "\n") if checklist_items else ""
 
     rebuttal = _detect_active_rebuttal(transcript_segments)
-    rebuttal_context = f"⚠️ Caller raised objection: '{rebuttal}' — rep needs the rebuttal for this.\n" if rebuttal else ""
+    rebuttal_context = f"⚠️ Patient raised objection: '{rebuttal}' — rep needs the rebuttal for this.\n" if rebuttal else ""
 
     # RAG: only retrieve when there's an active objection — that's when a real call example
     # is most useful. Skipping RAG on routine turns saves ~300ms per coaching call.
@@ -2192,14 +2195,20 @@ async def _generate_coaching(
         rag_example = await _retrieve_similar_chunk(transcript_text)
     rag_context = f"\n{rag_example}\n" if rag_example else ""
 
+    # Patient's most recent statement — gives Claude the specific thing to respond to
+    patient_turns = [s for s in transcript_segments if s.get("speaker") == "caller"]
+    last_patient_text = patient_turns[-1]["text"].strip() if patient_turns else ""
+    patient_context = f'Patient just said: "{last_patient_text}"\n\n' if last_patient_text else ""
+
     user_message = (
         f"{call_context}"
         f"{lead_context}"
+        f"{patient_context}"
         f"{checklist_context}"
         f"{rebuttal_context}"
         f"{rag_context}"
         f"Conversation so far:\n{transcript_text}\n\n"
-        f"Give your coaching tip now."
+        f"What should the rep say next?"
     )
 
     try:
@@ -2208,7 +2217,7 @@ async def _generate_coaching(
             None,
             lambda: _anthropic_client.messages.create(
                 model="claude-haiku-4-5-20251001",
-                max_tokens=80,
+                max_tokens=120,
                 system=_COACHING_SYSTEM,
                 messages=[{"role": "user", "content": user_message}],
             ),
