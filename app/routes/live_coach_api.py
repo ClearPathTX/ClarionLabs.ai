@@ -290,7 +290,7 @@ _active_caller_sessions: Dict[str, "RealtimeSession"] = {}
 
 _OPENAI_REALTIME_URL = f"wss://api.openai.com/v1/realtime?model={settings.OPENAI_REALTIME_MODEL}"
 _AUDIO_QUEUE_MAX = 500  # Max buffered chunks before OpenAI WS connects (~100s of audio)
-_COACHING_MIN_INTERVAL = 4  # Minimum seconds between Claude coaching calls per active call
+_COACHING_MIN_INTERVAL = 2  # Minimum seconds between Claude coaching calls per active call
 
 
 class RealtimeSession:
@@ -343,7 +343,7 @@ class RealtimeSession:
                     "session": {
                         "modalities": ["text"],
                         "input_audio_format": "pcm16",
-                        "input_audio_transcription": {"model": "gpt-4o-transcribe"},
+                        "input_audio_transcription": {"model": "gpt-4o-transcribe", "language": "en"},
                         "instructions": "Transcribe only. Do not generate any response text.",
                         "turn_detection": {
                             "type": "server_vad",
@@ -2144,7 +2144,7 @@ async def _generate_coaching(
             ),
         )
         text = response.content[0].text.strip()
-        return None if text == "SKIP" or not text else text
+        return None if not text or text.upper().startswith("SKIP") else text
 
     except Exception as e:
         logger.error(f"[LiveCoach] Claude error: {e}")

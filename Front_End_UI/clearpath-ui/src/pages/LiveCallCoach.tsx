@@ -87,9 +87,10 @@ function parseLabel(suggestion: string): { label: string; color: string; body: s
 }
 
 function formatDuration(seconds: number): string {
-  const m = Math.floor(seconds / 60)
-  const s = seconds % 60
-  return `${m}:${s.toString().padStart(2, '0')}`
+  const s = Math.max(0, seconds)
+  const m = Math.floor(s / 60)
+  const sec = s % 60
+  return `${m}:${sec.toString().padStart(2, '0')}`
 }
 
 function formatTime(iso: string): string {
@@ -524,7 +525,7 @@ export const LiveCallCoach = () => {
 
       currentCallIdRef.current = callId
       setCurrentLead((msg.lead as LeadInfo) || { name: 'Unknown Caller', phone: callerNumber })
-      setCallStartTime(msg.started_at ? new Date(msg.started_at as string) : new Date())
+      setCallStartTime(msg.started_at ? new Date((msg.started_at as string).replace(/Z?$/, 'Z')) : new Date())
       setCallDuration(0)
       setCoachingCards([])
       setDisplayedCard(null)
@@ -641,7 +642,11 @@ export const LiveCallCoach = () => {
         label,
         color,
       }
-      setCoachingCards(prev => [...prev.slice(-19), card])
+      setCoachingCards(prev => {
+        const last = prev[prev.length - 1]
+        if (last && last.suggestion === card.suggestion) return prev
+        return [...prev.slice(-19), card]
+      })
     }
   }
 
