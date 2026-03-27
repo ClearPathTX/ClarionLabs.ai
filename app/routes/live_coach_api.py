@@ -1007,8 +1007,10 @@ async def live_coach_ws(websocket: WebSocket):
                             })
                             logger.info(f"[LiveCoach] Sent status resync call_started for {active_call_id} to rep {user_id}")
                             break
-                elif msg.get("type") == "manual_call_end":
-                    # End a manual test call
+                elif msg.get("type") in ("end_call", "manual_call_end"):
+                    # Rep clicked Hang Up — end the coaching session locally.
+                    # Does NOT hang up the actual CTM phone line (rep controls that via
+                    # the CTM softphone). Stops transcription, fires call_ended to the UI.
                     call_id = msg.get("call_id", "")
                     if call_id and call_id in _active_calls:
                         call_state = _active_calls.pop(call_id, {})
@@ -1026,7 +1028,7 @@ async def live_coach_ws(websocket: WebSocket):
                             "duration_seconds": duration,
                             "total_segments": len(call_state.get("transcript_segments", [])),
                         })
-                        logger.info(f"[LiveCoach] Manual test call ended: {call_id} for rep {user_id}")
+                        logger.info(f"[LiveCoach] Rep {user_id} ended coaching session for call {call_id} ({duration}s)")
             except json.JSONDecodeError:
                 pass
     except WebSocketDisconnect:
@@ -1066,9 +1068,21 @@ async def _poll_rep_calls(rep_id: int, ctm_agent_id: str):
                     calls = resp.json().get("calls", [])
 
                 active_ids = set()
+                now_utc = datetime.utcnow()
                 for call in calls:
                     if call.get("status") != "in progress":
                         continue
+                    # Skip zombie calls — CTM occasionally leaves calls stuck in "in progress"
+                    # for hours after they ended. Ignore any call older than 4 hours.
+                    raw_ts = call.get("created_at") or call.get("start_time") or ""
+                    if raw_ts:
+                        try:
+                            call_age = (now_utc - datetime.fromisoformat(raw_ts.replace("Z", "+00:00").replace("+00:00", ""))).total_seconds()
+                            if call_age > 14400:  # 4 hours
+                                logger.debug(f"[LiveCoach] Skipping zombie call {call.get('id')} — {int(call_age/3600)}h old")
+                                continue
+                        except Exception:
+                            pass
                     # Only skip if CTM has explicitly assigned the call to a DIFFERENT agent.
                     # If agent_id is empty the call is still connecting — include it.
                     call_agent_id = call.get("agent_id") or ""
@@ -1178,9 +1192,20 @@ async def _poll_all_active_calls(rep_id: int):
                     calls = resp.json().get("calls", [])
 
                 active_ids = set()
+                now_utc = datetime.utcnow()
                 for call in calls:
                     if call.get("status") != "in progress":
                         continue
+                    # Skip zombie calls older than 4 hours
+                    raw_ts = call.get("created_at") or call.get("start_time") or ""
+                    if raw_ts:
+                        try:
+                            call_age = (now_utc - datetime.fromisoformat(raw_ts.replace("Z", "+00:00").replace("+00:00", ""))).total_seconds()
+                            if call_age > 14400:
+                                logger.debug(f"[LiveCoach] Skipping zombie call {call.get('id')} — {int(call_age/3600)}h old")
+                                continue
+                        except Exception:
+                            pass
                     call_id = str(call["id"])
                     active_ids.add(call_id)
 
@@ -2045,13 +2070,14 @@ COACHING RULES:
 - If it's early in the call (fewer than 4 exchanges), only coach on missed empathy or rapport.
 - Never tell the rep to say something they just said. Read the full conversation.
 
-Start your tip with one label on the same line:
+Start your tip with ONE of these exact labels on the same line — no other labels allowed:
 [Ask] — a specific question the rep should ask right now
 [Empathy] — slow down and connect with the caller's emotion
 [Insurance] — time to ask about or follow up on insurance
 [Objection] — specific rebuttal for what the caller just raised
 [Close] — move toward scheduling or next steps
 
+DO NOT use [Script], [Warning], or any other label not listed above.
 If nothing is needed: respond with exactly SKIP"""
 
 

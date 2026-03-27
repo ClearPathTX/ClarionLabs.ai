@@ -804,17 +804,17 @@ export const LiveCallCoach = () => {
                 <Clock className="w-3.5 h-3.5" />
                 <span className="font-mono text-white text-sm">{formatDuration(callDuration)}</span>
               </div>
-              {isTestCall && (
-                <button
-                  onClick={() => {
-                    const callId = currentCallIdRef.current
-                    if (callId) wsRef.current?.send(JSON.stringify({ type: 'manual_call_end', call_id: callId }))
-                  }}
-                  className="text-xs px-2.5 py-1 rounded-lg bg-gray-700 text-gray-300 border border-gray-600 hover:bg-gray-600 transition-colors"
-                >
-                  End test
-                </button>
-              )}
+              <button
+                onClick={() => {
+                  const callId = currentCallIdRef.current
+                  if (callId) wsRef.current?.send(JSON.stringify({ type: 'end_call', call_id: callId }))
+                }}
+                className="flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg bg-red-600/20 hover:bg-red-600/40 text-red-400 border border-red-500/40 transition-colors"
+                title={isTestCall ? 'End test call' : 'End coaching session for this call'}
+              >
+                <PhoneOff className="w-3.5 h-3.5" />
+                {isTestCall ? 'End test' : 'Hang up'}
+              </button>
             </div>
           </div>
 
