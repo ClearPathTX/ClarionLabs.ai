@@ -744,13 +744,12 @@ async def _handle_status_via_redis(call_sid: str, status: str, duration: Optiona
         store.update_state_fields(rep_id, rep_available=True)
         store.set_meta(rep_id, awaiting_decision=False, pending_decision_lead_id="")
 
-        # Publish event for WebSocket
-        store.publish_event("call_ended", {
-            "rep_id": rep_id,
-            "call_sid": call_sid,
-            "outcome": status,
-            "duration_seconds": duration,
-        })
+        # Broadcast call_ended for real-time UI (claim modal auto-close)
+        try:
+            from app.services.auto_dialer_service import broadcast_call_ended
+            asyncio.create_task(broadcast_call_ended(rep_id, call_sid))
+        except Exception as e:
+            logger.warning(f"[STATUS-REDIS] Failed to broadcast call_ended: {e}")
 
 
 async def _handle_dial_status_via_redis(call_sid: str, dial_status: Optional[str], dial_duration: Optional[str], rep_id: int, call_record):

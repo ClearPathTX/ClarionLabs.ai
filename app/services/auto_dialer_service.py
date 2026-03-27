@@ -78,6 +78,20 @@ async def broadcast_rep_status(rep_id: int, event_type: str, data: dict):
             logger.warning(f"Failed to broadcast rep status: {e}")
 
 
+async def broadcast_call_ended(rep_id: int, call_sid: str):
+    """
+    Broadcast call_ended event so the frontend can immediately detect
+    call completion without waiting for the next polling cycle.
+
+    This is critical for the claim modal auto-close behavior.
+    """
+    try:
+        from app.routes.admin_ws_api import broadcast_call_ended_to_rep
+        await broadcast_call_ended_to_rep(rep_id=rep_id, call_sid=call_sid)
+    except Exception as e:
+        logger.warning(f"Failed to broadcast call_ended for {call_sid}: {e}")
+
+
 async def broadcast_call_transferred(
     rep_id: int,
     call_sid: str,
@@ -1715,7 +1729,19 @@ class AutoDialerService:
         return self._state
 
     async def pause(self) -> DialerState:
-        """Pause the dialer (stop making new calls)."""
+        """Pause the dialer (stop making new calls).
+
+        Works cross-instance: checks Redis (source of truth) to verify the
+        dialer is active before pausing. The dialing loop on whichever ECS
+        instance owns it reads is_paused from Redis every iteration.
+        """
+        # Check Redis state to reject pause if already stopped
+        if self._rep_id:
+            redis_state = self._store.get_state(self._rep_id)
+            if redis_state and redis_state.status == DialerStatus.STOPPED:
+                logger.warning(f"Cannot pause: Redis state is stopped for rep {self._rep_id}")
+                return redis_state
+
         now = datetime.utcnow()
         self._state.is_paused = True
         self._state.status = DialerStatus.PAUSED
@@ -1734,20 +1760,39 @@ class AutoDialerService:
         await self._broadcast_status_update("rep_dialer_paused")
 
         logger.info(f"Auto-dialer paused{f' for rep {self._rep_id}' if self._rep_id else ''}")
-        return self._state
+        return self.get_state()
 
     async def resume(self) -> DialerState:
-        """Resume the dialer from PAUSED state. If stopped, use start() instead."""
-        # If dialer is stopped (no active dialing loop), reject resume
-        if self._state.status == DialerStatus.STOPPED or not self._dialing_task:
-            logger.warning(f"Cannot resume: dialer is stopped (use start instead)")
-            return self._state
+        """Resume the dialer from PAUSED state. If stopped, use start() instead.
+
+        Works cross-instance: checks Redis (source of truth) instead of
+        in-memory _dialing_task. The dialing loop runs on one ECS instance
+        and reads is_paused from Redis every iteration, so updating Redis
+        from any instance causes the loop to unpause immediately.
+        """
+        # Cross-instance safe: check Redis state instead of local _dialing_task
+        if self._rep_id:
+            redis_state = self._store.get_state(self._rep_id)
+            session_owner = self._store.get_session_owner(self._rep_id)
+
+            if not redis_state or redis_state.status == DialerStatus.STOPPED:
+                logger.warning(f"Cannot resume: Redis state is stopped for rep {self._rep_id}")
+                return redis_state or self._state
+
+            if not session_owner:
+                logger.warning(f"Cannot resume: no active session owner for rep {self._rep_id}")
+                return redis_state
+        else:
+            # Non-rep mode fallback (legacy)
+            if self._state.status == DialerStatus.STOPPED or not self._dialing_task:
+                logger.warning(f"Cannot resume: dialer is stopped (use start instead)")
+                return self._state
 
         self._state.is_paused = False
         self._state.status = DialerStatus.RUNNING
         self._state.paused_at = None
 
-        # Write to Redis (source of truth)
+        # Write to Redis — the dialing loop will read this on next iteration
         if self._rep_id:
             self._store.update_state_fields(
                 self._rep_id,
@@ -1760,7 +1805,7 @@ class AutoDialerService:
         await self._broadcast_status_update("rep_dialer_resumed")
 
         logger.info(f"Auto-dialer resumed{f' for rep {self._rep_id}' if self._rep_id else ''}")
-        return self._state
+        return self.get_state()
 
     async def set_rep_available(self, available: bool) -> DialerState:
         """
@@ -2172,6 +2217,19 @@ class AutoDialerService:
                 sys.stderr.flush()
             except Exception as e:
                 logger.error(f"[REDIS] Failed to add active call {call.sid}: {e}")
+
+            # Broadcast call_dialing event for real-time UI (dialing banner)
+            try:
+                from app.routes.admin_ws_api import broadcast_call_dialing_to_rep
+                asyncio.create_task(broadcast_call_dialing_to_rep(
+                    rep_id=self._rep_id,
+                    call_sid=call.sid,
+                    lead_name=lead.name if hasattr(lead, 'name') else None,
+                    lead_phone=lead.phone_number,
+                    facility_name=lead.facility_name if hasattr(lead, 'facility_name') else None,
+                ))
+            except Exception as e:
+                logger.warning(f"Failed to broadcast call_dialing: {e}")
 
             # Track call attempt for analytics (Phase 1 Integration Point 1: Call Initiation)
             try:
@@ -3279,6 +3337,8 @@ class AutoDialerService:
             # Rep is now available for next call
             if self._rep_id:
                 self._store.update_state_fields(self._rep_id, rep_available=True)
+                # Broadcast call_ended so frontend claim modal closes immediately
+                asyncio.create_task(broadcast_call_ended(self._rep_id, call_sid))
             self.clear_pending_decision()  # Clear any pending decision state
             sys.stderr.write(f"[STATUS] Call {call_sid} completed - REP NOW AVAILABLE\n")
             sys.stderr.flush()
@@ -3333,6 +3393,7 @@ class AutoDialerService:
             # CRITICAL: Always clear decision flags and make rep available
             if self._rep_id:
                 self._store.update_state_fields(self._rep_id, rep_available=True)
+                asyncio.create_task(broadcast_call_ended(self._rep_id, call_sid))
             self.clear_pending_decision()  # Clear any pending decision state
             sys.stderr.write(f"[STATUS] Call {call_sid} no-answer/canceled - REP NOW AVAILABLE, DECISION CLEARED\n")
             sys.stderr.flush()
@@ -3371,6 +3432,7 @@ class AutoDialerService:
             # Rep is available for next call (call wasn't answered)
             if self._rep_id:
                 self._store.update_state_fields(self._rep_id, rep_available=True)
+                asyncio.create_task(broadcast_call_ended(self._rep_id, call_sid))
             self.clear_pending_decision()  # Clear any pending decision state
             sys.stderr.write(f"[STATUS] Call {call_sid} busy - REP NOW AVAILABLE\n")
             sys.stderr.flush()
@@ -3422,6 +3484,7 @@ class AutoDialerService:
             # Rep is available for next call
             if self._rep_id:
                 self._store.update_state_fields(self._rep_id, rep_available=True)
+                asyncio.create_task(broadcast_call_ended(self._rep_id, call_sid))
             self.clear_pending_decision()
             sys.stderr.write(f"[STATUS] Call {call_sid} voicemail - REP NOW AVAILABLE\n")
             sys.stderr.flush()
@@ -3451,6 +3514,7 @@ class AutoDialerService:
             # Rep is available for next call (call failed)
             if self._rep_id:
                 self._store.update_state_fields(self._rep_id, rep_available=True)
+                asyncio.create_task(broadcast_call_ended(self._rep_id, call_sid))
             self.clear_pending_decision()  # Clear any pending decision state
             sys.stderr.write(f"[STATUS] Call {call_sid} failed - REP NOW AVAILABLE\n")
             sys.stderr.flush()

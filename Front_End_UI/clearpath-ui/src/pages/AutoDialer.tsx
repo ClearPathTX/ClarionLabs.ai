@@ -864,17 +864,19 @@ export const AutoDialer = () => {
 
   useEffect(() => {
     fetchStatus()
-    // Poll every 30 seconds as fallback — WebSocket handles real-time call events.
-    // Previously 5s which was unnecessarily aggressive (720 req/hr per user).
+    // Adaptive polling: 10s when dialer is actively running (needs faster state sync),
+    // 30s when paused/stopped (WebSocket handles real-time events, polling is fallback).
+    // Previously 5s for all states which was unnecessarily aggressive (720 req/hr per user).
+    const pollInterval = (dialerState?.status === 'running') ? 10000 : 30000
     // Delay polling start by 3s so initial page load can reach networkidle.
     const startPollingTimeout = setTimeout(() => {
-      statusIntervalRef.current = setInterval(fetchStatus, 30000)
+      statusIntervalRef.current = setInterval(fetchStatus, pollInterval)
     }, 3000)
     return () => {
       clearTimeout(startPollingTimeout)
       if (statusIntervalRef.current) clearInterval(statusIntervalRef.current)
     }
-  }, [fetchStatus])
+  }, [fetchStatus, dialerState?.status])
 
   // Slow poll: leads from database (every 15 seconds - leads don't change often)
   // Fetches leads for the selected age group to ensure we get the right leads
@@ -1006,27 +1008,50 @@ export const AutoDialer = () => {
   }
 
   const handleStop = async () => {
+    // Optimistic update
+    setDialerState(prev => prev ? { ...prev, status: 'stopped' as any, is_paused: false } : prev)
     try {
       const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/stop`, {
         method: 'POST',
         headers: getAuthHeaders()
       })
-      if (res.ok) fetchStatus()
+      if (res.ok) {
+        const state = await res.json()
+        setDialerState(state)
+      } else {
+        fetchStatus() // Revert on failure
+      }
     } catch (err) {
       console.error('Error stopping dialer:', err)
+      fetchStatus() // Revert on error
     }
   }
 
   const handlePauseToggle = async () => {
+    // Capture desired state BEFORE async work to avoid stale reads
+    const shouldPause = !dialerState?.is_paused
+    // Optimistic update — immediately reflect in UI
+    setDialerState(prev => prev ? {
+      ...prev,
+      is_paused: shouldPause,
+      status: (shouldPause ? 'paused' : 'running') as any,
+    } : prev)
     try {
       const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/pause`, {
         method: 'POST',
         headers: getAuthHeaders(),
-        body: JSON.stringify({ paused: !dialerState?.is_paused }),
+        body: JSON.stringify({ paused: shouldPause }),
       })
-      if (res.ok) fetchStatus()
+      if (res.ok) {
+        // Read authoritative state from response body
+        const state = await res.json()
+        setDialerState(state)
+      } else {
+        fetchStatus() // Revert on failure
+      }
     } catch (err) {
       console.error('Error toggling pause:', err)
+      fetchStatus() // Revert on error
     }
   }
 
@@ -1731,6 +1756,40 @@ export const AutoDialer = () => {
           )
         }
 
+        if (data.type === 'call_dialing') {
+          console.log('Call dialing notification:', data)
+          // Immediately add to activeCalls so dialing banner shows without waiting for poll
+          const dialingCall: DialerCall = {
+            id: data.call_sid,
+            call_sid: data.call_sid,
+            to_number: data.lead_phone,
+            lead_name: data.lead_name,
+            lead_id: '',
+            from_number: '',
+            status: 'dialing',
+            account_name: data.facility_name,
+            created_at: data.timestamp,
+          }
+          setActiveCalls(prev => [...prev.filter(c => c.call_sid !== data.call_sid), dialingCall])
+          setSelectedCallId(data.call_sid)
+          addActivity(`Dialing ${formatPhoneDisplay(data.lead_phone)}...`, 'dialing', data.lead_phone)
+          playSound('ring')
+          // Trigger immediate poll to get full call data from backend
+          fetchStatus()
+        }
+
+        if (data.type === 'call_ended') {
+          console.log('Call ended notification:', data)
+          // Remove from activeCalls immediately
+          setActiveCalls(prev => prev.filter(c => c.call_sid !== data.call_sid))
+          // If this is the call in the claim modal, mark it as ended
+          if (claimModalData && claimModalData.call_sid === data.call_sid) {
+            setIsCallActive(false)
+          }
+          // Trigger immediate poll to sync full state
+          fetchStatus()
+        }
+
         if (data.type === 'heartbeat') {
           // Send pong
           ws.send(JSON.stringify({ type: 'ping' }))
@@ -1746,8 +1805,9 @@ export const AutoDialer = () => {
       ws.onclose = () => {
         console.log('Rep WebSocket disconnected')
         repWsRef.current = null
-        // Reconnect with exponential backoff if dialer is still running
-        if (dialerState?.status === 'running') {
+        // Reconnect with exponential backoff if dialer is running or paused
+        // (paused state still needs WS for call_transferred events)
+        if (dialerState?.status === 'running' || dialerState?.status === 'paused') {
           const delay = Math.min(3000 * Math.pow(2, wsReconnectAttempts.current), 60000)
           wsReconnectAttempts.current += 1
           console.log(`Rep WebSocket reconnecting in ${delay}ms (attempt ${wsReconnectAttempts.current})`)
@@ -1774,8 +1834,10 @@ export const AutoDialer = () => {
   }
 
   // Connect/disconnect rep WebSocket based on dialer status
+  // Keep WS connected during 'paused' state too — the claim modal auto-pauses
+  // the dialer, but we still need WS for call_transferred events
   useEffect(() => {
-    if (dialerState?.status === 'running') {
+    if (dialerState?.status === 'running' || dialerState?.status === 'paused') {
       connectRepWebSocket()
     } else {
       disconnectRepWebSocket()
