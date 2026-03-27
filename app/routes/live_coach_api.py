@@ -1994,19 +1994,25 @@ DECISION TREE — go top to bottom, stop at the first match:
 2. ACTIVE OBJECTION NOT YET ADDRESSED?
    → Patient raised a location/outpatient/IOP/Suboxone/AA-NA/won't-go objection in last 3 turns and rep hasn't rebutted → [Objection]
 
-3. SEGMENT COUNT ≤ 6?
-   → SKIP. Too early — let the rep greet and build initial rapport.
+3. JUST GREETED — FIRST REP TURN (seg count ≤ 2)?
+   → Rep needs their intro line. Give them: introduce by name, confirm the form submission, express warmth. → [Ask]
 
-4. INSURANCE NOT ASKED YET?
-   → Insurance hasn't been asked and it's overdue → [Insurance]
+4. RAPPORT PHASE (seg count 3–6)?
+   → Always give the rep their next line. Never SKIP here.
+   → Patient shared something emotional: [Empathy] — acknowledge it directly.
+   → Patient hasn't been asked who needs help: [Ask] — prompt that question.
+   → Patient is sharing and engaged: [Ask] — give a follow-up line to explore deeper.
 
-5. PATIENT IS CLEARLY READY TO ACT?
+5. INSURANCE NOT ASKED YET (seg count ≥ 10)?
+   → Insurance hasn't been asked and the conversation is past rapport → [Insurance]
+
+6. PATIENT IS CLEARLY READY TO ACT?
    → Patient expressed urgency or fear of losing motivation, insurance confirmed → [Close]
 
-6. CHECKLIST GAP CLEARLY BLOCKING PROGRESS?
+7. CHECKLIST GAP CLEARLY BLOCKING PROGRESS?
    → [Ask] only if overdue and actively blocking the conversation
 
-7. EVERYTHING ELSE → SKIP
+8. EVERYTHING ELSE → SKIP
 
 FORMAT:
 - [Label] then the rep's exact next line in quotes — a direct verbal response to what the patient just said. Max 2 sentences, spoken aloud.
@@ -2176,14 +2182,14 @@ async def _generate_coaching(
     # Stage-aware checklist: only surface items appropriate for where the call is.
     # Avoids coaching "ask about insurance" 10 seconds into a call, or pushing rapport
     # items mid-objection. Objection context takes priority over checklist.
-    checklist_items = []
-    if not checklist["asked_self_or_loved_one"] and seg_count >= 3:
+    checklist_items = [f"segment count: {seg_count}"]
+    if not checklist["asked_self_or_loved_one"]:
         checklist_items.append("hasn't asked 'yourself or a loved one?' yet")
     if not checklist["explained_two_step"] and seg_count >= 8:
         checklist_items.append("hasn't introduced the Two-Step process yet")
-    if not checklist["asked_insurance"] and seg_count >= 12:
+    if not checklist["asked_insurance"] and seg_count >= 10:
         checklist_items.append("hasn't asked about insurance yet")
-    checklist_context = ("Note: " + ", ".join(checklist_items[:2]) + "\n") if checklist_items else ""
+    checklist_context = "Note: " + ", ".join(checklist_items) + "\n"
 
     rebuttal = _detect_active_rebuttal(transcript_segments)
     rebuttal_context = f"⚠️ Patient raised objection: '{rebuttal}' — rep needs the rebuttal for this.\n" if rebuttal else ""
