@@ -349,7 +349,7 @@ class RealtimeSession:
                             "type": "server_vad",
                             "threshold": 0.55,
                             "prefix_padding_ms": 300,
-                            "silence_duration_ms": 1200,
+                            "silence_duration_ms": 800,
                             "create_response": False,
                         },
                     },
@@ -473,26 +473,22 @@ class RealtimeSession:
                 "text": transcript,
                 "timestamp": datetime.utcnow().isoformat(),
             })
-            now = datetime.utcnow().timestamp()
-            last_coached = call_state.get("last_coached_at", 0)
-            if now - last_coached >= _COACHING_MIN_INTERVAL:
-                call_state["last_coached_at"] = now
-                coaching = await _generate_coaching(
-                    transcript_segments=call_state["transcript_segments"],
-                    lead_info=call_state.get("lead_info"),
-                    rep_name=call_state.get("rep_display_name"),
-                    call_direction=call_state.get("direction", "inbound"),
-                    org_name=call_state.get("org_name"),
-                )
-                if coaching:
-                    await _redis_publish(self.rep_id, {
-                        "type": "coaching_suggestion",
-                        "ctm_call_id": self.call_id,
-                        "suggestion": coaching,
-                        "speaker": self.speaker,
-                        "trigger_text": transcript[:100],
-                        "timestamp": datetime.utcnow().isoformat(),
-                    })
+            # Only fire coaching on rep turns — caller turns don't need immediate suggestions
+            if self.speaker == "agent":
+                now = datetime.utcnow().timestamp()
+                last_coached = call_state.get("last_coached_at", 0)
+                if now - last_coached >= _COACHING_MIN_INTERVAL:
+                    # Reserve the throttle slot optimistically to avoid flooding; the
+                    # background task will update it again only if coaching fires.
+                    call_state["last_coached_at"] = now
+                    asyncio.create_task(self._coach_and_publish(
+                        transcript_segments=list(call_state["transcript_segments"]),
+                        trigger_text=transcript[:100],
+                        lead_info=call_state.get("lead_info"),
+                        rep_name=call_state.get("rep_display_name"),
+                        call_direction=call_state.get("direction", "inbound"),
+                        org_name=call_state.get("org_name"),
+                    ))
 
         elif event_type == "response.created":
             # The model started generating a text response — cancel it immediately.
@@ -515,6 +511,39 @@ class RealtimeSession:
                 "status": "error",
                 "error": str(error_info.get("message", error_info)),
             })
+
+    async def _coach_and_publish(
+        self,
+        transcript_segments: list,
+        trigger_text: str,
+        lead_info: Optional[Dict[str, Any]],
+        rep_name: Optional[str],
+        call_direction: str,
+        org_name: Optional[str],
+    ):
+        """Run coaching generation off the WebSocket receive loop."""
+        try:
+            coaching = await _generate_coaching(
+                transcript_segments=transcript_segments,
+                lead_info=lead_info,
+                rep_name=rep_name,
+                call_direction=call_direction,
+                org_name=org_name,
+            )
+            if coaching:
+                call_state = _active_calls.get(self.call_id, {})
+                if call_state:
+                    call_state["last_coached_at"] = datetime.utcnow().timestamp()
+                await _redis_publish(self.rep_id, {
+                    "type": "coaching_suggestion",
+                    "ctm_call_id": self.call_id,
+                    "suggestion": coaching,
+                    "speaker": self.speaker,
+                    "trigger_text": trigger_text,
+                    "timestamp": datetime.utcnow().isoformat(),
+                })
+        except Exception as e:
+            logger.debug(f"[LiveCoach] Background coaching task failed for {self.call_id}: {e}")
 
     async def send_audio(self, audio_b64: str):
         if not self._running:
@@ -1930,42 +1959,51 @@ async def _lookup_lead_async(phone: str) -> Optional[Dict[str, Any]]:
 
 _COACHING_SYSTEM = """You are a quiet coach whispering to a behavioral health admissions rep at Maple Moon Recovery — a residential addiction treatment center.
 
-Watch the live conversation and surface ONE coaching nudge ONLY when it genuinely helps. Most of the time, say SKIP. When you do speak up, be brief, human, and specific — like a coach tapping a rep on the shoulder, not reading from a manual.
+Surface ONE coaching nudge only when it genuinely helps. Default to SKIP.
 
 WHAT YOU'RE COACHING TOWARD:
-The rep should guide callers through this natural flow:
 1. Warm greeting → find out who needs help (self or loved one)
-2. Build rapport — use their name, show you understand what they're going through
-3. Explain the Two-Step: first verify insurance, then a clinical assessment to find the best fit
+2. Build rapport — use their name, show empathy
+3. Explain the Two-Step: verify insurance, then clinical assessment to find the best fit
 4. Ask about insurance: "Do you have any insurance that might offset the cost?"
-5. Based on insurance answer: follow through (state insurance → explain wait times + private pay option; no insurance → private pay or SAMHSA 1-800-662-4357)
+5. Follow through based on insurance answer (state insurance → explain wait times + private pay option; no insurance → private pay or SAMHSA 1-800-662-4357)
 6. Handle objections by warmly redirecting to the Two-Step
 
-COMMON OBJECTIONS AND HOW TO REDIRECT:
+COMMON OBJECTIONS AND REBUTTALS:
 - Location/local → "We're an admissions office with locations all over the country — our Two-Step will find what fits you best"
-- Outpatient/IOP → "We can definitely help with that — let's start the Two-Step and find what's covered"
-- AA/NA meetings → "When did they last use? Let's look at all their options through our Two-Step"
+- Outpatient/IOP → "We can help with that — let's start the Two-Step and find what's covered"
+- AA/NA → "When did they last use? Let's look at all options through our Two-Step"
 - Suboxone/Methadone → "We have locations that handle that — let me use our Two-Step to find the best fit"
 - Loved one won't go → "We can still look at all the options now, then work on getting them on board"
 - Specific facility → "We're an admissions office nationwide — our Two-Step will find what's covered and what fits"
 
-COACHING RULES:
-- ONE tip. 1-2 short sentences. Sound like a human coach, not a script reader.
-- Prioritize active objections from the caller above everything else.
-- Only surface checklist gaps when the call has been going long enough that they're genuinely overdue.
-- When the rep is doing well or handling it naturally — say SKIP.
-- If it's early in the call (fewer than 4 exchanges), only coach on missed empathy or rapport.
-- Never tell the rep to say something they just said. Read the full conversation.
+DECISION TREE — go top to bottom, stop at the first match:
 
-Start your tip with ONE of these exact labels on the same line — no other labels allowed:
-[Ask] — a specific question the rep should ask right now
-[Empathy] — slow down and connect with the caller's emotion
-[Insurance] — time to ask about or follow up on insurance
-[Objection] — specific rebuttal for what the caller just raised
-[Close] — move toward scheduling or next steps
+1. CALLER DISCLOSED PAIN AND REP IGNORED IT?
+   → If the caller said something emotionally heavy (fear, crisis, exhaustion, grief) and the rep's very next response jumped to process/questions without ANY acknowledgment → [Empathy]. No exceptions.
 
-DO NOT use [Script], [Warning], or any other label not listed above.
-If nothing is needed: respond with exactly SKIP"""
+2. ACTIVE OBJECTION NOT YET ADDRESSED?
+   → Caller raised a location/outpatient/IOP/Suboxone/AA-NA/won't-go objection in last 3 turns and rep hasn't rebutted → [Objection]
+
+3. SEGMENT COUNT ≤ 6?
+   → SKIP. The rep is still greeting and building initial rapport. Do not interrupt.
+
+4. INSURANCE NOTE IN CONTEXT?
+   → If the note says insurance hasn't been asked → [Insurance]
+
+5. CALLER IS CLEARLY READY TO ACT?
+   → Caller expressed urgency or fear of losing motivation, insurance confirmed → [Close]
+
+6. CHECKLIST GAP THAT'S GENUINELY OVERDUE?
+   → [Ask] only if the gap is clearly blocking progress
+
+7. EVERYTHING ELSE → SKIP
+
+FORMAT:
+- [Label] tip on the same line. ONE sentence, max two. Short — the rep is on a live call.
+- Never tell the rep to say something they just said.
+- DO NOT use [Script], [Warning], or any label not in the list above.
+- If nothing needed: respond with exactly SKIP and nothing else."""
 
 
 def _detect_call_checklist(segments: list) -> dict:
@@ -1974,11 +2012,26 @@ def _detect_call_checklist(segments: list) -> dict:
     caller_text = " ".join(s.get("text", "").lower() for s in segments if s.get("speaker") == "caller")
     rep_turns = [s for s in segments if s.get("speaker") == "agent"]
     return {
-        "asked_self_or_loved_one": "yourself or" in rep_text or "loved one" in rep_text,
+        "asked_self_or_loved_one": any(p in rep_text for p in [
+            "yourself or", "for yourself", "for you or", "loved one",
+            "someone you care about", "family member", "friend of yours",
+            "is this for you", "calling for yourself",
+        ]),
         "built_rapport": len(rep_turns) >= 3,
-        "explained_two_step": "two-step" in rep_text or "2-step" in rep_text or "two step" in rep_text,
-        "asked_insurance": "insurance" in rep_text,
-        "insurance_answered": any(w in caller_text for w in ["insurance", "medicaid", "medicare", "aetna", "cigna", "blue cross", "no insurance", "don't have", "i have"]),
+        "explained_two_step": any(p in rep_text for p in [
+            "two-step", "2-step", "two step", "2 step",
+            "two part", "2 part", "two stages", "intake process",
+        ]),
+        "asked_insurance": any(p in rep_text for p in [
+            "insurance", "coverage", "benefits", "medicaid", "medicare",
+            "do you have insurance", "what insurance", "type of coverage",
+        ]),
+        "insurance_answered": any(w in caller_text for w in [
+            "insurance", "medicaid", "medicare", "aetna", "cigna",
+            "blue cross", "bcbs", "united", "humana", "no insurance",
+            "don't have", "i have", "self-pay", "self pay", "private pay",
+            "out of pocket",
+        ]),
     }
 
 
@@ -2036,7 +2089,8 @@ async def _retrieve_similar_chunk(transcript_text: str) -> Optional[str]:
         try:
             result = db.execute(
                 __import__("sqlalchemy").text("""
-                    SELECT chunk_text, call_stage, outcome, agent_name
+                    SELECT chunk_text, call_stage, outcome, agent_name,
+                           embedding <=> CAST(:vec AS vector(1536)) AS distance
                     FROM good_call_chunks
                     WHERE embedding IS NOT NULL
                     ORDER BY embedding <=> CAST(:vec AS vector(1536))
@@ -2050,7 +2104,12 @@ async def _retrieve_similar_chunk(transcript_text: str) -> Optional[str]:
         if not result:
             return None
 
-        chunk_text, stage, outcome, agent = result
+        chunk_text, stage, outcome, agent, distance = result
+        # Cosine distance: 0 = identical, 1 = orthogonal. Reject poor matches so
+        # irrelevant examples don't dilute Claude's coaching context.
+        if distance is not None and distance > 0.35:
+            logger.debug(f"[LiveCoach] RAG match rejected (distance={distance:.3f} > 0.35)")
+            return None
         outcome_label = f" — outcome: {outcome}" if outcome and "(to be filled)" not in outcome else ""
         return (
             f"📞 Example from a real {stage or 'admissions'} call{outcome_label}:\n"
