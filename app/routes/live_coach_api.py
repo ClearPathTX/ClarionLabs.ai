@@ -2007,8 +2007,12 @@ DECISION TREE — go top to bottom, stop at the first match:
 7. EVERYTHING ELSE → SKIP
 
 FORMAT:
-- [Label] tip on the same line. ONE sentence, max two. Short — the rep is on a live call.
-- Never tell the rep to say something they just said.
+- [Label] followed by the EXACT WORDS for the rep to say, in quotes. One sentence max.
+- Example: [Empathy] "That took courage — are you calling for yourself or someone you love?"
+- Example: [Insurance] "Do you have any insurance that might help offset the cost?"
+- Example: [Objection] "We're a nationwide admissions office — our Two-Step process finds what's covered and what fits best."
+- Example: [Close] "Let's get the Two-Step started right now — I can have you connected within the hour."
+- Never suggest words the rep just said.
 - DO NOT use [Script], [Warning], or any label not in the list above.
 - If nothing needed: respond with exactly SKIP and nothing else."""
 

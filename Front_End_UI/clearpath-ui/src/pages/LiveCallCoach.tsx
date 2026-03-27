@@ -629,8 +629,32 @@ export const LiveCallCoach = () => {
       // OpenAI occasionally fires completed twice for the same turn.
       setTranscript(prev => {
         const withoutPartial = prev.filter(l => l.id !== partialId)
-        const lastSame = [...withoutPartial].reverse().find(l => l.speaker === speaker && !l.id.startsWith('partial-'))
-        if (lastSame && lastSame.text === finalLine.text) return withoutPartial
+        // Find the last committed (non-partial) line for this speaker
+        let lastSameIdx = -1
+        for (let i = withoutPartial.length - 1; i >= 0; i--) {
+          if (withoutPartial[i].speaker === speaker && !withoutPartial[i].id.startsWith('partial-')) {
+            lastSameIdx = i
+            break
+          }
+        }
+        if (lastSameIdx !== -1) {
+          const lastSame = withoutPartial[lastSameIdx]
+          // Exact dedup: same text (OpenAI double-fire of completed event)
+          if (lastSame.text === finalLine.text) return withoutPartial
+          // VAD fragmentation: OpenAI re-transcribes the same audio with more context,
+          // producing a longer version that starts with the previous committed line.
+          // Replace in-place so the transcript doesn't stutter/duplicate.
+          const prevClean = lastSame.text.replace(/[.!?,]$/, '').trim()
+          if (
+            prevClean.length >= 20 &&
+            finalLine.text.startsWith(prevClean) &&
+            finalLine.text.length > lastSame.text.length
+          ) {
+            const updated = [...withoutPartial]
+            updated[lastSameIdx] = { ...finalLine, id: lastSame.id }
+            return updated.slice(-199)
+          }
+        }
         return [...withoutPartial.slice(-199), finalLine]
       })
     }
