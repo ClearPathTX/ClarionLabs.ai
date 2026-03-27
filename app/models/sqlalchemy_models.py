@@ -29,9 +29,9 @@ class User(Base):
     __tablename__ = "users"
 
     id = Column(Integer, primary_key=True, index=True)
-    email = Column(EncryptedString, nullable=False)  # uniqueness enforced via email_hash
+    email = Column(String(255), nullable=False, unique=True, index=True)
     hashed_password = Column(String(255), nullable=False)
-    full_name = Column(EncryptedString, nullable=True)
+    full_name = Column(String(255), nullable=True)
     is_active = Column(Boolean, default=True, index=True)
     is_superuser = Column(Boolean, default=False)
     role = Column(String(50), default='client', nullable=False, index=True)  # 'clearpath_employee' or 'client'
@@ -46,14 +46,15 @@ class User(Base):
     deletion_scheduled_for = Column(DateTime, nullable=True, index=True)
     deletion_status = Column(String(20), nullable=True)  # pending, cancelled, completed, anonymized
 
-    # HMAC-SHA256 hash for email lookup (replaces plaintext email in WHERE clauses)
-    email_hash = Column(String(64), nullable=True, unique=True, index=True)
+    # DEPRECATED: email_hash no longer used — direct email lookup instead.
+    # Column retained for backward compatibility; will be removed in a future migration.
+    email_hash = Column(String(64), nullable=True, index=True)
 
     # SaaS user fields (added for unified auth)
     user_type = Column(String(20), default='internal', nullable=False, index=True)  # 'internal' or 'saas'
     company_name = Column(String(255), nullable=True)
-    first_name = Column(EncryptedString, nullable=True)
-    last_name = Column(EncryptedString, nullable=True)
+    first_name = Column(String(255), nullable=True)
+    last_name = Column(String(255), nullable=True)
     is_email_verified = Column(Boolean, default=True)  # True for internal users by default
     email_verification_token = Column(String(64), nullable=True, index=True)
     email_verification_token_expires = Column(DateTime, nullable=True)
@@ -81,7 +82,7 @@ class User(Base):
     prospector_folders = relationship("ProspectorFolder", back_populates="user", cascade="all, delete-orphan")
 
     __table_args__ = (
-        Index('ix_user_email_hash_active', 'email_hash', 'is_active'),
+        Index('ix_user_email_active', 'email', 'is_active'),
         Index('ix_user_role', 'role'),
         Index('ix_user_sso_identity', 'sso_provider', 'sso_subject_id', unique=True,
               postgresql_where=sa.text('sso_provider IS NOT NULL AND sso_subject_id IS NOT NULL')),

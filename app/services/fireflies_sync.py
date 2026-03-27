@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.services.fireflies_service import fireflies_service
 from app.models.sqlalchemy_models import Task, User
-from app.core.pii_encryption import compute_pii_hash
+
 
 logger = logging.getLogger(__name__)
 
@@ -115,8 +115,8 @@ class FirefliesSyncService:
 
         try:
             # Get user
-            email_hash = compute_pii_hash(user_email, "email")
-            user = db.query(User).filter(User.email_hash == email_hash).first()
+            from sqlalchemy import func as sa_func
+            user = db.query(User).filter(sa_func.lower(User.email) == user_email.strip().lower()).first()
             if not user:
                 return {"success": False, "error": f"User {user_email} not found"}
 

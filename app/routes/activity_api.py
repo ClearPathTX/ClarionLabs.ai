@@ -18,7 +18,7 @@ from loguru import logger
 from app.db.session import get_db
 from app.models.activity_models import UserActivity, SecurityEvent, EventSeverity, SecurityEventType
 from app.models.sqlalchemy_models import User, Conversation, Message, OrganizationMember
-from app.core.pii_encryption import compute_pii_hash
+
 from app.core.security import get_current_user, get_current_admin_user
 from app.services.activity_service import ActivityService
 from app.services.security_service import SecurityService
@@ -1080,8 +1080,8 @@ async def unlock_account(
     # Resolve user
     if email and not user_id:
         from app.models.sqlalchemy_models import User as UserModel
-        email_hash = compute_pii_hash(email, "email")
-        target_user = db.query(UserModel).filter(UserModel.email_hash == email_hash).first()
+        from sqlalchemy import func as sa_func
+        target_user = db.query(UserModel).filter(sa_func.lower(UserModel.email) == email.strip().lower()).first()
         if not target_user:
             raise HTTPException(status_code=404, detail=f"User with email {email} not found")
         user_id = target_user.id

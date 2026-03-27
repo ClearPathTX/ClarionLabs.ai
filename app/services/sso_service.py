@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.encryption import encrypt_token, decrypt_token
-from app.core.pii_encryption import compute_pii_hash
+
 from app.models.sqlalchemy_models import User, Organization, OrganizationMember
 
 # Redis for SAML request ID replay prevention
@@ -457,10 +457,10 @@ def process_oidc_callback(
 # =============================================================================
 
 def _find_user_by_email(db: Session, email: str) -> Optional[User]:
-    """Find a user by email using the PII hash for lookup."""
-    email_hash = compute_pii_hash(email, "email")
+    """Find a user by email."""
+    from sqlalchemy import func
     return db.query(User).filter(
-        User.email_hash == email_hash,
+        func.lower(User.email) == email.strip().lower(),
     ).first()
 
 
@@ -486,11 +486,8 @@ def jit_provision_user(
     # Generate unusable password (user must use SSO to login)
     unusable_password = get_password_hash(secrets.token_urlsafe(64))
 
-    email_hash = compute_pii_hash(email, "email")
-
     user = User(
-        email=email,
-        email_hash=email_hash,
+        email=email.strip().lower(),
         hashed_password=unusable_password,
         full_name=f"{first_name} {last_name}".strip() or email.split("@")[0],
         first_name=first_name,
