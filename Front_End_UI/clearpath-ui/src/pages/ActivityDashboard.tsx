@@ -904,7 +904,7 @@ export const ActivityDashboard = () => {
                                   </code>
                                 </td>
                                 <td className="px-4 py-2 text-right text-sm font-medium text-white">
-                                  {endpoint.count.toLocaleString()}
+                                  {(endpoint.count ?? 0).toLocaleString()}
                                 </td>
                                 <td className="px-4 py-2 text-right text-sm text-gray-400">
                                   {(endpoint.avg_response_ms ?? 0).toFixed(0)}

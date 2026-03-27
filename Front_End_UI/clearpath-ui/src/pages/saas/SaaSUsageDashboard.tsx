@@ -143,7 +143,7 @@ export const SaaSUsageDashboard = () => {
                   {/* Tooltip */}
                   <div className="absolute bottom-full mb-2 hidden group-hover:block z-10">
                     <div className="bg-navy-800 border border-navy-600 rounded-lg px-3 py-1.5 text-xs whitespace-nowrap shadow-xl">
-                      <div className="font-medium text-white">{point.count.toLocaleString()}</div>
+                      <div className="font-medium text-white">{(point.count ?? 0).toLocaleString()}</div>
                       <div className="text-gray-400">{new Date(point.date).toLocaleDateString()}</div>
                     </div>
                   </div>

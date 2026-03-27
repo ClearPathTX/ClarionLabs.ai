@@ -49,34 +49,66 @@ _ABS_DATE_RE = _re.compile(
     + _MONTH_PAT + r'\s+(\d{1,2})(?:st|nd|rd|th)?',
     _re.IGNORECASE,
 )
+# Same-month range: "March 1 - 15", "Feb 3-28", "January 5th to 20th"
+_ABS_DATE_SAME_MONTH_RE = _re.compile(
+    _MONTH_PAT + r'\s+(\d{1,2})(?:st|nd|rd|th)?\s*(?:to|-|through|–)\s*(\d{1,2})(?:st|nd|rd|th)?',
+    _re.IGNORECASE,
+)
 
 
 def _extract_absolute_date_range(query: str) -> 'Optional[DateRange]':
     """
-    Extract an explicit date range like 'Feb 23 to Mar 2' from query text.
+    Extract an explicit date range from query text.
+    Handles two patterns:
+    - Two-month: 'Feb 23 to Mar 2', 'January 15 - February 28'
+    - Same-month: 'March 1 - 15', 'Feb 3-28'
     Returns a DateRange with type='absolute' if found, else None.
     Only called when Claude's parse didn't return start_date/end_date.
     """
+    # Try two-month pattern first (more specific)
     match = _ABS_DATE_RE.search(query)
+    if match:
+        m1_str, d1, m2_str, d2 = match.group(1), int(match.group(2)), match.group(3), int(match.group(4))
+        month1 = _MONTH_MAP.get(m1_str.lower())
+        month2 = _MONTH_MAP.get(m2_str.lower())
+        if not month1 or not month2:
+            return None
+        today = datetime.now().date()
+        year = today.year
+        try:
+            start = _date_type(year, month1, d1)
+            end = _date_type(year, month2, d2)
+            # Span crosses year boundary (e.g. Dec 28 to Jan 5)
+            if start > end:
+                end = _date_type(year + 1, month2, d2)
+            # Both dates are in the future — try previous year
+            if start > today and end > today:
+                start = _date_type(year - 1, month1, d1)
+                end = _date_type(year - 1, month2, d2)
+        except ValueError:
+            return None
+        return {"type": "absolute", "start_date": start.strftime("%Y-%m-%d"), "end_date": end.strftime("%Y-%m-%d")}
+
+    # Try same-month pattern: "March 1 - 15"
+    match = _ABS_DATE_SAME_MONTH_RE.search(query)
     if not match:
         return None
-    m1_str, d1, m2_str, d2 = match.group(1), int(match.group(2)), match.group(3), int(match.group(4))
-    month1 = _MONTH_MAP.get(m1_str.lower())
-    month2 = _MONTH_MAP.get(m2_str.lower())
-    if not month1 or not month2:
+    m_str, d1, d2 = match.group(1), int(match.group(2)), int(match.group(3))
+    month = _MONTH_MAP.get(m_str.lower())
+    if not month:
         return None
     today = datetime.now().date()
     year = today.year
     try:
-        start = _date_type(year, month1, d1)
-        end = _date_type(year, month2, d2)
-        # Span crosses year boundary (e.g. Dec 28 to Jan 5)
+        start = _date_type(year, month, d1)
+        end = _date_type(year, month, d2)
         if start > end:
-            end = _date_type(year + 1, month2, d2)
+            # e.g. "March 15 - 1" — invalid, return None
+            return None
         # Both dates are in the future — try previous year
         if start > today and end > today:
-            start = _date_type(year - 1, month1, d1)
-            end = _date_type(year - 1, month2, d2)
+            start = _date_type(year - 1, month, d1)
+            end = _date_type(year - 1, month, d2)
     except ValueError:
         return None
     # Forward import — DateRange is defined later in this module; we return a dict sentinel
@@ -229,6 +261,7 @@ class ParsedQuery:
     include_demographics: bool = False
     include_creatives: bool = False
     include_ads: bool = False
+    include_ad_groups: bool = False
     include_ga4: bool = False
     include_salesforce: bool = False
     include_ctm: bool = False
@@ -255,6 +288,7 @@ class ParsedQuery:
             "include_demographics": self.include_demographics,
             "include_creatives": self.include_creatives,
             "include_ads": self.include_ads,
+            "include_ad_groups": self.include_ad_groups,
             "include_ga4": self.include_ga4,
             "include_salesforce": self.include_salesforce,
             "include_ctm": self.include_ctm,
@@ -331,6 +365,7 @@ JSON SCHEMA:
   "include_demographics": true/false,
   "include_creatives": true/false,
   "include_ads": true/false,
+  "include_ad_groups": true/false,
   "include_keywords": true/false,
   "include_search_terms": true/false,
   "include_ga4": true/false,
@@ -445,6 +480,7 @@ JSON SCHEMA:
 {metrics_rules}
 
 EXAMPLES:
+- "for ad group Ad group 1, what are the metrics from March 1 - 15" → metrics: ["ad_groups"], include_ad_groups: true, date_range: {{type: "absolute", start_date: "2026-03-01", end_date: "2026-03-15"}}
 - "spark leads yesterday" → facilities: ["Spark to Recovery"], date_range.value: "yesterday"
 - "Forward Recovery and Flagler last week" → facilities: ["Forward Recovery", "Flagler"], date_range.value: "last_7_days"
 - "How are all accounts doing?" → facilities: [], ambiguity: null, confidence: 0.9, date_range.value: "last_30_days"
@@ -477,7 +513,7 @@ PLATFORM_METRICS = {
    - "admission rate", "admit rate", "conversion to admit" → admission_rate"""
     },
     "google": {
-        "list": '["cost", "conversions", "cpa", "roas", "clicks", "impressions", "ctr", "quality_score", "keywords", "search_terms", "admits", "admissions", "cost_per_admit", "admission_rate", "website", "landing_pages", "traffic_sources", "bounce_rate", "sessions", "page_views", "referrers", "scroll_depth", "events", "user_types", "hourly_patterns", "site_search", "engagement", "acquisition", "salesforce_leads", "salesforce_pipeline", "salesforce_campaigns", "sf_status", "tracking_sources", "tracking_numbers", "call_sources", "cross_attribution", "full_funnel", "gclid_chain", "ad_to_revenue", "opportunities", "win_rate", "revenue", "forecast"]',
+        "list": '["cost", "conversions", "cpa", "roas", "clicks", "impressions", "ctr", "quality_score", "keywords", "search_terms", "ad_groups", "admits", "admissions", "cost_per_admit", "admission_rate", "website", "landing_pages", "traffic_sources", "bounce_rate", "sessions", "page_views", "referrers", "scroll_depth", "events", "user_types", "hourly_patterns", "site_search", "engagement", "acquisition", "salesforce_leads", "salesforce_pipeline", "salesforce_campaigns", "sf_status", "tracking_sources", "tracking_numbers", "call_sources", "cross_attribution", "full_funnel", "gclid_chain", "ad_to_revenue", "opportunities", "win_rate", "revenue", "forecast"]',
         "rules": """   - "CPA", "cost per conversion", "cost per acquisition" → cpa
    - "ROAS", "return on ad spend", "return" → roas
    - "CTR", "click rate", "click through" → ctr
@@ -486,6 +522,7 @@ PLATFORM_METRICS = {
    - "quality score", "QS" → quality_score
    - "keywords", "keyword performance" → keywords
    - "search terms", "search queries", "what people searched" → search_terms
+   - "ad group", "ad groups", "adgroup", "for ad group" → ad_groups (set include_ad_groups: true)
    - "admits", "admissions", "admitted", "admission count" → admits
    - "cost per admit", "cost per admission" → cost_per_admit
    - "admission rate", "admit rate", "conversion to admit" → admission_rate
@@ -741,7 +778,8 @@ Parse this query and return ONLY the JSON:"""
             parsed = self._build_timeout_response(query)
             return parsed
         except Exception as e:
-            logger.error(f"Error in smart parsing: {e}, requesting clarification")
+            import traceback as _tb
+            logger.error(f"Error in smart parsing: {e}\n{_tb.format_exc()}")
             parsed = self._build_error_response(query, str(e))
             return parsed
         finally:
@@ -970,6 +1008,7 @@ Parse this query and return ONLY the JSON:"""
             include_demographics=parsed.get("include_demographics", False),
             include_creatives=parsed.get("include_creatives", False),
             include_ads=parsed.get("include_ads", False),
+            include_ad_groups=parsed.get("include_ad_groups", False),
             include_ga4=parsed.get("include_ga4", False),
             include_salesforce=parsed.get("include_salesforce", False),
             include_ctm=parsed.get("include_ctm", False),

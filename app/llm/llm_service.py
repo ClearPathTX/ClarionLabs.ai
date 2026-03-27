@@ -862,6 +862,30 @@ class ClaudeService:
             context_parts.append("=" * 80 + "\n\n")
 
         # ========================================================================
+        # AD GROUP PERFORMANCE (when explicitly fetched for ad-group drill-down)
+        # ========================================================================
+        if "ad_group_performance" in context_data and context_data["ad_group_performance"]:
+            ad_groups = context_data["ad_group_performance"]
+            context_parts.append("=" * 80 + "\n")
+            context_parts.append("📊 AD GROUP PERFORMANCE — USE THESE EXACT VALUES\n")
+            context_parts.append("=" * 80 + "\n\n")
+            context_parts.append(f"Total ad groups returned: {len(ad_groups)}\n\n")
+            context_parts.append("| Date | Ad Group | Campaign | Status | Spend | Clicks | Impr | CTR | Conv | CPA |\n")
+            context_parts.append("|------|----------|----------|--------|-------|--------|------|-----|------|-----|\n")
+            for ag in ad_groups[:50]:
+                safe_ag_name = sanitize_context_data(ag.get('ad_group_name', 'Unknown'), 'ad_group_name')
+                safe_camp_name = sanitize_context_data(ag.get('campaign_name', 'Unknown'), 'campaign_name')
+                cpa_str = f"${ag.get('cpa', 0) or 0:,.2f}" if ag.get('cpa') else "N/A"
+                date_str = ag.get('date', '') or ''
+                context_parts.append(
+                    f"| {date_str} | {safe_ag_name} | {safe_camp_name} | {ag.get('ad_group_status', '?')} | "
+                    f"${ag.get('cost', 0):,.2f} | {ag.get('clicks', 0):,} | {ag.get('impressions', 0):,} | "
+                    f"{ag.get('ctr', 0):.2f}% | {ag.get('conversions', 0):.1f} | {cpa_str} |\n"
+                )
+            context_parts.append("\n⚠️ IMPORTANT: Use these EXACT ad group values. Do not estimate.\n")
+            context_parts.append("=" * 80 + "\n\n")
+
+        # ========================================================================
         # Additional Context (CRM, Calls, Keywords, etc.)
         # ========================================================================
 
@@ -1500,9 +1524,10 @@ class ClaudeService:
                             cpa_str += " ⚠️[OUTLIER]"
                         safe_keyword = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
                         safe_campaign = sanitize_context_data(kw.get('campaign_name', 'N/A'), 'campaign_name')
+                        safe_ag_name = sanitize_context_data(kw.get('ad_group_name', '') or '', 'ad_group_name')
                         status_tag = kw.get('keyword_status') or 'ENABLED'
                         context_parts.append(
-                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign}) [{status_tag}]: "
+                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign} / {safe_ag_name}) [{status_tag}]: "
                             f"spend=${kw.get('cost', 0):.2f}, "
                             f"clicks={kw.get('clicks', 0)}, "
                             f"conversions={kw.get('conversions', 0):.1f}, "
@@ -1522,9 +1547,10 @@ class ClaudeService:
                         cpa_str = f"${cpa:.2f}" if cpa else "N/A"
                         safe_keyword = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
                         safe_campaign = sanitize_context_data(kw.get('campaign_name', 'N/A'), 'campaign_name')
+                        safe_ag_name = sanitize_context_data(kw.get('ad_group_name', '') or '', 'ad_group_name')
                         status_tag = kw.get('keyword_status') or 'ENABLED'
                         context_parts.append(
-                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign}) [{status_tag}]: "
+                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign} / {safe_ag_name}) [{status_tag}]: "
                             f"spend=${kw.get('cost', 0):.2f}, "
                             f"{kw.get('clicks', 0)} clicks, "
                             f"{kw.get('conversions', 0):.1f} conversions, "
@@ -1541,9 +1567,10 @@ class ClaudeService:
                     for kw in top_keywords_cpa:
                         safe_keyword = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
                         safe_campaign = sanitize_context_data(kw.get('campaign_name', 'N/A'), 'campaign_name')
+                        safe_ag_name = sanitize_context_data(kw.get('ad_group_name', '') or '', 'ad_group_name')
                         status_tag = kw.get('keyword_status') or 'ENABLED'
                         context_parts.append(
-                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign}) [{status_tag}]: "
+                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign} / {safe_ag_name}) [{status_tag}]: "
                             f"spend=${kw.get('cost', 0):.2f}, "
                             f"CPA: ${kw.get('cost_per_conversion', 0):.2f}, "
                             f"{kw.get('conversions', 0)} conversions, "
@@ -1564,9 +1591,10 @@ class ClaudeService:
                         cpa_str = f"${cpa:.2f}" if cpa else "N/A"
                         safe_keyword = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
                         safe_campaign = sanitize_context_data(kw.get('campaign_name', 'N/A'), 'campaign_name')
+                        safe_ag_name = sanitize_context_data(kw.get('ad_group_name', '') or '', 'ad_group_name')
                         status_tag = kw.get('keyword_status') or 'ENABLED'
                         context_parts.append(
-                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign}) [{status_tag}]: "
+                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign} / {safe_ag_name}) [{status_tag}]: "
                             f"spend=${kw.get('cost', 0):.2f}, "
                             f"{kw.get('conversions', 0):.1f} conversions, "
                             f"CPA: {cpa_str}, "
@@ -1603,8 +1631,9 @@ class ClaudeService:
                     for kw in shown:
                         safe_keyword = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
                         safe_campaign = sanitize_context_data(kw.get('campaign_name', 'N/A'), 'campaign_name')
+                        safe_ag_name = sanitize_context_data(kw.get('ad_group_name', '') or '', 'ad_group_name')
                         context_parts.append(
-                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign}) [ENABLED]: "
+                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign} / {safe_ag_name}) [ENABLED]: "
                             f"spend=${kw.get('cost', 0):.2f}, "
                             f"{kw.get('clicks', 0)} clicks, "
                             f"0 conversions\n"
