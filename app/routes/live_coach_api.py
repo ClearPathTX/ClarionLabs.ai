@@ -328,17 +328,15 @@ class RealtimeSession:
                 self._ws = ws
 
                 # Transcription-only session:
-                # - No audio output (modalities omitted — server default is audio+text, but we
-                #   suppress responses entirely via turn_detection so the model never generates)
-                # - VAD threshold 0.55: high enough to ignore ambient office noise / keyboard /
-                #   background chatter, low enough to catch a rep speaking at normal volume.
-                #   0.3 was too aggressive and triggered on any room noise.
-                # - silence_duration_ms 1200: increased from 800ms — gives short words (insurance
-                #   names, single-word answers) more audio context before the turn commits.
-                #   Test data showed single words like "Aetna" were mis-transcribed at 800ms.
-                # - gpt-4o-transcribe: upgraded from whisper-1 — better proper-noun handling
-                #   (e.g. "Blue Cross Blue Shield" capitalization) and ~5% lower WER overall.
-                # - instructions: suppress response generation so we ONLY get transcription events
+                # - VAD threshold: agent mic uses 0.78 — tight noise gate so keyboard clicks,
+                #   background office voices, and caller bleed through the mic don't trigger
+                #   transcription. Caller session uses 0.60 — system audio is cleaner so a
+                #   lower gate is fine without triggering noise.
+                # - silence_duration_ms 900: 800ms was cutting words too early; 900ms gives
+                #   natural pauses within a sentence more room before committing the turn.
+                # - gpt-4o-transcribe: better proper-noun handling than whisper-1.
+                # - create_response: False — suppress generation, transcription events only.
+                vad_threshold = 0.78 if self.speaker == "agent" else 0.60
                 await ws.send(json.dumps({
                     "type": "session.update",
                     "session": {
@@ -348,9 +346,9 @@ class RealtimeSession:
                         "instructions": "Transcribe only. Do not generate any response text.",
                         "turn_detection": {
                             "type": "server_vad",
-                            "threshold": 0.55,
+                            "threshold": vad_threshold,
                             "prefix_padding_ms": 300,
-                            "silence_duration_ms": 800,
+                            "silence_duration_ms": 900,
                             "create_response": False,
                         },
                     },
@@ -480,8 +478,13 @@ class RealtimeSession:
                 "text": transcript,
                 "timestamp": datetime.utcnow().isoformat(),
             })
-            # Only fire coaching on rep turns — caller turns don't need immediate suggestions
-            if self.speaker == "agent":
+            # Fire coaching after CALLER turn ends — card appears the moment patient finishes
+            # speaking. Fallback to agent turns if caller audio capture is not active.
+            caller_capture_active = self.call_id in _active_caller_sessions
+            should_coach = (self.speaker == "caller") or (
+                self.speaker == "agent" and not caller_capture_active
+            )
+            if should_coach:
                 now = datetime.utcnow().timestamp()
                 last_coached = call_state.get("last_coached_at", 0)
                 if now - last_coached >= _COACHING_MIN_INTERVAL:
