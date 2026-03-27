@@ -350,6 +350,7 @@ class RealtimeSession:
                             "threshold": 0.55,
                             "prefix_padding_ms": 300,
                             "silence_duration_ms": 1200,
+                            "create_response": False,
                         },
                     },
                 }))
@@ -1166,120 +1167,6 @@ async def _poll_rep_calls(rep_id: int, ctm_agent_id: str):
                 raise
             except Exception as e:
                 logger.warning(f"[LiveCoach] Poll error for rep {rep_id}: {e}")
-            await asyncio.sleep(5)
-    except asyncio.CancelledError:
-        pass
-
-
-async def _poll_all_active_calls(rep_id: int):
-    """
-    Fallback poll used when CTM agent_id could not be resolved at WS connect time.
-    Polls all in-progress calls for the account every 5s and assigns any unowned
-    call to this rep. Works for single-rep setups and for cases where the rep's
-    Clarion email doesn't match their CTM user email. Also detects call-end when
-    the CTM call-end webhook is not delivered.
-    """
-    seen_calls: set = set()
-    try:
-        while True:
-            try:
-                async with httpx.AsyncClient(timeout=5) as client:
-                    resp = await client.get(
-                        f"https://api.calltrackingmetrics.com/api/v1/accounts/{_get_ctm_account_id()}/calls",
-                        headers={"Authorization": f"Basic {_get_ctm_auth()}"},
-                        params={"per_page": 10},
-                    )
-                    calls = resp.json().get("calls", [])
-
-                active_ids = set()
-                now_utc = datetime.utcnow()
-                for call in calls:
-                    if call.get("status") != "in progress":
-                        continue
-                    # Skip zombie calls older than 4 hours
-                    raw_ts = call.get("created_at") or call.get("start_time") or ""
-                    if raw_ts:
-                        try:
-                            call_age = (now_utc - datetime.fromisoformat(raw_ts.replace("Z", "+00:00").replace("+00:00", ""))).total_seconds()
-                            if call_age > 14400:
-                                logger.debug(f"[LiveCoach] Skipping zombie call {call.get('id')} — {int(call_age/3600)}h old")
-                                continue
-                        except Exception:
-                            pass
-                    call_id = str(call["id"])
-                    active_ids.add(call_id)
-
-                    if call_id not in seen_calls and call_id not in _active_calls:
-                        # New untracked call — assign to this rep
-                        caller_number = call.get("caller_number", "")
-                        direction = call.get("direction", "inbound")
-                        lead_info = await _lookup_lead_async(caller_number)
-                        started_at = datetime.utcnow().isoformat()
-
-                        # Cross-ECS dedup: claim before firing call_started
-                        r_pool = _get_aioredis_pool()
-                        try:
-                            claimed = await r_pool.set(
-                                f"live_coach:call_claimed:{call_id}", "1",
-                                ex=_ACTIVE_REP_TTL, nx=True,
-                            )
-                        except Exception:
-                            claimed = True
-
-                        _active_calls[call_id] = {
-                            "caller_number": caller_number,
-                            "tracking_number": call.get("tracking_number", ""),
-                            "lead_info": lead_info,
-                            "transcript_segments": [],
-                            "started_at": started_at,
-                            "segment_count": 0,
-                            "rep_id": rep_id,
-                            "direction": direction,
-                        }
-                        try:
-                            await r_pool.setex(f"live_coach:call_rep:{call_id}", _ACTIVE_REP_TTL, str(rep_id))
-                        except Exception as e:
-                            logger.warning(f"[LiveCoach] Redis call_rep store failed for {call_id}: {e}")
-
-                        if claimed:
-                            await _redis_publish(rep_id, {
-                                "type": "call_started",
-                                "ctm_call_id": call_id,
-                                "caller_number": caller_number,
-                                "lead": lead_info,
-                                "started_at": started_at,
-                                "direction": direction,
-                            })
-                            asyncio.create_task(_start_realtime_session(call_id, rep_id))
-                            logger.info(f"[LiveCoach] Fallback poll detected call {call_id} for rep {rep_id}")
-                        else:
-                            logger.debug(f"[LiveCoach] Call {call_id} already claimed by another ECS task — tracking locally without call_started")
-                    elif call_id in _active_calls:
-                        _active_calls[call_id]["rep_id"] = rep_id
-
-                    seen_calls.add(call_id)
-
-                # Detect calls that ended since the last poll — fire call_ended so the UI transitions
-                for ended_call_id in (seen_calls - active_ids):
-                    ended_state = _active_calls.pop(ended_call_id, None)
-                    if ended_state:
-                        ended_rep = ended_state.get("rep_id")
-                        if ended_rep:
-                            asyncio.create_task(_stop_realtime_session(ended_call_id))
-                            asyncio.create_task(_redis_publish(ended_rep, {
-                                "type": "call_ended",
-                                "ctm_call_id": ended_call_id,
-                                "duration_seconds": 0,
-                                "total_segments": len(ended_state.get("transcript_segments", [])),
-                            }))
-                            logger.info(f"[LiveCoach] Poll detected call {ended_call_id} ended for rep {ended_rep}")
-
-                seen_calls &= active_ids
-
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:
-                logger.warning(f"[LiveCoach] Fallback poll error for rep {rep_id}: {e}")
             await asyncio.sleep(5)
     except asyncio.CancelledError:
         pass
