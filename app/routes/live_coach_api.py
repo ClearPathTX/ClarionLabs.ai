@@ -309,6 +309,7 @@ class RealtimeSession:
         self._running = False
         self._audio_queue: list = []  # Buffer chunks received before WS connects (capped at _AUDIO_QUEUE_MAX)
         self._current_turn_deltas: list = []  # Accumulate deltas for current speech turn
+        self._last_published_transcript: str = ""  # Dedup: suppress OpenAI duplicate completed events
 
     async def start(self):
         self._running = True
@@ -429,6 +430,12 @@ class RealtimeSession:
             if not transcript:
                 return
             logger.info(f"[LiveCoach] Realtime turn complete ({self.speaker}) for call {self.call_id}: '{transcript[:80]}'")
+            # OpenAI occasionally fires completed twice for the same turn.
+            # Deduplicate: skip if this exact text was the last thing published for this speaker.
+            if transcript == self._last_published_transcript:
+                logger.debug(f"[LiveCoach] Duplicate completed event suppressed for {self.call_id} ({self.speaker})")
+                return
+            self._last_published_transcript = transcript
             call_state = _active_calls.get(self.call_id)
             if call_state is None:
                 # Cross-ECS or lazy-init race: webhook registered call on a different task.

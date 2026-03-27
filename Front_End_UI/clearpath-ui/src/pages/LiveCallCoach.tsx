@@ -624,9 +624,13 @@ export const LiveCallCoach = () => {
       }
       // Record when this chunk fired so stale deltas can be suppressed
       lastChunkTimeRef.current[speaker] = Date.now()
-      // Replace the partial delta line (if present) with the finalized transcript line
+      // Replace the partial delta line (if present) with the finalized transcript line.
+      // Also dedup: if the last committed line for this speaker has identical text, drop it —
+      // OpenAI occasionally fires completed twice for the same turn.
       setTranscript(prev => {
         const withoutPartial = prev.filter(l => l.id !== partialId)
+        const lastSame = [...withoutPartial].reverse().find(l => l.speaker === speaker && !l.id.startsWith('partial-'))
+        if (lastSame && lastSame.text === finalLine.text) return withoutPartial
         return [...withoutPartial.slice(-199), finalLine]
       })
     }
