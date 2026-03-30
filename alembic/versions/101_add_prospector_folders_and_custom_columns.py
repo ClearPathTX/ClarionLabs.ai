@@ -91,6 +91,26 @@ def upgrade() -> None:
             op.alter_column("prospects", "search_id", nullable=True)
 
     # =========================================================================
+    # 1b. Add missing organization_id to contacts and assessments tables
+    # =========================================================================
+    for table in ("contacts", "assessments"):
+        if table in existing_tables:
+            existing_cols = {c["name"] for c in inspector.get_columns(table)}
+            if "organization_id" not in existing_cols:
+                op.add_column(
+                    table,
+                    sa.Column(
+                        "organization_id",
+                        sa.String(36),
+                        nullable=False,
+                        server_default="00000000-0000-4000-a000-000000000001",
+                    ),
+                )
+                op.create_index(
+                    f"ix_{table}_organization_id", table, ["organization_id"]
+                )
+
+    # =========================================================================
     # 2. Create prospector_custom_columns
     # =========================================================================
     if "prospector_custom_columns" not in existing_tables:
