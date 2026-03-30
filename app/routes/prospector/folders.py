@@ -65,7 +65,7 @@ async def list_folders(
         .filter(ProspectorFolder.user_id == current_user.id)
     )
     folders_q = apply_org_filter(folders_q, ProspectorFolder, ctx.org_id)
-    folders_with_counts = folders_q.order_by(ProspectorFolder.order.asc(), ProspectorFolder.created_at.asc()).all()
+    folders_with_counts = folders_q.order_by(ProspectorFolder.folder_order.asc(), ProspectorFolder.created_at.asc()).all()
 
     folders = []
     for folder, prospect_count in folders_with_counts:
@@ -74,10 +74,9 @@ async def list_folders(
                 id=folder.id,
                 name=folder.name,
                 color=folder.color,
-                order=folder.order,
+                folder_order=folder.folder_order,
                 prospect_count=prospect_count,
                 created_at=folder.created_at,
-                updated_at=folder.updated_at,
             )
         )
 
@@ -128,11 +127,9 @@ async def get_folder(
         id=folder.id,
         name=folder.name,
         color=folder.color,
-        order=folder.order,
-        prospect_count=len(prospect_ids),
+        folder_order=folder.folder_order,
         prospect_ids=prospect_ids,
         created_at=folder.created_at,
-        updated_at=folder.updated_at,
     )
 
 
@@ -179,7 +176,7 @@ async def create_folder(
 
     # Get the next order value
     max_order = (
-        db.query(func.max(ProspectorFolder.order))
+        db.query(func.max(ProspectorFolder.folder_order))
         .filter(ProspectorFolder.user_id == current_user.id)
         .scalar()
     )
@@ -190,8 +187,8 @@ async def create_folder(
         user_id=current_user.id,
         organization_id=ctx.org_id,
         name=folder_data.name,
-        color=folder_data.color or "blue",
-        order=next_order,
+        color=folder_data.color or "gray",
+        folder_order=next_order,
     )
 
     db.add(folder)
@@ -202,10 +199,9 @@ async def create_folder(
         id=folder.id,
         name=folder.name,
         color=folder.color,
-        order=folder.order,
+        folder_order=folder.folder_order,
         prospect_count=0,
         created_at=folder.created_at,
-        updated_at=folder.updated_at,
     )
 
 
@@ -272,8 +268,6 @@ async def update_folder(
         folder.name = folder_data.name
     if folder_data.color is not None:
         folder.color = folder_data.color
-    if folder_data.order is not None:
-        folder.order = folder_data.order
 
     db.commit()
     db.refresh(folder)
@@ -289,10 +283,9 @@ async def update_folder(
         id=folder.id,
         name=folder.name,
         color=folder.color,
-        order=folder.order,
+        folder_order=folder.folder_order,
         prospect_count=prospect_count or 0,
         created_at=folder.created_at,
-        updated_at=folder.updated_at,
     )
 
 
@@ -374,12 +367,12 @@ async def assign_prospects_to_folder(
             detail="Folder not found",
         )
 
-    # Verify all prospects exist and belong to user
+    # Verify all prospects exist and belong to the org
     valid_prospect_ids = (
         db.query(Prospect.id)
         .filter(
             Prospect.id.in_(request.prospect_ids),
-            Prospect.user_id == current_user.id,
+            Prospect.organization_id == ctx.org_id,
         )
         .all()
     )
