@@ -26,7 +26,7 @@ from sqlalchemy import inspect, text
 from sqlalchemy.dialects.postgresql import JSONB
 
 revision = "101_add_prospector_folders_and_custom_columns"
-down_revision = "100_add_good_call_chunks"
+down_revision = "102_add_lead_source_mappings_and_saved_views"
 branch_labels = None
 depends_on = None
 
