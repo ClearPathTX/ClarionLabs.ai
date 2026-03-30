@@ -174,6 +174,23 @@ class MacMiniFleetManager:
         if not self._devices:
             raise MacMiniFleetError("No Mac mini devices configured")
 
+        # Sync health status from DB (source of truth updated by health_check_fleet Celery task).
+        # The backend and Celery worker run in separate processes with separate in-memory singletons,
+        # so we must read the DB to get accurate health state on every selection.
+        try:
+            from app.db.session import get_unscoped_session
+            from app.models.sqlalchemy_models import MacMiniDevice as MacMiniDeviceModel
+            _db = get_unscoped_session()
+            try:
+                db_devices = _db.query(MacMiniDeviceModel).all()
+                for db_dev in db_devices:
+                    if db_dev.id in self._devices:
+                        self._devices[db_dev.id].is_healthy = db_dev.is_healthy
+            finally:
+                _db.close()
+        except Exception as e:
+            logger.warning(f"Could not sync device health from DB, using in-memory state: {e}")
+
         # === CONVERSATION PINNING ===
         if pinned_device_id and pinned_device_id in self._devices:
             pinned = self._devices[pinned_device_id]
