@@ -98,18 +98,14 @@ class ValidateResetTokenResponse(BaseModel):
 
 
 class ResetPasswordRequest(BaseModel):
-    token: str
+    token: str = Field(..., max_length=2048)
     new_password: str = Field(..., min_length=8, max_length=128)
 
     @field_validator('new_password')
     @classmethod
     def validate_password(cls, v: str) -> str:
-        if '\x00' in v:
-            raise ValueError('Password must not contain null bytes')
-        from app.core.common_passwords import COMMON_PASSWORDS
-        if v.lower() in COMMON_PASSWORDS:
-            raise ValueError('This password is too common. Please choose a stronger password.')
-        return v
+        from app.core.password_validation import validate_password_complexity
+        return validate_password_complexity(v)
 
 
 class DeleteAccountRequest(BaseModel):
