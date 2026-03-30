@@ -194,6 +194,7 @@ export const SMSInbox = () => {
     return {
       'Content-Type': 'application/json',
       'Authorization': token ? `Bearer ${token}` : '',
+      'X-Requested-With': 'XMLHttpRequest',
     }
   }
 
