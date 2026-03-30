@@ -298,7 +298,7 @@ class SmartPayerService:
             f"BCBS alpha prefix '{prefix}' not in local map — routing via BlueCard (BCBS Texas). "
             f"'Administered By' in 271 response will identify the actual home plan."
         )
-        return {"name": "Blue Cross Blue Shield of Texas", "state": "TX"}
+        return {"name": "Blue Cross Blue Shield of Texas", "state": "TX", "stedi_id": "QDTRP"}
 
     async def search_payers_async(
         self,

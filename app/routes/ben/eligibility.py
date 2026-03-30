@@ -960,17 +960,26 @@ async def smart_verify(
     if not identified_payer_id:
         prefix_info = payer_service.lookup_bcbs_by_prefix(member_id_clean)
         if prefix_info:
-            plan_payers = payer_service.search_payers(
-                prefix_info["name"],
-                state=prefix_info.get("state"),
-                limit=3,
-            )
-            if plan_payers:
-                identified_payer_id = plan_payers[0].id
-                identified_payer_name = plan_payers[0].name
+            # If lookup already resolved to a known Stedi ID (e.g. BlueCard fallback), use it directly
+            # to avoid a payer search that fails when state filters over-restrict results.
+            if prefix_info.get("stedi_id"):
+                identified_payer_id = prefix_info["stedi_id"]
+                identified_payer_name = prefix_info["name"]
                 identification_method = "alpha_prefix"
                 confidence = 85
-                logger.info(f"Smart verify: BCBS alpha prefix match → {identified_payer_name}")
+                logger.info(f"Smart verify: BCBS alpha prefix direct ID → {identified_payer_name} ({identified_payer_id})")
+            else:
+                plan_payers = payer_service.search_payers(
+                    prefix_info["name"],
+                    state=prefix_info.get("state"),
+                    limit=3,
+                )
+                if plan_payers:
+                    identified_payer_id = plan_payers[0].id
+                    identified_payer_name = plan_payers[0].name
+                    identification_method = "alpha_prefix"
+                    confidence = 85
+                    logger.info(f"Smart verify: BCBS alpha prefix match → {identified_payer_name}")
 
     # Try member ID pattern matching (UHC, Aetna, Cigna, Medicare, Humana, generic BCBS)
     # Pass state as a scoring hint if available — not required
