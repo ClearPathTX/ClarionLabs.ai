@@ -185,7 +185,7 @@ class MacMiniFleetManager:
                 db_devices = _db.query(MacMiniDeviceModel).all()
                 for db_dev in db_devices:
                     if db_dev.id in self._devices:
-                        self._devices[db_dev.id].is_healthy = db_dev.is_healthy
+                        self._devices[db_dev.id].is_healthy = db_dev.is_healthy and db_dev.is_active
             finally:
                 _db.close()
         except Exception as e:
