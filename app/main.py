@@ -45,7 +45,32 @@ app = FastAPI(
     redirect_slashes=False  # Avoid redirect loops with nginx proxy
 )
 
-# Configure CORS — explicit methods and headers instead of wildcards
+# Middleware is applied LIFO: last added = outermost = first to handle requests.
+# CORS must be outermost so it adds Access-Control-Allow-Origin to ALL responses,
+# including early rejections from CSRF/HTTPS middleware and 500s from inner layers.
+
+# Innermost user middleware — runs last on request, first on response
+app.add_middleware(HTTPSRedirectMiddleware)
+
+# Add CSRF Protection Middleware
+# Validates Origin header and requires X-Requested-With on state-changing requests
+app.add_middleware(CSRFProtectionMiddleware)
+
+# Add Security Headers Middleware (defense-in-depth — covers direct-to-backend requests)
+app.add_middleware(SecurityHeadersMiddleware)
+
+# Add Activity Tracking Middleware
+app.add_middleware(ActivityTrackingMiddleware)
+
+# Add Auth State Middleware (extracts user_id from JWT token, sets in request.state)
+app.add_middleware(AuthStateMiddleware)
+
+# Add Sticky Session Middleware (sets CLEARPATH_STICKY cookie so ALB routes
+# subsequent requests to the same ECS task)
+app.add_middleware(StickySessionMiddleware)
+
+# CORS must be outermost — added last so it wraps everything else.
+# This ensures CORS headers are present even when inner middleware returns early (403, 301, etc.)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.get_allowed_origins,
@@ -57,28 +82,6 @@ app.add_middleware(
         "sentry-trace", "baggage",
     ],
 )
-
-# Add HTTPS Redirect Middleware (defense-in-depth — fallback if ALB redirect fails)
-# Only active in production; checks X-Forwarded-Proto from reverse proxy
-app.add_middleware(HTTPSRedirectMiddleware)
-
-# Add CSRF Protection Middleware (after CORS, before activity tracking)
-# Validates Origin header and requires X-Requested-With on state-changing requests
-app.add_middleware(CSRFProtectionMiddleware)
-
-# Add Security Headers Middleware (defense-in-depth — covers direct-to-backend requests)
-app.add_middleware(SecurityHeadersMiddleware)
-
-# Add Activity Tracking Middleware (after CORS)
-app.add_middleware(ActivityTrackingMiddleware)
-
-# Add Auth State Middleware (runs BEFORE activity tracking due to LIFO order)
-# This extracts user_id from JWT token and sets it in request.state
-app.add_middleware(AuthStateMiddleware)
-
-# Add Sticky Session Middleware (runs BEFORE auth — sets CLEARPATH_STICKY cookie
-# so ALB routes subsequent requests to the same ECS task)
-app.add_middleware(StickySessionMiddleware)
 
 logger.info(f"CORS configured with allowed origins: {settings.get_allowed_origins}")
 logger.info("Activity tracking middleware enabled with auth state extraction")

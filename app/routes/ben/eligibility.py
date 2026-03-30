@@ -1061,7 +1061,11 @@ async def smart_verify(
             discovered_coverages=discovered_coverages,
         )
 
-    parsed = stedi_service.parse_response(response_payload)
+    try:
+        parsed = stedi_service.parse_response(response_payload)
+    except Exception as e:
+        logger.error(f"Smart verify: parse_response failed for payer {identified_payer_id}: {e}")
+        raise HTTPException(status_code=500, detail=f"Eligibility check succeeded but response parsing failed: {e}")
 
     # Use Stedi's 271 payer name only if it's more descriptive than the Stedi ID
     payer_name_from_271 = parsed.get("payer_name_from_response")
