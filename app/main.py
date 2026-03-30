@@ -27,6 +27,7 @@ from app.routes.auto_dialer import router as auto_dialer_router
 from app.routes.analyst_api import router as analyst_router
 from app.routes import live_coach_api
 from app.routes import synth_report_api
+from app.routes.website_intake import router as website_intake_router
 from app.middleware.activity_tracking import ActivityTrackingMiddleware
 from app.middleware.auth_state import AuthStateMiddleware
 from app.middleware.csrf_protection import CSRFProtectionMiddleware
@@ -148,6 +149,7 @@ app.include_router(fb_messenger_api.router)  # Facebook Messenger - Two-way Mess
 app.include_router(admin_ws_api.router)  # Admin WebSocket - Real-time dialer dashboard for rep admins
 app.include_router(live_coach_api.router)  # Live Call Coach - Real-time AI coaching for intake reps
 app.include_router(synth_report_api.router)  # SynthReport - Unified Performance Dashboard + Attribution
+app.include_router(website_intake_router)  # Website Intake - Public form submission endpoints for external facility websites
 app.include_router(activity_api.router)  # Activity Monitoring - Real-time presence, usage analytics, security events
 app.include_router(token_usage_api.router)  # Token Usage Analytics - LLM token usage tracking and cost analytics
 app.include_router(saas_api.router)  # SaaS Platform - Multi-tenant marketing platform onboarding
