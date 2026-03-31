@@ -35,6 +35,7 @@ from app.models.sqlalchemy_models import (
 )
 from app.services.cache_service import get_redis_client
 from app.services.rate_limit_service import rate_limit
+from app.services.webhook_security import webhook_payload_limit, webhook_ip_allowlist
 
 router = APIRouter(prefix="/meta-leads-webhook", tags=["Meta Leads Webhook"])
 
@@ -165,6 +166,8 @@ async def verify_leadgen_webhook(request: Request):
 async def receive_leadgen_webhook(
     request: Request,
     _rate_limit: None = Depends(rate_limit(100, 60, key_func=_meta_ip_key)),
+    _size: None = Depends(webhook_payload_limit(1_048_576)),
+    _ip: None = Depends(webhook_ip_allowlist("META_WEBHOOK_IP_ALLOWLIST")),
 ):
     """Receive leadgen webhook events from Meta.
 

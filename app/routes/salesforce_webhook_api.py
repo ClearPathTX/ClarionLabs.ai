@@ -53,6 +53,8 @@ from app.services.salesforce_service import meta_lead_id_variants
 from app.services.org_resolver import CLEARPATH_ORG_ID
 from app.services.lead_duplicate_sync import sync_lead_status_to_duplicates
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.services.rate_limit_service import rate_limit
+from app.services.webhook_security import webhook_payload_limit, log_webhook_failure
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +62,14 @@ router = APIRouter(
     prefix="/salesforce",
     tags=["Salesforce Integration"],
 )
+
+
+def _sf_ip_key(request: Request) -> str:
+    """Rate-limit key: source IP."""
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return f"ip:{forwarded.split(',')[0].strip()}"
+    return f"ip:{request.client.host if request.client else 'unknown'}"
 
 
 # =============================================================================
@@ -209,6 +219,8 @@ async def salesforce_dnc_webhook(
     request: Request,
     _auth: str = Depends(verify_salesforce_webhook),
     db: Session = Depends(get_db),
+    _rate_limit: None = Depends(rate_limit(50, 60, key_func=_sf_ip_key)),
+    _size: None = Depends(webhook_payload_limit(1_048_576)),
 ):
     """
     Receive Salesforce Outbound Message for lead status changes.
@@ -228,11 +240,16 @@ async def salesforce_dnc_webhook(
     """
     try:
         body = await request.body()
-        logger.info(f"[SF-WEBHOOK] Received Salesforce Outbound Message ({len(body)} bytes)")
+        source_ip = request.client.host if request.client else "unknown"
+        logger.info(f"[SF-WEBHOOK] Received Salesforce Outbound Message ({len(body)} bytes), source_ip={source_ip}")
         logger.debug(f"[SF-WEBHOOK] Raw XML: {body[:2000]}")
 
         records = parse_salesforce_outbound_message(body)
         logger.info(f"[SF-WEBHOOK] Parsed {len(records)} notification(s)")
+
+        # Redis idempotency
+        from app.services.cache_service import get_redis_client
+        redis_client = get_redis_client()
 
         dnc_statuses = settings.get_salesforce_dnc_statuses
         dialable_statuses = settings.get_salesforce_dialable_statuses
@@ -246,6 +263,17 @@ async def salesforce_dnc_webhook(
             status = (record.get('Status') or '').strip().lower()
             raw_status = (record.get('Status') or '').strip()  # Preserve original case for storage
             sf_id = record.get('Id', 'unknown')
+
+            # Redis dedup: skip if we already processed this SF lead + status combo
+            dedup_key = f"sf_webhook:{sf_id}:{status}"
+            if redis_client:
+                try:
+                    if redis_client.exists(dedup_key):
+                        logger.info(f"[SF-WEBHOOK] Duplicate (Redis): sf_id={sf_id}, status={status}")
+                        skipped_count += 1
+                        continue
+                except Exception as e:
+                    logger.warning(f"[SF-WEBHOOK] Redis dedup check failed: {e}")
             name = f"{record.get('FirstName', '') or ''} {record.get('LastName', '') or ''}".strip()
             meta_lead_id = record.get('meta_lead_id')
 
@@ -399,6 +427,16 @@ async def salesforce_dnc_webhook(
                 )
 
         db.commit()
+
+        # Mark all processed records in Redis for idempotency
+        if redis_client:
+            for record in records:
+                _sf_id = record.get('Id', 'unknown')
+                _status = (record.get('Status') or '').strip().lower()
+                try:
+                    redis_client.setex(f"sf_webhook:{_sf_id}:{_status}", 3600, "1")
+                except Exception:
+                    pass
 
         # Update in-memory blocked numbers across all active rep sessions
         if all_blocked_phones:

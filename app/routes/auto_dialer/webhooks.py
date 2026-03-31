@@ -11,10 +11,27 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Form
 from fastapi.responses import Response
 from app.core.security import verify_twilio_signature, verify_ctm_webhook
 from app.services.auto_dialer_service import get_service_for_call, get_call_from_redis
+from app.services.rate_limit_service import rate_limit
+from app.services.webhook_security import webhook_payload_limit
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(tags=["Auto-Dialer - Webhooks"])
+
+def _webhook_ip_key(request: Request) -> str:
+    """Rate-limit key: source IP."""
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return f"ip:{forwarded.split(',')[0].strip()}"
+    return f"ip:{request.client.host if request.client else 'unknown'}"
+
+
+router = APIRouter(
+    tags=["Auto-Dialer - Webhooks"],
+    dependencies=[
+        Depends(webhook_payload_limit(1_048_576)),
+        Depends(rate_limit(200, 60, key_func=_webhook_ip_key)),
+    ],
+)
 
 
 # =============================================================================
@@ -513,6 +530,18 @@ async def webhook_ctm_call_start(request: Request, _auth: str = Depends(verify_c
 
         if not ctm_call_id or not caller_number:
             return {"status": "ok", "matched": False, "reason": "missing_fields"}
+
+        # Redis idempotency: skip duplicate CTM call-start events
+        from app.services.cache_service import get_redis_client
+        redis_client = get_redis_client()
+        dedup_key = f"ctm_webhook:{ctm_call_id}"
+        if redis_client:
+            try:
+                if not redis_client.set(dedup_key, "1", ex=3600, nx=True):
+                    logger.info(f"[CTM-WEBHOOK] Duplicate (Redis): ctm_call_id={ctm_call_id}")
+                    return {"status": "ok", "matched": False, "reason": "duplicate"}
+            except Exception as e:
+                logger.warning(f"[CTM-WEBHOOK] Redis dedup failed: {e}")
 
         transfer = match_transfer(caller_number)
         if not transfer:
