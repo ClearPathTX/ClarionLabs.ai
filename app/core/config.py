@@ -601,10 +601,55 @@ class Settings(BaseSettings):
 
     @property
     def get_allowed_origins(self) -> list[str]:
-        """Parse ALLOWED_ORIGINS into a list"""
-        if self.ALLOWED_ORIGINS == "*":
+        """Parse ALLOWED_ORIGINS into a validated list of origins.
+
+        Production safeguards:
+        - Rejects wildcard ``*``
+        - Strips localhost / 127.0.0.1 origins
+        - Rejects non-HTTPS origins
+        - Logs a startup warning if ALLOWED_ORIGINS env var is not set
+        """
+        from loguru import logger
+        is_prod = self.ENVIRONMENT == "production"
+
+        raw = self.ALLOWED_ORIGINS
+        if not raw or raw == "":
+            if is_prod:
+                logger.warning(
+                    "SECURITY: ALLOWED_ORIGINS is not set in production. "
+                    "CORS will reject all cross-origin requests."
+                )
+            return []
+
+        if raw.strip() == "*":
+            if is_prod:
+                raise ValueError(
+                    "CRITICAL: ALLOWED_ORIGINS=* is not allowed in production. "
+                    "Wildcard CORS would let any website make authenticated requests. "
+                    "Set explicit origins in ALLOWED_ORIGINS."
+                )
             return ["*"]
-        return [origin.strip() for origin in self.ALLOWED_ORIGINS.split(",") if origin.strip()]
+
+        origins = [o.strip() for o in raw.split(",") if o.strip()]
+        validated = []
+        for origin in origins:
+            # Strip localhost origins in production
+            if is_prod and ("localhost" in origin or "127.0.0.1" in origin):
+                logger.warning(f"CORS: Stripping localhost origin in production: {origin}")
+                continue
+            # Reject non-HTTPS origins in production
+            if is_prod and not origin.startswith("https://"):
+                logger.warning(f"CORS: Rejecting non-HTTPS origin in production: {origin}")
+                continue
+            validated.append(origin)
+
+        if is_prod and not validated:
+            logger.warning(
+                "SECURITY: No valid CORS origins after production filtering. "
+                "All cross-origin requests will be rejected."
+            )
+
+        return validated
 
 
 settings = Settings()

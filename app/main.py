@@ -45,10 +45,14 @@ app = FastAPI(
     redirect_slashes=False  # Avoid redirect loops with nginx proxy
 )
 
+# Log validated CORS origins at startup
+_cors_origins = settings.get_allowed_origins
+logger.info(f"CORS allowed origins ({len(_cors_origins)}): {_cors_origins}")
+
 # Configure CORS — explicit methods and headers instead of wildcards
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.get_allowed_origins,
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=[
@@ -60,6 +64,22 @@ app.add_middleware(
         "X-New-Access-Token", "X-Token-Expires-In",
     ],
 )
+
+
+# CORS rejection logging — fires after CORSMiddleware processes the request
+@app.middleware("http")
+async def log_cors_rejections(request: Request, call_next):
+    response = await call_next(request)
+    origin = request.headers.get("origin")
+    if origin and "access-control-allow-origin" not in response.headers:
+        forwarded = request.headers.get("x-forwarded-for")
+        client_ip = forwarded.split(",")[0].strip() if forwarded else (
+            request.client.host if request.client else "unknown"
+        )
+        logger.warning(
+            f"CORS rejected: origin={origin}, path={request.url.path}, ip={client_ip}"
+        )
+    return response
 
 # Add HTTPS Redirect Middleware (defense-in-depth — fallback if ALB redirect fails)
 # Only active in production; checks X-Forwarded-Proto from reverse proxy
