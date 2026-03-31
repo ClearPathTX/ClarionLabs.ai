@@ -695,7 +695,7 @@ async def _handle_answered_via_redis(call_sid: str, answered_by: Optional[str], 
     sys.stderr.flush()
 
     dial = response.dial(
-        caller_id=config.twilio_phone_number if config else None,
+        caller_id=call_record.from_number if call_record and call_record.from_number else None,
         timeout=30,
         action=f"{base_url}/auto-dialer/webhook/dial-status",
     )
