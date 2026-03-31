@@ -36,8 +36,11 @@ _EXACT_MAP: dict[str, Tuple[Optional[str], Optional[str], Optional[str], Optiona
     # =========================================================================
     # CIGNA
     # =========================================================================
-    "cigna":                              ("Cigna", "HGJLR", "cigna", None, True),
-    "cigna health":                       ("Cigna", "HGJLR", "cigna", None, True),
+    "cigna":                              ("Cigna Health Life Insurance Company", "HGJLR", "cigna", None, True),
+    "cigna health":                       ("Cigna Health Life Insurance Company", "HGJLR", "cigna", None, True),
+    "chlic":                              ("Cigna Health Life Insurance Company", "HGJLR", "cigna", None, True),
+    "cigna health life insurance":        ("Cigna Health Life Insurance Company", "HGJLR", "cigna", None, True),
+    "cigna health life insurance company":("Cigna Health Life Insurance Company", "HGJLR", "cigna", None, True),
 
     # =========================================================================
     # UNITEDHEALTH / UHC / UMR
