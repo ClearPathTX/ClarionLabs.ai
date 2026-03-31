@@ -21,6 +21,7 @@ import asyncio
 from datetime import datetime, date
 from typing import Optional, Dict, Any, List, Tuple
 from loguru import logger
+from app.services.insurance_normalizer import normalize_insurance
 
 
 class StediService:
@@ -909,7 +910,12 @@ class StediService:
         # =================================================================
         payer = response.get("payer", {})
         if payer:
-            parsed["payer_name_from_response"] = payer.get("name")
+            raw_payer_name = payer.get("name")
+            if raw_payer_name:
+                normalized = normalize_insurance(raw_payer_name)
+                parsed["payer_name_from_response"] = normalized.canonical_name or raw_payer_name
+            else:
+                parsed["payer_name_from_response"] = raw_payer_name
             parsed["payer_id_from_response"] = payer.get("payerId")
 
             # Contact info - can be array or dict with 'contacts' key
