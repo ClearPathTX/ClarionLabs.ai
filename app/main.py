@@ -56,6 +56,9 @@ app.add_middleware(
         "X-Webhook-Secret", "X-API-Key", "X-Request-ID",
         "sentry-trace", "baggage",
     ],
+    expose_headers=[
+        "X-New-Access-Token", "X-Token-Expires-In",
+    ],
 )
 
 # Add HTTPS Redirect Middleware (defense-in-depth — fallback if ALB redirect fails)

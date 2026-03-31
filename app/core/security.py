@@ -44,7 +44,7 @@ if settings.SECRET_KEY.startswith(_DEFAULT_INSECURE_KEY):
     )
 SECRET_KEY = settings.SECRET_KEY
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days
+ACCESS_TOKEN_EXPIRE_MINUTES = 120  # 2 hours (internal app)
 
 
 # Password utilities
@@ -106,10 +106,40 @@ def decode_access_token(token: str) -> dict:
         )
 
 
+def _revoke_token_redis(jti: str, ttl_seconds: int) -> None:
+    """Add a token JTI to the Redis blacklist with auto-expiry."""
+    try:
+        from app.services.cache_service import get_redis_client
+        client = get_redis_client()
+        if client and ttl_seconds > 0:
+            client.setex(f"revoked_token:{jti}", ttl_seconds, "1")
+    except Exception as e:
+        logger.warning(f"Redis token revocation failed (non-blocking): {e}")
+
+
+def _is_token_revoked_redis(jti: str) -> bool | None:
+    """Check Redis blacklist. Returns None if Redis is unavailable (fall back to DB)."""
+    try:
+        from app.services.cache_service import get_redis_client
+        client = get_redis_client()
+        if client:
+            return client.exists(f"revoked_token:{jti}") > 0
+    except Exception:
+        pass
+    return None  # Redis unavailable — caller should fall back to DB
+
+
 def is_token_revoked(db: Session, jti: str) -> bool:
-    """Check if a token has been revoked"""
+    """Check if a token has been revoked (Redis fast path, DB fallback)."""
     if not jti:
         return False  # Legacy tokens without jti are not revoked
+
+    # Fast path: Redis O(1) lookup
+    redis_result = _is_token_revoked_redis(jti)
+    if redis_result is not None:
+        return redis_result
+
+    # Fallback: DB lookup
     return db.query(RevokedToken).filter(RevokedToken.jti == jti).first() is not None
 
 
@@ -121,15 +151,15 @@ def revoke_token(
     reason: str = "logout"
 ) -> RevokedToken:
     """
-    Revoke a token by adding it to the revoked_tokens table.
+    Revoke a token by adding it to the revoked_tokens table and Redis blacklist.
 
-    Args:
-        db: Database session
-        jti: The JWT ID from the token
-        user_id: The user's ID
-        expires_at: When the token expires (for cleanup)
-        reason: Why the token was revoked (logout, password_change, admin_revoke)
+    Dual-write: Redis for fast O(1) lookups, DB for audit trail.
     """
+    # Redis blacklist with TTL matching token expiry (auto-cleanup)
+    ttl = max(0, int((expires_at - datetime.utcnow()).total_seconds()))
+    _revoke_token_redis(jti, ttl)
+
+    # DB for audit trail
     revoked = RevokedToken(
         jti=jti,
         user_id=user_id,
@@ -143,18 +173,19 @@ def revoke_token(
 
 def revoke_all_user_tokens(db: Session, user_id: int, reason: str = "admin_revoke") -> int:
     """
-    Revoke all active tokens for a user (e.g., on password change or forced logout).
+    Invalidate all tokens for a user by setting tokens_invalidated_at.
 
-    Note: This only affects future authentication attempts. Existing sessions
-    will fail on their next request when their token is checked.
-
-    Returns the number of tokens that were pending (for logging purposes).
+    The iat check in get_current_user() rejects any token issued before this timestamp.
+    This is immediate and covers all tokens without needing to track them individually.
     """
-    from loguru import logger
-    # We can't revoke tokens we don't know about, but we can log this action
-    # The real enforcement happens when tokens are checked against revoked_tokens
-    logger.info(f"All tokens for user {user_id} should be considered revoked. Reason: {reason}")
-    return 0  # We don't track active tokens, only revoked ones
+    user = db.query(User).filter(User.id == user_id).first()
+    if user:
+        user.tokens_invalidated_at = datetime.utcnow()
+        db.commit()
+        logger.info(f"All tokens invalidated for user {user_id}. Reason: {reason}")
+        return 1
+    logger.warning(f"Cannot invalidate tokens — user {user_id} not found")
+    return 0
 
 
 # Password reset token utilities
