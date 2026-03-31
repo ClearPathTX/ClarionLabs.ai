@@ -66,6 +66,7 @@ export default defineConfig({
       '/crm': spaProxyConfig,
       '/meta': spaProxyConfig,
       '/saas': spaProxyConfig,
+      '/admin': spaProxyConfig,
     },
   },
   build: {

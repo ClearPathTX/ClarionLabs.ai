@@ -50,7 +50,7 @@ export const FeatureGate = ({
               : 'Upgrade your plan to access this feature.'}
           </p>
           <button
-            onClick={() => navigate('/saas/profile')}
+            onClick={() => navigate('/saas/settings?tab=billing')}
             className="inline-flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white text-sm font-semibold rounded-lg transition-all"
           >
             {isAddOn ? 'Add Module' : 'Upgrade Plan'}
@@ -80,11 +80,11 @@ export const LockedNavCard = ({ title, description, icon: Icon, gradient }: Lock
   return (
     <div
       className="group cursor-pointer"
-      onClick={() => navigate('/saas/profile')}
+      onClick={() => navigate('/saas/settings?tab=billing')}
       role="button"
       tabIndex={0}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') navigate('/saas/profile')
+        if (e.key === 'Enter' || e.key === ' ') navigate('/saas/settings?tab=billing')
       }}
     >
       <div className="relative w-44 h-48 transition-transform duration-300 group-hover:scale-105 opacity-50 group-hover:opacity-70">

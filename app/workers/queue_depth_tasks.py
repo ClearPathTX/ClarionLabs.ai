@@ -13,6 +13,7 @@ CloudWatch metric:
 """
 
 import os
+from datetime import datetime
 
 import boto3
 import redis
@@ -95,6 +96,11 @@ def publish_queue_depth():
                 }
             ],
         )
+        # Write heartbeat to Redis
+        try:
+            r.set("worker_heartbeat:publish-queue-depth", str(int(datetime.utcnow().timestamp())))
+        except Exception:
+            pass
         logger.debug(f"queue_depth: Published QueueDepth={queue_depth}")
     except Exception as e:
         logger.warning(f"queue_depth: Failed to publish metric: {e}")

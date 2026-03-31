@@ -197,7 +197,7 @@ export const MetaPagePicker = () => {
             <Button
               variant="tertiary"
               className="flex-1"
-              onClick={() => navigate('/saas/connections')}
+              onClick={() => navigate('/saas/settings?tab=connections')}
             >
               Back to Connections
             </Button>
@@ -223,11 +223,11 @@ export const MetaPagePicker = () => {
       <div className="border-b border-navy-700 bg-surface/50 backdrop-blur-sm">
         <div className="max-w-2xl mx-auto px-6 py-8">
           <button
-            onClick={() => navigate('/saas/meta?tab=leads')}
+            onClick={() => navigate('/saas/settings?tab=connections')}
             className="flex items-center gap-1.5 text-sm text-gray-400 hover:text-white transition-colors mb-4"
           >
             <ArrowLeft className="w-4 h-4" />
-            Back to Leads
+            Back to Connections
           </button>
           <div className="text-center">
             <div className="inline-flex items-center justify-center p-3 rounded-2xl bg-indigo-500/20 mb-4">
@@ -261,7 +261,7 @@ export const MetaPagePicker = () => {
               No Facebook Pages found for your account. Make sure you manage at least one
               Page with lead forms.
             </p>
-            <Button variant="secondary" onClick={() => navigate('/saas/connections')}>
+            <Button variant="secondary" onClick={() => navigate('/saas/settings?tab=connections')}>
               Back to Connections
             </Button>
           </Card>
@@ -392,9 +392,9 @@ export const MetaPagePicker = () => {
                   <Button
                     variant="tertiary"
                     className="flex-1"
-                    onClick={() => navigate(connectedPages.length > 0 ? '/saas/meta?tab=leads' : '/saas/connections')}
+                    onClick={() => navigate('/saas/settings?tab=connections')}
                   >
-                    {connectedPages.length > 0 ? 'Back to Leads' : 'Skip for now'}
+                    {connectedPages.length > 0 ? 'Back to Connections' : 'Skip for now'}
                   </Button>
                   <Button
                     variant="glow"
@@ -418,9 +418,9 @@ export const MetaPagePicker = () => {
             {unconnectedPages.length === 0 && connectedPages.length > 0 && (
               <div className="text-center py-4">
                 <p className="text-gray-400 text-sm mb-4">All available pages are connected.</p>
-                <Button variant="glow" onClick={() => navigate('/saas/meta?tab=leads')}>
+                <Button variant="glow" onClick={() => navigate('/saas/settings?tab=connections')}>
                   <ArrowRight className="w-4 h-4 mr-1.5" />
-                  Go to Leads
+                  Back to Connections
                 </Button>
               </div>
             )}

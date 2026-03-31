@@ -173,8 +173,8 @@ export const SaaSAdminConsole = () => {
     setCheckoutLoading(true)
     try {
       const { checkout_url } = await saasApi.createCheckoutSession(
-        `${window.location.origin}/saas/admin?tab=billing`,
-        `${window.location.origin}/saas/admin?tab=billing`,
+        `${window.location.origin}/saas/settings?tab=billing`,
+        `${window.location.origin}/saas/settings?tab=billing`,
       )
       window.location.href = checkout_url
     } catch (err: any) {
@@ -187,7 +187,7 @@ export const SaaSAdminConsole = () => {
     setPortalLoading(true)
     try {
       const { portal_url } = await saasApi.createPortalSession(
-        `${window.location.origin}/saas/admin?tab=billing`
+        `${window.location.origin}/saas/settings?tab=billing`
       )
       window.location.href = portal_url
     } catch (err: any) {

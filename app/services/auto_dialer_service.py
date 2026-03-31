@@ -2417,6 +2417,20 @@ class AutoDialerService:
                 sys.stderr.write(f"[TIMEOUT-HANDLER] Cleaned up call state and moved to history\n")
                 sys.stderr.flush()
 
+                # Track call attempt completion in analytics DB
+                try:
+                    with SessionLocal() as analytics_db:
+                        RepAnalyticsService.complete_call_attempt(
+                            call_sid=call_sid,
+                            outcome='no_answer',
+                            ended_at=call_record.ended_at or datetime.utcnow(),
+                            total_duration=call_record.duration_seconds,
+                            transfer_success=False,
+                            db=analytics_db
+                        )
+                except Exception as e:
+                    logger.error(f"[TIMEOUT] Analytics tracking failed for timed-out call {call_sid}: {e}")
+
                 # Update lead state for retry scheduling
                 lead.last_outcome = CallOutcome.NO_ANSWER
                 if self._rep_id:
@@ -2481,6 +2495,21 @@ class AutoDialerService:
                         self._store.remove_active_call(self._rep_id, call_sid)
                     self._clear_current_call_tracking(call_sid)
 
+                    # Track call attempt completion in analytics DB
+                    try:
+                        timeout_outcome = 'busy' if twilio_call.status == 'busy' else 'no_answer'
+                        with SessionLocal() as analytics_db:
+                            RepAnalyticsService.complete_call_attempt(
+                                call_sid=call_sid,
+                                outcome=timeout_outcome,
+                                ended_at=call_record.ended_at,
+                                total_duration=0,
+                                transfer_success=False,
+                                db=analytics_db
+                            )
+                    except Exception as e:
+                        logger.error(f"[TIMEOUT] Analytics tracking failed for {call_sid}: {e}")
+
                     # Schedule retry for the lead (unless it's already been handled)
                     lead.last_outcome = CallOutcome.NO_ANSWER if twilio_call.status != 'busy' else CallOutcome.BUSY
                     self._schedule_retry(lead)
@@ -2524,10 +2553,28 @@ class AutoDialerService:
                         logger.warning(f"[TIMEOUT] Call {call_sid} completed but webhook never processed - cleaning up ghost call")
                         call_record.status = "completed"
                         call_record.ended_at = datetime.utcnow()
+                        ghost_duration = int(twilio_call.duration) if twilio_call.duration else 0
+                        if ghost_duration:
+                            call_record.duration_seconds = ghost_duration
                         self._append_to_call_history(call_record)
                         if self._rep_id:
                             self._store.remove_active_call(self._rep_id, call_sid)
                         self._clear_current_call_tracking(call_sid)
+
+                        # Track ghost call completion in analytics DB
+                        try:
+                            with SessionLocal() as analytics_db:
+                                RepAnalyticsService.complete_call_attempt(
+                                    call_sid=call_sid,
+                                    outcome='completed',
+                                    ended_at=call_record.ended_at,
+                                    total_duration=ghost_duration,
+                                    transfer_success=getattr(call_record, 'was_transferred', False),
+                                    db=analytics_db
+                                )
+                        except Exception as e:
+                            logger.error(f"[TIMEOUT] Analytics tracking failed for ghost call {call_sid}: {e}")
+
                         if self._rep_id:
                             self._store.update_state_fields(self._rep_id, rep_available=True)
                         self.clear_pending_decision()
@@ -2631,6 +2678,27 @@ class AutoDialerService:
                         logger.info(f"Removed call {call_sid} from Redis active calls ({twilio_call.status}) via poll")
                     self._clear_current_call_tracking(call_sid)
 
+                    # Track call attempt completion in analytics DB
+                    poll_dur = int(twilio_call.duration) if twilio_call.duration else 0
+                    try:
+                        if twilio_call.status == 'completed':
+                            poll_outcome = 'completed'
+                        elif twilio_call.status == 'busy':
+                            poll_outcome = 'busy'
+                        else:
+                            poll_outcome = 'no_answer'
+                        with SessionLocal() as analytics_db:
+                            RepAnalyticsService.complete_call_attempt(
+                                call_sid=call_sid,
+                                outcome=poll_outcome,
+                                ended_at=call_record.ended_at if call_record else datetime.utcnow(),
+                                total_duration=poll_dur,
+                                transfer_success=getattr(call_record, 'was_transferred', False) if call_record else False,
+                                db=analytics_db
+                            )
+                    except Exception as e:
+                        logger.error(f"[WAIT-COMPLETION] Analytics tracking failed for {call_sid}: {e}")
+
                     # Determine outcome and schedule retry
                     if twilio_call.status == 'completed':
                         duration = int(twilio_call.duration) if twilio_call.duration else 0
@@ -2703,6 +2771,20 @@ class AutoDialerService:
         except Exception as e:
             logger.warning(f"[REDIS] Force cleanup failed for {call_sid}: {e}")
         self._clear_current_call_tracking(call_sid)
+
+        # Track force-cleanup in analytics DB
+        try:
+            with SessionLocal() as analytics_db:
+                RepAnalyticsService.complete_call_attempt(
+                    call_sid=call_sid,
+                    outcome='no_answer',
+                    ended_at=datetime.utcnow(),
+                    total_duration=0,
+                    transfer_success=False,
+                    db=analytics_db
+                )
+        except Exception as e:
+            logger.error(f"[WAIT-COMPLETION] Analytics tracking failed for force-cleanup {call_sid}: {e}")
 
         lead.last_outcome = CallOutcome.NO_ANSWER
         self._schedule_retry(lead)
@@ -2910,13 +2992,12 @@ class AutoDialerService:
         elif call_record and hasattr(call_record, 'account_name') and call_record.account_name:
             facility_name = call_record.account_name
 
-        sys.stderr.write(f"[ANSWERED] Facility: {facility_name} - DIRECT DIAL TRANSFER with lead caller ID\n")
+        sys.stderr.write(f"[ANSWERED] Facility: {facility_name} - PARALLEL CONFERENCE TRANSFER\n")
         sys.stderr.flush()
 
-        # DIRECT DIAL TRANSFER: Use <Dial callerId="lead_phone"> to call CTM
-        # This passes the lead's actual phone number as the caller ID to CTM,
-        # so CTM displays the real lead number instead of the Twilio number.
-        # Per Twilio support: <Dial> preserves/sets the original caller ID.
+        # PARALLEL CONFERENCE TRANSFER: Put lead in a conference and dial CTM
+        # simultaneously via REST API. The lead hears the announcement while
+        # CTM is already ringing — saves ~4-5 seconds vs sequential Say→Dial.
         webhook_base = settings.TWILIO_WEBHOOK_BASE_URL or "http://localhost:8000"
 
         # Get lead's phone number for caller ID passthrough
@@ -2954,22 +3035,45 @@ class AutoDialerService:
         except Exception as e:
             logger.error(f"[CTM] Failed to store pending transfer: {e}")
 
-        # Say transfer message to lead, then dial CTM directly
-        response.say("This is a substance abuse and Mental health program connecting you to an agent now.", voice="Polly.Joanna")
+        # Use a unique conference name per call
+        conf_name = f"transfer-{call_sid}"
 
-        # Dial CTM with the lead's phone number as caller ID
-        from twilio.twiml.voice_response import Dial
-        dial = Dial(
-            caller_id=caller_id_for_dial,
+        # Put the lead into a conference room immediately.
+        # The lead hears the announcement via the waitUrl while CTM rings in parallel.
+        dial = response.dial(
             action=f"{webhook_base}/auto-dialer/webhook/transfer-complete?call_sid={call_sid}",
-            timeout=30,
         )
-        dial.number(
-            rep_number,
-            status_callback=f"{webhook_base}/auto-dialer/webhook/rep-dial-status?original_sid={call_sid}",
-            status_callback_event="initiated ringing answered completed",
+        dial.conference(
+            conf_name,
+            start_conference_on_enter=True,
+            end_conference_on_exit=True,
+            wait_url=f"{webhook_base}/auto-dialer/webhook/conference-announce",
+            wait_method="POST",
+            status_callback=f"{webhook_base}/auto-dialer/webhook/conference-status?call_sid={call_sid}",
+            status_callback_event="start end join leave",
         )
-        response.append(dial)
+
+        # Fire async REST API call to dial CTM into the same conference
+        # This runs in parallel — CTM starts ringing while the lead hears the message
+        try:
+            client = self._get_twilio_client()
+            asyncio.get_event_loop().run_in_executor(
+                None,
+                lambda: client.calls.create(
+                    to=rep_number,
+                    from_=caller_id_for_dial,
+                    twiml=f'<Response><Dial><Conference>{conf_name}</Conference></Dial></Response>',
+                    status_callback=f"{webhook_base}/auto-dialer/webhook/rep-dial-status?original_sid={call_sid}",
+                    status_callback_event=["initiated", "ringing", "answered", "completed"],
+                    timeout=30,
+                ),
+            )
+            sys.stderr.write(f"[ANSWERED] Fired parallel CTM dial into conference {conf_name}\n")
+            sys.stderr.flush()
+        except Exception as e:
+            logger.error(f"[ANSWERED] Failed to fire parallel CTM dial: {e}")
+            # Conference will still work — lead just won't be connected to anyone
+            # The transfer-complete action will handle cleanup
 
         # Update call record - mark as transferred
         call_record.status = CallOutcome.ANSWERED
@@ -3499,6 +3603,21 @@ class AutoDialerService:
 
         elif status == "failed":
             call.status = CallOutcome.FAILED
+
+            # Track failed outcome in analytics DB
+            try:
+                with SessionLocal() as analytics_db:
+                    RepAnalyticsService.complete_call_attempt(
+                        call_sid=call_sid,
+                        outcome='failed',
+                        ended_at=datetime.utcnow(),
+                        total_duration=duration,
+                        transfer_success=False,
+                        db=analytics_db
+                    )
+            except Exception as e:
+                logger.error(f"Analytics failed tracking for call {call_sid}: {e}")
+
             if lead:
                 lead.last_outcome = CallOutcome.FAILED
                 lead.status = LeadStatus.FAILED

@@ -46,17 +46,17 @@ import { authApi } from './services/authApi'
 // SaaS Platform imports
 import { SaaSRegister } from './pages/saas/SaaSRegister'
 import { SaaSDashboard } from './pages/saas/SaaSDashboard'
-import { SaaSConnections } from './pages/saas/SaaSConnections'
-import { SaaSProfile } from './pages/saas/SaaSProfile'
+// SaaSConnections and SaaSProfile routes now redirect to /saas/settings
 import SaaSCheckoutSuccess from './pages/saas/SaaSCheckoutSuccess'
 import { MetaAccountPicker } from './pages/saas/MetaAccountPicker'
 import { MetaPagePicker } from './pages/saas/MetaPagePicker'
 import { SaaSMetaDashboard } from './pages/saas/SaaSMetaDashboard'
 import { SaaSSyncDashboard } from './pages/saas/SaaSSyncDashboard'
-import { SaaSTeamManagement } from './pages/saas/SaaSTeamManagement'
+// SaaSTeamManagement route now redirects to /saas/settings?tab=team
 import { SaaSAcceptInvitation } from './pages/saas/SaaSAcceptInvitation'
 import { SaaSUsageDashboard } from './pages/saas/SaaSUsageDashboard'
-import { SaaSAdminConsole } from './pages/saas/SaaSAdminConsole'
+// SaaSAdminConsole route now redirects to /saas/settings?tab=organization
+import { SaaSUnifiedSettings } from './pages/saas/SaaSUnifiedSettings'
 import { SaaSHelpCenter } from './pages/saas/SaaSHelpCenter'
 import { SaaSVerifyEmail } from './pages/saas/SaaSVerifyEmail'
 import { PrivacyPolicy } from './pages/PrivacyPolicy'
@@ -194,8 +194,10 @@ function App() {
         {/* Redirect /saas/login to unified login - all users login the same way */}
         <Route path="/saas/login" element={<Navigate to="/login" replace />} />
         <Route path="/saas/dashboard" element={<SaaSProtectedRoute><SaaSDashboard /></SaaSProtectedRoute>} />
-        <Route path="/saas/connections" element={<SaaSProtectedRoute><SaaSConnections /></SaaSProtectedRoute>} />
-        <Route path="/saas/profile" element={<SaaSProtectedRoute><SaaSProfile /></SaaSProtectedRoute>} />
+        <Route path="/saas/settings" element={<SaaSProtectedRoute><SaaSUnifiedSettings /></SaaSProtectedRoute>} />
+        <Route path="/saas/connections" element={<Navigate to="/saas/settings?tab=connections" replace />} />
+        <Route path="/saas/salesforce-mapping" element={<Navigate to="/saas/settings?tab=mappings" replace />} />
+        <Route path="/saas/profile" element={<Navigate to="/saas/settings?tab=account" replace />} />
         <Route path="/saas/billing/success" element={<SaaSProtectedRoute><SaaSCheckoutSuccess /></SaaSProtectedRoute>} />
         <Route path="/saas/meta-accounts" element={<SaaSProtectedRoute><MetaAccountPicker /></SaaSProtectedRoute>} />
         <Route path="/saas/meta-pages" element={<SaaSProtectedRoute><MetaPagePicker /></SaaSProtectedRoute>} />
@@ -210,9 +212,9 @@ function App() {
         <Route path="/saas/meta" element={<SaaSProtectedRoute><SaaSMetaDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/sync" element={<SaaSProtectedRoute><SaaSSyncDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/synth-report" element={<SaaSProtectedRoute><SynthReport /></SaaSProtectedRoute>} />
-        <Route path="/saas/team" element={<SaaSProtectedRoute><SaaSAdminRoute><SaaSTeamManagement /></SaaSAdminRoute></SaaSProtectedRoute>} />
+        <Route path="/saas/team" element={<Navigate to="/saas/settings?tab=team" replace />} />
         <Route path="/saas/usage" element={<SaaSProtectedRoute><SaaSUsageDashboard /></SaaSProtectedRoute>} />
-        <Route path="/saas/admin" element={<SaaSProtectedRoute><SaaSAdminRoute><SaaSAdminConsole /></SaaSAdminRoute></SaaSProtectedRoute>} />
+        <Route path="/saas/admin" element={<Navigate to="/saas/settings?tab=organization" replace />} />
         <Route path="/saas/audit" element={<SaaSProtectedRoute><SaaSAdminRoute><AuditLog /></SaaSAdminRoute></SaaSProtectedRoute>} />
         <Route path="/saas/help" element={<SaaSProtectedRoute><SaaSHelpCenter /></SaaSProtectedRoute>} />
         <Route path="/saas/invite/accept" element={<SaaSAcceptInvitation />} />
