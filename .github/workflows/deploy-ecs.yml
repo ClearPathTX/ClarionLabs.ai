@@ -118,38 +118,86 @@ jobs:
           echo "CF_DISTRIBUTION=E2UMW7QS1UDH23" >> $GITHUB_OUTPUT
         fi
 
-    - name: Build and push backend image
+    - name: Build backend image
       if: ${{ inputs.services == 'all' || inputs.services == 'backend' }}
       uses: docker/build-push-action@v6
       with:
         context: .
         file: Dockerfile
-        push: true
-        tags: ${{ env.ECR_REGISTRY }}/clearpath/backend:${{ steps.env-vars.outputs.IMAGE_TAG }}
+        push: false
+        load: true
+        tags: clearpath/backend:pre-push
         cache-from: type=gha,scope=backend
         cache-to: type=gha,mode=max,scope=backend
 
-    - name: Build and push nginx sidecar image
+    - name: Scan backend image for vulnerabilities
+      if: ${{ inputs.services == 'all' || inputs.services == 'backend' }}
+      uses: aquasecurity/trivy-action@master
+      with:
+        image-ref: 'clearpath/backend:pre-push'
+        format: 'table'
+        severity: 'CRITICAL,HIGH'
+        exit-code: '1'
+
+    - name: Push backend image to ECR
+      if: ${{ inputs.services == 'all' || inputs.services == 'backend' }}
+      run: |
+        docker tag clearpath/backend:pre-push ${{ env.ECR_REGISTRY }}/clearpath/backend:${{ steps.env-vars.outputs.IMAGE_TAG }}
+        docker push ${{ env.ECR_REGISTRY }}/clearpath/backend:${{ steps.env-vars.outputs.IMAGE_TAG }}
+
+    - name: Build nginx sidecar image
       if: ${{ inputs.services == 'all' || inputs.services == 'backend' }}
       uses: docker/build-push-action@v6
       with:
         context: .
         file: Dockerfile.nginx
-        push: true
-        tags: ${{ env.ECR_REGISTRY }}/clearpath/nginx:${{ steps.env-vars.outputs.IMAGE_TAG }}
+        push: false
+        load: true
+        tags: clearpath/nginx:pre-push
         cache-from: type=gha,scope=nginx
         cache-to: type=gha,mode=max,scope=nginx
 
-    - name: Build and push celery image
+    - name: Scan nginx image for vulnerabilities
+      if: ${{ inputs.services == 'all' || inputs.services == 'backend' }}
+      uses: aquasecurity/trivy-action@master
+      with:
+        image-ref: 'clearpath/nginx:pre-push'
+        format: 'table'
+        severity: 'CRITICAL,HIGH'
+        exit-code: '1'
+
+    - name: Push nginx image to ECR
+      if: ${{ inputs.services == 'all' || inputs.services == 'backend' }}
+      run: |
+        docker tag clearpath/nginx:pre-push ${{ env.ECR_REGISTRY }}/clearpath/nginx:${{ steps.env-vars.outputs.IMAGE_TAG }}
+        docker push ${{ env.ECR_REGISTRY }}/clearpath/nginx:${{ steps.env-vars.outputs.IMAGE_TAG }}
+
+    - name: Build celery image
       if: ${{ inputs.services == 'all' || inputs.services == 'celery' }}
       uses: docker/build-push-action@v6
       with:
         context: .
         file: Dockerfile.celery
-        push: true
-        tags: ${{ env.ECR_REGISTRY }}/clearpath/celery-worker:${{ steps.env-vars.outputs.IMAGE_TAG }}
+        push: false
+        load: true
+        tags: clearpath/celery:pre-push
         cache-from: type=gha,scope=celery
         cache-to: type=gha,mode=max,scope=celery
+
+    - name: Scan celery image for vulnerabilities
+      if: ${{ inputs.services == 'all' || inputs.services == 'celery' }}
+      uses: aquasecurity/trivy-action@master
+      with:
+        image-ref: 'clearpath/celery:pre-push'
+        format: 'table'
+        severity: 'CRITICAL,HIGH'
+        exit-code: '1'
+
+    - name: Push celery image to ECR
+      if: ${{ inputs.services == 'all' || inputs.services == 'celery' }}
+      run: |
+        docker tag clearpath/celery:pre-push ${{ env.ECR_REGISTRY }}/clearpath/celery-worker:${{ steps.env-vars.outputs.IMAGE_TAG }}
+        docker push ${{ env.ECR_REGISTRY }}/clearpath/celery-worker:${{ steps.env-vars.outputs.IMAGE_TAG }}
 
     - name: Set up Node.js for frontend build
       if: ${{ inputs.services == 'all' || inputs.services == 'frontend' }}

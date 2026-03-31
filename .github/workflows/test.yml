@@ -144,6 +144,10 @@ jobs:
       working-directory: ./Front_End_UI/clearpath-ui
       run: npm test
 
+    - name: npm audit (high/critical vulnerabilities)
+      working-directory: ./Front_End_UI/clearpath-ui
+      run: npm audit --audit-level=high
+
     - name: Build frontend
       working-directory: ./Front_End_UI/clearpath-ui
       run: npm run build
@@ -267,10 +271,53 @@ jobs:
         poetry export -f requirements.txt --without-hashes -o requirements.txt
         pip install pip-audit
         pip-audit -r requirements.txt --desc --severity critical,high
-      continue-on-error: true
 
   # ---------------------------------------------------------------------------
-  # GATE 7: E2E Tests (Playwright) — WARNING-ONLY until app bugs are fixed
+  # GATE 7: License Compliance — BLOCKING (no GPL in commercial product)
+  # ---------------------------------------------------------------------------
+  license-check:
+    name: License Compliance
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+
+    - name: Set up Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+        cache: 'npm'
+        cache-dependency-path: Front_End_UI/clearpath-ui/package-lock.json
+
+    - name: Install Poetry
+      run: |
+        curl -sSL https://install.python-poetry.org | python3 -
+        echo "$HOME/.local/bin" >> $GITHUB_PATH
+
+    - name: Check Python licenses
+      run: |
+        poetry install --only main
+        pip install pip-licenses
+        echo "== Python License Report =="
+        pip-licenses --format=table --with-license-file --no-license-path
+        echo ""
+        echo "== Checking for GPL/AGPL licenses =="
+        pip-licenses --allow-only="MIT License;BSD License;BSD-2-Clause;BSD-3-Clause;Apache Software License;Apache-2.0;ISC License;ISC;PSF License;Python Software Foundation License;Mozilla Public License 2.0;MPL-2.0;Artistic License;Public Domain;The Unlicense;CC0 1.0 Universal;Historical Permission Notice and Disclaimer;HPND"
+
+    - name: Check Node.js licenses
+      working-directory: ./Front_End_UI/clearpath-ui
+      run: |
+        npm ci
+        npx license-checker --onlyAllow "MIT;BSD-2-Clause;BSD-3-Clause;Apache-2.0;ISC;0BSD;CC0-1.0;Unlicense;Python-2.0;BlueOak-1.0.0;CC-BY-4.0;CC-BY-3.0;MPL-2.0;Artistic-2.0;Zlib;W3C;WTFPL"
+
+  # ---------------------------------------------------------------------------
+  # GATE 8: E2E Tests (Playwright) — WARNING-ONLY until app bugs are fixed
   # ---------------------------------------------------------------------------
   test-e2e:
     name: E2E Tests (Playwright)
@@ -339,6 +386,7 @@ jobs:
       - security-scan
       - docker-build
       - dependency-check
+      - license-check
       - test-e2e
 
     steps:
@@ -351,39 +399,35 @@ jobs:
         echo "Security Scan:    ${{ needs.security-scan.result }}"
         echo "Docker Build:     ${{ needs.docker-build.result }}"
         echo "Dep Vuln Check:   ${{ needs.dependency-check.result }}"
+        echo "License Check:    ${{ needs.license-check.result }}"
         echo "E2E Tests:        ${{ needs.test-e2e.result }}"
         echo "========================="
 
         # These gates are BLOCKING — any failure stops the merge
-        if [ "${{ needs.test-backend.result }}" != "success" ]; then
-          echo "BLOCKED: Backend tests failed"
-          exit 1
-        fi
-        if [ "${{ needs.test-frontend.result }}" != "success" ]; then
-          echo "BLOCKED: Frontend checks failed"
-          exit 1
-        fi
-        if [ "${{ needs.lint-backend.result }}" != "success" ]; then
-          echo "BLOCKED: Backend linting failed"
-          exit 1
-        fi
-        if [ "${{ needs.security-scan.result }}" != "success" ]; then
-          echo "BLOCKED: Security scan found critical/high vulnerabilities"
-          exit 1
-        fi
-        if [ "${{ needs.docker-build.result }}" != "success" ]; then
-          echo "BLOCKED: Docker build failed"
-          exit 1
-        fi
-
-        # Dependency check is WARNING-only for now
-        if [ "${{ needs.dependency-check.result }}" != "success" ]; then
-          echo "WARNING: Dependency vulnerability check had issues (non-blocking)"
-        fi
+        FAILED=0
+        for gate in test-backend test-frontend lint-backend security-scan docker-build dependency-check license-check; do
+          result=""
+          case $gate in
+            test-backend)      result="${{ needs.test-backend.result }}" ;;
+            test-frontend)     result="${{ needs.test-frontend.result }}" ;;
+            lint-backend)      result="${{ needs.lint-backend.result }}" ;;
+            security-scan)     result="${{ needs.security-scan.result }}" ;;
+            docker-build)      result="${{ needs.docker-build.result }}" ;;
+            dependency-check)  result="${{ needs.dependency-check.result }}" ;;
+            license-check)     result="${{ needs.license-check.result }}" ;;
+          esac
+          if [ "$result" != "success" ]; then
+            echo "BLOCKED: $gate failed ($result)"
+            FAILED=1
+          fi
+        done
 
         # E2E tests are WARNING-only until remaining app bugs are fixed (62 known failures)
         if [ "${{ needs.test-e2e.result }}" != "success" ]; then
           echo "WARNING: E2E tests had failures — check Playwright report artifact for details (non-blocking)"
         fi
 
+        if [ "$FAILED" = "1" ]; then
+          exit 1
+        fi
         echo "All quality gates passed!"
