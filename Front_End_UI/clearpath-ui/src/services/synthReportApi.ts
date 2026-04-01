@@ -182,6 +182,27 @@ export interface SFLeadsListResponse {
   total: number; page: number; page_size: number; leads: SFLeadRow[]
 }
 
+export interface SFStageDistRow {
+  stage_status: string; count: number; percentage: number; funnel_stage: string | null
+}
+export interface SFStageDistResponse {
+  period: { start: string; end: string }; total: number; stages: SFStageDistRow[]
+}
+
+export interface SFSourcePerfRow {
+  group_name: string; group_label: string; total: number; admitted: number; admit_rate: number
+}
+export interface SFSourcePerfResponse {
+  period: { start: string; end: string }; sources: SFSourcePerfRow[]
+}
+
+export interface SFOppStageDistRow {
+  stage_name: string; count: number; amount: number; percentage: number; funnel_stage: string | null
+}
+export interface SFOppStageDistResponse {
+  period: { start: string; end: string }; total: number; stages: SFOppStageDistRow[]
+}
+
 export interface SourceBreakdownRow {
   group_name: string; group_label: string; total: number
   new: number; pending_vob: number; viable_vob: number; pitched: number; admitted: number
@@ -260,6 +281,128 @@ export interface OppSourceBreakdownResponse {
   period: { start: string; end: string }; breakdown: OppSourceBreakdownRow[]
 }
 
+// --- Batch Response Types ---
+export interface StageAnalysisRow {
+  stage: string; label: string; color: string; count: number; rate: number
+  stale_count: number; top_sources: { source: string; count: number }[]
+  amount?: number
+}
+
+export interface OwnerPerfRow {
+  owner_name: string; total: number; admit_rate: number; stale_leads: number
+  new: number; pending_vob: number; referred_out: number
+  viable_vob: number; pitched: number; admitted: number
+}
+
+export interface OppOwnerPerfRow {
+  owner_name: string; total_count: number; total_amount: number
+  admit_rate: number; stale_opps: number
+  stages: Record<string, { count: number; amount: number }>
+}
+
+export interface UTMBreakdownRow {
+  utm_source: string; count: number; admitted: number; admit_rate: number
+}
+
+export interface StalenessData {
+  active: number; aging: number; stale: number; dead: number; no_activity: number
+}
+
+export interface ConversionData {
+  converted_count: number; total: number; conversion_rate: number
+}
+
+export interface VelocityData {
+  pending_vob: number | null; viable_vob: number | null
+  pitched: number | null; admitted: number | null
+}
+
+export interface SFLeadsBatchResponse {
+  period: { start: string; end: string }
+  summary: {
+    total_leads: number
+    funnel: SFFunnelStage[]
+    conversion_metrics: SFConversionMetrics
+  }
+  filter_options: { source_groups: FilterOption[] }
+  trend: { daily: SFTrendPoint[] }
+  source_breakdown: SourceBreakdownRow[]
+  owner_performance: OwnerPerfRow[]
+  source_performance: SFSourcePerfRow[]
+  stage_analysis: StageAnalysisRow[]
+  staleness: StalenessData
+  conversion: ConversionData
+  utm_breakdown: UTMBreakdownRow[]
+  velocity: VelocityData
+  leads: SFLeadsListResponse
+}
+
+export interface SFOppsBatchResponse {
+  period: { start: string; end: string }
+  summary: {
+    total_opportunities: number; total_amount: number
+    funnel: SFFunnelStage[]
+    conversion_metrics: SFOppConversionMetrics
+  }
+  filter_options: { source_groups: FilterOption[] }
+  trend: { daily: SFTrendPoint[] }
+  source_breakdown: OppSourceBreakdownRow[]
+  owner_performance: OppOwnerPerfRow[]
+  source_performance: SFSourcePerfRow[]
+  stage_analysis: StageAnalysisRow[]
+  staleness: StalenessData
+  velocity: VelocityData
+  leads: SFOppsListResponse
+}
+
+// --- Overview ---
+export interface OverviewDailySpend {
+  date: string; google: number; meta: number; total: number
+}
+
+export interface CombinedSourceRow {
+  group_name: string; group_label: string
+  leads_total: number; leads_admitted: number; leads_admit_rate: number
+  opps_total: number; opps_amount: number; opps_admitted: number
+  spend: number; cpl: number; cpa: number
+}
+
+export interface ChannelComparisonRow {
+  channel: string; spend: number; leads: number; admitted: number
+  cpl: number; cpa: number; admit_rate: number
+}
+
+export interface TopOwnerRow {
+  owner_name: string; leads_total: number; leads_admitted: number
+  admit_rate: number; opps_total: number; opps_amount: number
+}
+
+export interface OverviewResponse {
+  period: { start: string; end: string }
+  available_data: Record<string, boolean>
+  spend_summary: {
+    total_spend: number; google_spend: number; meta_spend: number
+    daily_spend: OverviewDailySpend[]
+  }
+  lead_summary: {
+    total_leads: number; google_leads: number; meta_leads: number; other_leads: number
+    admit_rate: number; admitted_count: number
+    funnel: SFFunnelStage[]
+  }
+  opp_summary: {
+    total_opportunities: number; total_amount: number; pipeline_value: number
+    win_rate: number; admitted_count: number
+  }
+  efficiency: {
+    overall_cpl: number; google_cpl: number; meta_cpl: number
+    cost_per_admit: number; google_cpa: number; meta_cpa: number
+  }
+  combined_source_breakdown: CombinedSourceRow[]
+  channel_comparison: ChannelComparisonRow[]
+  staleness: StalenessData
+  top_owners: TopOwnerRow[]
+}
+
 // --- Saved Views ---
 export interface SavedView {
   id: number; report_type: string; name: string
@@ -321,6 +464,11 @@ export const synthReportApi = {
     return get<AvailableTabs>('available-tabs')
   },
 
+  // Overview
+  async getOverview(startDate?: string, endDate?: string): Promise<OverviewResponse> {
+    return get<OverviewResponse>('overview', { start_date: startDate, end_date: endDate })
+  },
+
   // Google
   async getGoogleSummary(startDate?: string, endDate?: string): Promise<GoogleSummary> {
     return get<GoogleSummary>('google/summary', { start_date: startDate, end_date: endDate })
@@ -361,6 +509,12 @@ export const synthReportApi = {
   async getSFLeadsSourceBreakdown(startDate?: string, endDate?: string): Promise<SourceBreakdownResponse> {
     return get<SourceBreakdownResponse>('sf-leads/source-breakdown', { start_date: startDate, end_date: endDate })
   },
+  async getSFLeadsStageDistribution(startDate?: string, endDate?: string): Promise<SFStageDistResponse> {
+    return get<SFStageDistResponse>('sf-leads/stage-distribution', { start_date: startDate, end_date: endDate })
+  },
+  async getSFLeadsSourcePerformance(startDate?: string, endDate?: string): Promise<SFSourcePerfResponse> {
+    return get<SFSourcePerfResponse>('sf-leads/source-performance', { start_date: startDate, end_date: endDate })
+  },
   async getSFLeadsFilterOptions(startDate?: string, endDate?: string): Promise<SFFilterOptions> {
     return get<SFFilterOptions>('sf-leads/filter-options', { start_date: startDate, end_date: endDate })
   },
@@ -392,6 +546,9 @@ export const synthReportApi = {
   async getSFOppsSourceBreakdown(startDate?: string, endDate?: string): Promise<OppSourceBreakdownResponse> {
     return get<OppSourceBreakdownResponse>('sf-opps/source-breakdown', { start_date: startDate, end_date: endDate })
   },
+  async getSFOppsStageDistribution(startDate?: string, endDate?: string): Promise<SFOppStageDistResponse> {
+    return get<SFOppStageDistResponse>('sf-opps/stage-distribution', { start_date: startDate, end_date: endDate })
+  },
   async getSFOppsFilterOptions(startDate?: string, endDate?: string): Promise<SFFilterOptions> {
     return get<SFFilterOptions>('sf-opps/filter-options', { start_date: startDate, end_date: endDate })
   },
@@ -405,6 +562,34 @@ export const synthReportApi = {
     return get<SFOppOwnerBreakdownResponse>('sf-opps/owner-breakdown', {
       start_date: opts.startDate, end_date: opts.endDate,
       source_group: opts.sourceGroup, stage: opts.stage,
+    })
+  },
+
+  // Batch endpoints (single-request tab data)
+  async getSFLeadsBatch(opts: {
+    startDate?: string; endDate?: string; sourceGroup?: string
+    owner?: string; stage?: string
+    sortBy?: string; sortDir?: string; page?: number; pageSize?: number
+  }): Promise<SFLeadsBatchResponse> {
+    return get<SFLeadsBatchResponse>('sf-leads/batch', {
+      start_date: opts.startDate, end_date: opts.endDate,
+      source_group: opts.sourceGroup, owner: opts.owner, stage: opts.stage,
+      sort_by: opts.sortBy, sort_dir: opts.sortDir,
+      page: opts.page ? String(opts.page) : undefined,
+      page_size: opts.pageSize ? String(opts.pageSize) : undefined,
+    })
+  },
+  async getSFOppsBatch(opts: {
+    startDate?: string; endDate?: string; sourceGroup?: string
+    owner?: string; stage?: string
+    sortBy?: string; sortDir?: string; page?: number; pageSize?: number
+  }): Promise<SFOppsBatchResponse> {
+    return get<SFOppsBatchResponse>('sf-opps/batch', {
+      start_date: opts.startDate, end_date: opts.endDate,
+      source_group: opts.sourceGroup, owner: opts.owner, stage: opts.stage,
+      sort_by: opts.sortBy, sort_dir: opts.sortDir,
+      page: opts.page ? String(opts.page) : undefined,
+      page_size: opts.pageSize ? String(opts.pageSize) : undefined,
     })
   },
 

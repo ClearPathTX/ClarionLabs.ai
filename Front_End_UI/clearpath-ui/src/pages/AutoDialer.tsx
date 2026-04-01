@@ -666,9 +666,7 @@ export const AutoDialer = () => {
   // Reports Tab State (rep_admin only)
   const [reportSubTab, setReportSubTab] = useState<ReportsSubTab>('overview')
   const [reportLoading, setReportLoading] = useState(false)
-  const [reportStartDate, setReportStartDate] = useState(() => {
-    const d = new Date(); d.setDate(d.getDate() - 29); return d.toISOString().slice(0, 10)
-  })
+  const [reportStartDate, setReportStartDate] = useState(() => new Date().toISOString().slice(0, 10))
   const [reportEndDate, setReportEndDate] = useState(() => new Date().toISOString().slice(0, 10))
   const [reportSummary, setReportSummary] = useState<ReportSummary | null>(null)
   const [reportTrends, setReportTrends] = useState<DailyTrendEntry[]>([])
@@ -5474,6 +5472,7 @@ export const AutoDialer = () => {
               </div>
               <div className="flex items-center gap-2 flex-wrap">
                 {[
+                  { label: 'Today', days: 0 },
                   { label: '7d', days: 6 },
                   { label: '30d', days: 29 },
                   { label: '90d', days: 89 },

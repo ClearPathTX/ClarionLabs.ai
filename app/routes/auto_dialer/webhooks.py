@@ -186,53 +186,6 @@ async def webhook_queue_wait(request: Request, facility: str = "", _sig=Depends(
     )
 
 
-@router.post("/webhook/conference-announce")
-async def webhook_conference_announce(request: Request, _sig=Depends(verify_twilio_signature)):
-    """
-    Twilio webhook: Played to the lead while they wait in the conference.
-
-    This is the waitUrl for the conference — it plays the transfer announcement
-    and then holds silence while CTM rings in parallel.
-    """
-    from twilio.twiml.voice_response import VoiceResponse
-
-    response = VoiceResponse()
-    response.say(
-        "This is a substance abuse and Mental health program connecting you to an agent now.",
-        voice="Polly.Joanna",
-    )
-    # Hold with silence while CTM is ringing (conference bridges automatically when CTM answers)
-    for _ in range(24):  # 24 x 5 seconds = 2 minutes max
-        response.pause(length=5)
-
-    return Response(content=str(response), media_type="application/xml")
-
-
-@router.post("/webhook/conference-status")
-async def webhook_conference_status(
-    request: Request,
-    call_sid: str = "",
-    _sig=Depends(verify_twilio_signature),
-):
-    """
-    Twilio webhook: Conference status events (start, end, join, leave).
-
-    Logs conference lifecycle for debugging transfer timing.
-    """
-    import sys
-
-    form = await request.form()
-    event = form.get("StatusCallbackEvent", "")
-    conf_sid = form.get("ConferenceSid", "")
-    reason = form.get("Reason", "")
-
-    sys.stderr.write(f"[CONFERENCE] event={event} conf={conf_sid} call_sid={call_sid} reason={reason}\n")
-    sys.stderr.flush()
-    logger.info(f"[CONFERENCE] event={event} conf={conf_sid} call_sid={call_sid} reason={reason}")
-
-    return Response(content="", status_code=200)
-
-
 @router.post("/webhook/inbound")
 async def webhook_inbound_call(
     request: Request,
@@ -767,59 +720,19 @@ async def _handle_answered_via_redis(call_sid: str, answered_by: Optional[str], 
         response.hangup()
         return Response(content=str(response), media_type="application/xml")
 
-    # PARALLEL CONFERENCE TRANSFER — same approach as handle_call_answered
-    # Put lead into a conference and dial CTM in parallel via REST API
+    # Generate the same TwiML as handle_call_answered but without the service instance
     from app.core.config import settings
-    import asyncio
     base_url = settings.TWILIO_WEBHOOK_BASE_URL
 
-    sys.stderr.write(f"[AMD-REDIS] Transferring {call_sid} to {transfer_number} for rep {rep_id} (parallel conference)\n")
+    sys.stderr.write(f"[AMD-REDIS] Transferring {call_sid} to {transfer_number} for rep {rep_id}\n")
     sys.stderr.flush()
 
-    conf_name = f"transfer-{call_sid}"
-
-    # Determine caller ID for the outbound leg to CTM
-    caller_id_for_dial = call_record.from_number if call_record and call_record.from_number else None
-    lead_phone = call_record.to_number if call_record and hasattr(call_record, 'to_number') and call_record.to_number else None
-    if lead_phone:
-        digits = "".join(c for c in lead_phone if c.isdigit())
-        if len(digits) == 10:
-            digits = "1" + digits
-        caller_id_for_dial = f"+{digits}"
-
-    # Put the lead into a conference — announcement plays via waitUrl
     dial = response.dial(
-        action=f"{base_url}/auto-dialer/webhook/transfer-complete?call_sid={call_sid}",
+        caller_id=call_record.from_number if call_record and call_record.from_number else None,
+        timeout=30,
+        action=f"{base_url}/auto-dialer/webhook/dial-status",
     )
-    dial.conference(
-        conf_name,
-        start_conference_on_enter=True,
-        end_conference_on_exit=True,
-        wait_url=f"{base_url}/auto-dialer/webhook/conference-announce",
-        wait_method="POST",
-        status_callback=f"{base_url}/auto-dialer/webhook/conference-status?call_sid={call_sid}",
-        status_callback_event="start end join leave",
-    )
-
-    # Fire async REST API call to dial CTM into the same conference
-    try:
-        from twilio.rest import Client
-        twilio_client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN)
-        asyncio.get_event_loop().run_in_executor(
-            None,
-            lambda: twilio_client.calls.create(
-                to=transfer_number,
-                from_=caller_id_for_dial or settings.TWILIO_PHONE_NUMBER,
-                twiml=f'<Response><Dial><Conference>{conf_name}</Conference></Dial></Response>',
-                status_callback=f"{base_url}/auto-dialer/webhook/rep-dial-status?original_sid={call_sid}",
-                status_callback_event=["initiated", "ringing", "answered", "completed"],
-                timeout=30,
-            ),
-        )
-        sys.stderr.write(f"[AMD-REDIS] Fired parallel CTM dial into conference {conf_name}\n")
-        sys.stderr.flush()
-    except Exception as e:
-        logger.error(f"[AMD-REDIS] Failed to fire parallel CTM dial: {e}")
+    dial.number(transfer_number)
 
     # Update Redis state
     store.update_state_fields(rep_id, rep_available=False)
@@ -887,30 +800,6 @@ async def _handle_status_via_redis(call_sid: str, status: str, duration: Optiona
             store.increment_counter(rep_id, "completed_today")
         elif status in ['no-answer', 'canceled']:
             store.increment_counter(rep_id, "no_answers_today")
-
-        # Track call attempt completion in analytics DB
-        try:
-            from datetime import datetime
-            from app.db.session import SessionLocal
-            from app.services.rep_analytics_service import RepAnalyticsService
-            outcome_map = {
-                'completed': 'completed',
-                'failed': 'failed',
-                'busy': 'busy',
-                'no-answer': 'no_answer',
-                'canceled': 'no_answer',
-            }
-            with SessionLocal() as analytics_db:
-                RepAnalyticsService.complete_call_attempt(
-                    call_sid=call_sid,
-                    outcome=outcome_map.get(status, 'no_answer'),
-                    ended_at=datetime.utcnow(),
-                    total_duration=duration,
-                    transfer_success=(status == 'completed' and duration and duration >= 50),
-                    db=analytics_db
-                )
-        except Exception as e:
-            logger.warning(f"[STATUS-REDIS] Analytics tracking failed for cross-instance call {call_sid}: {e}")
 
         # Make rep available again (the dialing loop on the owning instance will pick this up)
         store.update_state_fields(rep_id, rep_available=True)

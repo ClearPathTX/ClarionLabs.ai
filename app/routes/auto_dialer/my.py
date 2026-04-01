@@ -911,6 +911,27 @@ async def submit_lead_decision(
               changes={"decision": request.decision})
     marketing_db.commit()
 
+    # Track claim/keep decision in analytics DB (dialer_call_attempts)
+    # Find the most recent call attempt for this lead and update its outcome
+    try:
+        from app.models.sqlalchemy_models import DialerCallAttemptDB
+        with SessionLocal() as analytics_db:
+            recent_attempt = analytics_db.query(DialerCallAttemptDB).filter(
+                DialerCallAttemptDB.lead_id == int(request.lead_id),
+                DialerCallAttemptDB.rep_id == current_user.id,
+            ).order_by(DialerCallAttemptDB.started_at.desc()).first()
+            if recent_attempt:
+                if request.decision == 'claim':
+                    recent_attempt.outcome = 'transferred'
+                    recent_attempt.transfer_success = True
+                else:
+                    recent_attempt.outcome = 'transferred_not_claimed'
+                    recent_attempt.transfer_success = False
+                analytics_db.commit()
+                logger.info(f"Updated call attempt {recent_attempt.call_sid} with decision={request.decision}")
+    except Exception as e:
+        logger.error(f"Failed to update call attempt analytics for lead {request.lead_id}: {e}")
+
     # ==========================================================================
     # Extract lead data needed for Salesforce, then RELEASE the DB connection.
     # SF HTTP calls are slow (10s+ each) and we must not hold a pool connection.

@@ -180,7 +180,7 @@ def _parse_dates(start_date: Optional[str], end_date: Optional[str]) -> tuple[da
     if start_date:
         d_start = datetime.strptime(start_date, "%Y-%m-%d").date()
     else:
-        d_start = d_end - timedelta(days=29)
+        d_start = d_end
     return d_start, d_end
 
 

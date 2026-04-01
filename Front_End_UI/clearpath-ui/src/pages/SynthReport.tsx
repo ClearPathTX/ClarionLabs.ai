@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   AreaChart, Area,
   XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
@@ -30,11 +30,15 @@ import {
   type SFTrendResponse,
   type SFOwnerBreakdownResponse,
   type SFOppOwnerBreakdownResponse,
+  type SFSourcePerfResponse,
   type MetaDemographicsResponse,
   type MetaCreativeRow,
   type MetaQualityRankings,
   type GoogleKeywordRow,
   type GoogleSearchTermRow,
+  type SFLeadsBatchResponse,
+  type SFOppsBatchResponse,
+  type OverviewResponse,
 } from '../services/synthReportApi'
 
 // ---------------------------------------------------------------------------
@@ -46,10 +50,13 @@ function isoDate(d: Date) { return d.toISOString().slice(0, 10) }
 function daysAgo(n: number) { const d = new Date(TODAY); d.setDate(d.getDate() - n); return isoDate(d) }
 
 const PRESETS = [
+  { label: 'Today', start: isoDate(TODAY), end: isoDate(TODAY) },
   { label: '7d', start: daysAgo(6), end: isoDate(TODAY) },
   { label: '30d', start: daysAgo(29), end: isoDate(TODAY) },
   { label: '90d', start: daysAgo(89), end: isoDate(TODAY) },
 ]
+
+function _safe_div(num: number, den: number) { return den > 0 ? Math.round((num / den) * 100) / 100 : 0 }
 
 function formatDate(iso: string | null) {
   if (!iso) return '—'
@@ -272,6 +279,275 @@ function CountTrendChart({ data, color = '#22d3ee' }: { data: { date: string; co
         <Area type="monotone" dataKey="count" stroke={color} strokeWidth={2} fill={`url(#grad-count-${color.replace('#', '')})`} />
       </AreaChart>
     </ResponsiveContainer>
+  )
+}
+
+// ===========================================================================
+// TAB: Overview — Combined Executive Dashboard
+// ===========================================================================
+
+function OverviewTab({ startDate, endDate }: { startDate: string; endDate: string }) {
+  const [data, setData] = useState<OverviewResponse | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    setLoading(true); setError(null)
+    synthReportApi.getOverview(startDate, endDate)
+      .then(d => setData(d))
+      .catch(e => setError(e.message))
+      .finally(() => setLoading(false))
+  }, [startDate, endDate])
+
+  if (loading) return <LoadingState />
+  if (error) return <ErrorState message={error} />
+  if (!data) return null
+
+  const { spend_summary, lead_summary, opp_summary, efficiency, combined_source_breakdown, staleness, top_owners, available_data } = data
+  const hasAds = available_data.google_ads || available_data.meta_ads
+  const hasSF = available_data.salesforce
+  const hasOpps = available_data.sf_opportunities
+  const thCls = "text-right text-[11px] font-medium uppercase tracking-wider pb-2 pr-3"
+
+  return (
+    <div className="space-y-5">
+      {/* Executive KPI Row */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+        {hasAds && (
+          <KPICard label="Total Spend" value={formatCurrency(spend_summary.total_spend)} icon={<DollarSign className="w-3.5 h-3.5" />} gradient="from-cyan-500 to-blue-600" />
+        )}
+        {hasSF && (
+          <KPICard label="Total Leads" value={formatNumber(lead_summary.total_leads)} icon={<Users className="w-3.5 h-3.5" />} gradient="from-blue-500 to-indigo-600" />
+        )}
+        {hasSF && (
+          <KPICard label="Admit Rate" value={`${lead_summary.admit_rate.toFixed(1)}%`} icon={<Target className="w-3.5 h-3.5" />} gradient="from-purple-500 to-fuchsia-600" />
+        )}
+        {hasSF && (
+          <KPICard label="Admitted" value={formatNumber(lead_summary.admitted_count)} icon={<CheckCircle2 className="w-3.5 h-3.5" />} gradient="from-emerald-500 to-green-600" />
+        )}
+        {hasAds && hasSF && (
+          <KPICard label="Cost / Lead" value={formatCurrency(efficiency.overall_cpl)} icon={<TrendingUp className="w-3.5 h-3.5" />} gradient="from-amber-500 to-yellow-600" />
+        )}
+        {hasAds && hasSF && (
+          <KPICard label="Cost / Admit" value={efficiency.cost_per_admit > 0 ? formatCurrency(efficiency.cost_per_admit) : 'N/A'} icon={<Target className="w-3.5 h-3.5" />} gradient="from-red-500 to-rose-600" />
+        )}
+        {hasOpps && (
+          <KPICard label="Pipeline" value={opp_summary.pipeline_value > 0 ? formatCurrency(opp_summary.pipeline_value) : 'N/A'} icon={<Activity className="w-3.5 h-3.5" />} gradient="from-cyan-500 to-teal-600" />
+        )}
+        {hasOpps && (
+          <KPICard label="Win Rate" value={`${opp_summary.win_rate.toFixed(1)}%`} icon={<Percent className="w-3.5 h-3.5" />} gradient="from-emerald-500 to-teal-600" />
+        )}
+      </div>
+
+      {/* Daily Ad Spend — non-stacked so each line shows true value */}
+      {hasAds && spend_summary.daily_spend.length > 0 && (
+        <Section title="Daily Ad Spend">
+          <ResponsiveContainer width="100%" height={220}>
+            <AreaChart data={spend_summary.daily_spend} margin={{ top: 5, right: 5, bottom: 0, left: 5 }}>
+              <defs>
+                <linearGradient id="grad-google-spend" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#3b82f6" stopOpacity={0.15} />
+                  <stop offset="100%" stopColor="#3b82f6" stopOpacity={0.02} />
+                </linearGradient>
+                <linearGradient id="grad-meta-spend" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#a855f7" stopOpacity={0.15} />
+                  <stop offset="100%" stopColor="#a855f7" stopOpacity={0.02} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+              <XAxis dataKey="date" tick={{ fontSize: 10, fill: '#6b7280' }} tickFormatter={(v) => {
+                const d = new Date(v); return `${d.getMonth() + 1}/${d.getDate()}`
+              }} />
+              <YAxis tick={{ fontSize: 10, fill: '#6b7280' }} tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`} width={50} />
+              <Tooltip
+                contentStyle={{ background: '#0f172a', border: '1px solid #164e63', borderRadius: '12px', fontSize: '12px' }}
+                labelFormatter={(v) => new Date(v).toLocaleDateString()}
+                formatter={(v: number, name: string) => [formatCurrency(v), name === 'google' ? 'Google Ads' : name === 'meta' ? 'Meta Ads' : 'Total']}
+              />
+              {available_data.google_ads && (
+                <Area type="monotone" dataKey="google" stroke="#3b82f6" strokeWidth={2} fill="url(#grad-google-spend)" />
+              )}
+              {available_data.meta_ads && (
+                <Area type="monotone" dataKey="meta" stroke="#a855f7" strokeWidth={2} fill="url(#grad-meta-spend)" />
+              )}
+            </AreaChart>
+          </ResponsiveContainer>
+          {/* Legend */}
+          <div className="flex items-center justify-center gap-6 mt-2">
+            {available_data.google_ads && (
+              <div className="flex items-center gap-1.5">
+                <div className="w-3 h-0.5 rounded bg-blue-500" />
+                <span className="text-[11px] text-gray-400">Google Ads — {formatCurrency(spend_summary.google_spend)}</span>
+              </div>
+            )}
+            {available_data.meta_ads && (
+              <div className="flex items-center gap-1.5">
+                <div className="w-3 h-0.5 rounded bg-purple-500" />
+                <span className="text-[11px] text-gray-400">Meta Ads — {formatCurrency(spend_summary.meta_spend)}</span>
+              </div>
+            )}
+          </div>
+        </Section>
+      )}
+
+      {/* Lead Funnel */}
+      {hasSF && lead_summary.funnel.length > 0 && (
+        <Section title="Lead Funnel">
+          <FunnelViz stages={lead_summary.funnel} />
+        </Section>
+      )}
+
+      {/* Combined Source Breakdown — leads & opps side by side */}
+      {combined_source_breakdown.length > 0 && (
+        <Section title="Source Performance — Leads vs. Opportunities">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                {/* Column group headers */}
+                <tr className="border-b border-navy-700/20">
+                  <th className="pb-1" />
+                  {hasAds && <th className="pb-1 text-center text-[10px] text-gray-600 uppercase tracking-widest" colSpan={3}>Ad Spend</th>}
+                  <th className="pb-1 text-center text-[10px] text-cyan-500/60 uppercase tracking-widest border-l border-navy-700/20" colSpan={3}>Leads</th>
+                  {hasOpps && <th className="pb-1 text-center text-[10px] text-emerald-500/60 uppercase tracking-widest border-l border-navy-700/20" colSpan={3}>Opportunities</th>}
+                </tr>
+                <tr className="border-b border-navy-700/40">
+                  <th className="text-left text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-3">Source</th>
+                  {hasAds && <><th className={`${thCls} text-gray-500`}>Spend</th><th className={`${thCls} text-gray-500`}>CPL</th><th className={`${thCls} text-gray-500`}>CPA</th></>}
+                  <th className={`${thCls} text-cyan-500/70 border-l border-navy-700/20`}>Total</th>
+                  <th className={`${thCls} text-cyan-500/70`}>Admitted</th>
+                  <th className={`${thCls} text-cyan-500/70`}>Admit %</th>
+                  {hasOpps && <><th className={`${thCls} text-emerald-500/70 border-l border-navy-700/20`}>Total</th><th className={`${thCls} text-emerald-500/70`}>Admitted</th><th className={`${thCls} text-emerald-500/70`}>Amount</th></>}
+                </tr>
+              </thead>
+              <tbody>
+                {combined_source_breakdown.map(row => (
+                  <tr key={row.group_name} className="border-b border-navy-800/30 hover:bg-navy-800/30 transition-colors">
+                    <td className="py-2.5 pr-3 text-gray-200 font-medium">{row.group_label}</td>
+                    {hasAds && <>
+                      <td className="py-2.5 pr-3 text-right text-gray-300">{row.spend > 0 ? formatCurrency(row.spend) : '—'}</td>
+                      <td className="py-2.5 pr-3 text-right text-gray-400 text-xs">{row.cpl > 0 ? formatCurrency(row.cpl) : '—'}</td>
+                      <td className="py-2.5 pr-3 text-right text-gray-400 text-xs">{row.cpa > 0 ? formatCurrency(row.cpa) : '—'}</td>
+                    </>}
+                    <td className="py-2.5 pr-3 text-right text-white font-semibold border-l border-navy-700/20">{formatNumber(row.leads_total)}</td>
+                    <td className="py-2.5 pr-3 text-right text-emerald-400">{formatNumber(row.leads_admitted)}</td>
+                    <td className="py-2.5 pr-3 text-right">
+                      <span className={`font-semibold ${row.leads_admit_rate >= 15 ? 'text-emerald-400' : row.leads_admit_rate >= 5 ? 'text-amber-400' : 'text-red-400'}`}>
+                        {row.leads_admit_rate.toFixed(1)}%
+                      </span>
+                    </td>
+                    {hasOpps && <>
+                      <td className="py-2.5 pr-3 text-right text-white font-semibold border-l border-navy-700/20">{formatNumber(row.opps_total)}</td>
+                      <td className="py-2.5 pr-3 text-right text-emerald-400">{formatNumber(row.opps_admitted)}</td>
+                      <td className="py-2.5 pr-3 text-right text-emerald-400">{row.opps_amount > 0 ? formatCurrency(row.opps_amount) : '—'}</td>
+                    </>}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Section>
+      )}
+
+      {/* Top Owners — leads & opps side by side */}
+      {top_owners.length > 0 && (
+        <Section title="Owner Performance — Leads vs. Opportunities">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-navy-700/20">
+                  <th className="pb-1" />
+                  <th className="pb-1 text-center text-[10px] text-cyan-500/60 uppercase tracking-widest" colSpan={3}>Leads</th>
+                  {hasOpps && <th className="pb-1 text-center text-[10px] text-emerald-500/60 uppercase tracking-widest border-l border-navy-700/20" colSpan={2}>Opportunities</th>}
+                </tr>
+                <tr className="border-b border-navy-700/40">
+                  <th className="text-left text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-3">Owner</th>
+                  <th className={`${thCls} text-cyan-500/70`}>Total</th>
+                  <th className={`${thCls} text-cyan-500/70`}>Admitted</th>
+                  <th className={`${thCls} text-cyan-500/70`}>Admit %</th>
+                  {hasOpps && <><th className={`${thCls} text-emerald-500/70 border-l border-navy-700/20`}>Total</th><th className={`${thCls} text-emerald-500/70`}>Amount</th></>}
+                </tr>
+              </thead>
+              <tbody>
+                {top_owners.map(row => (
+                  <tr key={row.owner_name} className="border-b border-navy-800/30 hover:bg-navy-800/30 transition-colors">
+                    <td className="py-2.5 pr-3 text-gray-200 font-medium">{row.owner_name}</td>
+                    <td className="py-2.5 pr-3 text-right text-white font-semibold">{formatNumber(row.leads_total)}</td>
+                    <td className="py-2.5 pr-3 text-right text-emerald-400">{formatNumber(row.leads_admitted)}</td>
+                    <td className="py-2.5 pr-3 text-right">
+                      <span className={`font-semibold ${row.admit_rate >= 15 ? 'text-emerald-400' : row.admit_rate >= 5 ? 'text-amber-400' : 'text-red-400'}`}>
+                        {row.admit_rate.toFixed(1)}%
+                      </span>
+                    </td>
+                    {hasOpps && <>
+                      <td className="py-2.5 pr-3 text-right text-white font-semibold border-l border-navy-700/20">{formatNumber(row.opps_total)}</td>
+                      <td className="py-2.5 pr-3 text-right text-emerald-400">{row.opps_amount > 0 ? formatCurrency(row.opps_amount) : '—'}</td>
+                    </>}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Section>
+      )}
+
+      {/* Stage-to-Stage Conversion */}
+      {hasSF && lead_summary.funnel.length > 0 && (() => {
+        const f = lead_summary.funnel
+        const getCount = (stg: string) => f.find(s => s.stage === stg)?.count || 0
+        const steps = [
+          { from: 'New', to: 'P. VOB', rate: _safe_div(getCount('pending_vob') * 100, getCount('new')) },
+          { from: 'P. VOB', to: 'V. VOB', rate: _safe_div(getCount('viable_vob') * 100, getCount('pending_vob')) },
+          { from: 'V. VOB', to: 'Pitched', rate: _safe_div(getCount('pitched') * 100, getCount('viable_vob')) },
+          { from: 'Pitched', to: 'Admitted', rate: _safe_div(getCount('admitted') * 100, getCount('pitched')) },
+        ]
+        return (
+          <Section title="Stage-to-Stage Conversion Rates">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {steps.map(s => (
+                <div key={s.from + s.to} className="bg-navy-900/50 rounded-xl border border-navy-700/20 p-3 text-center">
+                  <div className="text-[10px] text-gray-500 uppercase tracking-wider">{s.from} → {s.to}</div>
+                  <div className={`text-xl font-bold mt-1 ${s.rate >= 50 ? 'text-emerald-400' : s.rate >= 25 ? 'text-amber-400' : 'text-red-400'}`}>
+                    {s.rate.toFixed(1)}%
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Section>
+        )
+      })()}
+
+      {/* Activity Staleness */}
+      {hasSF && (
+        <Section title="Lead Activity Staleness">
+          <StalenessCards data={staleness} />
+        </Section>
+      )}
+
+      {/* Opportunity Summary */}
+      {hasOpps && (
+        <Section title="Opportunity Summary">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="bg-navy-900/50 rounded-xl border border-navy-700/20 p-3 text-center">
+              <div className="text-[10px] text-gray-500 uppercase tracking-wider">Total Opps</div>
+              <div className="text-xl font-bold text-white mt-1">{formatNumber(opp_summary.total_opportunities)}</div>
+            </div>
+            <div className="bg-navy-900/50 rounded-xl border border-navy-700/20 p-3 text-center">
+              <div className="text-[10px] text-gray-500 uppercase tracking-wider">Total Amount</div>
+              <div className="text-xl font-bold text-emerald-400 mt-1">{opp_summary.total_amount > 0 ? formatCurrency(opp_summary.total_amount) : 'N/A'}</div>
+            </div>
+            <div className="bg-navy-900/50 rounded-xl border border-navy-700/20 p-3 text-center">
+              <div className="text-[10px] text-gray-500 uppercase tracking-wider">Pipeline</div>
+              <div className="text-xl font-bold text-amber-400 mt-1">{opp_summary.pipeline_value > 0 ? formatCurrency(opp_summary.pipeline_value) : 'N/A'}</div>
+            </div>
+            <div className="bg-navy-900/50 rounded-xl border border-navy-700/20 p-3 text-center">
+              <div className="text-[10px] text-gray-500 uppercase tracking-wider">Admitted</div>
+              <div className="text-xl font-bold text-emerald-400 mt-1">{formatNumber(opp_summary.admitted_count)}</div>
+              <div className="text-[10px] text-gray-500">{opp_summary.win_rate.toFixed(1)}% rate</div>
+            </div>
+          </div>
+        </Section>
+      )}
+    </div>
   )
 }
 
@@ -679,122 +955,187 @@ function MetaAdsTab({ startDate, endDate }: { startDate: string; endDate: string
 // TAB: SF Leads
 // ===========================================================================
 
+function SourceViewSwitcher({ sourceGroups, activeGroup, onSelect }: {
+  sourceGroups: { value: string; label: string }[]
+  activeGroup: string
+  onSelect: (group: string) => void
+}) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      <button
+        onClick={() => onSelect('')}
+        className={`px-4 py-2 rounded-xl text-sm font-medium transition-all duration-200 ${
+          !activeGroup
+            ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 shadow-lg shadow-cyan-500/10'
+            : 'bg-navy-800/60 text-gray-400 border border-navy-700/30 hover:border-cyan-500/20 hover:text-gray-300'
+        }`}
+      >
+        All Sources
+      </button>
+      {sourceGroups.map(g => (
+        <button
+          key={g.value}
+          onClick={() => onSelect(g.value)}
+          className={`px-4 py-2 rounded-xl text-sm font-medium transition-all duration-200 ${
+            activeGroup === g.value
+              ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 shadow-lg shadow-cyan-500/10'
+              : 'bg-navy-800/60 text-gray-400 border border-navy-700/30 hover:border-cyan-500/20 hover:text-gray-300'
+          }`}
+        >
+          {g.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function FilterChips({ owner, stage, onClearOwner, onClearStage }: {
+  owner: string; stage: string
+  onClearOwner: () => void; onClearStage: () => void
+}) {
+  if (!owner && !stage) return null
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="text-[11px] text-gray-500 uppercase tracking-wider">Filtered by:</span>
+      {owner && (
+        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-cyan-500/15 text-cyan-300 text-xs font-medium border border-cyan-500/25">
+          Owner: {owner}
+          <button onClick={onClearOwner} className="hover:text-white transition-colors"><X className="w-3 h-3" /></button>
+        </span>
+      )}
+      {stage && (
+        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-purple-500/15 text-purple-300 text-xs font-medium border border-purple-500/25">
+          Stage: {STAGE_LABELS[stage] || stage}
+          <button onClick={onClearStage} className="hover:text-white transition-colors"><X className="w-3 h-3" /></button>
+        </span>
+      )}
+    </div>
+  )
+}
+
+function StalenessCards({ data }: { data: { active: number; aging: number; stale: number; dead: number; no_activity: number } }) {
+  const total = data.active + data.aging + data.stale + data.dead + data.no_activity
+  if (total === 0) return null
+  const items = [
+    { label: 'Active', sublabel: '< 7 days', count: data.active, color: '#4ade80', bg: '#4ade8015' },
+    { label: 'Aging', sublabel: '7-14 days', count: data.aging, color: '#fbbf24', bg: '#fbbf2415' },
+    { label: 'Stale', sublabel: '14-30 days', count: data.stale, color: '#fb923c', bg: '#fb923c15' },
+    { label: 'Dead', sublabel: '30+ days', count: data.dead, color: '#ef4444', bg: '#ef444415' },
+    { label: 'No Activity', sublabel: 'Not tracked', count: data.no_activity, color: '#6b7280', bg: '#6b728015' },
+  ]
+  return (
+    <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+      {items.map(i => (
+        <div key={i.label} className="rounded-xl border p-3 text-center" style={{ backgroundColor: i.bg, borderColor: i.color + '30' }}>
+          <div className="text-[10px] uppercase tracking-wider" style={{ color: i.color + 'aa' }}>{i.label}</div>
+          <div className="text-[10px] text-gray-500 mb-1">{i.sublabel}</div>
+          <div className="text-xl font-bold" style={{ color: i.color }}>{formatNumber(i.count)}</div>
+          <div className="text-[10px] text-gray-500">{_safe_div(i.count * 100, total).toFixed(0)}%</div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function VelocityCards({ data }: { data: Record<string, number | null> }) {
+  const stages = [
+    { key: 'pending_vob', label: 'New → P. VOB' },
+    { key: 'viable_vob', label: 'P. VOB → V. VOB' },
+    { key: 'pitched', label: 'V. VOB → Pitched' },
+    { key: 'admitted', label: 'Pitched → Admitted' },
+  ]
+  return (
+    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      {stages.map(s => {
+        const days = data[s.key]
+        const color = days == null ? '#6b7280' : days <= 3 ? '#4ade80' : days <= 7 ? '#fbbf24' : '#ef4444'
+        return (
+          <div key={s.key} className="bg-navy-900/50 rounded-xl border border-navy-700/20 p-3 text-center">
+            <div className="text-[10px] text-gray-500 uppercase tracking-wider">{s.label}</div>
+            <div className="text-xl font-bold mt-1" style={{ color }}>
+              {days != null ? `${days}d` : '—'}
+            </div>
+            <div className="text-[10px] text-gray-500">{days != null ? 'avg days' : 'no data'}</div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 function SFLeadsTab({ startDate, endDate }: { startDate: string; endDate: string }) {
   const navigate = useNavigate()
-  const [summary, setSummary] = useState<SFLeadsSummary | null>(null)
-  const [leads, setLeads] = useState<SFLeadsListResponse | null>(null)
-  const [breakdown, setBreakdown] = useState<SourceBreakdownResponse | null>(null)
-  const [filterOptions, setFilterOptions] = useState<SFFilterOptions | null>(null)
-  const [trend, setTrend] = useState<SFTrendResponse | null>(null)
-  const [ownerBreakdown, setOwnerBreakdown] = useState<SFOwnerBreakdownResponse | null>(null)
+  const [data, setData] = useState<SFLeadsBatchResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [page, setPage] = useState(1)
-  // Filters
-  const [sourceGroup, setSourceGroup] = useState<string>('')
-  const [stage, setStage] = useState<string>('')
-  const [owner, setOwner] = useState<string>('')
+  // Source view switcher
+  const [sourceGroup, setSourceGroup] = useState('')
+  // Click-to-filter (inline from sections)
+  const [filterOwner, setFilterOwner] = useState('')
+  const [filterStage, setFilterStage] = useState('')
   // Sort
   const [sortBy, setSortBy] = useState('created_date')
   const [sortDir, setSortDir] = useState('desc')
 
-  const filterParams = { sourceGroup: sourceGroup || undefined, stage: stage || undefined, owner: owner || undefined }
-
   const loadData = useCallback(() => {
     setLoading(true); setError(null)
-    Promise.all([
-      synthReportApi.getSFLeadsSummary(startDate, endDate),
-      synthReportApi.getSFLeadsList({ startDate, endDate, ...filterParams, sortBy, sortDir, page: 1, pageSize: 25 }),
-      synthReportApi.getSFLeadsSourceBreakdown(startDate, endDate),
-      synthReportApi.getSFLeadsFilterOptions(startDate, endDate),
-      synthReportApi.getSFLeadsTrend({ startDate, endDate, ...filterParams }),
-      synthReportApi.getSFLeadsOwnerBreakdown({ startDate, endDate, sourceGroup: filterParams.sourceGroup, stage: filterParams.stage }),
-    ])
-      .then(([s, l, b, fo, t, ob]) => { setSummary(s); setLeads(l); setBreakdown(b); setFilterOptions(fo); setTrend(t); setOwnerBreakdown(ob); setPage(1) })
+    synthReportApi.getSFLeadsBatch({
+      startDate, endDate, sourceGroup: sourceGroup || undefined,
+      owner: filterOwner || undefined, stage: filterStage || undefined,
+      sortBy, sortDir, page: 1, pageSize: 25,
+    })
+      .then(d => { setData(d); setPage(1) })
       .catch(e => setError(e.message))
       .finally(() => setLoading(false))
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [startDate, endDate, sourceGroup, stage, owner, sortBy, sortDir])
+  }, [startDate, endDate, sourceGroup, filterOwner, filterStage, sortBy, sortDir])
 
   useEffect(() => { loadData() }, [loadData])
 
   const loadPage = useCallback((p: number) => {
-    synthReportApi.getSFLeadsList({ startDate, endDate, ...filterParams, sortBy, sortDir, page: p, pageSize: 25 })
-      .then(l => { setLeads(l); setPage(p) })
+    synthReportApi.getSFLeadsList({
+      startDate, endDate, sourceGroup: sourceGroup || undefined,
+      owner: filterOwner || undefined, stage: filterStage || undefined,
+      sortBy, sortDir, page: p, pageSize: 25,
+    }).then(l => { if (data) { setData({ ...data, leads: l }); setPage(p) } })
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [startDate, endDate, sourceGroup, stage, owner, sortBy, sortDir])
+  }, [startDate, endDate, sourceGroup, filterOwner, filterStage, sortBy, sortDir, data])
 
   const handleSort = (field: string) => {
     if (sortBy === field) { setSortDir(d => d === 'asc' ? 'desc' : 'asc') }
     else { setSortBy(field); setSortDir('desc') }
   }
 
-  const hasFilters = !!(sourceGroup || stage || owner)
-
   if (loading) return <LoadingState />
   if (error) return <ErrorState message={error} />
-  if (!summary) return null
+  if (!data) return null
 
-  const FUNNEL_STAGES = ['new', 'pending_vob', 'viable_vob', 'pitched', 'admitted'] as const
+  const { summary, trend, source_breakdown, owner_performance, source_performance, stage_analysis, staleness, conversion, utm_breakdown, velocity, leads } = data
   const cm = summary.conversion_metrics
+  const FUNNEL_STAGES = ['new', 'pending_vob', 'viable_vob', 'pitched', 'admitted'] as const
 
   return (
     <div className="space-y-5">
-      {/* Unmapped warning banner */}
-      {summary.unmapped_count > 0 && (
-        <div className="flex items-center gap-3 px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/25">
-          <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
-          <p className="text-sm text-amber-200/90 flex-1">
-            <span className="font-semibold">{summary.unmapped_count} records</span> have unmapped stages. Configure stage mapping for accurate funnel data.
-          </p>
-          <button onClick={() => navigate('/saas/settings?tab=mappings')} className="text-xs font-semibold text-amber-400 hover:text-amber-300 whitespace-nowrap transition-colors">
-            Configure Mapping →
-          </button>
-        </div>
-      )}
+      {/* Source View Switcher */}
+      <SourceViewSwitcher
+        sourceGroups={data.filter_options.source_groups}
+        activeGroup={sourceGroup}
+        onSelect={(g) => { setSourceGroup(g); setFilterOwner(''); setFilterStage('') }}
+      />
 
-      {/* KPI Cards — 6 cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      {/* KPI Cards — 7 cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
         <KPICard label="Total Leads" value={formatNumber(summary.total_leads)} icon={<Users className="w-3.5 h-3.5" />} gradient="from-cyan-500 to-blue-600" />
         <KPICard label="VOB Rate" value={`${cm.vob_rate.toFixed(1)}%`} icon={<Percent className="w-3.5 h-3.5" />} gradient="from-amber-500 to-yellow-600" />
         <KPICard label="Viable Rate" value={`${cm.viable_rate.toFixed(1)}%`} icon={<TrendingUp className="w-3.5 h-3.5" />} gradient="from-cyan-500 to-teal-600" />
         <KPICard label="Admit Rate" value={`${cm.admit_rate.toFixed(1)}%`} icon={<Target className="w-3.5 h-3.5" />} gradient="from-purple-500 to-fuchsia-600" />
         <KPICard label="Admitted" value={formatNumber(summary.funnel.find(f => f.stage === 'admitted')?.count || 0)} icon={<CheckCircle2 className="w-3.5 h-3.5" />} gradient="from-emerald-500 to-green-600" />
-        {summary.unmapped_count > 0 ? (
-          <div className="cursor-pointer" onClick={() => navigate('/saas/settings?tab=mappings')}>
-            <KPICard label="Unmapped" value={formatNumber(summary.unmapped_count)} sub="Click to configure" icon={<Search className="w-3.5 h-3.5" />} gradient="from-amber-500 to-orange-600" />
-          </div>
-        ) : (
-          <KPICard label="Pending VOB" value={formatNumber(summary.funnel.find(f => f.stage === 'pending_vob')?.count || 0)} icon={<Activity className="w-3.5 h-3.5" />} gradient="from-yellow-500 to-amber-600" />
-        )}
+        <KPICard label="Converted" value={formatNumber(conversion.converted_count)} sub={`${conversion.conversion_rate.toFixed(1)}% rate`} icon={<RefreshCw className="w-3.5 h-3.5" />} gradient="from-blue-500 to-indigo-600" />
+        <KPICard label="Pending VOB" value={formatNumber(summary.funnel.find(f => f.stage === 'pending_vob')?.count || 0)} icon={<Activity className="w-3.5 h-3.5" />} gradient="from-yellow-500 to-amber-600" />
       </div>
 
-      {/* Filter Bar */}
-      {filterOptions && (
-        <div className="flex flex-wrap items-center gap-3 px-4 py-3 rounded-xl bg-navy-800/60 border border-navy-700/30">
-          <Filter className="w-4 h-4 text-gray-500 shrink-0" />
-          <select value={sourceGroup} onChange={e => setSourceGroup(e.target.value)} className="bg-navy-900/80 border border-navy-600/30 rounded-lg px-3 py-1.5 text-xs text-gray-300 focus:border-cyan-500/50 focus:outline-none">
-            <option value="">All Sources</option>
-            {filterOptions.source_groups.map(g => <option key={g.value} value={g.value}>{g.label}</option>)}
-          </select>
-          <select value={stage} onChange={e => setStage(e.target.value)} className="bg-navy-900/80 border border-navy-600/30 rounded-lg px-3 py-1.5 text-xs text-gray-300 focus:border-cyan-500/50 focus:outline-none">
-            <option value="">All Stages</option>
-            {filterOptions.funnel_stages.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
-          </select>
-          <select value={owner} onChange={e => setOwner(e.target.value)} className="bg-navy-900/80 border border-navy-600/30 rounded-lg px-3 py-1.5 text-xs text-gray-300 focus:border-cyan-500/50 focus:outline-none">
-            <option value="">All Owners</option>
-            {filterOptions.owners.map(o => <option key={o} value={o}>{o}</option>)}
-          </select>
-          {hasFilters && (
-            <button onClick={() => { setSourceGroup(''); setStage(''); setOwner('') }} className="flex items-center gap-1 text-xs text-gray-400 hover:text-cyan-300 transition-colors">
-              <X className="w-3 h-3" /> Clear
-            </button>
-          )}
-        </div>
-      )}
-
       {/* Daily Trend */}
-      {trend && trend.daily.length > 0 && (
+      {trend.daily.length > 0 && (
         <Section title="New Leads Per Day">
           <CountTrendChart data={trend.daily} color="#22d3ee" />
         </Section>
@@ -805,8 +1146,18 @@ function SFLeadsTab({ startDate, endDate }: { startDate: string; endDate: string
         <FunnelViz stages={summary.funnel} />
       </Section>
 
+      {/* Activity Staleness */}
+      <Section title="Activity Staleness">
+        <StalenessCards data={staleness} />
+      </Section>
+
+      {/* Conversion Velocity */}
+      <Section title="Conversion Velocity">
+        <VelocityCards data={velocity} />
+      </Section>
+
       {/* Source Breakdown */}
-      {breakdown && breakdown.breakdown.length > 0 && (
+      {source_breakdown.length > 0 && (
         <Section title="Lead Source Breakdown">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -822,41 +1173,9 @@ function SFLeadsTab({ startDate, endDate }: { startDate: string; endDate: string
                 </tr>
               </thead>
               <tbody>
-                {breakdown.breakdown.map((row) => (
-                  <tr key={row.group_name} className="border-b border-navy-800/30 hover:bg-navy-800/30 transition-colors cursor-pointer" onClick={() => setSourceGroup(row.group_name)}>
+                {source_breakdown.map((row) => (
+                  <tr key={row.group_name} className="border-b border-navy-800/30 hover:bg-navy-800/30 transition-colors cursor-pointer" onClick={() => { setSourceGroup(row.group_name); setFilterOwner(''); setFilterStage('') }}>
                     <td className="py-2.5 pr-4 text-gray-200 font-medium">{row.group_label}</td>
-                    <td className="py-2.5 pr-4 text-right text-white font-semibold">{row.total}</td>
-                    {FUNNEL_STAGES.map(s => (
-                      <td key={s} className="py-2.5 pr-4 text-right text-gray-400">{row[s] || 0}</td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Section>
-      )}
-
-      {/* Owner Breakdown */}
-      {ownerBreakdown && ownerBreakdown.breakdown.length > 0 && (
-        <Section title="Owner Breakdown">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-navy-700/40">
-                  <th className="text-left text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4">Owner</th>
-                  <th className="text-right text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4">Total</th>
-                  {FUNNEL_STAGES.map(s => (
-                    <th key={s} className="text-right text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4">
-                      {STAGE_LABELS[s] || s}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {ownerBreakdown.breakdown.map((row) => (
-                  <tr key={row.owner_name} className="border-b border-navy-800/30 hover:bg-navy-800/30 transition-colors cursor-pointer" onClick={() => setOwner(row.owner_name)}>
-                    <td className="py-2.5 pr-4 text-gray-200 font-medium">{row.owner_name}</td>
                     <td className="py-2.5 pr-4 text-right text-white font-semibold">{row.total}</td>
                     {FUNNEL_STAGES.map(s => (
                       <td key={s} className="py-2.5 pr-4 text-right text-gray-400">{(row as unknown as Record<string, number>)[s] || 0}</td>
@@ -869,13 +1188,142 @@ function SFLeadsTab({ startDate, endDate }: { startDate: string; endDate: string
         </Section>
       )}
 
-      {/* Lead List — enhanced */}
+      {/* Owner Performance */}
+      {owner_performance.length > 0 && (
+        <Section title="Owner Performance">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-navy-700/40">
+                  <th className="text-left text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4">Owner</th>
+                  <th className="text-right text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4">Total</th>
+                  <th className="text-right text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4">Admit Rate</th>
+                  <th className="text-right text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4">Stale</th>
+                  {FUNNEL_STAGES.map(s => (
+                    <th key={s} className="text-right text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4">
+                      {STAGE_LABELS[s] || s}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {owner_performance.map((row) => (
+                  <tr key={row.owner_name} className={`border-b border-navy-800/30 hover:bg-navy-800/30 transition-colors cursor-pointer ${filterOwner === row.owner_name ? 'bg-cyan-500/10' : ''}`} onClick={() => setFilterOwner(filterOwner === row.owner_name ? '' : row.owner_name)}>
+                    <td className="py-2.5 pr-4 text-gray-200 font-medium">{row.owner_name}</td>
+                    <td className="py-2.5 pr-4 text-right text-white font-semibold">{row.total}</td>
+                    <td className="py-2.5 pr-4 text-right">
+                      <span className={`font-semibold ${row.admit_rate >= 15 ? 'text-emerald-400' : row.admit_rate >= 5 ? 'text-amber-400' : 'text-red-400'}`}>
+                        {row.admit_rate.toFixed(1)}%
+                      </span>
+                    </td>
+                    <td className="py-2.5 pr-4 text-right">
+                      <span className={row.stale_leads > 0 ? 'text-amber-400' : 'text-gray-600'}>{row.stale_leads}</span>
+                    </td>
+                    {FUNNEL_STAGES.map(s => (
+                      <td key={s} className="py-2.5 pr-4 text-right text-gray-400">{(row as unknown as Record<string, number>)[s] || 0}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Section>
+      )}
+
+      {/* Source Admit Performance */}
+      {source_performance.length > 0 && (
+        <Section title="Source Admit Performance">
+          <div className="space-y-3">
+            {source_performance.map((s) => (
+              <div key={s.group_name} className="flex items-center gap-3">
+                <span className="w-24 text-xs text-gray-300 shrink-0">{s.group_label}</span>
+                <div className="flex-1">
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className="text-xs text-gray-400">{s.total} leads</span>
+                    <span className="text-xs text-emerald-400 font-semibold">{s.admitted} admitted</span>
+                  </div>
+                  <div className="h-5 rounded bg-navy-900/60 overflow-hidden">
+                    <div className="h-full rounded flex items-center px-2" style={{
+                      width: `${Math.max(s.admit_rate, 2)}%`,
+                      backgroundColor: s.admit_rate >= 15 ? '#4ade8033' : s.admit_rate >= 5 ? '#fbbf2433' : '#ef444433',
+                      borderLeft: `3px solid ${s.admit_rate >= 15 ? '#4ade80' : s.admit_rate >= 5 ? '#fbbf24' : '#ef4444'}`,
+                    }}>
+                      <span className="text-[11px] text-white font-semibold">{s.admit_rate}%</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Section>
+      )}
+
+      {/* Stage-to-Stage Conversion */}
+      {summary.funnel.length > 0 && (() => {
+        const f = summary.funnel
+        const getCount = (stg: string) => f.find(s => s.stage === stg)?.count || 0
+        const steps = [
+          { from: 'New', to: 'P. VOB', rate: _safe_div(getCount('pending_vob') * 100, getCount('new')) },
+          { from: 'P. VOB', to: 'V. VOB', rate: _safe_div(getCount('viable_vob') * 100, getCount('pending_vob')) },
+          { from: 'V. VOB', to: 'Pitched', rate: _safe_div(getCount('pitched') * 100, getCount('viable_vob')) },
+          { from: 'Pitched', to: 'Admitted', rate: _safe_div(getCount('admitted') * 100, getCount('pitched')) },
+        ]
+        return (
+          <Section title="Stage-to-Stage Conversion Rates">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {steps.map((s) => (
+                <div key={s.from + s.to} className="bg-navy-900/50 rounded-xl border border-navy-700/20 p-3 text-center">
+                  <div className="text-[10px] text-gray-500 uppercase tracking-wider">{s.from} → {s.to}</div>
+                  <div className={`text-xl font-bold mt-1 ${s.rate >= 50 ? 'text-emerald-400' : s.rate >= 25 ? 'text-amber-400' : 'text-red-400'}`}>
+                    {s.rate.toFixed(1)}%
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Section>
+        )
+      })()}
+
+      {/* UTM Attribution */}
+      {utm_breakdown.length > 0 && (
+        <Section title="UTM Source Attribution">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-navy-700/40">
+                  <th className="text-left text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4">UTM Source</th>
+                  <th className="text-right text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4">Leads</th>
+                  <th className="text-right text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4">Admitted</th>
+                  <th className="text-right text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4">Admit Rate</th>
+                </tr>
+              </thead>
+              <tbody>
+                {utm_breakdown.map((r) => (
+                  <tr key={r.utm_source} className="border-b border-navy-800/30">
+                    <td className="py-2 pr-4 text-gray-200">{r.utm_source}</td>
+                    <td className="py-2 pr-4 text-right text-white font-semibold">{r.count}</td>
+                    <td className="py-2 pr-4 text-right text-emerald-400">{r.admitted}</td>
+                    <td className="py-2 pr-4 text-right">
+                      <span className={`font-semibold ${r.admit_rate >= 15 ? 'text-emerald-400' : r.admit_rate >= 5 ? 'text-amber-400' : 'text-red-400'}`}>
+                        {r.admit_rate.toFixed(1)}%
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Section>
+      )}
+
+      {/* Lead List with filter chips */}
       <Section title="Leads">
+        <FilterChips owner={filterOwner} stage={filterStage} onClearOwner={() => setFilterOwner('')} onClearStage={() => setFilterStage('')} />
         {!leads || leads.leads.length === 0 ? (
           <p className="text-sm text-gray-600 text-center py-6">No leads in this period</p>
         ) : (
           <>
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto mt-3">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-navy-700/40">
@@ -919,125 +1367,96 @@ function SFLeadsTab({ startDate, endDate }: { startDate: string; endDate: string
 
 function SFOppsTab({ startDate, endDate }: { startDate: string; endDate: string }) {
   const navigate = useNavigate()
-  const [summary, setSummary] = useState<SFOppsSummary | null>(null)
-  const [opps, setOpps] = useState<SFOppsListResponse | null>(null)
-  const [breakdown, setBreakdown] = useState<OppSourceBreakdownResponse | null>(null)
-  const [filterOptions, setFilterOptions] = useState<SFFilterOptions | null>(null)
-  const [trend, setTrend] = useState<SFTrendResponse | null>(null)
-  const [ownerBreakdown, setOwnerBreakdown] = useState<SFOppOwnerBreakdownResponse | null>(null)
+  const [data, setData] = useState<SFOppsBatchResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [page, setPage] = useState(1)
-  const [sourceGroup, setSourceGroup] = useState<string>('')
-  const [stage, setStage] = useState<string>('')
-  const [owner, setOwner] = useState<string>('')
+  const [sourceGroup, setSourceGroup] = useState('')
+  const [filterOwner, setFilterOwner] = useState('')
+  const [filterStage, setFilterStage] = useState('')
   const [sortBy, setSortBy] = useState('created_date')
   const [sortDir, setSortDir] = useState('desc')
 
-  const filterParams = { sourceGroup: sourceGroup || undefined, stage: stage || undefined, owner: owner || undefined }
-
   const loadData = useCallback(() => {
     setLoading(true); setError(null)
-    Promise.all([
-      synthReportApi.getSFOppsSummary(startDate, endDate),
-      synthReportApi.getSFOppsList({ startDate, endDate, ...filterParams, sortBy, sortDir, page: 1, pageSize: 25 }),
-      synthReportApi.getSFOppsSourceBreakdown(startDate, endDate),
-      synthReportApi.getSFOppsFilterOptions(startDate, endDate),
-      synthReportApi.getSFOppsTrend({ startDate, endDate, ...filterParams }),
-      synthReportApi.getSFOppsOwnerBreakdown({ startDate, endDate, sourceGroup: filterParams.sourceGroup, stage: filterParams.stage }),
-    ])
-      .then(([s, o, b, fo, t, ob]) => { setSummary(s); setOpps(o); setBreakdown(b); setFilterOptions(fo); setTrend(t); setOwnerBreakdown(ob); setPage(1) })
+    synthReportApi.getSFOppsBatch({
+      startDate, endDate, sourceGroup: sourceGroup || undefined,
+      owner: filterOwner || undefined, stage: filterStage || undefined,
+      sortBy, sortDir, page: 1, pageSize: 25,
+    })
+      .then(d => { setData(d); setPage(1) })
       .catch(e => setError(e.message))
       .finally(() => setLoading(false))
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [startDate, endDate, sourceGroup, stage, owner, sortBy, sortDir])
+  }, [startDate, endDate, sourceGroup, filterOwner, filterStage, sortBy, sortDir])
 
   useEffect(() => { loadData() }, [loadData])
 
   const loadPage = useCallback((p: number) => {
-    synthReportApi.getSFOppsList({ startDate, endDate, ...filterParams, sortBy, sortDir, page: p, pageSize: 25 })
-      .then(o => { setOpps(o); setPage(p) })
+    synthReportApi.getSFOppsList({
+      startDate, endDate, sourceGroup: sourceGroup || undefined,
+      owner: filterOwner || undefined, stage: filterStage || undefined,
+      sortBy, sortDir, page: p, pageSize: 25,
+    }).then(o => { if (data) { setData({ ...data, leads: o }); setPage(p) } })
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [startDate, endDate, sourceGroup, stage, owner, sortBy, sortDir])
+  }, [startDate, endDate, sourceGroup, filterOwner, filterStage, sortBy, sortDir, data])
 
   const handleSort = (field: string) => {
     if (sortBy === field) { setSortDir(d => d === 'asc' ? 'desc' : 'asc') }
     else { setSortBy(field); setSortDir('desc') }
   }
 
-  const hasFilters = !!(sourceGroup || stage || owner)
-
   if (loading) return <LoadingState />
   if (error) return <ErrorState message={error} />
-  if (!summary) return null
+  if (!data) return null
 
-  const FUNNEL_STAGES = ['new', 'pending_vob', 'viable_vob', 'pitched', 'admitted'] as const
+  const { summary, trend, source_breakdown, owner_performance, source_performance, staleness, velocity, leads: opps } = data
   const cm = summary.conversion_metrics
   const admitted = summary.funnel.find(f => f.stage === 'admitted')
+  const FUNNEL_STAGES = ['new', 'pending_vob', 'viable_vob', 'pitched', 'admitted'] as const
 
   return (
     <div className="space-y-5">
-      {/* Unmapped warning banner */}
-      {summary.unmapped_count > 0 && (
-        <div className="flex items-center gap-3 px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/25">
-          <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
-          <p className="text-sm text-amber-200/90 flex-1">
-            <span className="font-semibold">{summary.unmapped_count} records</span> have unmapped stages.
-          </p>
-          <button onClick={() => navigate('/saas/settings?tab=mappings')} className="text-xs font-semibold text-amber-400 hover:text-amber-300 whitespace-nowrap transition-colors">
-            Configure Mapping →
-          </button>
-        </div>
-      )}
+      {/* Source View Switcher */}
+      <SourceViewSwitcher
+        sourceGroups={data.filter_options.source_groups}
+        activeGroup={sourceGroup}
+        onSelect={(g) => { setSourceGroup(g); setFilterOwner(''); setFilterStage('') }}
+      />
 
-      {/* KPI Cards — 6 cards */}
+      {/* KPI Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         <KPICard label="Total Opps" value={formatNumber(summary.total_opportunities)} icon={<Users className="w-3.5 h-3.5" />} gradient="from-cyan-500 to-blue-600" />
-        <KPICard label="Pipeline" value={formatCurrency(cm.pipeline_value)} icon={<Activity className="w-3.5 h-3.5" />} gradient="from-amber-500 to-yellow-600" />
+        <KPICard label="Pipeline" value={cm.pipeline_value > 0 ? formatCurrency(cm.pipeline_value) : 'N/A'} icon={<Activity className="w-3.5 h-3.5" />} gradient="from-amber-500 to-yellow-600" />
         <KPICard label="Win Rate" value={`${cm.win_rate.toFixed(1)}%`} icon={<Target className="w-3.5 h-3.5" />} gradient="from-purple-500 to-fuchsia-600" />
-        <KPICard label="Avg Deal" value={formatCurrency(cm.avg_deal_size)} icon={<TrendingUp className="w-3.5 h-3.5" />} gradient="from-cyan-500 to-teal-600" />
-        <KPICard label="Won" value={formatNumber(admitted?.count || 0)} sub={admitted?.amount ? formatCurrency(admitted.amount) : undefined} icon={<CheckCircle2 className="w-3.5 h-3.5" />} gradient="from-emerald-500 to-green-600" />
-        <KPICard label="Total Amount" value={formatCurrency(summary.total_amount)} icon={<DollarSign className="w-3.5 h-3.5" />} gradient="from-emerald-500 to-teal-600" />
+        <KPICard label="Avg Deal" value={cm.avg_deal_size > 0 ? formatCurrency(cm.avg_deal_size) : 'N/A'} icon={<TrendingUp className="w-3.5 h-3.5" />} gradient="from-cyan-500 to-teal-600" />
+        <KPICard label="Admitted" value={formatNumber(admitted?.count || 0)} sub={admitted?.amount && admitted.amount > 0 ? formatCurrency(admitted.amount) : undefined} icon={<CheckCircle2 className="w-3.5 h-3.5" />} gradient="from-emerald-500 to-green-600" />
+        <KPICard label="Total Amount" value={summary.total_amount > 0 ? formatCurrency(summary.total_amount) : 'N/A'} icon={<DollarSign className="w-3.5 h-3.5" />} gradient="from-emerald-500 to-teal-600" />
       </div>
 
-      {/* Filter Bar */}
-      {filterOptions && (
-        <div className="flex flex-wrap items-center gap-3 px-4 py-3 rounded-xl bg-navy-800/60 border border-navy-700/30">
-          <Filter className="w-4 h-4 text-gray-500 shrink-0" />
-          <select value={sourceGroup} onChange={e => setSourceGroup(e.target.value)} className="bg-navy-900/80 border border-navy-600/30 rounded-lg px-3 py-1.5 text-xs text-gray-300 focus:border-cyan-500/50 focus:outline-none">
-            <option value="">All Sources</option>
-            {filterOptions.source_groups.map(g => <option key={g.value} value={g.value}>{g.label}</option>)}
-          </select>
-          <select value={stage} onChange={e => setStage(e.target.value)} className="bg-navy-900/80 border border-navy-600/30 rounded-lg px-3 py-1.5 text-xs text-gray-300 focus:border-cyan-500/50 focus:outline-none">
-            <option value="">All Stages</option>
-            {filterOptions.funnel_stages.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
-          </select>
-          <select value={owner} onChange={e => setOwner(e.target.value)} className="bg-navy-900/80 border border-navy-600/30 rounded-lg px-3 py-1.5 text-xs text-gray-300 focus:border-cyan-500/50 focus:outline-none">
-            <option value="">All Owners</option>
-            {filterOptions.owners.map(o => <option key={o} value={o}>{o}</option>)}
-          </select>
-          {hasFilters && (
-            <button onClick={() => { setSourceGroup(''); setStage(''); setOwner('') }} className="flex items-center gap-1 text-xs text-gray-400 hover:text-cyan-300 transition-colors">
-              <X className="w-3 h-3" /> Clear
-            </button>
-          )}
-        </div>
-      )}
-
       {/* Daily Trend */}
-      {trend && trend.daily.length > 0 && (
+      {trend.daily.length > 0 && (
         <Section title="New Opportunities Per Day">
           <CountTrendChart data={trend.daily} color="#10b981" />
         </Section>
       )}
 
-      {/* Funnel with amounts */}
+      {/* Funnel */}
       <Section title="Opportunity Funnel">
         <FunnelViz stages={summary.funnel} showAmounts />
       </Section>
 
+      {/* Activity Staleness */}
+      <Section title="Activity Staleness">
+        <StalenessCards data={staleness} />
+      </Section>
+
+      {/* Conversion Velocity */}
+      <Section title="Conversion Velocity">
+        <VelocityCards data={velocity} />
+      </Section>
+
       {/* Source Breakdown */}
-      {breakdown && breakdown.breakdown.length > 0 && (
+      {source_breakdown.length > 0 && (
         <Section title="Source Breakdown">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -1054,8 +1473,8 @@ function SFOppsTab({ startDate, endDate }: { startDate: string; endDate: string 
                 </tr>
               </thead>
               <tbody>
-                {breakdown.breakdown.map((row) => (
-                  <tr key={row.group_name} className="border-b border-navy-800/30 hover:bg-navy-800/30 transition-colors cursor-pointer" onClick={() => setSourceGroup(row.group_name)}>
+                {source_breakdown.map((row) => (
+                  <tr key={row.group_name} className="border-b border-navy-800/30 hover:bg-navy-800/30 transition-colors cursor-pointer" onClick={() => { setSourceGroup(row.group_name); setFilterOwner(''); setFilterStage('') }}>
                     <td className="py-2.5 pr-4 text-gray-200 font-medium">{row.group_label}</td>
                     <td className="py-2.5 pr-4 text-right text-white font-semibold">{row.total_count}</td>
                     <td className="py-2.5 pr-4 text-right text-emerald-400">{formatCurrency(row.total_amount)}</td>
@@ -1070,9 +1489,9 @@ function SFOppsTab({ startDate, endDate }: { startDate: string; endDate: string 
         </Section>
       )}
 
-      {/* Owner Breakdown */}
-      {ownerBreakdown && ownerBreakdown.breakdown.length > 0 && (
-        <Section title="Owner Breakdown">
+      {/* Owner Performance */}
+      {owner_performance.length > 0 && (
+        <Section title="Owner Performance">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
@@ -1080,6 +1499,8 @@ function SFOppsTab({ startDate, endDate }: { startDate: string; endDate: string 
                   <th className="text-left text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4">Owner</th>
                   <th className="text-right text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4">Count</th>
                   <th className="text-right text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4">Amount</th>
+                  <th className="text-right text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4">Win Rate</th>
+                  <th className="text-right text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4">Stale</th>
                   {FUNNEL_STAGES.map(s => (
                     <th key={s} className="text-right text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4">
                       {STAGE_LABELS[s] || s}
@@ -1088,11 +1509,19 @@ function SFOppsTab({ startDate, endDate }: { startDate: string; endDate: string 
                 </tr>
               </thead>
               <tbody>
-                {ownerBreakdown.breakdown.map((row) => (
-                  <tr key={row.owner_name} className="border-b border-navy-800/30 hover:bg-navy-800/30 transition-colors cursor-pointer" onClick={() => setOwner(row.owner_name)}>
+                {owner_performance.map((row) => (
+                  <tr key={row.owner_name} className={`border-b border-navy-800/30 hover:bg-navy-800/30 transition-colors cursor-pointer ${filterOwner === row.owner_name ? 'bg-cyan-500/10' : ''}`} onClick={() => setFilterOwner(filterOwner === row.owner_name ? '' : row.owner_name)}>
                     <td className="py-2.5 pr-4 text-gray-200 font-medium">{row.owner_name}</td>
                     <td className="py-2.5 pr-4 text-right text-white font-semibold">{row.total_count}</td>
                     <td className="py-2.5 pr-4 text-right text-emerald-400">{formatCurrency(row.total_amount)}</td>
+                    <td className="py-2.5 pr-4 text-right">
+                      <span className={`font-semibold ${row.admit_rate >= 15 ? 'text-emerald-400' : row.admit_rate >= 5 ? 'text-amber-400' : 'text-red-400'}`}>
+                        {row.admit_rate.toFixed(1)}%
+                      </span>
+                    </td>
+                    <td className="py-2.5 pr-4 text-right">
+                      <span className={row.stale_opps > 0 ? 'text-amber-400' : 'text-gray-600'}>{row.stale_opps}</span>
+                    </td>
                     {FUNNEL_STAGES.map(s => (
                       <td key={s} className="py-2.5 pr-4 text-right text-gray-400">{row.stages[s]?.count || 0}</td>
                     ))}
@@ -1104,13 +1533,68 @@ function SFOppsTab({ startDate, endDate }: { startDate: string; endDate: string 
         </Section>
       )}
 
-      {/* Opportunity List — enhanced */}
+      {/* Source Admit Performance */}
+      {source_performance.length > 0 && (
+        <Section title="Source Admit Performance">
+          <div className="space-y-3">
+            {source_performance.map((s) => (
+              <div key={s.group_name} className="flex items-center gap-3">
+                <span className="w-24 text-xs text-gray-300 shrink-0">{s.group_label}</span>
+                <div className="flex-1">
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className="text-xs text-gray-400">{s.total} opps</span>
+                    <span className="text-xs text-emerald-400 font-semibold">{s.admitted} admitted</span>
+                  </div>
+                  <div className="h-5 rounded bg-navy-900/60 overflow-hidden">
+                    <div className="h-full rounded flex items-center px-2" style={{
+                      width: `${Math.max(s.admit_rate, 2)}%`,
+                      backgroundColor: s.admit_rate >= 15 ? '#4ade8033' : s.admit_rate >= 5 ? '#fbbf2433' : '#ef444433',
+                      borderLeft: `3px solid ${s.admit_rate >= 15 ? '#4ade80' : s.admit_rate >= 5 ? '#fbbf24' : '#ef4444'}`,
+                    }}>
+                      <span className="text-[11px] text-white font-semibold">{s.admit_rate}%</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Section>
+      )}
+
+      {/* Stage-to-Stage Conversion */}
+      {summary.funnel.length > 0 && (() => {
+        const f = summary.funnel
+        const getCount = (stg: string) => f.find(s => s.stage === stg)?.count || 0
+        const steps = [
+          { from: 'New', to: 'P. VOB', rate: _safe_div(getCount('pending_vob') * 100, getCount('new')) },
+          { from: 'P. VOB', to: 'V. VOB', rate: _safe_div(getCount('viable_vob') * 100, getCount('pending_vob')) },
+          { from: 'V. VOB', to: 'Pitched', rate: _safe_div(getCount('pitched') * 100, getCount('viable_vob')) },
+          { from: 'Pitched', to: 'Admitted', rate: _safe_div(getCount('admitted') * 100, getCount('pitched')) },
+        ]
+        return (
+          <Section title="Stage-to-Stage Conversion">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {steps.map((s) => (
+                <div key={s.from + s.to} className="bg-navy-900/50 rounded-xl border border-navy-700/20 p-3 text-center">
+                  <div className="text-[10px] text-gray-500 uppercase tracking-wider">{s.from} → {s.to}</div>
+                  <div className={`text-xl font-bold mt-1 ${s.rate >= 50 ? 'text-emerald-400' : s.rate >= 25 ? 'text-amber-400' : 'text-red-400'}`}>
+                    {s.rate.toFixed(1)}%
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Section>
+        )
+      })()}
+
+      {/* Opportunity List */}
       <Section title="Opportunities">
+        <FilterChips owner={filterOwner} stage={filterStage} onClearOwner={() => setFilterOwner('')} onClearStage={() => setFilterStage('')} />
         {!opps || opps.opportunities.length === 0 ? (
           <p className="text-sm text-gray-600 text-center py-6">No opportunities in this period</p>
         ) : (
           <>
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto mt-3">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-navy-700/40">
@@ -1175,9 +1659,10 @@ function ErrorState({ message }: { message: string }) {
 // Tab definitions
 // ===========================================================================
 
-type TabKey = 'google_ads' | 'meta_ads' | 'sf_leads' | 'sf_opportunities'
+type TabKey = 'overview' | 'google_ads' | 'meta_ads' | 'sf_leads' | 'sf_opportunities'
 
 const TAB_META: Record<TabKey, { label: string; icon: React.ReactNode; color: string }> = {
+  overview: { label: 'Overview', icon: <Eye className="w-4 h-4" />, color: '#f59e0b' },
   google_ads: { label: 'Google Ads', icon: <BarChart3 className="w-4 h-4" />, color: '#3b82f6' },
   meta_ads: { label: 'Meta Ads', icon: <Megaphone className="w-4 h-4" />, color: '#8b5cf6' },
   sf_leads: { label: 'SF Leads', icon: <Users className="w-4 h-4" />, color: '#22d3ee' },
@@ -1190,14 +1675,22 @@ const TAB_META: Record<TabKey, { label: string; icon: React.ReactNode; color: st
 
 export function SynthReport() {
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const reportRef = useRef<HTMLDivElement>(null)
 
   const [startDate, setStartDate] = useState(daysAgo(29))
   const [endDate, setEndDate] = useState(isoDate(TODAY))
   const [tabs, setTabs] = useState<AvailableTabs | null>(null)
-  const [activeTab, setActiveTab] = useState<TabKey | null>(null)
   const [loadingTabs, setLoadingTabs] = useState(true)
   const [downloadingPdf, setDownloadingPdf] = useState(false)
+
+  // Active tab from URL search params — persists across refresh and date changes
+  const urlTab = searchParams.get('tab') as TabKey | null
+  const [activeTab, setActiveTabState] = useState<TabKey | null>(urlTab)
+  const setActiveTab = useCallback((tab: TabKey) => {
+    setActiveTabState(tab)
+    setSearchParams(prev => { prev.set('tab', tab); return prev }, { replace: true })
+  }, [setSearchParams])
 
   // Load available tabs
   useEffect(() => {
@@ -1205,17 +1698,28 @@ export function SynthReport() {
     synthReportApi.getAvailableTabs()
       .then((t) => {
         setTabs(t)
-        // Auto-select first available tab
-        const order: TabKey[] = ['google_ads', 'meta_ads', 'sf_leads', 'sf_opportunities']
-        const first = order.find(k => t[k])
-        if (first) setActiveTab(first)
+        // Use URL tab if valid, otherwise default to overview
+        const anyData = t.google_ads || t.meta_ads || t.sf_leads || t.sf_opportunities
+        const allTabs: TabKey[] = ['overview', 'google_ads', 'meta_ads', 'sf_leads', 'sf_opportunities']
+        if (urlTab && (urlTab === 'overview' ? anyData : t[urlTab as keyof AvailableTabs])) {
+          setActiveTabState(urlTab)
+        } else if (anyData) {
+          setActiveTab('overview')
+        } else {
+          const first = allTabs.find(k => k !== 'overview' && t[k as keyof AvailableTabs])
+          if (first) setActiveTab(first)
+        }
       })
       .catch(() => setTabs(null))
       .finally(() => setLoadingTabs(false))
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const availableTabKeys = tabs
-    ? (['google_ads', 'meta_ads', 'sf_leads', 'sf_opportunities'] as TabKey[]).filter(k => tabs[k])
+  const availableTabKeys: TabKey[] = tabs
+    ? [
+        ...((tabs.google_ads || tabs.meta_ads || tabs.sf_leads || tabs.sf_opportunities) ? ['overview' as TabKey] : []),
+        ...(['google_ads', 'meta_ads', 'sf_leads', 'sf_opportunities'] as TabKey[]).filter(k => tabs[k as keyof AvailableTabs]),
+      ]
     : []
 
   const downloadPdf = useCallback(async () => {
@@ -1363,6 +1867,7 @@ export function SynthReport() {
 
             {/* Tab Content */}
             <div>
+              {activeTab === 'overview' && <OverviewTab startDate={startDate} endDate={endDate} />}
               {activeTab === 'google_ads' && <GoogleAdsTab startDate={startDate} endDate={endDate} />}
               {activeTab === 'meta_ads' && <MetaAdsTab startDate={startDate} endDate={endDate} />}
               {activeTab === 'sf_leads' && <SFLeadsTab startDate={startDate} endDate={endDate} />}
