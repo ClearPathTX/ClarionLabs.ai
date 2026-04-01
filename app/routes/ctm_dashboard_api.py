@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
 from app.db.session import get_db
-from app.models.sqlalchemy_models import CallLevelData, Organization, User
+from app.models.sqlalchemy_models import CallLevelData, Organization, OrganizationMember, User
 
 router = APIRouter(prefix="/ctm-dashboard", tags=["CTM Dashboard"])
 
@@ -25,9 +25,17 @@ router = APIRouter(prefix="/ctm-dashboard", tags=["CTM Dashboard"])
 INTERNAL_ORG_ID = "00000000-0000-4000-a000-000000000001"
 
 
-def _is_internal_user(user: User) -> bool:
+def _get_user_org_id(user: User, db: Session) -> Optional[str]:
+    """Get the user's organization_id via organization_members table."""
+    member = db.query(OrganizationMember.organization_id).filter(
+        OrganizationMember.user_id == user.id,
+    ).first()
+    return member.organization_id if member else None
+
+
+def _is_internal_user(user: User, db: Session) -> bool:
     """Internal users belong to the ClearPath agency org (or have no org)."""
-    org_id = getattr(user, "organization_id", None)
+    org_id = _get_user_org_id(user, db)
     return not org_id or org_id == INTERNAL_ORG_ID
 
 
@@ -41,11 +49,11 @@ def _resolve_client(
     - Internal users: use the `client` query param (dropdown selection).
     - SaaS users: look up their org's ctm_source_keyword automatically.
     """
-    if _is_internal_user(user):
+    if _is_internal_user(user, db):
         return client_param
 
     # SaaS user — look up their org's CTM keyword
-    org_id = getattr(user, "organization_id", None)
+    org_id = _get_user_org_id(user, db)
     if not org_id:
         return None
     org = db.query(Organization.ctm_source_keyword).filter(
@@ -108,7 +116,7 @@ async def get_ctm_clients(
 
     Only available to internal users. SaaS users are auto-scoped to their org.
     """
-    if not _is_internal_user(current_user):
+    if not _is_internal_user(current_user, db):
         return []  # SaaS users don't need the client list
 
     start, end = _resolve_dates(days, start_date, end_date)
