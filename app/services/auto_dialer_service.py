@@ -702,9 +702,11 @@ class AutoDialerService:
                     redis_state.active_calls = self._store.get_active_calls_count(self._rep_id)
 
                     # Detect stalled loop: status says running but heartbeat is stale
+                    # Only trigger if heartbeat exists AND is stale for >60s
+                    # (avoids false positive during startup before first heartbeat writes)
                     if redis_state.status == DialerStatus.RUNNING:
                         hb_age = self._store.get_loop_heartbeat_age(self._rep_id)
-                        if hb_age is not None and hb_age > 30:
+                        if hb_age is not None and hb_age > 60:
                             logger.warning(f"[STALL] Loop heartbeat stale ({hb_age:.0f}s) for rep {self._rep_id} — marking stalled")
                             redis_state.status = DialerStatus.STOPPED
                             redis_state.is_paused = False
@@ -1731,6 +1733,8 @@ class AutoDialerService:
             )
             # Force-release any stale lease from a previous instance before claiming
             self._store.force_release_session(self._rep_id)
+            # Clear stale heartbeat so get_state() doesn't falsely detect a stall
+            self._store.set_loop_heartbeat(self._rep_id)
             if not self._store.try_claim_session(self._rep_id, self._instance_id):
                 logger.error(f"[REDIS] Failed to claim session for rep {self._rep_id} even after force-release")
             self._store.set_config(self._rep_id, self._config)
