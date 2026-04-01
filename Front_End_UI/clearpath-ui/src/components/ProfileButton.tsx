@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import { User, LogOut, Settings, ChevronDown } from 'lucide-react'
 import { authApi } from '../services/authApi'
+import { saasApi } from '../services/saasApi'
 
 export const ProfileButton = () => {
   const navigate = useNavigate()
@@ -50,8 +51,15 @@ export const ProfileButton = () => {
     }
   }, [isOpen])
 
-  const handleLogout = () => {
-    authApi.logout()
+  const isSaaSUser = localStorage.getItem('is_saas_user') === 'true'
+
+  const handleLogout = async () => {
+    if (isSaaSUser) {
+      await saasApi.logout()
+    } else {
+      authApi.logout()
+    }
+    localStorage.removeItem('is_saas_user')
     navigate('/login')
   }
 
@@ -86,7 +94,7 @@ export const ProfileButton = () => {
         <button
           onClick={() => {
             setIsOpen(false)
-            navigate('/settings')
+            navigate(isSaaSUser ? '/saas/settings' : '/settings')
           }}
           className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm text-gray-300 hover:text-white hover:bg-navy-800/80 transition-all duration-150 group"
         >

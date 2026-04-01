@@ -3084,7 +3084,7 @@ class AutoDialerService:
             logger.error(f"[CTM] Failed to store pending transfer: {e}")
 
         # Say transfer message to lead, then dial CTM directly
-        response.say("Behavioral Health program connecting you now.", voice="Polly.Joanna")
+        response.say("This is a substance abuse and Mental health program connecting you to an agent now.", voice="Polly.Joanna")
 
         # Dial CTM with the lead's phone number as caller ID
         from twilio.twiml.voice_response import Dial

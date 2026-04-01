@@ -1,0 +1,219 @@
+"""
+Salesforce Field & Stage Mapping Constants
+
+Standard field concepts and pipeline stages used for mapping org-specific
+Salesforce fields to ClarionLabs standard data model.
+"""
+
+# ---------------------------------------------------------------------------
+# Standard Field Concepts
+# ---------------------------------------------------------------------------
+# Keys are the `mapped_to_standard` values stored in organization_salesforce_fields.
+# CPTS Backend reads these to know which SF field to use for each concept.
+
+STANDARD_FIELD_CONCEPTS = {
+    "caller_phone": {
+        "label": "Caller Phone",
+        "description": (
+            "The phone number of the person who actually calls your tracking numbers. "
+            "This is used to match calls to leads for attribution. "
+            "This may NOT be the standard Phone field — it could be a custom field "
+            "like 'Patient Phone', 'Caller Phone', 'Guest Phone', etc."
+        ),
+        "required": True,
+        "expected_field_types": ["phone", "string"],
+        "category": "required",
+    },
+    "lead_status": {
+        "label": "Lead Status / Pipeline Stage",
+        "description": (
+            "The primary status or disposition field that tracks where a lead is "
+            "in your intake pipeline. This could be a standard Status picklist or "
+            "a custom Stage_Status field."
+        ),
+        "required": True,
+        "expected_field_types": ["picklist"],
+        "category": "required",
+    },
+    "lead_source": {
+        "label": "Lead Source",
+        "description": (
+            "The field that indicates where the lead originated (e.g., Google Ads, Facebook, Referral). "
+            "Most orgs use the standard LeadSource field, but some use a custom field. "
+            "Used for channel attribution in reports."
+        ),
+        "required": False,
+        "expected_field_types": ["picklist", "string"],
+        "category": "attribution",
+    },
+    "opp_stage": {
+        "label": "Opportunity Stage",
+        "description": (
+            "The primary stage field on the Opportunity object (typically StageName). "
+            "Used to map Opportunity stages to standardized pipeline stages for funnel reporting."
+        ),
+        "required": False,
+        "expected_field_types": ["picklist"],
+        "category": "opportunity",
+    },
+}
+
+# Convenience sets
+REQUIRED_FIELD_CONCEPTS = {k for k, v in STANDARD_FIELD_CONCEPTS.items() if v["required"]}
+OPTIONAL_FIELD_CONCEPTS = {k for k, v in STANDARD_FIELD_CONCEPTS.items() if not v["required"]}
+ALL_FIELD_CONCEPTS = set(STANDARD_FIELD_CONCEPTS.keys())
+
+
+# ---------------------------------------------------------------------------
+# Standard Pipeline Stages
+# ---------------------------------------------------------------------------
+# Keys are the `standard_stage` values stored in organization_stage_mappings.
+# These represent the behavioral health treatment center intake funnel.
+# 6 active funnel stages + unmapped catch-all.
+
+STANDARD_STAGES = {
+    "new": {
+        "label": "New",
+        "description": "Total lead count — every lead is counted as new regardless of current stage.",
+        "color": "#60a5fa",
+        "order": 1,
+        "auto": True,  # Not user-mappable; always equals total count
+    },
+    "pending_vob": {
+        "label": "Pending VOB",
+        "description": "Verification of benefits submitted, waiting for results.",
+        "color": "#fbbf24",
+        "order": 2,
+    },
+    "referred_out": {
+        "label": "Referred Out",
+        "description": "Lead referred to a partner facility. Branches off from Pending VOB — leads past this point don't get referred out.",
+        "color": "#fb923c",
+        "order": 3,
+    },
+    "viable_vob": {
+        "label": "Viable VOB",
+        "description": "VOB came back approved / viable insurance.",
+        "color": "#22d3ee",
+        "order": 4,
+    },
+    "pitched": {
+        "label": "Pitched",
+        "description": "Patient pitched for admission, arranging logistics.",
+        "color": "#c084fc",
+        "order": 5,
+    },
+    "admitted": {
+        "label": "Admitted",
+        "description": "Patient admitted to facility.",
+        "color": "#4ade80",
+        "order": 6,
+    },
+    "unmapped": {
+        "label": "Unmapped / Other",
+        "description": "Picklist value does not map to a standard stage.",
+        "color": "#6b7280",
+        "order": 99,
+    },
+}
+
+ALL_STANDARD_STAGES = set(STANDARD_STAGES.keys())
+
+# Stage groups used by synth_report_api for funnel metrics
+# These define which standard_stages count toward each metric.
+# Referred out branches off from pending_vob — it's NOT downstream of viable_vob.
+# Funnel: new → pending_vob → (referred_out | viable_vob → pitched → admitted)
+VOB_STARTED_STAGES = {"pending_vob", "viable_vob", "pitched", "admitted", "referred_out"}
+VIABLE_VOB_STAGES = {"viable_vob", "pitched", "admitted"}
+PITCHED_STAGES = {"pitched", "admitted"}
+ADMIT_STAGES = {"admitted"}
+
+
+# ---------------------------------------------------------------------------
+# Synth Report Funnel Stages (6-stage funnel)
+# ---------------------------------------------------------------------------
+# Standard stages map 1:1 to funnel stages now (no collapsing).
+
+SYNTH_FUNNEL_STAGES = {
+    "new": {
+        "label": "New",
+        "description": "Total lead count — every lead is new regardless of current stage.",
+        "color": "#60a5fa",
+        "order": 1,
+        "includes": {"new"},
+    },
+    "pending_vob": {
+        "label": "Pending VOB",
+        "description": "Verification of benefits submitted, waiting for results.",
+        "color": "#fbbf24",
+        "order": 2,
+        "includes": {"pending_vob"},
+    },
+    "referred_out": {
+        "label": "Referred Out",
+        "description": "Lead referred to a partner facility. Branches off from Pending VOB.",
+        "color": "#fb923c",
+        "order": 3,
+        "includes": {"referred_out"},
+    },
+    "viable_vob": {
+        "label": "Viable VOB",
+        "description": "VOB approved — patient has usable insurance coverage.",
+        "color": "#22d3ee",
+        "order": 4,
+        "includes": {"viable_vob"},
+    },
+    "pitched": {
+        "label": "Pitched",
+        "description": "Patient pitched for admission, arranging logistics.",
+        "color": "#c084fc",
+        "order": 5,
+        "includes": {"pitched"},
+    },
+    "admitted": {
+        "label": "Admitted",
+        "description": "Patient admitted to facility.",
+        "color": "#4ade80",
+        "order": 6,
+        "includes": {"admitted"},
+    },
+}
+
+# Quick lookup: standard_stage → funnel_stage
+STAGE_TO_FUNNEL = {}
+for _funnel_key, _funnel_val in SYNTH_FUNNEL_STAGES.items():
+    for _std_stage in _funnel_val["includes"]:
+        STAGE_TO_FUNNEL[_std_stage] = _funnel_key
+
+# Stages that don't map into the funnel (shown separately or excluded)
+NON_FUNNEL_STAGES = {"unmapped"}
+
+
+# ---------------------------------------------------------------------------
+# Standard Lead Source Groups
+# ---------------------------------------------------------------------------
+# Used by OrganizationLeadSourceMapping to bucket SF lead_source values.
+# Default groups are pre-created; orgs can add custom groups.
+
+STANDARD_LEAD_SOURCE_GROUPS = {
+    "google_ads": {
+        "label": "Google Ads",
+        "is_default": True,
+        "display_order": 1,
+        "auto_match_patterns": ["%google%", "%adwords%", "%gclid%"],
+    },
+    "meta_ads": {
+        "label": "Meta Ads",
+        "is_default": True,
+        "display_order": 2,
+        "auto_match_patterns": ["%facebook%", "%meta%", "%instagram%", "%fbclid%"],
+    },
+    "other": {
+        "label": "Other",
+        "is_default": True,
+        "display_order": 99,
+        "auto_match_patterns": [],
+    },
+}
+
+ALL_DEFAULT_LEAD_SOURCE_GROUPS = {k for k, v in STANDARD_LEAD_SOURCE_GROUPS.items() if v["is_default"]}

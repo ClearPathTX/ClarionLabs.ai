@@ -474,7 +474,7 @@ export const getDashboardTourSteps = (navigate: (path: string) => void): TourSte
     content: 'Access your admin console to manage team members, connect ad platforms (Google Ads, Meta, Salesforce), set up billing, and configure your workspace.',
     placement: 'bottom',
     actionLabel: 'Open Admin Console',
-    onAction: () => navigate('/saas/admin'),
+    onAction: () => navigate('/saas/settings'),
   },
 ]
 

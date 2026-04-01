@@ -170,14 +170,14 @@ function accountHealthBadge(acct: ConnectedAccountStatus) {
     const hoursSince = (Date.now() - new Date(acct.last_sync_at).getTime()) / (1000 * 60 * 60)
     if (hoursSince > 48) return <Badge variant="warning">Stale</Badge>
   } else if (acct.sync_enabled) {
-    return <Badge variant="warning">Awaiting Sync</Badge>
+    return <Badge variant="warning">Never Synced</Badge>
   }
   // Warning: 1-2 consecutive failures
   if (acct.consecutive_failures > 0) return <Badge variant="warning">Warning</Badge>
   if (acct.last_sync_status === 'completed' || acct.last_sync_status === 'success')
     return <Badge variant="success">Healthy</Badge>
   if (acct.last_sync_at) return <Badge variant="success">Connected</Badge>
-  return <Badge variant="default">Awaiting Sync</Badge>
+  return <Badge variant="default">Never Synced</Badge>
 }
 
 function timelineDotColor(status: string): string {
@@ -914,7 +914,7 @@ export const SaaSSyncDashboard = () => {
               <Button
                 variant="secondary"
                 size="sm"
-                onClick={() => navigate('/saas/connections')}
+                onClick={() => navigate('/saas/settings?tab=connections')}
                 className="inline-flex items-center gap-2"
               >
                 <ExternalLink className="w-4 h-4" />
