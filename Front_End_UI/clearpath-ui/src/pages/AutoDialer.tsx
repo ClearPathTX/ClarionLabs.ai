@@ -412,8 +412,8 @@ export const AutoDialer = () => {
   const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState<string>('all')
 
-  // Age group selection state (Phase 5)
-  const [selectedAgeGroup, setSelectedAgeGroup] = useState<string>('all')
+  // Age group selection state (Phase 5) — supports multi-select
+  const [selectedAgeGroups, setSelectedAgeGroups] = useState<string[]>(['all'])
   const [ageGroupStats, setAgeGroupStats] = useState<Record<string, { callable: number; total: number }>>({})
   const [showDecisionModal, setShowDecisionModal] = useState(false)
   const [pendingDecisionLead, setPendingDecisionLead] = useState<any>(null)
@@ -444,7 +444,7 @@ export const AutoDialer = () => {
   // Reset page when filters change
   useEffect(() => {
     setCurrentPage(1)
-  }, [debouncedSearchTerm, statusFilter, selectedAgeGroup])
+  }, [debouncedSearchTerm, statusFilter, selectedAgeGroups])
 
   // Age group configuration with colors and icons
   const ageGroupConfig = {
@@ -631,6 +631,10 @@ export const AutoDialer = () => {
   const [decisionSubmitted, setDecisionSubmitted] = useState(false)
   const [lastDecisionType, setLastDecisionType] = useState<'claim' | 'keep_in_dialer' | null>(null)
   const [disconnectReason, setDisconnectReason] = useState<string | null>(null)
+
+  // Stall detection — tracks if dialer stopped unexpectedly
+  const [dialerStalled, setDialerStalled] = useState(false)
+  const prevDialerStatusRef = useRef<string | null>(null)
 
   // Salesforce integration state
   const [salesforceStatuses, setSalesforceStatuses] = useState<Array<{value: string; label: string}>>([])
@@ -888,9 +892,9 @@ export const AutoDialer = () => {
 
     try {
       const authHeaders = getAuthHeaders()
-      // Pass age_group to get leads specifically for the selected group
-      // This ensures we don't miss leads when filtering by age group
-      const ageGroupParam = selectedAgeGroup !== 'all' ? `&age_group=${selectedAgeGroup}` : ''
+      // Pass age_group to get leads specifically for the selected group(s)
+      // Supports comma-separated multi-select
+      const ageGroupParam = !selectedAgeGroups.includes('all') ? `&age_group=${selectedAgeGroups.join(',')}` : ''
       const queueRes = await apiFetch(`${API_BASE_URL}/power-dialer-leads/?limit=1000${ageGroupParam}`, { headers: authHeaders })
 
       if (queueRes.ok) {
@@ -943,7 +947,7 @@ export const AutoDialer = () => {
     } finally {
       isFetchingLeadsRef.current = false
     }
-  }, [selectedAgeGroup])
+  }, [selectedAgeGroups])
 
   useEffect(() => {
     fetchLeads()
@@ -1261,16 +1265,41 @@ export const AutoDialer = () => {
     }
   }
 
-  const setAgeGroup = async (ageGroup: string) => {
+  const toggleAgeGroup = async (ageGroup: string) => {
+    let newGroups: string[]
+
+    if (ageGroup === 'all') {
+      // "All" toggles between all and none
+      newGroups = ['all']
+    } else {
+      // Toggle individual group in/out
+      const current = selectedAgeGroups.filter(g => g !== 'all')
+      if (current.includes(ageGroup)) {
+        // Remove it — if nothing left, revert to 'all'
+        const remaining = current.filter(g => g !== ageGroup)
+        newGroups = remaining.length > 0 ? remaining : ['all']
+      } else {
+        // Add it
+        newGroups = [...current, ageGroup]
+      }
+      // If all 4 individual groups selected, simplify to 'all'
+      const allIndividual = ['new', 'recent', 'older', 'stale']
+      if (allIndividual.every(g => newGroups.includes(g))) {
+        newGroups = ['all']
+      }
+    }
+
     try {
       await apiFetch(`${API_BASE_URL}/auto-dialer/my/age-group`, {
         method: 'POST',
         headers: getAuthHeaders(),
-        body: JSON.stringify({ age_group: ageGroup })
+        body: JSON.stringify({ age_groups: newGroups })
       })
-      setSelectedAgeGroup(ageGroup)
+      setSelectedAgeGroups(newGroups)
+      // Force immediate lead re-fetch (bypass debounce/ref guard)
+      isFetchingLeadsRef.current = false
     } catch (error) {
-      console.error('Failed to set age group:', error)
+      console.error('Failed to set age groups:', error)
     }
   }
 
@@ -1881,6 +1910,21 @@ export const AutoDialer = () => {
     const interval = setInterval(fetchAgeGroupStats, 30000) // Refresh every 30 seconds
     return () => clearInterval(interval)
   }, [])
+
+  // Detect stalled dialer: if status goes from running → stopped without user action
+  useEffect(() => {
+    const currentStatus = dialerState?.status
+    const prevStatus = prevDialerStatusRef.current
+    if (prevStatus === 'running' && currentStatus === 'stopped') {
+      // Dialer stopped unexpectedly (likely a stall detected by backend heartbeat)
+      setDialerStalled(true)
+      addActivity('Dialer connection lost — click Start to resume', 'failed')
+    }
+    if (currentStatus === 'running') {
+      setDialerStalled(false)
+    }
+    prevDialerStatusRef.current = currentStatus || null
+  }, [dialerState?.status])
 
   // Auto-close Claim Modal when both decision submitted AND call ended (only for "keep_in_dialer")
   // "claim" decisions require manual close so rep can review lead info
@@ -2549,9 +2593,9 @@ export const AutoDialer = () => {
     // Status filter
     const matchesStatus = statusFilter === 'all' || lead.status === statusFilter
 
-    // Age group filter - filter displayed leads by selected age group
-    const matchesAgeGroup = selectedAgeGroup === 'all' ||
-      getAgeGroupForLead(getLeadAge(lead).hours) === selectedAgeGroup
+    // Age group filter - filter displayed leads by selected age group(s)
+    const matchesAgeGroup = selectedAgeGroups.includes('all') ||
+      selectedAgeGroups.includes(getAgeGroupForLead(getLeadAge(lead).hours))
 
     return matchesSearch && matchesStatus && matchesAgeGroup
   })
@@ -3413,15 +3457,28 @@ export const AutoDialer = () => {
                 </div>
               </div>
 
+              {/* Stall Detection Banner */}
+              {dialerStalled && dialerState?.status === 'stopped' && (
+                <div className="mb-4 p-4 rounded-xl bg-red-500/20 border border-red-500/40">
+                  <div className="flex items-center gap-3">
+                    <AlertCircle className="w-6 h-6 text-red-400 flex-shrink-0" />
+                    <div>
+                      <p className="text-red-400 font-semibold">Dialer connection lost</p>
+                      <p className="text-red-400/70 text-sm">The dialer stopped unexpectedly. Click Start to resume.</p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <div className="flex items-center gap-3">
                 {dialerState?.status === 'stopped' ? (
                   <button
-                    onClick={handleStart}
+                    onClick={() => { setDialerStalled(false); handleStart() }}
                     disabled={queue.length === 0}
                     className="flex items-center gap-2 px-8 py-4 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-lg rounded-xl transition-all shadow-lg shadow-green-500/25"
                   >
                     <Play className="w-6 h-6" />
-                    Start Dialer
+                    {dialerStalled ? 'Restart Dialer' : 'Start Dialer'}
                   </button>
                 ) : (
                   <>
@@ -3545,7 +3602,9 @@ export const AutoDialer = () => {
           {/* Age Group Selector Cards */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
             {Object.values(ageGroupConfig).map((group) => {
-              const isSelected = selectedAgeGroup === group.id
+              const isSelected = group.id === 'all'
+                ? selectedAgeGroups.includes('all')
+                : selectedAgeGroups.includes(group.id)
               const Icon = group.icon
               const groupStats = ageGroupStats[group.id] || { callable: 0, total: 0 }
               const count = groupStats.callable
@@ -3553,7 +3612,7 @@ export const AutoDialer = () => {
               return (
                 <button
                   key={group.id}
-                  onClick={() => setAgeGroup(group.id)}
+                  onClick={() => toggleAgeGroup(group.id)}
                   className={`
                     relative flex flex-col items-center justify-center
                     min-h-[100px] p-4 rounded-xl transition-all duration-200
