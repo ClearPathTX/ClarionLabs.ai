@@ -37,6 +37,7 @@ import { SMSInbox } from './pages/SMSInbox'
 import { AdminSyncDashboard } from './pages/AdminSyncDashboard'
 import { MessengerInbox } from './pages/MessengerInbox'
 import { LiveCallCoach } from './pages/LiveCallCoach'
+import { CTMDashboard } from './pages/CTMDashboard'
 import { SynthReport } from './pages/SynthReport'
 import { CtmPhoneWidget } from './components/CtmPhoneWidget'
 import { HelpWidget } from './components/saas/HelpWidget'
@@ -158,6 +159,7 @@ function App() {
         {/* Media Generator & Meta Dashboard - accessible to media_generator role (no MediaGeneratorGuard here) */}
         <Route path="/media-generator" element={<ProtectedRoute><RepGuard><ErrorBoundary><MediaGenerator /></ErrorBoundary></RepGuard></ProtectedRoute>} />
         <Route path="/meta-dashboard" element={<ProtectedRoute><RepGuard><MetaDashboard /></RepGuard></ProtectedRoute>} />
+        <Route path="/ctm-dashboard" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><CTMDashboard /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* B.E.N. - accessible to reps (but still requires auth) */}
         <Route path="/ben" element={<ProtectedRoute><MediaGeneratorGuard><BEN /></MediaGeneratorGuard></ProtectedRoute>} />

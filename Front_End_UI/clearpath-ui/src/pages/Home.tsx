@@ -97,6 +97,15 @@ export const Home = () => {
           requiresAdmin: true,
         },
         {
+          id: 'ctm-dashboard',
+          title: 'CTM Dashboard',
+          description: 'Call tracking metrics & analytics',
+          icon: Phone,
+          path: '/ctm-dashboard',
+          gradient: 'from-cyan-500 to-teal-600',
+          requiresAdmin: true,
+        },
+        {
           id: 'synth-report',
           title: 'SynthReport',
           description: 'Unified performance dashboard',
