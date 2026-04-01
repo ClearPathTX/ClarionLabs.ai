@@ -1296,6 +1296,8 @@ export const AutoDialer = () => {
         body: JSON.stringify({ age_groups: newGroups })
       })
       setSelectedAgeGroups(newGroups)
+      // Force immediate lead re-fetch (bypass debounce/ref guard)
+      isFetchingLeadsRef.current = false
     } catch (error) {
       console.error('Failed to set age groups:', error)
     }
