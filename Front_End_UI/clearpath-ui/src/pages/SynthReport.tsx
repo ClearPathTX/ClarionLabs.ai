@@ -7,7 +7,7 @@ import {
 import {
   DollarSign, Users, CheckCircle2, TrendingUp,
   MousePointerClick, Eye, Target, Megaphone, ChevronLeft, ChevronRight,
-  RefreshCw, BarChart3, ArrowLeft, Download, Search,
+  RefreshCw, BarChart3, ArrowLeft, Download,
   ArrowUpDown, X, Activity, Percent,
 } from 'lucide-react'
 // BarChart, Bar imported when needed for Meta/Google phases
@@ -1026,8 +1026,8 @@ function StalenessCards({ data }: { data: { active: number; aging: number; stale
   )
 }
 
-function VelocityCards({ data }: { data: { pending_vob: number | null; viable_vob: number | null; pitched: number | null; admitted: number | null; [key: string]: number | null } }) {
-  const stages = [
+function VelocityCards({ data }: { data: { pending_vob: number | null; viable_vob: number | null; pitched: number | null; admitted: number | null } }) {
+  const stages: { key: keyof typeof data; label: string }[] = [
     { key: 'pending_vob', label: 'New → P. VOB' },
     { key: 'viable_vob', label: 'P. VOB → V. VOB' },
     { key: 'pitched', label: 'V. VOB → Pitched' },
