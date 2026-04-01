@@ -67,6 +67,7 @@ export default defineConfig({
       '/meta': spaProxyConfig,
       '/saas': spaProxyConfig,
       '/admin': spaProxyConfig,
+      '/ctm-dashboard': spaProxyConfig,
     },
   },
   build: {
