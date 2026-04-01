@@ -6243,17 +6243,17 @@ export const AutoDialer = () => {
       {claimModalData && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-[60]">
           <div className="bg-navy-800 rounded-2xl shadow-2xl max-w-2xl w-full mx-4 border border-navy-600 overflow-hidden animate-fade-in">
-            {/* Header with green gradient */}
-            <div className="bg-gradient-to-r from-green-600 via-emerald-500 to-teal-500 p-6">
+            {/* Header — green gradient when active, red when ended */}
+            <div className={`p-6 ${isCallActive ? 'bg-gradient-to-r from-green-600 via-emerald-500 to-teal-500' : 'bg-gradient-to-r from-red-700 via-red-600 to-red-500'}`}>
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-4">
-                  <div className="w-14 h-14 rounded-full bg-white/20 flex items-center justify-center animate-pulse">
-                    <PhoneIncoming className="w-7 h-7 text-white" />
+                  <div className={`w-14 h-14 rounded-full flex items-center justify-center ${isCallActive ? 'bg-white/20 animate-pulse' : 'bg-white/20'}`}>
+                    {isCallActive ? <PhoneIncoming className="w-7 h-7 text-white" /> : <PhoneOff className="w-7 h-7 text-white" />}
                   </div>
                   <div>
-                    <div className="text-white/80 text-xs font-medium uppercase tracking-wider flex items-center gap-2">
-                      <span className="inline-block w-2.5 h-2.5 bg-white rounded-full animate-ping" />
-                      {isCallActive ? 'CALL IN PROGRESS' : 'CALL ENDED'}
+                    <div className={`font-medium uppercase tracking-wider flex items-center gap-2 ${isCallActive ? 'text-white/80 text-xs' : 'text-white text-sm'}`}>
+                      {isCallActive && <span className="inline-block w-2.5 h-2.5 bg-white rounded-full animate-ping" />}
+                      {isCallActive ? 'CALL IN PROGRESS' : (disconnectReason || 'CALL ENDED')}
                     </div>
                     <div className="text-white text-2xl font-bold">
                       {claimModalData.lead_name || 'Unknown Caller'}
@@ -6492,8 +6492,8 @@ export const AutoDialer = () => {
                   </>
                 ) : (
                   <>
-                    <span className="inline-block w-2.5 h-2.5 bg-gray-500 rounded-full" />
-                    <span className="text-gray-400 text-sm font-medium">Call Ended</span>
+                    <span className="inline-block w-2.5 h-2.5 bg-red-500 rounded-full" />
+                    <span className="text-red-400 text-sm font-semibold">{disconnectReason || 'Call Ended'}</span>
                   </>
                 )}
                 {decisionSubmitted && (
