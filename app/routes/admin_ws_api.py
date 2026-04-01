@@ -540,12 +540,15 @@ async def broadcast_call_dialing_to_rep(
 
 
 # Helper function for broadcasting call ended events to specific rep
-async def broadcast_call_ended_to_rep(rep_id: int, call_sid: str):
+async def broadcast_call_ended_to_rep(rep_id: int, call_sid: str, reason: Optional[str] = None):
     """
     Broadcast call_ended event to a specific rep when a call completes.
 
     Enables the frontend claim modal to detect call-end instantly
     instead of waiting for the next polling cycle.
+
+    Args:
+        reason: Optional human-readable disconnect reason (e.g., "Lead hung up")
     """
     message_payload = {
         'type': 'call_ended',
@@ -553,6 +556,8 @@ async def broadcast_call_ended_to_rep(rep_id: int, call_sid: str):
         'rep_id': rep_id,
         'call_sid': call_sid,
     }
+    if reason:
+        message_payload['reason'] = reason
 
     manager = RepWebSocketManager.get_instance()
     await manager.send_to_rep(rep_id, message_payload)

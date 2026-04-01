@@ -583,6 +583,7 @@ class AutoDialerService:
                 self._rep_id,
                 awaiting_decision=True,
                 pending_decision_lead_id=lead_id,
+                awaiting_decision_since=datetime.utcnow().isoformat(),
             )
         except Exception as e:
             logger.warning(f"[REDIS] Failed to set awaiting decision for rep {self._rep_id}: {e}")
@@ -897,6 +898,39 @@ class AutoDialerService:
         except Exception as e:
             logger.error(f"Failed to update lead {lead_id} in database: {e}")
             return False
+
+    def _recover_stale_calling_leads(self) -> int:
+        """
+        Recovery: Reset leads stuck in 'calling' status for >120 seconds.
+
+        This handles edge cases where _place_call() claimed a lead but the process
+        crashed or an exception was missed before the call was placed.
+        Only recovers leads assigned to this rep to avoid interfering with other reps.
+        """
+        try:
+            cutoff = datetime.utcnow() - timedelta(seconds=120)
+            with self._db_session_scope() as db:
+                filters = [
+                    PowerDialerLead.dialer_status == 'calling',
+                    PowerDialerLead.updated_at < cutoff,
+                    PowerDialerLead.last_connected_rep_id == self._rep_id,
+                ]
+                if self._organization_id:
+                    filters.append(PowerDialerLead.organization_id == self._organization_id)
+
+                result = db.execute(
+                    update(PowerDialerLead)
+                    .where(*filters)
+                    .values(dialer_status='new', updated_at=datetime.utcnow())
+                )
+                count = result.rowcount
+
+            if count > 0:
+                logger.warning(f"[RECOVERY] Reset {count} stale 'calling' leads for rep {self._rep_id}")
+            return count
+        except Exception as e:
+            logger.error(f"[RECOVERY] Failed to recover stale calling leads: {e}")
+            return 0
 
     def _update_lead_in_db(
         self,
@@ -1864,6 +1898,9 @@ class AutoDialerService:
         logger.info(f"Dialing loop started (single call at a time per rep)")
 
         _lease_refresh_counter = 0
+        _recovery_counter = 0  # For periodic stale lead recovery
+        _rep_unavailable_since: Optional[datetime] = None  # Track stuck rep_available=False
+        _RECOVERY_TIMEOUT_SECONDS = 120  # Auto-clear stuck state after 2 minutes
 
         while self._state.status != DialerStatus.STOPPED:
             try:
@@ -1900,6 +1937,44 @@ class AutoDialerService:
                     awaiting = False
                     pending_lead = ""
                     active_count = 0
+
+                # --- RECOVERY: Auto-clear stuck states ---
+                # Fix 4B: awaiting_decision stuck True with no active calls
+                if awaiting and active_count == 0:
+                    awaiting_since_str = r_meta.get("awaiting_decision_since", "") if loop_data else ""
+                    if awaiting_since_str:
+                        try:
+                            awaiting_since = datetime.fromisoformat(awaiting_since_str)
+                            if (datetime.utcnow() - awaiting_since).total_seconds() > _RECOVERY_TIMEOUT_SECONDS:
+                                logger.warning(f"[RECOVERY] awaiting_decision stuck for >{_RECOVERY_TIMEOUT_SECONDS}s with 0 active calls — auto-clearing for rep {self._rep_id}")
+                                self._store.set_meta(self._rep_id, awaiting_decision=False, pending_decision_lead_id="")
+                                self._store.update_state_fields(self._rep_id, rep_available=True)
+                                awaiting = False
+                                rep_available = True
+                                _rep_unavailable_since = None
+                        except (ValueError, TypeError):
+                            pass
+
+                # Fix 4C: rep_available stuck False with no active calls and not awaiting
+                if not rep_available and not awaiting and active_count == 0:
+                    if _rep_unavailable_since is None:
+                        _rep_unavailable_since = datetime.utcnow()
+                    elif (datetime.utcnow() - _rep_unavailable_since).total_seconds() > _RECOVERY_TIMEOUT_SECONDS:
+                        logger.warning(f"[RECOVERY] rep_available=False stuck for >{_RECOVERY_TIMEOUT_SECONDS}s with 0 active calls — auto-resetting for rep {self._rep_id}")
+                        self._store.update_state_fields(self._rep_id, rep_available=True)
+                        rep_available = True
+                        _rep_unavailable_since = None
+                elif rep_available:
+                    _rep_unavailable_since = None  # Reset tracker when rep is available
+
+                # Fix 4A: Periodic recovery of leads stuck in 'calling' status
+                _recovery_counter += 1
+                if _recovery_counter >= 30:  # Every ~30 iterations (~60s)
+                    _recovery_counter = 0
+                    try:
+                        self._recover_stale_calling_leads()
+                    except Exception as e:
+                        logger.warning(f"[RECOVERY] Stale lead recovery failed: {e}")
 
                 # Check if paused
                 if is_paused:
@@ -2943,6 +3018,7 @@ class AutoDialerService:
             lead_name_for_ctm = lead.name if lead and hasattr(lead, 'name') else None
             lead_state_for_ctm = lead.state if lead and hasattr(lead, 'state') else None
             if lead_phone:
+                rep_name_for_ctm = call_record.transfer_to_name if hasattr(call_record, 'transfer_to_name') and call_record.transfer_to_name else getattr(self, '_rep_name', None)
                 store_pending_transfer(
                     from_number=lead_phone,
                     lead_phone=lead_phone,
@@ -2950,12 +3026,14 @@ class AutoDialerService:
                     lead_state=lead_state_for_ctm,
                     facility=facility_name,
                     call_sid=call_sid,
+                    source="dialer",
+                    rep_name=rep_name_for_ctm,
                 )
         except Exception as e:
             logger.error(f"[CTM] Failed to store pending transfer: {e}")
 
         # Say transfer message to lead, then dial CTM directly
-        response.say("This is a substance abuse and Mental health program connecting you to an agent now.", voice="Polly.Joanna")
+        response.say("Behavioral Health program connecting you now.", voice="Polly.Joanna")
 
         # Dial CTM with the lead's phone number as caller ID
         from twilio.twiml.voice_response import Dial

@@ -630,6 +630,7 @@ export const AutoDialer = () => {
   const [isCallActive, setIsCallActive] = useState(false)
   const [decisionSubmitted, setDecisionSubmitted] = useState(false)
   const [lastDecisionType, setLastDecisionType] = useState<'claim' | 'keep_in_dialer' | null>(null)
+  const [disconnectReason, setDisconnectReason] = useState<string | null>(null)
 
   // Salesforce integration state
   const [salesforceStatuses, setSalesforceStatuses] = useState<Array<{value: string; label: string}>>([])
@@ -1742,6 +1743,7 @@ export const AutoDialer = () => {
           })
           setIsCallActive(true)
           setDecisionSubmitted(false)
+          setDisconnectReason(null)
           // Reset Salesforce form fields
           setSelectedSalesforceStatus('')
           setCallNotes('')
@@ -1785,6 +1787,12 @@ export const AutoDialer = () => {
           // If this is the call in the claim modal, mark it as ended
           if (claimModalData && claimModalData.call_sid === data.call_sid) {
             setIsCallActive(false)
+            // Show disconnect reason banner if provided
+            if (data.reason) {
+              setDisconnectReason(data.reason)
+              // Auto-dismiss after 5 seconds
+              setTimeout(() => setDisconnectReason(null), 5000)
+            }
           }
           // Trigger immediate poll to sync full state
           fetchStatus()
@@ -6272,6 +6280,16 @@ export const AutoDialer = () => {
                 </div>
               </div>
             </div>
+
+            {/* Disconnect Reason Banner */}
+            {disconnectReason && (
+              <div className="bg-red-500/20 border-t border-b border-red-500/30 px-6 py-3 animate-pulse">
+                <div className="flex items-center gap-2">
+                  <PhoneOff className="w-5 h-5 text-red-400 flex-shrink-0" />
+                  <p className="text-red-400 text-sm font-semibold">{disconnectReason}</p>
+                </div>
+              </div>
+            )}
 
             {/* Dialer Paused Indicator */}
             {dialerState?.is_paused && (
