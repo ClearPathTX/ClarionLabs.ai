@@ -898,6 +898,20 @@ def _serialize_admin_job(j: DataSyncJob, org_name: Optional[str] = None) -> Admi
     )
 
 
+def _last_sync_from_jobs(db: Session, org_id: str, platform: str, account_id: str = None) -> Optional[datetime]:
+    """Get the most recent completed sync time from DataSyncJob records.
+    Useful when the account model's last_sync_at is not updated by external pipelines."""
+    q = db.query(DataSyncJob.completed_at).filter(
+        DataSyncJob.organization_id == org_id,
+        DataSyncJob.platform == platform,
+        DataSyncJob.status == "completed",
+    )
+    if account_id:
+        q = q.filter(DataSyncJob.account_id == account_id)
+    row = q.order_by(DataSyncJob.completed_at.desc()).first()
+    return row[0] if row else None
+
+
 def _build_admin_account_list(org_id: str, db: Session) -> List[AdminConnectedAccountStatus]:
     """Build unified list of connected accounts for an org (admin view)."""
     accounts: List[AdminConnectedAccountStatus] = []
@@ -906,6 +920,11 @@ def _build_admin_account_list(org_id: str, db: Session) -> List[AdminConnectedAc
         OrganizationMetaAdsAccount.organization_id == org_id,
     ).all()
     for a in meta_accounts:
+        # Meta Pipeline doesn't update last_sync_at on the account model — derive from DataSyncJob
+        last_sync = a.last_sync_at or _last_sync_from_jobs(db, org_id, "meta_ads", a.account_id)
+        sync_status = a.last_sync_status
+        if not sync_status and last_sync:
+            sync_status = "completed"
         accounts.append(AdminConnectedAccountStatus(
             id=a.id,
             platform="meta_ads",
@@ -913,8 +932,8 @@ def _build_admin_account_list(org_id: str, db: Session) -> List[AdminConnectedAc
             account_name=a.account_name,
             is_active=a.is_active,
             sync_enabled=a.sync_enabled,
-            last_sync_at=a.last_sync_at,
-            last_sync_status=a.last_sync_status,
+            last_sync_at=last_sync,
+            last_sync_status=sync_status,
             last_sync_error=a.last_sync_error,
             historical_sync_status=a.historical_sync_status,
             historical_sync_completed_at=a.historical_sync_completed_at,
@@ -926,6 +945,11 @@ def _build_admin_account_list(org_id: str, db: Session) -> List[AdminConnectedAc
         OrganizationGoogleAdsAccount.organization_id == org_id,
     ).all()
     for a in google_accounts:
+        # CPTS may not update last_sync_at — fall back to DataSyncJob
+        last_sync = a.last_sync_at or _last_sync_from_jobs(db, org_id, "google_ads", str(a.customer_id))
+        sync_status = a.last_sync_status
+        if not sync_status and last_sync:
+            sync_status = "completed"
         accounts.append(AdminConnectedAccountStatus(
             id=a.id,
             platform="google_ads",
@@ -933,8 +957,8 @@ def _build_admin_account_list(org_id: str, db: Session) -> List[AdminConnectedAc
             account_name=a.customer_name,
             is_active=a.is_active,
             sync_enabled=a.sync_enabled,
-            last_sync_at=a.last_sync_at,
-            last_sync_status=a.last_sync_status,
+            last_sync_at=last_sync,
+            last_sync_status=sync_status,
             last_sync_error=a.last_sync_error,
             historical_sync_status=a.historical_sync_status,
             historical_sync_completed_at=a.historical_sync_completed_at,
@@ -947,6 +971,10 @@ def _build_admin_account_list(org_id: str, db: Session) -> List[AdminConnectedAc
         OrganizationGA4Account.organization_id == org_id,
     ).all()
     for a in ga4_accounts:
+        last_sync = a.last_sync_at or _last_sync_from_jobs(db, org_id, "ga4", a.property_id)
+        sync_status = a.last_sync_status
+        if not sync_status and last_sync:
+            sync_status = "completed"
         accounts.append(AdminConnectedAccountStatus(
             id=a.id,
             platform="ga4",
@@ -954,8 +982,8 @@ def _build_admin_account_list(org_id: str, db: Session) -> List[AdminConnectedAc
             account_name=a.property_name,
             is_active=a.is_active,
             sync_enabled=a.sync_enabled,
-            last_sync_at=a.last_sync_at,
-            last_sync_status=a.last_sync_status,
+            last_sync_at=last_sync,
+            last_sync_status=sync_status,
             last_sync_error=a.last_sync_error,
             historical_sync_status=a.historical_sync_status,
             historical_sync_completed_at=a.historical_sync_completed_at,
