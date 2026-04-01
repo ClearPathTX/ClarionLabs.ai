@@ -7,8 +7,8 @@ import {
 import {
   DollarSign, Users, CheckCircle2, TrendingUp,
   MousePointerClick, Eye, Target, Megaphone, ChevronLeft, ChevronRight,
-  RefreshCw, BarChart3, ArrowLeft, Download, Search, AlertTriangle,
-  Filter, ArrowUpDown, X, Activity, Percent,
+  RefreshCw, BarChart3, ArrowLeft, Download, Search,
+  ArrowUpDown, X, Activity, Percent,
 } from 'lucide-react'
 // BarChart, Bar imported when needed for Meta/Google phases
 import { ProfileButton } from '../components/ProfileButton'
@@ -18,19 +18,8 @@ import {
   type AvailableTabs,
   type GoogleSummary,
   type MetaSummary,
-  type SFLeadsSummary,
-  type SFLeadsListResponse,
-  type SourceBreakdownResponse,
-  type SFOppsSummary,
-  type SFOppsListResponse,
-  type OppSourceBreakdownResponse,
   type SFFunnelStage,
   type DailyTrendPoint,
-  type SFFilterOptions,
-  type SFTrendResponse,
-  type SFOwnerBreakdownResponse,
-  type SFOppOwnerBreakdownResponse,
-  type SFSourcePerfResponse,
   type MetaDemographicsResponse,
   type MetaCreativeRow,
   type MetaQualityRankings,
@@ -1037,7 +1026,7 @@ function StalenessCards({ data }: { data: { active: number; aging: number; stale
   )
 }
 
-function VelocityCards({ data }: { data: Record<string, number | null> }) {
+function VelocityCards({ data }: { data: { pending_vob: number | null; viable_vob: number | null; pitched: number | null; admitted: number | null; [key: string]: number | null } }) {
   const stages = [
     { key: 'pending_vob', label: 'New → P. VOB' },
     { key: 'viable_vob', label: 'P. VOB → V. VOB' },
@@ -1064,7 +1053,6 @@ function VelocityCards({ data }: { data: Record<string, number | null> }) {
 }
 
 function SFLeadsTab({ startDate, endDate }: { startDate: string; endDate: string }) {
-  const navigate = useNavigate()
   const [data, setData] = useState<SFLeadsBatchResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -1110,7 +1098,7 @@ function SFLeadsTab({ startDate, endDate }: { startDate: string; endDate: string
   if (error) return <ErrorState message={error} />
   if (!data) return null
 
-  const { summary, trend, source_breakdown, owner_performance, source_performance, stage_analysis, staleness, conversion, utm_breakdown, velocity, leads } = data
+  const { summary, trend, source_breakdown, owner_performance, source_performance, staleness, conversion, utm_breakdown, velocity, leads } = data
   const cm = summary.conversion_metrics
   const FUNNEL_STAGES = ['new', 'pending_vob', 'viable_vob', 'pitched', 'admitted'] as const
 
@@ -1366,7 +1354,6 @@ function SFLeadsTab({ startDate, endDate }: { startDate: string; endDate: string
 // ===========================================================================
 
 function SFOppsTab({ startDate, endDate }: { startDate: string; endDate: string }) {
-  const navigate = useNavigate()
   const [data, setData] = useState<SFOppsBatchResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
