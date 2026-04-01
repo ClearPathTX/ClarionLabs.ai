@@ -12,7 +12,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from loguru import logger
-from sqlalchemy import func, cast, Date, distinct, case
+from sqlalchemy import func, cast, Date, distinct, case, text
 from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
@@ -54,6 +54,11 @@ def _resolve_client(
     return org.ctm_source_keyword if org else None
 
 
+def _et(col):
+    """Convert a UTC timestamp column to Eastern Time."""
+    return func.timezone("America/New_York", func.timezone("UTC", col))
+
+
 def _base_filters(
     start: date,
     end: date,
@@ -61,14 +66,15 @@ def _base_filters(
 ):
     """Build base filter list: ClearPath org + inbound + date range + optional client.
 
-    Client filtering uses LOWER(source) LIKE '%client%' to match the CTM source
-    field which contains the client name (e.g. 'Flagler Health & Wellness - Meta Ads').
+    Dates are compared in Eastern Time (America/New_York).
+    Excludes sources containing 'outbound' (e.g. 'Flagler - Outbound').
     """
     filters = [
         CallLevelData.organization_id == INTERNAL_ORG_ID,
-        CallLevelData.call_datetime >= start,
-        CallLevelData.call_datetime < end + timedelta(days=1),
+        _et(CallLevelData.call_datetime) >= start,
+        _et(CallLevelData.call_datetime) < end + timedelta(days=1),
         CallLevelData.direction == "inbound",
+        func.lower(CallLevelData.source).notlike("%outbound%"),
     ]
     if client:
         filters.append(func.lower(CallLevelData.source).like(f"%{client.lower()}%"))
@@ -233,15 +239,15 @@ async def get_volume_trend(
     try:
         rows = (
             db.query(
-                cast(CallLevelData.call_datetime, Date).label("call_date"),
+                cast(_et(CallLevelData.call_datetime), Date).label("call_date"),
                 func.count(CallLevelData.call_id).label("total"),
                 func.count(case((CallLevelData.call_status == "answered", 1))).label("answered"),
                 func.count(case((CallLevelData.call_status.in_(["no answer", "hangup", "busy", "canceled"]), 1))).label("missed"),
                 func.avg(CallLevelData.call_duration_seconds).label("avg_duration"),
             )
             .filter(*f)
-            .group_by(cast(CallLevelData.call_datetime, Date))
-            .order_by(cast(CallLevelData.call_datetime, Date))
+            .group_by(cast(_et(CallLevelData.call_datetime), Date))
+            .order_by(cast(_et(CallLevelData.call_datetime), Date))
             .all()
         )
         return [
