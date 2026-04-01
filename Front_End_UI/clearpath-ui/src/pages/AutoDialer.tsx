@@ -1916,7 +1916,7 @@ export const AutoDialer = () => {
     if (prevStatus === 'running' && currentStatus === 'stopped') {
       // Dialer stopped unexpectedly (likely a stall detected by backend heartbeat)
       setDialerStalled(true)
-      addActivity('Dialer connection lost — click Start to resume', 'error')
+      addActivity('Dialer connection lost — click Start to resume', 'failed')
     }
     if (currentStatus === 'running') {
       setDialerStalled(false)
