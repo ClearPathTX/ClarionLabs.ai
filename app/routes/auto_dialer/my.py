@@ -672,26 +672,35 @@ async def set_age_group_selection(
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
 ):
-    """Set the rep's selected age group for dialing."""
+    """Set the rep's selected age group(s) for dialing. Supports multi-select."""
     from app.config.agent_cadences import VALID_AGE_GROUPS
 
-    if request.age_group not in VALID_AGE_GROUPS:
-        raise HTTPException(status_code=400, detail=f"Invalid age group. Must be one of: {VALID_AGE_GROUPS}")
+    # Normalize: accept either age_groups (list) or age_group (single, backward compat)
+    age_groups = request.age_groups or ([request.age_group] if request.age_group else ["all"])
+
+    for ag in age_groups:
+        if ag not in VALID_AGE_GROUPS:
+            raise HTTPException(status_code=400, detail=f"Invalid age group '{ag}'. Must be one of: {VALID_AGE_GROUPS}")
+
+    # If "all" is in the list, simplify to just ["all"]
+    if "all" in age_groups:
+        age_groups = ["all"]
 
     service = get_dialer_service(current_user.id)
     if service:
-        service.set_age_group_selection(request.age_group)
+        service.set_age_group_selection(age_groups)
 
-    # Also persist to database
+    # Persist to database as comma-separated string
+    stored_value = ",".join(age_groups)
     session = db.query(RepDialerSessionDB).filter(
         RepDialerSessionDB.rep_id == current_user.id,
         RepDialerSessionDB.organization_id == ctx.org_id,
     ).first()
     if session:
-        session.selected_age_group = request.age_group
+        session.selected_age_group = stored_value
         db.commit()
 
-    return {"status": "ok", "age_group": request.age_group}
+    return {"status": "ok", "age_groups": age_groups}
 
 
 @router.get("/my/age-group")
@@ -700,13 +709,14 @@ async def get_age_group_selection(
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
 ):
-    """Get the rep's current age group selection."""
+    """Get the rep's current age group selection (supports multi-select)."""
     session = db.query(RepDialerSessionDB).filter(
         RepDialerSessionDB.rep_id == current_user.id,
         RepDialerSessionDB.organization_id == ctx.org_id,
     ).first()
-    age_group = session.selected_age_group if session else "all"
-    return {"age_group": age_group}
+    stored = session.selected_age_group if session else "all"
+    age_groups = stored.split(",") if stored else ["all"]
+    return {"age_groups": age_groups}
 
 
 @router.get("/my/age-group-stats")

@@ -172,7 +172,7 @@ async def webhook_queue_wait(request: Request, facility: str = "", _sig=Depends(
     response = VoiceResponse()
 
     # Quick transfer message - keep it SHORT for speed
-    response.say("This is a substance abuse and Mental health program connecting you to an agent now.", voice="Polly.Joanna")
+    response.say("Behavioral Health program connecting you now.", voice="Polly.Joanna")
 
     # Silence while waiting for bridge (rep to answer)
     # Using multiple pauses to keep connection alive for up to 2 minutes
@@ -508,9 +508,40 @@ async def webhook_transfer_complete(
             sys.stderr.write(f"[TRANSFER-COMPLETE] Rep NOT connected for {call_sid}, status={DialCallStatus}\n")
             sys.stderr.flush()
 
+            # Auto-end the CTM call leg if it's still active (e.g., still ringing)
+            if DialCallSid:
+                try:
+                    from app.core.config import settings
+                    from twilio.rest import Client
+                    twilio_client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN)
+                    twilio_client.calls(DialCallSid).update(status="completed")
+                    sys.stderr.write(f"[TRANSFER-COMPLETE] Ended CTM leg {DialCallSid} after lead disconnect\n")
+                    sys.stderr.flush()
+                except Exception as e:
+                    # Call may already be ended — that's fine
+                    logger.debug(f"[TRANSFER-COMPLETE] Could not end CTM leg {DialCallSid}: {e}")
+
             # Clear decision state and make rep available via Redis
             store.set_meta(rep_id, awaiting_decision=False, pending_decision_lead_id="")
             store.update_state_fields(rep_id, rep_available=True)
+
+            # Broadcast disconnect alert to frontend
+            reason_map = {
+                "canceled": "Lead hung up",
+                "no-answer": "CTM no answer",
+                "busy": "CTM busy",
+                "failed": "Transfer failed",
+            }
+            try:
+                from app.routes.admin_ws_api import broadcast_call_ended_to_rep
+                import asyncio
+                asyncio.create_task(broadcast_call_ended_to_rep(
+                    rep_id=rep_id,
+                    call_sid=call_sid,
+                    reason=reason_map.get(DialCallStatus, "Transfer ended"),
+                ))
+            except Exception as e:
+                logger.warning(f"[TRANSFER-COMPLETE] Failed to broadcast disconnect: {e}")
 
             # Get lead from Redis and schedule retry via local service if available
             if service:
@@ -570,6 +601,8 @@ async def webhook_ctm_call_start(request: Request, _auth: str = Depends(verify_c
             caller_name=transfer.lead_name,
             lead_state=transfer.lead_state,
             facility=transfer.facility,
+            source=transfer.source,
+            rep_name=transfer.rep_name,
         )
 
         return {
@@ -790,15 +823,43 @@ async def _handle_answered_via_redis(call_sid: str, answered_by: Optional[str], 
 
     # Update Redis state
     store.update_state_fields(rep_id, rep_available=False)
-    store.set_meta(rep_id, awaiting_decision=True, pending_decision_lead_id=str(call_record.lead_id or ""))
+    from datetime import datetime
+    store.set_meta(rep_id, awaiting_decision=True, pending_decision_lead_id=str(call_record.lead_id or ""), awaiting_decision_since=datetime.utcnow().isoformat())
     store.increment_counter(rep_id, "transferred_today")
 
-    # Publish event for WebSocket
-    store.publish_event("call_transferred", {
-        "rep_id": rep_id,
-        "call_sid": call_sid,
-        "lead_id": str(call_record.lead_id) if call_record.lead_id else None,
-    })
+    # Broadcast full call_transferred event (direct WS + Redis pub/sub)
+    # This mirrors the same-instance path in handle_call_answered() so the
+    # claim modal gets all lead data instantly regardless of which instance
+    # handles the webhook.
+    try:
+        from app.routes.admin_ws_api import broadcast_call_transferred_to_rep
+        import asyncio
+
+        lead_attempts = lead.attempts if lead and hasattr(lead, 'attempts') else 0
+        lead_last_outcome = None
+        if lead and hasattr(lead, 'last_outcome') and lead.last_outcome:
+            lead_last_outcome = lead.last_outcome.value if hasattr(lead.last_outcome, 'value') else str(lead.last_outcome)
+
+        await broadcast_call_transferred_to_rep(
+            rep_id=rep_id,
+            call_sid=call_sid,
+            lead_name=call_record.lead_name if hasattr(call_record, 'lead_name') else None,
+            lead_phone=call_record.to_number if hasattr(call_record, 'to_number') else "",
+            facility_name=call_record.account_name if hasattr(call_record, 'account_name') else None,
+            lead_state=call_record.lead_state if hasattr(call_record, 'lead_state') else None,
+            form_responses=call_record.form_responses if hasattr(call_record, 'form_responses') else None,
+            transfer_to_number=transfer_number,
+            lead_id=str(call_record.lead_id) if call_record.lead_id else None,
+            campaign_name=call_record.campaign_name if hasattr(call_record, 'campaign_name') else None,
+            ad_name=call_record.ad_name if hasattr(call_record, 'ad_name') else None,
+            form_name=call_record.form_name if hasattr(call_record, 'form_name') else None,
+            attempts=lead_attempts,
+            last_outcome=lead_last_outcome,
+            agent_id=call_record.agent_id if hasattr(call_record, 'agent_id') else None,
+            agent_name=call_record.agent_name if hasattr(call_record, 'agent_name') else None,
+        )
+    except Exception as e:
+        logger.error(f"[AMD-REDIS] Failed to broadcast call_transferred: {e}")
 
     return Response(content=str(response), media_type="application/xml")
 

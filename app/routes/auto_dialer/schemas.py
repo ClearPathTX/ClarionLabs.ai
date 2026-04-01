@@ -4,7 +4,7 @@ Pydantic schemas for the auto dialer routes.
 Local request/response models specific to the auto dialer API routes.
 """
 
-from typing import Optional
+from typing import List, Optional
 from pydantic import BaseModel, Field
 
 
@@ -15,7 +15,10 @@ class RepAvailableRequest(BaseModel):
 
 
 class AgeGroupSelectionRequest(BaseModel):
-    age_group: str  # 'new', 'recent', 'older', 'stale', 'all'
+    # Multi-select: accepts a list of age groups
+    age_groups: Optional[List[str]] = None  # ['new', 'recent', 'older', 'stale', 'all']
+    # Backward compat: single age group still accepted
+    age_group: Optional[str] = None
 
 
 class LeadDecisionRequest(BaseModel):

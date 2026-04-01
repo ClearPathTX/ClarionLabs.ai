@@ -48,7 +48,7 @@ _TIMEOUT = f"{_PREFIX}:timeout_handled"
 _EVENTS = f"{_PREFIX}:events"
 
 # TTLs in seconds
-_OWNER_TTL = 30
+_OWNER_TTL = 60
 _CALL_TTL = 7200  # 2 hours
 _TIMEOUT_TTL = 30
 _HISTORY_MAX = 50
@@ -268,6 +268,25 @@ class DialerRedisStore:
         if not self.client:
             return self._safe("increment_counter", 0)
         return self.client.hincrby(_session_key(rep_id, "state"), field, 1)
+
+    def set_loop_heartbeat(self, rep_id: int) -> None:
+        """Write a heartbeat timestamp so we can detect stalled loops."""
+        if not self.client:
+            return self._safe("set_loop_heartbeat")
+        self.client.hset(_session_key(rep_id, "state"), "loop_heartbeat_at", datetime.utcnow().isoformat())
+
+    def get_loop_heartbeat_age(self, rep_id: int) -> Optional[float]:
+        """Return seconds since last loop heartbeat, or None if no heartbeat exists."""
+        if not self.client:
+            return self._safe("get_loop_heartbeat_age", None)
+        val = self.client.hget(_session_key(rep_id, "state"), "loop_heartbeat_at")
+        if not val:
+            return None
+        try:
+            hb = datetime.fromisoformat(val)
+            return (datetime.utcnow() - hb).total_seconds()
+        except (ValueError, TypeError):
+            return None
 
     # =========================================================================
     # Session Meta
