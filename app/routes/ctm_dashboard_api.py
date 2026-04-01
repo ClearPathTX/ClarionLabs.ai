@@ -17,12 +17,41 @@ from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
 from app.db.session import get_db
-from app.models.sqlalchemy_models import CallLevelData, User
+from app.models.sqlalchemy_models import CallLevelData, Organization, User
 
 router = APIRouter(prefix="/ctm-dashboard", tags=["CTM Dashboard"])
 
 # ClearPath internal org — the agency's CTM account that holds all client calls
 INTERNAL_ORG_ID = "00000000-0000-4000-a000-000000000001"
+
+
+def _is_internal_user(user: User) -> bool:
+    """Internal users belong to the ClearPath agency org (or have no org)."""
+    org_id = getattr(user, "organization_id", None)
+    return not org_id or org_id == INTERNAL_ORG_ID
+
+
+def _resolve_client(
+    client_param: Optional[str],
+    user: User,
+    db: Session,
+) -> Optional[str]:
+    """Resolve the CTM source keyword.
+
+    - Internal users: use the `client` query param (dropdown selection).
+    - SaaS users: look up their org's ctm_source_keyword automatically.
+    """
+    if _is_internal_user(user):
+        return client_param
+
+    # SaaS user — look up their org's CTM keyword
+    org_id = getattr(user, "organization_id", None)
+    if not org_id:
+        return None
+    org = db.query(Organization.ctm_source_keyword).filter(
+        Organization.id == org_id,
+    ).first()
+    return org.ctm_source_keyword if org else None
 
 
 def _base_filters(
@@ -71,8 +100,11 @@ async def get_ctm_clients(
 ):
     """Return distinct client names derived from the source column.
 
-    Extracts the client name as the prefix before ' - ' in the source field.
+    Only available to internal users. SaaS users are auto-scoped to their org.
     """
+    if not _is_internal_user(current_user):
+        return []  # SaaS users don't need the client list
+
     start, end = _resolve_dates(days, start_date, end_date)
 
     try:
@@ -125,7 +157,8 @@ async def get_ctm_kpis(
              avg ring time, avg talk time, unique callers.
     """
     start, end = _resolve_dates(days, start_date, end_date)
-    f = _base_filters(start, end, client)
+    resolved_client = _resolve_client(client, current_user, db)
+    f = _base_filters(start, end, resolved_client)
 
     try:
         row = db.query(
@@ -194,7 +227,8 @@ async def get_volume_trend(
 ):
     """Daily call volume over the date range."""
     start, end = _resolve_dates(days, start_date, end_date)
-    f = _base_filters(start, end, client)
+    resolved_client = _resolve_client(client, current_user, db)
+    f = _base_filters(start, end, resolved_client)
 
     try:
         rows = (
@@ -241,7 +275,8 @@ async def get_call_status(
 ):
     """Breakdown by call_status field."""
     start, end = _resolve_dates(days, start_date, end_date)
-    f = _base_filters(start, end, client)
+    resolved_client = _resolve_client(client, current_user, db)
+    f = _base_filters(start, end, resolved_client)
 
     try:
         rows = (
@@ -284,7 +319,8 @@ async def get_call_outcomes(
 ):
     """Breakdown by call_outcome field."""
     start, end = _resolve_dates(days, start_date, end_date)
-    f = _base_filters(start, end, client)
+    resolved_client = _resolve_client(client, current_user, db)
+    f = _base_filters(start, end, resolved_client)
 
     try:
         rows = (
@@ -328,7 +364,8 @@ async def get_tracking_sources(
 ):
     """Performance by tracking_source."""
     start, end = _resolve_dates(days, start_date, end_date)
-    f = _base_filters(start, end, client)
+    resolved_client = _resolve_client(client, current_user, db)
+    f = _base_filters(start, end, resolved_client)
 
     try:
         rows = (
@@ -377,7 +414,8 @@ async def get_tracking_numbers(
 ):
     """Performance by tracking_number."""
     start, end = _resolve_dates(days, start_date, end_date)
-    f = _base_filters(start, end, client)
+    resolved_client = _resolve_client(client, current_user, db)
+    f = _base_filters(start, end, resolved_client)
 
     try:
         rows = (
@@ -426,7 +464,8 @@ async def get_top_keywords(
 ):
     """Top keywords by call volume."""
     start, end = _resolve_dates(days, start_date, end_date)
-    f = _base_filters(start, end, client)
+    resolved_client = _resolve_client(client, current_user, db)
+    f = _base_filters(start, end, resolved_client)
 
     try:
         rows = (
@@ -470,7 +509,8 @@ async def get_agent_performance(
 ):
     """Call metrics grouped by agent_name."""
     start, end = _resolve_dates(days, start_date, end_date)
-    f = _base_filters(start, end, client)
+    resolved_client = _resolve_client(client, current_user, db)
+    f = _base_filters(start, end, resolved_client)
 
     try:
         rows = (
@@ -518,7 +558,8 @@ async def get_geo_distribution(
 ):
     """Call distribution by state."""
     start, end = _resolve_dates(days, start_date, end_date)
-    f = _base_filters(start, end, client)
+    resolved_client = _resolve_client(client, current_user, db)
+    f = _base_filters(start, end, resolved_client)
 
     try:
         rows = (
@@ -565,7 +606,8 @@ async def get_attribution(
 ):
     """UTM / GA attribution breakdown from call records."""
     start, end = _resolve_dates(days, start_date, end_date)
-    f = _base_filters(start, end, client)
+    resolved_client = _resolve_client(client, current_user, db)
+    f = _base_filters(start, end, resolved_client)
 
     try:
         # UTM attribution
@@ -643,7 +685,8 @@ async def get_first_call_analysis(
 ):
     """First-time vs repeat caller analysis."""
     start, end = _resolve_dates(days, start_date, end_date)
-    f = _base_filters(start, end, client)
+    resolved_client = _resolve_client(client, current_user, db)
+    f = _base_filters(start, end, resolved_client)
 
     try:
         rows = (
@@ -697,7 +740,8 @@ async def get_recent_calls(
 ):
     """Paginated recent call log with key fields."""
     start, end = _resolve_dates(days, start_date, end_date)
-    f = _base_filters(start, end, client)
+    resolved_client = _resolve_client(client, current_user, db)
+    f = _base_filters(start, end, resolved_client)
 
     if call_status:
         f.append(CallLevelData.call_status == call_status)
@@ -789,7 +833,8 @@ async def get_likelihood_distribution(
 ):
     """Distribution of CTM likelihood scores (0-100) in buckets of 10."""
     start, end = _resolve_dates(days, start_date, end_date)
-    f = _base_filters(start, end, client)
+    resolved_client = _resolve_client(client, current_user, db)
+    f = _base_filters(start, end, resolved_client)
 
     try:
         from sqlalchemy import Integer

@@ -3479,6 +3479,10 @@ class Organization(Base):
     subscription_current_period_end = Column(DateTime, nullable=True)
     subscription_cancel_at_period_end = Column(Boolean, default=False)
 
+    # CTM integration — keyword to match source column in call_level_data
+    # e.g. "flagler" matches "Flagler Health & Wellness - Meta Ads"
+    ctm_source_keyword = Column(String(100), nullable=True)
+
     # Status
     status = Column(String(20), default='active', nullable=False, index=True)
 
