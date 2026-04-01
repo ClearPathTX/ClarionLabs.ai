@@ -187,21 +187,29 @@ async def list_leads(
     # Use created_time (Meta Ads submission) with fallback to created_at for ordering/filtering
     effective_created = func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
 
-    # Filter by age group if specified
+    # Filter by age group(s) — supports comma-separated multi-select (e.g., "recent,stale")
     if age_group and age_group != 'all':
-        config = AGE_GROUP_CONFIGS.get(age_group)
-        if config:
-            now = datetime.utcnow()
+        from sqlalchemy import or_, and_
+        age_groups = [ag.strip() for ag in age_group.split(",") if ag.strip()]
+        age_range_filters = []
+        now = datetime.utcnow()
+        for ag in age_groups:
+            config = AGE_GROUP_CONFIGS.get(ag)
+            if not config:
+                continue
             min_age_hours = config["age_min_hours"]
             max_age_hours = config["age_max_hours"]
 
-            # Filter for leads within the age group's time range
+            conditions = []
             if max_age_hours != float('inf'):
                 min_created = now - timedelta(hours=max_age_hours)
-                query = query.filter(effective_created >= min_created)
-
+                conditions.append(effective_created >= min_created)
             max_created = now - timedelta(hours=min_age_hours)
-            query = query.filter(effective_created < max_created)
+            conditions.append(effective_created < max_created)
+            age_range_filters.append(and_(*conditions))
+
+        if age_range_filters:
+            query = query.filter(or_(*age_range_filters))
 
     # Filter out exhausted leads (attempts >= dynamic max for their age group)
     # This prevents the UI queue from showing leads that the dialer will never call

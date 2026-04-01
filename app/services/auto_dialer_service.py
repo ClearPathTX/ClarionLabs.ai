@@ -391,8 +391,8 @@ class AutoDialerService:
         # Per-rep CTM queue routing
         self._ctm_queue_number: Optional[str] = None
 
-        # Power Dialer restructuring: Age group selection and decision state
-        self._selected_age_group: str = "all"
+        # Power Dialer restructuring: Age group selection (multi-select) and decision state
+        self._selected_age_groups: List[str] = ["all"]
         self._pending_decision_lead_id: Optional[str] = None
         self._awaiting_decision: bool = False
 
@@ -544,16 +544,20 @@ class AutoDialerService:
     # Age Group Selection and Decision State Management
     # =========================================================================
 
-    def set_age_group_selection(self, age_group: str) -> None:
-        """Set the selected age group for dialing."""
+    def set_age_group_selection(self, age_groups) -> None:
+        """Set the selected age group(s) for dialing. Accepts str or List[str]."""
         from app.config.agent_cadences import VALID_AGE_GROUPS
-        if age_group in VALID_AGE_GROUPS:
-            self._selected_age_group = age_group
-            logger.info(f"Rep {self._rep_id} selected age group: {age_group}")
+        # Normalize to list
+        if isinstance(age_groups, str):
+            age_groups = [age_groups]
+        valid = [ag for ag in age_groups if ag in VALID_AGE_GROUPS]
+        if valid:
+            self._selected_age_groups = valid
+            logger.info(f"Rep {self._rep_id} selected age groups: {valid}")
 
-    def get_age_group_selection(self) -> str:
-        """Get the currently selected age group."""
-        return self._selected_age_group
+    def get_age_group_selection(self) -> List[str]:
+        """Get the currently selected age group(s)."""
+        return self._selected_age_groups
 
     def is_awaiting_decision(self) -> bool:
         """Check if waiting for claim/keep decision (reads from Redis)."""
@@ -684,7 +688,11 @@ class AutoDialerService:
     # =========================================================================
 
     def get_state(self) -> DialerState:
-        """Get current dialer state from Redis (single source of truth)."""
+        """Get current dialer state from Redis (single source of truth).
+
+        Detects stalled loops: if status is 'running' but the loop heartbeat
+        is >30s stale, marks the state as 'stalled' so the frontend can recover.
+        """
         if self._rep_id:
             try:
                 redis_state = self._store.get_state(self._rep_id)
@@ -692,6 +700,15 @@ class AutoDialerService:
                     # Augment with live counts
                     redis_state.queued_leads = len(self._lead_queue)
                     redis_state.active_calls = self._store.get_active_calls_count(self._rep_id)
+
+                    # Detect stalled loop: status says running but heartbeat is stale
+                    if redis_state.status == DialerStatus.RUNNING:
+                        hb_age = self._store.get_loop_heartbeat_age(self._rep_id)
+                        if hb_age is not None and hb_age > 30:
+                            logger.warning(f"[STALL] Loop heartbeat stale ({hb_age:.0f}s) for rep {self._rep_id} — marking stalled")
+                            redis_state.status = DialerStatus.STOPPED
+                            redis_state.is_paused = False
+
                     return redis_state
             except Exception as e:
                 logger.warning(f"[REDIS] Failed to get state for rep {self._rep_id}: {e}")
@@ -1101,7 +1118,13 @@ class AutoDialerService:
 
             with self._db_session_scope() as db:
                 # Get max attempts based on selected age group
-                age_group_config = AGE_GROUP_CONFIGS.get(self._selected_age_group)
+                # For max_attempts, use the most permissive config among selected groups
+                age_group_config = None
+                if "all" not in self._selected_age_groups:
+                    for ag in self._selected_age_groups:
+                        cfg = AGE_GROUP_CONFIGS.get(ag)
+                        if cfg and (age_group_config is None or cfg["max_attempts"] > age_group_config["max_attempts"]):
+                            age_group_config = cfg
 
                 # Fetch extra leads to account for timezone/blocked filtering
                 fetch_count = count * 20
@@ -1155,26 +1178,31 @@ class AutoDialerService:
                     or_(PowerDialerLead.keep_in_dialer == True, PowerDialerLead.keep_in_dialer.is_(None)),
                 ]
 
-                # Filter by selected age group if not 'all'
-                # Use created_time (Meta Ads submission time) for age calculation,
-                # falling back to created_at (DB insert time) if created_time is null.
-                # This matches the stats endpoint logic for consistency.
-                if self._selected_age_group != 'all' and age_group_config:
-                    group_age_min_hours = age_group_config["age_min_hours"]
-                    group_age_max_hours = age_group_config["age_max_hours"]
+                # Filter by selected age group(s) if not 'all'
+                # Supports multi-select: builds OR across multiple age group time ranges
+                selected = self._selected_age_groups
+                if "all" not in selected:
+                    age_range_filters = []
+                    for ag in selected:
+                        ag_config = AGE_GROUP_CONFIGS.get(ag)
+                        if not ag_config:
+                            continue
+                        group_age_min_hours = ag_config["age_min_hours"]
+                        group_age_max_hours = ag_config["age_max_hours"]
 
-                    # Calculate time boundaries
-                    if group_age_max_hours != float('inf'):
-                        min_created = now - timedelta(hours=group_age_max_hours)
-                    else:
-                        min_created = datetime.min
-                    max_created = now - timedelta(hours=group_age_min_hours)
+                        if group_age_max_hours != float('inf'):
+                            min_created = now - timedelta(hours=group_age_max_hours)
+                        else:
+                            min_created = datetime.min
+                        max_created = now - timedelta(hours=group_age_min_hours)
 
-                    # Use created_time (from Meta Ads) with fallback to created_at
-                    effective_created = func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
-                    base_filters.append(effective_created >= min_created)
-                    base_filters.append(effective_created < max_created)
-                    logger.info(f"[DIALER] Filtering by age group '{self._selected_age_group}' using created_time")
+                        age_range_filters.append(
+                            and_(effective_created >= min_created, effective_created < max_created)
+                        )
+
+                    if age_range_filters:
+                        base_filters.append(or_(*age_range_filters))
+                        logger.info(f"[DIALER] Filtering by age groups {selected} using created_time")
 
                 # Per-rep filtering: Only get leads from rep's assigned facilities
                 if self._rep_id:
@@ -1241,7 +1269,7 @@ class AutoDialerService:
                         flush=True
                     )
                 else:
-                    logger.info(f"[DIALER] No leads found for age group '{self._selected_age_group}'")
+                    logger.info(f"[DIALER] No leads found for age groups {self._selected_age_groups}")
 
                 # DON'T mark all fetched leads as 'queued' upfront - only mark the ones we return
                 # This fixes a critical bug where extra leads got stuck in 'queued' status forever
@@ -1813,9 +1841,9 @@ class AutoDialerService:
                 logger.warning(f"Cannot resume: Redis state is stopped for rep {self._rep_id}")
                 return redis_state or self._state
 
-            if not session_owner:
-                logger.warning(f"Cannot resume: no active session owner for rep {self._rep_id}")
-                return redis_state
+            # NOTE: Do NOT check session_owner here. The lease (30-60s TTL) can
+            # expire naturally while paused. Pause/resume are just Redis flag updates
+            # that the dialing loop reads every iteration — no ownership needed.
         else:
             # Non-rep mode fallback (legacy)
             if self._state.status == DialerStatus.STOPPED or not self._dialing_task:
@@ -1898,21 +1926,40 @@ class AutoDialerService:
         logger.info(f"Dialing loop started (single call at a time per rep)")
 
         _lease_refresh_counter = 0
+        _lease_fail_count = 0  # Track consecutive lease refresh failures
         _recovery_counter = 0  # For periodic stale lead recovery
         _rep_unavailable_since: Optional[datetime] = None  # Track stuck rep_available=False
         _RECOVERY_TIMEOUT_SECONDS = 120  # Auto-clear stuck state after 2 minutes
 
         while self._state.status != DialerStatus.STOPPED:
             try:
-                # Refresh Redis session lease every ~10 iterations (~10s at 1s sleep)
+                # Refresh Redis session lease every ~5 iterations (~5s)
                 _lease_refresh_counter += 1
-                if _lease_refresh_counter >= 10:
+                if _lease_refresh_counter >= 5:
                     _lease_refresh_counter = 0
                     try:
-                        if not self._store.refresh_lease(self._rep_id, self._instance_id):
-                            logger.warning(f"[REDIS] Lost session lease for rep {self._rep_id} - another instance may have taken over")
+                        if self._store.refresh_lease(self._rep_id, self._instance_id):
+                            _lease_fail_count = 0  # Reset on success
+                        else:
+                            _lease_fail_count += 1
+                            logger.warning(f"[REDIS] Lease refresh failed for rep {self._rep_id} (attempt {_lease_fail_count})")
+                            if _lease_fail_count >= 3:
+                                # Re-claim the session after 3 consecutive failures
+                                logger.warning(f"[REDIS] Re-claiming session after {_lease_fail_count} lease failures for rep {self._rep_id}")
+                                if self._store.try_claim_session(self._rep_id, self._instance_id):
+                                    _lease_fail_count = 0
+                                    logger.info(f"[REDIS] Successfully re-claimed session for rep {self._rep_id}")
+                                else:
+                                    logger.error(f"[REDIS] Failed to re-claim session for rep {self._rep_id}")
                     except Exception as e:
-                        logger.warning(f"[REDIS] Lease refresh failed for rep {self._rep_id}: {e}")
+                        _lease_fail_count += 1
+                        logger.warning(f"[REDIS] Lease refresh exception for rep {self._rep_id} (attempt {_lease_fail_count}): {e}")
+
+                # Write heartbeat so frontend/status endpoint can detect stalled loops
+                try:
+                    self._store.set_loop_heartbeat(self._rep_id)
+                except Exception:
+                    pass  # Non-critical — don't let heartbeat failure kill the loop
 
                 # Read all loop state from Redis in one pipelined call
                 loop_data = self._store.get_loop_state(self._rep_id)
@@ -2001,7 +2048,7 @@ class AutoDialerService:
                     continue
 
                 # Get the next lead to call based on rep's selected age group
-                print(f"[DIALER] Fetching next lead (age group: {self._selected_age_group})...", flush=True)
+                print(f"[DIALER] Fetching next lead (age groups: {self._selected_age_groups})...", flush=True)
                 leads = self.get_next_leads_from_db(count=1)
 
                 if not leads:
