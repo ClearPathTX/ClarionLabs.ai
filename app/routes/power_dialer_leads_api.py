@@ -188,8 +188,8 @@ async def list_leads(
     effective_created = func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
 
     # Filter by age group(s) — supports comma-separated multi-select (e.g., "recent,stale")
+    from sqlalchemy import and_  # needed for multi-group OR filter
     if age_group and age_group != 'all':
-        from sqlalchemy import or_, and_
         age_groups = [ag.strip() for ag in age_group.split(",") if ag.strip()]
         age_range_filters = []
         now = datetime.utcnow()
