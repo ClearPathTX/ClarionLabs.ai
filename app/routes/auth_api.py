@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from loguru import logger
 
 from app.db.session import get_db
-from app.models.sqlalchemy_models import User, FacilityService, OrganizationMember
+from app.models.sqlalchemy_models import User, FacilityService, Organization, OrganizationMember
 
 
 from app.core.saas_security import (
@@ -324,6 +324,22 @@ async def login(
             user_type = getattr(user, 'user_type', 'internal')
             logger.info(f"User found: ID={user.id}, type={user_type}")
             user_name = user.full_name or user.email
+
+            # Check if user's organization enforces SSO-only login
+            _member = db.query(OrganizationMember).filter(
+                OrganizationMember.user_id == user.id,
+                OrganizationMember.status == 'active',
+            ).first()
+            if _member:
+                _org = db.query(Organization).filter(Organization.id == _member.organization_id).first()
+                _sso_cfg = _org.sso_config if _org else None
+                if _sso_cfg and _sso_cfg.get('enabled') and _sso_cfg.get('enforce_sso'):
+                    if not getattr(user, 'is_superuser', False):
+                        logger.warning(f"Login blocked — SSO enforced for user {user.id}")
+                        raise HTTPException(
+                            status_code=status.HTTP_403_FORBIDDEN,
+                            detail="This organization requires SSO login. Please use the 'Sign in with SSO' button.",
+                        )
 
             # Check if account is locked (progressive lockout)
             is_locked, seconds_remaining = SecurityService.is_account_locked(user.id)

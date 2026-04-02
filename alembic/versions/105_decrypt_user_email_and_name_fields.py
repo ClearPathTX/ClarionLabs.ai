@@ -4,22 +4,29 @@ SaaS platform users are not patients; their emails/names are not PHI.
 Removes PII encryption from User.email, full_name, first_name, last_name
 and switches lookups from email_hash to direct email comparison.
 
-Revision ID: 100_decrypt_user_email_and_name_fields
-Revises: 099_merge_sso_and_deletion_heads
+NOTE: This migration is effectively one-way. The downgrade reverses column
+type changes and index changes but does NOT re-encrypt data. Once emails
+are stored as plaintext, re-encryption requires the PII_ENCRYPTION_KEY
+and a separate data migration.
+
+Revision ID: 105_decrypt_user_email_and_name_fields
+Revises: 104_add_sso_fields
 Create Date: 2026-03-27
 """
 
 from alembic import op
 import sqlalchemy as sa
-from sqlalchemy.orm import Session
+from loguru import logger
 
-revision = '100_decrypt_user_email_and_name_fields'
-down_revision = '099_merge_sso_and_deletion_heads'
+revision = '105_decrypt_user_email_and_name_fields'
+down_revision = '104_add_sso_fields'
 branch_labels = None
 depends_on = None
 
+_decryption_failures = []
 
-def _decrypt_pii(value):
+
+def _decrypt_pii(value, user_id=None, field_name=None):
     """Decrypt a Fernet-encrypted value, or return as-is if plaintext."""
     if not value or not isinstance(value, str):
         return value
@@ -28,24 +35,14 @@ def _decrypt_pii(value):
     try:
         from app.core.pii_encryption import decrypt_pii
         return decrypt_pii(value)
-    except Exception:
-        return value  # Return as-is if decryption fails
-
-
-def _compute_hash(value):
-    """Compute email hash for existing users that have None."""
-    if not value:
-        return None
-    try:
-        from app.core.pii_encryption import compute_pii_hash
-        return compute_pii_hash(value, "email")
-    except Exception:
-        return None
+    except Exception as e:
+        _decryption_failures.append({"user_id": user_id, "field": field_name, "error": str(e)})
+        logger.error(f"Decryption failed for user {user_id} field {field_name}: {e}")
+        return value  # Return as-is — will be caught by post-loop validation
 
 
 def upgrade() -> None:
     conn = op.get_bind()
-    session = Session(bind=conn)
 
     # Decrypt existing encrypted emails and names, normalize emails to lowercase
     rows = conn.execute(
@@ -54,11 +51,10 @@ def upgrade() -> None:
 
     for row in rows:
         user_id = row[0]
-        email = _decrypt_pii(row[1])
-        full_name = _decrypt_pii(row[2])
-        first_name = _decrypt_pii(row[3])
-        last_name = _decrypt_pii(row[4])
-        email_hash = row[5]
+        email = _decrypt_pii(row[1], user_id=user_id, field_name="email")
+        full_name = _decrypt_pii(row[2], user_id=user_id, field_name="full_name")
+        first_name = _decrypt_pii(row[3], user_id=user_id, field_name="first_name")
+        last_name = _decrypt_pii(row[4], user_id=user_id, field_name="last_name")
 
         # Normalize email to lowercase
         if email:
@@ -79,11 +75,46 @@ def upgrade() -> None:
             },
         )
 
+    # Log and validate decryption results
+    if _decryption_failures:
+        logger.error(f"Decryption failures during migration: {len(_decryption_failures)} fields failed")
+
+    # Abort if any emails are still encrypted (critical for unique index)
+    remaining_encrypted = conn.execute(
+        sa.text("SELECT COUNT(*) FROM users WHERE email LIKE 'gAAAAA%'")
+    ).scalar()
+    if remaining_encrypted and remaining_encrypted > 0:
+        raise RuntimeError(
+            f"Migration cannot proceed: {remaining_encrypted} users still have encrypted email. "
+            f"Check PII_ENCRYPTION_KEY is set correctly."
+        )
+
     # Alter column types from TEXT (EncryptedString impl) to VARCHAR(255)
     op.alter_column('users', 'email', type_=sa.String(255), existing_nullable=False)
     op.alter_column('users', 'full_name', type_=sa.String(255), existing_nullable=True)
     op.alter_column('users', 'first_name', type_=sa.String(255), existing_nullable=True)
     op.alter_column('users', 'last_name', type_=sa.String(255), existing_nullable=True)
+
+    # Resolve duplicate emails before creating unique index
+    dupes = conn.execute(sa.text(
+        "SELECT LOWER(email) as norm_email, COUNT(*) as cnt "
+        "FROM users WHERE email IS NOT NULL "
+        "GROUP BY LOWER(email) HAVING COUNT(*) > 1"
+    )).fetchall()
+
+    if dupes:
+        logger.warning(f"Found {len(dupes)} duplicate email groups — deactivating older duplicates")
+        for dupe_row in dupes:
+            norm_email = dupe_row[0]
+            # Keep the most recently active user, deactivate and rename the rest
+            conn.execute(sa.text(
+                "UPDATE users SET is_active = FALSE, "
+                "email = email || '_dup_' || CAST(id AS TEXT) "
+                "WHERE LOWER(email) = :email AND id NOT IN ("
+                "  SELECT id FROM users WHERE LOWER(email) = :email "
+                "  ORDER BY last_login DESC NULLS LAST, id DESC LIMIT 1"
+                ")"
+            ), {"email": norm_email})
 
     # Add unique index on email (replaces email_hash for uniqueness)
     op.create_index('ix_user_email_unique', 'users', ['email'], unique=True,
@@ -101,6 +132,14 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    """WARNING: This does NOT re-encrypt data. Emails/names remain plaintext."""
+    import warnings
+    warnings.warn(
+        "Migration 105 downgrade does NOT re-encrypt user data. "
+        "Email/name fields will remain as plaintext in TEXT columns.",
+        stacklevel=2,
+    )
+
     # Reverse column type changes (back to TEXT for EncryptedString)
     op.alter_column('users', 'email', type_=sa.Text(), existing_nullable=False)
     op.alter_column('users', 'full_name', type_=sa.Text(), existing_nullable=True)

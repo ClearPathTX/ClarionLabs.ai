@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
@@ -29,6 +29,7 @@ export const Login = () => {
   } | null>(null)
   const [checkingSso, setCheckingSso] = useState(false)
   const [showPasswordFallback, setShowPasswordFallback] = useState(false)
+  const ssoCheckTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Check for SSO error in URL params
   useEffect(() => {
@@ -49,6 +50,7 @@ export const Login = () => {
     localStorage.removeItem('saas_user')
     localStorage.removeItem('is_saas_user')
     localStorage.removeItem('is_demo_user')
+    return () => { if (ssoCheckTimerRef.current) clearTimeout(ssoCheckTimerRef.current) }
   }, [])
 
   // Check if email domain has SSO configured (debounced on blur)
@@ -238,7 +240,10 @@ export const Login = () => {
                 // Reset SSO info when email changes
                 if (ssoInfo) setSsoInfo(null)
               }}
-              onBlur={() => checkSSODomain(email)}
+              onBlur={() => {
+                if (ssoCheckTimerRef.current) clearTimeout(ssoCheckTimerRef.current)
+                ssoCheckTimerRef.current = setTimeout(() => checkSSODomain(email), 300)
+              }}
               error={errors.email}
               autoComplete="email"
             />

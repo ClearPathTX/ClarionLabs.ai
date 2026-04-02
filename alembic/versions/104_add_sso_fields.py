@@ -3,8 +3,8 @@
 Adds SSO identity columns to users table and sso_config JSONB to
 organizations table for enterprise Single Sign-On support.
 
-Revision ID: 098_add_sso_fields
-Revises: 097_revert_power_dialer_facility_jsonb
+Revision ID: 104_add_sso_fields
+Revises: 103_add_ctm_source_keyword
 Create Date: 2026-03-25
 """
 
@@ -12,8 +12,8 @@ from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision = '098_add_sso_fields'
-down_revision = '097_revert_power_dialer_facility_jsonb'
+revision = '104_add_sso_fields'
+down_revision = '103_add_ctm_source_keyword'
 branch_labels = None
 depends_on = None
 

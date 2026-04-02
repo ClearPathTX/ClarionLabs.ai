@@ -1767,7 +1767,11 @@ class SaaSApiService {
     })
     if (!response.ok) {
       const error = await response.json().catch(() => ({}))
-      throw new Error(error.detail?.errors?.join(', ') || error.detail || 'Failed to update SSO config')
+      const detail = error?.detail
+      const errorMsg = Array.isArray(detail?.errors)
+        ? detail.errors.join(', ')
+        : typeof detail === 'string' ? detail : 'Failed to update SSO config'
+      throw new Error(errorMsg)
     }
     return response.json()
   }
@@ -1776,7 +1780,10 @@ class SaaSApiService {
     const response = await this.authenticatedFetch(`${API_URL}/sso/admin/test`, {
       method: 'POST',
     })
-    if (!response.ok) throw new Error('Failed to test SSO config')
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error?.detail || 'Failed to test SSO config')
+    }
     return response.json()
   }
 

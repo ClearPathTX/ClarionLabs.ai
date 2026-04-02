@@ -251,8 +251,7 @@ class TestDomainResolution:
 # =============================================================================
 
 class TestJITProvisioning:
-    @patch("app.services.sso_service.compute_pii_hash", return_value="hash_new_user")
-    def test_creates_user_and_membership(self, mock_hash, db, org_with_sso):
+    def test_creates_user_and_membership(self, db, org_with_sso):
         from app.services.sso_service import jit_provision_user
 
         user = jit_provision_user(
@@ -282,8 +281,7 @@ class TestJITProvisioning:
         assert member.role == "member"
         assert member.status == "active"
 
-    @patch("app.services.sso_service.compute_pii_hash", return_value="hash_admin_user")
-    def test_admin_role_assignment(self, mock_hash, db, org_with_sso):
+    def test_admin_role_assignment(self, db, org_with_sso):
         from app.services.sso_service import jit_provision_user
 
         user = jit_provision_user(
@@ -565,14 +563,14 @@ class TestSSOConfigValidation:
 # =============================================================================
 
 class TestSAMLResponseProcessing:
-    @patch("app.services.sso_service.compute_pii_hash", return_value="hash_saml_new")
-    def test_process_saml_response_provisions_new_user(self, mock_hash, db, org_with_sso):
+    def test_process_saml_response_provisions_new_user(self, db, org_with_sso):
         """SAML response for unknown user should JIT provision."""
         mock_auth = MagicMock()
         mock_auth.process_response.return_value = None
         mock_auth.get_errors.return_value = []
         mock_auth.is_authenticated.return_value = True
         mock_auth.get_nameid.return_value = "samluser@ssotest.com"
+        mock_auth.get_last_response_in_response_to.return_value = None  # IdP-initiated
         mock_auth.get_attributes.return_value = {
             "urn:oid:0.9.2342.19200300.100.1.3": ["samluser@ssotest.com"],
             "urn:oid:2.5.4.42": ["SAML"],
@@ -647,3 +645,163 @@ class TestAttributeExtraction:
 
         attrs = {"email": ["user@test.com"]}
         assert _extract_attribute(attrs, None, fallback="fallback") == "fallback"
+
+
+# =============================================================================
+# SAML Replay Protection Tests
+# =============================================================================
+
+class TestSAMLReplayProtection:
+    def test_replay_rejected_when_request_id_invalid(self, db, org_with_sso):
+        """SAML response with unknown InResponseTo should be rejected."""
+        mock_auth = MagicMock()
+        mock_auth.process_response.return_value = None
+        mock_auth.get_errors.return_value = []
+        mock_auth.is_authenticated.return_value = True
+        mock_auth.get_last_response_in_response_to.return_value = "unknown-request-id"
+
+        mock_saml_module = MagicMock()
+        mock_saml_module.OneLogin_Saml2_Auth.return_value = mock_auth
+
+        import app.services.sso_service as sso_mod
+
+        with patch.dict("sys.modules", {"onelogin.saml2.auth": mock_saml_module}):
+            with patch.object(sso_mod, "build_saml_settings", return_value={}):
+                with patch.object(sso_mod, "validate_saml_request_id", return_value=False):
+                    with pytest.raises(ValueError, match="replay validation"):
+                        sso_mod.process_saml_response(
+                            db=db,
+                            org=org_with_sso,
+                            saml_response="replayed-response",
+                            request_url="https://api.test.com/acs",
+                        )
+
+    def test_replay_allowed_when_request_id_valid(self, db, org_with_sso):
+        """SAML response with valid InResponseTo should proceed."""
+        mock_auth = MagicMock()
+        mock_auth.process_response.return_value = None
+        mock_auth.get_errors.return_value = []
+        mock_auth.is_authenticated.return_value = True
+        mock_auth.get_last_response_in_response_to.return_value = "valid-request-id"
+        mock_auth.get_nameid.return_value = "replaytest@ssotest.com"
+        mock_auth.get_attributes.return_value = {
+            "urn:oid:0.9.2342.19200300.100.1.3": ["replaytest@ssotest.com"],
+            "urn:oid:2.5.4.42": ["Replay"],
+            "urn:oid:2.5.4.4": ["Test"],
+        }
+
+        mock_saml_module = MagicMock()
+        mock_saml_module.OneLogin_Saml2_Auth.return_value = mock_auth
+
+        import app.services.sso_service as sso_mod
+
+        with patch.dict("sys.modules", {"onelogin.saml2.auth": mock_saml_module}):
+            with patch.object(sso_mod, "build_saml_settings", return_value={}):
+                with patch.object(sso_mod, "validate_saml_request_id", return_value=True):
+                    user = sso_mod.process_saml_response(
+                        db=db,
+                        org=org_with_sso,
+                        saml_response="valid-response",
+                        request_url="https://api.test.com/acs",
+                    )
+                    assert user is not None
+
+
+# =============================================================================
+# Redis Fail-Closed Tests
+# =============================================================================
+
+class TestRedisFailClosed:
+    @patch.dict(os.environ, {"ENVIRONMENT": "production"})
+    @patch("app.services.sso_service._get_redis_client", return_value=None)
+    def test_saml_replay_denied_in_production_without_redis(self, mock_redis):
+        from app.services.sso_service import validate_saml_request_id
+
+        result = validate_saml_request_id("org-123", "request-456")
+        assert result is False, "SAML replay protection must fail closed in production"
+
+    @patch.dict(os.environ, {"ENVIRONMENT": "development"})
+    @patch("app.services.sso_service._get_redis_client", return_value=None)
+    def test_saml_replay_allowed_in_development_without_redis(self, mock_redis):
+        from app.services.sso_service import validate_saml_request_id
+
+        result = validate_saml_request_id("org-123", "request-456")
+        assert result is True, "SAML replay protection may fail open in development"
+
+    @patch.dict(os.environ, {"ENVIRONMENT": "production"})
+    @patch("app.services.sso_service._get_redis_client", return_value=None)
+    def test_oidc_state_denied_in_production_without_redis(self, mock_redis):
+        from app.services.sso_service import validate_oidc_state
+
+        result = validate_oidc_state("org-123", "state-456")
+        assert result is None, "OIDC state validation must fail closed in production"
+
+
+# =============================================================================
+# SSRF Protection Tests
+# =============================================================================
+
+class TestSSRFProtection:
+    def test_rejects_http_url(self):
+        from app.services.sso_service import _validate_discovery_url
+
+        with pytest.raises(ValueError, match="HTTPS"):
+            _validate_discovery_url("http://idp.example.com/.well-known/openid-configuration")
+
+    def test_rejects_localhost(self):
+        from app.services.sso_service import _validate_discovery_url
+
+        with pytest.raises(ValueError, match="localhost"):
+            _validate_discovery_url("https://localhost/.well-known/openid-configuration")
+
+    def test_rejects_private_ip(self):
+        from app.services.sso_service import _validate_discovery_url
+
+        with pytest.raises(ValueError, match="private"):
+            _validate_discovery_url("https://192.168.1.1/.well-known/openid-configuration")
+
+    def test_accepts_valid_https_url(self):
+        from app.services.sso_service import _validate_discovery_url
+
+        # Should not raise
+        _validate_discovery_url("https://accounts.google.com/.well-known/openid-configuration")
+
+
+# =============================================================================
+# Domain Validation Tests
+# =============================================================================
+
+class TestDomainValidation:
+    def test_rejects_invalid_domain(self):
+        from app.services.sso_service import validate_sso_config
+
+        errors = validate_sso_config({
+            "provider_type": "saml",
+            "allowed_domains": ["not a domain", "*.com"],
+            "saml": {
+                "idp_entity_id": "https://idp.test.com",
+                "idp_sso_url": "https://idp.test.com/sso",
+                "idp_certificate": "MIIC...",
+            },
+        })
+        assert any("Invalid domain" in e for e in errors)
+
+    def test_accepts_valid_domain(self):
+        from app.services.sso_service import validate_sso_config
+
+        errors = validate_sso_config(SSO_CONFIG_SAML)
+        assert not any("Invalid domain" in e for e in errors)
+
+    def test_rejects_oidc_http_discovery_url(self):
+        from app.services.sso_service import validate_sso_config
+
+        errors = validate_sso_config({
+            "provider_type": "oidc",
+            "allowed_domains": ["test.com"],
+            "oidc": {
+                "client_id": "abc",
+                "client_secret": "secret",
+                "discovery_url": "http://insecure.example.com/.well-known/openid-configuration",
+            },
+        })
+        assert any("HTTPS" in e for e in errors)

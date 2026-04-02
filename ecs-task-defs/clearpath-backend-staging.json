@@ -79,6 +79,14 @@
         {
           "name": "ENABLE_INTERNAL_METRICS",
           "value": "true"
+        },
+        {
+          "name": "SSO_SP_ENTITY_ID",
+          "value": "https://staging.clarionlabs.ai"
+        },
+        {
+          "name": "SSO_ACS_URL_BASE",
+          "value": "https://api-staging.clarionlabs.ai/sso/saml/acs"
         }
       ],
       "secrets": [

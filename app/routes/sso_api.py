@@ -200,13 +200,13 @@ async def saml_acs(
         logger.warning(f"SAML assertion validation failed for org {org_slug}: {e}")
         frontend_url = settings.FRONTEND_URL.rstrip("/")
         return RedirectResponse(
-            url=f"{frontend_url}/login?sso_error={str(e)}", status_code=302
+            url=f"{frontend_url}/login?sso_error=SSO+authentication+failed.+Please+try+again+or+contact+your+administrator.", status_code=302
         )
     except Exception as e:
         logger.error(f"SAML ACS processing error for org {org_slug}: {e}")
         frontend_url = settings.FRONTEND_URL.rstrip("/")
         return RedirectResponse(
-            url=f"{frontend_url}/login?sso_error=SSO+login+failed", status_code=302
+            url=f"{frontend_url}/login?sso_error=SSO+authentication+failed.+Please+try+again+or+contact+your+administrator.", status_code=302
         )
 
 
@@ -316,13 +316,13 @@ async def oidc_callback(
         logger.warning(f"OIDC callback validation failed for org {org_slug}: {e}")
         frontend_url = settings.FRONTEND_URL.rstrip("/")
         return RedirectResponse(
-            url=f"{frontend_url}/login?sso_error={str(e)}", status_code=302
+            url=f"{frontend_url}/login?sso_error=SSO+authentication+failed.+Please+try+again+or+contact+your+administrator.", status_code=302
         )
     except Exception as e:
         logger.error(f"OIDC callback error for org {org_slug}: {e}")
         frontend_url = settings.FRONTEND_URL.rstrip("/")
         return RedirectResponse(
-            url=f"{frontend_url}/login?sso_error=SSO+login+failed", status_code=302
+            url=f"{frontend_url}/login?sso_error=SSO+authentication+failed.+Please+try+again+or+contact+your+administrator.", status_code=302
         )
 
 
@@ -435,6 +435,7 @@ async def test_sso_config(
         try:
             import httpx
             discovery_url = org.sso_config.get("oidc", {}).get("discovery_url", "")
+            sso_service._validate_discovery_url(discovery_url)
             resp = httpx.get(discovery_url, timeout=10)
             if resp.status_code == 200:
                 doc = resp.json()

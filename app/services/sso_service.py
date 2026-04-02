@@ -9,7 +9,9 @@ Handles enterprise Single Sign-On logic:
 - SAML attribute → role mapping
 """
 
+import ipaddress
 import os
+import re
 import secrets
 from datetime import datetime
 from typing import Optional, Tuple
@@ -19,6 +21,7 @@ import redis
 from loguru import logger
 from sqlalchemy import cast
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -32,6 +35,26 @@ SAML_REQUEST_PREFIX = "saml_request:"
 SAML_REQUEST_TTL = 600  # 10 minutes
 OIDC_STATE_PREFIX = "oidc_state:"
 OIDC_STATE_TTL = 600
+
+
+_BLOCKED_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0", "metadata.google.internal", "169.254.169.254"}
+_DOMAIN_RE = re.compile(r"^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}$")
+
+
+def _validate_discovery_url(url: str) -> None:
+    """Reject non-HTTPS URLs and URLs pointing to internal/private addresses."""
+    parsed = urlparse(url)
+    if parsed.scheme != "https":
+        raise ValueError(f"Discovery URL must use HTTPS, got: {parsed.scheme}")
+    hostname = parsed.hostname or ""
+    if hostname.lower() in _BLOCKED_HOSTS:
+        raise ValueError("Discovery URL must not point to localhost or internal addresses")
+    try:
+        ip = ipaddress.ip_address(hostname)
+        if ip.is_private or ip.is_loopback or ip.is_link_local:
+            raise ValueError("Discovery URL must not resolve to a private/loopback address")
+    except ValueError:
+        pass  # hostname is a domain name, not an IP literal — that is fine
 
 
 def _get_redis_client():
@@ -157,8 +180,11 @@ def validate_saml_request_id(org_id: str, request_id: str) -> bool:
     """Check and consume a stored SAML request ID. Returns True if valid."""
     r = _get_redis_client()
     if not r:
-        # If Redis is down, allow (fail-open for availability)
-        logger.warning("Redis unavailable — skipping SAML request ID validation")
+        env = os.getenv("ENVIRONMENT", "production")
+        if env in ("production", "staging"):
+            logger.error("Redis unavailable in production — SAML replay protection DENIED")
+            return False
+        logger.warning("Redis unavailable in development — skipping SAML request ID validation")
         return True
 
     key = f"{SAML_REQUEST_PREFIX}{org_id}:{request_id}"
@@ -234,6 +260,13 @@ def process_saml_response(
 
     if not auth.is_authenticated():
         raise ValueError("SAML assertion did not authenticate the user")
+
+    # Replay protection: validate the InResponseTo matches a stored request ID
+    response_request_id = auth.get_last_response_in_response_to()
+    if response_request_id:
+        if not validate_saml_request_id(str(org.id), response_request_id):
+            logger.warning(f"SAML replay detected or unknown request ID for org {org.slug}: {response_request_id}")
+            raise ValueError("SAML response failed replay validation")
 
     # Extract attributes
     name_id = auth.get_nameid()
@@ -316,7 +349,11 @@ def validate_oidc_state(org_id: str, state: str) -> Optional[str]:
     """Validate and consume OIDC state. Returns nonce if valid."""
     r = _get_redis_client()
     if not r:
-        logger.warning("Redis unavailable — skipping OIDC state validation")
+        env = os.getenv("ENVIRONMENT", "production")
+        if env in ("production", "staging"):
+            logger.error("Redis unavailable in production — OIDC state validation DENIED")
+            return None
+        logger.warning("Redis unavailable in development — skipping OIDC state validation")
         return "fallback"
 
     key = f"{OIDC_STATE_PREFIX}{org_id}:{state}"
@@ -349,6 +386,7 @@ def build_oidc_auth_url(org: Organization) -> Tuple[str, str, str]:
 
     # Fetch discovery document
     import httpx
+    _validate_discovery_url(discovery_url)
     discovery = httpx.get(discovery_url, timeout=10).json()
     authorization_endpoint = discovery.get("authorization_endpoint", "")
 
@@ -396,6 +434,7 @@ def process_oidc_callback(
         raise ValueError("Failed to decrypt OIDC client secret")
 
     # Fetch discovery document
+    _validate_discovery_url(discovery_url)
     discovery = httpx.get(discovery_url, timeout=10).json()
     token_endpoint = discovery.get("token_endpoint", "")
     jwks_uri = discovery.get("jwks_uri", "")
@@ -429,6 +468,23 @@ def process_oidc_callback(
     claims = authlib_jwt.decode(id_token, jwks)
     claims.validate()
 
+    # Validate audience matches our client_id
+    token_aud = claims.get("aud")
+    if isinstance(token_aud, list):
+        if client_id not in token_aud:
+            raise ValueError("OIDC ID token audience mismatch")
+    elif token_aud != client_id:
+        raise ValueError("OIDC ID token audience mismatch")
+
+    # Validate issuer matches discovery document
+    expected_issuer = discovery.get("issuer", "")
+    if claims.get("iss") != expected_issuer:
+        raise ValueError("OIDC ID token issuer mismatch")
+
+    # Validate nonce matches stored nonce (CSRF protection)
+    if claims.get("nonce") != nonce:
+        raise ValueError("OIDC ID token nonce mismatch")
+
     email = claims.get("email", "").lower().strip()
     if not email:
         raise ValueError("OIDC ID token missing email claim")
@@ -438,7 +494,7 @@ def process_oidc_callback(
     sub = claims.get("sub", "")
 
     # Determine role (OIDC doesn't typically have group claims, use default)
-    role_mapping = cfg.get("saml", {}).get("role_mapping", {})
+    role_mapping = cfg.get("oidc", {}).get("role_mapping", {})
     role = role_mapping.get("default_role", "member")
 
     # Find or provision user
@@ -499,8 +555,18 @@ def jit_provision_user(
         sso_subject_id=sso_subject_id,
         sso_linked_at=datetime.utcnow(),
     )
-    db.add(user)
-    db.flush()  # Get user.id
+
+    try:
+        db.add(user)
+        db.flush()  # Get user.id
+    except IntegrityError:
+        db.rollback()
+        # Concurrent SSO login already created this user — link instead
+        logger.info(f"JIT provisioning race resolved — user already exists: {email}")
+        existing = _find_user_by_email(db, email)
+        if existing:
+            return link_existing_user(db, existing, org, sso_provider, sso_subject_id, role)
+        raise ValueError("User creation conflict but user not found after rollback")
 
     # Create organization membership
     member = OrganizationMember(
@@ -576,6 +642,10 @@ def validate_sso_config(config: dict) -> list[str]:
     allowed_domains = config.get("allowed_domains", [])
     if not allowed_domains:
         errors.append("At least one allowed email domain is required")
+    else:
+        for domain in allowed_domains:
+            if not _DOMAIN_RE.match(domain):
+                errors.append(f"Invalid domain format: '{domain}'. Expected format: example.com")
 
     if provider_type == "saml":
         saml = config.get("saml", {})
@@ -592,8 +662,14 @@ def validate_sso_config(config: dict) -> list[str]:
             errors.append("OIDC: client_id is required")
         if not oidc.get("client_secret_encrypted") and not oidc.get("client_secret"):
             errors.append("OIDC: client_secret is required")
-        if not oidc.get("discovery_url"):
+        discovery_url = oidc.get("discovery_url", "")
+        if not discovery_url:
             errors.append("OIDC: discovery_url is required")
+        else:
+            try:
+                _validate_discovery_url(discovery_url)
+            except ValueError as e:
+                errors.append(f"OIDC: {e}")
 
     return errors
 

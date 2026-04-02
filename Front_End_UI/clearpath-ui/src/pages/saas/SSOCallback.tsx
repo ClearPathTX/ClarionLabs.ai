@@ -48,10 +48,12 @@ export const SSOCallback = () => {
           const profile = await saasApi.getProfile()
           localStorage.setItem('saas_user', JSON.stringify(profile))
         } catch {
-          // If profile fetch fails, store minimal user info
-          if (userId) {
-            localStorage.setItem('saas_user', JSON.stringify({ user_id: userId }))
-          }
+          // Profile fetch failed — clean up partial auth state and show error
+          localStorage.removeItem('saas_token')
+          localStorage.removeItem('saas_refresh_token')
+          localStorage.removeItem('is_saas_user')
+          setError('SSO login succeeded but failed to load your profile. Please try again.')
+          return
         }
 
         // Clean up the URL fragment (security: don't leave tokens in URL)
