@@ -432,14 +432,25 @@ class ClaudeService:
                         logger.info(f"Executing {len(tool_use_blocks)} tool(s): "
                                     f"{tool_names}")
 
-                        # Yield tool execution events for SSE
+                        # Yield "fetching" events BEFORE execution so frontend shows progress
+                        parallel = len(tool_use_blocks) > 1
                         for name in tool_names:
                             yield {
                                 "type": "tool_executed",
                                 "tool": name,
+                                "status": "fetching",
+                                "parallel": parallel,
                             }
 
                         tool_results = await tool_executor(tool_use_blocks)
+
+                        # Yield "done" events AFTER execution completes
+                        for name in tool_names:
+                            yield {
+                                "type": "tool_executed",
+                                "tool": name,
+                                "status": "done",
+                            }
 
                         # Append to conversation
                         messages.append({"role": "assistant",

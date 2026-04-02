@@ -60,7 +60,7 @@ const PLAN_FEATURES = [
   'Unlimited facilities',
   'Unlimited team members',
   'All platform connections',
-  'AI Marketing Analyst',
+  'Clarion AI Analyst',
   'CRM & Auto Dialer',
   'Real-time data sync',
   'Marketing analytics dashboard',

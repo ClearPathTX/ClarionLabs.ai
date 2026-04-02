@@ -100,7 +100,7 @@ const TIMEZONES = [
 
 const PLAN_FEATURES = [
   'Unlimited ad accounts', 'Unlimited facilities', 'Unlimited team members',
-  'All platform connections', 'AI Marketing Analyst', 'CRM & Auto Dialer',
+  'All platform connections', 'Clarion AI Analyst', 'CRM & Auto Dialer',
   'Real-time data sync', 'Marketing analytics dashboard',
 ]
 

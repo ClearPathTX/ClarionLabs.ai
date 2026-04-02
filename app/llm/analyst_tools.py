@@ -14,6 +14,8 @@ from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.llm.facility_registry import FacilityRegistry, Platform
+from app.models.sqlalchemy_models import OrganizationSalesforceLead
+from app.constants.salesforce_mapping import SYNTH_FUNNEL_STAGES
 
 
 # ---------------------------------------------------------------------------
@@ -26,8 +28,9 @@ ANALYST_TOOL_DEFINITIONS: List[Dict[str, Any]] = [
         "description": (
             "Fetch Google Ads performance data for a facility including campaigns, "
             "keywords, search terms, call tracking, conversion actions/goals "
-            "(e.g. Approved VOB, Admits), CRM leads, geographic breakdowns, "
-            "and Salesforce data. Always specify a date range."
+            "(e.g. Approved VOB, Admits), CRM leads, and geographic breakdowns. "
+            "For Salesforce CRM funnel and pipeline data, use the dedicated "
+            "fetch_salesforce_data tool instead. Always specify a date range."
         ),
         "input_schema": {
             "type": "object",
@@ -172,6 +175,57 @@ ANALYST_TOOL_DEFINITIONS: List[Dict[str, Any]] = [
             "properties": {},
         },
     },
+    {
+        "name": "fetch_salesforce_data",
+        "description": (
+            "Fetch Salesforce CRM data including the lead intake funnel "
+            "(new, pending_vob, viable_vob, pitched, admitted), opportunity "
+            "pipeline, lead source group breakdowns (Google Ads, Meta Ads, "
+            "Other), conversion rates, and lifecycle analysis. This is "
+            "independent of ad platform data — use this for any question about "
+            "CRM leads, pipeline, admissions funnel, lead sources, or "
+            "Salesforce data. For ad spend/clicks/keywords, use the platform-"
+            "specific tools instead."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "start_date": {
+                    "type": "string",
+                    "description": "Start date in YYYY-MM-DD format.",
+                },
+                "end_date": {
+                    "type": "string",
+                    "description": "End date in YYYY-MM-DD format.",
+                },
+                "data_sections": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": (
+                        "Which data sections to include. Options: 'funnel', "
+                        "'source_breakdown', 'leads', 'opportunities', "
+                        "'campaigns', 'pipeline', 'lifecycle', 'owners'. "
+                        "Defaults to ['funnel', 'source_breakdown']. "
+                        "Use 'funnel' for the 6-stage intake funnel with "
+                        "conversion rates. Use 'source_breakdown' to see how "
+                        "leads from each source group (Google Ads, Meta Ads, "
+                        "Other) progress through the funnel. Use 'owners' for "
+                        "per-owner lead performance with admit rates."
+                    ),
+                },
+                "source_group_filter": {
+                    "type": "string",
+                    "description": (
+                        "Filter to a specific lead source group: 'google_ads', "
+                        "'meta_ads', 'other', or a custom group name. "
+                        "Omit to see all sources. Use this when the user asks "
+                        "about leads from a specific ad platform."
+                    ),
+                },
+            },
+            "required": ["start_date", "end_date"],
+        },
+    },
 ]
 
 
@@ -217,6 +271,8 @@ class AnalystToolExecutor:
         self._meta_fetcher = None
         self._ga4_fetcher = None
         self._rag_service = None
+        self._sf_context = None
+        self._parallel_max_chars: Optional[int] = None  # Set during parallel execution
 
     @property
     def google_fetcher(self):
@@ -252,9 +308,19 @@ class AnalystToolExecutor:
             self._rag_service = RAGService()
         return self._rag_service
 
+    @property
+    def sf_context(self):
+        if self._sf_context is None:
+            from app.services.sf_mapping_context import OrgSFContext
+            self._sf_context = OrgSFContext(self.db, self.organization_id)
+        return self._sf_context
+
     async def execute(self, tool_use_blocks: List) -> List[Dict[str, Any]]:
         """
         Execute tool calls and return tool_result content blocks.
+
+        When multiple tools are requested in one round, executes them
+        in parallel using asyncio.gather for significantly faster response.
 
         Args:
             tool_use_blocks: List of tool_use content blocks from Claude's response.
@@ -262,34 +328,62 @@ class AnalystToolExecutor:
         Returns:
             List of tool_result dicts ready for the Anthropic messages API.
         """
-        results = []
-        for block in tool_use_blocks:
-            tool_name = block.name
-            tool_input = block.input
-            tool_id = block.id
+        import asyncio
 
+        if len(tool_use_blocks) == 1:
+            # Single tool — no parallelization overhead needed
+            block = tool_use_blocks[0]
             logger.info(
-                f"Executing tool '{tool_name}' for org={self.organization_id} "
+                f"Executing tool '{block.name}' for org={self.organization_id} "
                 f"user={self.user_id}"
             )
-
             try:
-                result_content = await self._execute_one(tool_name, tool_input)
-                results.append({
+                result_content = await self._execute_one(block.name, block.input)
+                return [{
                     "type": "tool_result",
-                    "tool_use_id": tool_id,
+                    "tool_use_id": block.id,
                     "content": result_content,
-                })
+                }]
             except Exception as e:
-                logger.error(f"Tool '{tool_name}' failed: {e}")
-                results.append({
+                logger.error(f"Tool '{block.name}' failed: {e}")
+                return [{
                     "type": "tool_result",
-                    "tool_use_id": tool_id,
-                    "content": f"Error executing {tool_name}: {str(e)}",
+                    "tool_use_id": block.id,
+                    "content": f"Error executing {block.name}: {str(e)}",
                     "is_error": True,
-                })
+                }]
 
-        return results
+        # Multiple tools — execute in parallel with reduced data budget per tool
+        tool_names = [b.name for b in tool_use_blocks]
+        num_tools = len(tool_use_blocks)
+        logger.info(
+            f"Executing {num_tools} tools in parallel: {tool_names} "
+            f"for org={self.organization_id} user={self.user_id}"
+        )
+
+        # Set per-tool char limit so total stays under ~200K chars
+        self._parallel_max_chars = max(30_000, 200_000 // num_tools)
+
+        async def _run_one(block):
+            try:
+                result_content = await self._execute_one(block.name, block.input)
+                return {
+                    "type": "tool_result",
+                    "tool_use_id": block.id,
+                    "content": result_content,
+                }
+            except Exception as e:
+                logger.error(f"Tool '{block.name}' failed: {e}")
+                return {
+                    "type": "tool_result",
+                    "tool_use_id": block.id,
+                    "content": f"Error executing {block.name}: {str(e)}",
+                    "is_error": True,
+                }
+
+        results = await asyncio.gather(*[_run_one(b) for b in tool_use_blocks])
+        self._parallel_max_chars = None
+        return list(results)
 
     async def _execute_one(self, name: str, params: Dict[str, Any]) -> str:
         """Route to the appropriate tool handler and return result as string."""
@@ -299,6 +393,7 @@ class AnalystToolExecutor:
             "fetch_ga4_website_data": self._handle_ga4,
             "search_call_notes": self._handle_call_notes,
             "get_available_ad_accounts": self._handle_get_ad_accounts,
+            "fetch_salesforce_data": self._handle_salesforce,
         }
 
         handler = handlers.get(name)
@@ -360,7 +455,7 @@ class AnalystToolExecutor:
             "summary": summary,
         })
 
-        return _format_data_for_claude(data, "Google Ads")
+        return _format_data_for_claude(data, "Google Ads", max_chars=self._parallel_max_chars or 200_000)
 
     async def _handle_meta_ads(self, params: Dict[str, Any]) -> str:
         """Fetch Meta Ads data with org-scoping."""
@@ -408,7 +503,7 @@ class AnalystToolExecutor:
             "summary": summary,
         })
 
-        return _format_data_for_claude(data, "Meta Ads")
+        return _format_data_for_claude(data, "Meta Ads", max_chars=self._parallel_max_chars or 200_000)
 
     async def _handle_ga4(self, params: Dict[str, Any]) -> str:
         """Fetch GA4 website data with org-scoping."""
@@ -440,7 +535,7 @@ class AnalystToolExecutor:
             "date_range": {"start": str(start_date), "end": str(end_date)},
         })
 
-        return _format_data_for_claude(data, "GA4 Website")
+        return _format_data_for_claude(data, "GA4 Website", max_chars=self._parallel_max_chars or 200_000)
 
     async def _handle_call_notes(self, params: Dict[str, Any]) -> str:
         """Search call notes with org-scoping."""
@@ -505,7 +600,152 @@ class AnalystToolExecutor:
 
         return "\n".join(lines)
 
+    async def _handle_salesforce(self, params: Dict[str, Any]) -> str:
+        """Fetch Salesforce CRM data with org-specific mapping awareness."""
+        start_date = _parse_date(params["start_date"])
+        end_date = _parse_date(params["end_date"])
+        data_sections = params.get("data_sections", ["funnel", "source_breakdown"])
+        source_group_filter = params.get("source_group_filter")
+
+        # Check if org has Salesforce data
+        has_sf = self.db.query(
+            self.db.query(OrganizationSalesforceLead.id)
+            .filter(OrganizationSalesforceLead.organization_id == self.organization_id)
+            .exists()
+        ).scalar()
+
+        if not has_sf:
+            return (
+                "No Salesforce data is connected for this organization. "
+                "Salesforce must be connected and synced before CRM data is available."
+            )
+
+        ctx = self.sf_context
+        data: Dict[str, Any] = {}
+
+        # Metadata: org's configured mappings (so Claude understands the org's setup)
+        data["org_config"] = {
+            "source_groups": ctx.source_groups,
+            "funnel_stages": [
+                {"key": k, "label": v["label"], "description": v.get("description", "")}
+                for k, v in SYNTH_FUNNEL_STAGES.items()
+            ],
+            "stage_mappings": {
+                "lead_stages": {
+                    sf_value: funnel_stage
+                    for sf_value, funnel_stage in ctx.lead_value_to_funnel.items()
+                },
+                "opp_stages": {
+                    sf_value: funnel_stage
+                    for sf_value, funnel_stage in ctx.opp_value_to_funnel.items()
+                },
+            },
+            "source_mappings": {
+                raw_value: {
+                    "group": group_name,
+                    "label": ctx.source_group_labels.get(group_name, group_name),
+                }
+                for raw_value, group_name in ctx.source_value_to_group.items()
+            },
+        }
+
+        if "funnel" in data_sections:
+            data["funnel"] = await self.google_fetcher.fetch_salesforce_funnel(
+                sf_context=ctx, start_date=start_date, end_date=end_date,
+            )
+
+        if "source_breakdown" in data_sections:
+            data["source_breakdown"] = await self.google_fetcher.fetch_salesforce_source_breakdown(
+                sf_context=ctx, start_date=start_date, end_date=end_date,
+                source_group_filter=source_group_filter,
+            )
+
+        if "leads" in data_sections:
+            data["leads"] = await self.google_fetcher.fetch_salesforce_leads(
+                start_date=start_date, end_date=end_date, sf_context=ctx,
+            )
+
+        if "opportunities" in data_sections:
+            data["opportunities"] = await self.google_fetcher.fetch_salesforce_opportunities(
+                start_date=start_date, end_date=end_date, sf_context=ctx,
+            )
+
+        if "campaigns" in data_sections:
+            data["campaigns"] = await self.google_fetcher.fetch_salesforce_campaigns(
+                start_date=start_date, end_date=end_date,
+            )
+
+        if "pipeline" in data_sections:
+            data["pipeline"] = await self.google_fetcher.fetch_salesforce_pipeline_summary()
+
+        if "lifecycle" in data_sections:
+            data["lifecycle"] = await self.google_fetcher.fetch_lead_lifecycle(
+                start_date=start_date, end_date=end_date,
+            )
+
+        if "owners" in data_sections:
+            data["owners"] = await self._fetch_owner_performance(
+                ctx, start_date, end_date, source_group_filter,
+            )
+
+        self.fetched_summaries.append({
+            "tool": "fetch_salesforce_data",
+            "platform": "salesforce",
+            "date_range": {"start": str(start_date), "end": str(end_date)},
+            "sections": data_sections,
+        })
+
+        return _format_data_for_claude(data, "Salesforce CRM", max_chars=self._parallel_max_chars or 200_000)
+
     # ----- Helpers -----
+
+    async def _fetch_owner_performance(
+        self, ctx, start_date, end_date, source_group_filter=None,
+    ) -> Dict[str, Any]:
+        """Fetch per-owner lead performance with funnel-mapped admit rates."""
+        from collections import defaultdict
+        from app.services.sf_mapping_context import apply_cumulative_funnel
+
+        query = self.db.query(OrganizationSalesforceLead).filter(
+            OrganizationSalesforceLead.organization_id == self.organization_id,
+            OrganizationSalesforceLead.created_date >= start_date,
+            OrganizationSalesforceLead.created_date < end_date + timedelta(days=1),
+            OrganizationSalesforceLead.is_deleted == False,  # noqa: E712
+        )
+        if source_group_filter:
+            source_vals = ctx.get_source_values_for_group(source_group_filter)
+            if source_vals:
+                query = query.filter(OrganizationSalesforceLead.lead_source.in_(source_vals))
+
+        leads = query.all()
+
+        owner_funnel = defaultdict(lambda: {k: 0 for k in SYNTH_FUNNEL_STAGES})
+        owner_totals = defaultdict(int)
+
+        for lead in leads:
+            owner = lead.owner_name or "Unassigned"
+            owner_totals[owner] += 1
+            fs = ctx.lead_value_to_funnel.get(lead.status) or ctx.lead_value_to_funnel.get(lead.stage_status)
+            if fs and fs != "new":
+                owner_funnel[owner][fs] += 1
+
+        _div = lambda n, d: round(n / d * 100, 2) if d else 0.0
+        result = []
+        for owner in sorted(owner_totals, key=lambda o: owner_totals[o], reverse=True)[:15]:
+            funnel = owner_funnel[owner]
+            funnel["new"] = owner_totals[owner]
+            apply_cumulative_funnel(funnel)
+            result.append({
+                "owner_name": owner,
+                "total_leads": owner_totals[owner],
+                "admitted": funnel.get("admitted", 0),
+                "admit_rate": _div(funnel.get("admitted", 0), owner_totals[owner]),
+                "pending_vob": funnel.get("pending_vob", 0),
+                "viable_vob": funnel.get("viable_vob", 0),
+                "pitched": funnel.get("pitched", 0),
+            })
+
+        return {"owners": result, "total_owners": len(owner_totals)}
 
     def _get_org_google_customer_ids(self) -> Optional[List[str]]:
         """Get all Google Ads customer IDs for this org."""
@@ -540,12 +780,13 @@ def _parse_date(date_str: str) -> date:
         return date.today()
 
 
-def _format_data_for_claude(data: Dict[str, Any], platform_label: str) -> str:
+def _format_data_for_claude(data: Dict[str, Any], platform_label: str, max_chars: int = 200_000) -> str:
     """
     Format fetched data as a readable string for Claude.
 
     Converts the dict to a structured text representation that fits
-    within reasonable context window limits.
+    within reasonable context window limits. max_chars is reduced
+    during parallel multi-tool execution.
     """
     if not data:
         return f"No {platform_label} data found for the specified date range."
@@ -553,8 +794,6 @@ def _format_data_for_claude(data: Dict[str, Any], platform_label: str) -> str:
     # Use JSON with size limit for structured data
     try:
         text = json.dumps(data, indent=2, default=str)
-        # Truncate if too large (keep ~200K chars ≈ ~50K tokens)
-        max_chars = 200_000
         if len(text) > max_chars:
             text = text[:max_chars] + "\n\n... [data truncated for size]"
         return f"## {platform_label} Data\n\n```json\n{text}\n```"

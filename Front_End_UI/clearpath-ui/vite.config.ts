@@ -30,6 +30,7 @@ export default defineConfig({
       '/auth': proxyConfig,
       '/analytics': proxyConfig,
       '/llm': proxyConfig,
+      '/analyst': proxyConfig,
       '/conversations': proxyConfig,
       '/notifications': proxyConfig,
       '/call-analysis': proxyConfig,
