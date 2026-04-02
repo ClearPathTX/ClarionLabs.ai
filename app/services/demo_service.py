@@ -44,7 +44,6 @@ from app.models.sqlalchemy_models import (
 )
 from app.services.organization_service import initialize_organization_settings
 
-
 # =============================================================================
 # Demo Constants
 # =============================================================================

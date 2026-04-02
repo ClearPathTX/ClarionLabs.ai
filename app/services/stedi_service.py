@@ -21,6 +21,7 @@ import asyncio
 from datetime import datetime, date
 from typing import Optional, Dict, Any, List, Tuple
 from loguru import logger
+from app.services.insurance_normalizer import normalize_insurance
 
 
 class StediService:
@@ -341,7 +342,7 @@ class StediService:
     def build_eligibility_request(
         self,
         payer_id: str,
-        member_id: str,
+        member_id: Optional[str],
         first_name: str,
         last_name: str,
         date_of_birth: date,
@@ -362,6 +363,8 @@ class StediService:
         procedure_codes: Optional[List[str]] = None,
         # New: Custom trace number for tracking
         trace_number: Optional[str] = None,
+        # Group/employer number (separate from individual member ID)
+        group_number: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Build a Stedi eligibility request payload.
@@ -396,26 +399,33 @@ class StediService:
         facility_npi = provider_npi or self.default_provider_npi
 
         # Build provider section
+        # providerCode is a role code (BI=Billing, AT=Attending) — NOT the NUCC taxonomy.
+        # Taxonomy codes (e.g. 324500000X) are irrelevant to 270 eligibility requests.
         provider_info = {
             "organizationName": facility_name,
             "npi": facility_npi,
+            "providerCode": "BI",  # Billing provider — standard for facility eligibility checks
         }
 
-        # Add taxonomy if provided (helps with network status accuracy)
-        if provider_taxonomy:
-            provider_info["providerCode"] = provider_taxonomy
+        # Build subscriber — only include memberId if we actually have one.
+        # When only a group number is available, payers can look up the subscriber
+        # by lastName + DOB + groupNumber and return the real member ID in the 271.
+        subscriber: Dict[str, Any] = {
+            "firstName": first_name.upper(),
+            "lastName": last_name.upper(),
+            "dateOfBirth": self._format_date(date_of_birth),
+        }
+        if member_id:
+            subscriber["memberId"] = member_id
+        if group_number:
+            subscriber["groupNumber"] = group_number
 
         # Build request
         request = {
             "controlNumber": self._generate_control_number(),
             "tradingPartnerServiceId": payer_id,
             "provider": provider_info,
-            "subscriber": {
-                "memberId": member_id,
-                "firstName": first_name.upper(),
-                "lastName": last_name.upper(),
-                "dateOfBirth": self._format_date(date_of_birth),
-            },
+            "subscriber": subscriber,
         }
 
         # Add custom trace number if provided (for tracking)
@@ -473,7 +483,7 @@ class StediService:
     async def check_eligibility(
         self,
         payer_id: str,
-        member_id: str,
+        member_id: Optional[str],
         first_name: str,
         last_name: str,
         date_of_birth: date,
@@ -495,6 +505,8 @@ class StediService:
         max_retries: int = 3,
         retry_delay: float = 1.0,
         trace_number: Optional[str] = None,
+        # Group/employer number (separate from individual member ID)
+        group_number: Optional[str] = None,
     ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         """
         Perform an eligibility check via Stedi API with retry logic.
@@ -547,9 +559,10 @@ class StediService:
             diagnosis_codes=diagnosis_codes,
             procedure_codes=procedure_codes,
             trace_number=trace_number,
+            group_number=group_number,
         )
 
-        logger.info(f"Stedi eligibility check: payer={payer_id}, member={member_id}")
+        logger.info(f"Stedi eligibility check: payer={payer_id}, member={member_id or '(group lookup)'}")
         logger.debug(f"Request payload: {request_payload}")
 
         last_error = None
@@ -897,7 +910,12 @@ class StediService:
         # =================================================================
         payer = response.get("payer", {})
         if payer:
-            parsed["payer_name_from_response"] = payer.get("name")
+            raw_payer_name = payer.get("name")
+            if raw_payer_name:
+                normalized = normalize_insurance(raw_payer_name)
+                parsed["payer_name_from_response"] = normalized.canonical_name or raw_payer_name
+            else:
+                parsed["payer_name_from_response"] = raw_payer_name
             parsed["payer_id_from_response"] = payer.get("payerId")
 
             # Contact info - can be array or dict with 'contacts' key

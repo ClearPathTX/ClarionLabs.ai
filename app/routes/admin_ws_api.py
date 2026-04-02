@@ -490,6 +490,87 @@ async def broadcast_call_transferred_to_rep(
     admin_manager = AdminWebSocketManager.get_instance()
     await admin_manager.broadcast(message_payload)
 
+    # Publish to Redis pub/sub for cross-instance delivery.
+    # With multiple ECS instances behind a load balancer, the rep's WebSocket
+    # may be connected to a different instance than the one handling the webhook.
+    try:
+        from app.services.dialer_redis_store import get_dialer_store
+        from app.services.auto_dialer_service import INSTANCE_ID
+        store = get_dialer_store()
+        store.publish_event('call_transferred', message_payload, source_instance=INSTANCE_ID)
+    except Exception as e:
+        logger.warning(f"[PUBSUB] Failed to publish call_transferred: {e}")
+
+
+# Helper function for broadcasting call dialing events to specific rep
+async def broadcast_call_dialing_to_rep(
+    rep_id: int,
+    call_sid: str,
+    lead_name: Optional[str],
+    lead_phone: str,
+    facility_name: Optional[str],
+):
+    """
+    Broadcast call_dialing event to a specific rep when a call is placed.
+
+    Enables the frontend to show the dialing banner immediately without
+    waiting for the next polling cycle.
+    """
+    message_payload = {
+        'type': 'call_dialing',
+        'timestamp': datetime.utcnow().isoformat(),
+        'rep_id': rep_id,
+        'call_sid': call_sid,
+        'lead_name': lead_name,
+        'lead_phone': lead_phone,
+        'facility_name': facility_name,
+    }
+
+    manager = RepWebSocketManager.get_instance()
+    await manager.send_to_rep(rep_id, message_payload)
+
+    # Publish to Redis pub/sub for cross-instance delivery
+    try:
+        from app.services.dialer_redis_store import get_dialer_store
+        from app.services.auto_dialer_service import INSTANCE_ID
+        store = get_dialer_store()
+        store.publish_event('call_dialing', message_payload, source_instance=INSTANCE_ID)
+    except Exception as e:
+        logger.warning(f"[PUBSUB] Failed to publish call_dialing: {e}")
+
+
+# Helper function for broadcasting call ended events to specific rep
+async def broadcast_call_ended_to_rep(rep_id: int, call_sid: str, reason: Optional[str] = None):
+    """
+    Broadcast call_ended event to a specific rep when a call completes.
+
+    Enables the frontend claim modal to detect call-end instantly
+    instead of waiting for the next polling cycle.
+
+    Args:
+        reason: Optional human-readable disconnect reason (e.g., "Lead hung up")
+    """
+    message_payload = {
+        'type': 'call_ended',
+        'timestamp': datetime.utcnow().isoformat(),
+        'rep_id': rep_id,
+        'call_sid': call_sid,
+    }
+    if reason:
+        message_payload['reason'] = reason
+
+    manager = RepWebSocketManager.get_instance()
+    await manager.send_to_rep(rep_id, message_payload)
+
+    # Publish to Redis pub/sub for cross-instance delivery
+    try:
+        from app.services.dialer_redis_store import get_dialer_store
+        from app.services.auto_dialer_service import INSTANCE_ID
+        store = get_dialer_store()
+        store.publish_event('call_ended', message_payload, source_instance=INSTANCE_ID)
+    except Exception as e:
+        logger.warning(f"[PUBSUB] Failed to publish call_ended: {e}")
+
 
 # Helper function for broadcasting from auto_dialer_service
 async def broadcast_to_admins(message: Dict[str, Any]):
@@ -652,8 +733,17 @@ async def start_redis_pubsub_listener():
                         await _handle_remote_dialer_command(event_data)
                         continue
 
-                    # Forward to local WebSocket clients
+                    # Forward rep-targeted events (call_transferred, call_dialing)
+                    # to RepWebSocketManager so reps on this instance receive them.
+                    # This is critical for cross-instance delivery: the webhook may
+                    # be handled by instance A, but the rep's WS is on instance B.
+                    if event_type in ('call_transferred', 'call_dialing', 'call_ended'):
+                        rep_id = event_data.get('rep_id')
+                        if rep_id:
+                            rep_manager = RepWebSocketManager.get_instance()
+                            await rep_manager.send_to_rep(rep_id, event_data)
 
+                    # Forward to local admin WebSocket clients
                     admin_manager = AdminWebSocketManager.get_instance()
                     await admin_manager.broadcast({
                         'type': event_type,

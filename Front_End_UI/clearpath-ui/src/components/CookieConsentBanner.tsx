@@ -38,6 +38,7 @@ function saveConsent(consent: CookieConsent) {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
       // Include auth token if available (works for both auth states)
       ...(localStorage.getItem('saas_token')
         ? { Authorization: `Bearer ${localStorage.getItem('saas_token')}` }

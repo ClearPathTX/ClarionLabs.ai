@@ -1793,6 +1793,145 @@ class SaaSApiService {
     })
     if (!response.ok) throw new Error('Failed to delete SSO config')
   }
+
+  // ===========================================================================
+  // Salesforce Field & Stage Mapping
+  // ===========================================================================
+
+  async getSalesforceFields(objectName: string = 'Lead'): Promise<SalesforceFieldsResponse> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/salesforce-mapping/fields?object_name=${encodeURIComponent(objectName)}`
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to fetch Salesforce fields' }))
+      throw new Error(error.detail || 'Failed to fetch fields')
+    }
+    return response.json()
+  }
+
+  async saveSalesforceFieldMappings(
+    mappings: Array<{ field_id: number; mapped_to_standard: string }>,
+    sameAsPhone: boolean = false,
+  ): Promise<void> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/salesforce-mapping/field-mappings`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ mappings, same_as_phone: sameAsPhone }),
+      }
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to save field mappings' }))
+      throw new Error(error.detail || 'Failed to save mappings')
+    }
+  }
+
+  async getSalesforcePicklistValues(fieldId: number): Promise<PicklistValuesResponse> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/salesforce-mapping/picklist-values?field_id=${fieldId}`
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to fetch picklist values' }))
+      throw new Error(error.detail || 'Failed to fetch picklist values')
+    }
+    return response.json()
+  }
+
+  async saveSalesforceStageMappings(
+    sourceFieldId: number,
+    mappings: Array<{ source_value: string; standard_stage: string }>,
+  ): Promise<void> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/salesforce-mapping/stage-mappings`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ source_field_id: sourceFieldId, mappings }),
+      }
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to save stage mappings' }))
+      throw new Error(error.detail || 'Failed to save stage mappings')
+    }
+  }
+
+  async getSalesforceMappingStatus(): Promise<SalesforceMappingStatusResponse> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/salesforce-mapping/status`
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to fetch mapping status' }))
+      throw new Error(error.detail || 'Failed to fetch status')
+    }
+    return response.json()
+  }
+
+  async completeSalesforceMapping(): Promise<{ status: string; completed_at: string; message: string }> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/salesforce-mapping/complete`,
+      { method: 'POST' }
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to complete mapping' }))
+      throw new Error(error.detail || 'Failed to complete mapping')
+    }
+    return response.json()
+  }
+
+  async getLeadSourceGroups(): Promise<LeadSourceGroup[]> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/salesforce-mapping/lead-source-groups`
+    )
+    if (!response.ok) throw new Error('Failed to fetch lead source groups')
+    return response.json()
+  }
+
+  async getLeadSourceValues(): Promise<{ values: LeadSourceValue[] }> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/salesforce-mapping/lead-source-values`
+    )
+    if (!response.ok) throw new Error('Failed to fetch lead source values')
+    return response.json()
+  }
+
+  async saveLeadSourceMappings(
+    sourceFieldId: number,
+    mappings: Array<{ source_value: string; group_name: string; group_label: string }>
+  ): Promise<void> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/salesforce-mapping/lead-source-mappings`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source_field_id: sourceFieldId, mappings }),
+      }
+    )
+    if (!response.ok) throw new Error('Failed to save lead source mappings')
+  }
+
+  async createLeadSourceGroup(
+    groupName: string,
+    groupLabel: string
+  ): Promise<{ status: string; group: LeadSourceGroup }> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/salesforce-mapping/lead-source-groups`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ group_name: groupName, group_label: groupLabel }),
+      }
+    )
+    if (!response.ok) throw new Error('Failed to create lead source group')
+    return response.json()
+  }
+
+  async deleteLeadSourceGroup(groupName: string): Promise<{ status: string; deleted_mappings: number }> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/salesforce-mapping/lead-source-groups/${encodeURIComponent(groupName)}`,
+      { method: 'DELETE' }
+    )
+    if (!response.ok) throw new Error('Failed to delete lead source group')
+    return response.json()
+  }
 }
 
 // SSO Types
@@ -1837,6 +1976,101 @@ export interface SSOConfigUpdate {
     discovery_url?: string
     scopes?: string[]
   }
+}
+
+// ---------------------------------------------------------------------------
+// Salesforce Mapping Types
+// ---------------------------------------------------------------------------
+
+export interface SalesforceFieldOut {
+  id: number
+  field_api_name: string
+  field_label: string | null
+  field_type: string | null
+  field_length: number | null
+  is_custom: boolean
+  is_required: boolean
+  picklist_values: Array<{ value: string; label?: string; active?: boolean }> | null
+  mapped_to_standard: string | null
+  is_auto_mapped: boolean
+  mapping_confidence: number | null
+}
+
+export interface StandardConcept {
+  key: string
+  label: string
+  description: string
+  required: boolean
+  expected_field_types: string[]
+  category: string
+}
+
+export interface CurrentMapping {
+  concept: string
+  field_id: number
+  field_api_name: string
+  field_label: string | null
+  is_auto_mapped: boolean
+  mapping_confidence: number | null
+}
+
+export interface SalesforceFieldsResponse {
+  object_name: string
+  fields: SalesforceFieldOut[]
+  standard_concepts: StandardConcept[]
+  current_mappings: CurrentMapping[]
+  mapping_complete: boolean
+  missing_required: string[]
+}
+
+export interface PicklistValueOut {
+  value: string
+  label: string | null
+  is_active: boolean
+  mapped_to: string | null
+}
+
+export interface StandardStageInfo {
+  label: string
+  color: string
+  order: number
+}
+
+export interface PicklistValuesResponse {
+  field_id: number
+  field_api_name: string
+  field_label: string | null
+  values: PicklistValueOut[]
+  standard_stages: Record<string, StandardStageInfo>
+}
+
+export interface SalesforceMappingStatusResponse {
+  field_mapping_complete: boolean
+  stage_mapping_complete: boolean
+  completed_at: string | null
+  missing_required_fields: string[]
+  total_picklist_values: number
+  mapped_picklist_values: number
+  has_opportunity_object: boolean
+  opp_stage_field_id: number | null
+  opp_stage_mapping_complete: boolean
+  opp_total_picklist_values: number
+  opp_mapped_picklist_values: number
+  lead_source_mapping_complete: boolean
+  lead_source_total_values: number
+  lead_source_mapped_values: number
+}
+
+export interface LeadSourceGroup {
+  group_name: string
+  group_label: string
+  is_default: boolean
+  display_order: number
+}
+
+export interface LeadSourceValue {
+  value: string
+  mapped_to: { group_name: string; group_label: string } | null
 }
 
 // Export singleton instance

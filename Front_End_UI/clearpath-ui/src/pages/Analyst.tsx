@@ -55,7 +55,7 @@ interface Message {
 const WELCOME_MESSAGE: Message = {
   id: '1',
   role: 'assistant',
-  content: 'Hello! I\'m your AI Marketing Analyst powered by Claude. I can analyze your campaign data across **Google Ads** and **Meta (Facebook/Instagram) Ads**.\n\n**NEW: Meta Ads Analysis**\nI can now analyze your Facebook and Instagram ad performance including CPL, demographics, and creative effectiveness!\n\n**Cross-Platform Comparison**\nCompare Google vs Meta performance with attribution-aware insights.\n\n**Tip:** Mention the platform or campaign name in your query.\n\nTry asking:\n• "How are my Facebook ads performing for Forward Recovery?"\n• "Compare Meta vs Google for Forward Recovery"\n• "What\'s our CPL on Instagram this month?"\n• "Forward Recovery cost nov 3-7" (Google Ads)\n• "Which keywords are wasting money with no calls?"\n• "What\'s the admission rate for last month?"',
+  content: 'Hello! I\'m your Clarion powered by Claude. I can analyze your campaign data across **Google Ads** and **Meta (Facebook/Instagram) Ads**.\n\n**NEW: Meta Ads Analysis**\nI can now analyze your Facebook and Instagram ad performance including CPL, demographics, and creative effectiveness!\n\n**Cross-Platform Comparison**\nCompare Google vs Meta performance with attribution-aware insights.\n\n**Tip:** Mention the platform or campaign name in your query.\n\nTry asking:\n• "How are my Facebook ads performing for Forward Recovery?"\n• "Compare Meta vs Google for Forward Recovery"\n• "What\'s our CPL on Instagram this month?"\n• "Forward Recovery cost nov 3-7" (Google Ads)\n• "Which keywords are wasting money with no calls?"\n• "What\'s the admission rate for last month?"',
   timestamp: new Date(),
 }
 
@@ -63,7 +63,7 @@ const WELCOME_MESSAGE: Message = {
 const MEDIA_GENERATOR_WELCOME_MESSAGE: Message = {
   id: '1',
   role: 'assistant',
-  content: 'Hello! I\'m your AI Marketing Analyst powered by Claude. I can analyze your **Meta (Facebook/Instagram) Ads** data.\n\n**Meta Ads Analysis**\nI can analyze your Facebook and Instagram ad performance including:\n• Cost per Lead (CPL)\n• Demographics breakdown\n• Creative effectiveness\n• Campaign performance trends\n\n**Tip:** Mention the campaign or facility name in your query for more specific insights.\n\nTry asking:\n• "How are my Facebook ads performing?"\n• "What\'s our CPL on Instagram this month?"\n• "Show me demographic breakdown for Meta ads"\n• "Which Meta campaigns have the best performance?"',
+  content: 'Hello! I\'m your Clarion powered by Claude. I can analyze your **Meta (Facebook/Instagram) Ads** data.\n\n**Meta Ads Analysis**\nI can analyze your Facebook and Instagram ad performance including:\n• Cost per Lead (CPL)\n• Demographics breakdown\n• Creative effectiveness\n• Campaign performance trends\n\n**Tip:** Mention the campaign or facility name in your query for more specific insights.\n\nTry asking:\n• "How are my Facebook ads performing?"\n• "What\'s our CPL on Instagram this month?"\n• "Show me demographic breakdown for Meta ads"\n• "Which Meta campaigns have the best performance?"',
   timestamp: new Date(),
 }
 
@@ -785,12 +785,32 @@ export const Analyst = () => {
             conversation_id: currentConversationId || undefined,
           },
           {
-            onToolCall: (toolName) => {
+            onToolCall: (toolName, status, parallel) => {
               // Show a status indicator while tools execute
-              const toolLabel = toolName.replace(/_/g, ' ').replace('fetch ', '')
-              setMessages(prev => prev.map(m =>
-                m.id === streamId ? { ...m, content: `Analyzing ${toolLabel} data...` } : m
-              ))
+              const toolLabels: Record<string, string> = {
+                fetch_google_ads_data: 'Google Ads',
+                fetch_meta_ads_data: 'Meta Ads',
+                fetch_salesforce_data: 'Salesforce CRM',
+                fetch_ga4_website_data: 'GA4 Website',
+                search_call_notes: 'Call Notes',
+                get_available_ad_accounts: 'Ad Accounts',
+              }
+              const label = toolLabels[toolName] || toolName.replace(/_/g, ' ').replace('fetch ', '')
+              if (status === 'fetching') {
+                setMessages(prev => prev.map(m => {
+                  if (m.id !== streamId) return m
+                  // Append to existing fetching message if parallel
+                  const existing = m.content || ''
+                  if (parallel && existing.startsWith('Fetching')) {
+                    return { ...m, content: `${existing.replace('...', '')}, ${label}...` }
+                  }
+                  return { ...m, content: `Fetching ${label} data...` }
+                }))
+              } else if (status === 'done') {
+                setMessages(prev => prev.map(m =>
+                  m.id === streamId ? { ...m, content: 'Analyzing results...' } : m
+                ))
+              }
             },
             onDataSummary: (data) => {
               streamDataSummary = data
@@ -1204,7 +1224,7 @@ export const Analyst = () => {
       .filter(msg => msg.id !== '1')
       .map(msg => {
         const timestamp = msg.timestamp.toLocaleString()
-        const role = msg.role === 'user' ? 'You' : 'AI Analyst'
+        const role = msg.role === 'user' ? 'You' : 'Clarion'
         return `[${timestamp}] ${role}:\n${msg.content}\n`
       })
       .join('\n')
@@ -1274,10 +1294,10 @@ export const Analyst = () => {
               <Sparkles className="w-5 h-5 text-cyan-500" />
               <div className="flex flex-col">
                 <h1 className="text-xl font-bold bg-gradient-to-r from-white via-cyan-100 to-blue-100 bg-clip-text text-transparent">
-                  AI Marketing Analyst
+                  Clarion
                 </h1>
                 <p className="text-xs text-cyan-500/70 font-medium flex items-center gap-2">
-                  <Badge variant="success" className="text-xs">Claude Powered</Badge>
+                  <Badge variant="success" className="text-xs">AI Powered</Badge>
                   {isSaving && (
                     <span className="text-gray-500 animate-pulse">Saving...</span>
                   )}
@@ -1385,7 +1405,7 @@ export const Analyst = () => {
                       <div className="flex items-center gap-2.5">
                         <div className={`w-1.5 h-1.5 rounded-full ${message.role === 'user' ? 'bg-white/80' : message.error ? 'bg-red-400' : 'bg-cyan-400 animate-pulse'}`}></div>
                         <Badge variant={message.role === 'user' ? 'default' : message.error ? 'error' : 'success'} className="text-xs font-semibold px-3 py-1">
-                          {message.role === 'user' ? 'You' : message.error ? 'Error' : 'AI Analyst'}
+                          {message.role === 'user' ? 'You' : message.error ? 'Error' : 'Clarion'}
                         </Badge>
                         <span className={`text-xs ${message.role === 'user' ? 'text-white/70' : 'text-gray-500'} font-medium`}>
                           {message.timestamp.toLocaleTimeString()}
@@ -1753,16 +1773,7 @@ export const Analyst = () => {
                 </div>
               ))}
 
-              {isTyping && (
-                <div className="flex justify-start animate-fadeIn">
-                  <div className="bg-gradient-to-br from-navy-800/90 via-navy-850/90 to-navy-900/90 border border-cyan-500/30 backdrop-blur-md shadow-xl rounded-2xl px-6 py-5">
-                    <div className="flex items-center gap-3">
-                      <div className="typing-spinner"></div>
-                      <span className="text-sm text-gray-200 font-medium">Claude is analyzing your data...</span>
-                    </div>
-                  </div>
-                </div>
-              )}
+              {/* Typing indicator removed — the message bubble handles loading state */}
               <div ref={messagesEndRef} />
             </div>
           </div>

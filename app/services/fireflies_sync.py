@@ -10,7 +10,6 @@ from sqlalchemy.orm import Session
 from app.services.fireflies_service import fireflies_service
 from app.models.sqlalchemy_models import Task, User
 
-
 logger = logging.getLogger(__name__)
 
 

@@ -20,6 +20,7 @@ from app.routes.ben.exports import router as exports_router
 from app.routes.ben.team import router as team_router
 from app.routes.ben.analytics import router as analytics_router
 from app.routes.ben.widget import router as widget_router
+from app.routes.ben.imports import router as imports_router
 
 # Create main router with /ben prefix
 router = APIRouter(prefix="/ben", tags=["B.E.N. Insurance Verification"])
@@ -32,6 +33,7 @@ router.include_router(exports_router)
 router.include_router(team_router)
 router.include_router(analytics_router)
 router.include_router(widget_router)
+router.include_router(imports_router)
 
 # Export for easy import
 __all__ = ["router"]

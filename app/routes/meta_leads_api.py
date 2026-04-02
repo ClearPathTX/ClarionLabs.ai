@@ -135,7 +135,7 @@ PAGE_FACILITY_MAP = {
 # Keys in form_responses that indicate insurance provider info
 _INSURANCE_KEY_WORDS = {'insurance', 'provider', 'carrier'}
 # Insurance values that automatically qualify a lead for the dialer queue
-_AUTO_QUEUE_INSURANCES = {'ambetter', 'oscar'}
+_AUTO_QUEUE_INSURANCES = {'oscar'}
 
 
 def has_auto_queue_insurance(form_responses: Optional[dict]) -> bool:

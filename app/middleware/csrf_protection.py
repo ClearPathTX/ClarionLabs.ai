@@ -35,12 +35,19 @@ _EXEMPT_PATH_PREFIXES = (
     "/saas/verify-email",
     "/saas/resend-verification",
     "/saas/demo-login",
+    # Public legal endpoints — cookie consent works for unauthenticated visitors
+    "/legal/cookie-consent",
     # Webhooks — called by external services, not browsers
     "/salesforce/",
     "/meta-leads-webhook/",
     "/meta-leads/webhook",
+    "/meta-leads/sync-all",
+    "/auto-dialer/webhook/",
+    "/live-coach/webhook/",
     # Mac Mini device agents — server-to-server with X-Device-Key auth, not browsers
     "/device/",
+    # Public website intake — unauthenticated form submissions from external websites
+    "/website-intake/",
     # Infrastructure
     "/health",
     "/docs",

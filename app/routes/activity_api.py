@@ -18,7 +18,6 @@ from loguru import logger
 from app.db.session import get_db
 from app.models.activity_models import UserActivity, SecurityEvent, EventSeverity, SecurityEventType
 from app.models.sqlalchemy_models import User, Conversation, Message, OrganizationMember
-
 from app.core.security import get_current_user, get_current_admin_user
 from app.services.activity_service import ActivityService
 from app.services.security_service import SecurityService

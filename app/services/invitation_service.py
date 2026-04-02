@@ -10,10 +10,11 @@ from typing import Optional
 from loguru import logger
 from sqlalchemy.orm import Session
 
+from sqlalchemy import func as sa_func
+
 from app.models.sqlalchemy_models import (
     Organization, OrganizationMember, OrganizationInvitation, User
 )
-
 
 
 INVITATION_EXPIRY_DAYS = 7
@@ -39,8 +40,7 @@ def create_invitation(
     email = email.strip().lower()
 
     # Check if already a member
-    from sqlalchemy import func as sa_func
-    existing_user = db.query(User).filter(sa_func.lower(User.email) == email.lower()).first()
+    existing_user = db.query(User).filter(sa_func.lower(User.email) == email).first()
     if existing_user:
         existing_member = db.query(OrganizationMember).filter(
             OrganizationMember.organization_id == org_id,

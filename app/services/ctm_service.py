@@ -36,6 +36,8 @@ class PendingTransfer:
     lead_state: Optional[str] # Lead's state
     facility: Optional[str]   # Facility name
     call_sid: str             # Twilio call SID
+    source: Optional[str] = None   # "dialer" for auto-dialer calls
+    rep_name: Optional[str] = None # Rep name for CTM message display
     timestamp: float = field(default_factory=time.time)
     matched: bool = False
 
@@ -54,6 +56,8 @@ def store_pending_transfer(
     lead_state: Optional[str] = None,
     facility: Optional[str] = None,
     call_sid: str = "",
+    source: Optional[str] = None,
+    rep_name: Optional[str] = None,
 ):
     normalized = _normalize_phone(from_number)
 
@@ -64,6 +68,8 @@ def store_pending_transfer(
         lead_state=lead_state,
         facility=facility,
         call_sid=call_sid,
+        source=source,
+        rep_name=rep_name,
     )
 
     if normalized not in _pending_transfers:
@@ -122,6 +128,8 @@ async def update_ctm_call(
     caller_name: Optional[str] = None,
     lead_state: Optional[str] = None,
     facility: Optional[str] = None,
+    source: Optional[str] = None,
+    rep_name: Optional[str] = None,
 ) -> bool:
     """
     Update a CTM call record with the lead's name and notes.
@@ -161,6 +169,11 @@ async def update_ctm_call(
         notes_parts.append(f"Facility: {facility}")
     if notes_parts:
         payload["notes"] = " | ".join(notes_parts)
+
+    # Tag dialer calls with a message so reps can identify them in CTM
+    if source == "dialer":
+        dialer_msg = f"Auto Dialer - {rep_name}" if rep_name else "Auto Dialer"
+        payload["message"] = dialer_msg
 
     if not payload:
         logger.warning("[CTM] No fields to update — skipping API call")

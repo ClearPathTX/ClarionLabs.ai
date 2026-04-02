@@ -1,0 +1,61 @@
+# STT Accuracy Test Phrases — Behavioral Health Intake
+# Format: one phrase per line, blank lines and # comments are ignored
+# Categories: clinical terms, insurance, facility names, common call phrases
+
+# --- Common intake call phrases ---
+What insurance do you have?
+Are you currently using any substances?
+We have an opening for residential treatment starting Monday.
+Let me get your date of birth and the spelling of your last name.
+I'm going to do a quick verification of benefits for you.
+Can you tell me a little bit about what's been going on?
+Have you been to treatment before?
+We accept most major insurance plans including Medicaid and Medicare.
+
+# --- Insurance and billing terms ---
+Blue Cross Blue Shield
+Aetna
+United Healthcare
+Cigna
+Humana
+Molina Healthcare
+Ambetter
+Medicaid and Medicare
+prior authorization
+verification of benefits
+out-of-pocket maximum
+in-network and out-of-network
+deductible and co-insurance
+
+# --- Clinical and treatment terms ---
+detoxification
+PHP — Partial Hospitalization Program
+IOP — Intensive Outpatient Program
+residential treatment
+medication-assisted treatment
+Suboxone and buprenorphine
+methadone maintenance
+naltrexone and Vivitrol
+co-occurring disorders
+dual diagnosis
+opioid use disorder
+alcohol use disorder
+benzodiazepine dependence
+
+# --- Facility and brand names ---
+Wellness Haven
+Forward Recovery
+New Beginnings Recovery
+Maple Moon Recovery
+Stone River Recovery
+Crossroads Treatment Center
+Golden Road Recovery
+Flagler Health and Wellness
+Quest Behavioral Health
+
+# --- Numbers and details (commonly misheard) ---
+My phone number is 310-555-1492
+The callback number is 1-800-662-4357
+Date of birth October 14th 1987
+Social security ending in 4421
+Policy number X Y Z 7 7 3 4 2 1

@@ -49,8 +49,12 @@ import {
   MapPin,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   BookOpen,
   Target,
+  BarChart3,
+  ArrowUpDown,
+  PhoneForwarded,
 } from 'lucide-react'
 import { API_BASE_URL } from '../config'
 import { FacilityCheatSheet } from '../components/FacilityCheatSheet'
@@ -59,6 +63,20 @@ import { authApi } from '../services/authApi'
 import type { RepAccount } from '../services/authApi'
 import { apiFetch } from '../services/apiFetch'
 import { useToast } from '../components/ui/Toast'
+import {
+  AreaChart, Area, BarChart, Bar, PieChart, Pie, Cell,
+  XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
+} from 'recharts'
+import {
+  fetchReportSummary, fetchDailyTrends, fetchRepLeaderboard,
+  fetchFacilityBreakdown, fetchHourlyHeatmap, fetchLeadFunnel,
+  fetchOutcomeDistribution, fetchStateBreakdown,
+} from '../services/dialerReportsApi'
+import type {
+  ReportSummary, DailyTrendEntry, RepLeaderboardEntry,
+  FacilityBreakdownEntry, HourlyHeatmapEntry, LeadFunnel,
+  OutcomeDistribution, StateBreakdownEntry,
+} from '../services/dialerReportsApi'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 
 // Salesforce cloud logo icon
@@ -381,7 +399,9 @@ interface FacilityLeadSummary {
 type LeadSourceTab = 'manual' | 'sheets' | 'crm'
 
 // Admin Tab Types
-type AutoDialerTabType = 'dialer' | 'search' | 'admin' | 'facilities' | 'history'
+type AutoDialerTabType = 'dialer' | 'search' | 'admin' | 'facilities' | 'history' | 'reports'
+
+type ReportsSubTab = 'overview' | 'reps' | 'facilities' | 'leads'
 
 // Dynamic max_attempts based on lead age (mirrors backend agent_cadences.py)
 // New (0-24h): 5, Recent (24-72h): 8, Older (72-168h): 11, Stale (168h+): 13
@@ -412,8 +432,8 @@ export const AutoDialer = () => {
   const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState<string>('all')
 
-  // Age group selection state (Phase 5)
-  const [selectedAgeGroup, setSelectedAgeGroup] = useState<string>('all')
+  // Age group selection state (Phase 5) — supports multi-select
+  const [selectedAgeGroups, setSelectedAgeGroups] = useState<string[]>(['all'])
   const [ageGroupStats, setAgeGroupStats] = useState<Record<string, { callable: number; total: number }>>({})
   const [showDecisionModal, setShowDecisionModal] = useState(false)
   const [pendingDecisionLead, setPendingDecisionLead] = useState<any>(null)
@@ -444,7 +464,7 @@ export const AutoDialer = () => {
   // Reset page when filters change
   useEffect(() => {
     setCurrentPage(1)
-  }, [debouncedSearchTerm, statusFilter, selectedAgeGroup])
+  }, [debouncedSearchTerm, statusFilter, selectedAgeGroups])
 
   // Age group configuration with colors and icons
   const ageGroupConfig = {
@@ -630,6 +650,11 @@ export const AutoDialer = () => {
   const [isCallActive, setIsCallActive] = useState(false)
   const [decisionSubmitted, setDecisionSubmitted] = useState(false)
   const [lastDecisionType, setLastDecisionType] = useState<'claim' | 'keep_in_dialer' | null>(null)
+  const [disconnectReason, setDisconnectReason] = useState<string | null>(null)
+
+  // Stall detection — tracks if dialer stopped unexpectedly
+  const [dialerStalled, setDialerStalled] = useState(false)
+  const prevDialerStatusRef = useRef<string | null>(null)
 
   // Salesforce integration state
   const [salesforceStatuses, setSalesforceStatuses] = useState<Array<{value: string; label: string}>>([])
@@ -637,6 +662,22 @@ export const AutoDialer = () => {
   const [selectedSalesforceStatus, setSelectedSalesforceStatus] = useState<string>('')
   const [callNotes, setCallNotes] = useState<string>('')
   const [callLogNotes, setCallLogNotes] = useState<string>('')
+
+  // Reports Tab State (rep_admin only)
+  const [reportSubTab, setReportSubTab] = useState<ReportsSubTab>('overview')
+  const [reportLoading, setReportLoading] = useState(false)
+  const [reportStartDate, setReportStartDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [reportEndDate, setReportEndDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [reportSummary, setReportSummary] = useState<ReportSummary | null>(null)
+  const [reportTrends, setReportTrends] = useState<DailyTrendEntry[]>([])
+  const [repLeaderboard, setRepLeaderboard] = useState<RepLeaderboardEntry[]>([])
+  const [facilityBreakdown, setFacilityBreakdown] = useState<FacilityBreakdownEntry[]>([])
+  const [hourlyHeatmap, setHourlyHeatmap] = useState<HourlyHeatmapEntry[]>([])
+  const [leadFunnel, setLeadFunnel] = useState<LeadFunnel | null>(null)
+  const [outcomeDistribution, setOutcomeDistribution] = useState<OutcomeDistribution | null>(null)
+  const [stateBreakdown, setStateBreakdown] = useState<StateBreakdownEntry[]>([])
+  const [reportSortCol, setReportSortCol] = useState<string>('total_calls')
+  const [reportSortAsc, setReportSortAsc] = useState(false)
 
   // Add Leads Modal State
   const [leadSourceTab, setLeadSourceTab] = useState<LeadSourceTab>('manual')
@@ -864,17 +905,19 @@ export const AutoDialer = () => {
 
   useEffect(() => {
     fetchStatus()
-    // Poll every 30 seconds as fallback — WebSocket handles real-time call events.
-    // Previously 5s which was unnecessarily aggressive (720 req/hr per user).
+    // Adaptive polling: 10s when dialer is actively running (needs faster state sync),
+    // 30s when paused/stopped (WebSocket handles real-time events, polling is fallback).
+    // Previously 5s for all states which was unnecessarily aggressive (720 req/hr per user).
+    const pollInterval = (dialerState?.status === 'running') ? 10000 : 30000
     // Delay polling start by 3s so initial page load can reach networkidle.
     const startPollingTimeout = setTimeout(() => {
-      statusIntervalRef.current = setInterval(fetchStatus, 30000)
+      statusIntervalRef.current = setInterval(fetchStatus, pollInterval)
     }, 3000)
     return () => {
       clearTimeout(startPollingTimeout)
       if (statusIntervalRef.current) clearInterval(statusIntervalRef.current)
     }
-  }, [fetchStatus])
+  }, [fetchStatus, dialerState?.status])
 
   // Slow poll: leads from database (every 15 seconds - leads don't change often)
   // Fetches leads for the selected age group to ensure we get the right leads
@@ -885,9 +928,9 @@ export const AutoDialer = () => {
 
     try {
       const authHeaders = getAuthHeaders()
-      // Pass age_group to get leads specifically for the selected group
-      // This ensures we don't miss leads when filtering by age group
-      const ageGroupParam = selectedAgeGroup !== 'all' ? `&age_group=${selectedAgeGroup}` : ''
+      // Pass age_group to get leads specifically for the selected group(s)
+      // Supports comma-separated multi-select
+      const ageGroupParam = !selectedAgeGroups.includes('all') ? `&age_group=${selectedAgeGroups.join(',')}` : ''
       const queueRes = await apiFetch(`${API_BASE_URL}/power-dialer-leads/?limit=1000${ageGroupParam}`, { headers: authHeaders })
 
       if (queueRes.ok) {
@@ -940,7 +983,7 @@ export const AutoDialer = () => {
     } finally {
       isFetchingLeadsRef.current = false
     }
-  }, [selectedAgeGroup])
+  }, [selectedAgeGroups])
 
   useEffect(() => {
     fetchLeads()
@@ -1006,27 +1049,50 @@ export const AutoDialer = () => {
   }
 
   const handleStop = async () => {
+    // Optimistic update
+    setDialerState(prev => prev ? { ...prev, status: 'stopped' as any, is_paused: false } : prev)
     try {
       const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/stop`, {
         method: 'POST',
         headers: getAuthHeaders()
       })
-      if (res.ok) fetchStatus()
+      if (res.ok) {
+        const state = await res.json()
+        setDialerState(state)
+      } else {
+        fetchStatus() // Revert on failure
+      }
     } catch (err) {
       console.error('Error stopping dialer:', err)
+      fetchStatus() // Revert on error
     }
   }
 
   const handlePauseToggle = async () => {
+    // Capture desired state BEFORE async work to avoid stale reads
+    const shouldPause = !dialerState?.is_paused
+    // Optimistic update — immediately reflect in UI
+    setDialerState(prev => prev ? {
+      ...prev,
+      is_paused: shouldPause,
+      status: (shouldPause ? 'paused' : 'running') as any,
+    } : prev)
     try {
       const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/pause`, {
         method: 'POST',
         headers: getAuthHeaders(),
-        body: JSON.stringify({ paused: !dialerState?.is_paused }),
+        body: JSON.stringify({ paused: shouldPause }),
       })
-      if (res.ok) fetchStatus()
+      if (res.ok) {
+        // Read authoritative state from response body
+        const state = await res.json()
+        setDialerState(state)
+      } else {
+        fetchStatus() // Revert on failure
+      }
     } catch (err) {
       console.error('Error toggling pause:', err)
+      fetchStatus() // Revert on error
     }
   }
 
@@ -1235,16 +1301,41 @@ export const AutoDialer = () => {
     }
   }
 
-  const setAgeGroup = async (ageGroup: string) => {
+  const toggleAgeGroup = async (ageGroup: string) => {
+    let newGroups: string[]
+
+    if (ageGroup === 'all') {
+      // "All" toggles between all and none
+      newGroups = ['all']
+    } else {
+      // Toggle individual group in/out
+      const current = selectedAgeGroups.filter(g => g !== 'all')
+      if (current.includes(ageGroup)) {
+        // Remove it — if nothing left, revert to 'all'
+        const remaining = current.filter(g => g !== ageGroup)
+        newGroups = remaining.length > 0 ? remaining : ['all']
+      } else {
+        // Add it
+        newGroups = [...current, ageGroup]
+      }
+      // If all 4 individual groups selected, simplify to 'all'
+      const allIndividual = ['new', 'recent', 'older', 'stale']
+      if (allIndividual.every(g => newGroups.includes(g))) {
+        newGroups = ['all']
+      }
+    }
+
     try {
       await apiFetch(`${API_BASE_URL}/auto-dialer/my/age-group`, {
         method: 'POST',
         headers: getAuthHeaders(),
-        body: JSON.stringify({ age_group: ageGroup })
+        body: JSON.stringify({ age_groups: newGroups })
       })
-      setSelectedAgeGroup(ageGroup)
+      setSelectedAgeGroups(newGroups)
+      // Force immediate lead re-fetch (bypass debounce/ref guard)
+      isFetchingLeadsRef.current = false
     } catch (error) {
-      console.error('Failed to set age group:', error)
+      console.error('Failed to set age groups:', error)
     }
   }
 
@@ -1666,8 +1757,75 @@ export const AutoDialer = () => {
     } else if (tab === 'facilities') {
       await fetchFacilitiesData()
       await fetchReps()
+    } else if (tab === 'reports') {
+      await loadReportData(reportStartDate, reportEndDate, 'overview')
     }
   }
+
+  // ---- Reports Data Loading ----
+  const loadReportData = async (start: string, end: string, subTab?: ReportsSubTab) => {
+    const tab = subTab || reportSubTab
+    setReportLoading(true)
+    try {
+      if (tab === 'overview') {
+        const [summary, trends, outcomes, hourly, states] = await Promise.all([
+          fetchReportSummary(start, end),
+          fetchDailyTrends(start, end),
+          fetchOutcomeDistribution(start, end),
+          fetchHourlyHeatmap(start, end),
+          fetchStateBreakdown(start, end),
+        ])
+        setReportSummary(summary)
+        setReportTrends(trends)
+        setOutcomeDistribution(outcomes)
+        setHourlyHeatmap(hourly)
+        setStateBreakdown(states)
+      } else if (tab === 'reps') {
+        const lb = await fetchRepLeaderboard(start, end)
+        setRepLeaderboard(lb)
+      } else if (tab === 'facilities') {
+        const fb = await fetchFacilityBreakdown(start, end)
+        setFacilityBreakdown(fb)
+      } else if (tab === 'leads') {
+        const fn = await fetchLeadFunnel(start, end)
+        setLeadFunnel(fn)
+      }
+    } catch (err: any) {
+      console.error('[Reports] Error loading data:', err)
+    } finally {
+      setReportLoading(false)
+    }
+  }
+
+  const handleReportDateChange = (start: string, end: string) => {
+    setReportStartDate(start)
+    setReportEndDate(end)
+    loadReportData(start, end)
+  }
+
+  const handleReportSubTabChange = (tab: ReportsSubTab) => {
+    setReportSubTab(tab)
+    loadReportData(reportStartDate, reportEndDate, tab)
+  }
+
+  const handleReportSort = (col: string) => {
+    if (reportSortCol === col) {
+      setReportSortAsc(!reportSortAsc)
+    } else {
+      setReportSortCol(col)
+      setReportSortAsc(false)
+    }
+  }
+
+  const sortedLeaderboard = useMemo(() => {
+    const sorted = [...repLeaderboard]
+    sorted.sort((a, b) => {
+      const av = (a as any)[reportSortCol] ?? 0
+      const bv = (b as any)[reportSortCol] ?? 0
+      return reportSortAsc ? av - bv : bv - av
+    })
+    return sorted
+  }, [repLeaderboard, reportSortCol, reportSortAsc])
 
   // Connect to rep WebSocket for real-time call notifications
   const connectRepWebSocket = () => {
@@ -1717,6 +1875,7 @@ export const AutoDialer = () => {
           })
           setIsCallActive(true)
           setDecisionSubmitted(false)
+          setDisconnectReason(null)
           // Reset Salesforce form fields
           setSelectedSalesforceStatus('')
           setCallNotes('')
@@ -1729,6 +1888,46 @@ export const AutoDialer = () => {
             'connected',
             data.lead_phone
           )
+        }
+
+        if (data.type === 'call_dialing') {
+          console.log('Call dialing notification:', data)
+          // Immediately add to activeCalls so dialing banner shows without waiting for poll
+          const dialingCall: DialerCall = {
+            id: data.call_sid,
+            call_sid: data.call_sid,
+            to_number: data.lead_phone,
+            lead_name: data.lead_name,
+            lead_id: '',
+            from_number: '',
+            status: 'dialing',
+            account_name: data.facility_name,
+            created_at: data.timestamp,
+          }
+          setActiveCalls(prev => [...prev.filter(c => c.call_sid !== data.call_sid), dialingCall])
+          setSelectedCallId(data.call_sid)
+          addActivity(`Dialing ${formatPhoneDisplay(data.lead_phone)}...`, 'dialing', data.lead_phone)
+          playSound('ring')
+          // Trigger immediate poll to get full call data from backend
+          fetchStatus()
+        }
+
+        if (data.type === 'call_ended') {
+          console.log('Call ended notification:', data)
+          // Remove from activeCalls immediately
+          setActiveCalls(prev => prev.filter(c => c.call_sid !== data.call_sid))
+          // If this is the call in the claim modal, mark it as ended
+          if (claimModalData && claimModalData.call_sid === data.call_sid) {
+            setIsCallActive(false)
+            // Show disconnect reason banner if provided
+            if (data.reason) {
+              setDisconnectReason(data.reason)
+              // Auto-dismiss after 5 seconds
+              setTimeout(() => setDisconnectReason(null), 5000)
+            }
+          }
+          // Trigger immediate poll to sync full state
+          fetchStatus()
         }
 
         if (data.type === 'heartbeat') {
@@ -1746,8 +1945,9 @@ export const AutoDialer = () => {
       ws.onclose = () => {
         console.log('Rep WebSocket disconnected')
         repWsRef.current = null
-        // Reconnect with exponential backoff if dialer is still running
-        if (dialerState?.status === 'running') {
+        // Reconnect with exponential backoff if dialer is running or paused
+        // (paused state still needs WS for call_transferred events)
+        if (dialerState?.status === 'running' || dialerState?.status === 'paused') {
           const delay = Math.min(3000 * Math.pow(2, wsReconnectAttempts.current), 60000)
           wsReconnectAttempts.current += 1
           console.log(`Rep WebSocket reconnecting in ${delay}ms (attempt ${wsReconnectAttempts.current})`)
@@ -1774,8 +1974,10 @@ export const AutoDialer = () => {
   }
 
   // Connect/disconnect rep WebSocket based on dialer status
+  // Keep WS connected during 'paused' state too — the claim modal auto-pauses
+  // the dialer, but we still need WS for call_transferred events
   useEffect(() => {
-    if (dialerState?.status === 'running') {
+    if (dialerState?.status === 'running' || dialerState?.status === 'paused') {
       connectRepWebSocket()
     } else {
       disconnectRepWebSocket()
@@ -1811,6 +2013,21 @@ export const AutoDialer = () => {
     const interval = setInterval(fetchAgeGroupStats, 30000) // Refresh every 30 seconds
     return () => clearInterval(interval)
   }, [])
+
+  // Detect stalled dialer: if status goes from running → stopped without user action
+  useEffect(() => {
+    const currentStatus = dialerState?.status
+    const prevStatus = prevDialerStatusRef.current
+    if (prevStatus === 'running' && currentStatus === 'stopped') {
+      // Dialer stopped unexpectedly (likely a stall detected by backend heartbeat)
+      setDialerStalled(true)
+      addActivity('Dialer connection lost — click Start to resume', 'failed')
+    }
+    if (currentStatus === 'running') {
+      setDialerStalled(false)
+    }
+    prevDialerStatusRef.current = currentStatus || null
+  }, [dialerState?.status])
 
   // Auto-close Claim Modal when both decision submitted AND call ended (only for "keep_in_dialer")
   // "claim" decisions require manual close so rep can review lead info
@@ -2479,9 +2696,9 @@ export const AutoDialer = () => {
     // Status filter
     const matchesStatus = statusFilter === 'all' || lead.status === statusFilter
 
-    // Age group filter - filter displayed leads by selected age group
-    const matchesAgeGroup = selectedAgeGroup === 'all' ||
-      getAgeGroupForLead(getLeadAge(lead).hours) === selectedAgeGroup
+    // Age group filter - filter displayed leads by selected age group(s)
+    const matchesAgeGroup = selectedAgeGroups.includes('all') ||
+      selectedAgeGroups.includes(getAgeGroupForLead(getLeadAge(lead).hours))
 
     return matchesSearch && matchesStatus && matchesAgeGroup
   })
@@ -2645,7 +2862,7 @@ export const AutoDialer = () => {
 
           <div className="flex items-center gap-2">
             {/* Admin Dashboard Button - Only visible to rep_admin */}
-            {currentUserRole === 'rep_admin' && (
+            {(currentUserRole === 'rep_admin' || currentUserRole === 'admin') && (
               <button
                 onClick={openAdminDashboard}
                 className="flex items-center gap-2 px-3 py-2 bg-gradient-to-r from-amber-500/20 to-orange-500/20 hover:from-amber-500/30 hover:to-orange-500/30 text-amber-400 rounded-lg transition-colors border border-amber-500/30"
@@ -2758,7 +2975,7 @@ export const AutoDialer = () => {
                 <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-blue-500 to-indigo-500" />
               )}
             </button>
-            {currentUserRole === 'rep_admin' && (
+            {(currentUserRole === 'rep_admin' || currentUserRole === 'admin') && (
               <>
                 <button
                   onClick={() => handleTabChange('admin')}
@@ -2790,6 +3007,22 @@ export const AutoDialer = () => {
                   </div>
                   {activeTab === 'facilities' && (
                     <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-purple-500 to-pink-500" />
+                  )}
+                </button>
+                <button
+                  onClick={() => handleTabChange('reports')}
+                  className={`px-6 py-3 font-medium text-sm transition-all relative ${
+                    activeTab === 'reports'
+                      ? 'text-rose-400'
+                      : 'text-gray-400 hover:text-white'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <BarChart3 className="w-4 h-4" />
+                    Reports
+                  </div>
+                  {activeTab === 'reports' && (
+                    <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-rose-500 to-red-500" />
                   )}
                 </button>
               </>
@@ -3343,15 +3576,28 @@ export const AutoDialer = () => {
                 </div>
               </div>
 
+              {/* Stall Detection Banner */}
+              {dialerStalled && dialerState?.status === 'stopped' && (
+                <div className="mb-4 p-4 rounded-xl bg-red-500/20 border border-red-500/40">
+                  <div className="flex items-center gap-3">
+                    <AlertCircle className="w-6 h-6 text-red-400 flex-shrink-0" />
+                    <div>
+                      <p className="text-red-400 font-semibold">Dialer connection lost</p>
+                      <p className="text-red-400/70 text-sm">The dialer stopped unexpectedly. Click Start to resume.</p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <div className="flex items-center gap-3">
                 {dialerState?.status === 'stopped' ? (
                   <button
-                    onClick={handleStart}
+                    onClick={() => { setDialerStalled(false); handleStart() }}
                     disabled={queue.length === 0}
                     className="flex items-center gap-2 px-8 py-4 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-lg rounded-xl transition-all shadow-lg shadow-green-500/25"
                   >
                     <Play className="w-6 h-6" />
-                    Start Dialer
+                    {dialerStalled ? 'Restart Dialer' : 'Start Dialer'}
                   </button>
                 ) : (
                   <>
@@ -3475,7 +3721,9 @@ export const AutoDialer = () => {
           {/* Age Group Selector Cards */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
             {Object.values(ageGroupConfig).map((group) => {
-              const isSelected = selectedAgeGroup === group.id
+              const isSelected = group.id === 'all'
+                ? selectedAgeGroups.includes('all')
+                : selectedAgeGroups.includes(group.id)
               const Icon = group.icon
               const groupStats = ageGroupStats[group.id] || { callable: 0, total: 0 }
               const count = groupStats.callable
@@ -3483,7 +3731,7 @@ export const AutoDialer = () => {
               return (
                 <button
                   key={group.id}
-                  onClick={() => setAgeGroup(group.id)}
+                  onClick={() => toggleAgeGroup(group.id)}
                   className={`
                     relative flex flex-col items-center justify-center
                     min-h-[100px] p-4 rounded-xl transition-all duration-200
@@ -4191,7 +4439,7 @@ export const AutoDialer = () => {
         {/* =========================================================================
             ADMIN TAB CONTENT
         ========================================================================= */}
-        {activeTab === 'admin' && currentUserRole === 'rep_admin' && (
+        {activeTab === 'admin' && (currentUserRole === 'rep_admin' || currentUserRole === 'admin') && (
           <div className="space-y-6">
             {/* System Statistics */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -4469,7 +4717,7 @@ export const AutoDialer = () => {
         {/* =========================================================================
             FACILITIES TAB CONTENT
         ========================================================================= */}
-        {activeTab === 'facilities' && currentUserRole === 'rep_admin' && (
+        {activeTab === 'facilities' && (currentUserRole === 'rep_admin' || currentUserRole === 'admin') && (
           <div className="space-y-6">
             {/* Header Section */}
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -5201,6 +5449,573 @@ export const AutoDialer = () => {
                 <p className="text-gray-500 text-sm">
                   Search by name, phone number, or facility name across the entire database
                 </p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* =========================================================================
+            REPORTS TAB CONTENT (rep_admin only)
+        ========================================================================= */}
+        {activeTab === 'reports' && (currentUserRole === 'rep_admin' || currentUserRole === 'admin') && (
+          <div className="space-y-6">
+            {/* Header + Date Range */}
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-rose-500 to-red-600 flex items-center justify-center shadow-lg shadow-rose-500/30">
+                  <BarChart3 className="w-6 h-6 text-white" />
+                </div>
+                <div>
+                  <h2 className="text-xl font-bold text-white">Dialer Reports</h2>
+                  <p className="text-gray-400 text-sm">In-depth analytics &amp; performance metrics</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                {[
+                  { label: 'Today', days: 0 },
+                  { label: '7d', days: 6 },
+                  { label: '30d', days: 29 },
+                  { label: '90d', days: 89 },
+                ].map(p => {
+                  const end = new Date().toISOString().slice(0, 10)
+                  const sd = new Date(); sd.setDate(sd.getDate() - p.days)
+                  const start = sd.toISOString().slice(0, 10)
+                  const isActive = reportStartDate === start && reportEndDate === end
+                  return (
+                    <button
+                      key={p.label}
+                      onClick={() => handleReportDateChange(start, end)}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-xl border transition-all ${
+                        isActive
+                          ? 'bg-rose-500/20 border-rose-500/50 text-rose-300'
+                          : 'bg-navy-800/50 border-navy-600/30 text-gray-400 hover:border-rose-500/30 hover:text-rose-300'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  )
+                })}
+                <div className="flex items-center gap-2 ml-2">
+                  <input
+                    type="date"
+                    value={reportStartDate}
+                    onChange={e => handleReportDateChange(e.target.value, reportEndDate)}
+                    className="px-3 py-1.5 bg-navy-900/80 border border-cyan-500/20 text-white text-xs rounded-xl focus:border-cyan-500/50 focus:outline-none"
+                  />
+                  <span className="text-cyan-500/40 text-xs">to</span>
+                  <input
+                    type="date"
+                    value={reportEndDate}
+                    onChange={e => handleReportDateChange(reportStartDate, e.target.value)}
+                    className="px-3 py-1.5 bg-navy-900/80 border border-cyan-500/20 text-white text-xs rounded-xl focus:border-cyan-500/50 focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Sub-tabs */}
+            <div className="flex items-center gap-1 bg-navy-900/60 rounded-2xl p-1 border border-cyan-500/10 w-fit">
+              {([
+                { key: 'overview' as ReportsSubTab, label: 'Overview', icon: <Activity className="w-4 h-4" /> },
+                { key: 'reps' as ReportsSubTab, label: 'Reps', icon: <Users className="w-4 h-4" /> },
+                { key: 'facilities' as ReportsSubTab, label: 'Facilities', icon: <Building2 className="w-4 h-4" /> },
+                { key: 'leads' as ReportsSubTab, label: 'Leads', icon: <Target className="w-4 h-4" /> },
+              ]).map(t => (
+                <button
+                  key={t.key}
+                  onClick={() => handleReportSubTabChange(t.key)}
+                  className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 ${
+                    reportSubTab === t.key
+                      ? 'bg-gradient-to-r from-navy-800 to-navy-700 text-white shadow-lg border border-rose-500/20'
+                      : 'text-gray-500 hover:text-gray-300 hover:bg-navy-800/40'
+                  }`}
+                >
+                  <span className={reportSubTab === t.key ? 'text-rose-400' : ''}>{t.icon}</span>
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Loading State */}
+            {reportLoading && (
+              <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/20 p-12 text-center">
+                <div className="w-10 h-10 rounded-full border-3 border-rose-500/30 border-t-rose-400 animate-spin mx-auto mb-3" />
+                <p className="text-cyan-100/70 text-sm">Loading report data...</p>
+              </div>
+            )}
+
+            {/* ===== OVERVIEW SUB-TAB ===== */}
+            {reportSubTab === 'overview' && !reportLoading && reportSummary && (
+              <>
+                {/* KPI Cards Row 1 */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  {[
+                    { label: 'Total Calls', value: reportSummary.total_calls.toLocaleString(), icon: <Phone className="w-3.5 h-3.5" />, gradient: 'from-blue-500 to-cyan-600', sub: `${reportSummary.active_reps} reps active` },
+                    { label: 'Truly Connected', value: reportSummary.truly_connected_calls.toLocaleString(), icon: <PhoneCall className="w-3.5 h-3.5" />, gradient: 'from-emerald-500 to-teal-600', sub: `${reportSummary.true_connection_rate}% rate` },
+                    { label: 'Dead Air', value: reportSummary.dead_air_calls.toLocaleString(), icon: <VolumeX className="w-3.5 h-3.5" />, gradient: 'from-red-500 to-rose-600', sub: `${reportSummary.screening_detected} screening` },
+                    { label: 'Transfer Rate', value: `${reportSummary.transfer_rate}%`, icon: <PhoneForwarded className="w-3.5 h-3.5" />, gradient: 'from-violet-500 to-purple-600', sub: `${reportSummary.calls_transferred.toLocaleString()} transfers` },
+                  ].map(card => (
+                    <div key={card.label} className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 hover:border-cyan-500/30 transition-all p-4">
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="text-[11px] text-gray-500 font-medium uppercase tracking-wider">{card.label}</span>
+                        <div className={`w-7 h-7 rounded-lg bg-gradient-to-br ${card.gradient} flex items-center justify-center`}>
+                          <span className="text-white">{card.icon}</span>
+                        </div>
+                      </div>
+                      <div className="text-2xl font-bold text-white tracking-tight">{card.value}</div>
+                      {card.sub && <div className="text-[11px] text-gray-500 mt-0.5">{card.sub}</div>}
+                    </div>
+                  ))}
+                </div>
+
+                {/* KPI Cards Row 2 */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  {[
+                    { label: 'Avg Talk Time', value: `${reportSummary.avg_talk_time}s`, icon: <Clock className="w-3.5 h-3.5" />, gradient: 'from-amber-500 to-orange-600', sub: `${Math.round(reportSummary.total_talk_time / 60)} min total` },
+                    { label: 'Calls/Rep/Day', value: reportSummary.calls_per_rep_per_day.toString(), icon: <TrendingUp className="w-3.5 h-3.5" />, gradient: 'from-cyan-500 to-blue-600', sub: `${reportSummary.days_in_range} days` },
+                    { label: 'Lead Claim Rate', value: `${reportSummary.leads_claimed_rate}%`, icon: <CheckCircle className="w-3.5 h-3.5" />, gradient: 'from-emerald-500 to-green-600', sub: `${reportSummary.leads_claimed} claimed / ${reportSummary.unique_leads_called} called` },
+                    { label: 'Utilization', value: `${reportSummary.utilization_rate}%`, icon: <Activity className="w-3.5 h-3.5" />, gradient: 'from-pink-500 to-rose-600', sub: `${Math.round(reportSummary.total_session_time / 3600)}h session time` },
+                  ].map(card => (
+                    <div key={card.label} className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 hover:border-cyan-500/30 transition-all p-4">
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="text-[11px] text-gray-500 font-medium uppercase tracking-wider">{card.label}</span>
+                        <div className={`w-7 h-7 rounded-lg bg-gradient-to-br ${card.gradient} flex items-center justify-center`}>
+                          <span className="text-white">{card.icon}</span>
+                        </div>
+                      </div>
+                      <div className="text-2xl font-bold text-white tracking-tight">{card.value}</div>
+                      {card.sub && <div className="text-[11px] text-gray-500 mt-0.5">{card.sub}</div>}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Daily Volume Trend Chart */}
+                <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 p-5">
+                  <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Daily Call Volume</h3>
+                  {reportTrends.length > 0 ? (
+                    <ResponsiveContainer width="100%" height={280}>
+                      <AreaChart data={reportTrends} margin={{ top: 5, right: 5, bottom: 0, left: 5 }}>
+                        <defs>
+                          <linearGradient id="gradConnected" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="#22d3ee" stopOpacity={0.3} />
+                            <stop offset="100%" stopColor="#22d3ee" stopOpacity={0.02} />
+                          </linearGradient>
+                          <linearGradient id="gradDeadAir" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="#f43f5e" stopOpacity={0.3} />
+                            <stop offset="100%" stopColor="#f43f5e" stopOpacity={0.02} />
+                          </linearGradient>
+                          <linearGradient id="gradNoAnswer" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="#6b7280" stopOpacity={0.3} />
+                            <stop offset="100%" stopColor="#6b7280" stopOpacity={0.02} />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                        <XAxis dataKey="date" tick={{ fontSize: 10, fill: '#6b7280' }} />
+                        <YAxis tick={{ fontSize: 10, fill: '#6b7280' }} width={40} />
+                        <Tooltip
+                          contentStyle={{ background: '#0f172a', border: '1px solid #164e63', borderRadius: '12px', fontSize: '12px' }}
+                          labelStyle={{ color: '#94a3b8' }}
+                        />
+                        <Legend wrapperStyle={{ fontSize: '11px' }} />
+                        <Area type="monotone" dataKey="connected" name="Connected" stackId="1" stroke="#22d3ee" strokeWidth={2} fill="url(#gradConnected)" />
+                        <Area type="monotone" dataKey="dead_air" name="Dead Air" stackId="1" stroke="#f43f5e" strokeWidth={1.5} fill="url(#gradDeadAir)" />
+                        <Area type="monotone" dataKey="no_answers" name="No Answer" stackId="1" stroke="#6b7280" strokeWidth={1} fill="url(#gradNoAnswer)" />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <p className="text-sm text-gray-600 text-center py-8">No data for selected range</p>
+                  )}
+                </div>
+
+                {/* Outcome Distribution + Hourly Heatmap side by side */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  {/* Outcome Donut */}
+                  <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 p-5">
+                    <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Call Outcomes</h3>
+                    {outcomeDistribution && outcomeDistribution.outcomes.length > 0 ? (
+                      <div className="flex items-center gap-6">
+                        <ResponsiveContainer width="50%" height={200}>
+                          <PieChart>
+                            <Pie
+                              data={outcomeDistribution.outcomes as unknown as Record<string, unknown>[]}
+                              dataKey="count"
+                              nameKey="outcome"
+                              cx="50%"
+                              cy="50%"
+                              innerRadius={50}
+                              outerRadius={80}
+                              paddingAngle={2}
+                            >
+                              {outcomeDistribution.outcomes.map((entry, i) => {
+                                const colors: Record<string, string> = {
+                                  Connected: '#22d3ee', 'Dead Air': '#f43f5e', 'No Answer': '#6b7280',
+                                  Voicemail: '#f59e0b', Busy: '#a78bfa', Screening: '#fb923c', Failed: '#ef4444', Pending: '#475569',
+                                }
+                                return <Cell key={i} fill={colors[entry.outcome] || '#475569'} />
+                              })}
+                            </Pie>
+                            <Tooltip contentStyle={{ background: '#0f172a', border: '1px solid #164e63', borderRadius: '8px', fontSize: '12px' }} />
+                          </PieChart>
+                        </ResponsiveContainer>
+                        <div className="flex-1 space-y-2">
+                          {outcomeDistribution.outcomes.map(o => {
+                            const colors: Record<string, string> = {
+                              Connected: '#22d3ee', 'Dead Air': '#f43f5e', 'No Answer': '#6b7280',
+                              Voicemail: '#f59e0b', Busy: '#a78bfa', Screening: '#fb923c', Failed: '#ef4444',
+                            }
+                            return (
+                              <div key={o.outcome} className="flex items-center justify-between">
+                                <div className="flex items-center gap-2">
+                                  <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: colors[o.outcome] || '#475569' }} />
+                                  <span className="text-xs text-gray-400">{o.outcome}</span>
+                                </div>
+                                <div className="flex items-center gap-3">
+                                  <span className="text-xs font-medium text-white">{o.count.toLocaleString()}</span>
+                                  <span className="text-xs text-gray-500 w-12 text-right">{o.percentage}%</span>
+                                </div>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-sm text-gray-600 text-center py-8">No data</p>
+                    )}
+                  </div>
+
+                  {/* Hourly Heatmap */}
+                  <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 p-5">
+                    <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Calls by Hour (ET)</h3>
+                    {hourlyHeatmap.length > 0 ? (
+                      <ResponsiveContainer width="100%" height={200}>
+                        <BarChart data={hourlyHeatmap.filter(h => h.total_calls > 0)} margin={{ top: 5, right: 5, bottom: 0, left: 5 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                          <XAxis
+                            dataKey="hour"
+                            tick={{ fontSize: 10, fill: '#6b7280' }}
+                            tickFormatter={(h: number) => `${h % 12 || 12}${h < 12 ? 'a' : 'p'}`}
+                          />
+                          <YAxis tick={{ fontSize: 10, fill: '#6b7280' }} width={30} />
+                          <Tooltip
+                            contentStyle={{ background: '#0f172a', border: '1px solid #164e63', borderRadius: '8px', fontSize: '12px' }}
+                            formatter={(val: number, name: string) => [val, name]}
+                          />
+                          <Bar dataKey="connected_calls" name="Connected" fill="#22d3ee" radius={[4, 4, 0, 0]} stackId="a" />
+                          <Bar dataKey="dead_air_calls" name="Dead Air" fill="#f43f5e" radius={[4, 4, 0, 0]} stackId="a" />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    ) : (
+                      <p className="text-sm text-gray-600 text-center py-8">No data</p>
+                    )}
+                  </div>
+                </div>
+
+                {/* State Breakdown */}
+                {stateBreakdown.length > 0 && (
+                  <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 p-5">
+                    <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Calls by State (Top 20)</h3>
+                    <div className="space-y-2">
+                      {stateBreakdown.map(s => {
+                        const maxCalls = stateBreakdown[0]?.total_calls || 1
+                        return (
+                          <div key={s.state} className="flex items-center gap-3">
+                            <div className="w-8 text-right">
+                              <span className="text-xs font-bold text-gray-300">{s.state}</span>
+                            </div>
+                            <div className="flex-1 relative">
+                              <div className="h-7 rounded-lg bg-navy-900/60 overflow-hidden flex">
+                                <div
+                                  className="h-full bg-cyan-500/30 border-l-2 border-cyan-400 flex items-center px-2 transition-all"
+                                  style={{ width: `${Math.max((s.connected / maxCalls) * 100, 1)}%` }}
+                                >
+                                  {s.connected > 0 && <span className="text-[10px] font-medium text-white whitespace-nowrap">{s.connected}</span>}
+                                </div>
+                                {s.dead_air > 0 && (
+                                  <div
+                                    className="h-full bg-rose-500/30 border-l border-rose-400 flex items-center px-1"
+                                    style={{ width: `${(s.dead_air / maxCalls) * 100}%` }}
+                                  >
+                                    <span className="text-[10px] text-rose-300 whitespace-nowrap">{s.dead_air}</span>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                            <div className="w-20 text-right flex items-center justify-end gap-2">
+                              <span className="text-xs text-gray-400">{s.total_calls}</span>
+                              <span className="text-[10px] text-gray-500">({s.connection_rate}%)</span>
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* ===== REPS SUB-TAB ===== */}
+            {reportSubTab === 'reps' && !reportLoading && (
+              <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 p-5">
+                <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Rep Leaderboard</h3>
+                {sortedLeaderboard.length > 0 ? (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b border-navy-700/40">
+                          {[
+                            { key: 'rep_name', label: 'Rep' },
+                            { key: 'total_calls', label: 'Calls' },
+                            { key: 'connected_calls', label: 'Connected' },
+                            { key: 'dead_air_calls', label: 'Dead Air' },
+                            { key: 'transfers', label: 'Transfers' },
+                            { key: 'true_connection_rate', label: 'Conn %' },
+                            { key: 'transfer_rate', label: 'Transfer %' },
+                            { key: 'avg_talk_time', label: 'Avg Talk' },
+                            { key: 'leads_claimed', label: 'Claimed' },
+                            { key: 'claim_rate', label: 'Claim %' },
+                            { key: 'calls_per_day', label: 'Calls/Day' },
+                            { key: 'utilization_rate', label: 'Util %' },
+                            { key: 'days_active', label: 'Days' },
+                          ].map(col => (
+                            <th
+                              key={col.key}
+                              onClick={() => handleReportSort(col.key)}
+                              className="text-left text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-3 cursor-pointer hover:text-cyan-400 transition-colors whitespace-nowrap"
+                            >
+                              <div className="flex items-center gap-1">
+                                {col.label}
+                                {reportSortCol === col.key ? (
+                                  reportSortAsc ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />
+                                ) : (
+                                  <ArrowUpDown className="w-3 h-3 opacity-30" />
+                                )}
+                              </div>
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {sortedLeaderboard.map(rep => (
+                          <tr key={rep.rep_id} className="border-b border-navy-800/30 hover:bg-navy-800/30 transition-colors">
+                            <td className="py-2.5 pr-3 text-white font-medium whitespace-nowrap">{rep.rep_name}</td>
+                            <td className="py-2.5 pr-3 text-gray-300">{rep.total_calls}</td>
+                            <td className="py-2.5 pr-3">
+                              <span className="text-emerald-400 font-medium">{rep.connected_calls}</span>
+                            </td>
+                            <td className="py-2.5 pr-3">
+                              <span className={rep.dead_air_calls > 0 ? 'text-rose-400' : 'text-gray-500'}>{rep.dead_air_calls}</span>
+                            </td>
+                            <td className="py-2.5 pr-3 text-cyan-300">{rep.transfers}</td>
+                            <td className="py-2.5 pr-3">
+                              <span className={`font-medium ${rep.true_connection_rate >= 30 ? 'text-emerald-400' : rep.true_connection_rate >= 15 ? 'text-amber-400' : 'text-rose-400'}`}>
+                                {rep.true_connection_rate}%
+                              </span>
+                            </td>
+                            <td className="py-2.5 pr-3">
+                              <span className={`font-medium ${rep.transfer_rate >= 50 ? 'text-emerald-400' : rep.transfer_rate >= 25 ? 'text-amber-400' : 'text-rose-400'}`}>
+                                {rep.transfer_rate}%
+                              </span>
+                            </td>
+                            <td className="py-2.5 pr-3 text-gray-300">{rep.avg_talk_time}s</td>
+                            <td className="py-2.5 pr-3 text-cyan-300">{rep.leads_claimed}</td>
+                            <td className="py-2.5 pr-3">
+                              <span className={`font-medium ${rep.claim_rate >= 20 ? 'text-emerald-400' : rep.claim_rate >= 10 ? 'text-amber-400' : 'text-gray-400'}`}>
+                                {rep.claim_rate}%
+                              </span>
+                            </td>
+                            <td className="py-2.5 pr-3 text-gray-300">{rep.calls_per_day}</td>
+                            <td className="py-2.5 pr-3">
+                              <span className={`font-medium ${rep.utilization_rate >= 70 ? 'text-emerald-400' : rep.utilization_rate >= 40 ? 'text-amber-400' : 'text-rose-400'}`}>
+                                {rep.utilization_rate}%
+                              </span>
+                            </td>
+                            <td className="py-2.5 pr-3 text-gray-400">{rep.days_active}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="text-sm text-gray-600 text-center py-8">No rep data for selected range</p>
+                )}
+              </div>
+            )}
+
+            {/* ===== FACILITIES SUB-TAB ===== */}
+            {reportSubTab === 'facilities' && !reportLoading && (
+              <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 p-5">
+                <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Facility Performance</h3>
+                {facilityBreakdown.length > 0 ? (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b border-navy-700/40">
+                          {['Facility', 'Calls', 'Transfers', 'Transfer %', 'Total Leads', 'Claimed', 'Claim %', 'New Leads'].map(h => (
+                            <th key={h} className="text-left text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4 whitespace-nowrap">{h}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {facilityBreakdown.map(fac => (
+                          <tr key={fac.facility_name} className="border-b border-navy-800/30 hover:bg-navy-800/30 transition-colors">
+                            <td className="py-2.5 pr-4 text-white font-medium max-w-[200px] truncate">{fac.facility_name}</td>
+                            <td className="py-2.5 pr-4 text-gray-300">{fac.total_calls.toLocaleString()}</td>
+                            <td className="py-2.5 pr-4 text-cyan-300">{fac.transfers.toLocaleString()}</td>
+                            <td className="py-2.5 pr-4">
+                              <div className="flex items-center gap-2">
+                                <div className="w-16 h-2 bg-navy-900/60 rounded-full overflow-hidden">
+                                  <div className="h-full bg-cyan-500/60 rounded-full" style={{ width: `${Math.min(fac.transfer_rate, 100)}%` }} />
+                                </div>
+                                <span className="text-xs text-gray-400">{fac.transfer_rate}%</span>
+                              </div>
+                            </td>
+                            <td className="py-2.5 pr-4 text-gray-300">{fac.total_leads.toLocaleString()}</td>
+                            <td className="py-2.5 pr-4 text-emerald-400">{fac.claimed_leads.toLocaleString()}</td>
+                            <td className="py-2.5 pr-4">
+                              <div className="flex items-center gap-2">
+                                <div className="w-16 h-2 bg-navy-900/60 rounded-full overflow-hidden">
+                                  <div className="h-full bg-emerald-500/60 rounded-full" style={{ width: `${Math.min(fac.claim_rate, 100)}%` }} />
+                                </div>
+                                <span className="text-xs text-gray-400">{fac.claim_rate}%</span>
+                              </div>
+                            </td>
+                            <td className="py-2.5 pr-4">
+                              <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                                fac.new_leads > 0 ? 'bg-amber-500/20 text-amber-400' : 'bg-gray-800 text-gray-500'
+                              }`}>
+                                {fac.new_leads}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="text-sm text-gray-600 text-center py-8">No facility data for selected range</p>
+                )}
+              </div>
+            )}
+
+            {/* ===== LEADS SUB-TAB ===== */}
+            {reportSubTab === 'leads' && !reportLoading && leadFunnel && (
+              <>
+                {/* Lead Funnel Visualization */}
+                <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 p-5">
+                  <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Lead Funnel</h3>
+                  <div className="space-y-3">
+                    {(() => {
+                      const stages = [
+                        { label: 'Total Leads', count: leadFunnel.total_leads, color: '#6366f1' },
+                        { label: 'Contacted', count: leadFunnel.contacted, color: '#3b82f6' },
+                        { label: 'Connected', count: leadFunnel.connected, color: '#22d3ee' },
+                        { label: 'Claimed', count: leadFunnel.claimed, color: '#10b981' },
+                        { label: 'Claimed (Period)', count: leadFunnel.claimed_in_range, color: '#34d399' },
+                      ]
+                      const maxCount = Math.max(...stages.map(s => s.count), 1)
+                      return stages.map(s => (
+                        <div key={s.label} className="flex items-center gap-3">
+                          <div className="w-28 text-right">
+                            <span className="text-xs font-medium text-gray-300">{s.label}</span>
+                          </div>
+                          <div className="flex-1 relative">
+                            <div className="h-9 rounded-lg bg-navy-900/60 overflow-hidden">
+                              <div
+                                className="h-full rounded-lg transition-all duration-500 flex items-center px-3"
+                                style={{
+                                  width: `${Math.max((s.count / maxCount) * 100, 2)}%`,
+                                  backgroundColor: s.color + '33',
+                                  borderLeft: `3px solid ${s.color}`,
+                                }}
+                              >
+                                <span className="text-sm font-bold text-white">{s.count.toLocaleString()}</span>
+                              </div>
+                            </div>
+                          </div>
+                          <div className="w-14 text-right">
+                            <span className="text-xs text-gray-500">
+                              {maxCount > 0 ? ((s.count / stages[0].count) * 100).toFixed(1) : 0}%
+                            </span>
+                          </div>
+                        </div>
+                      ))
+                    })()}
+                  </div>
+                </div>
+
+                {/* Funnel KPIs + Status Breakdown */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 p-5">
+                    <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Key Metrics</h3>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="bg-navy-900/60 rounded-xl p-4 border border-navy-600">
+                        <div className="text-gray-400 text-xs uppercase tracking-wide mb-1">Avg Attempts to Claim</div>
+                        <div className="text-2xl font-bold text-cyan-400">{leadFunnel.avg_attempts_to_claim}</div>
+                      </div>
+                      <div className="bg-navy-900/60 rounded-xl p-4 border border-navy-600">
+                        <div className="text-gray-400 text-xs uppercase tracking-wide mb-1">Exhausted Leads</div>
+                        <div className="text-2xl font-bold text-rose-400">{leadFunnel.exhausted.toLocaleString()}</div>
+                        <div className="text-[11px] text-gray-500">Max attempts reached, unclaimed</div>
+                      </div>
+                      <div className="bg-navy-900/60 rounded-xl p-4 border border-navy-600">
+                        <div className="text-gray-400 text-xs uppercase tracking-wide mb-1">Claim Rate (All Time)</div>
+                        <div className="text-2xl font-bold text-emerald-400">
+                          {leadFunnel.total_leads > 0 ? ((leadFunnel.claimed / leadFunnel.total_leads) * 100).toFixed(1) : 0}%
+                        </div>
+                      </div>
+                      <div className="bg-navy-900/60 rounded-xl p-4 border border-navy-600">
+                        <div className="text-gray-400 text-xs uppercase tracking-wide mb-1">Contact Rate</div>
+                        <div className="text-2xl font-bold text-blue-400">
+                          {leadFunnel.total_leads > 0 ? ((leadFunnel.contacted / leadFunnel.total_leads) * 100).toFixed(1) : 0}%
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 p-5">
+                    <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Lead Status Distribution</h3>
+                    <div className="space-y-2">
+                      {Object.entries(leadFunnel.status_breakdown)
+                        .sort(([, a], [, b]) => b - a)
+                        .map(([status, count]) => {
+                          const maxVal = Math.max(...Object.values(leadFunnel.status_breakdown), 1)
+                          const statusColors: Record<string, string> = {
+                            new: '#3b82f6', queued: '#8b5cf6', calling: '#f59e0b',
+                            contacted: '#22d3ee', qualified: '#10b981', not_interested: '#6b7280',
+                            invalid: '#ef4444', duplicate: '#f97316',
+                          }
+                          return (
+                            <div key={status} className="flex items-center gap-3">
+                              <div className="w-24 text-right">
+                                <span className="text-xs text-gray-400 capitalize">{status.replace('_', ' ')}</span>
+                              </div>
+                              <div className="flex-1 h-6 bg-navy-900/60 rounded overflow-hidden">
+                                <div
+                                  className="h-full rounded flex items-center px-2 transition-all"
+                                  style={{
+                                    width: `${Math.max((count / maxVal) * 100, 2)}%`,
+                                    backgroundColor: (statusColors[status] || '#475569') + '44',
+                                    borderLeft: `2px solid ${statusColors[status] || '#475569'}`,
+                                  }}
+                                >
+                                  <span className="text-[10px] font-medium text-white">{count.toLocaleString()}</span>
+                                </div>
+                              </div>
+                            </div>
+                          )
+                        })}
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* Empty state when no data loaded yet */}
+            {!reportLoading && !reportSummary && reportSubTab === 'overview' && (
+              <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/20 p-12 text-center">
+                <BarChart3 className="w-16 h-16 text-gray-600 mx-auto mb-4" />
+                <h3 className="text-lg font-medium text-gray-400 mb-2">No Report Data</h3>
+                <p className="text-gray-500 text-sm">Select a date range to generate reports</p>
               </div>
             )}
           </div>
@@ -6173,17 +6988,17 @@ export const AutoDialer = () => {
       {claimModalData && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-[60]">
           <div className="bg-navy-800 rounded-2xl shadow-2xl max-w-2xl w-full mx-4 border border-navy-600 overflow-hidden animate-fade-in">
-            {/* Header with green gradient */}
-            <div className="bg-gradient-to-r from-green-600 via-emerald-500 to-teal-500 p-6">
+            {/* Header — green gradient when active, red when ended */}
+            <div className={`p-6 ${isCallActive ? 'bg-gradient-to-r from-green-600 via-emerald-500 to-teal-500' : 'bg-gradient-to-r from-red-700 via-red-600 to-red-500'}`}>
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-4">
-                  <div className="w-14 h-14 rounded-full bg-white/20 flex items-center justify-center animate-pulse">
-                    <PhoneIncoming className="w-7 h-7 text-white" />
+                  <div className={`w-14 h-14 rounded-full flex items-center justify-center ${isCallActive ? 'bg-white/20 animate-pulse' : 'bg-white/20'}`}>
+                    {isCallActive ? <PhoneIncoming className="w-7 h-7 text-white" /> : <PhoneOff className="w-7 h-7 text-white" />}
                   </div>
                   <div>
-                    <div className="text-white/80 text-xs font-medium uppercase tracking-wider flex items-center gap-2">
-                      <span className="inline-block w-2.5 h-2.5 bg-white rounded-full animate-ping" />
-                      {isCallActive ? 'CALL IN PROGRESS' : 'CALL ENDED'}
+                    <div className={`font-medium uppercase tracking-wider flex items-center gap-2 ${isCallActive ? 'text-white/80 text-xs' : 'text-white text-sm'}`}>
+                      {isCallActive && <span className="inline-block w-2.5 h-2.5 bg-white rounded-full animate-ping" />}
+                      {isCallActive ? 'CALL IN PROGRESS' : (disconnectReason || 'CALL ENDED')}
                     </div>
                     <div className="text-white text-2xl font-bold">
                       {claimModalData.lead_name || 'Unknown Caller'}
@@ -6210,6 +7025,16 @@ export const AutoDialer = () => {
                 </div>
               </div>
             </div>
+
+            {/* Disconnect Reason Banner */}
+            {disconnectReason && (
+              <div className="bg-red-500/20 border-t border-b border-red-500/30 px-6 py-3 animate-pulse">
+                <div className="flex items-center gap-2">
+                  <PhoneOff className="w-5 h-5 text-red-400 flex-shrink-0" />
+                  <p className="text-red-400 text-sm font-semibold">{disconnectReason}</p>
+                </div>
+              </div>
+            )}
 
             {/* Dialer Paused Indicator */}
             {dialerState?.is_paused && (
@@ -6412,8 +7237,8 @@ export const AutoDialer = () => {
                   </>
                 ) : (
                   <>
-                    <span className="inline-block w-2.5 h-2.5 bg-gray-500 rounded-full" />
-                    <span className="text-gray-400 text-sm font-medium">Call Ended</span>
+                    <span className="inline-block w-2.5 h-2.5 bg-red-500 rounded-full" />
+                    <span className="text-red-400 text-sm font-semibold">{disconnectReason || 'Call Ended'}</span>
                   </>
                 )}
                 {decisionSubmitted && (

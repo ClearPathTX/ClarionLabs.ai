@@ -68,6 +68,7 @@ const LABEL_COLORS: Record<string, string> = {
   '[Objection]': 'border-orange-500 bg-orange-500/10 text-orange-300',
   '[Close]': 'border-emerald-500 bg-emerald-500/10 text-emerald-300',
   '[Warning]': 'border-red-500 bg-red-500/10 text-red-300',
+  '[Script]': 'border-yellow-500 bg-yellow-500/10 text-yellow-300',
 }
 
 const DEFAULT_COLOR = 'border-slate-500 bg-slate-500/10 text-slate-300'
@@ -86,9 +87,10 @@ function parseLabel(suggestion: string): { label: string; color: string; body: s
 }
 
 function formatDuration(seconds: number): string {
-  const m = Math.floor(seconds / 60)
-  const s = seconds % 60
-  return `${m}:${s.toString().padStart(2, '0')}`
+  const s = Math.max(0, seconds)
+  const m = Math.floor(s / 60)
+  const sec = s % 60
+  return `${m}:${sec.toString().padStart(2, '0')}`
 }
 
 function formatTime(iso: string): string {
@@ -146,6 +148,7 @@ export const LiveCallCoach = () => {
   const audioStreamRef = useRef<MediaStream | null>(null)
   const stopAudioRef = useRef<(() => void) | null>(null)
   const currentCallIdRef = useRef<string | null>(null)
+  const recentlyEndedCallIdRef = useRef<string | null>(null)
 
   // Audio capture — caller (system audio via getDisplayMedia)
   const callerAudioStreamRef = useRef<MediaStream | null>(null)
@@ -155,11 +158,9 @@ export const LiveCallCoach = () => {
 
   // Connection diagnostics (from 'connected' event)
   const [ctmAgentResolved, setCtmAgentResolved] = useState<boolean | null>(null)
-  const [, setPollingMode] = useState<string | null>(null)
 
   // App state
   const [appState, setAppState] = useState<AppState>('idle')
-  const [, setCurrentCallId] = useState<string | null>(null)
   const [currentLead, setCurrentLead] = useState<LeadInfo | null>(null)
   const [callStartTime, setCallStartTime] = useState<Date | null>(null)
   const [callDuration, setCallDuration] = useState(0)
@@ -175,11 +176,13 @@ export const LiveCallCoach = () => {
   const [cardVisible, setCardVisible] = useState(true)
   const cardSwapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [isProcessingTranscript, setIsProcessingTranscript] = useState(false)
+  const [sessionResumedWarning, setSessionResumedWarning] = useState(false)
 
   // Transcript
   const [transcript, setTranscript] = useState<TranscriptLine[]>([])
   const transcriptRef = useRef<HTMLDivElement>(null)
   const transcriptBottomRef = useRef<HTMLDivElement>(null)
+  const lastChunkTimeRef = useRef<Record<string, number>>({})
 
   // Call timer
   useEffect(() => {
@@ -199,7 +202,7 @@ export const LiveCallCoach = () => {
     cardSwapTimerRef.current = setTimeout(() => {
       setDisplayedCard(latest)
       setCardVisible(true)
-    }, 300)
+    }, 100)
     return () => {
       if (cardSwapTimerRef.current) clearTimeout(cardSwapTimerRef.current)
     }
@@ -253,7 +256,7 @@ export const LiveCallCoach = () => {
           const source = audioContext.createMediaStreamSource(stream)
           const workletNode = new AudioWorkletNode(audioContext, 'pcm-processor')
           let active = true
-          const BATCH_SAMPLES = 4800
+          const BATCH_SAMPLES = 2400  // 100ms @ 24kHz
           let batchBuf: Float32Array[] = []
           let batchLen = 0
 
@@ -335,9 +338,10 @@ export const LiveCallCoach = () => {
           const source = audioContext.createMediaStreamSource(stream)
           const workletNode = new AudioWorkletNode(audioContext, 'pcm-processor')
           let active = true
-          // Batch 200ms of audio (4800 samples @ 24kHz) before sending — sending 128-sample
-          // chunks individually (~190 msg/sec) overwhelms the connection and degrades Whisper quality
-          const BATCH_SAMPLES = 4800
+          // Batch 100ms of audio (2400 samples @ 24kHz) before sending — sending 128-sample
+          // chunks individually (~190 msg/sec) overwhelms the connection and degrades Whisper quality.
+          // 100ms halves first-word latency vs 200ms while keeping message rate at ~10/sec (well under the limit).
+          const BATCH_SAMPLES = 2400
           let batchBuf: Float32Array[] = []
           let batchLen = 0
 
@@ -399,18 +403,28 @@ export const LiveCallCoach = () => {
     const token = authApi.getToken()
     if (!token) return
 
+    const _viteDevPorts = ['5173', '5174', '5175', '5176', '3000', '3001', '3002']
     const wsBase = import.meta.env.VITE_WS_BASE_URL ||
       (import.meta.env.VITE_API_URL
         ? import.meta.env.VITE_API_URL.replace(/^https/, 'wss').replace(/^http/, 'ws')
-        : window.location.origin.replace(/^http/, 'ws').replace(':5173', ':8000'))
+        : (() => {
+            const { protocol, hostname, port } = window.location
+            const wsProtocol = protocol === 'https:' ? 'wss:' : 'ws:'
+            const backendPort = _viteDevPorts.includes(port) ? '8000' : port
+            return `${wsProtocol}//${hostname}${backendPort ? `:${backendPort}` : ''}`
+          })())
 
-    const url = `${wsBase}/live-coach/ws?token=${token}`
+    // Token is NOT in the URL — sent as the first message after connection to prevent
+    // JWT exposure in nginx access logs and CloudWatch.
+    const url = `${wsBase}/live-coach/ws`
 
     try {
       const ws = new WebSocket(url)
       wsRef.current = ws
 
       ws.onopen = () => {
+        // Send auth as first message before any other traffic
+        ws.send(JSON.stringify({ type: 'auth', token }))
         setWsConnected(true)
         reconnectAttempts.current = 0
       }
@@ -427,6 +441,7 @@ export const LiveCallCoach = () => {
       ws.onclose = () => {
         setWsConnected(false)
         wsRef.current = null
+        stopMicCapture()
         scheduleReconnect()
       }
 
@@ -486,16 +501,31 @@ export const LiveCallCoach = () => {
 
     if (type === 'connected') {
       setCtmAgentResolved(msg.ctm_agent_resolved as boolean)
-      setPollingMode(msg.polling_mode as string)
     }
 
     if (type === 'call_started') {
       const callId = msg.ctm_call_id as string
       const callerNumber = msg.caller_number as string
+
+      // Ignore stale call_started for a call we just ended. Happens when request_status
+      // races with the backend's call-end cleanup — the ended call is still in _active_calls
+      // on the backend and gets re-sent, bouncing the UI back to live state.
+      if (recentlyEndedCallIdRef.current === callId) {
+        console.log(`[LiveCoach] Ignoring call_started for recently ended call ${callId}`)
+        return
+      }
+
+      // Dedup: ref is set synchronously on first call_started, so any duplicate
+      // (from both webhook + poller firing, or WS reconnect catch-up) is caught here
+      // before appState has re-rendered to 'live'. Never wipe an in-progress transcript.
+      if (currentCallIdRef.current === callId) {
+        if (appState === 'live') startMicCapture(callId)
+        return
+      }
+
       currentCallIdRef.current = callId
-      setCurrentCallId(callId)
       setCurrentLead((msg.lead as LeadInfo) || { name: 'Unknown Caller', phone: callerNumber })
-      setCallStartTime(new Date())
+      setCallStartTime(msg.started_at ? new Date((msg.started_at as string).replace(/Z?$/, 'Z')) : new Date())
       setCallDuration(0)
       setCoachingCards([])
       setDisplayedCard(null)
@@ -514,6 +544,7 @@ export const LiveCallCoach = () => {
         console.log(`[LiveCoach] Ignoring call_ended for ${msg.ctm_call_id} — current call is ${currentCallIdRef.current}`)
         return
       }
+      recentlyEndedCallIdRef.current = currentCallIdRef.current
       setEndedDuration(msg.duration_seconds as number || callDuration)
       setAppState('ended')
       stopMicCapture()
@@ -529,6 +560,12 @@ export const LiveCallCoach = () => {
         setRealtimeConnected(false)
         setRealtimeError(msg.error as string || 'OpenAI transcription unavailable')
       }
+    }
+
+    if (type === 'session_resumed') {
+      setSessionResumedWarning(true)
+      // Auto-dismiss after 8s — it's informational, not an error
+      setTimeout(() => setSessionResumedWarning(false), 8000)
     }
 
     if (type === 'processing_transcript') {
@@ -547,14 +584,24 @@ export const LiveCallCoach = () => {
       setTranscript(lines)
     }
 
-    // Streaming partial transcript — update the last line for this speaker in-place
+    // Streaming partial transcript — update the existing partial for this speaker in-place.
+    // Scan backwards rather than only checking the last line: during crosstalk both speakers
+    // produce deltas concurrently, so partial-agent and partial-caller interleave and the
+    // target partial is often not the last entry.
     if (type === 'transcript_delta') {
       const speaker = msg.speaker as string
+      // Ignore stale deltas that arrive after a chunk has already committed for this speaker
+      if (Date.now() - (lastChunkTimeRef.current[speaker] || 0) < 2000) return
       const partialId = `partial-${speaker}`
       setTranscript(prev => {
-        const last = prev[prev.length - 1]
-        if (last && last.id === partialId) {
-          return [...prev.slice(0, -1), { ...last, text: msg.text as string }]
+        let idx = -1
+        for (let i = prev.length - 1; i >= 0; i--) {
+          if (prev[i].id === partialId) { idx = i; break }
+        }
+        if (idx !== -1) {
+          const updated = [...prev]
+          updated[idx] = { ...updated[idx], text: msg.text as string }
+          return updated
         }
         return [...prev.slice(-199), {
           id: partialId,
@@ -575,9 +622,39 @@ export const LiveCallCoach = () => {
         text: speakerName ? `${speakerName}: ${msg.text as string}` : msg.text as string,
         timestamp: msg.timestamp as string,
       }
-      // Replace the partial delta line (if present) with the finalized transcript line
+      // Record when this chunk fired so stale deltas can be suppressed
+      lastChunkTimeRef.current[speaker] = Date.now()
+      // Replace the partial delta line (if present) with the finalized transcript line.
+      // Also dedup: if the last committed line for this speaker has identical text, drop it —
+      // OpenAI occasionally fires completed twice for the same turn.
       setTranscript(prev => {
         const withoutPartial = prev.filter(l => l.id !== partialId)
+        // Find the last committed (non-partial) line for this speaker
+        let lastSameIdx = -1
+        for (let i = withoutPartial.length - 1; i >= 0; i--) {
+          if (withoutPartial[i].speaker === speaker && !withoutPartial[i].id.startsWith('partial-')) {
+            lastSameIdx = i
+            break
+          }
+        }
+        if (lastSameIdx !== -1) {
+          const lastSame = withoutPartial[lastSameIdx]
+          // Exact dedup: same text (OpenAI double-fire of completed event)
+          if (lastSame.text === finalLine.text) return withoutPartial
+          // VAD fragmentation: OpenAI re-transcribes the same audio with more context,
+          // producing a longer version that starts with the previous committed line.
+          // Replace in-place so the transcript doesn't stutter/duplicate.
+          const prevClean = lastSame.text.replace(/[.!?,]$/, '').trim()
+          if (
+            prevClean.length >= 20 &&
+            finalLine.text.startsWith(prevClean) &&
+            finalLine.text.length > lastSame.text.length
+          ) {
+            const updated = [...withoutPartial]
+            updated[lastSameIdx] = { ...finalLine, id: lastSame.id }
+            return updated.slice(-199)
+          }
+        }
         return [...withoutPartial.slice(-199), finalLine]
       })
     }
@@ -593,7 +670,11 @@ export const LiveCallCoach = () => {
         label,
         color,
       }
-      setCoachingCards(prev => [...prev.slice(-19), card])
+      setCoachingCards(prev => {
+        const last = prev[prev.length - 1]
+        if (last && last.suggestion === card.suggestion) return prev
+        return [...prev.slice(-19), card]
+      })
     }
   }
 
@@ -675,20 +756,20 @@ export const LiveCallCoach = () => {
               <div className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border ${
                 ctmAgentResolved
                   ? 'bg-green-500/10 text-green-400 border-green-500/30'
-                  : 'bg-yellow-500/10 text-yellow-400 border-yellow-500/30'
+                  : 'bg-red-500/10 text-red-400 border-red-500/30'
               }`}>
                 <Phone className="w-4 h-4 shrink-0" />
                 <span>
                   {ctmAgentResolved
                     ? 'CTM agent linked · calls will be auto-detected'
-                    : 'CTM agent not matched — account-wide polling active'
+                    : 'CTM email mismatch — call detection disabled. Contact your admin.'
                   }
                 </span>
               </div>
             )}
           </div>
 
-          {wsConnected && (
+          {wsConnected && ctmAgentResolved && (
             <div className="flex flex-col items-center gap-1.5">
               <p className="text-xs text-gray-600">Need to test transcription?</p>
               <button
@@ -766,17 +847,17 @@ export const LiveCallCoach = () => {
                 <Clock className="w-3.5 h-3.5" />
                 <span className="font-mono text-white text-sm">{formatDuration(callDuration)}</span>
               </div>
-              {isTestCall && (
-                <button
-                  onClick={() => {
-                    const callId = currentCallIdRef.current
-                    if (callId) wsRef.current?.send(JSON.stringify({ type: 'manual_call_end', call_id: callId }))
-                  }}
-                  className="text-xs px-2.5 py-1 rounded-lg bg-gray-700 text-gray-300 border border-gray-600 hover:bg-gray-600 transition-colors"
-                >
-                  End test
-                </button>
-              )}
+              <button
+                onClick={() => {
+                  const callId = currentCallIdRef.current
+                  if (callId) wsRef.current?.send(JSON.stringify({ type: 'end_call', call_id: callId }))
+                }}
+                className="flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg bg-red-600/20 hover:bg-red-600/40 text-red-400 border border-red-500/40 transition-colors"
+                title={isTestCall ? 'End test call' : 'End coaching session for this call'}
+              >
+                <PhoneOff className="w-3.5 h-3.5" />
+                {isTestCall ? 'End test' : 'Hang up'}
+              </button>
             </div>
           </div>
 
@@ -791,6 +872,12 @@ export const LiveCallCoach = () => {
             <div className="flex items-center gap-2 px-6 py-2 bg-orange-900/40 border-b border-orange-500/30 text-orange-300 text-sm">
               <AlertCircle className="w-4 h-4 shrink-0" />
               Transcription error: {realtimeError} — transcript unavailable for this call
+            </div>
+          )}
+          {sessionResumedWarning && (
+            <div className="flex items-center gap-2 px-6 py-2 bg-yellow-900/40 border-b border-yellow-500/30 text-yellow-300 text-sm">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              Coaching session resumed — some audio may have been missed during the server transition
             </div>
           )}
 
@@ -935,14 +1022,23 @@ export const LiveCallCoach = () => {
 
           <button
             onClick={() => {
+              currentCallIdRef.current = null
               setAppState('idle')
-              setCurrentCallId(null)
               setCurrentLead(null)
               setCoachingCards([])
+              setDisplayedCard(null)
               setTranscript([])
               setCallDuration(0)
               stopCallerCapture()
               setCallerMicError(null)
+              // Ask backend if a new call is already active — handles race where
+              // call_started fired while rep was on the ended screen.
+              // Clear recentlyEndedCallIdRef after 5s so a genuinely new call on
+              // the same CTM id (rare) won't be silently blocked.
+              if (wsRef.current?.readyState === WebSocket.OPEN) {
+                wsRef.current.send(JSON.stringify({ type: 'request_status' }))
+              }
+              setTimeout(() => { recentlyEndedCallIdRef.current = null }, 5000)
             }}
             className="mt-2 px-6 py-2.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg text-sm font-medium transition-colors"
           >

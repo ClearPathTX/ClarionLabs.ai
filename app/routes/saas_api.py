@@ -2009,9 +2009,9 @@ async def salesforce_callback(
     except Exception as e:
         logger.error(f"Failed to dispatch Salesforce initial setup for org {org_id}: {e}")
 
-    # Redirect to connections page with success
+    # Redirect to Salesforce mapping wizard for field/stage configuration
     return RedirectResponse(
-        url=f"{settings.FRONTEND_URL}/saas/connections?salesforce=connected"
+        url=f"{settings.FRONTEND_URL}/saas/salesforce-mapping?new=true"
     )
 
 

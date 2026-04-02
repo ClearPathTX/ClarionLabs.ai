@@ -30,6 +30,7 @@ export default defineConfig({
       '/auth': proxyConfig,
       '/analytics': proxyConfig,
       '/llm': proxyConfig,
+      '/analyst': proxyConfig,
       '/conversations': proxyConfig,
       '/notifications': proxyConfig,
       '/call-analysis': proxyConfig,
@@ -66,6 +67,8 @@ export default defineConfig({
       '/crm': spaProxyConfig,
       '/meta': spaProxyConfig,
       '/saas': spaProxyConfig,
+      '/admin': spaProxyConfig,
+      '/ctm-dashboard': spaProxyConfig,
     },
   },
   build: {

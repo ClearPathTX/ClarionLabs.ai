@@ -9,6 +9,8 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 from loguru import logger
 
+from sqlalchemy import func
+
 from app.db.session import get_db
 from app.models.sqlalchemy_models import User, FacilityService, Organization, OrganizationMember
 
@@ -1404,7 +1406,7 @@ class UpdateRepAccount(BaseModel):
 @router.post("/reps", response_model=RepAccountResponse, status_code=status.HTTP_201_CREATED)
 async def create_rep_account(
     rep_data: CreateRepAccount,
-    current_user: User = Depends(require_admin),
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db)
 ):
     """
@@ -1412,6 +1414,9 @@ async def create_rep_account(
 
     Rep accounts can only access the Auto-Dialer page.
     """
+    if ctx.membership.role not in ('admin', 'owner'):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required")
+
     try:
         # Check if email already exists
         existing_user = db.query(User).filter(
@@ -1433,12 +1438,21 @@ async def create_rep_account(
             is_superuser=False,
             role='rep',  # Rep role - only sees Auto-Dialer
         )
-
         db.add(new_rep)
+        db.flush()  # Get new_rep.id before creating membership
+
+        # Add rep to the admin's organization so tenant context resolves
+        membership = OrganizationMember(
+            organization_id=ctx.org_id,
+            user_id=new_rep.id,
+            role='member',
+            status='active',
+        )
+        db.add(membership)
         db.commit()
         db.refresh(new_rep)
 
-        logger.info(f"Rep account created: ID={new_rep.id} by admin ID={current_user.id}")
+        logger.info(f"Rep account created: ID={new_rep.id} by admin ID={ctx.user.id} for org={ctx.org_id}")
 
         return RepAccountResponse(
             id=new_rep.id,

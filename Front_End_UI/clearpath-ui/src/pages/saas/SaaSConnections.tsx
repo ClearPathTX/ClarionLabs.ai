@@ -642,6 +642,11 @@ export const ConnectionsPanel = () => {
                 </div>
               )}
 
+              {/* Salesforce field mapping banner (connected but not mapped) */}
+              {serviceKey === 'salesforce' && hasConnections && (
+                <SalesforceMappingBanner />
+              )}
+
               {/* Connected accounts */}
               {hasConnections && (
                 <div className="border-t border-navy-700/30">
@@ -1555,6 +1560,56 @@ export const ConnectionsPanel = () => {
         </div>
       )}
     </>
+  )
+}
+
+/**
+ * Banner shown on SF connection card when connected but field mapping incomplete.
+ */
+const SalesforceMappingBanner = () => {
+  const navigate = useNavigate()
+  const [status, setStatus] = useState<{ completed_at: string | null; missing_required_fields: string[] } | null>(null)
+
+  useEffect(() => {
+    saasApi.getSalesforceMappingStatus().then(setStatus).catch(() => {})
+  }, [])
+
+  if (!status) return null
+  const isComplete = status.completed_at !== null
+
+  return (
+    <div className="border-t border-navy-700/30 px-5 py-3">
+      {isComplete ? (
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-xs text-gray-500">
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Field mapping configured</span>
+          </div>
+          <button
+            onClick={() => navigate('/saas/settings?tab=mappings')}
+            className="text-xs text-cyan-400 hover:text-cyan-300 transition-colors"
+          >
+            Reconfigure
+          </button>
+        </div>
+      ) : (
+        <div className="flex items-start gap-3 p-3 rounded-lg bg-amber-500/5 border border-amber-500/15">
+          <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+          <div className="flex-1 min-w-0">
+            <p className="text-xs font-medium text-amber-300">Field mapping required</p>
+            <p className="text-[11px] text-amber-200/50 mt-0.5">
+              Map your Salesforce fields to enable accurate call matching and lead tracking.
+            </p>
+          </div>
+          <button
+            onClick={() => navigate('/saas/settings?tab=mappings')}
+            className="shrink-0 px-2.5 py-1 text-xs font-medium bg-amber-500/15 text-amber-300 rounded-lg border border-amber-500/20 hover:bg-amber-500/25 transition-colors"
+          >
+            Configure
+          </button>
+        </div>
+      )}
+    </div>
   )
 }
 

@@ -3,14 +3,19 @@ Admin Sync Monitor API Routes
 
 Cross-organization sync monitoring for ClearPath super admins.
 Provides overview of all orgs' sync health, drill-down into individual orgs,
-and cross-org job feed.
+cross-org job feed, and Celery worker/Beat task status.
 
 Auth: get_current_admin_user (internal admin role only)
 """
 
+import asyncio
+import os
+import threading
+import time
 from datetime import datetime, date, timedelta
-from typing import Optional, List
+from typing import Optional, List, Any
 
+import redis
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from loguru import logger
@@ -26,6 +31,8 @@ from app.models.sqlalchemy_models import (
     Organization,
     OrganizationMetaAdsAccount,
     OrganizationGoogleAdsAccount,
+    OrganizationGA4Account,
+    OrganizationOAuthConnection,
     DataSyncJob,
 )
 
@@ -41,6 +48,11 @@ class OrgSyncOverview(BaseModel):
     organization_name: str
     meta_accounts_count: int = 0
     google_accounts_count: int = 0
+    ga4_accounts_count: int = 0
+    salesforce_connected: bool = False
+    salesforce_healthy: bool = False
+    ctm_connected: bool = False
+    ctm_healthy: bool = False
     active_jobs: int = 0
     failing_accounts: int = 0
     stale_accounts: int = 0
@@ -101,6 +113,7 @@ class AdminSyncJobSummary(BaseModel):
     date_end: Optional[date] = None
     retry_count: int = 0
     max_retries: int = 3
+    worker_codebase: Optional[str] = None
     created_at: datetime
     updated_at: Optional[datetime] = None
 
@@ -130,6 +143,25 @@ class AdminOrgStatusResponse(BaseModel):
     connected_accounts: List[AdminConnectedAccountStatus]
     recent_jobs: List[AdminSyncJobSummary]
     active_jobs_count: int
+
+
+# --- Worker status schemas ---
+
+class BeatTaskStatus(BaseModel):
+    task_name: str
+    schedule_display: str
+    category: str  # sync, health, ml, monitoring, messaging, activity
+    last_run_at: Optional[datetime] = None
+    status: str  # healthy, stale, unknown
+
+
+class WorkerStatusResponse(BaseModel):
+    celery_workers: dict  # worker_name -> {active, reserved}
+    worker_count: int
+    total_active_tasks: int
+    beat_tasks: List[BeatTaskStatus]
+    meta_sync_health: dict
+    checked_at: datetime
 
 
 # =============================================================================
@@ -165,7 +197,26 @@ async def get_sync_overview(
             OrganizationGoogleAdsAccount.organization_id == org.id,
         ).scalar() or 0
 
-        if meta_count == 0 and google_count == 0:
+        ga4_count = db.query(func.count(OrganizationGA4Account.id)).filter(
+            OrganizationGA4Account.organization_id == org.id,
+        ).scalar() or 0
+
+        # OAuth connections for SF/CTM
+        sf_conn = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.organization_id == org.id,
+            OrganizationOAuthConnection.service == "salesforce",
+            OrganizationOAuthConnection.is_connected == True,
+        ).first()
+
+        ctm_conn = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.organization_id == org.id,
+            OrganizationOAuthConnection.service == "ctm",
+            OrganizationOAuthConnection.is_connected == True,
+        ).first()
+
+        has_any = meta_count > 0 or google_count > 0 or ga4_count > 0 or sf_conn or ctm_conn
+
+        if not has_any:
             result.append(OrgSyncOverview(
                 organization_id=org.id,
                 organization_name=org.name,
@@ -179,7 +230,7 @@ async def get_sync_overview(
             DataSyncJob.status.in_(["pending", "running"]),
         ).scalar() or 0
 
-        # Failing accounts (3+ consecutive failures)
+        # --- Failing accounts (3+ consecutive failures) ---
         meta_failing = db.query(func.count(OrganizationMetaAdsAccount.id)).filter(
             OrganizationMetaAdsAccount.organization_id == org.id,
             OrganizationMetaAdsAccount.is_active == True,
@@ -192,9 +243,15 @@ async def get_sync_overview(
             OrganizationGoogleAdsAccount.consecutive_failures >= 3,
         ).scalar() or 0
 
-        failing = meta_failing + google_failing
+        ga4_failing = db.query(func.count(OrganizationGA4Account.id)).filter(
+            OrganizationGA4Account.organization_id == org.id,
+            OrganizationGA4Account.is_active == True,
+            OrganizationGA4Account.consecutive_failures >= 3,
+        ).scalar() or 0
 
-        # Warning accounts (1-2 consecutive failures, not yet failing)
+        failing = meta_failing + google_failing + ga4_failing
+
+        # --- Warning accounts (1-2 consecutive failures) ---
         meta_warning = db.query(func.count(OrganizationMetaAdsAccount.id)).filter(
             OrganizationMetaAdsAccount.organization_id == org.id,
             OrganizationMetaAdsAccount.is_active == True,
@@ -209,9 +266,16 @@ async def get_sync_overview(
             OrganizationGoogleAdsAccount.consecutive_failures < 3,
         ).scalar() or 0
 
-        warning = meta_warning + google_warning
+        ga4_warning = db.query(func.count(OrganizationGA4Account.id)).filter(
+            OrganizationGA4Account.organization_id == org.id,
+            OrganizationGA4Account.is_active == True,
+            OrganizationGA4Account.consecutive_failures >= 1,
+            OrganizationGA4Account.consecutive_failures < 3,
+        ).scalar() or 0
 
-        # Stale accounts (active + sync_enabled, no sync in 48h, not already failing)
+        warning = meta_warning + google_warning + ga4_warning
+
+        # --- Stale accounts (active + sync_enabled, no sync in 48h, not failing) ---
         meta_stale = db.query(func.count(OrganizationMetaAdsAccount.id)).filter(
             OrganizationMetaAdsAccount.organization_id == org.id,
             OrganizationMetaAdsAccount.is_active == True,
@@ -228,7 +292,39 @@ async def get_sync_overview(
             (OrganizationGoogleAdsAccount.last_sync_at < stale_cutoff) | (OrganizationGoogleAdsAccount.last_sync_at == None),
         ).scalar() or 0
 
-        stale = meta_stale + google_stale
+        ga4_stale = db.query(func.count(OrganizationGA4Account.id)).filter(
+            OrganizationGA4Account.organization_id == org.id,
+            OrganizationGA4Account.is_active == True,
+            OrganizationGA4Account.sync_enabled == True,
+            OrganizationGA4Account.consecutive_failures < 3,
+            (OrganizationGA4Account.last_sync_at < stale_cutoff) | (OrganizationGA4Account.last_sync_at == None),
+        ).scalar() or 0
+
+        stale = meta_stale + google_stale + ga4_stale
+
+        # SF/CTM health: derive from actual DataSyncJob records (more reliable than stale is_healthy flag)
+        sf_healthy = False
+        ctm_healthy = False
+        if sf_conn:
+            recent_sf_sync = db.query(DataSyncJob.id).filter(
+                DataSyncJob.organization_id == org.id,
+                DataSyncJob.platform == "salesforce",
+                DataSyncJob.status == "completed",
+                DataSyncJob.completed_at >= stale_cutoff,
+            ).first()
+            sf_healthy = recent_sf_sync is not None
+            if not sf_healthy:
+                failing += 1
+        if ctm_conn:
+            recent_ctm_sync = db.query(DataSyncJob.id).filter(
+                DataSyncJob.organization_id == org.id,
+                DataSyncJob.platform == "ctm",
+                DataSyncJob.status == "completed",
+                DataSyncJob.completed_at >= stale_cutoff,
+            ).first()
+            ctm_healthy = recent_ctm_sync is not None
+            if not ctm_healthy:
+                failing += 1
 
         # Last activity
         last_job = db.query(DataSyncJob.created_at).filter(
@@ -258,6 +354,11 @@ async def get_sync_overview(
             organization_name=org.name,
             meta_accounts_count=meta_count,
             google_accounts_count=google_count,
+            ga4_accounts_count=ga4_count,
+            salesforce_connected=bool(sf_conn),
+            salesforce_healthy=sf_healthy,
+            ctm_connected=bool(ctm_conn),
+            ctm_healthy=ctm_healthy,
             active_jobs=active_jobs,
             failing_accounts=failing,
             stale_accounts=stale,
@@ -332,10 +433,10 @@ async def list_all_sync_jobs(
     org_ids = list({j.organization_id for j in jobs if j.organization_id})
     org_map = {}
     if org_ids:
-        orgs = db.query(Organization.id, Organization.name).filter(
+        orgs_q = db.query(Organization.id, Organization.name).filter(
             Organization.id.in_(org_ids)
         ).all()
-        org_map = {o.id: o.name for o in orgs}
+        org_map = {o.id: o.name for o in orgs_q}
 
     return [_serialize_admin_job(j, org_map.get(j.organization_id)) for j in jobs]
 
@@ -440,6 +541,77 @@ async def get_connection_health(
         accounts.append(detail)
         counts[detail.status] = counts.get(detail.status, 0) + 1
 
+    # GA4 accounts
+    ga4_accounts = db.query(OrganizationGA4Account).filter(
+        OrganizationGA4Account.organization_id.in_(org_ids),
+    ).all()
+    for a in ga4_accounts:
+        detail = _evaluate_account_health(
+            account_id=a.property_id,
+            account_name=a.property_name,
+            platform="ga4",
+            organization_id=a.organization_id,
+            organization_name=org_map.get(a.organization_id),
+            is_active=a.is_active,
+            sync_enabled=a.sync_enabled,
+            consecutive_failures=a.consecutive_failures or 0,
+            last_sync_at=a.last_sync_at,
+            last_sync_error=a.last_sync_error,
+            now=now,
+            stale_cutoff=stale_cutoff,
+        )
+        accounts.append(detail)
+        counts[detail.status] = counts.get(detail.status, 0) + 1
+
+    # Salesforce + CTM via OAuth connections
+    oauth_conns = db.query(OrganizationOAuthConnection).filter(
+        OrganizationOAuthConnection.organization_id.in_(org_ids),
+        OrganizationOAuthConnection.service.in_(["salesforce", "ctm"]),
+        OrganizationOAuthConnection.is_connected == True,
+    ).all()
+    for conn in oauth_conns:
+        # Derive health from actual DataSyncJob records (not stale is_healthy flag)
+        last_completed = db.query(DataSyncJob.completed_at).filter(
+            DataSyncJob.organization_id == conn.organization_id,
+            DataSyncJob.platform == conn.service,
+            DataSyncJob.status == "completed",
+        ).order_by(DataSyncJob.completed_at.desc()).first()
+
+        actual_last_sync = last_completed[0] if last_completed else None
+
+        if actual_last_sync and actual_last_sync >= stale_cutoff:
+            status = "healthy"
+        elif actual_last_sync and actual_last_sync < stale_cutoff:
+            status = "stale"
+        else:
+            status = "failing"
+
+        hours_since = None
+        if actual_last_sync:
+            hours_since = int((now - actual_last_sync).total_seconds() / 3600)
+
+        recent_failures = db.query(func.count(DataSyncJob.id)).filter(
+            DataSyncJob.organization_id == conn.organization_id,
+            DataSyncJob.platform == conn.service,
+            DataSyncJob.status == "failed",
+            DataSyncJob.created_at >= stale_cutoff,
+        ).scalar() or 0
+
+        detail = AccountHealthDetail(
+            account_id=conn.account_id or conn.id,
+            account_name=conn.label or conn.account_name or conn.service.upper(),
+            platform=conn.service,
+            organization_id=conn.organization_id,
+            organization_name=org_map.get(conn.organization_id),
+            status=status,
+            consecutive_failures=recent_failures,
+            last_sync_at=actual_last_sync,
+            last_sync_error=conn.error_message if status != "healthy" else None,
+            hours_since_sync=hours_since,
+        )
+        accounts.append(detail)
+        counts[detail.status] = counts.get(detail.status, 0) + 1
+
     # Sort: failing first, then stale, warning, inactive, healthy
     status_order = {"failing": 0, "stale": 1, "warning": 2, "inactive": 3, "disabled": 4, "healthy": 5}
     accounts.sort(key=lambda x: status_order.get(x.status, 99))
@@ -453,6 +625,196 @@ async def get_connection_health(
         inactive=counts.get("inactive", 0) + counts.get("disabled", 0),
         accounts=accounts,
         checked_at=now,
+    )
+
+
+# =============================================================================
+# Worker Status Endpoint
+# =============================================================================
+
+# Celery inspect cache (same pattern as internal_metrics_api.py)
+_celery_cache: dict[str, Any] = {"data": None, "ts": 0.0}
+_celery_lock = threading.Lock()
+_CELERY_CACHE_TTL = 10.0
+
+
+def _fetch_celery_stats() -> dict[str, Any]:
+    """Synchronous Celery inspect — runs in a thread via asyncio.to_thread."""
+    try:
+        from app.workers.celery_app import celery_app as _celery
+
+        now = time.monotonic()
+        with _celery_lock:
+            if _celery_cache["data"] is not None and (now - _celery_cache["ts"]) < _CELERY_CACHE_TTL:
+                return _celery_cache["data"]
+
+        inspector = _celery.control.inspect(timeout=3)
+        active = inspector.active() or {}
+        reserved = inspector.reserved() or {}
+
+        workers = {}
+        for worker_name in set(list(active.keys()) + list(reserved.keys())):
+            workers[worker_name] = {
+                "active": len(active.get(worker_name, [])),
+                "reserved": len(reserved.get(worker_name, [])),
+            }
+
+        result = {
+            "worker_count": len(workers),
+            "total_active": sum(w["active"] for w in workers.values()),
+            "total_reserved": sum(w["reserved"] for w in workers.values()),
+            "workers": workers,
+        }
+
+        with _celery_lock:
+            _celery_cache["data"] = result
+            _celery_cache["ts"] = now
+        return result
+    except Exception as e:
+        logger.debug(f"Celery inspect failed: {e}")
+        return {
+            "worker_count": 0,
+            "total_active": 0,
+            "total_reserved": 0,
+            "workers": {},
+            "error": str(e),
+        }
+
+
+# Beat task metadata: task_name -> (display schedule, category, expected_interval_seconds)
+_BEAT_TASK_META = {
+    "meta-leads-sync": ("Every 3 min", "sync", 180),
+    "check-connection-health": ("Every 6h at :15", "health", 6 * 3600),
+    "notify-failing-connections": ("Daily 9 AM UTC", "health", 24 * 3600),
+    "check-meta-sync-health": ("Every 15 min", "health", 15 * 60),
+    "publish-queue-depth": ("Every 60s", "monitoring", 60),
+    "activity-batch-insert": ("Every 30s", "activity", 30),
+    "mac-mini-poll-messages": ("Every 30s", "messaging", 30),
+    "mac-mini-health-check": ("Every 60s", "monitoring", 60),
+    "measure-recommendation-outcomes": ("Daily 3 AM", "ml", 24 * 3600),
+    "measure-group-outcomes": ("Daily 3:05 AM", "ml", 24 * 3600),
+    "retrain-ml-models": ("Weekly Sun 2 AM", "ml", 7 * 24 * 3600),
+    "learn-from-feedback": ("Daily 5 AM", "ml", 24 * 3600),
+    "optimize-search-terms-weekly": ("Weekly Sat 2:30 AM", "ml", 7 * 24 * 3600),
+    "measure-search-term-recommendations": ("Daily 6 AM", "ml", 24 * 3600),
+    "extract-search-term-learnings": ("Daily 6:30 AM", "ml", 24 * 3600),
+    "analyze-search-term-success": ("Daily 7 AM", "ml", 24 * 3600),
+    "analyze-search-term-trends": ("Weekly Mon 3 AM", "ml", 7 * 24 * 3600),
+    "sync-fireflies-daily": ("Daily 6 PM", "sync", 24 * 3600),
+    "link-recommendations-to-changes": ("Daily 3:15 AM", "ml", 24 * 3600),
+    "extract-change-learnings": ("Daily 4 AM", "ml", 24 * 3600),
+    "analyze-recommendation-success": ("Daily 4:30 AM", "ml", 24 * 3600),
+    "retrain-with-feedback": ("Weekly Sun 5 AM", "ml", 7 * 24 * 3600),
+    "measure-manual-actions": ("Daily 4 AM", "ml", 24 * 3600),
+    "ben-auto-reverify-census": ("Daily 8 AM", "sync", 24 * 3600),
+    "ben-check-expiring-coverage": ("Weekly Mon 9 AM", "sync", 7 * 24 * 3600),
+    "daily-visual-analysis-and-grading": ("Daily 1 AM", "ml", 24 * 3600),
+    "collect-copy-performance-daily": ("Daily 7:30 AM", "ml", 24 * 3600),
+    "retrain-copy-weights-weekly": ("Weekly Sun 6 AM", "ml", 7 * 24 * 3600),
+    "activity-daily-report": ("Daily 1 AM", "activity", 24 * 3600),
+    "activity-cleanup-old": ("Weekly Sun 3 AM", "activity", 7 * 24 * 3600),
+    "activity-cleanup-security-events": ("Monthly 1st 4 AM", "activity", 30 * 24 * 3600),
+    "retrain-meta-ml-models-weekly": ("Weekly Sun 1:30 AM", "ml", 7 * 24 * 3600),
+    "meta-daily-anomaly-check": ("Daily 10 AM", "ml", 24 * 3600),
+    "backfill-ml-prediction-actuals": ("Daily 5:30 AM", "ml", 24 * 3600),
+    "embed-new-call-notes-daily": ("Daily 7 AM", "ml", 24 * 3600),
+    "mac-mini-cleanup-health-logs": ("Daily 2 AM", "monitoring", 24 * 3600),
+    "weekly-insight-digest": ("Weekly Mon 7 AM", "ml", 7 * 24 * 3600),
+    "evaluate-learning-quality": ("Weekly Sun 6:15 AM", "ml", 7 * 24 * 3600),
+}
+
+
+def _get_redis_client():
+    """Get Redis client for reading heartbeats."""
+    redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+    try:
+        client = redis.from_url(redis_url, decode_responses=True)
+        client.ping()
+        return client
+    except Exception:
+        return None
+
+
+def _get_beat_task_statuses(r) -> List[BeatTaskStatus]:
+    """Build Beat task status list from static config + Redis heartbeats."""
+    now = datetime.utcnow()
+    tasks = []
+
+    for task_key, (schedule_display, category, expected_interval) in _BEAT_TASK_META.items():
+        last_run_at = None
+        status = "unknown"
+
+        if r:
+            heartbeat_val = r.get(f"worker_heartbeat:{task_key}")
+            if heartbeat_val:
+                try:
+                    last_run_at = datetime.utcfromtimestamp(int(heartbeat_val))
+                    elapsed = (now - last_run_at).total_seconds()
+                    # Stale if heartbeat > 3x expected interval
+                    if elapsed > expected_interval * 3:
+                        status = "stale"
+                    else:
+                        status = "healthy"
+                except (ValueError, TypeError):
+                    pass
+
+        tasks.append(BeatTaskStatus(
+            task_name=task_key,
+            schedule_display=schedule_display,
+            category=category,
+            last_run_at=last_run_at,
+            status=status,
+        ))
+
+    return tasks
+
+
+def _get_meta_sync_health(r) -> dict:
+    """Read meta leads sync health from Redis keys."""
+    if not r:
+        return {"status": "unknown", "reason": "redis_unavailable"}
+
+    last_run = r.get("meta_sync:last_run_at")
+    last_synced = r.get("meta_sync:last_run_synced")
+    last_status = r.get("meta_sync:last_run_status")
+
+    if not last_run:
+        return {"status": "unknown", "reason": "no_heartbeat"}
+
+    try:
+        last_run_dt = datetime.utcfromtimestamp(int(last_run))
+        stale_minutes = (datetime.utcnow() - last_run_dt).total_seconds() / 60
+        return {
+            "status": "healthy" if stale_minutes < 10 else "stale",
+            "last_run_at": last_run_dt.isoformat(),
+            "stale_minutes": round(stale_minutes, 1),
+            "last_synced": last_synced or "unknown",
+            "last_status": last_status or "unknown",
+        }
+    except (ValueError, TypeError):
+        return {"status": "unknown", "reason": "invalid_heartbeat"}
+
+
+@router.get("/workers", response_model=WorkerStatusResponse)
+async def get_worker_status(
+    current_user: User = Depends(get_current_admin_user),
+):
+    """Get Celery worker status, Beat task schedule, and meta sync health."""
+    # Celery inspect (run in thread to avoid blocking)
+    celery_stats = await asyncio.to_thread(_fetch_celery_stats)
+
+    # Redis-based heartbeats
+    r = _get_redis_client()
+    beat_tasks = _get_beat_task_statuses(r)
+    meta_health = _get_meta_sync_health(r)
+
+    return WorkerStatusResponse(
+        celery_workers=celery_stats.get("workers", {}),
+        worker_count=celery_stats.get("worker_count", 0),
+        total_active_tasks=celery_stats.get("total_active", 0),
+        beat_tasks=beat_tasks,
+        meta_sync_health=meta_health,
+        checked_at=datetime.utcnow(),
     )
 
 
@@ -530,9 +892,24 @@ def _serialize_admin_job(j: DataSyncJob, org_name: Optional[str] = None) -> Admi
         date_end=j.date_end,
         retry_count=j.retry_count or 0,
         max_retries=j.max_retries or 3,
+        worker_codebase=j.worker_codebase,
         created_at=j.created_at,
         updated_at=j.updated_at,
     )
+
+
+def _last_sync_from_jobs(db: Session, org_id: str, platform: str, account_id: str = None) -> Optional[datetime]:
+    """Get the most recent completed sync time from DataSyncJob records.
+    Useful when the account model's last_sync_at is not updated by external pipelines."""
+    q = db.query(DataSyncJob.completed_at).filter(
+        DataSyncJob.organization_id == org_id,
+        DataSyncJob.platform == platform,
+        DataSyncJob.status == "completed",
+    )
+    if account_id:
+        q = q.filter(DataSyncJob.account_id == account_id)
+    row = q.order_by(DataSyncJob.completed_at.desc()).first()
+    return row[0] if row else None
 
 
 def _build_admin_account_list(org_id: str, db: Session) -> List[AdminConnectedAccountStatus]:
@@ -543,6 +920,11 @@ def _build_admin_account_list(org_id: str, db: Session) -> List[AdminConnectedAc
         OrganizationMetaAdsAccount.organization_id == org_id,
     ).all()
     for a in meta_accounts:
+        # Meta Pipeline doesn't update last_sync_at on the account model — derive from DataSyncJob
+        last_sync = a.last_sync_at or _last_sync_from_jobs(db, org_id, "meta_ads", a.account_id)
+        sync_status = a.last_sync_status
+        if not sync_status and last_sync:
+            sync_status = "completed"
         accounts.append(AdminConnectedAccountStatus(
             id=a.id,
             platform="meta_ads",
@@ -550,8 +932,8 @@ def _build_admin_account_list(org_id: str, db: Session) -> List[AdminConnectedAc
             account_name=a.account_name,
             is_active=a.is_active,
             sync_enabled=a.sync_enabled,
-            last_sync_at=a.last_sync_at,
-            last_sync_status=a.last_sync_status,
+            last_sync_at=last_sync,
+            last_sync_status=sync_status,
             last_sync_error=a.last_sync_error,
             historical_sync_status=a.historical_sync_status,
             historical_sync_completed_at=a.historical_sync_completed_at,
@@ -563,6 +945,11 @@ def _build_admin_account_list(org_id: str, db: Session) -> List[AdminConnectedAc
         OrganizationGoogleAdsAccount.organization_id == org_id,
     ).all()
     for a in google_accounts:
+        # CPTS may not update last_sync_at — fall back to DataSyncJob
+        last_sync = a.last_sync_at or _last_sync_from_jobs(db, org_id, "google_ads", str(a.customer_id))
+        sync_status = a.last_sync_status
+        if not sync_status and last_sync:
+            sync_status = "completed"
         accounts.append(AdminConnectedAccountStatus(
             id=a.id,
             platform="google_ads",
@@ -570,13 +957,82 @@ def _build_admin_account_list(org_id: str, db: Session) -> List[AdminConnectedAc
             account_name=a.customer_name,
             is_active=a.is_active,
             sync_enabled=a.sync_enabled,
-            last_sync_at=a.last_sync_at,
-            last_sync_status=a.last_sync_status,
+            last_sync_at=last_sync,
+            last_sync_status=sync_status,
             last_sync_error=a.last_sync_error,
             historical_sync_status=a.historical_sync_status,
             historical_sync_completed_at=a.historical_sync_completed_at,
             consecutive_failures=a.consecutive_failures,
             connected_at=a.connected_at,
+        ))
+
+    # GA4 accounts
+    ga4_accounts = db.query(OrganizationGA4Account).filter(
+        OrganizationGA4Account.organization_id == org_id,
+    ).all()
+    for a in ga4_accounts:
+        last_sync = a.last_sync_at or _last_sync_from_jobs(db, org_id, "ga4", a.property_id)
+        sync_status = a.last_sync_status
+        if not sync_status and last_sync:
+            sync_status = "completed"
+        accounts.append(AdminConnectedAccountStatus(
+            id=a.id,
+            platform="ga4",
+            account_id=a.property_id,
+            account_name=a.property_name,
+            is_active=a.is_active,
+            sync_enabled=a.sync_enabled,
+            last_sync_at=last_sync,
+            last_sync_status=sync_status,
+            last_sync_error=a.last_sync_error,
+            historical_sync_status=a.historical_sync_status,
+            historical_sync_completed_at=a.historical_sync_completed_at,
+            consecutive_failures=a.consecutive_failures or 0,
+            connected_at=a.connected_at,
+        ))
+
+    # Salesforce + CTM OAuth connections — derive health from actual DataSyncJob records
+    oauth_conns = db.query(OrganizationOAuthConnection).filter(
+        OrganizationOAuthConnection.organization_id == org_id,
+        OrganizationOAuthConnection.service.in_(["salesforce", "ctm"]),
+        OrganizationOAuthConnection.is_connected == True,
+    ).all()
+    stale_cutoff = datetime.utcnow() - timedelta(hours=48)
+    for conn in oauth_conns:
+        # Get the most recent completed sync job for this service
+        last_completed = db.query(DataSyncJob.completed_at).filter(
+            DataSyncJob.organization_id == org_id,
+            DataSyncJob.platform == conn.service,
+            DataSyncJob.status == "completed",
+        ).order_by(DataSyncJob.completed_at.desc()).first()
+
+        # Count recent failures
+        recent_failures = db.query(func.count(DataSyncJob.id)).filter(
+            DataSyncJob.organization_id == org_id,
+            DataSyncJob.platform == conn.service,
+            DataSyncJob.status == "failed",
+            DataSyncJob.created_at >= stale_cutoff,
+        ).scalar() or 0
+
+        actual_last_sync = last_completed[0] if last_completed else None
+        is_healthy = actual_last_sync is not None and actual_last_sync >= stale_cutoff
+        sync_status = "completed" if is_healthy else ("failing" if recent_failures > 0 else None)
+        error_msg = conn.error_message if not is_healthy else None
+
+        accounts.append(AdminConnectedAccountStatus(
+            id=conn.id,
+            platform=conn.service,
+            account_id=conn.account_id or conn.id,
+            account_name=conn.label or conn.account_name or conn.service.upper(),
+            is_active=conn.is_connected,
+            sync_enabled=conn.is_connected,
+            last_sync_at=actual_last_sync,
+            last_sync_status=sync_status,
+            last_sync_error=error_msg,
+            historical_sync_status=None,
+            historical_sync_completed_at=None,
+            consecutive_failures=recent_failures,
+            connected_at=None,
         ))
 
     return accounts

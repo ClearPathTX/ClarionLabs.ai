@@ -363,6 +363,12 @@ def health_check_fleet():
             device.is_healthy = is_healthy
             device.last_health_check = datetime.now(timezone.utc)
 
+            # Persist health status to DB
+            db_device = app_db.query(MacMiniDevice).filter(MacMiniDevice.id == device.device_id).first()
+            if db_device:
+                db_device.is_healthy = is_healthy
+                db_device.last_health_check = datetime.now(timezone.utc)
+
             if is_healthy:
                 healthy_count += 1
 

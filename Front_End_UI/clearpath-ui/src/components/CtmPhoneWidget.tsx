@@ -51,7 +51,7 @@ export const CtmPhoneWidget = () => {
       const source = audioContext.createMediaStreamSource(stream)
       const workletNode = new AudioWorkletNode(audioContext, 'pcm-processor')
       let active = true
-      const BATCH_SAMPLES = 4800
+      const BATCH_SAMPLES = 2400  // 100ms @ 24kHz
       let batchBuf: Float32Array[] = []
       let batchLen = 0
 
@@ -82,7 +82,8 @@ export const CtmPhoneWidget = () => {
       }
 
       source.connect(workletNode)
-      workletNode.connect(audioContext.destination)
+      // Do NOT connect workletNode to audioContext.destination — would echo caller audio
+      // back through the rep's speakers, causing feedback into their own ear.
 
       stopCallerAudioRef.current = () => {
         active = false
@@ -118,9 +119,13 @@ export const CtmPhoneWidget = () => {
         ? import.meta.env.VITE_API_URL.replace(/^https/, 'wss').replace(/^http/, 'ws')
         : window.location.origin.replace(/^http/, 'ws').replace(':5173', ':8000'))
     try {
-      const ws = new WebSocket(`${wsBase}/live-coach/ws?token=${token}`)
+      // Token sent as first message, not in URL, to prevent JWT exposure in nginx logs
+      const ws = new WebSocket(`${wsBase}/live-coach/ws`)
       wsRef.current = ws
-      ws.onopen = () => { reconnectAttempts.current = 0 }
+      ws.onopen = () => {
+        ws.send(JSON.stringify({ type: 'auth', token }))
+        reconnectAttempts.current = 0
+      }
       ws.onmessage = (event) => {
         try { handleMessageRef.current?.(JSON.parse(event.data)) } catch { /* ignore */ }
       }
