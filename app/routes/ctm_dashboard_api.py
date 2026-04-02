@@ -534,6 +534,9 @@ async def get_agent_performance(
                 func.avg(CallLevelData.call_duration_seconds).label("avg_duration"),
                 func.avg(CallLevelData.talk_time).label("avg_talk_time"),
                 func.avg(CallLevelData.likelihood).label("avg_likelihood"),
+                func.coalesce(func.sum(CallLevelData.ring_time), 0).label("total_ring_time"),
+                func.coalesce(func.sum(CallLevelData.talk_time), 0).label("total_talk_time"),
+                func.coalesce(func.sum(CallLevelData.call_duration_seconds), 0).label("total_duration"),
             )
             .filter(*f, CallLevelData.agent_name.isnot(None), CallLevelData.agent_name != "")
             .group_by(CallLevelData.agent_name)
@@ -547,6 +550,10 @@ async def get_agent_performance(
                 "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0,
                 "avg_talk_time": round(float(r.avg_talk_time), 1) if r.avg_talk_time else 0,
                 "avg_likelihood": round(float(r.avg_likelihood), 1) if r.avg_likelihood else 0,
+                "total_ring_time": int(r.total_ring_time),
+                "total_talk_time": int(r.total_talk_time),
+                "total_duration": int(r.total_duration),
+                "total_time": int(r.total_ring_time) + int(r.total_talk_time),
             }
             for r in rows
         ]
