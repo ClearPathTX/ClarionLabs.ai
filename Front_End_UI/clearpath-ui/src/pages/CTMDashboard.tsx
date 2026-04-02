@@ -100,7 +100,8 @@ function fmtDuration(secs: number | null | undefined): string {
 }
 
 function fmtHours(secs: number | null | undefined): string {
-  if (!secs) return '—'
+  if (secs == null) return '—'
+  if (secs === 0) return '0m'
   const h = Math.floor(secs / 3600)
   const m = Math.round((secs % 3600) / 60)
   if (h > 0) return `${h}h ${m}m`
