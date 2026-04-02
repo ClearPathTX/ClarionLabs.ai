@@ -71,6 +71,7 @@ export interface AgentPerformance {
   total_ring_time: number
   total_talk_time: number
   total_duration: number
+  total_wait_time: number
   total_time: number
 }
 

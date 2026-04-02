@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.core.security import get_current_user
 from app.db.session import get_db
 from app.models.sqlalchemy_models import CallLevelData, Organization, OrganizationMember, User
+from app.services.cache_service import cache_get, cache_set, generate_cache_key
 
 router = APIRouter(prefix="/ctm-dashboard", tags=["CTM Dashboard"])
 
@@ -521,12 +522,21 @@ async def get_agent_performance(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Call metrics grouped by agent_name."""
+    """Call metrics grouped by agent_name, including idle wait time between calls.
+
+    Wait time is the gap between consecutive calls per agent (capped at 10 min
+    per gap so breaks/off-hours don't inflate the number).
+    total_time = ring_time + talk_time + wait_time
+    """
     start, end = _resolve_dates(days, start_date, end_date)
     resolved_client = _resolve_client(client, current_user, db)
     f = _base_filters(start, end, resolved_client)
 
+    # Max gap (seconds) counted as "waiting" — anything longer is a break
+    WAIT_CAP_SECONDS = 600  # 10 minutes
+
     try:
+        # Step 1: basic aggregates (no window functions needed)
         rows = (
             db.query(
                 CallLevelData.agent_name,
@@ -543,6 +553,67 @@ async def get_agent_performance(
             .order_by(func.count(CallLevelData.call_id).desc())
             .all()
         )
+
+        # Step 2: compute wait time per agent using raw SQL with window functions.
+        # For each agent's calls ordered by time, gap = call_datetime - LAG(call_end).
+        # call_end = call_datetime + call_duration_seconds.
+        # Gaps > 10 min are excluded (breaks/off-hours).
+        # Cached in Redis (5 min TTL) — window function scan is expensive.
+        cache_key = generate_cache_key(
+            "ctm:agent_wait",
+            start=start.isoformat(), end=end.isoformat(), client=resolved_client or "",
+        )
+        wait_by_agent = cache_get(cache_key)
+
+        if wait_by_agent is None:
+            wait_sql = text("""
+                WITH agent_calls AS (
+                    SELECT
+                        agent_name,
+                        call_datetime,
+                        COALESCE(call_duration_seconds, 0) AS dur,
+                        LAG(call_datetime + (COALESCE(call_duration_seconds, 0) || ' seconds')::interval)
+                            OVER (PARTITION BY agent_name ORDER BY call_datetime) AS prev_call_end
+                    FROM call_level_data
+                    WHERE organization_id = :org_id
+                      AND direction = 'inbound'
+                      AND LOWER(COALESCE(source, '')) NOT LIKE :outbound_pat
+                      AND (call_datetime AT TIME ZONE 'UTC') AT TIME ZONE 'America/New_York' >= :start_date
+                      AND (call_datetime AT TIME ZONE 'UTC') AT TIME ZONE 'America/New_York' < :end_plus
+                      AND agent_name IS NOT NULL
+                      AND agent_name != ''
+                      {client_filter}
+                ),
+                gaps AS (
+                    SELECT
+                        agent_name,
+                        GREATEST(EXTRACT(EPOCH FROM (call_datetime - prev_call_end)), 0) AS gap_secs
+                    FROM agent_calls
+                    WHERE prev_call_end IS NOT NULL
+                )
+                SELECT
+                    agent_name,
+                    COALESCE(SUM(CASE WHEN gap_secs <= :cap THEN gap_secs ELSE 0 END), 0)::bigint AS total_wait_time
+                FROM gaps
+                GROUP BY agent_name
+            """.format(
+                client_filter="AND LOWER(COALESCE(source, '')) LIKE :client_pat" if resolved_client else "",
+            ))
+
+            params = {
+                "org_id": INTERNAL_ORG_ID,
+                "outbound_pat": "%outbound%",
+                "start_date": start.isoformat(),
+                "end_plus": (end + timedelta(days=1)).isoformat(),
+                "cap": WAIT_CAP_SECONDS,
+            }
+            if resolved_client:
+                params["client_pat"] = f"%{resolved_client.lower()}%"
+
+            wait_rows = db.execute(wait_sql, params).fetchall()
+            wait_by_agent = {r.agent_name: int(r.total_wait_time) for r in wait_rows}
+            cache_set(cache_key, wait_by_agent, ttl_seconds=300)
+
         return [
             {
                 "agent_name": r.agent_name,
@@ -553,7 +624,8 @@ async def get_agent_performance(
                 "total_ring_time": int(r.total_ring_time),
                 "total_talk_time": int(r.total_talk_time),
                 "total_duration": int(r.total_duration),
-                "total_time": int(r.total_ring_time) + int(r.total_talk_time),
+                "total_wait_time": wait_by_agent.get(r.agent_name, 0),
+                "total_time": int(r.total_ring_time) + int(r.total_talk_time) + wait_by_agent.get(r.agent_name, 0),
             }
             for r in rows
         ]
