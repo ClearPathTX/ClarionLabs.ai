@@ -22,8 +22,8 @@ export interface AnalystDataSummary {
 }
 
 export interface AnalystStreamCallbacks {
-  /** Called when Claude starts executing a data tool */
-  onToolCall?: (toolName: string) => void
+  /** Called when Claude starts executing a data tool (status: 'fetching' | 'done') */
+  onToolCall?: (toolName: string, status?: string, parallel?: boolean) => void
   /** Called with aggregated data summary after tools complete */
   onDataSummary?: (data: AnalystDataSummary) => void
   /** Called for each text chunk of Claude's response */
@@ -104,7 +104,7 @@ class AnalystApiService {
 
         switch (event.type) {
           case 'tool_call':
-            callbacks.onToolCall?.(event.tool as string)
+            callbacks.onToolCall?.(event.tool as string, event.status as string, event.parallel as boolean)
             break
           case 'data_summary':
             callbacks.onDataSummary?.(event.data as AnalystDataSummary)

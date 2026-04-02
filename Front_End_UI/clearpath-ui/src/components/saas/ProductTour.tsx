@@ -456,10 +456,10 @@ export const getDashboardTourSteps = (navigate: (path: string) => void): TourSte
   },
   {
     target: 'ai-analyst',
-    title: 'AI Analyst — Your Data Partner',
-    content: 'Ask questions about your campaigns in plain English. The AI Analyst uses Claude to analyze your Google Ads, Meta Ads, and CRM data in real-time.',
+    title: 'Clarion — Your Data Partner',
+    content: 'Ask questions about your campaigns in plain English. Clarion analyzes your Google Ads, Meta Ads, and CRM data in real-time.',
     placement: 'bottom',
-    actionLabel: 'Try AI Analyst',
+    actionLabel: 'Try Clarion',
     onAction: () => navigate('/saas/analyst'),
   },
   {
@@ -568,7 +568,7 @@ export const TOUR_CONFIGS: Record<string, {
   getSteps: (navigate?: (path: string) => void) => TourStep[]
 }> = {
   dashboard: { label: 'Dashboard Tour', getSteps: (nav) => getDashboardTourSteps(nav!) },
-  analyst: { label: 'AI Analyst Tour', getSteps: () => getAnalystTourSteps() },
+  analyst: { label: 'Clarion Tour', getSteps: () => getAnalystTourSteps() },
   admin: { label: 'Admin Console Tour', getSteps: () => getAdminTourSteps() },
   connections: { label: 'Connections Tour', getSteps: () => getConnectionsTourSteps() },
 }

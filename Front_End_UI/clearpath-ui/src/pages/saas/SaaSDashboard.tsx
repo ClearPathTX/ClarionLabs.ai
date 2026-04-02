@@ -90,7 +90,7 @@ export const SaaSDashboard = () => {
   const modules = [
     {
       id: 'analyst',
-      title: 'AI Analyst',
+      title: 'Clarion',
       description: 'Conversational AI for instant insights',
       icon: MessageSquare,
       path: '/saas/analyst',
@@ -251,7 +251,7 @@ export const SaaSDashboard = () => {
               </p>
               <div className="mt-4 flex items-center gap-2 px-4 py-1.5 bg-cyan-500/10 rounded-full border border-cyan-500/20">
                 <div className="w-2 h-2 bg-cyan-400 rounded-full animate-pulse" />
-                <span className="text-xs font-medium text-cyan-300">Claude Powered</span>
+                <span className="text-xs font-medium text-cyan-300">AI Powered</span>
               </div>
             </div>
             <div className="absolute top-6 left-1/2 -translate-x-1/2 w-16 h-0.5 bg-gradient-to-r from-transparent via-cyan-500/50 to-transparent" />

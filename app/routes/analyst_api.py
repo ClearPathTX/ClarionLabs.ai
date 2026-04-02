@@ -145,12 +145,14 @@ async def analyst_chat_stream(
                 if isinstance(event, dict):
                     # Tool execution event from ClaudeService
                     tool_name = event.get("tool", "unknown")
+                    status = event.get("status", "executing")
+                    parallel = event.get("parallel", False)
                     yield (
-                        f"data: {json.dumps({'type': 'tool_call', 'tool': tool_name, 'status': 'executing'})}\n\n"
+                        f"data: {json.dumps({'type': 'tool_call', 'tool': tool_name, 'status': status, 'parallel': parallel})}\n\n"
                     )
 
-                    # After tool events, send aggregated data_summary
-                    if executor.fetched_summaries and not data_summary_sent:
+                    # After tool "done" events, send aggregated data_summary
+                    if status == "done" and executor.fetched_summaries and not data_summary_sent:
                         summary = _build_data_summary(executor.fetched_summaries)
                         yield (
                             f"data: {json.dumps({'type': 'data_summary', 'data': summary})}\n\n"

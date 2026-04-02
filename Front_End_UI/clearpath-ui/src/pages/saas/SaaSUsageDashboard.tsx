@@ -16,7 +16,7 @@ interface HistoryPoint {
 }
 
 const METRIC_LABELS: Record<string, string> = {
-  ai_queries: 'AI Analyst Queries',
+  ai_queries: 'Clarion Queries',
   leads_created: 'Leads Created',
   api_calls: 'API Calls',
 }
