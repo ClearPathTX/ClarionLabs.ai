@@ -265,7 +265,11 @@ def download_image(url: str) -> tuple:
         }
         ext = ext_map.get(content_type, ".jpg")
 
-        tmp = tempfile.NamedTemporaryFile(suffix=ext, delete=False, dir="/tmp")
+        # Use ~/Downloads instead of /tmp — macOS sandboxing prevents
+        # Messages.app from accessing files in /tmp (error 25)
+        download_dir = os.path.expanduser("~/Downloads/clarion_media")
+        os.makedirs(download_dir, exist_ok=True)
+        tmp = tempfile.NamedTemporaryFile(suffix=ext, delete=False, dir=download_dir)
         for chunk in resp.iter_content(chunk_size=8192):
             tmp.write(chunk)
         tmp.close()
@@ -281,6 +285,10 @@ def send_image_via_applescript(phone_number: str, image_path: str) -> tuple:
     """
     Send an image attachment via iMessage using inline AppleScript.
 
+    macOS sandboxing requires the file to be inside Messages.app's container
+    (~/Library/Containers/com.apple.MobileSMS/Data/tmp/) or Messages.app
+    will silently fail with error 25.
+
     Args:
         phone_number: Recipient phone number
         image_path: Local path to the image file
@@ -288,20 +296,37 @@ def send_image_via_applescript(phone_number: str, image_path: str) -> tuple:
     Returns:
         (success: bool, error: str or None)
     """
-    script = f'''
-    tell application "Messages"
-        set targetService to 1st account whose service type = iMessage
-        set targetBuddy to participant "{phone_number}" of targetService
-        send POSIX file "{image_path}" to targetBuddy
-    end tell
-    '''
     try:
+        # Copy image into Messages.app sandbox container so it can access it
+        messages_tmp = os.path.expanduser(
+            "~/Library/Containers/com.apple.MobileSMS/Data/tmp"
+        )
+        os.makedirs(messages_tmp, exist_ok=True)
+
+        filename = os.path.basename(image_path)
+        sandbox_path = os.path.join(messages_tmp, filename)
+        import shutil
+        shutil.copy2(image_path, sandbox_path)
+
+        script = f'''
+        tell application "Messages"
+            set targetService to 1st account whose service type = iMessage
+            set targetBuddy to participant "{phone_number}" of targetService
+            send POSIX file "{sandbox_path}" to targetBuddy
+        end tell
+        '''
         result = subprocess.run(
             ["osascript", "-e", script],
             capture_output=True,
             text=True,
             timeout=30,
         )
+
+        # Clean up sandbox copy
+        try:
+            os.unlink(sandbox_path)
+        except OSError:
+            pass
 
         if result.returncode == 0:
             return True, None
