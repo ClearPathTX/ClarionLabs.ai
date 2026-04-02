@@ -4,8 +4,8 @@ CTM Dashboard API
 Comprehensive analytics endpoints for the call_level_data table.
 Powers the CTM Dashboard in the Command Center.
 
-SaaS users: scoped directly to their organization_id in call_level_data.
-Internal users: scoped to ClearPath internal org with optional client keyword filter.
+All data is scoped to the ClearPath internal org (the agency CTM account).
+Client filtering uses the `source` column (e.g. LOWER(source) LIKE '%flagler%').
 """
 from datetime import date, timedelta
 from typing import Optional
@@ -40,24 +40,27 @@ def _is_internal_user(user: User, db: Session) -> bool:
     return not org_id or org_id == INTERNAL_ORG_ID
 
 
-def _resolve_scope(
+def _resolve_client(
     client_param: Optional[str],
     user: User,
     db: Session,
-) -> tuple[str, Optional[str]]:
-    """Return (organization_id, client_keyword) for query scoping.
+) -> Optional[str]:
+    """Resolve the CTM source keyword.
 
-    - SaaS users: scoped directly to their org's organization_id. No keyword needed.
-    - Internal users: scoped to INTERNAL_ORG_ID with optional client keyword filter.
+    - Internal users: use the `client` query param (dropdown selection).
+    - SaaS users: look up their org's ctm_source_keyword automatically.
     """
     if _is_internal_user(user, db):
-        return INTERNAL_ORG_ID, client_param
+        return client_param
 
-    # SaaS user — scope directly to their organization
+    # SaaS user — look up their org's CTM keyword
     org_id = _get_user_org_id(user, db)
     if not org_id:
-        raise HTTPException(status_code=403, detail="No organization found")
-    return org_id, None
+        return None
+    org = db.query(Organization.ctm_source_keyword).filter(
+        Organization.id == org_id,
+    ).first()
+    return org.ctm_source_keyword if org else None
 
 
 def _et(col):
@@ -68,16 +71,15 @@ def _et(col):
 def _base_filters(
     start: date,
     end: date,
-    org_id: str,
     client: Optional[str],
 ):
-    """Build base filter list: org scope + inbound + date range + optional client keyword.
+    """Build base filter list: ClearPath org + inbound + date range + optional client.
 
     Dates are compared in Eastern Time (America/New_York).
     Excludes sources containing 'outbound' (e.g. 'Flagler - Outbound').
     """
     filters = [
-        CallLevelData.organization_id == org_id,
+        CallLevelData.organization_id == INTERNAL_ORG_ID,
         _et(CallLevelData.call_datetime) >= start,
         _et(CallLevelData.call_datetime) < end + timedelta(days=1),
         CallLevelData.direction == "inbound",
@@ -170,8 +172,8 @@ async def get_ctm_kpis(
              avg ring time, avg talk time, unique callers.
     """
     start, end = _resolve_dates(days, start_date, end_date)
-    org_id, resolved_client = _resolve_scope(client, current_user, db)
-    f = _base_filters(start, end, org_id, resolved_client)
+    resolved_client = _resolve_client(client, current_user, db)
+    f = _base_filters(start, end, resolved_client)
 
     try:
         row = db.query(
@@ -240,8 +242,8 @@ async def get_volume_trend(
 ):
     """Daily call volume over the date range."""
     start, end = _resolve_dates(days, start_date, end_date)
-    org_id, resolved_client = _resolve_scope(client, current_user, db)
-    f = _base_filters(start, end, org_id, resolved_client)
+    resolved_client = _resolve_client(client, current_user, db)
+    f = _base_filters(start, end, resolved_client)
 
     try:
         rows = (
@@ -288,8 +290,8 @@ async def get_call_status(
 ):
     """Breakdown by call_status field."""
     start, end = _resolve_dates(days, start_date, end_date)
-    org_id, resolved_client = _resolve_scope(client, current_user, db)
-    f = _base_filters(start, end, org_id, resolved_client)
+    resolved_client = _resolve_client(client, current_user, db)
+    f = _base_filters(start, end, resolved_client)
 
     try:
         rows = (
@@ -332,8 +334,8 @@ async def get_call_outcomes(
 ):
     """Breakdown by call_outcome field."""
     start, end = _resolve_dates(days, start_date, end_date)
-    org_id, resolved_client = _resolve_scope(client, current_user, db)
-    f = _base_filters(start, end, org_id, resolved_client)
+    resolved_client = _resolve_client(client, current_user, db)
+    f = _base_filters(start, end, resolved_client)
 
     try:
         rows = (
@@ -377,8 +379,8 @@ async def get_tracking_sources(
 ):
     """Performance by tracking_source."""
     start, end = _resolve_dates(days, start_date, end_date)
-    org_id, resolved_client = _resolve_scope(client, current_user, db)
-    f = _base_filters(start, end, org_id, resolved_client)
+    resolved_client = _resolve_client(client, current_user, db)
+    f = _base_filters(start, end, resolved_client)
 
     try:
         rows = (
@@ -427,8 +429,8 @@ async def get_tracking_numbers(
 ):
     """Performance by tracking_number."""
     start, end = _resolve_dates(days, start_date, end_date)
-    org_id, resolved_client = _resolve_scope(client, current_user, db)
-    f = _base_filters(start, end, org_id, resolved_client)
+    resolved_client = _resolve_client(client, current_user, db)
+    f = _base_filters(start, end, resolved_client)
 
     try:
         rows = (
@@ -477,8 +479,8 @@ async def get_top_keywords(
 ):
     """Top keywords by call volume."""
     start, end = _resolve_dates(days, start_date, end_date)
-    org_id, resolved_client = _resolve_scope(client, current_user, db)
-    f = _base_filters(start, end, org_id, resolved_client)
+    resolved_client = _resolve_client(client, current_user, db)
+    f = _base_filters(start, end, resolved_client)
 
     try:
         rows = (
@@ -527,8 +529,8 @@ async def get_agent_performance(
     total_time = ring_time + talk_time + wait_time
     """
     start, end = _resolve_dates(days, start_date, end_date)
-    org_id, resolved_client = _resolve_scope(client, current_user, db)
-    f = _base_filters(start, end, org_id, resolved_client)
+    resolved_client = _resolve_client(client, current_user, db)
+    f = _base_filters(start, end, resolved_client)
 
     # Max gap (seconds) counted as "waiting" — anything longer is a break
     WAIT_CAP_SECONDS = 600  # 10 minutes
@@ -559,7 +561,7 @@ async def get_agent_performance(
         # Cached in Redis (5 min TTL) — window function scan is expensive.
         cache_key = generate_cache_key(
             "ctm:agent_wait",
-            org=org_id, start=start.isoformat(), end=end.isoformat(), client=resolved_client or "",
+            start=start.isoformat(), end=end.isoformat(), client=resolved_client or "",
         )
         wait_by_agent = cache_get(cache_key)
 
@@ -599,7 +601,7 @@ async def get_agent_performance(
             ))
 
             params = {
-                "org_id": org_id,
+                "org_id": INTERNAL_ORG_ID,
                 "outbound_pat": "%outbound%",
                 "start_date": start.isoformat(),
                 "end_plus": (end + timedelta(days=1)).isoformat(),
@@ -649,8 +651,8 @@ async def get_geo_distribution(
 ):
     """Call distribution by state."""
     start, end = _resolve_dates(days, start_date, end_date)
-    org_id, resolved_client = _resolve_scope(client, current_user, db)
-    f = _base_filters(start, end, org_id, resolved_client)
+    resolved_client = _resolve_client(client, current_user, db)
+    f = _base_filters(start, end, resolved_client)
 
     try:
         rows = (
@@ -697,8 +699,8 @@ async def get_attribution(
 ):
     """UTM / GA attribution breakdown from call records."""
     start, end = _resolve_dates(days, start_date, end_date)
-    org_id, resolved_client = _resolve_scope(client, current_user, db)
-    f = _base_filters(start, end, org_id, resolved_client)
+    resolved_client = _resolve_client(client, current_user, db)
+    f = _base_filters(start, end, resolved_client)
 
     try:
         # UTM attribution
@@ -776,8 +778,8 @@ async def get_first_call_analysis(
 ):
     """First-time vs repeat caller analysis."""
     start, end = _resolve_dates(days, start_date, end_date)
-    org_id, resolved_client = _resolve_scope(client, current_user, db)
-    f = _base_filters(start, end, org_id, resolved_client)
+    resolved_client = _resolve_client(client, current_user, db)
+    f = _base_filters(start, end, resolved_client)
 
     try:
         rows = (
@@ -831,8 +833,8 @@ async def get_recent_calls(
 ):
     """Paginated recent call log with key fields."""
     start, end = _resolve_dates(days, start_date, end_date)
-    org_id, resolved_client = _resolve_scope(client, current_user, db)
-    f = _base_filters(start, end, org_id, resolved_client)
+    resolved_client = _resolve_client(client, current_user, db)
+    f = _base_filters(start, end, resolved_client)
 
     if call_status:
         f.append(CallLevelData.call_status == call_status)
@@ -924,8 +926,8 @@ async def get_likelihood_distribution(
 ):
     """Distribution of CTM likelihood scores (0-100) in buckets of 10."""
     start, end = _resolve_dates(days, start_date, end_date)
-    org_id, resolved_client = _resolve_scope(client, current_user, db)
-    f = _base_filters(start, end, org_id, resolved_client)
+    resolved_client = _resolve_client(client, current_user, db)
+    f = _base_filters(start, end, resolved_client)
 
     try:
         from sqlalchemy import Integer
