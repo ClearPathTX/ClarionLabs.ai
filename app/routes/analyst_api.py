@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from typing import Optional, List, Dict, Any
 from loguru import logger
 
-from app.db.session import get_db
+from app.db.session import get_db, deactivate_rls_for_internal_user
 from app.core.security import get_current_user
 from app.core.tenant import TenantContext, get_tenant_context
 from app.models.sqlalchemy_models import User, OrganizationMetaAdsAccount
@@ -93,11 +93,7 @@ async def analyst_chat_stream(
       {"type": "error",        "message": "..."}
     """
     # Bypass RLS for internal users
-    if current_user.user_type == "internal":
-        try:
-            db.execute(text("RESET ROLE"))
-        except Exception:
-            pass  # SQLite in tests
+    deactivate_rls_for_internal_user(db, current_user)
 
     # Extract values before async generator (ORM objects may detach)
     _user_id = current_user.id

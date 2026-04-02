@@ -4,6 +4,7 @@ import contextvars
 import os
 
 from sqlalchemy import create_engine, event, text
+from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import QueuePool
@@ -139,6 +140,32 @@ def activate_rls(db, org_id: str) -> bool:
         db.execute(text("SELECT set_config('app.current_org_id', :org_id, true)"), {"org_id": str(org_id)})
         return True
     return False
+
+
+def deactivate_rls_for_internal_user(db, current_user) -> bool:
+    """
+    Deactivate RLS for internal/platform users by resetting to the default
+    database role (postgres superuser), which bypasses all RLS policies.
+
+    Called after activate_rls() runs via TenantContext. SaaS users are
+    unaffected — RLS stays active for tenant isolation.
+
+    How it works:
+      1. TenantContext calls activate_rls() → SET ROLE app_user (restricted)
+      2. This function calls RESET ROLE → reverts to postgres (superuser)
+      3. Superusers automatically bypass RLS in PostgreSQL
+
+    Returns True if RLS was deactivated, False otherwise.
+    """
+    if getattr(current_user, "user_type", None) != "internal":
+        return False
+    try:
+        db.execute(text("RESET ROLE"))
+        logger.debug("RLS deactivated for internal user {}", current_user.id)
+        return True
+    except (OperationalError, ProgrammingError):
+        # SQLite (tests) does not support RESET ROLE
+        return False
 
 
 def get_db():

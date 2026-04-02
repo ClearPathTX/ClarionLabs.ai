@@ -81,6 +81,8 @@ from app.core.saas_security import create_saas_access_token
 # ---------------------------------------------------------------------------
 ORG_A_ID = "00000000-0000-4000-a000-aaaaaaaa0001"
 ORG_B_ID = "00000000-0000-4000-a000-bbbbbbbb0002"
+# Sentinel org used by audit_service for unauthenticated events (failed logins, etc.)
+AUDIT_SENTINEL_ORG_ID = "00000000-0000-4000-a000-000000000001"
 
 _TEST_TABLES = [
     Organization.__table__,
@@ -154,12 +156,15 @@ def db_session(test_engine):
 
 def _create_user(db_session, email, org_id, role="admin", password="SecurePass123!"):
     """Helper to create a user with org membership."""
+    from app.core.pii_encryption import compute_pii_hash
     user = User(
         email=email,
+        email_hash=compute_pii_hash(email, "email"),
         hashed_password=get_password_hash(password),
         full_name=f"User {email}",
         role=role,
         is_active=True,
+        is_email_verified=True,
         user_type="saas",
     )
     db_session.add(user)
@@ -188,7 +193,12 @@ def seed_orgs(db_session):
         id=ORG_B_ID, name="Org Beta", slug="org-beta",
         industry="addiction_treatment", status="active",
     )
-    db_session.add_all([org_a, org_b])
+    # Sentinel org required by audit_service for unauthenticated events (e.g. failed logins)
+    audit_sentinel = Organization(
+        id=AUDIT_SENTINEL_ORG_ID, name="Audit Sentinel", slug="audit-sentinel",
+        industry="addiction_treatment", status="active",
+    )
+    db_session.add_all([org_a, org_b, audit_sentinel])
     db_session.commit()
     return org_a, org_b
 
