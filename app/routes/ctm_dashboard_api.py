@@ -81,7 +81,6 @@ def _base_filters(
         _et(CallLevelData.call_datetime) >= start,
         _et(CallLevelData.call_datetime) < end + timedelta(days=1),
         CallLevelData.direction == "inbound",
-        CallLevelData.is_auto_dialer.is_(False),
         func.lower(CallLevelData.source).notlike("%outbound%"),
     ]
     if client:
@@ -576,7 +575,6 @@ async def get_agent_performance(
                     FROM call_level_data
                     WHERE organization_id = :org_id
                       AND direction = 'inbound'
-                      AND COALESCE(is_auto_dialer, false) = false
                       AND LOWER(COALESCE(source, '')) NOT LIKE :outbound_pat
                       AND (call_datetime AT TIME ZONE 'UTC') AT TIME ZONE 'America/New_York' >= :start_date
                       AND (call_datetime AT TIME ZONE 'UTC') AT TIME ZONE 'America/New_York' < :end_plus

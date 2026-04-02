@@ -487,7 +487,6 @@ class CallLevelData(Base):
     recording_url = Column(String)
     agent_id = Column(String)
     agent_name = Column(String)
-    is_auto_dialer = Column(Boolean, nullable=False, server_default="false")
     meta_lead_id = Column(String)
     ga_source = Column(String)
     ga_medium = Column(String)
