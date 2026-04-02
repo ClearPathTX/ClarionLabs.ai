@@ -12,12 +12,13 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from loguru import logger
-from sqlalchemy import func, cast, Date, distinct, case
+from sqlalchemy import func, cast, Date, distinct, case, text
 from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
 from app.db.session import get_db
-from app.models.sqlalchemy_models import CallLevelData, Organization, User
+from app.models.sqlalchemy_models import CallLevelData, Organization, OrganizationMember, User
+from app.services.cache_service import cache_get, cache_set, generate_cache_key
 
 router = APIRouter(prefix="/ctm-dashboard", tags=["CTM Dashboard"])
 
@@ -25,9 +26,17 @@ router = APIRouter(prefix="/ctm-dashboard", tags=["CTM Dashboard"])
 INTERNAL_ORG_ID = "00000000-0000-4000-a000-000000000001"
 
 
-def _is_internal_user(user: User) -> bool:
+def _get_user_org_id(user: User, db: Session) -> Optional[str]:
+    """Get the user's organization_id via organization_members table."""
+    member = db.query(OrganizationMember.organization_id).filter(
+        OrganizationMember.user_id == user.id,
+    ).first()
+    return member.organization_id if member else None
+
+
+def _is_internal_user(user: User, db: Session) -> bool:
     """Internal users belong to the ClearPath agency org (or have no org)."""
-    org_id = getattr(user, "organization_id", None)
+    org_id = _get_user_org_id(user, db)
     return not org_id or org_id == INTERNAL_ORG_ID
 
 
@@ -41,17 +50,22 @@ def _resolve_client(
     - Internal users: use the `client` query param (dropdown selection).
     - SaaS users: look up their org's ctm_source_keyword automatically.
     """
-    if _is_internal_user(user):
+    if _is_internal_user(user, db):
         return client_param
 
     # SaaS user — look up their org's CTM keyword
-    org_id = getattr(user, "organization_id", None)
+    org_id = _get_user_org_id(user, db)
     if not org_id:
         return None
     org = db.query(Organization.ctm_source_keyword).filter(
         Organization.id == org_id,
     ).first()
     return org.ctm_source_keyword if org else None
+
+
+def _et(col):
+    """Convert a UTC timestamp column to Eastern Time."""
+    return func.timezone("America/New_York", func.timezone("UTC", col))
 
 
 def _base_filters(
@@ -61,14 +75,15 @@ def _base_filters(
 ):
     """Build base filter list: ClearPath org + inbound + date range + optional client.
 
-    Client filtering uses LOWER(source) LIKE '%client%' to match the CTM source
-    field which contains the client name (e.g. 'Flagler Health & Wellness - Meta Ads').
+    Dates are compared in Eastern Time (America/New_York).
+    Excludes sources containing 'outbound' (e.g. 'Flagler - Outbound').
     """
     filters = [
         CallLevelData.organization_id == INTERNAL_ORG_ID,
-        CallLevelData.call_datetime >= start,
-        CallLevelData.call_datetime < end + timedelta(days=1),
+        _et(CallLevelData.call_datetime) >= start,
+        _et(CallLevelData.call_datetime) < end + timedelta(days=1),
         CallLevelData.direction == "inbound",
+        func.lower(CallLevelData.source).notlike("%outbound%"),
     ]
     if client:
         filters.append(func.lower(CallLevelData.source).like(f"%{client.lower()}%"))
@@ -102,7 +117,7 @@ async def get_ctm_clients(
 
     Only available to internal users. SaaS users are auto-scoped to their org.
     """
-    if not _is_internal_user(current_user):
+    if not _is_internal_user(current_user, db):
         return []  # SaaS users don't need the client list
 
     start, end = _resolve_dates(days, start_date, end_date)
@@ -233,15 +248,15 @@ async def get_volume_trend(
     try:
         rows = (
             db.query(
-                cast(CallLevelData.call_datetime, Date).label("call_date"),
+                cast(_et(CallLevelData.call_datetime), Date).label("call_date"),
                 func.count(CallLevelData.call_id).label("total"),
                 func.count(case((CallLevelData.call_status == "answered", 1))).label("answered"),
                 func.count(case((CallLevelData.call_status.in_(["no answer", "hangup", "busy", "canceled"]), 1))).label("missed"),
                 func.avg(CallLevelData.call_duration_seconds).label("avg_duration"),
             )
             .filter(*f)
-            .group_by(cast(CallLevelData.call_datetime, Date))
-            .order_by(cast(CallLevelData.call_datetime, Date))
+            .group_by(cast(_et(CallLevelData.call_datetime), Date))
+            .order_by(cast(_et(CallLevelData.call_datetime), Date))
             .all()
         )
         return [
@@ -507,12 +522,21 @@ async def get_agent_performance(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Call metrics grouped by agent_name."""
+    """Call metrics grouped by agent_name, including idle wait time between calls.
+
+    Wait time is the gap between consecutive calls per agent (capped at 10 min
+    per gap so breaks/off-hours don't inflate the number).
+    total_time = ring_time + talk_time + wait_time
+    """
     start, end = _resolve_dates(days, start_date, end_date)
     resolved_client = _resolve_client(client, current_user, db)
     f = _base_filters(start, end, resolved_client)
 
+    # Max gap (seconds) counted as "waiting" — anything longer is a break
+    WAIT_CAP_SECONDS = 600  # 10 minutes
+
     try:
+        # Step 1: basic aggregates (no window functions needed)
         rows = (
             db.query(
                 CallLevelData.agent_name,
@@ -520,12 +544,76 @@ async def get_agent_performance(
                 func.avg(CallLevelData.call_duration_seconds).label("avg_duration"),
                 func.avg(CallLevelData.talk_time).label("avg_talk_time"),
                 func.avg(CallLevelData.likelihood).label("avg_likelihood"),
+                func.coalesce(func.sum(CallLevelData.ring_time), 0).label("total_ring_time"),
+                func.coalesce(func.sum(CallLevelData.talk_time), 0).label("total_talk_time"),
+                func.coalesce(func.sum(CallLevelData.call_duration_seconds), 0).label("total_duration"),
             )
             .filter(*f, CallLevelData.agent_name.isnot(None), CallLevelData.agent_name != "")
             .group_by(CallLevelData.agent_name)
             .order_by(func.count(CallLevelData.call_id).desc())
             .all()
         )
+
+        # Step 2: compute wait time per agent using raw SQL with window functions.
+        # For each agent's calls ordered by time, gap = call_datetime - LAG(call_end).
+        # call_end = call_datetime + call_duration_seconds.
+        # Gaps > 10 min are excluded (breaks/off-hours).
+        # Cached in Redis (5 min TTL) — window function scan is expensive.
+        cache_key = generate_cache_key(
+            "ctm:agent_wait",
+            start=start.isoformat(), end=end.isoformat(), client=resolved_client or "",
+        )
+        wait_by_agent = cache_get(cache_key)
+
+        if wait_by_agent is None:
+            wait_sql = text("""
+                WITH agent_calls AS (
+                    SELECT
+                        agent_name,
+                        call_datetime,
+                        COALESCE(call_duration_seconds, 0) AS dur,
+                        LAG(call_datetime + (COALESCE(call_duration_seconds, 0) || ' seconds')::interval)
+                            OVER (PARTITION BY agent_name ORDER BY call_datetime) AS prev_call_end
+                    FROM call_level_data
+                    WHERE organization_id = :org_id
+                      AND direction = 'inbound'
+                      AND LOWER(COALESCE(source, '')) NOT LIKE :outbound_pat
+                      AND (call_datetime AT TIME ZONE 'UTC') AT TIME ZONE 'America/New_York' >= :start_date
+                      AND (call_datetime AT TIME ZONE 'UTC') AT TIME ZONE 'America/New_York' < :end_plus
+                      AND agent_name IS NOT NULL
+                      AND agent_name != ''
+                      {client_filter}
+                ),
+                gaps AS (
+                    SELECT
+                        agent_name,
+                        GREATEST(EXTRACT(EPOCH FROM (call_datetime - prev_call_end)), 0) AS gap_secs
+                    FROM agent_calls
+                    WHERE prev_call_end IS NOT NULL
+                )
+                SELECT
+                    agent_name,
+                    COALESCE(SUM(CASE WHEN gap_secs <= :cap THEN gap_secs ELSE 0 END), 0)::bigint AS total_wait_time
+                FROM gaps
+                GROUP BY agent_name
+            """.format(
+                client_filter="AND LOWER(COALESCE(source, '')) LIKE :client_pat" if resolved_client else "",
+            ))
+
+            params = {
+                "org_id": INTERNAL_ORG_ID,
+                "outbound_pat": "%outbound%",
+                "start_date": start.isoformat(),
+                "end_plus": (end + timedelta(days=1)).isoformat(),
+                "cap": WAIT_CAP_SECONDS,
+            }
+            if resolved_client:
+                params["client_pat"] = f"%{resolved_client.lower()}%"
+
+            wait_rows = db.execute(wait_sql, params).fetchall()
+            wait_by_agent = {r.agent_name: int(r.total_wait_time) for r in wait_rows}
+            cache_set(cache_key, wait_by_agent, ttl_seconds=300)
+
         return [
             {
                 "agent_name": r.agent_name,
@@ -533,6 +621,11 @@ async def get_agent_performance(
                 "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0,
                 "avg_talk_time": round(float(r.avg_talk_time), 1) if r.avg_talk_time else 0,
                 "avg_likelihood": round(float(r.avg_likelihood), 1) if r.avg_likelihood else 0,
+                "total_ring_time": int(r.total_ring_time),
+                "total_talk_time": int(r.total_talk_time),
+                "total_duration": int(r.total_duration),
+                "total_wait_time": wait_by_agent.get(r.agent_name, 0),
+                "total_time": int(r.total_ring_time) + int(r.total_talk_time) + wait_by_agent.get(r.agent_name, 0),
             }
             for r in rows
         ]

@@ -68,6 +68,11 @@ export interface AgentPerformance {
   avg_duration: number
   avg_talk_time: number
   avg_likelihood: number
+  total_ring_time: number
+  total_talk_time: number
+  total_duration: number
+  total_wait_time: number
+  total_time: number
 }
 
 export interface GeoState {

@@ -99,6 +99,15 @@ function fmtDuration(secs: number | null | undefined): string {
   return m > 0 ? `${m}m ${s}s` : `${s}s`
 }
 
+function fmtHours(secs: number | null | undefined): string {
+  if (secs == null) return '—'
+  if (secs === 0) return '0m'
+  const h = Math.floor(secs / 3600)
+  const m = Math.round((secs % 3600) / 60)
+  if (h > 0) return `${h}h ${m}m`
+  return `${m}m`
+}
+
 function fmtDate(iso: string | null | undefined): string {
   if (!iso) return '—'
   const d = new Date(iso)
@@ -671,6 +680,8 @@ export const CTMDashboard = () => {
               <tr className="border-b border-white/5">
                 <th className="text-left py-2 pr-4 text-slate-400 font-medium">Agent</th>
                 <th className="text-right py-2 px-4 text-slate-400 font-medium">Total Calls</th>
+                <th className="text-right py-2 px-4 text-slate-400 font-medium">Total Time</th>
+                <th className="text-right py-2 px-4 text-slate-400 font-medium">Wait Time</th>
                 <th className="text-right py-2 px-4 text-slate-400 font-medium">Avg Duration</th>
                 <th className="text-right py-2 px-4 text-slate-400 font-medium">Avg Talk Time</th>
                 <th className="text-right py-2 pl-4 text-slate-400 font-medium">Avg Likelihood</th>
@@ -689,6 +700,8 @@ export const CTMDashboard = () => {
                     </div>
                   </td>
                   <td className="text-right py-3 px-4 text-cyan-400 font-bold">{a.total_calls.toLocaleString()}</td>
+                  <td className="text-right py-3 px-4 text-white font-semibold">{fmtHours(a.total_time)}</td>
+                  <td className="text-right py-3 px-4 text-amber-400">{fmtHours(a.total_wait_time)}</td>
                   <td className="text-right py-3 px-4 text-slate-300">{fmtDuration(a.avg_duration)}</td>
                   <td className="text-right py-3 px-4 text-slate-300">{fmtDuration(a.avg_talk_time)}</td>
                   <td className="text-right py-3 pl-4">

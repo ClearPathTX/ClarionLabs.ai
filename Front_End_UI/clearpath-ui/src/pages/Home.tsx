@@ -103,7 +103,7 @@ export const Home = () => {
           icon: Phone,
           path: '/ctm-dashboard',
           gradient: 'from-cyan-500 to-teal-600',
-          requiresAdmin: true,
+          requiresAdmin: false,
         },
         {
           id: 'synth-report',
