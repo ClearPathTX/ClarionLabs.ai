@@ -23,7 +23,6 @@ export const SSOCallback = () => {
         const params = new URLSearchParams(hash)
         const token = params.get('token')
         const refresh = params.get('refresh')
-        const userId = params.get('user_id')
 
         if (!token) {
           // Check for error in query params
