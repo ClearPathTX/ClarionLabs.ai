@@ -17,6 +17,7 @@ import {
   Eye,
   Copy,
   Check,
+  PenSquare,
 } from 'lucide-react'
 import { ProfileButton } from '../components/ProfileButton'
 import { API_BASE_URL } from '../config'
@@ -161,6 +162,15 @@ export const SMSInbox = () => {
   // Lead Information Modal
   const [showLeadInfoModal, setShowLeadInfoModal] = useState(false)
   const [leadInfoModalData, setLeadInfoModalData] = useState<Lead | null>(null)
+
+  // Compose New Message Modal
+  const [showComposeModal, setShowComposeModal] = useState(false)
+  const [composePhone, setComposePhone] = useState('')
+  const [composeName, setComposeName] = useState('')
+  const [composeMessage, setComposeMessage] = useState('')
+  const [composeSending, setComposeSending] = useState(false)
+  const [composeError, setComposeError] = useState('')
+  const [composeSuccess, setComposeSuccess] = useState(false)
 
   // Ref to track selectedLead for polling interval (avoids stale closure)
   const selectedLeadRef = useRef<LeadConversation | null>(null)
@@ -362,6 +372,55 @@ export const SMSInbox = () => {
     setShowLeadInfoModal(true)
   }
 
+  const resetComposeModal = () => {
+    setShowComposeModal(false)
+    setComposePhone('')
+    setComposeName('')
+    setComposeMessage('')
+    setComposeError('')
+    setComposeSuccess(false)
+    setComposeSending(false)
+  }
+
+  const handleComposeSend = async () => {
+    if (!composePhone.trim() || !composeMessage.trim() || composeSending) return
+
+    const digits = composePhone.replace(/\D/g, '')
+    if (digits.length < 10) {
+      setComposeError('Enter a valid 10-digit phone number')
+      return
+    }
+
+    setComposeSending(true)
+    setComposeError('')
+    try {
+      const params = new URLSearchParams({
+        phone_number: composePhone.trim(),
+        content: composeMessage.trim(),
+      })
+      if (composeName.trim()) params.append('full_name', composeName.trim())
+
+      const response = await fetch(`${API_BASE_URL}/messenger/send-direct?${params.toString()}`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+      })
+
+      if (response.ok) {
+        setComposeSuccess(true)
+        loadConversations()
+        loadStats()
+        setTimeout(() => resetComposeModal(), 1500)
+      } else {
+        const data = await response.json()
+        setComposeError(data.detail || data.error || 'Failed to send message')
+      }
+    } catch (err) {
+      setComposeError('Network error — could not send message')
+    } finally {
+      setComposeSending(false)
+    }
+  }
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950">
       {/* Header */}
@@ -405,6 +464,14 @@ export const SMSInbox = () => {
             )}
 
             <div className="flex items-center gap-3">
+              <button
+                onClick={() => setShowComposeModal(true)}
+                className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 hover:border-emerald-500/60 transition-all"
+                title="New Message"
+              >
+                <PenSquare className="w-4 h-4 text-emerald-400" />
+                <span className="text-sm font-medium text-emerald-400 hidden sm:inline">New Message</span>
+              </button>
               <button
                 onClick={() => { setSkip(0); setHasMore(true); loadConversations(false); loadStats(); }}
                 className="p-2 rounded-xl bg-navy-800/50 hover:bg-navy-700/50 border border-cyan-500/20 hover:border-cyan-500/40 transition-all"
@@ -947,6 +1014,118 @@ export const SMSInbox = () => {
                 className="w-full py-3 bg-cyan-500 hover:bg-cyan-400 text-white font-medium rounded-xl transition-colors"
               >
                 Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Compose New Message Modal */}
+      {showComposeModal && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[60] flex items-center justify-center p-4">
+          <div className="bg-navy-900 border border-cyan-500/30 rounded-2xl w-full max-w-md shadow-2xl">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between p-4 border-b border-cyan-500/10">
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded-lg bg-emerald-500/20 border border-emerald-500/30">
+                  <PenSquare className="w-5 h-5 text-emerald-400" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-white">New Message</h3>
+                  <p className="text-xs text-gray-400">Send to any phone number</p>
+                </div>
+              </div>
+              <button
+                onClick={resetComposeModal}
+                className="p-2 rounded-lg hover:bg-navy-800 transition-colors"
+              >
+                <X className="w-5 h-5 text-gray-400" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-4 space-y-4">
+              {/* Phone Number */}
+              <div>
+                <label className="block text-sm font-medium text-gray-300 mb-1.5">Phone Number *</label>
+                <div className="relative">
+                  <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                  <input
+                    type="tel"
+                    placeholder="(555) 123-4567"
+                    value={composePhone}
+                    onChange={(e) => { setComposePhone(e.target.value); setComposeError('') }}
+                    className="w-full pl-10 pr-4 py-2.5 bg-navy-800/50 border border-cyan-500/20 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500/50"
+                    autoFocus
+                  />
+                </div>
+              </div>
+
+              {/* Name (optional) */}
+              <div>
+                <label className="block text-sm font-medium text-gray-300 mb-1.5">Name <span className="text-gray-500">(optional)</span></label>
+                <div className="relative">
+                  <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                  <input
+                    type="text"
+                    placeholder="Contact name"
+                    value={composeName}
+                    onChange={(e) => setComposeName(e.target.value)}
+                    className="w-full pl-10 pr-4 py-2.5 bg-navy-800/50 border border-cyan-500/20 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500/50"
+                  />
+                </div>
+              </div>
+
+              {/* Message */}
+              <div>
+                <label className="block text-sm font-medium text-gray-300 mb-1.5">Message *</label>
+                <textarea
+                  placeholder="Type your message..."
+                  value={composeMessage}
+                  onChange={(e) => { setComposeMessage(e.target.value); setComposeError('') }}
+                  rows={3}
+                  className="w-full px-4 py-2.5 bg-navy-800/50 border border-cyan-500/20 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500/50 resize-none"
+                  onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleComposeSend() }}
+                />
+                <p className="text-xs text-gray-500 mt-1">Ctrl+Enter to send</p>
+              </div>
+
+              {/* Error */}
+              {composeError && (
+                <div className="flex items-center gap-2 px-3 py-2 bg-red-500/10 border border-red-500/30 rounded-lg">
+                  <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+                  <p className="text-sm text-red-400">{composeError}</p>
+                </div>
+              )}
+
+              {/* Success */}
+              {composeSuccess && (
+                <div className="flex items-center gap-2 px-3 py-2 bg-emerald-500/10 border border-emerald-500/30 rounded-lg">
+                  <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <p className="text-sm text-emerald-400">Message queued successfully!</p>
+                </div>
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="flex items-center gap-3 p-4 border-t border-cyan-500/10">
+              <button
+                onClick={resetComposeModal}
+                className="flex-1 py-2.5 bg-navy-800/50 hover:bg-navy-700/50 border border-cyan-500/20 text-gray-300 rounded-xl transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleComposeSend}
+                disabled={composeSending || !composePhone.trim() || !composeMessage.trim()}
+                className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:bg-emerald-500/30 disabled:cursor-not-allowed text-white font-medium rounded-xl transition-colors"
+              >
+                {composeSending ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Send className="w-4 h-4" />
+                )}
+                {composeSending ? 'Sending...' : 'Send'}
               </button>
             </div>
           </div>
