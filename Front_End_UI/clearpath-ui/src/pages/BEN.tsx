@@ -61,7 +61,7 @@ const API_BASE = API_URL
 // Auth header helper - all /ben/ endpoints require JWT authentication
 const getAuthHeaders = (includeContentType = false): HeadersInit => {
   const token = authApi.getToken()
-  const headers: HeadersInit = {}
+  const headers: HeadersInit = { 'X-Requested-With': 'XMLHttpRequest' }
   if (token) headers['Authorization'] = `Bearer ${token}`
   if (includeContentType) headers['Content-Type'] = 'application/json'
   return headers

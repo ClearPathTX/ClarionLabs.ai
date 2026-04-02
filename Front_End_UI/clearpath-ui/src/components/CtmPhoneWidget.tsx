@@ -47,17 +47,28 @@ export const CtmPhoneWidget = () => {
 
   const streamCallerAudio = useCallback((callId: string, stream: MediaStream) => {
     const audioContext = new AudioContext({ sampleRate: 24000 })
-    audioContext.audioWorklet.addModule('/pcm-processor.js').then(() => {
+    Promise.all([audioContext.resume(), audioContext.audioWorklet.addModule('/pcm-processor.js')]).then(() => {
       const source = audioContext.createMediaStreamSource(stream)
       const workletNode = new AudioWorkletNode(audioContext, 'pcm-processor')
       let active = true
+      const BATCH_SAMPLES = 2400  // 100ms @ 24kHz
+      let batchBuf: Float32Array[] = []
+      let batchLen = 0
 
       workletNode.port.onmessage = (event: MessageEvent<Float32Array>) => {
         if (!active || wsRef.current?.readyState !== WebSocket.OPEN) return
-        const float32 = event.data
-        const int16 = new Int16Array(float32.length)
-        for (let i = 0; i < float32.length; i++) {
-          const s = Math.max(-1, Math.min(1, float32[i]))
+        batchBuf.push(event.data)
+        batchLen += event.data.length
+        if (batchLen < BATCH_SAMPLES) return
+
+        const merged = new Float32Array(batchLen)
+        let offset = 0
+        for (const chunk of batchBuf) { merged.set(chunk, offset); offset += chunk.length }
+        batchBuf = []; batchLen = 0
+
+        const int16 = new Int16Array(merged.length)
+        for (let i = 0; i < merged.length; i++) {
+          const s = Math.max(-1, Math.min(1, merged[i]))
           int16[i] = s < 0 ? s * 32768 : s * 32767
         }
         const uint8 = new Uint8Array(int16.buffer)
@@ -71,7 +82,8 @@ export const CtmPhoneWidget = () => {
       }
 
       source.connect(workletNode)
-      workletNode.connect(audioContext.destination)
+      // Do NOT connect workletNode to audioContext.destination — would echo caller audio
+      // back through the rep's speakers, causing feedback into their own ear.
 
       stopCallerAudioRef.current = () => {
         active = false
@@ -107,9 +119,13 @@ export const CtmPhoneWidget = () => {
         ? import.meta.env.VITE_API_URL.replace(/^https/, 'wss').replace(/^http/, 'ws')
         : window.location.origin.replace(/^http/, 'ws').replace(':5173', ':8000'))
     try {
-      const ws = new WebSocket(`${wsBase}/live-coach/ws?token=${token}`)
+      // Token sent as first message, not in URL, to prevent JWT exposure in nginx logs
+      const ws = new WebSocket(`${wsBase}/live-coach/ws`)
       wsRef.current = ws
-      ws.onopen = () => { reconnectAttempts.current = 0 }
+      ws.onopen = () => {
+        ws.send(JSON.stringify({ type: 'auth', token }))
+        reconnectAttempts.current = 0
+      }
       ws.onmessage = (event) => {
         try { handleMessageRef.current?.(JSON.parse(event.data)) } catch { /* ignore */ }
       }

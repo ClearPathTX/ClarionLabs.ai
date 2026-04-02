@@ -17,7 +17,7 @@ from app.models.sqlalchemy_models import (
     ProspectorCustomColumn,
     ProspectorCustomColumnValue,
 )
-from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.core.tenant import TenantContext, get_tenant_context, apply_org_filter
 
 from .schemas import (
     CustomColumnCreate,
@@ -55,33 +55,33 @@ async def get_custom_columns(
         ProspectorCustomColumn.user_id == current_user.id
     )
     col_q = apply_org_filter(col_q, ProspectorCustomColumn, ctx.org_id)
-    columns = col_q.order_by(ProspectorCustomColumn.display_order.asc()).all()
+    columns = col_q.order_by(ProspectorCustomColumn.column_order.asc()).all()
 
     # Build response with values for each column
-    columns_with_values = []
+    columns_response = []
+    values_map: dict = {}
     for column in columns:
+        columns_response.append(
+            CustomColumnResponse(
+                id=column.id,
+                name=column.name,
+                column_order=column.column_order,
+                created_at=column.created_at,
+            )
+        )
         # Get all values for this column
-        values = (
+        col_values = (
             db.query(ProspectorCustomColumnValue)
             .filter(ProspectorCustomColumnValue.column_id == column.id)
             .all()
         )
+        for v in col_values:
+            prospect_key = str(v.prospect_id)
+            if prospect_key not in values_map:
+                values_map[prospect_key] = {}
+            values_map[prospect_key][str(column.id)] = v.value or ""
 
-        # Build values dict mapping prospect_id to value
-        values_dict = {str(v.prospect_id): v.value for v in values}
-
-        columns_with_values.append(
-            {
-                "id": column.id,
-                "name": column.name,
-                "column_type": column.column_type,
-                "display_order": column.display_order,
-                "created_at": column.created_at,
-                "values": values_dict,
-            }
-        )
-
-    return CustomColumnsWithValuesResponse(columns=columns_with_values)
+    return CustomColumnsWithValuesResponse(columns=columns_response, values=values_map)
 
 
 @router.post(
@@ -128,9 +128,9 @@ async def create_custom_column(
             detail=f"A custom column with the name '{column_data.name}' already exists.",
         )
 
-    # Get the next display_order value
+    # Get the next column_order value
     max_order = (
-        db.query(func.max(ProspectorCustomColumn.display_order))
+        db.query(func.max(ProspectorCustomColumn.column_order))
         .filter(ProspectorCustomColumn.user_id == current_user.id)
         .scalar()
     )
@@ -141,8 +141,7 @@ async def create_custom_column(
         user_id=current_user.id,
         organization_id=ctx.org_id,
         name=column_data.name,
-        column_type=column_data.column_type,
-        display_order=next_order,
+        column_order=next_order,
     )
 
     db.add(new_column)
@@ -152,8 +151,7 @@ async def create_custom_column(
     return CustomColumnResponse(
         id=new_column.id,
         name=new_column.name,
-        column_type=new_column.column_type,
-        display_order=new_column.display_order,
+        column_order=new_column.column_order,
         created_at=new_column.created_at,
     )
 
@@ -256,12 +254,12 @@ async def update_custom_column_value(
             detail="Custom column not found.",
         )
 
-    # Verify the prospect exists and belongs to the user's organization
+    # Verify the prospect exists and belongs to the org
     prospect = (
         db.query(Prospect)
         .filter(
             Prospect.id == value_data.prospect_id,
-            Prospect.user_id == current_user.id,
+            Prospect.organization_id == ctx.org_id,
         )
         .first()
     )

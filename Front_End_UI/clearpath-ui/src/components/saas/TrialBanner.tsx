@@ -25,7 +25,7 @@ export const TrialBanner = ({ daysRemaining, isExpired, isGrace }: TrialBannerPr
             </span>
           </div>
           <button
-            onClick={() => navigate('/saas/admin?tab=billing')}
+            onClick={() => navigate('/saas/settings?tab=billing')}
             className="px-4 py-1 bg-red-500 hover:bg-red-400 text-white text-xs font-bold rounded-full transition-colors shrink-0"
           >
             Upgrade Now
@@ -47,7 +47,7 @@ export const TrialBanner = ({ daysRemaining, isExpired, isGrace }: TrialBannerPr
             </span>
           </div>
           <button
-            onClick={() => navigate('/saas/admin?tab=billing')}
+            onClick={() => navigate('/saas/settings?tab=billing')}
             className="px-4 py-1 bg-amber-500 hover:bg-amber-400 text-black text-xs font-bold rounded-full transition-colors shrink-0"
           >
             Upgrade Now
@@ -69,7 +69,7 @@ export const TrialBanner = ({ daysRemaining, isExpired, isGrace }: TrialBannerPr
             </span>
           </div>
           <button
-            onClick={() => navigate('/saas/admin?tab=billing')}
+            onClick={() => navigate('/saas/settings?tab=billing')}
             className="px-4 py-1 bg-amber-500 hover:bg-amber-400 text-black text-xs font-bold rounded-full transition-colors shrink-0"
           >
             Upgrade Now
@@ -90,7 +90,7 @@ export const TrialBanner = ({ daysRemaining, isExpired, isGrace }: TrialBannerPr
           </span>
         </div>
         <button
-          onClick={() => navigate('/saas/admin?tab=billing')}
+          onClick={() => navigate('/saas/settings?tab=billing')}
           className="px-4 py-1 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 text-xs font-medium rounded-full border border-cyan-500/30 transition-colors shrink-0"
         >
           View Plans

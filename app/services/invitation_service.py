@@ -10,10 +10,11 @@ from typing import Optional
 from loguru import logger
 from sqlalchemy.orm import Session
 
+from sqlalchemy import func as sa_func
+
 from app.models.sqlalchemy_models import (
     Organization, OrganizationMember, OrganizationInvitation, User
 )
-from app.core.pii_encryption import compute_pii_hash
 
 
 INVITATION_EXPIRY_DAYS = 7
@@ -38,9 +39,8 @@ def create_invitation(
     """
     email = email.strip().lower()
 
-    # Check if already a member (use hash for encrypted email lookup)
-    email_hash = compute_pii_hash(email, "email")
-    existing_user = db.query(User).filter(User.email_hash == email_hash).first()
+    # Check if already a member
+    existing_user = db.query(User).filter(sa_func.lower(User.email) == email).first()
     if existing_user:
         existing_member = db.query(OrganizationMember).filter(
             OrganizationMember.organization_id == org_id,

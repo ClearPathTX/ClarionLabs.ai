@@ -17,14 +17,14 @@ const STEPS: OnboardingStep[] = [
     title: 'Complete Your Profile',
     description: 'Add your organization name and basic details',
     icon: Building2,
-    action: '/saas/profile',
+    action: '/saas/settings?tab=account',
   },
   {
     id: 'connect_platforms',
     title: 'Connect Your Platforms',
     description: 'Link Google Ads, Meta Ads, or other data sources',
     icon: Link2,
-    action: '/saas/connections',
+    action: '/saas/settings?tab=connections',
   },
   {
     id: 'import_leads',
@@ -37,7 +37,7 @@ const STEPS: OnboardingStep[] = [
     title: 'Invite Your Team',
     description: 'Add team members to collaborate on your data',
     icon: Users,
-    action: '/saas/team',
+    action: '/saas/settings?tab=team',
   },
   {
     id: 'explore_dashboard',

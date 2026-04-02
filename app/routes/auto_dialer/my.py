@@ -22,6 +22,7 @@ from app.models.sqlalchemy_models import (
     User,
     PowerDialerLead,
     RepDialerSessionDB,
+    RepActiveCallDB,
     FacilityRepAssignmentDB,
 )
 from app.services.lead_duplicate_sync import sync_lead_status_to_duplicates
@@ -461,6 +462,52 @@ async def reset_my_lead(
     return {"success": True, "message": f"Lead {request.lead_id} reset successfully"}
 
 
+@router.post("/my/force-reset")
+async def force_reset_my_dialer(
+    http_request: Request,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """
+    Force-reset the dialer session by clearing ALL Redis state.
+
+    Use when the dialer is stuck in a calling/dialing state that won't
+    clear through normal stop. This removes all active call records,
+    session state, and ownership from Redis.
+    """
+    from app.services.dialer_redis_store import get_dialer_store
+
+    rep_id = current_user.id
+    store = get_dialer_store()
+
+    # First try normal stop
+    session = get_rep_dialer_session_sync(
+        rep_id=rep_id,
+        rep_name=current_user.full_name or current_user.email,
+        organization_id=ctx.org_id,
+    )
+    try:
+        await session.stop()
+    except Exception:
+        pass
+
+    # Nuclear option: wipe all Redis keys for this rep's session
+    store.cleanup_session(rep_id)
+
+    # Also clear any DB active call records
+    db.query(RepActiveCallDB).filter(RepActiveCallDB.rep_id == rep_id).delete()
+    db.commit()
+
+    log_audit(db, ctx.org_id, current_user.id, ACTION_UPDATE, "DialerSession",
+              resource_id=str(rep_id), ip_address=get_client_ip(http_request),
+              changes={"action": "force_reset"})
+    db.commit()
+
+    logger.info(f"Force-reset dialer session for rep {rep_id}")
+    return {"success": True, "message": "Dialer session force-reset. All active calls cleared."}
+
+
 @router.get("/my/blocked")
 async def get_my_blocked_numbers(
     current_user: User = Depends(get_current_active_user),
@@ -625,26 +672,35 @@ async def set_age_group_selection(
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
 ):
-    """Set the rep's selected age group for dialing."""
+    """Set the rep's selected age group(s) for dialing. Supports multi-select."""
     from app.config.agent_cadences import VALID_AGE_GROUPS
 
-    if request.age_group not in VALID_AGE_GROUPS:
-        raise HTTPException(status_code=400, detail=f"Invalid age group. Must be one of: {VALID_AGE_GROUPS}")
+    # Normalize: accept either age_groups (list) or age_group (single, backward compat)
+    age_groups = request.age_groups or ([request.age_group] if request.age_group else ["all"])
+
+    for ag in age_groups:
+        if ag not in VALID_AGE_GROUPS:
+            raise HTTPException(status_code=400, detail=f"Invalid age group '{ag}'. Must be one of: {VALID_AGE_GROUPS}")
+
+    # If "all" is in the list, simplify to just ["all"]
+    if "all" in age_groups:
+        age_groups = ["all"]
 
     service = get_dialer_service(current_user.id)
     if service:
-        service.set_age_group_selection(request.age_group)
+        service.set_age_group_selection(age_groups)
 
-    # Also persist to database
+    # Persist to database as comma-separated string
+    stored_value = ",".join(age_groups)
     session = db.query(RepDialerSessionDB).filter(
         RepDialerSessionDB.rep_id == current_user.id,
         RepDialerSessionDB.organization_id == ctx.org_id,
     ).first()
     if session:
-        session.selected_age_group = request.age_group
+        session.selected_age_group = stored_value
         db.commit()
 
-    return {"status": "ok", "age_group": request.age_group}
+    return {"status": "ok", "age_groups": age_groups}
 
 
 @router.get("/my/age-group")
@@ -653,13 +709,14 @@ async def get_age_group_selection(
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
 ):
-    """Get the rep's current age group selection."""
+    """Get the rep's current age group selection (supports multi-select)."""
     session = db.query(RepDialerSessionDB).filter(
         RepDialerSessionDB.rep_id == current_user.id,
         RepDialerSessionDB.organization_id == ctx.org_id,
     ).first()
-    age_group = session.selected_age_group if session else "all"
-    return {"age_group": age_group}
+    stored = session.selected_age_group if session else "all"
+    age_groups = stored.split(",") if stored else ["all"]
+    return {"age_groups": age_groups}
 
 
 @router.get("/my/age-group-stats")
@@ -853,6 +910,27 @@ async def submit_lead_decision(
               resource_id=request.lead_id, ip_address=get_client_ip(http_request),
               changes={"decision": request.decision})
     marketing_db.commit()
+
+    # Track claim/keep decision in analytics DB (dialer_call_attempts)
+    # Find the most recent call attempt for this lead and update its outcome
+    try:
+        from app.models.sqlalchemy_models import DialerCallAttemptDB
+        with SessionLocal() as analytics_db:
+            recent_attempt = analytics_db.query(DialerCallAttemptDB).filter(
+                DialerCallAttemptDB.lead_id == int(request.lead_id),
+                DialerCallAttemptDB.rep_id == current_user.id,
+            ).order_by(DialerCallAttemptDB.started_at.desc()).first()
+            if recent_attempt:
+                if request.decision == 'claim':
+                    recent_attempt.outcome = 'transferred'
+                    recent_attempt.transfer_success = True
+                else:
+                    recent_attempt.outcome = 'transferred_not_claimed'
+                    recent_attempt.transfer_success = False
+                analytics_db.commit()
+                logger.info(f"Updated call attempt {recent_attempt.call_sid} with decision={request.decision}")
+    except Exception as e:
+        logger.error(f"Failed to update call attempt analytics for lead {request.lead_id}: {e}")
 
     # ==========================================================================
     # Extract lead data needed for Salesforce, then RELEASE the DB connection.

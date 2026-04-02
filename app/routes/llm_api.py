@@ -655,6 +655,7 @@ async def stream_chat_with_assistant(
 
 @router.get("/quota")
 async def get_quota_status(
+    current_user: User = Depends(get_current_active_user),
     ctx: TenantContext = Depends(get_tenant_context),
 ):
     """

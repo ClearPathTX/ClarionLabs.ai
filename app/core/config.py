@@ -94,6 +94,9 @@ class Settings(BaseSettings):
         "Open,Not Answering,Needs Follow Up,Needs Follow Up - Insurance,Missed Call,Booked and Backed Out,Hang Up/Dead Air,Looking for treatment in there area"
     )
 
+    # Webhook replay prevention — reject payloads older than this (seconds)
+    WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS: int = int(os.getenv("WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS", "300"))
+
     # JWT Authentication settings
     # SECURITY: In production, this MUST be set via environment variable (validated in __init__)
     SECRET_KEY: str = os.getenv("SECRET_KEY", "dev-only-insecure-key-do-not-use-in-production")
@@ -242,6 +245,9 @@ class Settings(BaseSettings):
     # Inbound message notification - email domain to notify
     INBOUND_MESSAGE_NOTIFY_DOMAIN: str = os.getenv("INBOUND_MESSAGE_NOTIFY_DOMAIN", "clearpathtx.com")
 
+    # GDPR/CCPA — grace period before permanent deletion (days)
+    DELETION_GRACE_PERIOD_DAYS: int = int(os.getenv("DELETION_GRACE_PERIOD_DAYS", "30"))
+
     # App settings
     APP_VERSION: str = os.getenv("APP_VERSION", "0.1.0")
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
@@ -253,6 +259,10 @@ class Settings(BaseSettings):
 
     # CORS settings - include all common local dev ports
     ALLOWED_ORIGINS: str = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:5173,http://localhost:5174,http://localhost:5175,http://127.0.0.1:5173,http://127.0.0.1:5174,http://127.0.0.1:5175,http://127.0.0.1:8000")
+
+    # CSRF protection (defense-in-depth for state-changing endpoints)
+    CSRF_ENABLED: bool = os.getenv("CSRF_ENABLED", "true").lower() in ("true", "1", "yes")
+    CSRF_EXEMPT_PATHS: str = os.getenv("CSRF_EXEMPT_PATHS", "")
 
     # ==========================================================================
     # META (FACEBOOK) ADS OAUTH - For SaaS Client Onboarding
@@ -271,7 +281,7 @@ class Settings(BaseSettings):
     # Scopes for Meta Ads API access + lead retrieval
     META_OAUTH_SCOPES: str = os.getenv(
         "META_OAUTH_SCOPES",
-        "ads_read,ads_management,business_management,leads_retrieval,pages_read_engagement,pages_manage_metadata"
+        "ads_read,ads_management,business_management,leads_retrieval,pages_read_engagement,pages_manage_metadata,pages_manage_ads,pages_show_list"
     )
     # Webhook verify token for Meta leadgen subscriptions
     META_WEBHOOK_VERIFY_TOKEN: Optional[str] = os.getenv("META_WEBHOOK_VERIFY_TOKEN")

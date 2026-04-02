@@ -16,6 +16,7 @@ import os
 import hashlib
 import hmac as hmac_module
 import json
+import time as time_module
 
 os.environ.setdefault("SECRET_KEY", "test-secret-key-for-meta-leads-webhook-tests-minimum-32-chars")
 os.environ.setdefault("ENVIRONMENT", "development")
@@ -243,6 +244,7 @@ def _make_signature(body: bytes) -> str:
 # =============================================================================
 
 class TestWebhookVerification:
+    @patch("app.routes.meta_leads_webhook_api.META_WEBHOOK_VERIFY_TOKEN", META_VERIFY_TOKEN)
     def test_verify_valid_token(self, client):
         response = client.get(
             "/meta-leads-webhook/webhook",
@@ -266,6 +268,7 @@ class TestWebhookVerification:
         )
         assert response.status_code == 403
 
+    @patch("app.routes.meta_leads_webhook_api.META_WEBHOOK_VERIFY_TOKEN", META_VERIFY_TOKEN)
     def test_verify_wrong_mode(self, client):
         response = client.get(
             "/meta-leads-webhook/webhook",
@@ -283,28 +286,30 @@ class TestWebhookVerification:
 # =============================================================================
 
 class TestWebhookPost:
-    def _make_leadgen_payload(self, page_id="12345", leadgen_id="lead_001", form_id="form_001"):
+    def _make_leadgen_payload(self, page_id="12345", leadgen_id="lead_001", form_id="form_001", entry_time=None):
+        ts = entry_time if entry_time is not None else int(time_module.time())
         return {
             "object": "page",
             "entry": [{
                 "id": page_id,
-                "time": 1234567890,
+                "time": ts,
                 "changes": [{
                     "field": "leadgen",
                     "value": {
                         "leadgen_id": leadgen_id,
                         "page_id": page_id,
                         "form_id": form_id,
-                        "created_time": 1234567890,
+                        "created_time": ts,
                     }
                 }]
             }]
         }
 
+    @patch("app.routes.meta_leads_webhook_api.get_redis_client", return_value=None)
     @patch("app.routes.meta_leads_webhook_api.get_unscoped_session")
     @patch("app.routes.meta_leads_webhook_api.META_APP_SECRET", META_APP_SECRET)
     @patch("app.workers.meta_leads_webhook_tasks.fetch_and_store_meta_lead")
-    def test_webhook_dispatches_task(self, mock_task, mock_get_session, client, db):
+    def test_webhook_dispatches_task(self, mock_task, mock_get_session, mock_redis, client, db):
         mock_get_session.return_value = db
         mock_task.delay = MagicMock()
 
@@ -361,10 +366,11 @@ class TestWebhookPost:
         )
         assert response.status_code == 403
 
+    @patch("app.routes.meta_leads_webhook_api.get_redis_client", return_value=None)
     @patch("app.routes.meta_leads_webhook_api.get_unscoped_session")
     @patch("app.routes.meta_leads_webhook_api.META_APP_SECRET", META_APP_SECRET)
     @patch("app.workers.meta_leads_webhook_tasks.fetch_and_store_meta_lead")
-    def test_webhook_unknown_page_ignored(self, mock_task, mock_get_session, client, db):
+    def test_webhook_unknown_page_ignored(self, mock_task, mock_get_session, mock_redis, client, db):
         mock_get_session.return_value = db
         mock_task.delay = MagicMock()
 
@@ -385,10 +391,11 @@ class TestWebhookPost:
         assert response.json()["dispatched"] == 0
         mock_task.delay.assert_not_called()
 
+    @patch("app.routes.meta_leads_webhook_api.get_redis_client", return_value=None)
     @patch("app.routes.meta_leads_webhook_api.get_unscoped_session")
     @patch("app.routes.meta_leads_webhook_api.META_APP_SECRET", META_APP_SECRET)
     @patch("app.workers.meta_leads_webhook_tasks.fetch_and_store_meta_lead")
-    def test_webhook_non_page_object_ignored(self, mock_task, mock_get_session, client, db):
+    def test_webhook_non_page_object_ignored(self, mock_task, mock_get_session, mock_redis, client, db):
         mock_get_session.return_value = db
 
         payload = {"object": "user", "entry": []}
@@ -515,13 +522,13 @@ class TestLeadManagement:
 
     @patch("app.routes.meta_leads_webhook_api.get_tenant_context")
     def test_list_leads(self, mock_tenant, client, db, auth_headers):
-        mock_tenant.return_value = MagicMock(organization_id=ORG_ID)
+        mock_tenant.return_value = MagicMock(org_id=ORG_ID)
         self._create_test_lead(db, "lead_list_1")
         self._create_test_lead(db, "lead_list_2", status="contacted")
 
         # Override tenant context dependency
         from app.core.tenant import get_tenant_context
-        client.app.dependency_overrides[get_tenant_context] = lambda: MagicMock(organization_id=ORG_ID)
+        client.app.dependency_overrides[get_tenant_context] = lambda: MagicMock(org_id=ORG_ID)
 
         response = client.get("/meta-leads-webhook/leads/", headers=auth_headers)
         assert response.status_code == 200
@@ -533,7 +540,7 @@ class TestLeadManagement:
         lead = self._create_test_lead(db, "lead_get_1")
 
         from app.core.tenant import get_tenant_context
-        client.app.dependency_overrides[get_tenant_context] = lambda: MagicMock(organization_id=ORG_ID)
+        client.app.dependency_overrides[get_tenant_context] = lambda: MagicMock(org_id=ORG_ID)
 
         response = client.get(f"/meta-leads-webhook/leads/{lead.id}", headers=auth_headers)
         assert response.status_code == 200
@@ -544,7 +551,7 @@ class TestLeadManagement:
         lead = self._create_test_lead(db, "lead_update_1")
 
         from app.core.tenant import get_tenant_context
-        client.app.dependency_overrides[get_tenant_context] = lambda: MagicMock(organization_id=ORG_ID)
+        client.app.dependency_overrides[get_tenant_context] = lambda: MagicMock(org_id=ORG_ID)
 
         response = client.patch(
             f"/meta-leads-webhook/leads/{lead.id}",
@@ -559,7 +566,7 @@ class TestLeadManagement:
         lead = self._create_test_lead(db, "lead_promote_1")
 
         from app.core.tenant import get_tenant_context
-        client.app.dependency_overrides[get_tenant_context] = lambda: MagicMock(organization_id=ORG_ID)
+        client.app.dependency_overrides[get_tenant_context] = lambda: MagicMock(org_id=ORG_ID)
 
         response = client.post(
             f"/meta-leads-webhook/leads/{lead.id}/promote",
@@ -583,7 +590,7 @@ class TestLeadManagement:
         db.commit()
 
         from app.core.tenant import get_tenant_context
-        client.app.dependency_overrides[get_tenant_context] = lambda: MagicMock(organization_id=ORG_ID)
+        client.app.dependency_overrides[get_tenant_context] = lambda: MagicMock(org_id=ORG_ID)
 
         response = client.post(
             f"/meta-leads-webhook/leads/{lead.id}/promote",
@@ -595,7 +602,7 @@ class TestLeadManagement:
     @patch("app.routes.meta_leads_webhook_api.get_tenant_context")
     def test_lead_not_found(self, mock_tenant, client, auth_headers):
         from app.core.tenant import get_tenant_context
-        client.app.dependency_overrides[get_tenant_context] = lambda: MagicMock(organization_id=ORG_ID)
+        client.app.dependency_overrides[get_tenant_context] = lambda: MagicMock(org_id=ORG_ID)
 
         response = client.get("/meta-leads-webhook/leads/99999", headers=auth_headers)
         assert response.status_code == 404
@@ -760,11 +767,11 @@ class TestBackfillEndpoint:
     @patch("app.routes.meta_leads_webhook_api.get_tenant_context")
     @patch("app.workers.meta_leads_webhook_tasks.backfill_meta_leads_for_page")
     def test_backfill_endpoint_starts_task(self, mock_task, mock_tenant, client, db, auth_headers):
-        mock_tenant.return_value = MagicMock(organization_id=ORG_ID)
+        mock_tenant.return_value = MagicMock(org_id=ORG_ID)
         mock_task.delay = MagicMock(return_value=MagicMock(id="task-123"))
 
         from app.core.tenant import get_tenant_context
-        client.app.dependency_overrides[get_tenant_context] = lambda: MagicMock(organization_id=ORG_ID)
+        client.app.dependency_overrides[get_tenant_context] = lambda: MagicMock(org_id=ORG_ID)
 
         with patch("app.routes.meta_leads_webhook_api.redis_lib") as mock_redis_mod:
             mock_redis = MagicMock()
@@ -787,7 +794,7 @@ class TestBackfillEndpoint:
     @patch("app.routes.meta_leads_webhook_api.get_tenant_context")
     def test_backfill_endpoint_page_not_found(self, mock_tenant, client, auth_headers):
         from app.core.tenant import get_tenant_context
-        client.app.dependency_overrides[get_tenant_context] = lambda: MagicMock(organization_id=ORG_ID)
+        client.app.dependency_overrides[get_tenant_context] = lambda: MagicMock(org_id=ORG_ID)
 
         response = client.post(
             "/meta-leads-webhook/pages/99999/backfill",
@@ -795,3 +802,161 @@ class TestBackfillEndpoint:
             headers=auth_headers,
         )
         assert response.status_code == 404
+
+
+# =============================================================================
+# Replay Attack Prevention Tests
+# =============================================================================
+
+class TestWebhookReplayPrevention(TestWebhookPost):
+    """Tests for timestamp validation, Redis idempotency, and rate limiting."""
+
+    @patch("app.routes.meta_leads_webhook_api.META_APP_SECRET", META_APP_SECRET)
+    def test_old_timestamp_rejected(self, client):
+        """Requests older than tolerance (5 min) should be rejected with 403."""
+        ten_minutes_ago = int(time_module.time()) - 600
+        payload = self._make_leadgen_payload(entry_time=ten_minutes_ago)
+        body = json.dumps(payload).encode()
+        signature = _make_signature(body)
+
+        response = client.post(
+            "/meta-leads-webhook/webhook",
+            content=body,
+            headers={
+                "Content-Type": "application/json",
+                "X-Hub-Signature-256": signature,
+            },
+        )
+        assert response.status_code == 403
+        assert "too old" in response.json()["detail"].lower()
+
+    @patch("app.routes.meta_leads_webhook_api.META_APP_SECRET", META_APP_SECRET)
+    def test_future_timestamp_rejected(self, client):
+        """Requests with timestamps >60s in the future should be rejected."""
+        five_minutes_ahead = int(time_module.time()) + 300
+        payload = self._make_leadgen_payload(entry_time=five_minutes_ahead)
+        body = json.dumps(payload).encode()
+        signature = _make_signature(body)
+
+        response = client.post(
+            "/meta-leads-webhook/webhook",
+            content=body,
+            headers={
+                "Content-Type": "application/json",
+                "X-Hub-Signature-256": signature,
+            },
+        )
+        assert response.status_code == 403
+        assert "timestamp" in response.json()["detail"].lower()
+
+    @patch("app.routes.meta_leads_webhook_api.get_redis_client", return_value=None)
+    @patch("app.routes.meta_leads_webhook_api.get_unscoped_session")
+    @patch("app.routes.meta_leads_webhook_api.META_APP_SECRET", META_APP_SECRET)
+    @patch("app.workers.meta_leads_webhook_tasks.fetch_and_store_meta_lead")
+    def test_recent_timestamp_accepted(self, mock_task, mock_get_session, mock_redis, client, db):
+        """Requests with current timestamps should be accepted."""
+        mock_get_session.return_value = db
+        mock_task.delay = MagicMock()
+
+        payload = self._make_leadgen_payload()  # uses time.time() by default
+        body = json.dumps(payload).encode()
+        signature = _make_signature(body)
+
+        response = client.post(
+            "/meta-leads-webhook/webhook",
+            content=body,
+            headers={
+                "Content-Type": "application/json",
+                "X-Hub-Signature-256": signature,
+            },
+        )
+        assert response.status_code == 200
+        assert response.json()["dispatched"] == 1
+
+    @patch("app.routes.meta_leads_webhook_api.get_redis_client")
+    @patch("app.routes.meta_leads_webhook_api.get_unscoped_session")
+    @patch("app.routes.meta_leads_webhook_api.META_APP_SECRET", META_APP_SECRET)
+    @patch("app.workers.meta_leads_webhook_tasks.fetch_and_store_meta_lead")
+    def test_redis_catches_duplicate_leadgen_id(self, mock_task, mock_get_session, mock_redis_fn, client, db):
+        """Duplicate leadgen_id in Redis should be skipped (dispatched=0)."""
+        mock_get_session.return_value = db
+        mock_task.delay = MagicMock()
+
+        mock_redis = MagicMock()
+        mock_redis.exists.return_value = True
+        mock_redis_fn.return_value = mock_redis
+
+        payload = self._make_leadgen_payload()
+        body = json.dumps(payload).encode()
+        signature = _make_signature(body)
+
+        response = client.post(
+            "/meta-leads-webhook/webhook",
+            content=body,
+            headers={
+                "Content-Type": "application/json",
+                "X-Hub-Signature-256": signature,
+            },
+        )
+        assert response.status_code == 200
+        assert response.json()["dispatched"] == 0
+        mock_task.delay.assert_not_called()
+
+    @patch("app.routes.meta_leads_webhook_api.get_redis_client")
+    @patch("app.routes.meta_leads_webhook_api.get_unscoped_session")
+    @patch("app.routes.meta_leads_webhook_api.META_APP_SECRET", META_APP_SECRET)
+    @patch("app.workers.meta_leads_webhook_tasks.fetch_and_store_meta_lead")
+    def test_redis_marks_after_dispatch(self, mock_task, mock_get_session, mock_redis_fn, client, db):
+        """After successful dispatch, Redis key should be set with TTL."""
+        mock_get_session.return_value = db
+        mock_task.delay = MagicMock()
+
+        mock_redis = MagicMock()
+        mock_redis.exists.return_value = False
+        mock_redis_fn.return_value = mock_redis
+
+        payload = self._make_leadgen_payload()
+        body = json.dumps(payload).encode()
+        signature = _make_signature(body)
+
+        response = client.post(
+            "/meta-leads-webhook/webhook",
+            content=body,
+            headers={
+                "Content-Type": "application/json",
+                "X-Hub-Signature-256": signature,
+            },
+        )
+        assert response.status_code == 200
+        assert response.json()["dispatched"] == 1
+
+        # Verify Redis setex was called with the leadgen_id key
+        mock_redis.setex.assert_called_once()
+        call_args = mock_redis.setex.call_args
+        assert "meta_webhook:lead_001" in call_args[0][0]
+        assert call_args[0][1] == 3600  # 1 hour TTL
+
+    @patch("app.routes.meta_leads_webhook_api.get_redis_client", return_value=None)
+    @patch("app.routes.meta_leads_webhook_api.get_unscoped_session")
+    @patch("app.routes.meta_leads_webhook_api.META_APP_SECRET", META_APP_SECRET)
+    @patch("app.workers.meta_leads_webhook_tasks.fetch_and_store_meta_lead")
+    def test_works_without_redis(self, mock_task, mock_get_session, mock_redis, client, db):
+        """Webhook should still process when Redis is unavailable (graceful degradation)."""
+        mock_get_session.return_value = db
+        mock_task.delay = MagicMock()
+
+        payload = self._make_leadgen_payload()
+        body = json.dumps(payload).encode()
+        signature = _make_signature(body)
+
+        response = client.post(
+            "/meta-leads-webhook/webhook",
+            content=body,
+            headers={
+                "Content-Type": "application/json",
+                "X-Hub-Signature-256": signature,
+            },
+        )
+        assert response.status_code == 200
+        assert response.json()["dispatched"] == 1
+        mock_task.delay.assert_called_once()

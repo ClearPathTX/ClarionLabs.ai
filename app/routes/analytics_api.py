@@ -27,6 +27,7 @@ from app.services.cache_service import (
     cache_get, cache_set, generate_cache_key,
     CachePrefix, CacheTTL
 )
+from app.llm.ga4_fetcher import GA4DataFetcher
 
 router = APIRouter(prefix="/analytics", tags=["Analytics Dashboard"])
 security = HTTPBearer(auto_error=False)
@@ -1841,8 +1842,7 @@ async def get_landing_pages(
     days: int = Query(default=30, description="Number of days to look back"),
     campaign_ids: Optional[str] = Query(None, description="Comma-separated campaign IDs"),
     start_date: Optional[str] = Query(None, description="Custom start date (YYYY-MM-DD)"),
-    end_date: Optional[str] = Query(None, description="Custom end date (YYYY-MM-DD)"),
-    user: Optional[User] = Depends(get_user_or_api_key),
+    end_date: Optional[str] = Query(None, description="Custom end date (YYYY-MM-DD)"),    user: Optional[User] = Depends(get_user_or_api_key),
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context)
 ):
@@ -2032,7 +2032,6 @@ async def get_landing_pages(
         cache_set(cache_key, [r.model_dump() for r in result], CacheTTL.DASHBOARD)
         logger.success(f"Landing pages: {len(result)} normalized URLs for org={ctx.org_id}")
         return result
-
     except HTTPException:
         raise
     except Exception as e:

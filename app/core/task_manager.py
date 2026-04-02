@@ -48,6 +48,7 @@ celery_app = Celery(
         'app.workers.onboarding_email_tasks',
         'app.workers.demo_tasks',
         'app.workers.meta_leads_webhook_tasks',
+        'app.workers.meta_lead_transfer_tasks',
     ]
 )
 
@@ -678,5 +679,13 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.org_data_backfill_tasks.retag_sentinel_campaign_performance',
         'schedule': crontab(hour='*/6', minute=45),
         'options': {'expires': 3600}
+    },
+    # =========================================================================
+    # SF LEAD TRANSFER (Meta leads → tenant orgs)
+    # =========================================================================
+    'transfer-sf-leads-to-tenant-orgs': {
+        'task': 'app.workers.meta_lead_transfer_tasks.sync_all_sf_lead_transfers',
+        'schedule': crontab(minute='*/15'),
+        'options': {'expires': 600}
     },
 }

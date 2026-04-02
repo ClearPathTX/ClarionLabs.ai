@@ -93,7 +93,7 @@ export const SaaSMetaDashboard = () => {
             <p className="text-gray-400 mb-6">{error}</p>
             <Button
               variant="secondary"
-              onClick={() => navigate('/saas/connections')}
+              onClick={() => navigate('/saas/settings?tab=connections')}
             >
               Go to Connections
             </Button>
@@ -119,7 +119,7 @@ export const SaaSMetaDashboard = () => {
             </p>
             <Button
               variant="glow"
-              onClick={() => navigate('/saas/connections')}
+              onClick={() => navigate('/saas/settings?tab=connections')}
               className="flex items-center gap-2 mx-auto"
             >
               <Link2 className="w-4 h-4" />

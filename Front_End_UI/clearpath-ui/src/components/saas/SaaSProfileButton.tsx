@@ -1,11 +1,11 @@
 import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
-import { User, LogOut, Settings, ChevronDown, Link2, Users, Shield, HelpCircle, ListChecks, FileText } from 'lucide-react'
+import { User, LogOut, Settings, ChevronDown, HelpCircle, FileText } from 'lucide-react'
 import { saasApi } from '../../services/saasApi'
 import type { SaaSUser } from '../../services/saasApi'
 
-export const SaaSProfileButton = ({ onStartTour, onShowChecklist }: { onStartTour?: () => void; onShowChecklist?: () => void } = {}) => {
+export const SaaSProfileButton = ({ onStartTour }: { onStartTour?: () => void; onShowChecklist?: () => void } = {}) => {
   const navigate = useNavigate()
   const [isOpen, setIsOpen] = useState(false)
   const [user, setUser] = useState<SaaSUser | null>(null)
@@ -60,7 +60,6 @@ export const SaaSProfileButton = ({ onStartTour, onShowChecklist }: { onStartTou
     : null
 
   const isAdmin = user?.role === 'owner' || user?.role === 'admin'
-  const isViewer = user?.role === 'viewer'
 
   if (!user) return null
 
@@ -89,53 +88,19 @@ export const SaaSProfileButton = ({ onStartTour, onShowChecklist }: { onStartTou
 
       {/* Menu Items */}
       <div className="p-2">
-        {/* Connect Data — hidden for viewers */}
-        {!isViewer && (
-          <button
-            onClick={() => {
-              setIsOpen(false)
-              navigate('/saas/connections')
-            }}
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm text-gray-300 hover:text-white hover:bg-navy-800/80 transition-all duration-150 group"
-          >
-            <div className="w-8 h-8 rounded-lg bg-navy-800/50 flex items-center justify-center group-hover:bg-cyan-500/20 transition-colors">
-              <Link2 className="w-4 h-4 text-gray-400 group-hover:text-cyan-400 transition-colors" />
-            </div>
-            <span className="font-medium">Connect Data</span>
-          </button>
-        )}
-
-        {/* Team — admin/owner only */}
-        {isAdmin && (
-          <button
-            onClick={() => {
-              setIsOpen(false)
-              navigate('/saas/team')
-            }}
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm text-gray-300 hover:text-white hover:bg-navy-800/80 transition-all duration-150 group"
-          >
-            <div className="w-8 h-8 rounded-lg bg-navy-800/50 flex items-center justify-center group-hover:bg-blue-500/20 transition-colors">
-              <Users className="w-4 h-4 text-gray-400 group-hover:text-blue-400 transition-colors" />
-            </div>
-            <span className="font-medium">Team</span>
-          </button>
-        )}
-
-        {/* Admin Console — admin/owner only */}
-        {isAdmin && (
-          <button
-            onClick={() => {
-              setIsOpen(false)
-              navigate('/saas/admin')
-            }}
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm text-gray-300 hover:text-white hover:bg-navy-800/80 transition-all duration-150 group"
-          >
-            <div className="w-8 h-8 rounded-lg bg-navy-800/50 flex items-center justify-center group-hover:bg-amber-500/20 transition-colors">
-              <Shield className="w-4 h-4 text-gray-400 group-hover:text-amber-400 transition-colors" />
-            </div>
-            <span className="font-medium">Admin Console</span>
-          </button>
-        )}
+        {/* Settings */}
+        <button
+          onClick={() => {
+            setIsOpen(false)
+            navigate('/saas/settings')
+          }}
+          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm text-gray-300 hover:text-white hover:bg-navy-800/80 transition-all duration-150 group"
+        >
+          <div className="w-8 h-8 rounded-lg bg-navy-800/50 flex items-center justify-center group-hover:bg-primary-500/20 transition-colors">
+            <Settings className="w-4 h-4 text-gray-400 group-hover:text-primary-400 transition-colors" />
+          </div>
+          <span className="font-medium">Settings</span>
+        </button>
 
         {/* Audit Trail — admin/owner only */}
         {isAdmin && (
@@ -150,36 +115,6 @@ export const SaaSProfileButton = ({ onStartTour, onShowChecklist }: { onStartTou
               <FileText className="w-4 h-4 text-gray-400 group-hover:text-emerald-400 transition-colors" />
             </div>
             <span className="font-medium">Audit Trail</span>
-          </button>
-        )}
-
-        {/* Settings */}
-        <button
-          onClick={() => {
-            setIsOpen(false)
-            navigate('/saas/profile')
-          }}
-          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm text-gray-300 hover:text-white hover:bg-navy-800/80 transition-all duration-150 group"
-        >
-          <div className="w-8 h-8 rounded-lg bg-navy-800/50 flex items-center justify-center group-hover:bg-primary-500/20 transition-colors">
-            <Settings className="w-4 h-4 text-gray-400 group-hover:text-primary-400 transition-colors" />
-          </div>
-          <span className="font-medium">Settings</span>
-        </button>
-
-        {/* Setup Progress */}
-        {onShowChecklist && (
-          <button
-            onClick={() => {
-              setIsOpen(false)
-              onShowChecklist()
-            }}
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm text-gray-300 hover:text-white hover:bg-navy-800/80 transition-all duration-150 group"
-          >
-            <div className="w-8 h-8 rounded-lg bg-navy-800/50 flex items-center justify-center group-hover:bg-emerald-500/20 transition-colors">
-              <ListChecks className="w-4 h-4 text-gray-400 group-hover:text-emerald-400 transition-colors" />
-            </div>
-            <span className="font-medium">Setup Progress</span>
           </button>
         )}
 

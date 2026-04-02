@@ -13,6 +13,7 @@ Lead management endpoints require authentication + tenant context.
 import hashlib
 import hmac
 import os
+import time
 import redis as redis_lib
 from datetime import datetime, date
 from typing import Optional, List
@@ -32,6 +33,8 @@ from app.models.sqlalchemy_models import (
     OrganizationMetaLead,
     PowerDialerLead,
 )
+from app.services.cache_service import get_redis_client
+from app.services.rate_limit_service import rate_limit
 
 router = APIRouter(prefix="/meta-leads-webhook", tags=["Meta Leads Webhook"])
 
@@ -40,6 +43,15 @@ META_WEBHOOK_VERIFY_TOKEN = os.getenv(
     "META_WEBHOOK_VERIFY_TOKEN",
     getattr(settings, "META_WEBHOOK_VERIFY_TOKEN", "") or "",
 )
+
+# Replay prevention constants
+META_WEBHOOK_REDIS_PREFIX = "meta_webhook:"
+META_WEBHOOK_EVENT_TTL = 3600  # 1 hour
+
+
+def _meta_ip_key(request: Request) -> str:
+    """Extract IP for rate limiting."""
+    return f"ip:{request.client.host if request.client else 'unknown'}"
 
 
 # =============================================================================
@@ -150,7 +162,10 @@ async def verify_leadgen_webhook(request: Request):
 
 
 @router.post("/webhook")
-async def receive_leadgen_webhook(request: Request):
+async def receive_leadgen_webhook(
+    request: Request,
+    _rate_limit: None = Depends(rate_limit(100, 60, key_func=_meta_ip_key)),
+):
     """Receive leadgen webhook events from Meta.
 
     Payload structure for leadgen:
@@ -174,18 +189,20 @@ async def receive_leadgen_webhook(request: Request):
     Dispatches a Celery task per lead for async processing.
     Returns 200 immediately (Meta requires response within 20 seconds).
     """
+    source_ip = request.client.host if request.client else "unknown"
+
     # Verify webhook signature
     body = await request.body()
     if META_APP_SECRET:
         signature = request.headers.get("X-Hub-Signature-256")
         if not signature:
-            logger.warning("Meta leadgen webhook: missing signature header")
+            logger.warning(f"Meta leadgen webhook: missing signature header, source_ip={source_ip}")
             raise HTTPException(status_code=403, detail="Missing signature")
         expected = "sha256=" + hmac.new(
             META_APP_SECRET.encode(), body, hashlib.sha256
         ).hexdigest()
         if not hmac.compare_digest(signature, expected):
-            logger.warning("Meta leadgen webhook: invalid signature")
+            logger.warning(f"Meta leadgen webhook: invalid signature, source_ip={source_ip}")
             raise HTTPException(status_code=403, detail="Invalid signature")
 
     payload = await request.json()
@@ -193,7 +210,29 @@ async def receive_leadgen_webhook(request: Request):
     if payload.get("object") != "page":
         return {"status": "ignored"}
 
+    # --- Timestamp validation (replay prevention) ---
+    tolerance = settings.WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS
+    now = time.time()
+    for entry in payload.get("entry", []):
+        entry_time = entry.get("time")
+        if entry_time:
+            age_seconds = now - entry_time
+            if age_seconds > tolerance:
+                logger.warning(
+                    f"Meta webhook replay rejected: entry.time={entry_time}, "
+                    f"age={age_seconds:.0f}s, tolerance={tolerance}s, "
+                    f"source_ip={source_ip}"
+                )
+                raise HTTPException(status_code=403, detail="Request too old")
+            if age_seconds < -60:
+                logger.warning(
+                    f"Meta webhook timestamp in future: entry.time={entry_time}, "
+                    f"age={age_seconds:.0f}s, source_ip={source_ip}"
+                )
+                raise HTTPException(status_code=403, detail="Invalid timestamp")
+
     # Use unscoped session for cross-org page lookup
+    redis_client = get_redis_client()
     db = get_unscoped_session()
     dispatched = 0
     try:
@@ -212,6 +251,19 @@ async def receive_leadgen_webhook(request: Request):
                 if not leadgen_id:
                     logger.warning("Meta leadgen webhook: missing leadgen_id")
                     continue
+
+                # --- Redis idempotency check ---
+                redis_key = f"{META_WEBHOOK_REDIS_PREFIX}{leadgen_id}"
+                if redis_client:
+                    try:
+                        if redis_client.exists(redis_key):
+                            logger.info(
+                                f"Duplicate meta webhook (Redis): leadgen_id={leadgen_id}, "
+                                f"source_ip={source_ip}"
+                            )
+                            continue
+                    except Exception as e:
+                        logger.warning(f"Redis idempotency check failed for {leadgen_id}: {e}")
 
                 # Look up which org owns this page
                 page_record = (
@@ -241,6 +293,15 @@ async def receive_leadgen_webhook(request: Request):
                     f"Dispatched meta lead fetch: leadgen_id={leadgen_id}, "
                     f"org={page_record.organization_id}, page={page_id}"
                 )
+
+                # Mark as processed in Redis
+                if redis_client:
+                    try:
+                        redis_client.setex(redis_key, META_WEBHOOK_EVENT_TTL, "1")
+                    except Exception as e:
+                        logger.warning(f"Failed to set Redis idempotency key for {leadgen_id}: {e}")
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error processing leadgen webhook: {e}")
     finally:

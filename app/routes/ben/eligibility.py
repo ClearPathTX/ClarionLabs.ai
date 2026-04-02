@@ -51,6 +51,7 @@ from app.models.ben_schemas import (
 )
 from app.services.stedi_service import stedi_service
 from app.services.smart_payer_service import get_smart_payer_service
+from app.services.insurance_normalizer import normalize_insurance
 from app.routes.ben.helpers import build_check_response
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
@@ -136,9 +137,29 @@ async def check_eligibility(
     logger.info(f"Starting eligibility check: {check_id} for patient {patient.id}, payer {policy.payer_name}, provider_npi={provider_npi or 'NOT SET'}")
 
     try:
+        # Resolve payer ID: use stored ID, or normalize the payer name to get a valid Stedi ID
+        resolved_payer_id = policy.payer_id
+        if not resolved_payer_id and policy.payer_name:
+            norm = normalize_insurance(policy.payer_name)
+            if norm.stedi_payer_id:
+                resolved_payer_id = norm.stedi_payer_id
+                logger.info(f"Resolved payer '{policy.payer_name}' → {resolved_payer_id} via normalizer")
+            elif norm.search_query:
+                # Try live Stedi payer search as last resort
+                try:
+                    smart = get_smart_payer_service()
+                    payer_results = smart.search_payers(norm.search_query, limit=1)
+                    if payer_results:
+                        resolved_payer_id = payer_results[0].id
+                        logger.info(f"Resolved payer '{policy.payer_name}' → {resolved_payer_id} via Stedi search")
+                except Exception as pe:
+                    logger.warning(f"Payer search failed for '{policy.payer_name}': {pe}")
+        if not resolved_payer_id:
+            raise HTTPException(status_code=422, detail=f"Could not resolve a valid Stedi payer ID for '{policy.payer_name}'. Please select the payer using the payer search.")
+
         # Call Stedi API with user's facility info
         request_payload, response_payload = await stedi_service.check_eligibility(
-            payer_id=policy.payer_id or policy.payer_name.upper().replace(" ", "_"),
+            payer_id=resolved_payer_id,
             member_id=policy.member_id,
             first_name=patient.first_name,
             last_name=patient.last_name,
@@ -939,17 +960,26 @@ async def smart_verify(
     if not identified_payer_id:
         prefix_info = payer_service.lookup_bcbs_by_prefix(member_id_clean)
         if prefix_info:
-            plan_payers = payer_service.search_payers(
-                prefix_info["name"],
-                state=prefix_info.get("state"),
-                limit=3,
-            )
-            if plan_payers:
-                identified_payer_id = plan_payers[0].id
-                identified_payer_name = plan_payers[0].name
+            # If lookup already resolved to a known Stedi ID (e.g. BlueCard fallback), use it directly
+            # to avoid a payer search that fails when state filters over-restrict results.
+            if prefix_info.get("stedi_id"):
+                identified_payer_id = prefix_info["stedi_id"]
+                identified_payer_name = prefix_info["name"]
                 identification_method = "alpha_prefix"
                 confidence = 85
-                logger.info(f"Smart verify: BCBS alpha prefix match → {identified_payer_name}")
+                logger.info(f"Smart verify: BCBS alpha prefix direct ID → {identified_payer_name} ({identified_payer_id})")
+            else:
+                plan_payers = payer_service.search_payers(
+                    prefix_info["name"],
+                    state=prefix_info.get("state"),
+                    limit=3,
+                )
+                if plan_payers:
+                    identified_payer_id = plan_payers[0].id
+                    identified_payer_name = plan_payers[0].name
+                    identification_method = "alpha_prefix"
+                    confidence = 85
+                    logger.info(f"Smart verify: BCBS alpha prefix match → {identified_payer_name}")
 
     # Try member ID pattern matching (UHC, Aetna, Cigna, Medicare, Humana, generic BCBS)
     # Pass state as a scoring hint if available — not required
@@ -1040,7 +1070,11 @@ async def smart_verify(
             discovered_coverages=discovered_coverages,
         )
 
-    parsed = stedi_service.parse_response(response_payload)
+    try:
+        parsed = stedi_service.parse_response(response_payload)
+    except Exception as e:
+        logger.error(f"Smart verify: parse_response failed for payer {identified_payer_id}: {e}")
+        raise HTTPException(status_code=500, detail=f"Eligibility check succeeded but response parsing failed: {e}")
 
     # Use Stedi's 271 payer name only if it's more descriptive than the Stedi ID
     payer_name_from_271 = parsed.get("payer_name_from_response")
