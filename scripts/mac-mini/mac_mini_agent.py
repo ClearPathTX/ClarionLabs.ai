@@ -322,11 +322,9 @@ def send_image_via_applescript(phone_number: str, image_path: str) -> tuple:
             timeout=30,
         )
 
-        # Clean up sandbox copy
-        try:
-            os.unlink(sandbox_path)
-        except OSError:
-            pass
+        # DO NOT delete sandbox_path immediately — Messages.app needs time
+        # to read and copy the file into its own Attachments folder.
+        # Files are small and in a tmp dir; macOS will clean them up eventually.
 
         if result.returncode == 0:
             return True, None
