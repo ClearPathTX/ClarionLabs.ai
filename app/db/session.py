@@ -4,6 +4,7 @@ import contextvars
 import os
 
 from sqlalchemy import create_engine, event, text
+from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import QueuePool
@@ -160,15 +161,11 @@ def deactivate_rls_for_internal_user(db, current_user) -> bool:
         return False
     try:
         db.execute(text("RESET ROLE"))
-        logger.debug(f"RLS deactivated for internal user {current_user.id}")
+        logger.debug("RLS deactivated for internal user {}", current_user.id)
         return True
-    except Exception:
+    except (OperationalError, ProgrammingError):
         # SQLite (tests) does not support RESET ROLE
         return False
-
-
-# Backward-compatible alias — can be removed in a future PR
-_bypass_rls_for_internal_user = deactivate_rls_for_internal_user
 
 
 def get_db():
