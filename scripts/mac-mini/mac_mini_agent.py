@@ -369,9 +369,37 @@ def api_request(config: dict, method: str, path: str, json_data=None):
 
 # --- Main loop steps ---
 
+def convert_heic_to_jpeg(filepath: str) -> str:
+    """
+    Convert HEIC/HEIF image to JPEG using macOS sips.
+    Returns path to the JPEG file, or original path if not HEIC.
+    """
+    if not filepath.lower().endswith((".heic", ".heif")):
+        return filepath
+
+    jpeg_path = filepath.rsplit(".", 1)[0] + ".jpg"
+    try:
+        result = subprocess.run(
+            ["sips", "-s", "format", "jpeg", filepath, "--out", jpeg_path],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if result.returncode == 0 and os.path.exists(jpeg_path):
+            logger.info(f"Converted HEIC to JPEG: {jpeg_path}")
+            return jpeg_path
+        else:
+            logger.warning(f"HEIC conversion failed: {result.stderr}")
+            return filepath
+    except Exception as e:
+        logger.warning(f"HEIC conversion error: {e}")
+        return filepath
+
+
 def upload_inbound_image(config: dict, filepath: str) -> str:
     """
     Upload an inbound image attachment to the backend.
+    Converts HEIC to JPEG first (browsers can't display HEIC).
 
     Returns:
         The media_url from the backend, or empty string on failure.
@@ -380,19 +408,30 @@ def upload_inbound_image(config: dict, filepath: str) -> str:
     headers = {"X-Device-Key": config["device_key"]}
 
     try:
-        import mimetypes
-        mime_type = mimetypes.guess_type(filepath)[0] or "image/jpeg"
+        # Convert HEIC to JPEG for browser compatibility
+        upload_path = convert_heic_to_jpeg(filepath)
 
-        with open(filepath, "rb") as f:
+        import mimetypes
+        mime_type = mimetypes.guess_type(upload_path)[0] or "image/jpeg"
+
+        with open(upload_path, "rb") as f:
             resp = requests.post(
                 url,
                 headers=headers,
-                files={"file": (os.path.basename(filepath), f, mime_type)},
+                files={"file": (os.path.basename(upload_path), f, mime_type)},
                 timeout=30,
             )
         resp.raise_for_status()
         data = resp.json()
         logger.info(f"Uploaded inbound image: {filepath} -> {data.get('s3_key', '?')}")
+
+        # Clean up converted file if different from original
+        if upload_path != filepath:
+            try:
+                os.unlink(upload_path)
+            except OSError:
+                pass
+
         return data.get("media_url", "")
     except Exception as e:
         logger.error(f"Failed to upload inbound image {filepath}: {e}")
