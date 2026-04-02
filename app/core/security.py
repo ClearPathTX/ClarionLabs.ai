@@ -314,10 +314,12 @@ async def get_current_user(
         raise HTTPException(status_code=400, detail="Inactive user")
 
     # Check if token was issued before password change/invalidation
+    # JWT iat is integer seconds (sub-second truncated), but tokens_invalidated_at
+    # has fractional seconds — add 2s grace so tokens issued in the same second pass.
     iat = payload.get("iat")
     if iat and user.tokens_invalidated_at:
         token_issued_at = datetime.utcfromtimestamp(iat) if isinstance(iat, (int, float)) else iat
-        if token_issued_at < user.tokens_invalidated_at:
+        if token_issued_at < user.tokens_invalidated_at - timedelta(seconds=2):
             logger.warning(f"Token issued before invalidation for user: {user.id}")
             raise HTTPException(
                 status_code=401,

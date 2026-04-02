@@ -867,6 +867,9 @@ async def change_password(
         current_user.hashed_password = get_password_hash(request.new_password)
         current_user.updated_at = datetime.utcnow()
 
+        # Invalidate all existing access tokens (iat check in get_current_user)
+        current_user.tokens_invalidated_at = datetime.utcnow()
+
         # Revoke all existing refresh tokens
         revoke_all_user_tokens(db, current_user.id)
         db.commit()
