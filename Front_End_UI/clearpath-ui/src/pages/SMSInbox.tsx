@@ -18,6 +18,7 @@ import {
   Copy,
   Check,
   PenSquare,
+  ImagePlus,
 } from 'lucide-react'
 import { ProfileButton } from '../components/ProfileButton'
 import { API_BASE_URL } from '../config'
@@ -159,6 +160,12 @@ export const SMSInbox = () => {
   const [sending, setSending] = useState(false)
   const messagesEndRef = useRef<HTMLDivElement>(null)
 
+  // Image attachment
+  const [pendingImage, setPendingImage] = useState<File | null>(null)
+  const [pendingImagePreview, setPendingImagePreview] = useState<string | null>(null)
+  const [imageUploading, setImageUploading] = useState(false)
+  const imageInputRef = useRef<HTMLInputElement>(null)
+
   // Lead Information Modal
   const [showLeadInfoModal, setShowLeadInfoModal] = useState(false)
   const [leadInfoModalData, setLeadInfoModalData] = useState<Lead | null>(null)
@@ -280,19 +287,93 @@ export const SMSInbox = () => {
     loadMessages(conv.lead.id)
   }
 
+  const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    const allowed = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/heic']
+    if (!allowed.includes(file.type)) {
+      alert('Unsupported image type. Use JPG, PNG, GIF, or WebP.')
+      return
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      alert('Image exceeds 10 MB limit.')
+      return
+    }
+
+    setPendingImage(file)
+    setPendingImagePreview(URL.createObjectURL(file))
+  }
+
+  const clearPendingImage = () => {
+    if (pendingImagePreview) URL.revokeObjectURL(pendingImagePreview)
+    setPendingImage(null)
+    setPendingImagePreview(null)
+    if (imageInputRef.current) imageInputRef.current.value = ''
+  }
+
+  const uploadImage = async (file: File): Promise<string | null> => {
+    setImageUploading(true)
+    try {
+      const formData = new FormData()
+      formData.append('file', file)
+
+      const token = authApi.getToken()
+      const response = await fetch(`${API_BASE_URL}/messenger/upload-image`, {
+        method: 'POST',
+        headers: {
+          'Authorization': token ? `Bearer ${token}` : '',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: formData,
+      })
+
+      if (!response.ok) {
+        const err = await response.json()
+        throw new Error(err.detail || 'Upload failed')
+      }
+
+      const data = await response.json()
+      return data.media_url
+    } catch (err) {
+      console.error('Image upload failed:', err)
+      alert(`Image upload failed: ${err instanceof Error ? err.message : 'Unknown error'}`)
+      return null
+    } finally {
+      setImageUploading(false)
+    }
+  }
+
   const sendMessage = async () => {
-    if (!selectedLead || !newMessage.trim() || sending) return
+    if (!selectedLead || (!newMessage.trim() && !pendingImage) || sending) return
 
     setSending(true)
     try {
+      let mediaUrl: string | null = null
+
+      // Upload image first if attached
+      if (pendingImage) {
+        mediaUrl = await uploadImage(pendingImage)
+        if (!mediaUrl) {
+          setSending(false)
+          return
+        }
+      }
+
+      const body: { content: string; media_url?: string } = {
+        content: newMessage.trim() || (pendingImage ? '📷 Image' : ''),
+      }
+      if (mediaUrl) body.media_url = mediaUrl
+
       const response = await fetch(`${API_BASE_URL}/messenger/conversations/${selectedLead.lead.id}/send`, {
         method: 'POST',
         headers: getAuthHeaders(),
-        body: JSON.stringify({ content: newMessage.trim() }),
+        body: JSON.stringify(body),
       })
 
       if (response.ok) {
         setNewMessage('')
+        clearPendingImage()
         loadMessages(selectedLead.lead.id)
         loadConversations()
       } else {
@@ -767,6 +848,16 @@ export const SMSInbox = () => {
                             : 'bg-navy-800 text-gray-100 border border-cyan-500/20'
                         }`}
                       >
+                        {msg.media_url && (
+                          <a href={msg.media_url} target="_blank" rel="noopener noreferrer" className="block mb-2">
+                            <img
+                              src={msg.media_url}
+                              alt="Attachment"
+                              className="max-w-full max-h-48 rounded-lg object-cover cursor-pointer hover:opacity-90 transition-opacity"
+                              onError={(e) => { (e.target as HTMLImageElement).style.display = 'none' }}
+                            />
+                          </a>
+                        )}
                         <p className="text-sm whitespace-pre-wrap">{msg.content}</p>
                         <div className={`flex items-center gap-2 mt-1 ${
                           msg.direction === 'outbound' ? 'justify-end' : 'justify-start'
@@ -791,7 +882,43 @@ export const SMSInbox = () => {
 
               {/* Message Input */}
               <div className="p-4 border-t border-cyan-500/10 bg-navy-800/30">
+                {/* Image Preview */}
+                {pendingImagePreview && (
+                  <div className="mb-3 relative inline-block">
+                    <img
+                      src={pendingImagePreview}
+                      alt="Attachment preview"
+                      className="max-h-32 rounded-lg border border-cyan-500/30"
+                    />
+                    <button
+                      onClick={clearPendingImage}
+                      className="absolute -top-2 -right-2 p-1 bg-red-500 rounded-full hover:bg-red-400 transition-colors"
+                    >
+                      <X className="w-3 h-3 text-white" />
+                    </button>
+                    {imageUploading && (
+                      <div className="absolute inset-0 bg-black/50 rounded-lg flex items-center justify-center">
+                        <Loader2 className="w-6 h-6 text-white animate-spin" />
+                      </div>
+                    )}
+                  </div>
+                )}
                 <div className="flex gap-3">
+                  <input
+                    ref={imageInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/gif,image/webp,image/heic"
+                    onChange={handleImageSelect}
+                    className="hidden"
+                  />
+                  <button
+                    onClick={() => imageInputRef.current?.click()}
+                    disabled={sending}
+                    className="px-3 py-3 bg-navy-800/50 hover:bg-navy-700/50 border border-cyan-500/20 hover:border-cyan-500/40 rounded-xl transition-all disabled:opacity-50"
+                    title="Attach image"
+                  >
+                    <ImagePlus className="w-5 h-5 text-cyan-400" />
+                  </button>
                   <input
                     type="text"
                     placeholder="Type a message..."
@@ -803,7 +930,7 @@ export const SMSInbox = () => {
                   />
                   <button
                     onClick={sendMessage}
-                    disabled={!newMessage.trim() || sending}
+                    disabled={(!newMessage.trim() && !pendingImage) || sending}
                     className="px-6 py-3 bg-gradient-to-r from-cyan-500 to-blue-500 hover:from-cyan-400 hover:to-blue-400 text-white font-medium rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                   >
                     {sending ? (

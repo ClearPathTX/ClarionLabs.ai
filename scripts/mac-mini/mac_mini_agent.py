@@ -32,6 +32,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -116,13 +117,14 @@ def save_last_seen_rowid(rowid: int):
 def read_new_inbound_messages(db_path: str, since_rowid: int) -> list:
     """
     Read new inbound messages from the Messages chat.db mirror.
+    Includes image/video attachments from the attachment table.
 
     Args:
         db_path: Path to the chat.db file (or mirror)
         since_rowid: Only return messages with ROWID > this value
 
     Returns:
-        List of dicts: {rowid, text, phone_number, apple_timestamp}
+        List of dicts: {rowid, text, phone_number, apple_timestamp, attachment_paths}
     """
     if not os.path.exists(db_path):
         logger.warning(f"chat.db not found at {db_path}")
@@ -133,31 +135,68 @@ def read_new_inbound_messages(db_path: str, since_rowid: int) -> list:
         conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
         cursor = conn.cursor()
 
+        # Get messages — include those with attachments even if text is empty
         cursor.execute("""
             SELECT
                 message.ROWID,
                 message.text,
                 message.date,
                 handle.id as phone_number,
-                message.is_from_me
+                message.is_from_me,
+                message.cache_has_attachments
             FROM message
             JOIN handle ON message.handle_id = handle.ROWID
             WHERE
                 message.ROWID > ?
                 AND message.is_from_me = 0
                 AND handle.id NOT LIKE '%@%'
-                AND message.text IS NOT NULL
-                AND message.text != ''
+                AND (
+                    (message.text IS NOT NULL AND message.text != '')
+                    OR message.cache_has_attachments = 1
+                )
             ORDER BY message.ROWID ASC
             LIMIT 100
         """, (since_rowid,))
 
-        for row in cursor.fetchall():
+        rows = cursor.fetchall()
+
+        for row in rows:
+            msg_rowid = row[0]
+            text = row[1] or ""
+            has_attachments = row[5]
+
+            attachment_paths = []
+            if has_attachments:
+                # Query attachment table for this message
+                cursor.execute("""
+                    SELECT a.filename, a.mime_type, a.transfer_name
+                    FROM attachment a
+                    JOIN message_attachment_join maj ON a.ROWID = maj.attachment_id
+                    WHERE maj.message_id = ?
+                      AND a.filename IS NOT NULL
+                      AND (a.mime_type LIKE 'image/%' OR a.mime_type LIKE 'video/%')
+                """, (msg_rowid,))
+
+                for att_row in cursor.fetchall():
+                    filepath = att_row[0]
+                    if filepath:
+                        # macOS stores paths with ~ prefix
+                        filepath = filepath.replace("~", os.path.expanduser("~"))
+                        if os.path.exists(filepath):
+                            attachment_paths.append(filepath)
+                        else:
+                            logger.debug(f"Attachment file not found: {filepath}")
+
+            # Skip messages with no text AND no attachments found on disk
+            if not text and not attachment_paths:
+                continue
+
             messages.append({
-                "rowid": row[0],
-                "text": row[1],
+                "rowid": msg_rowid,
+                "text": text or "[Image]",
                 "phone_number": row[3],
                 "apple_timestamp": row[2],
+                "attachment_paths": attachment_paths,
             })
 
         conn.close()
@@ -174,7 +213,7 @@ def read_new_inbound_messages(db_path: str, since_rowid: int) -> list:
 
 def send_via_applescript(script_path: str, phone_number: str, content: str) -> tuple:
     """
-    Send a message using AppleScript.
+    Send a text message using AppleScript.
 
     Args:
         script_path: Path to send_message.scpt
@@ -202,6 +241,76 @@ def send_via_applescript(script_path: str, phone_number: str, content: str) -> t
         return False, "AppleScript execution timed out (30s)"
     except FileNotFoundError:
         return False, f"AppleScript not found at {script_path}"
+    except Exception as e:
+        return False, str(e)
+
+
+def download_image(url: str) -> tuple:
+    """
+    Download an image from a URL to a temporary file.
+
+    Returns:
+        (file_path: str or None, error: str or None)
+    """
+    try:
+        resp = requests.get(url, timeout=30, stream=True)
+        resp.raise_for_status()
+
+        # Determine extension from content-type
+        content_type = resp.headers.get("Content-Type", "image/jpeg")
+        ext_map = {
+            "image/jpeg": ".jpg", "image/png": ".png",
+            "image/gif": ".gif", "image/webp": ".webp",
+            "image/heic": ".heic",
+        }
+        ext = ext_map.get(content_type, ".jpg")
+
+        tmp = tempfile.NamedTemporaryFile(suffix=ext, delete=False, dir="/tmp")
+        for chunk in resp.iter_content(chunk_size=8192):
+            tmp.write(chunk)
+        tmp.close()
+
+        logger.info(f"Downloaded image to {tmp.name} ({os.path.getsize(tmp.name)} bytes)")
+        return tmp.name, None
+
+    except Exception as e:
+        return None, str(e)
+
+
+def send_image_via_applescript(phone_number: str, image_path: str) -> tuple:
+    """
+    Send an image attachment via iMessage using inline AppleScript.
+
+    Args:
+        phone_number: Recipient phone number
+        image_path: Local path to the image file
+
+    Returns:
+        (success: bool, error: str or None)
+    """
+    script = f'''
+    tell application "Messages"
+        set targetService to 1st account whose service type = iMessage
+        set targetBuddy to participant "{phone_number}" of targetService
+        send POSIX file "{image_path}" to targetBuddy
+    end tell
+    '''
+    try:
+        result = subprocess.run(
+            ["osascript", "-e", script],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+        if result.returncode == 0:
+            return True, None
+        else:
+            error = result.stderr.strip() or f"Exit code {result.returncode}"
+            return False, error
+
+    except subprocess.TimeoutExpired:
+        return False, "Image send timed out (30s)"
     except Exception as e:
         return False, str(e)
 
@@ -237,6 +346,36 @@ def api_request(config: dict, method: str, path: str, json_data=None):
 
 # --- Main loop steps ---
 
+def upload_inbound_image(config: dict, filepath: str) -> str:
+    """
+    Upload an inbound image attachment to the backend.
+
+    Returns:
+        The media_url from the backend, or empty string on failure.
+    """
+    url = f"{config['api_url']}/device/upload-inbound-image"
+    headers = {"X-Device-Key": config["device_key"]}
+
+    try:
+        import mimetypes
+        mime_type = mimetypes.guess_type(filepath)[0] or "image/jpeg"
+
+        with open(filepath, "rb") as f:
+            resp = requests.post(
+                url,
+                headers=headers,
+                files={"file": (os.path.basename(filepath), f, mime_type)},
+                timeout=30,
+            )
+        resp.raise_for_status()
+        data = resp.json()
+        logger.info(f"Uploaded inbound image: {filepath} -> {data.get('s3_key', '?')}")
+        return data.get("media_url", "")
+    except Exception as e:
+        logger.error(f"Failed to upload inbound image {filepath}: {e}")
+        return ""
+
+
 def step_push_inbound(config: dict):
     """Step 1: Read chat.db for new messages and push to backend."""
     last_rowid = get_last_seen_rowid()
@@ -247,6 +386,16 @@ def step_push_inbound(config: dict):
 
     logger.info(f"Found {len(messages)} new inbound messages (after rowid {last_rowid})")
 
+    # Upload any image attachments first, collect media URLs
+    for m in messages:
+        attachment_paths = m.get("attachment_paths", [])
+        if attachment_paths:
+            # Upload the first image attachment (most common case)
+            media_url = upload_inbound_image(config, attachment_paths[0])
+            m["media_url"] = media_url
+            if len(attachment_paths) > 1:
+                logger.info(f"Message {m['rowid']} has {len(attachment_paths)} attachments, uploaded first only")
+
     payload = {
         "device_id": config["device_id"],
         "messages": [
@@ -255,6 +404,7 @@ def step_push_inbound(config: dict):
                 "text": m["text"],
                 "apple_timestamp": m["apple_timestamp"],
                 "rowid": m["rowid"],
+                "media_url": m.get("media_url", ""),
             }
             for m in messages
         ],
@@ -285,9 +435,33 @@ def step_process_outbound(config: dict):
         message_id = msg["message_id"]
         phone = msg["phone_number"]
         content = msg["content"]
+        media_url = msg.get("media_url")
 
-        logger.info(f"Sending message {message_id} to {phone}")
+        logger.info(f"Sending message {message_id} to {phone}" + (" [+image]" if media_url else ""))
+
+        # Send text content first
         success, error = send_via_applescript(config["applescript_path"], phone, content)
+
+        # If text succeeded and there's an image, send the image too
+        image_path = None
+        if success and media_url:
+            image_path, dl_error = download_image(media_url)
+            if image_path:
+                img_success, img_error = send_image_via_applescript(phone, image_path)
+                if not img_success:
+                    logger.warning(f"Image send failed for {message_id}: {img_error}")
+                    # Text was sent, so still report success but log image failure
+                else:
+                    logger.info(f"Image sent successfully for message {message_id}")
+            else:
+                logger.warning(f"Image download failed for {message_id}: {dl_error}")
+
+        # Clean up temp image file
+        if image_path:
+            try:
+                os.unlink(image_path)
+            except OSError:
+                pass
 
         # Report result back to backend
         result_payload = {

@@ -6,11 +6,13 @@ Provides endpoints for:
 - Getting message history
 - Sending messages to leads
 - Receiving inbound messages via webhook
+- Uploading image attachments (S3)
 """
 import logging
+import uuid
 from datetime import datetime
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks, UploadFile, File
 from sqlalchemy.orm import Session
 from sqlalchemy import func, desc, and_, or_, Integer
 from sqlalchemy.sql.expression import cast
@@ -746,5 +748,66 @@ async def send_direct_message(
         error_trace = traceback.format_exc()
         logger.error(f"send-direct error: {e}\n{error_trace}")
         raise HTTPException(status_code=500, detail=f"Error: {str(e)}")
+
+
+ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp", "image/heic"}
+MAX_IMAGE_SIZE = 10 * 1024 * 1024  # 10 MB
+
+S3_SMS_MEDIA_PREFIX = "sms-media"
+
+
+@router.post("/upload-image")
+async def upload_image(
+    file: UploadFile = File(...),
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """
+    Upload an image for SMS/iMessage attachment.
+
+    Stores to S3 (clarion-meta-ads-media bucket) under sms-media/{org_id}/{uuid}.{ext}.
+    Returns a presigned URL the agent can download from.
+    """
+    if file.content_type not in ALLOWED_IMAGE_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file type: {file.content_type}. Allowed: {', '.join(ALLOWED_IMAGE_TYPES)}",
+        )
+
+    contents = await file.read()
+    if len(contents) > MAX_IMAGE_SIZE:
+        raise HTTPException(status_code=400, detail="Image exceeds 10 MB limit")
+
+    ext = file.filename.rsplit(".", 1)[-1].lower() if file.filename and "." in file.filename else "jpg"
+    if ext not in ("jpg", "jpeg", "png", "gif", "webp", "heic"):
+        ext = "jpg"
+
+    file_key = f"{S3_SMS_MEDIA_PREFIX}/{ctx.org_id}/{uuid.uuid4().hex}.{ext}"
+
+    try:
+        from app.services.s3_meta_media import get_s3_client, S3_META_ADS_BUCKET
+
+        s3 = get_s3_client()
+        s3.put_object(
+            Bucket=S3_META_ADS_BUCKET,
+            Key=file_key,
+            Body=contents,
+            ContentType=file.content_type,
+        )
+
+        logger.info(f"Uploaded SMS image: {file_key} ({len(contents)} bytes)")
+
+        # Return s3: prefixed key for DB storage (never expires)
+        # The API will generate fresh presigned URLs on read
+        return {
+            "success": True,
+            "media_url": f"s3:{file_key}",
+            "s3_key": file_key,
+            "size_bytes": len(contents),
+            "content_type": file.content_type,
+        }
+
+    except Exception as e:
+        logger.error(f"Failed to upload image to S3: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Upload failed: {str(e)}")
 
 
