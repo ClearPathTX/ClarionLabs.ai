@@ -1829,8 +1829,8 @@ export const AutoDialer = () => {
 
   // Connect to rep WebSocket for real-time call notifications
   const connectRepWebSocket = () => {
-    // Don't reconnect if already connected
-    if (repWsRef.current && repWsRef.current.readyState === WebSocket.OPEN) {
+    // Don't reconnect if already connected or connecting
+    if (repWsRef.current && (repWsRef.current.readyState === WebSocket.OPEN || repWsRef.current.readyState === WebSocket.CONNECTING)) {
       return
     }
 
@@ -1974,20 +1974,24 @@ export const AutoDialer = () => {
   }
 
   // Connect/disconnect rep WebSocket based on dialer status
-  // Keep WS connected during 'paused' state too — the claim modal auto-pauses
-  // the dialer, but we still need WS for call_transferred events
+  // Both 'running' and 'paused' need WS (claim modal auto-pauses but still
+  // needs call_transferred events). Only disconnect when fully stopped.
+  // IMPORTANT: Don't include dialerState?.status as the sole dependency —
+  // pause↔resume transitions would tear down and recreate the WS, causing
+  // "closed before connection established" errors on rapid toggling.
+  const wsNeeded = dialerState?.status === 'running' || dialerState?.status === 'paused'
   useEffect(() => {
-    if (dialerState?.status === 'running' || dialerState?.status === 'paused') {
+    if (wsNeeded) {
       connectRepWebSocket()
     } else {
       disconnectRepWebSocket()
     }
 
-    // Cleanup on unmount
+    // Cleanup on unmount only
     return () => {
       disconnectRepWebSocket()
     }
-  }, [dialerState?.status])
+  }, [wsNeeded])
 
   // Fetch current user on mount to determine role
   useEffect(() => {
