@@ -231,6 +231,20 @@ export interface AgentProfile {
   recent_calls: AgentRecentCall[]
 }
 
+export interface CTMAllResponse {
+  kpis: CTMKPIs
+  volume_trend: VolumeTrendPoint[]
+  call_status: CallStatusBreakdown[]
+  tracking_sources: TrackingSource[]
+  tracking_numbers: TrackingNumber[]
+  top_keywords: TopKeyword[]
+  agents: AgentPerformance[]
+  geo: GeoState[]
+  attribution: Attribution
+  first_call: FirstCallAnalysis
+  likelihood: LikelihoodBucket[]
+}
+
 export interface CTMApiOptions {
   days?: number
   startDate?: string
@@ -342,6 +356,10 @@ export const ctmDashboardApi = {
 
   async getLikelihood(options: CTMApiOptions = {}): Promise<LikelihoodBucket[]> {
     return ctmFetch(`likelihood${buildParams(options)}`)
+  },
+
+  async getAll(options: CTMApiOptions = {}): Promise<CTMAllResponse> {
+    return ctmFetch(`all${buildParams(options)}`)
   },
 
   async getAgentProfile(agentName: string, options: CTMApiOptions = {}): Promise<AgentProfile> {

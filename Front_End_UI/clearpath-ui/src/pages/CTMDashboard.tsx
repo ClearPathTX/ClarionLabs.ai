@@ -251,30 +251,18 @@ export const CTMDashboard = () => {
     const opts = apiOptions()
 
     try {
-      const [k, vt, cs, ts, tn, kw, ag, g, attr, fc, lk] = await Promise.all([
-        ctmDashboardApi.getKPIs(opts),
-        ctmDashboardApi.getVolumeTrend(opts),
-        ctmDashboardApi.getCallStatus(opts),
-        ctmDashboardApi.getTrackingSources(opts),
-        ctmDashboardApi.getTrackingNumbers(opts),
-        ctmDashboardApi.getTopKeywords(opts),
-        ctmDashboardApi.getAgents(opts),
-        ctmDashboardApi.getGeo(opts),
-        ctmDashboardApi.getAttribution(opts),
-        ctmDashboardApi.getFirstCallAnalysis(opts),
-        ctmDashboardApi.getLikelihood(opts),
-      ])
-      setKpis(k)
-      setVolumeTrend(vt)
-      setCallStatus(cs)
-      setTrackingSources(ts)
-      setTrackingNumbers(tn)
-      setKeywords(kw)
-      setAgents(ag)
-      setGeo(g)
-      setUtmRows(attr.utm)
-      setFirstCall(fc)
-      setLikelihood(lk)
+      const data = await ctmDashboardApi.getAll(opts)
+      setKpis(data.kpis)
+      setVolumeTrend(data.volume_trend)
+      setCallStatus(data.call_status)
+      setTrackingSources(data.tracking_sources)
+      setTrackingNumbers(data.tracking_numbers)
+      setKeywords(data.top_keywords)
+      setAgents(data.agents)
+      setGeo(data.geo)
+      setUtmRows(data.attribution.utm)
+      setFirstCall(data.first_call)
+      setLikelihood(data.likelihood)
     } catch (e: any) {
       setError(e.message || 'Failed to load CTM data')
     } finally {

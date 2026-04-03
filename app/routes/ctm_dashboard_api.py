@@ -1266,3 +1266,391 @@ async def get_agent_profile(
         logger.error(f"CTM agent profile error for '{agent_name}': {e}")
         db.rollback()
         raise HTTPException(status_code=500, detail="Failed to fetch agent profile")
+
+
+# ---------------------------------------------------------------------------
+# Batch endpoint — all dashboard data in ONE request
+# ---------------------------------------------------------------------------
+
+@router.get("/all")
+async def get_all_dashboard_data(
+    days: int = Query(30, ge=1, le=365),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    client: Optional[str] = Query(None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Return ALL dashboard sections in a single response.
+
+    Consolidates 11 separate endpoints into 1 request to eliminate
+    connection overhead and reduce total DB round-trips.
+    KPIs are computed in a single query using conditional aggregation.
+    """
+    start, end = _resolve_dates(days, start_date, end_date)
+    org_id, resolved_client = _resolve_scope(client, current_user, db)
+    f = _base_filters(start, end, org_id, resolved_client)
+
+    WAIT_CAP_SECONDS = 600
+
+    try:
+        # ── KPIs: one query instead of six ────────────────────────────
+        from sqlalchemy import Integer as IntType
+        kpi_row = db.query(
+            func.count(CallLevelData.call_id).label("total_calls"),
+            func.count(distinct(CallLevelData.caller_phone_hash)).label("unique_callers"),
+            func.count(case((CallLevelData.call_status == "answered", 1))).label("answered"),
+            func.count(case((
+                CallLevelData.call_status.in_(["no answer", "hangup", "busy", "canceled"]), 1
+            ))).label("missed"),
+            func.count(case((
+                (CallLevelData.call_status == "answered") & (CallLevelData.call_duration_seconds >= 120), 1
+            ))).label("qualified"),
+            func.avg(case((
+                CallLevelData.call_status == "answered", CallLevelData.call_duration_seconds
+            ))).label("avg_duration"),
+            func.avg(case((
+                CallLevelData.call_status == "answered", CallLevelData.talk_time
+            ))).label("avg_talk_time"),
+            func.avg(CallLevelData.ring_time).label("avg_ring_time"),
+        ).filter(*f).one()
+
+        total = kpi_row.total_calls or 0
+        answered = int(kpi_row.answered or 0)
+        missed = int(kpi_row.missed or 0)
+        qualified = int(kpi_row.qualified or 0)
+
+        kpis = {
+            "total_calls": total,
+            "answered_calls": answered,
+            "missed_calls": missed,
+            "qualified_calls": qualified,
+            "unique_callers": kpi_row.unique_callers or 0,
+            "answer_rate": round(answered / total * 100, 1) if total > 0 else 0,
+            "miss_rate": round(missed / total * 100, 1) if total > 0 else 0,
+            "avg_duration_seconds": round(float(kpi_row.avg_duration), 1) if kpi_row.avg_duration else 0,
+            "avg_ring_time_seconds": round(float(kpi_row.avg_ring_time), 1) if kpi_row.avg_ring_time else 0,
+            "avg_talk_time_seconds": round(float(kpi_row.avg_talk_time), 1) if kpi_row.avg_talk_time else 0,
+            "date_range": {"start": start.isoformat(), "end": end.isoformat()},
+        }
+
+        # ── Volume trend (daily) ──────────────────────────────────────
+        vt_rows = (
+            db.query(
+                cast(_et(CallLevelData.call_datetime), Date).label("call_date"),
+                func.count(CallLevelData.call_id).label("total"),
+                func.count(case((CallLevelData.call_status == "answered", 1))).label("answered"),
+                func.count(case((CallLevelData.call_status.in_(["no answer", "hangup", "busy", "canceled"]), 1))).label("missed"),
+                func.avg(CallLevelData.call_duration_seconds).label("avg_duration"),
+            )
+            .filter(*f)
+            .group_by(cast(_et(CallLevelData.call_datetime), Date))
+            .order_by(cast(_et(CallLevelData.call_datetime), Date))
+            .all()
+        )
+        volume_trend = [
+            {
+                "date": str(r.call_date),
+                "total": r.total,
+                "answered": int(r.answered or 0),
+                "missed": int(r.missed or 0),
+                "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0,
+            }
+            for r in vt_rows
+        ]
+
+        # ── Call status breakdown ─────────────────────────────────────
+        cs_rows = (
+            db.query(
+                CallLevelData.call_status,
+                func.count(CallLevelData.call_id).label("count"),
+                func.avg(CallLevelData.call_duration_seconds).label("avg_duration"),
+            )
+            .filter(*f)
+            .group_by(CallLevelData.call_status)
+            .order_by(func.count(CallLevelData.call_id).desc())
+            .all()
+        )
+        call_status = [
+            {"status": r.call_status or "unknown", "count": r.count,
+             "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0}
+            for r in cs_rows
+        ]
+
+        # ── Tracking sources ──────────────────────────────────────────
+        ts_rows = (
+            db.query(
+                CallLevelData.tracking_source,
+                func.count(CallLevelData.call_id).label("total_calls"),
+                func.avg(CallLevelData.call_duration_seconds).label("avg_duration"),
+                func.sum(CallLevelData.call_duration_seconds).label("total_duration"),
+                func.count(distinct(CallLevelData.caller_phone_hash)).label("unique_callers"),
+            )
+            .filter(*f, CallLevelData.tracking_source.isnot(None))
+            .group_by(CallLevelData.tracking_source)
+            .order_by(func.count(CallLevelData.call_id).desc())
+            .limit(25)
+            .all()
+        )
+        tracking_sources = [
+            {
+                "tracking_source": r.tracking_source,
+                "total_calls": r.total_calls,
+                "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0,
+                "total_duration": int(r.total_duration or 0),
+                "unique_callers": r.unique_callers,
+            }
+            for r in ts_rows
+        ]
+
+        # ── Tracking numbers ──────────────────────────────────────────
+        tn_rows = (
+            db.query(
+                CallLevelData.tracking_number,
+                CallLevelData.tracking_source,
+                func.count(CallLevelData.call_id).label("total_calls"),
+                func.avg(CallLevelData.call_duration_seconds).label("avg_duration"),
+                func.count(distinct(CallLevelData.caller_phone_hash)).label("unique_callers"),
+            )
+            .filter(*f, CallLevelData.tracking_number.isnot(None))
+            .group_by(CallLevelData.tracking_number, CallLevelData.tracking_source)
+            .order_by(func.count(CallLevelData.call_id).desc())
+            .limit(25)
+            .all()
+        )
+        tracking_numbers = [
+            {
+                "tracking_number": r.tracking_number,
+                "tracking_source": r.tracking_source,
+                "total_calls": r.total_calls,
+                "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0,
+                "unique_callers": r.unique_callers,
+            }
+            for r in tn_rows
+        ]
+
+        # ── Top keywords ──────────────────────────────────────────────
+        kw_rows = (
+            db.query(
+                CallLevelData.keyword,
+                func.count(CallLevelData.call_id).label("call_count"),
+                func.avg(CallLevelData.call_duration_seconds).label("avg_duration"),
+            )
+            .filter(*f, CallLevelData.keyword.isnot(None), CallLevelData.keyword != "")
+            .group_by(CallLevelData.keyword)
+            .order_by(func.count(CallLevelData.call_id).desc())
+            .limit(20)
+            .all()
+        )
+        top_keywords = [
+            {"keyword": r.keyword, "call_count": r.call_count,
+             "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0}
+            for r in kw_rows
+        ]
+
+        # ── Agents ────────────────────────────────────────────────────
+        ag_rows = (
+            db.query(
+                CallLevelData.agent_name,
+                func.count(CallLevelData.call_id).label("total_calls"),
+                func.avg(CallLevelData.call_duration_seconds).label("avg_duration"),
+                func.avg(CallLevelData.talk_time).label("avg_talk_time"),
+                func.avg(CallLevelData.likelihood).label("avg_likelihood"),
+                func.coalesce(func.sum(CallLevelData.ring_time), 0).label("total_ring_time"),
+                func.coalesce(func.sum(CallLevelData.talk_time), 0).label("total_talk_time"),
+                func.coalesce(func.sum(CallLevelData.call_duration_seconds), 0).label("total_duration"),
+            )
+            .filter(*f, CallLevelData.agent_name.isnot(None), CallLevelData.agent_name != "")
+            .group_by(CallLevelData.agent_name)
+            .order_by(func.count(CallLevelData.call_id).desc())
+            .all()
+        )
+
+        # Agent wait time (cached)
+        cache_key = generate_cache_key(
+            "ctm:agent_wait",
+            org=org_id, start=start.isoformat(), end=end.isoformat(), client=resolved_client or "",
+        )
+        wait_by_agent = cache_get(cache_key)
+        if wait_by_agent is None:
+            wait_sql = text("""
+                WITH agent_calls AS (
+                    SELECT
+                        agent_name,
+                        call_datetime,
+                        COALESCE(call_duration_seconds, 0) AS dur,
+                        LAG(call_datetime + (COALESCE(call_duration_seconds, 0) || ' seconds')::interval)
+                            OVER (PARTITION BY agent_name ORDER BY call_datetime) AS prev_call_end
+                    FROM call_level_data
+                    WHERE organization_id = :org_id
+                      AND direction = 'inbound'
+                      AND LOWER(COALESCE(source, '')) NOT LIKE :outbound_pat
+                      AND (call_datetime AT TIME ZONE 'UTC') AT TIME ZONE 'America/New_York' >= :start_date
+                      AND (call_datetime AT TIME ZONE 'UTC') AT TIME ZONE 'America/New_York' < :end_plus
+                      AND agent_name IS NOT NULL AND agent_name != ''
+                      {client_filter}
+                ),
+                gaps AS (
+                    SELECT agent_name,
+                           GREATEST(EXTRACT(EPOCH FROM (call_datetime - prev_call_end)), 0) AS gap_secs
+                    FROM agent_calls WHERE prev_call_end IS NOT NULL
+                )
+                SELECT agent_name,
+                       COALESCE(SUM(CASE WHEN gap_secs <= :cap THEN gap_secs ELSE 0 END), 0)::bigint AS total_wait_time
+                FROM gaps GROUP BY agent_name
+            """.format(
+                client_filter="AND LOWER(COALESCE(source, '')) LIKE :client_pat" if resolved_client else "",
+            ))
+            params = {
+                "org_id": org_id, "outbound_pat": "%outbound%",
+                "start_date": start.isoformat(), "end_plus": (end + timedelta(days=1)).isoformat(),
+                "cap": WAIT_CAP_SECONDS,
+            }
+            if resolved_client:
+                params["client_pat"] = f"%{resolved_client.lower()}%"
+            wait_rows = db.execute(wait_sql, params).fetchall()
+            wait_by_agent = {r.agent_name: int(r.total_wait_time) for r in wait_rows}
+            cache_set(cache_key, wait_by_agent, ttl_seconds=300)
+
+        agents = [
+            {
+                "agent_name": r.agent_name,
+                "total_calls": r.total_calls,
+                "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0,
+                "avg_talk_time": round(float(r.avg_talk_time), 1) if r.avg_talk_time else 0,
+                "avg_likelihood": round(float(r.avg_likelihood), 1) if r.avg_likelihood else 0,
+                "total_ring_time": int(r.total_ring_time),
+                "total_talk_time": int(r.total_talk_time),
+                "total_duration": int(r.total_duration),
+                "total_wait_time": wait_by_agent.get(r.agent_name, 0),
+                "total_time": int(r.total_ring_time) + int(r.total_talk_time) + wait_by_agent.get(r.agent_name, 0),
+            }
+            for r in ag_rows
+        ]
+
+        # ── Geo ───────────────────────────────────────────────────────
+        geo_rows = (
+            db.query(
+                CallLevelData.state,
+                func.count(CallLevelData.call_id).label("call_count"),
+                func.avg(CallLevelData.call_duration_seconds).label("avg_duration"),
+            )
+            .filter(*f, CallLevelData.state.isnot(None), CallLevelData.state != "")
+            .group_by(CallLevelData.state)
+            .order_by(func.count(CallLevelData.call_id).desc())
+            .limit(25)
+            .all()
+        )
+        geo_total = sum(r.call_count for r in geo_rows)
+        geo = [
+            {"state": r.state, "call_count": r.call_count,
+             "percentage": round(r.call_count / geo_total * 100, 1) if geo_total > 0 else 0,
+             "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0}
+            for r in geo_rows
+        ]
+
+        # ── Attribution ───────────────────────────────────────────────
+        utm_rows = (
+            db.query(
+                CallLevelData.utm_source, CallLevelData.utm_medium, CallLevelData.utm_campaign,
+                func.count(CallLevelData.call_id).label("call_count"),
+                func.avg(CallLevelData.call_duration_seconds).label("avg_duration"),
+            )
+            .filter(*f, CallLevelData.utm_source.isnot(None))
+            .group_by(CallLevelData.utm_source, CallLevelData.utm_medium, CallLevelData.utm_campaign)
+            .order_by(func.count(CallLevelData.call_id).desc())
+            .limit(25)
+            .all()
+        )
+        ga_rows = (
+            db.query(
+                CallLevelData.ga_source, CallLevelData.ga_medium, CallLevelData.ga_campaign,
+                func.count(CallLevelData.call_id).label("call_count"),
+                func.avg(CallLevelData.call_duration_seconds).label("avg_duration"),
+            )
+            .filter(*f, CallLevelData.ga_source.isnot(None))
+            .group_by(CallLevelData.ga_source, CallLevelData.ga_medium, CallLevelData.ga_campaign)
+            .order_by(func.count(CallLevelData.call_id).desc())
+            .limit(25)
+            .all()
+        )
+        attribution = {
+            "utm": [
+                {"source": r.utm_source, "medium": r.utm_medium, "campaign": r.utm_campaign,
+                 "call_count": r.call_count,
+                 "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0}
+                for r in utm_rows
+            ],
+            "ga": [
+                {"source": r.ga_source, "medium": r.ga_medium, "campaign": r.ga_campaign,
+                 "call_count": r.call_count,
+                 "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0}
+                for r in ga_rows
+            ],
+        }
+
+        # ── First call analysis ───────────────────────────────────────
+        fc_rows = (
+            db.query(
+                CallLevelData.is_first_call,
+                func.count(CallLevelData.call_id).label("call_count"),
+                func.avg(CallLevelData.call_duration_seconds).label("avg_duration"),
+                func.avg(CallLevelData.likelihood).label("avg_likelihood"),
+            )
+            .filter(*f, CallLevelData.is_first_call.isnot(None))
+            .group_by(CallLevelData.is_first_call)
+            .all()
+        )
+        first = next((r for r in fc_rows if r.is_first_call), None)
+        repeat = next((r for r in fc_rows if not r.is_first_call), None)
+        fc_total = (first.call_count if first else 0) + (repeat.call_count if repeat else 0)
+        first_call = {
+            "first_call_count": first.call_count if first else 0,
+            "repeat_call_count": repeat.call_count if repeat else 0,
+            "total": fc_total,
+            "first_call_rate": round((first.call_count if first else 0) / fc_total * 100, 1) if fc_total > 0 else 0,
+            "first_call_avg_duration": round(float(first.avg_duration), 1) if first and first.avg_duration else 0,
+            "repeat_call_avg_duration": round(float(repeat.avg_duration), 1) if repeat and repeat.avg_duration else 0,
+            "first_call_avg_likelihood": round(float(first.avg_likelihood), 1) if first and first.avg_likelihood else 0,
+            "repeat_call_avg_likelihood": round(float(repeat.avg_likelihood), 1) if repeat and repeat.avg_likelihood else 0,
+        }
+
+        # ── Likelihood distribution ───────────────────────────────────
+        lk_bucket = case(
+            (CallLevelData.likelihood == 100, 100),
+            else_=func.floor(CallLevelData.likelihood / 10).cast(IntType) * 10,
+        )
+        lk_rows = (
+            db.query(lk_bucket.label("bucket"), func.count(CallLevelData.call_id).label("cnt"))
+            .filter(*f, CallLevelData.likelihood.isnot(None))
+            .group_by(lk_bucket)
+            .order_by(lk_bucket)
+            .all()
+        )
+        bucket_labels = {i: f"{i}-{i+9}" for i in range(0, 100, 10)}
+        bucket_labels[100] = "100"
+        lk_counts = {label: 0 for label in bucket_labels.values()}
+        for r in lk_rows:
+            b = int(r.bucket)
+            label = bucket_labels.get(b)
+            if label:
+                lk_counts[label] = r.cnt
+        likelihood = [{"range": lbl, "count": lk_counts[lbl]} for lbl in bucket_labels.values()]
+
+        return {
+            "kpis": kpis,
+            "volume_trend": volume_trend,
+            "call_status": call_status,
+            "tracking_sources": tracking_sources,
+            "tracking_numbers": tracking_numbers,
+            "top_keywords": top_keywords,
+            "agents": agents,
+            "geo": geo,
+            "attribution": attribution,
+            "first_call": first_call,
+            "likelihood": likelihood,
+        }
+    except Exception as e:
+        logger.error(f"CTM /all batch error: {e}")
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Failed to fetch dashboard data")
