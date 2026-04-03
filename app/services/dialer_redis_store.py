@@ -289,6 +289,30 @@ class DialerRedisStore:
             return None
 
     # =========================================================================
+    # Blocked Numbers (shared across instances via Redis)
+    # =========================================================================
+
+    def add_blocked_number(self, rep_id: int, phone: str, reason: str, ttl: int = 7200) -> None:
+        """Block a phone number for this rep's dialer session (shared across all instances)."""
+        if not self.client:
+            return self._safe("add_blocked_number")
+        key = _session_key(rep_id, "blocked")
+        self.client.hset(key, phone, reason)
+        self.client.expire(key, ttl)
+
+    def is_number_blocked(self, rep_id: int, phone: str) -> bool:
+        """Check if a phone number is blocked for this rep."""
+        if not self.client:
+            return self._safe("is_number_blocked", False)
+        return self.client.hexists(_session_key(rep_id, "blocked"), phone)
+
+    def get_blocked_reason(self, rep_id: int, phone: str) -> Optional[str]:
+        """Get the reason a number is blocked, or None if not blocked."""
+        if not self.client:
+            return self._safe("get_blocked_reason", None)
+        return self.client.hget(_session_key(rep_id, "blocked"), phone)
+
+    # =========================================================================
     # Session Meta
     # =========================================================================
 
