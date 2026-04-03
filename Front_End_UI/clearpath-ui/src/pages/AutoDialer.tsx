@@ -591,6 +591,7 @@ export const AutoDialer = () => {
   const repWsRef = useRef<WebSocket | null>(null)
   const wsReconnectAttempts = useRef(0)
   const wsIntentionalClose = useRef(false)
+  const wsReconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const isTabVisibleRef = useRef(!document.hidden)
 
   // Admin Tab State (rep_admin only)
@@ -1952,7 +1953,7 @@ export const AutoDialer = () => {
           const delay = Math.min(3000 * Math.pow(2, wsReconnectAttempts.current), 60000)
           wsReconnectAttempts.current += 1
           console.log(`Rep WebSocket reconnecting in ${delay}ms (attempt ${wsReconnectAttempts.current})`)
-          setTimeout(connectRepWebSocket, delay)
+          wsReconnectTimer.current = setTimeout(connectRepWebSocket, delay)
         }
       }
 
@@ -1969,6 +1970,11 @@ export const AutoDialer = () => {
   // Disconnect rep WebSocket (intentional — suppress auto-reconnect)
   const disconnectRepWebSocket = () => {
     wsIntentionalClose.current = true
+    // Cancel any pending reconnect timer from a previous close
+    if (wsReconnectTimer.current) {
+      clearTimeout(wsReconnectTimer.current)
+      wsReconnectTimer.current = null
+    }
     if (repWsRef.current) {
       repWsRef.current.close()
       repWsRef.current = null
