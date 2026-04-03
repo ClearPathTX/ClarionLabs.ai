@@ -496,6 +496,9 @@ class CallLevelData(Base):
     __table_args__ = (
         Index('ix_call_org_campaign_datetime', 'organization_id', 'campaign_id', 'call_datetime'),  # Call analytics
         Index('ix_call_org_state', 'organization_id', 'state'),  # Geographic aggregations
+        Index('ix_call_org_dir_datetime', 'organization_id', 'direction', 'call_datetime'),  # CTM dashboard base filter
+        Index('ix_call_org_agent_datetime', 'organization_id', 'agent_name', 'call_datetime'),  # Agent wait time + profile
+        Index('ix_call_org_source', 'organization_id', 'source'),  # Client scoping LIKE filter
     )
 
 

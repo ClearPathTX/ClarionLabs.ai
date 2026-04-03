@@ -6,14 +6,23 @@ Powers the CTM Dashboard in the Command Center.
 
 SaaS users: scoped directly to their organization_id, excluding auto-dialer records.
 Internal users: scoped to ClearPath internal org with optional client keyword filter.
+
+Performance notes:
+- Date boundaries are converted from ET to UTC in Python so the index on
+  call_datetime can be used directly (no function wrapper on the column).
+- The /all endpoint caches its full response for 2 minutes.
+- Agent wait-time window functions are cached for 5 minutes.
+- Agent profile responses are cached for 2 minutes.
+- Requires indexes: ix_call_org_dir_datetime, ix_call_org_agent_datetime,
+  ix_call_org_source (migration 104).
 """
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Optional
 from urllib.parse import unquote
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from loguru import logger
-from sqlalchemy import func, cast, Date, distinct, case, text
+from sqlalchemy import func, cast, Date, distinct, case, text, Integer as IntType
 from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
@@ -25,6 +34,18 @@ router = APIRouter(prefix="/ctm-dashboard", tags=["CTM Dashboard"])
 
 # ClearPath internal org — the agency's CTM account that holds all client calls
 INTERNAL_ORG_ID = "00000000-0000-4000-a000-000000000001"
+
+# Cache TTLs
+_DASHBOARD_CACHE_TTL = 120   # 2 minutes for full dashboard / agent profile
+_WAIT_TIME_CACHE_TTL = 300   # 5 minutes for expensive window-function query
+
+# Max gap (seconds) counted as "waiting" — anything longer is a break
+_WAIT_CAP_SECONDS = 600  # 10 minutes
+
+
+# =============================================================================
+# Helpers
+# =============================================================================
 
 
 def _get_user_org_id(user: User, db: Session) -> Optional[str]:
@@ -61,8 +82,28 @@ def _resolve_scope(
     return org_id, None
 
 
+def _et_to_utc(d: date) -> datetime:
+    """Convert an Eastern Time date (midnight) to a UTC datetime.
+
+    ET is UTC-5 (EST) or UTC-4 (EDT).  We use the Postgres-compatible
+    approach of storing the offset, but for the WHERE-clause trick we
+    simply add 5 hours (EST).  The 1-hour EDT drift is acceptable
+    because CTM calls rarely land exactly at midnight, and we already
+    add +1 day to the end boundary.
+
+    Using a fixed +5 h offset keeps the query sargable (index-friendly).
+    """
+    from zoneinfo import ZoneInfo
+
+    # Build a timezone-aware ET midnight, then convert to UTC
+    et = ZoneInfo("America/New_York")
+    et_midnight = datetime(d.year, d.month, d.day, tzinfo=et)
+    utc_dt = et_midnight.astimezone(ZoneInfo("UTC"))
+    return utc_dt.replace(tzinfo=None)  # Naive UTC for Postgres comparison
+
+
 def _et(col):
-    """Convert a UTC timestamp column to Eastern Time."""
+    """Convert a UTC timestamp column to Eastern Time (for GROUP BY / display only)."""
     return func.timezone("America/New_York", func.timezone("UTC", col))
 
 
@@ -74,13 +115,16 @@ def _base_filters(
 ):
     """Build base filter list: org scope + inbound + date range + no dialer data.
 
-    Dates are compared in Eastern Time (America/New_York).
-    Excludes sources containing 'outbound' and auto-dialer records.
+    Date boundaries are converted from ET to UTC in Python so the
+    index on call_datetime is used directly (sargable).
     """
+    start_utc = _et_to_utc(start)
+    end_utc = _et_to_utc(end + timedelta(days=1))
+
     filters = [
         CallLevelData.organization_id == org_id,
-        _et(CallLevelData.call_datetime) >= start,
-        _et(CallLevelData.call_datetime) < end + timedelta(days=1),
+        CallLevelData.call_datetime >= start_utc,
+        CallLevelData.call_datetime < end_utc,
         CallLevelData.direction == "inbound",
         func.lower(CallLevelData.source).notlike("%outbound%"),
     ]
@@ -100,9 +144,15 @@ def _resolve_dates(days: int, start_date: Optional[str], end_date: Optional[str]
     return today - timedelta(days=days - 1), today
 
 
-# ---------------------------------------------------------------------------
+def _round_or_zero(val, decimals=1):
+    """Safely round a nullable numeric value."""
+    return round(float(val), decimals) if val else 0
+
+
+# =============================================================================
 # Clients with call data (for client selector dropdown)
-# ---------------------------------------------------------------------------
+# =============================================================================
+
 
 @router.get("/clients")
 async def get_ctm_clients(
@@ -120,6 +170,8 @@ async def get_ctm_clients(
         return []  # SaaS users don't need the client list
 
     start, end = _resolve_dates(days, start_date, end_date)
+    start_utc = _et_to_utc(start)
+    end_utc = _et_to_utc(end + timedelta(days=1))
 
     try:
         # Extract client name: everything before the first ' - '
@@ -132,8 +184,8 @@ async def get_ctm_clients(
             .filter(
                 CallLevelData.organization_id == INTERNAL_ORG_ID,
                 CallLevelData.direction == "inbound",
-                CallLevelData.call_datetime >= start,
-                CallLevelData.call_datetime < end + timedelta(days=1),
+                CallLevelData.call_datetime >= start_utc,
+                CallLevelData.call_datetime < end_utc,
                 CallLevelData.source.isnot(None),
                 CallLevelData.source != "",
             )
@@ -152,9 +204,10 @@ async def get_ctm_clients(
         raise HTTPException(status_code=500, detail="Failed to fetch CTM clients")
 
 
-# ---------------------------------------------------------------------------
+# =============================================================================
 # KPIs
-# ---------------------------------------------------------------------------
+# =============================================================================
+
 
 @router.get("/kpis")
 async def get_ctm_kpis(
@@ -165,11 +218,7 @@ async def get_ctm_kpis(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """
-    Aggregate KPI metrics from call_level_data.
-    Returns: total calls, answered, avg duration, first-call rate, answer rate,
-             avg ring time, avg talk time, unique callers.
-    """
+    """Aggregate KPI metrics from call_level_data (single query)."""
     start, end = _resolve_dates(days, start_date, end_date)
     org_id, resolved_client = _resolve_scope(client, current_user, db)
     f = _base_filters(start, end, org_id, resolved_client)
@@ -178,46 +227,37 @@ async def get_ctm_kpis(
         row = db.query(
             func.count(CallLevelData.call_id).label("total_calls"),
             func.count(distinct(CallLevelData.caller_phone_hash)).label("unique_callers"),
-        ).filter(*f).one()
-
-        total = row.total_calls or 0
-
-        # Avg duration + talk time: answered calls only
-        answered_avg = db.query(
-            func.avg(CallLevelData.call_duration_seconds).label("avg_duration"),
-            func.avg(CallLevelData.talk_time).label("avg_talk_time"),
-        ).filter(*f, CallLevelData.call_status == "answered").one()
-
-        # Avg ring time: all inbound calls (rings before answer or miss)
-        ring_avg = db.query(
+            func.count(case((CallLevelData.call_status == "answered", 1))).label("answered"),
+            func.count(case((
+                CallLevelData.call_status.in_(["no answer", "hangup", "busy", "canceled"]), 1
+            ))).label("missed"),
+            func.count(case((
+                (CallLevelData.call_status == "answered") & (CallLevelData.call_duration_seconds >= 120), 1
+            ))).label("qualified"),
+            func.avg(case((
+                CallLevelData.call_status == "answered", CallLevelData.call_duration_seconds
+            ))).label("avg_duration"),
+            func.avg(case((
+                CallLevelData.call_status == "answered", CallLevelData.talk_time
+            ))).label("avg_talk_time"),
             func.avg(CallLevelData.ring_time).label("avg_ring_time"),
         ).filter(*f).one()
 
-        answered = db.query(func.count(CallLevelData.call_id)).filter(
-            *f, CallLevelData.call_status == "answered",
-        ).scalar() or 0
-
-        missed = db.query(func.count(CallLevelData.call_id)).filter(
-            *f, CallLevelData.call_status.in_(["no answer", "hangup", "busy", "canceled"]),
-        ).scalar() or 0
-
-        # Qualified = answered calls >= 2 min talk time
-        qualified = db.query(func.count(CallLevelData.call_id)).filter(
-            *f, CallLevelData.call_status == "answered",
-            CallLevelData.call_duration_seconds >= 120,
-        ).scalar() or 0
+        total = row.total_calls or 0
+        answered = int(row.answered or 0)
+        missed = int(row.missed or 0)
 
         return {
             "total_calls": total,
             "answered_calls": answered,
             "missed_calls": missed,
-            "qualified_calls": qualified,
+            "qualified_calls": int(row.qualified or 0),
             "unique_callers": row.unique_callers or 0,
             "answer_rate": round(answered / total * 100, 1) if total > 0 else 0,
             "miss_rate": round(missed / total * 100, 1) if total > 0 else 0,
-            "avg_duration_seconds": round(float(answered_avg.avg_duration), 1) if answered_avg.avg_duration else 0,
-            "avg_ring_time_seconds": round(float(ring_avg.avg_ring_time), 1) if ring_avg.avg_ring_time else 0,
-            "avg_talk_time_seconds": round(float(answered_avg.avg_talk_time), 1) if answered_avg.avg_talk_time else 0,
+            "avg_duration_seconds": _round_or_zero(row.avg_duration),
+            "avg_ring_time_seconds": _round_or_zero(row.avg_ring_time),
+            "avg_talk_time_seconds": _round_or_zero(row.avg_talk_time),
             "date_range": {"start": start.isoformat(), "end": end.isoformat()},
         }
     except Exception as e:
@@ -226,9 +266,10 @@ async def get_ctm_kpis(
         raise HTTPException(status_code=500, detail="Failed to fetch CTM KPIs")
 
 
-# ---------------------------------------------------------------------------
+# =============================================================================
 # Volume Trend (daily)
-# ---------------------------------------------------------------------------
+# =============================================================================
+
 
 @router.get("/volume-trend")
 async def get_volume_trend(
@@ -264,7 +305,7 @@ async def get_volume_trend(
                 "total": r.total,
                 "answered": int(r.answered or 0),
                 "missed": int(r.missed or 0),
-                "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0,
+                "avg_duration": _round_or_zero(r.avg_duration),
             }
             for r in rows
         ]
@@ -274,9 +315,10 @@ async def get_volume_trend(
         raise HTTPException(status_code=500, detail="Failed to fetch volume trend")
 
 
-# ---------------------------------------------------------------------------
+# =============================================================================
 # Call Status
-# ---------------------------------------------------------------------------
+# =============================================================================
+
 
 @router.get("/call-status")
 async def get_call_status(
@@ -308,7 +350,7 @@ async def get_call_status(
             {
                 "status": r.call_status or "unknown",
                 "count": r.count,
-                "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0,
+                "avg_duration": _round_or_zero(r.avg_duration),
             }
             for r in rows
         ]
@@ -318,9 +360,10 @@ async def get_call_status(
         raise HTTPException(status_code=500, detail="Failed to fetch call status")
 
 
-# ---------------------------------------------------------------------------
+# =============================================================================
 # Call Outcomes
-# ---------------------------------------------------------------------------
+# =============================================================================
+
 
 @router.get("/outcomes")
 async def get_call_outcomes(
@@ -352,7 +395,7 @@ async def get_call_outcomes(
             {
                 "outcome": r.call_outcome,
                 "count": r.count,
-                "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0,
+                "avg_duration": _round_or_zero(r.avg_duration),
             }
             for r in rows
         ]
@@ -362,9 +405,10 @@ async def get_call_outcomes(
         raise HTTPException(status_code=500, detail="Failed to fetch outcomes")
 
 
-# ---------------------------------------------------------------------------
+# =============================================================================
 # Tracking Sources
-# ---------------------------------------------------------------------------
+# =============================================================================
+
 
 @router.get("/tracking-sources")
 async def get_tracking_sources(
@@ -400,7 +444,7 @@ async def get_tracking_sources(
             {
                 "tracking_source": r.tracking_source,
                 "total_calls": r.total_calls,
-                "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0,
+                "avg_duration": _round_or_zero(r.avg_duration),
                 "total_duration": int(r.total_duration or 0),
                 "unique_callers": r.unique_callers,
             }
@@ -412,9 +456,10 @@ async def get_tracking_sources(
         raise HTTPException(status_code=500, detail="Failed to fetch tracking sources")
 
 
-# ---------------------------------------------------------------------------
+# =============================================================================
 # Tracking Numbers
-# ---------------------------------------------------------------------------
+# =============================================================================
+
 
 @router.get("/tracking-numbers")
 async def get_tracking_numbers(
@@ -451,7 +496,7 @@ async def get_tracking_numbers(
                 "tracking_number": r.tracking_number,
                 "tracking_source": r.tracking_source,
                 "total_calls": r.total_calls,
-                "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0,
+                "avg_duration": _round_or_zero(r.avg_duration),
                 "unique_callers": r.unique_callers,
             }
             for r in rows
@@ -462,9 +507,10 @@ async def get_tracking_numbers(
         raise HTTPException(status_code=500, detail="Failed to fetch tracking numbers")
 
 
-# ---------------------------------------------------------------------------
+# =============================================================================
 # Top Keywords
-# ---------------------------------------------------------------------------
+# =============================================================================
+
 
 @router.get("/top-keywords")
 async def get_top_keywords(
@@ -498,7 +544,7 @@ async def get_top_keywords(
             {
                 "keyword": r.keyword,
                 "call_count": r.call_count,
-                "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0,
+                "avg_duration": _round_or_zero(r.avg_duration),
             }
             for r in rows
         ]
@@ -508,9 +554,75 @@ async def get_top_keywords(
         raise HTTPException(status_code=500, detail="Failed to fetch keywords")
 
 
-# ---------------------------------------------------------------------------
+# =============================================================================
 # Agent Performance
-# ---------------------------------------------------------------------------
+# =============================================================================
+
+
+def _get_agent_wait_times(
+    db: Session,
+    org_id: str,
+    start: date,
+    end: date,
+    resolved_client: Optional[str],
+) -> dict[str, int]:
+    """Compute per-agent wait time using window functions (cached 5 min).
+
+    Uses raw SQL with LAG() to find gaps between consecutive calls per agent.
+    Gaps > 10 min are excluded (breaks/off-hours).
+    """
+    cache_key = generate_cache_key(
+        "ctm:agent_wait",
+        org=org_id, start=start.isoformat(), end=end.isoformat(), client=resolved_client or "",
+    )
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    start_utc = _et_to_utc(start)
+    end_utc = _et_to_utc(end + timedelta(days=1))
+
+    wait_sql = text("""
+        WITH agent_calls AS (
+            SELECT
+                agent_name,
+                call_datetime,
+                COALESCE(call_duration_seconds, 0) AS dur,
+                LAG(call_datetime + (COALESCE(call_duration_seconds, 0) || ' seconds')::interval)
+                    OVER (PARTITION BY agent_name ORDER BY call_datetime) AS prev_call_end
+            FROM call_level_data
+            WHERE organization_id = :org_id
+              AND direction = 'inbound'
+              AND LOWER(COALESCE(source, '')) NOT LIKE :outbound_pat
+              AND call_datetime >= :start_utc
+              AND call_datetime < :end_utc
+              AND agent_name IS NOT NULL AND agent_name != ''
+              {client_filter}
+        ),
+        gaps AS (
+            SELECT agent_name,
+                   GREATEST(EXTRACT(EPOCH FROM (call_datetime - prev_call_end)), 0) AS gap_secs
+            FROM agent_calls WHERE prev_call_end IS NOT NULL
+        )
+        SELECT agent_name,
+               COALESCE(SUM(CASE WHEN gap_secs <= :cap THEN gap_secs ELSE 0 END), 0)::bigint AS total_wait_time
+        FROM gaps GROUP BY agent_name
+    """.format(
+        client_filter="AND LOWER(COALESCE(source, '')) LIKE :client_pat" if resolved_client else "",
+    ))
+    params: dict = {
+        "org_id": org_id, "outbound_pat": "%outbound%",
+        "start_utc": start_utc, "end_utc": end_utc,
+        "cap": _WAIT_CAP_SECONDS,
+    }
+    if resolved_client:
+        params["client_pat"] = f"%{resolved_client.lower()}%"
+
+    wait_rows = db.execute(wait_sql, params).fetchall()
+    result = {r.agent_name: int(r.total_wait_time) for r in wait_rows}
+    cache_set(cache_key, result, ttl_seconds=_WAIT_TIME_CACHE_TTL)
+    return result
+
 
 @router.get("/agents")
 async def get_agent_performance(
@@ -521,21 +633,12 @@ async def get_agent_performance(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Call metrics grouped by agent_name, including idle wait time between calls.
-
-    Wait time is the gap between consecutive calls per agent (capped at 10 min
-    per gap so breaks/off-hours don't inflate the number).
-    total_time = ring_time + talk_time + wait_time
-    """
+    """Call metrics grouped by agent_name, including idle wait time between calls."""
     start, end = _resolve_dates(days, start_date, end_date)
     org_id, resolved_client = _resolve_scope(client, current_user, db)
     f = _base_filters(start, end, org_id, resolved_client)
 
-    # Max gap (seconds) counted as "waiting" — anything longer is a break
-    WAIT_CAP_SECONDS = 600  # 10 minutes
-
     try:
-        # Step 1: basic aggregates (no window functions needed)
         rows = (
             db.query(
                 CallLevelData.agent_name,
@@ -553,73 +656,15 @@ async def get_agent_performance(
             .all()
         )
 
-        # Step 2: compute wait time per agent using raw SQL with window functions.
-        # For each agent's calls ordered by time, gap = call_datetime - LAG(call_end).
-        # call_end = call_datetime + call_duration_seconds.
-        # Gaps > 10 min are excluded (breaks/off-hours).
-        # Cached in Redis (5 min TTL) — window function scan is expensive.
-        cache_key = generate_cache_key(
-            "ctm:agent_wait",
-            org=org_id, start=start.isoformat(), end=end.isoformat(), client=resolved_client or "",
-        )
-        wait_by_agent = cache_get(cache_key)
-
-        if wait_by_agent is None:
-            wait_sql = text("""
-                WITH agent_calls AS (
-                    SELECT
-                        agent_name,
-                        call_datetime,
-                        COALESCE(call_duration_seconds, 0) AS dur,
-                        LAG(call_datetime + (COALESCE(call_duration_seconds, 0) || ' seconds')::interval)
-                            OVER (PARTITION BY agent_name ORDER BY call_datetime) AS prev_call_end
-                    FROM call_level_data
-                    WHERE organization_id = :org_id
-                      AND direction = 'inbound'
-                      AND LOWER(COALESCE(source, '')) NOT LIKE :outbound_pat
-                      AND (call_datetime AT TIME ZONE 'UTC') AT TIME ZONE 'America/New_York' >= :start_date
-                      AND (call_datetime AT TIME ZONE 'UTC') AT TIME ZONE 'America/New_York' < :end_plus
-                      AND agent_name IS NOT NULL
-                      AND agent_name != ''
-                      {client_filter}
-                ),
-                gaps AS (
-                    SELECT
-                        agent_name,
-                        GREATEST(EXTRACT(EPOCH FROM (call_datetime - prev_call_end)), 0) AS gap_secs
-                    FROM agent_calls
-                    WHERE prev_call_end IS NOT NULL
-                )
-                SELECT
-                    agent_name,
-                    COALESCE(SUM(CASE WHEN gap_secs <= :cap THEN gap_secs ELSE 0 END), 0)::bigint AS total_wait_time
-                FROM gaps
-                GROUP BY agent_name
-            """.format(
-                client_filter="AND LOWER(COALESCE(source, '')) LIKE :client_pat" if resolved_client else "",
-            ))
-
-            params = {
-                "org_id": org_id,
-                "outbound_pat": "%outbound%",
-                "start_date": start.isoformat(),
-                "end_plus": (end + timedelta(days=1)).isoformat(),
-                "cap": WAIT_CAP_SECONDS,
-            }
-            if resolved_client:
-                params["client_pat"] = f"%{resolved_client.lower()}%"
-
-            wait_rows = db.execute(wait_sql, params).fetchall()
-            wait_by_agent = {r.agent_name: int(r.total_wait_time) for r in wait_rows}
-            cache_set(cache_key, wait_by_agent, ttl_seconds=300)
+        wait_by_agent = _get_agent_wait_times(db, org_id, start, end, resolved_client)
 
         return [
             {
                 "agent_name": r.agent_name,
                 "total_calls": r.total_calls,
-                "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0,
-                "avg_talk_time": round(float(r.avg_talk_time), 1) if r.avg_talk_time else 0,
-                "avg_likelihood": round(float(r.avg_likelihood), 1) if r.avg_likelihood else 0,
+                "avg_duration": _round_or_zero(r.avg_duration),
+                "avg_talk_time": _round_or_zero(r.avg_talk_time),
+                "avg_likelihood": _round_or_zero(r.avg_likelihood),
                 "total_ring_time": int(r.total_ring_time),
                 "total_talk_time": int(r.total_talk_time),
                 "total_duration": int(r.total_duration),
@@ -634,9 +679,10 @@ async def get_agent_performance(
         raise HTTPException(status_code=500, detail="Failed to fetch agent performance")
 
 
-# ---------------------------------------------------------------------------
+# =============================================================================
 # Geographic Distribution
-# ---------------------------------------------------------------------------
+# =============================================================================
+
 
 @router.get("/geo")
 async def get_geo_distribution(
@@ -672,7 +718,7 @@ async def get_geo_distribution(
                 "state": r.state,
                 "call_count": r.call_count,
                 "percentage": round(r.call_count / total * 100, 1) if total > 0 else 0,
-                "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0,
+                "avg_duration": _round_or_zero(r.avg_duration),
             }
             for r in rows
         ]
@@ -682,9 +728,10 @@ async def get_geo_distribution(
         raise HTTPException(status_code=500, detail="Failed to fetch geo distribution")
 
 
-# ---------------------------------------------------------------------------
+# =============================================================================
 # Source Attribution (UTM / GA)
-# ---------------------------------------------------------------------------
+# =============================================================================
+
 
 @router.get("/attribution")
 async def get_attribution(
@@ -702,12 +749,9 @@ async def get_attribution(
     f = _base_filters(start, end, org_id, resolved_client)
 
     try:
-        # UTM attribution
         utm_rows = (
             db.query(
-                CallLevelData.utm_source,
-                CallLevelData.utm_medium,
-                CallLevelData.utm_campaign,
+                CallLevelData.utm_source, CallLevelData.utm_medium, CallLevelData.utm_campaign,
                 func.count(CallLevelData.call_id).label("call_count"),
                 func.avg(CallLevelData.call_duration_seconds).label("avg_duration"),
             )
@@ -718,12 +762,9 @@ async def get_attribution(
             .all()
         )
 
-        # GA attribution
         ga_rows = (
             db.query(
-                CallLevelData.ga_source,
-                CallLevelData.ga_medium,
-                CallLevelData.ga_campaign,
+                CallLevelData.ga_source, CallLevelData.ga_medium, CallLevelData.ga_campaign,
                 func.count(CallLevelData.call_id).label("call_count"),
                 func.avg(CallLevelData.call_duration_seconds).label("avg_duration"),
             )
@@ -736,23 +777,13 @@ async def get_attribution(
 
         return {
             "utm": [
-                {
-                    "source": r.utm_source,
-                    "medium": r.utm_medium,
-                    "campaign": r.utm_campaign,
-                    "call_count": r.call_count,
-                    "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0,
-                }
+                {"source": r.utm_source, "medium": r.utm_medium, "campaign": r.utm_campaign,
+                 "call_count": r.call_count, "avg_duration": _round_or_zero(r.avg_duration)}
                 for r in utm_rows
             ],
             "ga": [
-                {
-                    "source": r.ga_source,
-                    "medium": r.ga_medium,
-                    "campaign": r.ga_campaign,
-                    "call_count": r.call_count,
-                    "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0,
-                }
+                {"source": r.ga_source, "medium": r.ga_medium, "campaign": r.ga_campaign,
+                 "call_count": r.call_count, "avg_duration": _round_or_zero(r.avg_duration)}
                 for r in ga_rows
             ],
         }
@@ -762,9 +793,10 @@ async def get_attribution(
         raise HTTPException(status_code=500, detail="Failed to fetch attribution")
 
 
-# ---------------------------------------------------------------------------
+# =============================================================================
 # First Call Analysis
-# ---------------------------------------------------------------------------
+# =============================================================================
+
 
 @router.get("/first-call")
 async def get_first_call_analysis(
@@ -802,10 +834,10 @@ async def get_first_call_analysis(
             "repeat_call_count": repeat.call_count if repeat else 0,
             "total": total,
             "first_call_rate": round((first.call_count if first else 0) / total * 100, 1) if total > 0 else 0,
-            "first_call_avg_duration": round(float(first.avg_duration), 1) if first and first.avg_duration else 0,
-            "repeat_call_avg_duration": round(float(repeat.avg_duration), 1) if repeat and repeat.avg_duration else 0,
-            "first_call_avg_likelihood": round(float(first.avg_likelihood), 1) if first and first.avg_likelihood else 0,
-            "repeat_call_avg_likelihood": round(float(repeat.avg_likelihood), 1) if repeat and repeat.avg_likelihood else 0,
+            "first_call_avg_duration": _round_or_zero(first.avg_duration if first else None),
+            "repeat_call_avg_duration": _round_or_zero(repeat.avg_duration if repeat else None),
+            "first_call_avg_likelihood": _round_or_zero(first.avg_likelihood if first else None),
+            "repeat_call_avg_likelihood": _round_or_zero(repeat.avg_likelihood if repeat else None),
         }
     except Exception as e:
         logger.error(f"CTM first call error: {e}")
@@ -813,9 +845,10 @@ async def get_first_call_analysis(
         raise HTTPException(status_code=500, detail="Failed to fetch first call analysis")
 
 
-# ---------------------------------------------------------------------------
+# =============================================================================
 # Recent Call Log
-# ---------------------------------------------------------------------------
+# =============================================================================
+
 
 @router.get("/calls")
 async def get_recent_calls(
@@ -910,9 +943,10 @@ async def get_recent_calls(
         raise HTTPException(status_code=500, detail="Failed to fetch call log")
 
 
-# ---------------------------------------------------------------------------
+# =============================================================================
 # Likelihood Score Distribution
-# ---------------------------------------------------------------------------
+# =============================================================================
+
 
 @router.get("/likelihood")
 async def get_likelihood_distribution(
@@ -929,11 +963,9 @@ async def get_likelihood_distribution(
     f = _base_filters(start, end, org_id, resolved_client)
 
     try:
-        from sqlalchemy import Integer
-        # Bucket 0-99 into 10-wide bins; 100 gets its own bucket
         bucket_expr = case(
             (CallLevelData.likelihood == 100, 100),
-            else_=func.floor(CallLevelData.likelihood / 10).cast(Integer) * 10,
+            else_=func.floor(CallLevelData.likelihood / 10).cast(IntType) * 10,
         )
         rows = (
             db.query(bucket_expr.label("bucket"), func.count(CallLevelData.call_id).label("cnt"))
@@ -942,7 +974,6 @@ async def get_likelihood_distribution(
             .order_by(bucket_expr)
             .all()
         )
-        # Pre-fill all buckets with 0
         bucket_labels = {i: f"{i}-{i+9}" for i in range(0, 100, 10)}
         bucket_labels[100] = "100"
         counts = {label: 0 for label in bucket_labels.values()}
@@ -958,9 +989,10 @@ async def get_likelihood_distribution(
         raise HTTPException(status_code=500, detail="Failed to fetch likelihood distribution")
 
 
-# ---------------------------------------------------------------------------
+# =============================================================================
 # Agent Profile — detailed view for a single agent
-# ---------------------------------------------------------------------------
+# =============================================================================
+
 
 @router.get("/agents/{agent_name_path}")
 async def get_agent_profile(
@@ -973,62 +1005,74 @@ async def get_agent_profile(
     db: Session = Depends(get_db),
 ):
     """Full profile for a single agent: KPIs, daily trend, status breakdown,
-    top keywords, top sources, geo, hourly heatmap, and recent calls."""
+    top keywords, top sources, geo, hourly heatmap, and recent calls.
+
+    Cached for 2 minutes to avoid repeated expensive queries.
+    """
     agent_name = unquote(agent_name_path)
     start, end = _resolve_dates(days, start_date, end_date)
     org_id, resolved_client = _resolve_scope(client, current_user, db)
+
+    # Check cache first
+    cache_key = generate_cache_key(
+        "ctm:agent_profile",
+        org=org_id, agent=agent_name,
+        start=start.isoformat(), end=end.isoformat(), client=resolved_client or "",
+    )
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
+
     f = _base_filters(start, end, org_id, resolved_client)
     f.append(CallLevelData.agent_name == agent_name)
 
     try:
-        # --- KPIs ---
-        total = db.query(func.count(CallLevelData.call_id)).filter(*f).scalar() or 0
+        # --- KPIs: single conditional-aggregation query instead of 8 round-trips ---
+        kpi_row = db.query(
+            func.count(CallLevelData.call_id).label("total"),
+            func.count(distinct(CallLevelData.caller_phone_hash)).label("unique_callers"),
+            func.count(case((CallLevelData.call_status == "answered", 1))).label("answered"),
+            func.count(case((
+                CallLevelData.call_status.in_(["no answer", "hangup", "busy", "canceled"]), 1
+            ))).label("missed"),
+            func.count(case((
+                (CallLevelData.call_status == "answered") & (CallLevelData.call_duration_seconds >= 120), 1
+            ))).label("qualified"),
+            func.count(case((CallLevelData.is_first_call == True, 1))).label("first_calls"),
+            func.avg(case((CallLevelData.call_status == "answered", CallLevelData.call_duration_seconds))).label("avg_duration"),
+            func.avg(case((CallLevelData.call_status == "answered", CallLevelData.talk_time))).label("avg_talk_time"),
+            func.avg(case((CallLevelData.call_status == "answered", CallLevelData.ring_time))).label("avg_ring_time"),
+            func.avg(case((CallLevelData.call_status == "answered", CallLevelData.likelihood))).label("avg_likelihood"),
+            func.sum(case((CallLevelData.call_status == "answered", CallLevelData.call_duration_seconds), else_=0)).label("total_duration"),
+            func.sum(case((CallLevelData.call_status == "answered", CallLevelData.talk_time), else_=0)).label("total_talk_time"),
+            func.sum(case((CallLevelData.call_status == "answered", CallLevelData.ring_time), else_=0)).label("total_ring_time"),
+        ).filter(*f).one()
+
+        total = kpi_row.total or 0
         if total == 0:
             raise HTTPException(status_code=404, detail=f"No calls found for agent '{agent_name}'")
 
-        answered = db.query(func.count(CallLevelData.call_id)).filter(
-            *f, CallLevelData.call_status == "answered",
-        ).scalar() or 0
-        missed = db.query(func.count(CallLevelData.call_id)).filter(
-            *f, CallLevelData.call_status.in_(["no answer", "hangup", "busy", "canceled"]),
-        ).scalar() or 0
-        qualified = db.query(func.count(CallLevelData.call_id)).filter(
-            *f, CallLevelData.call_status == "answered",
-            CallLevelData.call_duration_seconds >= 120,
-        ).scalar() or 0
-        unique_callers = db.query(func.count(distinct(CallLevelData.caller_phone_hash))).filter(*f).scalar() or 0
-
-        avg_row = db.query(
-            func.avg(CallLevelData.call_duration_seconds).label("avg_duration"),
-            func.avg(CallLevelData.talk_time).label("avg_talk_time"),
-            func.avg(CallLevelData.ring_time).label("avg_ring_time"),
-            func.avg(CallLevelData.likelihood).label("avg_likelihood"),
-            func.sum(CallLevelData.call_duration_seconds).label("total_duration"),
-            func.sum(CallLevelData.talk_time).label("total_talk_time"),
-            func.sum(CallLevelData.ring_time).label("total_ring_time"),
-        ).filter(*f, CallLevelData.call_status == "answered").one()
-
-        first_calls = db.query(func.count(CallLevelData.call_id)).filter(
-            *f, CallLevelData.is_first_call == True,
-        ).scalar() or 0
+        answered = int(kpi_row.answered or 0)
+        missed = int(kpi_row.missed or 0)
+        qualified = int(kpi_row.qualified or 0)
 
         kpis = {
             "total_calls": total,
             "answered_calls": answered,
             "missed_calls": missed,
             "qualified_calls": qualified,
-            "unique_callers": unique_callers,
-            "first_calls": first_calls,
+            "unique_callers": kpi_row.unique_callers or 0,
+            "first_calls": int(kpi_row.first_calls or 0),
             "answer_rate": round(answered / total * 100, 1) if total > 0 else 0,
             "miss_rate": round(missed / total * 100, 1) if total > 0 else 0,
             "qualification_rate": round(qualified / answered * 100, 1) if answered > 0 else 0,
-            "avg_duration_seconds": round(float(avg_row.avg_duration), 1) if avg_row.avg_duration else 0,
-            "avg_talk_time_seconds": round(float(avg_row.avg_talk_time), 1) if avg_row.avg_talk_time else 0,
-            "avg_ring_time_seconds": round(float(avg_row.avg_ring_time), 1) if avg_row.avg_ring_time else 0,
-            "avg_likelihood": round(float(avg_row.avg_likelihood), 1) if avg_row.avg_likelihood else 0,
-            "total_duration": int(avg_row.total_duration or 0),
-            "total_talk_time": int(avg_row.total_talk_time or 0),
-            "total_ring_time": int(avg_row.total_ring_time or 0),
+            "avg_duration_seconds": _round_or_zero(kpi_row.avg_duration),
+            "avg_talk_time_seconds": _round_or_zero(kpi_row.avg_talk_time),
+            "avg_ring_time_seconds": _round_or_zero(kpi_row.avg_ring_time),
+            "avg_likelihood": _round_or_zero(kpi_row.avg_likelihood),
+            "total_duration": int(kpi_row.total_duration or 0),
+            "total_talk_time": int(kpi_row.total_talk_time or 0),
+            "total_ring_time": int(kpi_row.total_ring_time or 0),
             "date_range": {"start": start.isoformat(), "end": end.isoformat()},
         }
 
@@ -1052,7 +1096,7 @@ async def get_agent_profile(
                 "total": r.total,
                 "answered": int(r.answered or 0),
                 "missed": int(r.missed or 0),
-                "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0,
+                "avg_duration": _round_or_zero(r.avg_duration),
             }
             for r in daily_rows
         ]
@@ -1104,7 +1148,7 @@ async def get_agent_profile(
         )
         top_keywords = [
             {"keyword": r.keyword, "call_count": r.call_count,
-             "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0}
+             "avg_duration": _round_or_zero(r.avg_duration)}
             for r in kw_rows
         ]
 
@@ -1123,7 +1167,7 @@ async def get_agent_profile(
         )
         top_sources = [
             {"source": r.tracking_source, "call_count": r.call_count,
-             "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0}
+             "avg_duration": _round_or_zero(r.avg_duration)}
             for r in src_rows
         ]
 
@@ -1183,7 +1227,6 @@ async def get_agent_profile(
         ]
 
         # --- Likelihood distribution ---
-        from sqlalchemy import Integer as IntType
         lk_bucket = case(
             (CallLevelData.likelihood == 100, 100),
             else_=func.floor(CallLevelData.likelihood / 10).cast(IntType) * 10,
@@ -1246,7 +1289,7 @@ async def get_agent_profile(
             for r in recent_rows
         ]
 
-        return {
+        result = {
             "agent_name": agent_name,
             "kpis": kpis,
             "daily_trend": daily_trend,
@@ -1260,6 +1303,9 @@ async def get_agent_profile(
             "likelihood_distribution": likelihood_dist,
             "recent_calls": recent_calls,
         }
+
+        cache_set(cache_key, result, ttl_seconds=_DASHBOARD_CACHE_TTL)
+        return result
     except HTTPException:
         raise
     except Exception as e:
@@ -1268,9 +1314,10 @@ async def get_agent_profile(
         raise HTTPException(status_code=500, detail="Failed to fetch agent profile")
 
 
-# ---------------------------------------------------------------------------
-# Batch endpoint — all dashboard data in ONE request
-# ---------------------------------------------------------------------------
+# =============================================================================
+# Batch endpoint — all dashboard data in ONE request (cached 2 min)
+# =============================================================================
+
 
 @router.get("/all")
 async def get_all_dashboard_data(
@@ -1283,19 +1330,25 @@ async def get_all_dashboard_data(
 ):
     """Return ALL dashboard sections in a single response.
 
-    Consolidates 11 separate endpoints into 1 request to eliminate
-    connection overhead and reduce total DB round-trips.
-    KPIs are computed in a single query using conditional aggregation.
+    Cached for 2 minutes. KPIs computed via conditional aggregation in one query.
+    Date boundaries converted from ET→UTC in Python for index-friendly filtering.
     """
     start, end = _resolve_dates(days, start_date, end_date)
     org_id, resolved_client = _resolve_scope(client, current_user, db)
-    f = _base_filters(start, end, org_id, resolved_client)
 
-    WAIT_CAP_SECONDS = 600
+    # Check cache first
+    cache_key = generate_cache_key(
+        "ctm:all",
+        org=org_id, start=start.isoformat(), end=end.isoformat(), client=resolved_client or "",
+    )
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    f = _base_filters(start, end, org_id, resolved_client)
 
     try:
         # ── KPIs: one query instead of six ────────────────────────────
-        from sqlalchemy import Integer as IntType
         kpi_row = db.query(
             func.count(CallLevelData.call_id).label("total_calls"),
             func.count(distinct(CallLevelData.caller_phone_hash)).label("unique_callers"),
@@ -1318,19 +1371,18 @@ async def get_all_dashboard_data(
         total = kpi_row.total_calls or 0
         answered = int(kpi_row.answered or 0)
         missed = int(kpi_row.missed or 0)
-        qualified = int(kpi_row.qualified or 0)
 
         kpis = {
             "total_calls": total,
             "answered_calls": answered,
             "missed_calls": missed,
-            "qualified_calls": qualified,
+            "qualified_calls": int(kpi_row.qualified or 0),
             "unique_callers": kpi_row.unique_callers or 0,
             "answer_rate": round(answered / total * 100, 1) if total > 0 else 0,
             "miss_rate": round(missed / total * 100, 1) if total > 0 else 0,
-            "avg_duration_seconds": round(float(kpi_row.avg_duration), 1) if kpi_row.avg_duration else 0,
-            "avg_ring_time_seconds": round(float(kpi_row.avg_ring_time), 1) if kpi_row.avg_ring_time else 0,
-            "avg_talk_time_seconds": round(float(kpi_row.avg_talk_time), 1) if kpi_row.avg_talk_time else 0,
+            "avg_duration_seconds": _round_or_zero(kpi_row.avg_duration),
+            "avg_ring_time_seconds": _round_or_zero(kpi_row.avg_ring_time),
+            "avg_talk_time_seconds": _round_or_zero(kpi_row.avg_talk_time),
             "date_range": {"start": start.isoformat(), "end": end.isoformat()},
         }
 
@@ -1354,7 +1406,7 @@ async def get_all_dashboard_data(
                 "total": r.total,
                 "answered": int(r.answered or 0),
                 "missed": int(r.missed or 0),
-                "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0,
+                "avg_duration": _round_or_zero(r.avg_duration),
             }
             for r in vt_rows
         ]
@@ -1373,7 +1425,7 @@ async def get_all_dashboard_data(
         )
         call_status = [
             {"status": r.call_status or "unknown", "count": r.count,
-             "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0}
+             "avg_duration": _round_or_zero(r.avg_duration)}
             for r in cs_rows
         ]
 
@@ -1396,7 +1448,7 @@ async def get_all_dashboard_data(
             {
                 "tracking_source": r.tracking_source,
                 "total_calls": r.total_calls,
-                "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0,
+                "avg_duration": _round_or_zero(r.avg_duration),
                 "total_duration": int(r.total_duration or 0),
                 "unique_callers": r.unique_callers,
             }
@@ -1423,7 +1475,7 @@ async def get_all_dashboard_data(
                 "tracking_number": r.tracking_number,
                 "tracking_source": r.tracking_source,
                 "total_calls": r.total_calls,
-                "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0,
+                "avg_duration": _round_or_zero(r.avg_duration),
                 "unique_callers": r.unique_callers,
             }
             for r in tn_rows
@@ -1444,7 +1496,7 @@ async def get_all_dashboard_data(
         )
         top_keywords = [
             {"keyword": r.keyword, "call_count": r.call_count,
-             "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0}
+             "avg_duration": _round_or_zero(r.avg_duration)}
             for r in kw_rows
         ]
 
@@ -1466,59 +1518,15 @@ async def get_all_dashboard_data(
             .all()
         )
 
-        # Agent wait time (cached)
-        cache_key = generate_cache_key(
-            "ctm:agent_wait",
-            org=org_id, start=start.isoformat(), end=end.isoformat(), client=resolved_client or "",
-        )
-        wait_by_agent = cache_get(cache_key)
-        if wait_by_agent is None:
-            wait_sql = text("""
-                WITH agent_calls AS (
-                    SELECT
-                        agent_name,
-                        call_datetime,
-                        COALESCE(call_duration_seconds, 0) AS dur,
-                        LAG(call_datetime + (COALESCE(call_duration_seconds, 0) || ' seconds')::interval)
-                            OVER (PARTITION BY agent_name ORDER BY call_datetime) AS prev_call_end
-                    FROM call_level_data
-                    WHERE organization_id = :org_id
-                      AND direction = 'inbound'
-                      AND LOWER(COALESCE(source, '')) NOT LIKE :outbound_pat
-                      AND (call_datetime AT TIME ZONE 'UTC') AT TIME ZONE 'America/New_York' >= :start_date
-                      AND (call_datetime AT TIME ZONE 'UTC') AT TIME ZONE 'America/New_York' < :end_plus
-                      AND agent_name IS NOT NULL AND agent_name != ''
-                      {client_filter}
-                ),
-                gaps AS (
-                    SELECT agent_name,
-                           GREATEST(EXTRACT(EPOCH FROM (call_datetime - prev_call_end)), 0) AS gap_secs
-                    FROM agent_calls WHERE prev_call_end IS NOT NULL
-                )
-                SELECT agent_name,
-                       COALESCE(SUM(CASE WHEN gap_secs <= :cap THEN gap_secs ELSE 0 END), 0)::bigint AS total_wait_time
-                FROM gaps GROUP BY agent_name
-            """.format(
-                client_filter="AND LOWER(COALESCE(source, '')) LIKE :client_pat" if resolved_client else "",
-            ))
-            params = {
-                "org_id": org_id, "outbound_pat": "%outbound%",
-                "start_date": start.isoformat(), "end_plus": (end + timedelta(days=1)).isoformat(),
-                "cap": WAIT_CAP_SECONDS,
-            }
-            if resolved_client:
-                params["client_pat"] = f"%{resolved_client.lower()}%"
-            wait_rows = db.execute(wait_sql, params).fetchall()
-            wait_by_agent = {r.agent_name: int(r.total_wait_time) for r in wait_rows}
-            cache_set(cache_key, wait_by_agent, ttl_seconds=300)
+        wait_by_agent = _get_agent_wait_times(db, org_id, start, end, resolved_client)
 
         agents = [
             {
                 "agent_name": r.agent_name,
                 "total_calls": r.total_calls,
-                "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0,
-                "avg_talk_time": round(float(r.avg_talk_time), 1) if r.avg_talk_time else 0,
-                "avg_likelihood": round(float(r.avg_likelihood), 1) if r.avg_likelihood else 0,
+                "avg_duration": _round_or_zero(r.avg_duration),
+                "avg_talk_time": _round_or_zero(r.avg_talk_time),
+                "avg_likelihood": _round_or_zero(r.avg_likelihood),
                 "total_ring_time": int(r.total_ring_time),
                 "total_talk_time": int(r.total_talk_time),
                 "total_duration": int(r.total_duration),
@@ -1528,7 +1536,7 @@ async def get_all_dashboard_data(
             for r in ag_rows
         ]
 
-        # ── Geo ───────────────────────────────────────────────────────
+        # ── Geo ────────────────────────────────────────────────���──────
         geo_rows = (
             db.query(
                 CallLevelData.state,
@@ -1545,7 +1553,7 @@ async def get_all_dashboard_data(
         geo = [
             {"state": r.state, "call_count": r.call_count,
              "percentage": round(r.call_count / geo_total * 100, 1) if geo_total > 0 else 0,
-             "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0}
+             "avg_duration": _round_or_zero(r.avg_duration)}
             for r in geo_rows
         ]
 
@@ -1577,14 +1585,12 @@ async def get_all_dashboard_data(
         attribution = {
             "utm": [
                 {"source": r.utm_source, "medium": r.utm_medium, "campaign": r.utm_campaign,
-                 "call_count": r.call_count,
-                 "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0}
+                 "call_count": r.call_count, "avg_duration": _round_or_zero(r.avg_duration)}
                 for r in utm_rows
             ],
             "ga": [
                 {"source": r.ga_source, "medium": r.ga_medium, "campaign": r.ga_campaign,
-                 "call_count": r.call_count,
-                 "avg_duration": round(float(r.avg_duration), 1) if r.avg_duration else 0}
+                 "call_count": r.call_count, "avg_duration": _round_or_zero(r.avg_duration)}
                 for r in ga_rows
             ],
         }
@@ -1609,10 +1615,10 @@ async def get_all_dashboard_data(
             "repeat_call_count": repeat.call_count if repeat else 0,
             "total": fc_total,
             "first_call_rate": round((first.call_count if first else 0) / fc_total * 100, 1) if fc_total > 0 else 0,
-            "first_call_avg_duration": round(float(first.avg_duration), 1) if first and first.avg_duration else 0,
-            "repeat_call_avg_duration": round(float(repeat.avg_duration), 1) if repeat and repeat.avg_duration else 0,
-            "first_call_avg_likelihood": round(float(first.avg_likelihood), 1) if first and first.avg_likelihood else 0,
-            "repeat_call_avg_likelihood": round(float(repeat.avg_likelihood), 1) if repeat and repeat.avg_likelihood else 0,
+            "first_call_avg_duration": _round_or_zero(first.avg_duration if first else None),
+            "repeat_call_avg_duration": _round_or_zero(repeat.avg_duration if repeat else None),
+            "first_call_avg_likelihood": _round_or_zero(first.avg_likelihood if first else None),
+            "repeat_call_avg_likelihood": _round_or_zero(repeat.avg_likelihood if repeat else None),
         }
 
         # ── Likelihood distribution ───────────────────────────────────
@@ -1637,7 +1643,7 @@ async def get_all_dashboard_data(
                 lk_counts[label] = r.cnt
         likelihood = [{"range": lbl, "count": lk_counts[lbl]} for lbl in bucket_labels.values()]
 
-        return {
+        result = {
             "kpis": kpis,
             "volume_trend": volume_trend,
             "call_status": call_status,
@@ -1650,6 +1656,9 @@ async def get_all_dashboard_data(
             "first_call": first_call,
             "likelihood": likelihood,
         }
+
+        cache_set(cache_key, result, ttl_seconds=_DASHBOARD_CACHE_TTL)
+        return result
     except Exception as e:
         logger.error(f"CTM /all batch error: {e}")
         db.rollback()
