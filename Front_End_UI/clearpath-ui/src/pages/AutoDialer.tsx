@@ -590,6 +590,7 @@ export const AutoDialer = () => {
   const adminWsRef = useRef<WebSocket | null>(null)
   const repWsRef = useRef<WebSocket | null>(null)
   const wsReconnectAttempts = useRef(0)
+  const wsIntentionalClose = useRef(false)
   const isTabVisibleRef = useRef(!document.hidden)
 
   // Admin Tab State (rep_admin only)
@@ -1834,6 +1835,7 @@ export const AutoDialer = () => {
       return
     }
 
+    wsIntentionalClose.current = false
     const token = authApi.getToken()
     if (!token) return
 
@@ -1945,9 +1947,8 @@ export const AutoDialer = () => {
       ws.onclose = () => {
         console.log('Rep WebSocket disconnected')
         repWsRef.current = null
-        // Reconnect with exponential backoff if dialer is running or paused
-        // (paused state still needs WS for call_transferred events)
-        if (dialerState?.status === 'running' || dialerState?.status === 'paused') {
+        // Only auto-reconnect if this was an unexpected close (not user clicking Stop)
+        if (!wsIntentionalClose.current) {
           const delay = Math.min(3000 * Math.pow(2, wsReconnectAttempts.current), 60000)
           wsReconnectAttempts.current += 1
           console.log(`Rep WebSocket reconnecting in ${delay}ms (attempt ${wsReconnectAttempts.current})`)
@@ -1965,8 +1966,9 @@ export const AutoDialer = () => {
     }
   }
 
-  // Disconnect rep WebSocket
+  // Disconnect rep WebSocket (intentional — suppress auto-reconnect)
   const disconnectRepWebSocket = () => {
+    wsIntentionalClose.current = true
     if (repWsRef.current) {
       repWsRef.current.close()
       repWsRef.current = null
