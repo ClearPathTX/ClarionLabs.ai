@@ -689,13 +689,29 @@ export const CTMDashboard = () => {
             </thead>
             <tbody>
               {agents.map((a, i) => (
-                <tr key={a.agent_name} className="border-b border-white/5 hover:bg-white/2 transition-colors">
+                <tr
+                  key={a.agent_name}
+                  onClick={() => {
+                    const isSaas = window.location.pathname.startsWith('/saas/')
+                    const base = isSaas ? '/saas/ctm-dashboard' : '/ctm-dashboard'
+                    const params = new URLSearchParams()
+                    if (isCustom && appliedStart && appliedEnd) {
+                      params.set('start_date', appliedStart)
+                      params.set('end_date', appliedEnd)
+                    } else {
+                      params.set('days', String(days))
+                    }
+                    if (selectedClient) params.set('client', selectedClient)
+                    navigate(`${base}/agent/${encodeURIComponent(a.agent_name)}?${params.toString()}`)
+                  }}
+                  className="border-b border-white/5 hover:bg-white/[0.04] transition-colors cursor-pointer group"
+                >
                   <td className="py-3 pr-4">
                     <div className="flex items-center gap-3">
                       <div className="w-7 h-7 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-[10px] font-bold text-white">
                         {a.agent_name.charAt(0).toUpperCase()}
                       </div>
-                      <span className="text-white font-medium">{a.agent_name}</span>
+                      <span className="text-white font-medium group-hover:text-cyan-400 transition-colors">{a.agent_name}</span>
                       {i === 0 && <Star className="w-3 h-3 text-amber-400" />}
                     </div>
                   </td>
@@ -710,7 +726,7 @@ export const CTMDashboard = () => {
                         {a.avg_likelihood.toFixed(0)}
                       </span>
                     ) : (
-                      <span className="text-slate-600">—</span>
+                      <span className="text-slate-600">--</span>
                     )}
                   </td>
                 </tr>
