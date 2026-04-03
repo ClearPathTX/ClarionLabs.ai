@@ -711,6 +711,19 @@ class AutoDialerService:
                             logger.warning(f"[STALL] Loop heartbeat stale ({hb_age:.0f}s) for rep {self._rep_id} — marking stalled")
                             redis_state.status = DialerStatus.STOPPED
                             redis_state.is_paused = False
+                            # Write stopped state to Redis so the stale session is
+                            # cleaned up persistently.  Without this, every subsequent
+                            # poll re-triggers the stall log and the dialing loop
+                            # (if still alive on another instance) never sees "stopped".
+                            try:
+                                self._store.update_state_fields(
+                                    self._rep_id,
+                                    status=DialerStatus.STOPPED,
+                                    is_paused=False,
+                                )
+                                self._store.force_release_session(self._rep_id)
+                            except Exception:
+                                pass  # Best-effort — the return value is already correct
 
                     return redis_state
             except Exception as e:
@@ -1958,7 +1971,11 @@ class AutoDialerService:
                                     _lease_fail_count = 0
                                     logger.info(f"[REDIS] Successfully re-claimed session for rep {self._rep_id}")
                                 else:
-                                    logger.error(f"[REDIS] Failed to re-claim session for rep {self._rep_id}")
+                                    # Another instance owns this session — we are an orphan loop.
+                                    # Stop to avoid duplicate dialing and stale heartbeats.
+                                    logger.warning(f"[REDIS] Failed to re-claim session for rep {self._rep_id} — stopping orphan loop")
+                                    self._state.status = DialerStatus.STOPPED
+                                    break
                     except Exception as e:
                         _lease_fail_count += 1
                         logger.warning(f"[REDIS] Lease refresh exception for rep {self._rep_id} (attempt {_lease_fail_count}): {e}")

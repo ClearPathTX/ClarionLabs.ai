@@ -1844,6 +1844,9 @@ export const AutoDialer = () => {
 
     try {
       const ws = new WebSocket(wsUrl)
+      // Assign ref immediately so disconnect can find it, and so stale
+      // onclose handlers from a previous socket can detect they are outdated.
+      repWsRef.current = ws
 
       ws.onopen = () => {
         console.log('Rep WebSocket connected for call notifications')
@@ -1946,6 +1949,14 @@ export const AutoDialer = () => {
       }
 
       ws.onclose = () => {
+        // Ignore close events from stale sockets that were replaced by a newer connection.
+        // Without this guard, a stale onclose can null repWsRef (clobbering the new socket)
+        // and trigger an infinite reconnect loop because wsIntentionalClose was already
+        // reset to false by the newer connectRepWebSocket() call.
+        if (repWsRef.current !== ws) {
+          console.log('Rep WebSocket closed (stale socket, ignoring)')
+          return
+        }
         console.log('Rep WebSocket disconnected')
         repWsRef.current = null
         // Only auto-reconnect if this was an unexpected close (not user clicking Stop)
@@ -1958,10 +1969,10 @@ export const AutoDialer = () => {
       }
 
       ws.onerror = (err) => {
+        // Suppress error logging for stale sockets
+        if (repWsRef.current !== ws) return
         console.error('Rep WebSocket error:', err)
       }
-
-      repWsRef.current = ws
     } catch (err) {
       console.error('Failed to connect rep WebSocket:', err)
     }
