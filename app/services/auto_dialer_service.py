@@ -1070,7 +1070,7 @@ class AutoDialerService:
                 # 'scheduled' is included for delayed retry calls (status was set to scheduled to prevent race condition)
                 claim_filters = [
                     PowerDialerLead.id == lead_id_int,
-                    PowerDialerLead.dialer_status.in_(['new', 'retry', 'scheduled']),
+                    PowerDialerLead.dialer_status.in_(['new', 'retry', 'queued', 'scheduled']),
                 ]
                 if self._organization_id:
                     claim_filters.append(PowerDialerLead.organization_id == self._organization_id)
