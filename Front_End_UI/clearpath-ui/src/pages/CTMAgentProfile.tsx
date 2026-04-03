@@ -11,13 +11,9 @@ import {
   Zap,
   ChevronLeft,
   Play,
-  Star,
   Award,
   UserCheck,
   BarChart3,
-  MapPin,
-  Hash,
-  Radio,
   RefreshCw,
 } from 'lucide-react'
 import {
@@ -338,7 +334,7 @@ export const CTMAgentProfile = () => {
           <ResponsiveContainer width="50%" height={200}>
             <PieChart>
               <Pie
-                data={profile.status_breakdown}
+                data={profile.status_breakdown as any[]}
                 dataKey="count"
                 nameKey="status"
                 cx="50%"
@@ -402,7 +398,7 @@ export const CTMAgentProfile = () => {
     const maxCalls = profile.top_keywords[0]?.call_count || 1
     return (
       <div className="bg-navy-800/50 border border-white/5 rounded-2xl p-5">
-        <SectionHeader title="Top Keywords" sub="Keywords driving calls to this agent" icon={Hash} />
+        <SectionHeader title="Top Keywords" sub="Keywords driving calls to this agent"  />
         <div className="space-y-2">
           {profile.top_keywords.map((k, i) => (
             <div key={k.keyword} className="flex items-center gap-3">
@@ -433,7 +429,7 @@ export const CTMAgentProfile = () => {
     if (!profile || profile.top_sources.length === 0) return null
     return (
       <div className="bg-navy-800/50 border border-white/5 rounded-2xl p-5">
-        <SectionHeader title="Top Sources" sub="Tracking sources for this agent" icon={Radio} />
+        <SectionHeader title="Top Sources" sub="Tracking sources for this agent"  />
         <div className="space-y-2">
           {profile.top_sources.map((s) => (
             <div key={s.source} className="flex items-center justify-between py-1.5 border-b border-white/5 last:border-0">
@@ -453,7 +449,7 @@ export const CTMAgentProfile = () => {
     if (!profile || profile.geo.length === 0) return null
     return (
       <div className="bg-navy-800/50 border border-white/5 rounded-2xl p-5">
-        <SectionHeader title="Caller Geography" sub="Where callers are located" icon={MapPin} />
+        <SectionHeader title="Caller Geography" sub="Where callers are located"  />
         <div className="space-y-1.5">
           {profile.geo.map((g) => (
             <div key={g.state} className="flex items-center gap-3">
