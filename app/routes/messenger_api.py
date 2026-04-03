@@ -784,6 +784,24 @@ async def upload_image(
     ext = file.filename.rsplit(".", 1)[-1].lower() if file.filename and "." in file.filename else "jpg"
     if ext not in ("jpg", "jpeg", "png", "gif", "webp", "heic"):
         ext = "jpg"
+    content_type = file.content_type
+
+    # Convert HEIC/HEIF to JPEG — browsers cannot display HEIC
+    if ext in ("heic", "heif") or content_type in ("image/heic", "image/heif"):
+        try:
+            from pillow_heif import register_heif_opener
+            register_heif_opener()
+            from PIL import Image
+            import io
+            img = Image.open(io.BytesIO(contents))
+            buf = io.BytesIO()
+            img.convert("RGB").save(buf, format="JPEG", quality=90)
+            contents = buf.getvalue()
+            ext = "jpg"
+            content_type = "image/jpeg"
+            logger.info(f"Converted HEIC to JPEG ({len(contents)} bytes)")
+        except Exception as e:
+            logger.warning(f"HEIC conversion failed, storing as-is: {e}")
 
     file_key = f"{S3_SMS_MEDIA_PREFIX}/{ctx.org_id}/{uuid.uuid4().hex}.{ext}"
 
@@ -795,7 +813,7 @@ async def upload_image(
             Bucket=S3_META_ADS_BUCKET,
             Key=file_key,
             Body=contents,
-            ContentType=file.content_type,
+            ContentType=content_type,
         )
 
         logger.info(f"Uploaded SMS image: {file_key} ({len(contents)} bytes)")
@@ -807,7 +825,7 @@ async def upload_image(
             "media_url": f"s3:{file_key}",
             "s3_key": file_key,
             "size_bytes": len(contents),
-            "content_type": file.content_type,
+            "content_type": content_type,
         }
 
     except Exception as e:

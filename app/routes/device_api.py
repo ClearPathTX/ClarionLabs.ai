@@ -673,6 +673,7 @@ async def upload_inbound_image(
 
     The agent reads image attachments from chat.db and uploads them here
     so they can be stored in S3 and displayed in the SMS inbox.
+    HEIC/HEIF images are converted to JPEG server-side since browsers can't display them.
     """
     if file.content_type not in ALLOWED_IMAGE_TYPES:
         raise HTTPException(
@@ -687,6 +688,24 @@ async def upload_inbound_image(
     ext = file.filename.rsplit(".", 1)[-1].lower() if file.filename and "." in file.filename else "jpg"
     if ext not in ("jpg", "jpeg", "png", "gif", "webp", "heic"):
         ext = "jpg"
+    content_type = file.content_type
+
+    # Convert HEIC/HEIF to JPEG — browsers cannot display HEIC
+    if ext in ("heic", "heif") or content_type in ("image/heic", "image/heif"):
+        try:
+            from pillow_heif import register_heif_opener
+            register_heif_opener()
+            from PIL import Image
+            import io
+            img = Image.open(io.BytesIO(contents))
+            buf = io.BytesIO()
+            img.convert("RGB").save(buf, format="JPEG", quality=90)
+            contents = buf.getvalue()
+            ext = "jpg"
+            content_type = "image/jpeg"
+            logger.info(f"Converted HEIC to JPEG ({len(contents)} bytes)")
+        except Exception as e:
+            logger.warning(f"HEIC conversion failed, storing as-is: {e}")
 
     file_key = f"sms-media/inbound/{uuid.uuid4().hex}.{ext}"
 
@@ -698,7 +717,7 @@ async def upload_inbound_image(
             Bucket=S3_META_ADS_BUCKET,
             Key=file_key,
             Body=contents,
-            ContentType=file.content_type,
+            ContentType=content_type,
         )
 
         logger.info(f"Uploaded inbound image: {file_key} ({len(contents)} bytes)")
