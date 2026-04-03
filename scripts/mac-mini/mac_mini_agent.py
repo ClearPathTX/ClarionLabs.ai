@@ -501,21 +501,31 @@ def step_process_outbound(config: dict):
 
         logger.info(f"Sending message {message_id} to {phone}" + (" [+image]" if media_url else ""))
 
-        # Send text content first
-        success, error = send_via_applescript(config["applescript_path"], phone, content)
+        # Send text content (skip if empty — image-only message)
+        success = True
+        error = None
+        if content.strip():
+            success, error = send_via_applescript(config["applescript_path"], phone, content)
 
-        # If text succeeded and there's an image, send the image too
+        # Send image attachment if present
         image_path = None
         if success and media_url:
             image_path, dl_error = download_image(media_url)
             if image_path:
                 img_success, img_error = send_image_via_applescript(phone, image_path)
                 if not img_success:
+                    # If this was image-only, report as failure
+                    if not content.strip():
+                        success = False
+                        error = img_error
                     logger.warning(f"Image send failed for {message_id}: {img_error}")
-                    # Text was sent, so still report success but log image failure
                 else:
                     logger.info(f"Image sent successfully for message {message_id}")
             else:
+                # Image download failed
+                if not content.strip():
+                    success = False
+                    error = dl_error
                 logger.warning(f"Image download failed for {message_id}: {dl_error}")
 
         # Clean up temp image file
