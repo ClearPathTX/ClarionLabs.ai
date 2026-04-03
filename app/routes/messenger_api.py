@@ -284,7 +284,7 @@ async def send_message(
         lead_id=lead_id,
         organization_id=ctx.org_id,
         direction='outbound',
-        content=message.content,
+        content=message.content.strip(),
         media_url=message.media_url,
         status='pending',
         to_phone=lead.phone_number,
@@ -631,7 +631,7 @@ async def list_leads_for_messaging(
 @router.post("/send-direct")
 async def send_direct_message(
     phone_number: str = Query(..., description="Phone number to send to"),
-    content: str = Query(..., description="Message content"),
+    content: Optional[str] = Query("", description="Message content"),
     media_url: Optional[str] = Query(None, description="Optional media URL"),
     facility_name: Optional[str] = Query("Test", description="Facility name for the lead"),
     full_name: Optional[str] = Query("Test Contact", description="Full name for the lead"),
@@ -644,6 +644,10 @@ async def send_direct_message(
     """
     import re
     import traceback
+
+    content_clean = (content or "").strip()
+    if not content_clean and not media_url:
+        raise HTTPException(status_code=400, detail="Message must have content or a media attachment")
 
     try:
         # Normalize phone
@@ -691,7 +695,7 @@ async def send_direct_message(
             lead_id=lead.id,
             organization_id=ctx.org_id,
             direction='outbound',
-            content=content,
+            content=content_clean,
             media_url=media_url,
             status='pending',
             to_phone=phone_clean,
