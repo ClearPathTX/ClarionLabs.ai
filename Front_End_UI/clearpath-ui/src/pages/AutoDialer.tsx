@@ -657,6 +657,7 @@ export const AutoDialer = () => {
   // Stall detection — tracks if dialer stopped unexpectedly
   const [dialerStalled, setDialerStalled] = useState(false)
   const prevDialerStatusRef = useRef<string | null>(null)
+  const intentionalStopRef = useRef(false)
 
   // Salesforce integration state
   const [salesforceStatuses, setSalesforceStatuses] = useState<Array<{value: string; label: string}>>([])
@@ -1051,6 +1052,10 @@ export const AutoDialer = () => {
   }
 
   const handleStop = async () => {
+    // Mark as intentional so stall detection doesn't show "connection lost"
+    intentionalStopRef.current = true
+    // Disconnect WS before state change to avoid "closed before established" error
+    disconnectRepWebSocket()
     // Optimistic update
     setDialerState(prev => prev ? { ...prev, status: 'stopped' as any, is_paused: false } : prev)
     try {
@@ -2042,12 +2047,18 @@ export const AutoDialer = () => {
     const currentStatus = dialerState?.status
     const prevStatus = prevDialerStatusRef.current
     if (prevStatus === 'running' && currentStatus === 'stopped') {
-      // Dialer stopped unexpectedly (likely a stall detected by backend heartbeat)
-      setDialerStalled(true)
-      addActivity('Dialer connection lost — click Start to resume', 'failed')
+      if (intentionalStopRef.current) {
+        // User clicked Stop — this is expected, not a stall
+        intentionalStopRef.current = false
+      } else {
+        // Dialer stopped unexpectedly (likely a stall detected by backend heartbeat)
+        setDialerStalled(true)
+        addActivity('Dialer connection lost — click Start to resume', 'failed')
+      }
     }
     if (currentStatus === 'running') {
       setDialerStalled(false)
+      intentionalStopRef.current = false
     }
     prevDialerStatusRef.current = currentStatus || null
   }, [dialerState?.status])
