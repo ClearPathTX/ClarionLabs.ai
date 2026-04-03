@@ -13,6 +13,7 @@ import asyncio
 import logging
 import hashlib
 import base64
+import threading
 from datetime import datetime, timedelta
 from typing import Optional, List, Dict, Any, Callable
 from collections import deque
@@ -1069,7 +1070,7 @@ class AutoDialerService:
                 # 'scheduled' is included for delayed retry calls (status was set to scheduled to prevent race condition)
                 claim_filters = [
                     PowerDialerLead.id == lead_id_int,
-                    PowerDialerLead.dialer_status.in_(['new', 'retry', 'queued', 'scheduled']),
+                    PowerDialerLead.dialer_status.in_(['new', 'retry', 'scheduled']),
                 ]
                 if self._organization_id:
                     claim_filters.append(PowerDialerLead.organization_id == self._organization_id)
@@ -1290,11 +1291,14 @@ class AutoDialerService:
                         logger.debug(f"Skipping last-called lead {db_lead.id} - round-robin rotation")
                         continue
 
-                    # Skip blocked numbers (but don't persist the block - just skip)
-                    # This prevents one blocked lead from cascading to block all leads with same phone
-                    if db_lead.phone_number in self._blocked_numbers:
+                    # Skip blocked numbers — check Redis (shared across all instances)
+                    # Falls back to local cache for speed, Redis is source of truth
+                    is_blocked = (db_lead.phone_number in self._blocked_numbers or
+                                  (self._rep_id and self._store.is_number_blocked(self._rep_id, db_lead.phone_number)))
+                    if is_blocked:
                         from app.core.pii_masking import mask_phone
-                        logger.debug(f"Skipping blocked number: {mask_phone(db_lead.phone_number)} (reason: {self._blocked_numbers.get(db_lead.phone_number)})")
+                        reason = self._blocked_numbers.get(db_lead.phone_number) or self._store.get_blocked_reason(self._rep_id, db_lead.phone_number) or "unknown"
+                        logger.debug(f"Skipping blocked number: {mask_phone(db_lead.phone_number)} (reason: {reason})")
                         continue
 
                     # Check calling hours compliance
@@ -2435,8 +2439,10 @@ class AutoDialerService:
                     dialer_status='invalid',
                     outcome='failed'
                 )
-                # Add to blocked numbers to prevent re-selection this session
+                # Add to blocked numbers — local cache + Redis (shared across instances)
                 self._blocked_numbers[lead.phone_number] = 'invalid_number'
+                if self._rep_id:
+                    self._store.add_blocked_number(self._rep_id, lead.phone_number, 'invalid_number')
 
                 # Sync to all duplicates — no point calling an invalid number from other facilities
                 from app.services.lead_duplicate_sync import sync_lead_status_to_duplicates_standalone
@@ -4229,7 +4235,10 @@ class AutoDialerService:
                 loaded_count = 0
                 for lead in blocked_leads:
                     if lead.phone_number and lead.phone_number not in self._blocked_numbers:
-                        self._blocked_numbers[lead.phone_number] = lead.blocked_reason or 'invalid_number'
+                        reason = lead.blocked_reason or 'invalid_number'
+                        self._blocked_numbers[lead.phone_number] = reason
+                        if self._rep_id:
+                            self._store.add_blocked_number(self._rep_id, lead.phone_number, reason)
                         loaded_count += 1
 
                 logger.info(f"Loaded {loaded_count} invalid phone numbers from database")
@@ -4384,10 +4393,12 @@ class RepDialerSessionManager:
     """
     _instance: Optional['RepDialerSessionManager'] = None
     _lock = asyncio.Lock()
+    _sync_lock = threading.Lock()  # For thread-safe sync access (webhooks)
 
     def __init__(self):
         self._sessions: Dict[int, AutoDialerService] = {}  # {rep_id: service}
         self._sessions_lock = asyncio.Lock()
+        self._sessions_sync_lock = threading.Lock()  # For thread-safe sync session access
 
     @classmethod
     async def get_instance(cls) -> 'RepDialerSessionManager':
@@ -4400,9 +4411,11 @@ class RepDialerSessionManager:
 
     @classmethod
     def get_instance_sync(cls) -> 'RepDialerSessionManager':
-        """Get the singleton session manager instance (synchronous)."""
+        """Get the singleton session manager instance (synchronous, thread-safe)."""
         if cls._instance is None:
-            cls._instance = cls()
+            with cls._sync_lock:
+                if cls._instance is None:  # Double-checked locking
+                    cls._instance = cls()
         return cls._instance
 
     async def get_session(self, rep_id: int, rep_name: Optional[str] = None, organization_id: Optional[str] = None) -> AutoDialerService:
@@ -4425,19 +4438,20 @@ class RepDialerSessionManager:
 
     def get_session_sync(self, rep_id: int, rep_name: Optional[str] = None, organization_id: Optional[str] = None) -> AutoDialerService:
         """
-        Get or create a dialer session for a specific rep (synchronous version).
+        Get or create a dialer session for a specific rep (synchronous, thread-safe).
 
         With Redis as source of truth, no remote proxy needed — state reads
         go through Redis from any instance.
         """
-        if rep_id not in self._sessions:
-            service = AutoDialerService(rep_id=rep_id, rep_name=rep_name, organization_id=organization_id)
-            self._sessions[rep_id] = service
-            logger.info(f"Created dialer session for rep {rep_id} ({rep_name})")
-        else:
-            if organization_id and not self._sessions[rep_id]._organization_id:
-                self._sessions[rep_id]._organization_id = organization_id
-        return self._sessions[rep_id]
+        with self._sessions_sync_lock:
+            if rep_id not in self._sessions:
+                service = AutoDialerService(rep_id=rep_id, rep_name=rep_name, organization_id=organization_id)
+                self._sessions[rep_id] = service
+                logger.info(f"Created dialer session for rep {rep_id} ({rep_name})")
+            else:
+                if organization_id and not self._sessions[rep_id]._organization_id:
+                    self._sessions[rep_id]._organization_id = organization_id
+            return self._sessions[rep_id]
 
     def get_all_sessions(self) -> Dict[int, AutoDialerService]:
         """Get all active sessions (for admin dashboard)."""
