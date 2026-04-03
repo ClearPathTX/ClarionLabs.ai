@@ -397,7 +397,7 @@ function OverviewTab({ startDate, endDate }: { startDate: string; endDate: strin
                   <th className="pb-1" />
                   {hasAds && <th className="pb-1 text-center text-[10px] text-gray-600 uppercase tracking-widest" colSpan={3}>Ad Spend</th>}
                   <th className="pb-1 text-center text-[10px] text-cyan-500/60 uppercase tracking-widest border-l border-navy-700/20" colSpan={3}>Leads</th>
-                  {hasOpps && <th className="pb-1 text-center text-[10px] text-emerald-500/60 uppercase tracking-widest border-l border-navy-700/20" colSpan={3}>Opportunities</th>}
+                  {hasOpps && <th className="pb-1 text-center text-[10px] text-emerald-500/60 uppercase tracking-widest border-l border-navy-700/20" colSpan={2}>Opportunities</th>}
                 </tr>
                 <tr className="border-b border-navy-700/40">
                   <th className="text-left text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-3">Source</th>
@@ -405,7 +405,7 @@ function OverviewTab({ startDate, endDate }: { startDate: string; endDate: strin
                   <th className={`${thCls} text-cyan-500/70 border-l border-navy-700/20`}>Total</th>
                   <th className={`${thCls} text-cyan-500/70`}>Admitted</th>
                   <th className={`${thCls} text-cyan-500/70`}>Admit %</th>
-                  {hasOpps && <><th className={`${thCls} text-emerald-500/70 border-l border-navy-700/20`}>Total</th><th className={`${thCls} text-emerald-500/70`}>Admitted</th><th className={`${thCls} text-emerald-500/70`}>Amount</th></>}
+                  {hasOpps && <><th className={`${thCls} text-emerald-500/70 border-l border-navy-700/20`}>Total</th><th className={`${thCls} text-emerald-500/70`}>Admitted</th></>}
                 </tr>
               </thead>
               <tbody>
@@ -427,7 +427,6 @@ function OverviewTab({ startDate, endDate }: { startDate: string; endDate: strin
                     {hasOpps && <>
                       <td className="py-2.5 pr-3 text-right text-white font-semibold border-l border-navy-700/20">{formatNumber(row.opps_total)}</td>
                       <td className="py-2.5 pr-3 text-right text-emerald-400">{formatNumber(row.opps_admitted)}</td>
-                      <td className="py-2.5 pr-3 text-right text-emerald-400">{row.opps_amount > 0 ? formatCurrency(row.opps_amount) : '—'}</td>
                     </>}
                   </tr>
                 ))}
@@ -446,14 +445,14 @@ function OverviewTab({ startDate, endDate }: { startDate: string; endDate: strin
                 <tr className="border-b border-navy-700/20">
                   <th className="pb-1" />
                   <th className="pb-1 text-center text-[10px] text-cyan-500/60 uppercase tracking-widest" colSpan={3}>Leads</th>
-                  {hasOpps && <th className="pb-1 text-center text-[10px] text-emerald-500/60 uppercase tracking-widest border-l border-navy-700/20" colSpan={2}>Opportunities</th>}
+                  {hasOpps && <th className="pb-1 text-center text-[10px] text-emerald-500/60 uppercase tracking-widest border-l border-navy-700/20" colSpan={1}>Opportunities</th>}
                 </tr>
                 <tr className="border-b border-navy-700/40">
                   <th className="text-left text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-3">Owner</th>
                   <th className={`${thCls} text-cyan-500/70`}>Total</th>
                   <th className={`${thCls} text-cyan-500/70`}>Admitted</th>
                   <th className={`${thCls} text-cyan-500/70`}>Admit %</th>
-                  {hasOpps && <><th className={`${thCls} text-emerald-500/70 border-l border-navy-700/20`}>Total</th><th className={`${thCls} text-emerald-500/70`}>Amount</th></>}
+                  {hasOpps && <><th className={`${thCls} text-emerald-500/70 border-l border-navy-700/20`}>Total</th></>}
                 </tr>
               </thead>
               <tbody>
@@ -469,7 +468,6 @@ function OverviewTab({ startDate, endDate }: { startDate: string; endDate: strin
                     </td>
                     {hasOpps && <>
                       <td className="py-2.5 pr-3 text-right text-white font-semibold border-l border-navy-700/20">{formatNumber(row.opps_total)}</td>
-                      <td className="py-2.5 pr-3 text-right text-emerald-400">{row.opps_amount > 0 ? formatCurrency(row.opps_amount) : '—'}</td>
                     </>}
                   </tr>
                 ))}
@@ -1451,7 +1449,6 @@ function SFOppsTab({ startDate, endDate }: { startDate: string; endDate: string 
                 <tr className="border-b border-navy-700/40">
                   <th className="text-left text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4">Source</th>
                   <th className="text-right text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4">Count</th>
-                  <th className="text-right text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4">Amount</th>
                   {FUNNEL_STAGES.map(s => (
                     <th key={s} className="text-right text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4">
                       {STAGE_LABELS[s] || s}
@@ -1464,7 +1461,6 @@ function SFOppsTab({ startDate, endDate }: { startDate: string; endDate: string 
                   <tr key={row.group_name} className="border-b border-navy-800/30 hover:bg-navy-800/30 transition-colors cursor-pointer" onClick={() => { setSourceGroup(row.group_name); setFilterOwner(''); setFilterStage('') }}>
                     <td className="py-2.5 pr-4 text-gray-200 font-medium">{row.group_label}</td>
                     <td className="py-2.5 pr-4 text-right text-white font-semibold">{row.total_count}</td>
-                    <td className="py-2.5 pr-4 text-right text-emerald-400">{formatCurrency(row.total_amount)}</td>
                     {FUNNEL_STAGES.map(s => (
                       <td key={s} className="py-2.5 pr-4 text-right text-gray-400">{row.stages[s]?.count || 0}</td>
                     ))}
@@ -1485,7 +1481,6 @@ function SFOppsTab({ startDate, endDate }: { startDate: string; endDate: string 
                 <tr className="border-b border-navy-700/40">
                   <th className="text-left text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4">Owner</th>
                   <th className="text-right text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4">Count</th>
-                  <th className="text-right text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4">Amount</th>
                   <th className="text-right text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4">Win Rate</th>
                   <th className="text-right text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4">Stale</th>
                   {FUNNEL_STAGES.map(s => (
@@ -1500,7 +1495,6 @@ function SFOppsTab({ startDate, endDate }: { startDate: string; endDate: string 
                   <tr key={row.owner_name} className={`border-b border-navy-800/30 hover:bg-navy-800/30 transition-colors cursor-pointer ${filterOwner === row.owner_name ? 'bg-cyan-500/10' : ''}`} onClick={() => setFilterOwner(filterOwner === row.owner_name ? '' : row.owner_name)}>
                     <td className="py-2.5 pr-4 text-gray-200 font-medium">{row.owner_name}</td>
                     <td className="py-2.5 pr-4 text-right text-white font-semibold">{row.total_count}</td>
-                    <td className="py-2.5 pr-4 text-right text-emerald-400">{formatCurrency(row.total_amount)}</td>
                     <td className="py-2.5 pr-4 text-right">
                       <span className={`font-semibold ${row.admit_rate >= 15 ? 'text-emerald-400' : row.admit_rate >= 5 ? 'text-amber-400' : 'text-red-400'}`}>
                         {row.admit_rate.toFixed(1)}%

@@ -697,6 +697,12 @@ class AutoDialerService:
         if self._rep_id:
             try:
                 redis_state = self._store.get_state(self._rep_id)
+                # DEBUG: trace what get_state returns for rep 33
+                if self._rep_id == 33:
+                    if redis_state:
+                        print(f"[DEBUG-33] get_state: redis={redis_state.status.value}, is_paused={redis_state.is_paused}", flush=True)
+                    else:
+                        print(f"[DEBUG-33] get_state: redis returned None, falling back to in-memory status={self._state.status.value}", flush=True)
                 if redis_state:
                     # Augment with live counts
                     redis_state.queued_leads = len(self._lead_queue)
