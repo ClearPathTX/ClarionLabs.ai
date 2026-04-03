@@ -538,7 +538,7 @@ class AutoDialerService:
             "paused_at": state.paused_at.isoformat() if state.paused_at else None,
             "last_call_at": state.last_call_at.isoformat() if state.last_call_at else None,
             "transfer_phone": getattr(self._config, 'transfer_number', None),
-            "selected_age_group": getattr(self, '_selected_age_group', 'all'),
+            "selected_age_group": ",".join(getattr(self, '_selected_age_groups', ['all'])),
         }
 
     # =========================================================================
@@ -3090,7 +3090,7 @@ class AutoDialerService:
             logger.error(f"[CTM] Failed to store pending transfer: {e}")
 
         # Say transfer message to lead, then dial CTM directly
-        response.say("This is a substance abuse and Mental health program connecting you to an agent now.", voice="Polly.Joanna")
+        response.say("Behavioral Health program connecting you now.", voice="Polly.Joanna")
 
         # Dial CTM with the lead's phone number as caller ID
         from twilio.twiml.voice_response import Dial

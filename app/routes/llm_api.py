@@ -15,7 +15,7 @@ from loguru import logger
 from typing import AsyncGenerator, Optional
 from datetime import datetime, timezone
 
-from app.db.session import get_db, get_app_db
+from app.db.session import get_db, get_app_db, deactivate_rls_for_internal_user
 from app.core.security import verify_api_key, get_current_active_user
 from app.services.rate_limit_service import rate_limit, RateLimitConfig
 from app.models.sqlalchemy_models import User, Conversation, Message
@@ -70,19 +70,6 @@ router = APIRouter(prefix="/llm", tags=["LLM Insights"])
 class ChatRequest(BaseModel):
     message: str
     conversation_id: Optional[int] = None
-
-
-def _bypass_rls_for_internal_user(db: Session, current_user: User):
-    """
-    Bypass RLS for internal/platform users so they can see all Google Ads data
-    across organizations. SaaS users keep RLS active for tenant isolation.
-    """
-    if current_user.user_type == "internal":
-        try:
-            db.execute(text("RESET ROLE"))
-        except Exception:
-            # SQLite (used in tests) does not support RESET ROLE — silently skip
-            pass
 
 
 @router.get("/health", response_model=HealthCheckResponse)
@@ -151,7 +138,7 @@ async def generate_insight(
             )
 
         # Internal users (ClearPath employees) bypass RLS to see all clients' Google Ads data.
-        _bypass_rls_for_internal_user(db, current_user)
+        deactivate_rls_for_internal_user(db, current_user)
 
         # Initialize insights generator
         insights_gen = InsightsGenerator(db, organization_id=ctx.org_id)
@@ -245,7 +232,7 @@ async def generate_smart_google_insights(
             )
 
         # Internal users (ClearPath employees) bypass RLS to see all clients' Google Ads data.
-        _bypass_rls_for_internal_user(db, current_user)
+        deactivate_rls_for_internal_user(db, current_user)
 
         generator = InsightsGenerator(db, organization_id=ctx.org_id)
 
@@ -313,7 +300,7 @@ async def stream_smart_google_insights(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Your account can only access Meta Ads data. Google Ads analysis is not available for your account type."
         )
-    _bypass_rls_for_internal_user(db, current_user)
+    deactivate_rls_for_internal_user(db, current_user)
 
     # Extract plain values from ORM objects NOW, before the async generator closure.
     # current_user / ctx may become detached instances once the generator runs.

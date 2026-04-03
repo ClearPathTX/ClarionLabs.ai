@@ -5,7 +5,7 @@ Schemas for two-way messaging conversations with leads via Mac Mini iMessage fle
 """
 from datetime import datetime
 from typing import Optional, List
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 # Message schemas
@@ -42,6 +42,17 @@ class MessageResponse(BaseModel):
     sent_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+    @model_validator(mode="after")
+    def resolve_s3_media_url(self):
+        """Convert s3: prefixed keys to fresh presigned URLs on serialization."""
+        if self.media_url and self.media_url.startswith("s3:"):
+            try:
+                from app.services.s3_meta_media import resolve_media_url
+                self.media_url = resolve_media_url(self.media_url)
+            except Exception:
+                pass  # Fail silently — better to show no image than crash
+        return self
 
 
 class MessageListResponse(BaseModel):

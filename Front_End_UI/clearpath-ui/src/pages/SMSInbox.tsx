@@ -17,6 +17,8 @@ import {
   Eye,
   Copy,
   Check,
+  PenSquare,
+  ImagePlus,
 } from 'lucide-react'
 import { ProfileButton } from '../components/ProfileButton'
 import { API_BASE_URL } from '../config'
@@ -158,9 +160,24 @@ export const SMSInbox = () => {
   const [sending, setSending] = useState(false)
   const messagesEndRef = useRef<HTMLDivElement>(null)
 
+  // Image attachment
+  const [pendingImage, setPendingImage] = useState<File | null>(null)
+  const [pendingImagePreview, setPendingImagePreview] = useState<string | null>(null)
+  const [imageUploading, setImageUploading] = useState(false)
+  const imageInputRef = useRef<HTMLInputElement>(null)
+
   // Lead Information Modal
   const [showLeadInfoModal, setShowLeadInfoModal] = useState(false)
   const [leadInfoModalData, setLeadInfoModalData] = useState<Lead | null>(null)
+
+  // Compose New Message Modal
+  const [showComposeModal, setShowComposeModal] = useState(false)
+  const [composePhone, setComposePhone] = useState('')
+  const [composeName, setComposeName] = useState('')
+  const [composeMessage, setComposeMessage] = useState('')
+  const [composeSending, setComposeSending] = useState(false)
+  const [composeError, setComposeError] = useState('')
+  const [composeSuccess, setComposeSuccess] = useState(false)
 
   // Ref to track selectedLead for polling interval (avoids stale closure)
   const selectedLeadRef = useRef<LeadConversation | null>(null)
@@ -270,19 +287,93 @@ export const SMSInbox = () => {
     loadMessages(conv.lead.id)
   }
 
+  const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    const allowed = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/heic']
+    if (!allowed.includes(file.type)) {
+      alert('Unsupported image type. Use JPG, PNG, GIF, or WebP.')
+      return
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      alert('Image exceeds 10 MB limit.')
+      return
+    }
+
+    setPendingImage(file)
+    setPendingImagePreview(URL.createObjectURL(file))
+  }
+
+  const clearPendingImage = () => {
+    if (pendingImagePreview) URL.revokeObjectURL(pendingImagePreview)
+    setPendingImage(null)
+    setPendingImagePreview(null)
+    if (imageInputRef.current) imageInputRef.current.value = ''
+  }
+
+  const uploadImage = async (file: File): Promise<string | null> => {
+    setImageUploading(true)
+    try {
+      const formData = new FormData()
+      formData.append('file', file)
+
+      const token = authApi.getToken()
+      const response = await fetch(`${API_BASE_URL}/messenger/upload-image`, {
+        method: 'POST',
+        headers: {
+          'Authorization': token ? `Bearer ${token}` : '',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: formData,
+      })
+
+      if (!response.ok) {
+        const err = await response.json()
+        throw new Error(err.detail || 'Upload failed')
+      }
+
+      const data = await response.json()
+      return data.media_url
+    } catch (err) {
+      console.error('Image upload failed:', err)
+      alert(`Image upload failed: ${err instanceof Error ? err.message : 'Unknown error'}`)
+      return null
+    } finally {
+      setImageUploading(false)
+    }
+  }
+
   const sendMessage = async () => {
-    if (!selectedLead || !newMessage.trim() || sending) return
+    if (!selectedLead || (!newMessage.trim() && !pendingImage) || sending) return
 
     setSending(true)
     try {
+      let mediaUrl: string | null = null
+
+      // Upload image first if attached
+      if (pendingImage) {
+        mediaUrl = await uploadImage(pendingImage)
+        if (!mediaUrl) {
+          setSending(false)
+          return
+        }
+      }
+
+      const body: { content: string; media_url?: string } = {
+        content: newMessage.trim() || (pendingImage ? '📷 Image' : ''),
+      }
+      if (mediaUrl) body.media_url = mediaUrl
+
       const response = await fetch(`${API_BASE_URL}/messenger/conversations/${selectedLead.lead.id}/send`, {
         method: 'POST',
         headers: getAuthHeaders(),
-        body: JSON.stringify({ content: newMessage.trim() }),
+        body: JSON.stringify(body),
       })
 
       if (response.ok) {
         setNewMessage('')
+        clearPendingImage()
         loadMessages(selectedLead.lead.id)
         loadConversations()
       } else {
@@ -362,6 +453,55 @@ export const SMSInbox = () => {
     setShowLeadInfoModal(true)
   }
 
+  const resetComposeModal = () => {
+    setShowComposeModal(false)
+    setComposePhone('')
+    setComposeName('')
+    setComposeMessage('')
+    setComposeError('')
+    setComposeSuccess(false)
+    setComposeSending(false)
+  }
+
+  const handleComposeSend = async () => {
+    if (!composePhone.trim() || !composeMessage.trim() || composeSending) return
+
+    const digits = composePhone.replace(/\D/g, '')
+    if (digits.length < 10) {
+      setComposeError('Enter a valid 10-digit phone number')
+      return
+    }
+
+    setComposeSending(true)
+    setComposeError('')
+    try {
+      const params = new URLSearchParams({
+        phone_number: composePhone.trim(),
+        content: composeMessage.trim(),
+      })
+      if (composeName.trim()) params.append('full_name', composeName.trim())
+
+      const response = await fetch(`${API_BASE_URL}/messenger/send-direct?${params.toString()}`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+      })
+
+      if (response.ok) {
+        setComposeSuccess(true)
+        loadConversations()
+        loadStats()
+        setTimeout(() => resetComposeModal(), 1500)
+      } else {
+        const data = await response.json()
+        setComposeError(data.detail || data.error || 'Failed to send message')
+      }
+    } catch (err) {
+      setComposeError('Network error — could not send message')
+    } finally {
+      setComposeSending(false)
+    }
+  }
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950">
       {/* Header */}
@@ -405,6 +545,14 @@ export const SMSInbox = () => {
             )}
 
             <div className="flex items-center gap-3">
+              <button
+                onClick={() => setShowComposeModal(true)}
+                className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 hover:border-emerald-500/60 transition-all"
+                title="New Message"
+              >
+                <PenSquare className="w-4 h-4 text-emerald-400" />
+                <span className="text-sm font-medium text-emerald-400 hidden sm:inline">New Message</span>
+              </button>
               <button
                 onClick={() => { setSkip(0); setHasMore(true); loadConversations(false); loadStats(); }}
                 className="p-2 rounded-xl bg-navy-800/50 hover:bg-navy-700/50 border border-cyan-500/20 hover:border-cyan-500/40 transition-all"
@@ -700,6 +848,16 @@ export const SMSInbox = () => {
                             : 'bg-navy-800 text-gray-100 border border-cyan-500/20'
                         }`}
                       >
+                        {msg.media_url && (
+                          <a href={msg.media_url} target="_blank" rel="noopener noreferrer" className="block mb-2">
+                            <img
+                              src={msg.media_url}
+                              alt="Attachment"
+                              className="max-w-full max-h-48 rounded-lg object-cover cursor-pointer hover:opacity-90 transition-opacity"
+                              onError={(e) => { (e.target as HTMLImageElement).style.display = 'none' }}
+                            />
+                          </a>
+                        )}
                         <p className="text-sm whitespace-pre-wrap">{msg.content}</p>
                         <div className={`flex items-center gap-2 mt-1 ${
                           msg.direction === 'outbound' ? 'justify-end' : 'justify-start'
@@ -724,7 +882,43 @@ export const SMSInbox = () => {
 
               {/* Message Input */}
               <div className="p-4 border-t border-cyan-500/10 bg-navy-800/30">
+                {/* Image Preview */}
+                {pendingImagePreview && (
+                  <div className="mb-3 relative inline-block">
+                    <img
+                      src={pendingImagePreview}
+                      alt="Attachment preview"
+                      className="max-h-32 rounded-lg border border-cyan-500/30"
+                    />
+                    <button
+                      onClick={clearPendingImage}
+                      className="absolute -top-2 -right-2 p-1 bg-red-500 rounded-full hover:bg-red-400 transition-colors"
+                    >
+                      <X className="w-3 h-3 text-white" />
+                    </button>
+                    {imageUploading && (
+                      <div className="absolute inset-0 bg-black/50 rounded-lg flex items-center justify-center">
+                        <Loader2 className="w-6 h-6 text-white animate-spin" />
+                      </div>
+                    )}
+                  </div>
+                )}
                 <div className="flex gap-3">
+                  <input
+                    ref={imageInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/gif,image/webp,image/heic"
+                    onChange={handleImageSelect}
+                    className="hidden"
+                  />
+                  <button
+                    onClick={() => imageInputRef.current?.click()}
+                    disabled={sending}
+                    className="px-3 py-3 bg-navy-800/50 hover:bg-navy-700/50 border border-cyan-500/20 hover:border-cyan-500/40 rounded-xl transition-all disabled:opacity-50"
+                    title="Attach image"
+                  >
+                    <ImagePlus className="w-5 h-5 text-cyan-400" />
+                  </button>
                   <input
                     type="text"
                     placeholder="Type a message..."
@@ -736,7 +930,7 @@ export const SMSInbox = () => {
                   />
                   <button
                     onClick={sendMessage}
-                    disabled={!newMessage.trim() || sending}
+                    disabled={(!newMessage.trim() && !pendingImage) || sending}
                     className="px-6 py-3 bg-gradient-to-r from-cyan-500 to-blue-500 hover:from-cyan-400 hover:to-blue-400 text-white font-medium rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                   >
                     {sending ? (
@@ -947,6 +1141,118 @@ export const SMSInbox = () => {
                 className="w-full py-3 bg-cyan-500 hover:bg-cyan-400 text-white font-medium rounded-xl transition-colors"
               >
                 Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Compose New Message Modal */}
+      {showComposeModal && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[60] flex items-center justify-center p-4">
+          <div className="bg-navy-900 border border-cyan-500/30 rounded-2xl w-full max-w-md shadow-2xl">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between p-4 border-b border-cyan-500/10">
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded-lg bg-emerald-500/20 border border-emerald-500/30">
+                  <PenSquare className="w-5 h-5 text-emerald-400" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-white">New Message</h3>
+                  <p className="text-xs text-gray-400">Send to any phone number</p>
+                </div>
+              </div>
+              <button
+                onClick={resetComposeModal}
+                className="p-2 rounded-lg hover:bg-navy-800 transition-colors"
+              >
+                <X className="w-5 h-5 text-gray-400" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-4 space-y-4">
+              {/* Phone Number */}
+              <div>
+                <label className="block text-sm font-medium text-gray-300 mb-1.5">Phone Number *</label>
+                <div className="relative">
+                  <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                  <input
+                    type="tel"
+                    placeholder="(555) 123-4567"
+                    value={composePhone}
+                    onChange={(e) => { setComposePhone(e.target.value); setComposeError('') }}
+                    className="w-full pl-10 pr-4 py-2.5 bg-navy-800/50 border border-cyan-500/20 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500/50"
+                    autoFocus
+                  />
+                </div>
+              </div>
+
+              {/* Name (optional) */}
+              <div>
+                <label className="block text-sm font-medium text-gray-300 mb-1.5">Name <span className="text-gray-500">(optional)</span></label>
+                <div className="relative">
+                  <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                  <input
+                    type="text"
+                    placeholder="Contact name"
+                    value={composeName}
+                    onChange={(e) => setComposeName(e.target.value)}
+                    className="w-full pl-10 pr-4 py-2.5 bg-navy-800/50 border border-cyan-500/20 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500/50"
+                  />
+                </div>
+              </div>
+
+              {/* Message */}
+              <div>
+                <label className="block text-sm font-medium text-gray-300 mb-1.5">Message *</label>
+                <textarea
+                  placeholder="Type your message..."
+                  value={composeMessage}
+                  onChange={(e) => { setComposeMessage(e.target.value); setComposeError('') }}
+                  rows={3}
+                  className="w-full px-4 py-2.5 bg-navy-800/50 border border-cyan-500/20 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500/50 resize-none"
+                  onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleComposeSend() }}
+                />
+                <p className="text-xs text-gray-500 mt-1">Ctrl+Enter to send</p>
+              </div>
+
+              {/* Error */}
+              {composeError && (
+                <div className="flex items-center gap-2 px-3 py-2 bg-red-500/10 border border-red-500/30 rounded-lg">
+                  <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+                  <p className="text-sm text-red-400">{composeError}</p>
+                </div>
+              )}
+
+              {/* Success */}
+              {composeSuccess && (
+                <div className="flex items-center gap-2 px-3 py-2 bg-emerald-500/10 border border-emerald-500/30 rounded-lg">
+                  <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <p className="text-sm text-emerald-400">Message queued successfully!</p>
+                </div>
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="flex items-center gap-3 p-4 border-t border-cyan-500/10">
+              <button
+                onClick={resetComposeModal}
+                className="flex-1 py-2.5 bg-navy-800/50 hover:bg-navy-700/50 border border-cyan-500/20 text-gray-300 rounded-xl transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleComposeSend}
+                disabled={composeSending || !composePhone.trim() || !composeMessage.trim()}
+                className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:bg-emerald-500/30 disabled:cursor-not-allowed text-white font-medium rounded-xl transition-colors"
+              >
+                {composeSending ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Send className="w-4 h-4" />
+                )}
+                {composeSending ? 'Sending...' : 'Send'}
               </button>
             </div>
           </div>

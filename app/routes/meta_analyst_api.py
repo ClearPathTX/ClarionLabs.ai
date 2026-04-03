@@ -19,7 +19,7 @@ from loguru import logger
 import json
 import re
 
-from app.db.session import get_db
+from app.db.session import get_db, deactivate_rls_for_internal_user
 from app.services.rate_limit_service import rate_limit, RateLimitConfig
 from app.llm.insights_generator import InsightsGenerator
 from app.core.security import get_current_user
@@ -39,19 +39,6 @@ import anthropic
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from sqlalchemy import text
 import httpx
-
-
-def _bypass_rls_for_internal_user(db: Session, current_user: User):
-    """
-    Bypass RLS for internal/platform users so they can see all Meta Ads data
-    across organizations. SaaS users keep RLS active for tenant isolation.
-    """
-    if current_user.user_type == "internal":
-        try:
-            db.execute(text("RESET ROLE"))
-        except Exception:
-            # SQLite (used in tests) does not support RESET ROLE — silently skip
-            pass
 
 
 def get_saas_user_meta_accounts(db: Session, user_id: int) -> List[str]:
@@ -186,7 +173,7 @@ async def generate_meta_insights(
         logger.info(f"Meta insight request from user {current_user.id} ({current_user.user_type}): {request.message[:100]}")
 
         # Internal users bypass RLS to see all Meta data across organizations
-        _bypass_rls_for_internal_user(marketing_db, current_user)
+        deactivate_rls_for_internal_user(marketing_db, current_user)
 
         # Validate and get accessible account IDs
         accessible_account_ids = validate_saas_data_access(
@@ -309,7 +296,7 @@ async def generate_smart_meta_insights(
         logger.info(f"Smart Meta insight request from user {current_user.id} ({current_user.user_type}): {request.message[:100]}")
 
         # Internal users bypass RLS to see all Meta data across organizations
-        _bypass_rls_for_internal_user(marketing_db, current_user)
+        deactivate_rls_for_internal_user(marketing_db, current_user)
 
         # Check if this is a call notes query and route accordingly
         if _is_call_notes_query(request.message):
@@ -399,7 +386,7 @@ async def stream_smart_meta_insights(
     - SaaS users: Only see data from their connected Meta accounts
     """
     # Internal users bypass RLS to see all Meta data across organizations
-    _bypass_rls_for_internal_user(marketing_db, current_user)
+    deactivate_rls_for_internal_user(marketing_db, current_user)
 
     # Extract plain values from ORM objects NOW, before the async generator closure.
     # current_user / ctx may become detached instances once the generator runs.
@@ -967,7 +954,7 @@ async def stream_meta_insights(
         logger.info(f"Meta streaming insight request from user {current_user.id} ({current_user.user_type})")
 
         # Internal users bypass RLS to see all Meta data across organizations
-        _bypass_rls_for_internal_user(marketing_db, current_user)
+        deactivate_rls_for_internal_user(marketing_db, current_user)
 
         # Validate and get accessible account IDs
         accessible_account_ids = validate_saas_data_access(
@@ -1070,7 +1057,7 @@ async def list_meta_accounts(
             return result
 
         # Internal users - return all accounts (bypass RLS for cross-org visibility)
-        _bypass_rls_for_internal_user(marketing_db, current_user)
+        deactivate_rls_for_internal_user(marketing_db, current_user)
         db_accounts = []
         try:
             accounts = marketing_db.query(OrganizationMetaAdsAccount).order_by(OrganizationMetaAdsAccount.account_name).limit(1000).all()
@@ -1130,7 +1117,7 @@ async def get_account_summary(
     """
     try:
         # Internal users bypass RLS to see all Meta data across organizations
-        _bypass_rls_for_internal_user(marketing_db, current_user)
+        deactivate_rls_for_internal_user(marketing_db, current_user)
 
         # Validate access to this account
         accessible_accounts = validate_saas_data_access(
@@ -1620,7 +1607,7 @@ async def compare_platforms(
         logger.info(f"Cross-platform comparison request from user {current_user.id} ({current_user.user_type}): {request.message[:100]}")
 
         # Internal users bypass RLS to see all Meta data across organizations
-        _bypass_rls_for_internal_user(marketing_db, current_user)
+        deactivate_rls_for_internal_user(marketing_db, current_user)
 
         # Block media_generator users from cross-platform comparison
         if current_user.role == "media_generator":
@@ -1702,7 +1689,7 @@ async def get_cross_platform_summary(
         logger.info(f"Cross-platform summary request from user {current_user.id} ({current_user.user_type}): facility={facility_name}, days={days}")
 
         # Internal users bypass RLS to see all Meta data across organizations
-        _bypass_rls_for_internal_user(marketing_db, current_user)
+        deactivate_rls_for_internal_user(marketing_db, current_user)
 
         # Block media_generator users from cross-platform comparison
         if current_user.role == "media_generator":
