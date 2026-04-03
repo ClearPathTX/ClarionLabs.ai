@@ -361,7 +361,7 @@ export const SMSInbox = () => {
       }
 
       const body: { content: string; media_url?: string } = {
-        content: newMessage.trim() || (pendingImage ? '📷 Image' : ''),
+        content: newMessage.trim() || ' ',
       }
       if (mediaUrl) body.media_url = mediaUrl
 
