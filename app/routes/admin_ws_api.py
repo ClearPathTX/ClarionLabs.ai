@@ -691,88 +691,135 @@ async def _handle_remote_dialer_command(data: dict):
 # Redis Pub/Sub Listener for Cross-Instance WebSocket Broadcasting
 # =============================================================================
 
-async def start_redis_pubsub_listener():
+async def _run_pubsub_session():
     """
-    Background task: subscribe to Redis dialer:events channel and forward
-    events from OTHER instances to local WebSocket clients.
+    Run a single pub/sub subscription session.
 
-    This ensures admin dashboards see state changes from all backend instances,
-    not just the one they're connected to.
+    Returns normally if the session exits cleanly (e.g., subscribe failed
+    so there's nothing to do yet — the supervisor will retry).
+    Raises CancelledError if the task was cancelled for shutdown.
+    Raises any other exception so the supervisor can log and retry.
     """
-    global _pubsub_task
     from app.services.auto_dialer_service import INSTANCE_ID
+    from app.services.dialer_redis_store import get_dialer_store
 
+    store = get_dialer_store()
+    pubsub = store.subscribe_events()
+    if pubsub is None:
+        # Redis unavailable or subscribe failed — bail out, supervisor retries.
+        raise RuntimeError("subscribe_events() returned None")
+
+    logger.info("[PUBSUB] Redis pub/sub listener session started for dialer:events")
     try:
-        from app.services.dialer_redis_store import get_dialer_store
-        store = get_dialer_store()
-        pubsub = store.subscribe_events()
-        if pubsub is None:
-            logger.warning("[PUBSUB] Failed to subscribe to Redis events — pub/sub disabled")
-            return
-
-        logger.info("[PUBSUB] Redis pub/sub listener started for dialer:events")
-
         while True:
             try:
                 message = pubsub.get_message(ignore_subscribe_messages=True, timeout=0.1)
-                if message and message['type'] == 'message':
-                    try:
-                        event = json.loads(message['data'])
-                    except (json.JSONDecodeError, TypeError):
-                        continue
+            except Exception as e:
+                # Connection-level failure — propagate so the supervisor can
+                # tear down the subscription and reconnect with a fresh one.
+                raise RuntimeError(f"get_message failed: {e}") from e
 
-                    # Skip events published by THIS instance (we already broadcast locally)
-                    if event.get('source_instance') == INSTANCE_ID:
-                        continue
+            if message and message.get('type') == 'message':
+                try:
+                    event = json.loads(message['data'])
+                except (json.JSONDecodeError, TypeError):
+                    await asyncio.sleep(0)
+                    continue
 
-                    event_type = event.get('event_type', 'rep_status_update')
-                    event_data = event.get('data', {})
+                # Skip events published by THIS instance (we already broadcast locally)
+                if event.get('source_instance') == INSTANCE_ID:
+                    await asyncio.sleep(0)
+                    continue
 
+                event_type = event.get('event_type', 'rep_status_update')
+                event_data = event.get('data', {})
+
+                try:
                     # Handle dialer commands forwarded from remote proxy instances
                     if event_type == 'dialer_command':
                         await _handle_remote_dialer_command(event_data)
-                        continue
+                    else:
+                        # Forward rep-targeted events (call_transferred, call_dialing)
+                        # to RepWebSocketManager so reps on this instance receive them.
+                        # This is critical for cross-instance delivery: the webhook may
+                        # be handled by instance A, but the rep's WS is on instance B.
+                        if event_type in ('call_transferred', 'call_dialing', 'call_ended'):
+                            rep_id = event_data.get('rep_id')
+                            if rep_id:
+                                rep_manager = RepWebSocketManager.get_instance()
+                                await rep_manager.send_to_rep(rep_id, event_data)
 
-                    # Forward rep-targeted events (call_transferred, call_dialing)
-                    # to RepWebSocketManager so reps on this instance receive them.
-                    # This is critical for cross-instance delivery: the webhook may
-                    # be handled by instance A, but the rep's WS is on instance B.
-                    if event_type in ('call_transferred', 'call_dialing', 'call_ended'):
-                        rep_id = event_data.get('rep_id')
-                        if rep_id:
-                            rep_manager = RepWebSocketManager.get_instance()
-                            await rep_manager.send_to_rep(rep_id, event_data)
+                        # Forward to local admin WebSocket clients
+                        admin_manager = AdminWebSocketManager.get_instance()
+                        await admin_manager.broadcast({
+                            'type': event_type,
+                            'timestamp': event.get('timestamp', datetime.utcnow().isoformat()),
+                            **event_data,
+                        })
+                except Exception as e:
+                    # Per-event handler failure — log but keep the session alive.
+                    # One bad event should not tear down the whole listener.
+                    logger.error(
+                        f"[PUBSUB] Failed to dispatch event_type={event_type}: {e}"
+                    )
 
-                    # Forward to local admin WebSocket clients
-                    admin_manager = AdminWebSocketManager.get_instance()
-                    await admin_manager.broadcast({
-                        'type': event_type,
-                        'timestamp': event.get('timestamp', datetime.utcnow().isoformat()),
-                        **event_data,
-                    })
-
-                await asyncio.sleep(0.05)
-
-            except asyncio.CancelledError:
-                logger.info("[PUBSUB] Redis pub/sub listener cancelled")
-                break
-            except Exception as e:
-                logger.warning(f"[PUBSUB] Error in pub/sub listener: {e}")
-                await asyncio.sleep(1)
-
-    except Exception as e:
-        logger.warning(f"[PUBSUB] Failed to start Redis pub/sub listener: {e}")
+            await asyncio.sleep(0.05)
     finally:
         try:
-            if pubsub:
-                pubsub.unsubscribe()
-                pubsub.close()
+            pubsub.unsubscribe()
+            pubsub.close()
         except Exception:
             pass
+
+
+async def start_redis_pubsub_listener():
+    """
+    Supervisor for the Redis pub/sub listener.
+
+    Runs a pub/sub session, and if it dies (Redis hiccup, subscribe failure,
+    unexpected exception), logs loudly and reconnects with exponential backoff
+    capped at 30 seconds.  Only a task cancellation stops the supervisor.
+
+    This is critical for cross-instance WebSocket broadcasting — if this task
+    silently dies, reps connected to this ECS task stop receiving call events
+    from webhooks handled by other tasks.
+    """
+    backoff = 1.0
+    MAX_BACKOFF = 30.0
+    failure_count = 0
+
+    while True:
+        try:
+            await _run_pubsub_session()
+            # Session returned cleanly — unusual but not an error. Reset backoff.
+            logger.warning(
+                "[PUBSUB] Listener session exited without error — restarting"
+            )
+            backoff = 1.0
+            failure_count = 0
+        except asyncio.CancelledError:
+            logger.info("[PUBSUB] Listener supervisor cancelled — shutting down")
+            raise
+        except Exception as e:
+            failure_count += 1
+            logger.error(
+                f"[PUBSUB] Listener session crashed (failure #{failure_count}): {e} — "
+                f"retrying in {backoff:.1f}s"
+            )
+
+        try:
+            await asyncio.sleep(backoff)
+        except asyncio.CancelledError:
+            logger.info("[PUBSUB] Listener supervisor cancelled during backoff")
+            raise
+        backoff = min(backoff * 2, MAX_BACKOFF)
 
 
 def schedule_pubsub_listener():
     """Schedule the Redis pub/sub listener as a background task. Call from FastAPI startup."""
     global _pubsub_task
+    if _pubsub_task and not _pubsub_task.done():
+        logger.warning("[PUBSUB] Listener task already running — skipping duplicate schedule")
+        return
     _pubsub_task = asyncio.create_task(start_redis_pubsub_listener())
-    logger.info("[PUBSUB] Scheduled Redis pub/sub listener task")
+    logger.info("[PUBSUB] Scheduled Redis pub/sub listener supervisor task")
