@@ -12,14 +12,18 @@ Flow:
 
 Since the caller ID is now the lead's actual phone number (via <Dial callerId>),
 updating the contact name is safe — it only affects that lead's contact record.
+
+IMPORTANT: Pending transfers are stored in Redis, not in-memory.  The dialer
+(which stores the transfer) and the CTM webhook (which matches it) can land on
+different ECS tasks behind the ALB, so a shared store is required.
 """
 
-import asyncio
 import base64
+import json
 import sys
 import time
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Optional
 
 import httpx
 from loguru import logger
@@ -42,11 +46,24 @@ class PendingTransfer:
     matched: bool = False
 
 
-_pending_transfers: Dict[str, List[PendingTransfer]] = {}
-_lock = asyncio.Lock()
-
 TRANSFER_TTL = 120
 MATCH_WINDOW = 60
+
+_REDIS_KEY_PREFIX = "ctm:pending_transfer:"
+
+
+def _redis_key(normalized_phone: str) -> str:
+    return f"{_REDIS_KEY_PREFIX}{normalized_phone}"
+
+
+def _get_redis_client():
+    """Return the shared Redis client used by the dialer, or None if unavailable."""
+    try:
+        from app.services.dialer_redis_store import get_dialer_store
+        return get_dialer_store().client
+    except Exception as e:
+        logger.warning(f"[CTM] Redis client unavailable: {e}")
+        return None
 
 
 def store_pending_transfer(
@@ -61,22 +78,34 @@ def store_pending_transfer(
 ):
     normalized = _normalize_phone(from_number)
 
-    transfer = PendingTransfer(
-        from_number=normalized,
-        lead_phone=lead_phone,
-        lead_name=lead_name,
-        lead_state=lead_state,
-        facility=facility,
-        call_sid=call_sid,
-        source=source,
-        rep_name=rep_name,
-    )
+    payload = {
+        "from_number": normalized,
+        "lead_phone": lead_phone,
+        "lead_name": lead_name,
+        "lead_state": lead_state,
+        "facility": facility,
+        "call_sid": call_sid,
+        "source": source,
+        "rep_name": rep_name,
+        "timestamp": time.time(),
+    }
 
-    if normalized not in _pending_transfers:
-        _pending_transfers[normalized] = []
-    _pending_transfers[normalized].append(transfer)
+    client = _get_redis_client()
+    if client is None:
+        logger.error(
+            f"[CTM] Cannot store pending transfer for {normalized}: Redis unavailable"
+        )
+        return
 
-    _cleanup_expired()
+    try:
+        key = _redis_key(normalized)
+        pipe = client.pipeline()
+        pipe.rpush(key, json.dumps(payload))
+        pipe.expire(key, TRANSFER_TTL)
+        pipe.execute()
+    except Exception as e:
+        logger.error(f"[CTM] Failed to store pending transfer in Redis: {e}")
+        return
 
     from app.core.pii_masking import mask_phone, mask_name
     sys.stderr.write(
@@ -94,33 +123,67 @@ def match_transfer(caller_number: str) -> Optional[PendingTransfer]:
     normalized = _normalize_phone(caller_number)
     now = time.time()
 
-    transfers = _pending_transfers.get(normalized, [])
-    for transfer in transfers:
-        if transfer.matched:
-            continue
-        age = now - transfer.timestamp
-        if age <= MATCH_WINDOW:
-            transfer.matched = True
-            from app.core.pii_masking import mask_phone, mask_name
+    client = _get_redis_client()
+    if client is None:
+        logger.warning(f"[CTM] Cannot match transfer for {normalized}: Redis unavailable")
+        return None
+
+    key = _redis_key(normalized)
+
+    # LPOP atomically claims the oldest pending transfer — only one webhook
+    # handler across all ECS tasks can match a given entry.
+    while True:
+        try:
+            raw = client.lpop(key)
+        except Exception as e:
+            logger.error(f"[CTM] Redis LPOP failed for {normalized}: {e}")
+            return None
+
+        if not raw:
             sys.stderr.write(
-                f"[CTM] Matched transfer: from={mask_phone(normalized)} -> "
-                f"lead={mask_name(transfer.lead_name)} ({mask_phone(transfer.lead_phone)}), "
-                f"age={age:.1f}s\n"
+                f"[CTM] No matching transfer found for caller={normalized} "
+                f"(pending count: 0)\n"
             )
             sys.stderr.flush()
-            logger.info(
-                f"[CTM] Matched transfer: from={mask_phone(normalized)} -> "
-                f"lead={mask_name(transfer.lead_name)} ({mask_phone(transfer.lead_phone)}), "
-                f"age={age:.1f}s"
-            )
-            return transfer
+            return None
 
-    sys.stderr.write(
-        f"[CTM] No matching transfer found for caller={normalized} "
-        f"(pending count: {len(transfers)})\n"
-    )
-    sys.stderr.flush()
-    return None
+        try:
+            data = json.loads(raw)
+        except Exception as e:
+            logger.warning(f"[CTM] Corrupt pending transfer payload for {normalized}: {e}")
+            continue
+
+        age = now - data.get("timestamp", 0)
+        if age > MATCH_WINDOW:
+            # Too old — discard and try the next entry.  Don't return expired.
+            continue
+
+        transfer = PendingTransfer(
+            from_number=normalized,
+            lead_phone=data.get("lead_phone", ""),
+            lead_name=data.get("lead_name"),
+            lead_state=data.get("lead_state"),
+            facility=data.get("facility"),
+            call_sid=data.get("call_sid", ""),
+            source=data.get("source"),
+            rep_name=data.get("rep_name"),
+            timestamp=data.get("timestamp", 0),
+            matched=True,
+        )
+
+        from app.core.pii_masking import mask_phone, mask_name
+        sys.stderr.write(
+            f"[CTM] Matched transfer: from={mask_phone(normalized)} -> "
+            f"lead={mask_name(transfer.lead_name)} ({mask_phone(transfer.lead_phone)}), "
+            f"age={age:.1f}s\n"
+        )
+        sys.stderr.flush()
+        logger.info(
+            f"[CTM] Matched transfer: from={mask_phone(normalized)} -> "
+            f"lead={mask_name(transfer.lead_name)} ({mask_phone(transfer.lead_phone)}), "
+            f"age={age:.1f}s"
+        )
+        return transfer
 
 
 async def update_ctm_call(
@@ -216,14 +279,3 @@ def _normalize_phone(number: str) -> str:
     if len(digits) == 10:
         digits = "1" + digits
     return digits
-
-
-def _cleanup_expired():
-    now = time.time()
-    for key in list(_pending_transfers.keys()):
-        _pending_transfers[key] = [
-            t for t in _pending_transfers[key]
-            if (now - t.timestamp) < TRANSFER_TTL
-        ]
-        if not _pending_transfers[key]:
-            del _pending_transfers[key]
