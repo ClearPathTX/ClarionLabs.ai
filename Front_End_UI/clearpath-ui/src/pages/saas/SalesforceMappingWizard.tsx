@@ -18,6 +18,7 @@ import {
   RefreshCw,
   Undo2,
   Trash2,
+  Megaphone,
 } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import { SearchableSelect, type SearchableSelectOption } from '../../components/ui/SearchableSelect'
@@ -44,10 +45,6 @@ const STAGE_FUZZY_MAP: Record<string, string> = {
   'pending vob': 'pending_vob',
   vob: 'pending_vob',
   'sent for vob': 'pending_vob',
-  // Referred Out (branches off from Pending VOB)
-  'referred out': 'referred_out',
-  referral: 'referred_out',
-  'referred to': 'referred_out',
   // Viable VOB
   'viable vob': 'viable_vob',
   'viable_vob': 'viable_vob',
@@ -258,6 +255,338 @@ function MappingSection({
 }
 
 // ---------------------------------------------------------------------------
+// Campaign Mapping Panel — campaign-centric UI
+// Each campaign is a card; users assign lead sources to it via multi-select.
+// ---------------------------------------------------------------------------
+
+type CampaignInfoType = { platform: string; campaign_id: string; campaign_name: string }
+
+// Stop words excluded from auto-match keyword extraction
+const CAMPAIGN_STOP_WORDS = new Set([
+  'google', 'ads', 'meta', 'facebook', 'instagram', 'campaign', 'landing',
+  'page', 'click', 'call', 'extension', 'target', 'branded', 'non', 'the',
+  'and', 'for', 'search', 'display', 'lead', 'form', 'to', 'of', 'in', 'a',
+])
+
+function extractKeywords(text: string): Set<string> {
+  return new Set(
+    text.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/)
+      .filter(w => w.length > 2 && !CAMPAIGN_STOP_WORDS.has(w))
+  )
+}
+
+function CampaignMappingPanel({
+  leadSourceValues, leadSourceMappings, availableCampaigns, campaignMappings, setCampaignMappings,
+}: {
+  leadSourceValues: LeadSourceValue[]
+  leadSourceMappings: Record<string, string>
+  availableCampaigns: Array<{ campaign_id: string; campaign_name: string; platform: string; status: string | null; spend_30d?: number }>
+  campaignMappings: Record<string, CampaignInfoType[]>
+  setCampaignMappings: React.Dispatch<React.SetStateAction<Record<string, CampaignInfoType[]>>>
+}) {
+  const [selectedSources, setSelectedSources] = useState<Set<string>>(new Set())
+  const [sourceSearch, setSourceSearch] = useState('')
+  const [campaignSearch, setCampaignSearch] = useState('')
+  const [expandedCampaign, setExpandedCampaign] = useState<string | null>(null)
+  const [activeOnly, setActiveOnly] = useState(true)
+  const [autoMatchResult, setAutoMatchResult] = useState<string | null>(null)
+
+  const platforms = [
+    { key: 'google_ads', label: 'Google Ads', color: 'bg-blue-400', activeStatus: 'ENABLED' },
+    { key: 'meta_ads', label: 'Meta Ads', color: 'bg-purple-400', activeStatus: 'ACTIVE' },
+  ] as const
+
+  // Reverse mapping: campaign_id → [source_values]
+  const campaignToSources: Record<string, string[]> = {}
+  for (const [sv, infos] of Object.entries(campaignMappings)) {
+    for (const info of infos) {
+      if (!campaignToSources[info.campaign_id]) campaignToSources[info.campaign_id] = []
+      campaignToSources[info.campaign_id].push(sv)
+    }
+  }
+
+  // Check if a source is already assigned to a specific campaign
+  const isAssigned = (sourceValue: string, campaignId: string) =>
+    (campaignMappings[sourceValue] || []).some(c => c.campaign_id === campaignId)
+
+  const bulkAssign = (sourceValues: string[], campaign: { campaign_id: string; campaign_name: string; platform: string }) => {
+    setCampaignMappings(prev => {
+      const next = { ...prev }
+      for (const sv of sourceValues) {
+        if (!next[sv]) next[sv] = []
+        // Don't add duplicate
+        if (!next[sv].some(c => c.campaign_id === campaign.campaign_id)) {
+          next[sv] = [...next[sv], { platform: campaign.platform, campaign_id: campaign.campaign_id, campaign_name: campaign.campaign_name }]
+        }
+      }
+      return next
+    })
+    // Keep selection so user can assign same sources to more campaigns
+  }
+
+  const unassignSource = (sourceValue: string, campaignId: string) => {
+    setCampaignMappings(prev => {
+      const next = { ...prev }
+      if (next[sourceValue]) {
+        next[sourceValue] = next[sourceValue].filter(c => c.campaign_id !== campaignId)
+        if (next[sourceValue].length === 0) delete next[sourceValue]
+      }
+      return next
+    })
+  }
+
+  const autoMatch = (platformKey: string, platformSources: LeadSourceValue[], platformCampaigns: typeof availableCampaigns) => {
+    const unmapped = platformSources.filter(sv => !campaignMappings[sv.value] || campaignMappings[sv.value].length === 0)
+    if (unmapped.length === 0) {
+      setAutoMatchResult('All sources are already mapped.')
+      setTimeout(() => setAutoMatchResult(null), 4000)
+      return
+    }
+
+    const campKeywords = platformCampaigns.map(c => ({ camp: c, keywords: extractKeywords(c.campaign_name) }))
+    let matched = 0
+
+    setCampaignMappings(prev => {
+      const next = { ...prev }
+      for (const sv of unmapped) {
+        const srcKeywords = extractKeywords(sv.value)
+        let bestMatch: typeof platformCampaigns[0] | null = null
+        let bestScore = 0
+        for (const { camp, keywords } of campKeywords) {
+          let score = 0
+          for (const kw of srcKeywords) { if (keywords.has(kw)) score++ }
+          if (score > bestScore) { bestScore = score; bestMatch = camp }
+        }
+        if (bestMatch && bestScore >= 1) {
+          next[sv.value] = [{ platform: platformKey, campaign_id: bestMatch.campaign_id, campaign_name: bestMatch.campaign_name }]
+          matched++
+        }
+      }
+      return next
+    })
+
+    const unmatched = unmapped.length - matched
+    setAutoMatchResult(`Matched ${matched} of ${unmapped.length} sources.${unmatched > 0 ? ` ${unmatched} couldn't be matched — assign manually.` : ' All sources matched!'}`)
+    setTimeout(() => setAutoMatchResult(null), 6000)
+  }
+
+  // Extract keywords from selected sources for smart suggestions
+  const selectedKeywords = useMemo(() => {
+    const kws = new Set<string>()
+    for (const sv of selectedSources) { extractKeywords(sv).forEach(k => kws.add(k)) }
+    return kws
+  }, [selectedSources])
+
+  return (
+    <div className="space-y-8">
+      {platforms.map(platform => {
+        const platformSources = leadSourceValues.filter(sv => leadSourceMappings[sv.value] === platform.key)
+        const platformCampaigns = availableCampaigns.filter(c => c.platform === platform.key)
+        if (platformSources.length === 0 && platformCampaigns.length === 0) return null
+
+        const unmappedCount = platformSources.filter(sv => !campaignMappings[sv.value] || campaignMappings[sv.value].length === 0).length
+        const filteredSources = sourceSearch
+          ? platformSources.filter(sv => sv.value.toLowerCase().includes(sourceSearch.toLowerCase()))
+          : platformSources
+        // Filter campaigns: active-only toggle + search + sort by spend
+        const activeCampaigns = activeOnly
+          ? platformCampaigns.filter(c => c.status === platform.activeStatus)
+          : platformCampaigns
+        const filteredCampaigns = (campaignSearch
+          ? activeCampaigns.filter(c => c.campaign_name.toLowerCase().includes(campaignSearch.toLowerCase()))
+          : activeCampaigns
+        ).sort((a, b) => (b.spend_30d || 0) - (a.spend_30d || 0))
+        const hiddenCount = platformCampaigns.length - activeCampaigns.length
+        const selectedCount = [...selectedSources].filter(sv => platformSources.some(u => u.value === sv)).length
+
+        return (
+          <div key={platform.key}>
+            {/* Platform header */}
+            <div className="flex items-center justify-between mb-3">
+              <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wider flex items-center gap-2">
+                <span className={`w-2 h-2 rounded-full ${platform.color}`} />
+                {platform.label}
+                <span className="text-gray-600 font-normal">({platformSources.length} sources, {filteredCampaigns.length} campaigns{hiddenCount > 0 ? `, ${hiddenCount} hidden` : ''})</span>
+              </h4>
+              <div className="flex items-center gap-2">
+                <label className="flex items-center gap-1.5 text-[10px] text-gray-500 cursor-pointer">
+                  <input type="checkbox" checked={activeOnly} onChange={e => setActiveOnly(e.target.checked)} className="rounded border-navy-600 bg-navy-800 text-cyan-500 focus:ring-cyan-500/30 w-3 h-3" />
+                  Active only
+                </label>
+                <button
+                  onClick={() => autoMatch(platform.key, platformSources, platformCampaigns)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium rounded-lg bg-purple-500/15 text-purple-300 border border-purple-500/20 hover:bg-purple-500/25 hover:border-purple-500/40 transition-colors"
+                >
+                  <Sparkles className="w-3 h-3" /> Auto-Match
+                </button>
+              </div>
+            </div>
+
+            {/* Auto-Match feedback */}
+            {autoMatchResult && (
+              <div className="mb-3 px-3 py-2 rounded-lg bg-purple-500/10 border border-purple-500/20 text-xs text-purple-300 flex items-center gap-2">
+                <Sparkles className="w-3 h-3 flex-shrink-0" /> {autoMatchResult}
+              </div>
+            )}
+
+            {/* Two-panel layout */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {/* Left Panel: Lead Sources */}
+              <div className="rounded-lg border border-navy-700/30 bg-navy-900/40 p-3 max-h-[400px] flex flex-col">
+                <div className="text-[10px] text-gray-500 uppercase tracking-wider mb-2">
+                  Lead Sources ({platformSources.length}){unmappedCount > 0 && <span className="text-amber-400 ml-1">· {unmappedCount} unmapped</span>}
+                </div>
+                {platformSources.length > 5 && (
+                  <input
+                    type="text"
+                    placeholder="Filter sources..."
+                    value={sourceSearch}
+                    onChange={e => setSourceSearch(e.target.value)}
+                    className="w-full mb-2 px-2.5 py-1.5 text-xs bg-navy-800/60 border border-navy-600/30 rounded-md text-gray-300 placeholder-gray-600 focus:border-cyan-500/50 focus:outline-none"
+                  />
+                )}
+                {filteredSources.length > 0 && (
+                  <label className="flex items-center gap-2 mb-2 cursor-pointer text-xs text-gray-400 hover:text-gray-300">
+                    <input
+                      type="checkbox"
+                      checked={selectedCount === filteredSources.length && filteredSources.length > 0}
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setSelectedSources(prev => { const next = new Set(prev); filteredSources.forEach(sv => next.add(sv.value)); return next })
+                        } else {
+                          setSelectedSources(prev => { const next = new Set(prev); filteredSources.forEach(sv => next.delete(sv.value)); return next })
+                        }
+                      }}
+                      className="rounded border-navy-600 bg-navy-800 text-cyan-500 focus:ring-cyan-500/30 w-3.5 h-3.5"
+                    />
+                    Select All ({filteredSources.length})
+                  </label>
+                )}
+                <div className="overflow-y-auto flex-1 space-y-0.5">
+                  {filteredSources.map(sv => {
+                    const assignedCampaigns = campaignMappings[sv.value] || []
+                    return (
+                      <div key={sv.value} className={`rounded-md transition-colors ${selectedSources.has(sv.value) ? 'bg-cyan-500/10' : assignedCampaigns.length > 0 ? 'bg-navy-800/30' : 'hover:bg-navy-800/40'}`}>
+                        <label className={`flex items-center gap-2 px-2 py-1.5 cursor-pointer text-xs ${selectedSources.has(sv.value) ? 'text-cyan-300' : assignedCampaigns.length > 0 ? 'text-gray-200' : 'text-gray-400'}`}>
+                          <input
+                            type="checkbox"
+                            checked={selectedSources.has(sv.value)}
+                            onChange={(e) => {
+                              setSelectedSources(prev => { const next = new Set(prev); e.target.checked ? next.add(sv.value) : next.delete(sv.value); return next })
+                            }}
+                            className="rounded border-navy-600 bg-navy-800 text-cyan-500 focus:ring-cyan-500/30 w-3.5 h-3.5 flex-shrink-0"
+                          />
+                          <span className="truncate flex-1" title={sv.value}>{sv.value}</span>
+                          {assignedCampaigns.length === 0 && (
+                            <span className="text-[9px] text-amber-400/70 flex-shrink-0">unmapped</span>
+                          )}
+                        </label>
+                        {assignedCampaigns.length > 0 && (
+                          <div className="flex flex-wrap gap-1 px-2 pb-1.5 ml-6">
+                            {assignedCampaigns.map(c => (
+                              <span key={c.campaign_id} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/10 text-[10px] text-cyan-400 border border-cyan-500/15 max-w-[200px]">
+                                <span className="truncate" title={c.campaign_name}>{c.campaign_name}</span>
+                                <button onClick={(e) => { e.preventDefault(); unassignSource(sv.value, c.campaign_id) }} className="text-cyan-400/50 hover:text-red-400 transition-colors flex-shrink-0">
+                                  <X className="w-2.5 h-2.5" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                  {filteredSources.length === 0 && platformSources.length > 0 && (
+                    <div className="text-xs text-gray-600 text-center py-3">No matches for &quot;{sourceSearch}&quot;</div>
+                  )}
+                </div>
+              </div>
+
+              {/* Right Panel: Campaigns */}
+              <div className="rounded-lg border border-navy-700/30 bg-navy-900/40 p-3 max-h-[400px] flex flex-col">
+                <div className="text-[10px] text-gray-500 uppercase tracking-wider mb-2">
+                  Campaigns ({filteredCampaigns.length}){filteredCampaigns.length > 0 && <span className="text-gray-600 ml-1">· sorted by spend</span>}
+                </div>
+                {activeCampaigns.length > 5 && (
+                  <input
+                    type="text"
+                    placeholder="Filter campaigns..."
+                    value={campaignSearch}
+                    onChange={e => setCampaignSearch(e.target.value)}
+                    className="w-full mb-2 px-2.5 py-1.5 text-xs bg-navy-800/60 border border-navy-600/30 rounded-md text-gray-300 placeholder-gray-600 focus:border-cyan-500/50 focus:outline-none"
+                  />
+                )}
+                <div className="overflow-y-auto flex-1 space-y-1.5">
+                  {filteredCampaigns.map(camp => {
+                    const assigned = campaignToSources[camp.campaign_id] || []
+                    const isActive = camp.status === platform.activeStatus
+                    const isExpanded = expandedCampaign === camp.campaign_id
+                    // Smart suggestion: highlight if selected sources share keywords with this campaign
+                    const campKws = extractKeywords(camp.campaign_name)
+                    const isSuggested = selectedCount > 0 && [...selectedKeywords].some(k => campKws.has(k))
+                    return (
+                      <div key={camp.campaign_id} className={`rounded-md border transition-colors ${isSuggested ? 'border-purple-500/40 bg-purple-500/10 ring-1 ring-purple-500/20' : assigned.length > 0 ? 'border-cyan-500/20 bg-navy-800/50' : 'border-navy-700/20 bg-navy-800/30'}`}>
+                        <div className="flex items-center gap-2 px-2.5 py-2 cursor-pointer" onClick={() => setExpandedCampaign(isExpanded ? null : camp.campaign_id)}>
+                          <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${isActive ? 'bg-green-400' : 'bg-gray-500'}`} />
+                          <div className="flex-1 min-w-0">
+                            <span className="text-xs text-gray-200 truncate block" title={camp.campaign_name}>{camp.campaign_name}</span>
+                            {(camp.spend_30d || 0) > 0 && <span className="text-[9px] text-gray-500">${(camp.spend_30d || 0).toLocaleString()} last 30d</span>}
+                          </div>
+                          {isSuggested && <span className="text-[9px] text-purple-400 bg-purple-500/15 px-1.5 py-0.5 rounded flex-shrink-0">suggested</span>}
+                          {assigned.length > 0 && (
+                            <span className="text-[10px] text-cyan-400 bg-cyan-500/10 px-1.5 py-0.5 rounded-full flex-shrink-0">{assigned.length}</span>
+                          )}
+                          {selectedCount > 0 && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                const toAssign = [...selectedSources].filter(sv =>
+                                  platformSources.some(u => u.value === sv) && !isAssigned(sv, camp.campaign_id)
+                                )
+                                if (toAssign.length > 0) bulkAssign(toAssign, camp)
+                              }}
+                              className="flex-shrink-0 text-[10px] font-medium px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 hover:bg-cyan-500/30 transition-colors"
+                            >
+                              + {selectedCount}
+                            </button>
+                          )}
+                          <ChevronDown className={`w-3 h-3 text-gray-500 transition-transform flex-shrink-0 ${isExpanded ? '' : '-rotate-90'}`} />
+                        </div>
+                        {isExpanded && (
+                          <div className="px-2.5 pb-2.5">
+                            {assigned.length > 0 ? (
+                              <div className="flex flex-wrap gap-1">
+                                {assigned.map(sv => (
+                                  <span key={sv} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/15 text-[10px] text-cyan-300 border border-cyan-500/20">
+                                    <span className="truncate max-w-[150px]" title={sv}>{sv}</span>
+                                    <button onClick={() => unassignSource(sv, camp.campaign_id)} className="text-cyan-400/60 hover:text-red-400 transition-colors">
+                                      <X className="w-2.5 h-2.5" />
+                                    </button>
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="text-[10px] text-gray-600">No sources assigned</div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                  {platformCampaigns.length === 0 && (
+                    <div className="text-xs text-gray-600 text-center py-6">No campaigns found. Connect your {platform.label} account.</div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
 // Main Component (exported as SalesforceMappingPanel for settings tab)
 // ---------------------------------------------------------------------------
 
@@ -268,6 +597,7 @@ export function SalesforceMappingPanel() {
     'lead-stages': false,
     'opp-stages': false,
     'lead-sources': false,
+    'campaigns': false,
   })
 
   const toggleSection = (key: string) => {
@@ -309,6 +639,11 @@ export function SalesforceMappingPanel() {
   const [newGroupLabel, setNewGroupLabel] = useState('')
   const [creatingGroup, setCreatingGroup] = useState(false)
 
+  // Campaign mapping state
+  const [campaignMappings, setCampaignMappings] = useState<Record<string, CampaignInfoType[]>>({})
+  const [initialCampaignMappings, setInitialCampaignMappings] = useState<Record<string, CampaignInfoType[]>>({})
+  const [availableCampaigns, setAvailableCampaigns] = useState<Array<{ campaign_id: string; campaign_name: string; platform: string; status: string | null; spend_30d?: number }>>([])
+
   // Per-section save state
   const [savingSection, setSavingSection] = useState<string | null>(null)
   const [sectionSuccess, setSectionSuccess] = useState<string | null>(null)
@@ -319,6 +654,7 @@ export function SalesforceMappingPanel() {
   const stagesDirty = JSON.stringify(stageMappings) !== JSON.stringify(initialStageMappings)
   const oppStagesDirty = JSON.stringify(oppStageMappings) !== JSON.stringify(initialOppStageMappings)
   const sourcesDirty = JSON.stringify(leadSourceMappings) !== JSON.stringify(initialLeadSourceMappings)
+  const campaignsDirty = JSON.stringify(campaignMappings) !== JSON.stringify(initialCampaignMappings)
 
   // ---------------------------------------------------------------------------
   // Load data
@@ -382,6 +718,24 @@ export function SalesforceMappingPanel() {
         setInitialLeadSourceMappings(initialSourceMappings)
       } catch {
         // No lead source field mapped
+      }
+
+      // Load campaign mapping data
+      try {
+        const [existingCM, campaignsResp] = await Promise.all([
+          saasApi.getCampaignMappings(),
+          saasApi.getAvailableCampaigns(),
+        ])
+        setAvailableCampaigns(campaignsResp.campaigns)
+        const initCM: Record<string, CampaignInfoType[]> = {}
+        for (const m of existingCM.mappings) {
+          if (!initCM[m.source_value]) initCM[m.source_value] = []
+          initCM[m.source_value].push({ platform: m.platform, campaign_id: m.campaign_id, campaign_name: m.campaign_name })
+        }
+        setCampaignMappings(initCM)
+        setInitialCampaignMappings(initCM)
+      } catch {
+        // Campaign data not available
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to load Salesforce field data'
@@ -527,6 +881,20 @@ export function SalesforceMappingPanel() {
     ? 'complete'
     : leadSourceMappedCount > 0 ? 'partial' : 'empty'
 
+  // Campaign mapping status — eligible sources are those in google_ads or meta_ads groups
+  const campaignEligibleSources = leadSourceValues.filter(sv => {
+    const g = leadSourceMappings[sv.value]
+    return g === 'google_ads' || g === 'meta_ads'
+  })
+  const campaignMappedCount = Object.keys(campaignMappings).length
+  const campaignTotalEligible = campaignEligibleSources.length
+  const campaignsStatus: 'complete' | 'partial' | 'empty' | 'unavailable' =
+    sourcesStatus !== 'complete' && sourcesStatus !== 'partial' ? 'unavailable'
+    : availableCampaigns.length === 0 ? 'unavailable'
+    : campaignTotalEligible === 0 ? 'unavailable'
+    : campaignMappedCount >= campaignTotalEligible ? 'complete'
+    : campaignMappedCount > 0 ? 'partial' : 'empty'
+
   // ---------------------------------------------------------------------------
   // Helpers
   // ---------------------------------------------------------------------------
@@ -618,6 +986,29 @@ export function SalesforceMappingPanel() {
       setTimeout(() => setSectionSuccess(null), 3000)
     } catch (err) {
       setSectionError(err instanceof Error ? err.message : 'Failed to save lead source mappings')
+    } finally {
+      setSavingSection(null)
+    }
+  }
+
+  const handleSaveCampaigns = async () => {
+    setSavingSection('campaigns')
+    setSectionError(null)
+    try {
+      const payload = Object.entries(campaignMappings).flatMap(([sourceValue, infos]) =>
+        infos.map(info => ({
+          source_value: sourceValue,
+          platform: info.platform,
+          campaign_id: info.campaign_id,
+          campaign_name: info.campaign_name,
+        }))
+      )
+      await saasApi.saveCampaignMappings(payload)
+      setInitialCampaignMappings({ ...campaignMappings })
+      setSectionSuccess('campaigns')
+      setTimeout(() => setSectionSuccess(null), 3000)
+    } catch (err) {
+      setSectionError(err instanceof Error ? err.message : 'Failed to save campaign mappings')
     } finally {
       setSavingSection(null)
     }
@@ -745,8 +1136,8 @@ export function SalesforceMappingPanel() {
   }
 
   // Completion overview
-  const totalSections = [fieldsStatus, stagesStatus, oppStagesStatus, sourcesStatus].filter(s => s !== 'unavailable').length
-  const completeSections = [fieldsStatus, stagesStatus, oppStagesStatus, sourcesStatus].filter(s => s === 'complete').length
+  const totalSections = [fieldsStatus, stagesStatus, oppStagesStatus, sourcesStatus, campaignsStatus].filter(s => s !== 'unavailable').length
+  const completeSections = [fieldsStatus, stagesStatus, oppStagesStatus, sourcesStatus, campaignsStatus].filter(s => s === 'complete').length
 
   return (
     <div className="space-y-4">
@@ -972,6 +1363,39 @@ export function SalesforceMappingPanel() {
             <Info className="w-4 h-4" />
             <span className="text-sm">Map the <span className="text-gray-300 font-medium">Lead Source</span> field above to configure channel group mappings</span>
           </div>
+        )}
+      </MappingSection>
+
+      {/* Section 5: Campaign Mapping */}
+      <MappingSection
+        icon={Megaphone}
+        iconColor="bg-gradient-to-br from-rose-500 to-pink-600"
+        title="Campaign Mapping"
+        description={campaignsStatus === 'unavailable'
+          ? 'Link lead sources to ad campaigns for spend attribution — requires lead source mapping and connected ad accounts'
+          : `Link ${campaignTotalEligible} lead sources to specific ad campaigns for spend tracking`}
+        status={campaignsStatus}
+        isOpen={openSections['campaigns']}
+        onToggle={() => toggleSection('campaigns')}
+        progress={campaignTotalEligible > 0 ? { mapped: campaignMappedCount, total: campaignTotalEligible } : undefined}
+        saving={savingSection === 'campaigns'}
+        dirty={campaignsDirty}
+        onSave={campaignTotalEligible > 0 ? handleSaveCampaigns : undefined}
+        onUndo={campaignTotalEligible > 0 ? () => setCampaignMappings({ ...initialCampaignMappings }) : undefined}
+      >
+        {campaignsStatus === 'unavailable' ? (
+          <div className="flex items-center gap-3 py-6 justify-center text-gray-500">
+            <Info className="w-4 h-4" />
+            <span className="text-sm">Complete lead source mapping and connect an ad platform to enable campaign mapping</span>
+          </div>
+        ) : (
+          <CampaignMappingPanel
+            leadSourceValues={leadSourceValues}
+            leadSourceMappings={leadSourceMappings}
+            availableCampaigns={availableCampaigns}
+            campaignMappings={campaignMappings}
+            setCampaignMappings={setCampaignMappings}
+          />
         )}
       </MappingSection>
     </div>

@@ -10,14 +10,14 @@ and agent profile queries.
 NOTE: Uses CONCURRENTLY so indexes are built without locking writes.
       Requires autocommit mode (no transaction wrapper).
 
-Revision ID: 104_ctm_perf_idx
-Revises: 103
+Revision ID: 108_ctm_perf_idx
+Revises: 107_add_synth_report_takeaways
 """
 
 from alembic import op
 
-revision = "104_ctm_perf_idx"
-down_revision = None  # standalone — safe to run on any base
+revision = "108_ctm_perf_idx"
+down_revision = "107_add_synth_report_takeaways"
 branch_labels = None
 depends_on = None
 

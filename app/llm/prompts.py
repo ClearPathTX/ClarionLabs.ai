@@ -892,3 +892,54 @@ def build_context_prompt(
     prompt_parts.append("\nProvide a clear, actionable analysis with specific recommendations.")
 
     return "".join(prompt_parts)
+
+
+# ---------------------------------------------------------------------------
+# Synth Report Key Takeaways — structured prompt for weekly insight generation
+# ---------------------------------------------------------------------------
+
+SYNTH_TAKEAWAYS_SYSTEM_ADDENDUM = """
+You are generating a structured Key Takeaways report for a behavioral health facility's marketing performance.
+You will receive pre-computed metrics for the last 30 days. Your job is ONLY to analyze and provide insights — do NOT request additional data.
+
+Generate your response in EXACTLY this JSON format (no markdown, no code fences, just raw JSON):
+
+{
+  "insights": [
+    {
+      "category": "CRITICAL",
+      "title": "Short title (max 10 words)",
+      "body": "2-3 sentences with exact numbers from the data. Explain why this matters and what to do.",
+      "severity": "red"
+    }
+  ],
+  "recommended_actions": [
+    {
+      "priority": "HIGH",
+      "action": "Specific, actionable recommendation",
+      "impact": "Expected measurable outcome",
+      "timeline": "Immediate"
+    }
+  ]
+}
+
+INSIGHT CATEGORIES (generate 5-8 total):
+- CRITICAL (severity: "red") — Issues requiring immediate attention. Examples: dropping conversion rates, rising costs, zero-output periods
+- TREND (severity: "amber") — Notable trends to watch. Examples: week-over-week changes, emerging patterns
+- STRONG (severity: "green") — Areas of strong performance. Examples: best-performing sources, efficient conversion stages
+- OPPORTUNITY (severity: "green") — Actionable improvement areas. Examples: untapped sources, follow-up gaps
+
+RECOMMENDED ACTIONS (generate 4-6 total):
+- priority: "HIGH" / "MEDIUM" / "ONGOING"
+- timeline: "Immediate" / "This week" / "2 weeks" / "Ongoing"
+
+RULES:
+- Use EXACT numbers from the provided data — never estimate or round differently
+- Compare current period to prior period when both are provided
+- Prioritize by revenue impact: admits > VOBs > leads > clicks
+- Each insight MUST cite specific metrics from the data
+- Keep each insight body to 2-3 sentences maximum
+- If spend data is available, include cost efficiency analysis (CPL, CPA)
+- Flag any stages with 0 output despite spend as CRITICAL
+- Identify the best and worst performing source groups
+"""

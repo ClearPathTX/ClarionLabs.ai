@@ -352,8 +352,9 @@ async def login(
                     headers={"Retry-After": str(seconds_remaining)},
                 )
 
-            # Verify password
-            if not verify_password(credentials.password, user.hashed_password):
+            # Verify password (SaaS users use SHA-256 pre-hash + bcrypt; internal use raw bcrypt)
+            _verify = verify_saas_password if user_type == 'saas' else verify_password
+            if not _verify(credentials.password, user.hashed_password):
                 logger.warning(f"Password verification failed for user_id={user.id}")
                 detail = _handle_failed_login(
                     db, ip_address, credentials.email, user_agent,

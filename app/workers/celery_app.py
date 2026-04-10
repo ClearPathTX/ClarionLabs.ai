@@ -37,6 +37,7 @@ celery_app = Celery(
         'app.workers.meta_sync_health_tasks',
         'app.workers.learning_quality_tasks',
         'app.workers.insight_digest_tasks',
+        'app.workers.synth_takeaway_tasks',
         'app.workers.queue_depth_tasks',
         'app.workers.trial_tasks',
         'app.workers.org_data_backfill_tasks',
@@ -265,6 +266,12 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.insight_digest_tasks.generate_weekly_digests',
         'schedule': crontab(day_of_week=1, hour=7, minute=0),  # Monday 7 AM UTC
         'options': {'expires': 7200}  # 2 hour expiry
+    },
+    # Weekly synth report Key Takeaways (Monday 6 AM UTC — before digest)
+    'weekly-synth-takeaways': {
+        'task': 'app.workers.synth_takeaway_tasks.generate_synth_takeaways',
+        'schedule': crontab(day_of_week=1, hour=6, minute=0),  # Monday 6 AM UTC
+        'options': {'expires': 7200}
     },
     # =========================================================================
     # ML LEARNING QUALITY EVALUATION (Phase 6 — Task 6.1)

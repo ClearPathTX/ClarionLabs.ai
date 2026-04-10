@@ -25,6 +25,9 @@ from app.models.sqlalchemy_models import (
     OrganizationSalesforceField,
     OrganizationStageMapping,
     OrganizationLeadSourceMapping,
+    OrganizationLeadSourceCampaignMapping,
+    GoogleAdsCampaign,
+    MetaAdsCampaign,
 )
 from app.core.saas_security import get_current_saas_user
 from app.constants.salesforce_mapping import (
@@ -976,3 +979,137 @@ async def delete_lead_source_group(
 
     logger.info(f"[SF-MAPPING] Deleted custom group '{group_name}' ({deleted} mappings) for org_id={org_id}")
     return {"status": "ok", "deleted_mappings": deleted}
+
+
+# ---------------------------------------------------------------------------
+# Lead Source → Campaign Mapping
+# ---------------------------------------------------------------------------
+
+class CampaignMappingItem(BaseModel):
+    source_value: str
+    platform: str           # "google_ads" or "meta_ads"
+    campaign_id: str
+    campaign_name: str
+
+
+class SaveCampaignMappingsRequest(BaseModel):
+    mappings: List[CampaignMappingItem]
+
+
+@router.get("/campaign-mappings")
+async def get_campaign_mappings(
+    user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """Load existing lead source → campaign mappings for the org."""
+    org_id = _get_user_org_id(user.id, db)
+    mappings = db.query(OrganizationLeadSourceCampaignMapping).filter(
+        OrganizationLeadSourceCampaignMapping.organization_id == org_id,
+    ).all()
+    return {
+        "mappings": [
+            {
+                "id": m.id,
+                "source_value": m.source_value,
+                "platform": m.platform,
+                "campaign_id": m.campaign_id,
+                "campaign_name": m.campaign_name,
+            }
+            for m in mappings
+        ]
+    }
+
+
+@router.post("/campaign-mappings")
+async def save_campaign_mappings(
+    request: SaveCampaignMappingsRequest,
+    user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """Save/replace lead source → campaign mappings for the org."""
+    org_id = _get_user_org_id(user.id, db)
+
+    # Delete existing campaign mappings for this org
+    db.query(OrganizationLeadSourceCampaignMapping).filter(
+        OrganizationLeadSourceCampaignMapping.organization_id == org_id,
+    ).delete()
+
+    # Create new mappings
+    for item in request.mappings:
+        if item.platform not in ("google_ads", "meta_ads"):
+            raise HTTPException(status_code=400, detail=f"Invalid platform: {item.platform}")
+        mapping = OrganizationLeadSourceCampaignMapping(
+            organization_id=org_id,
+            source_value=item.source_value,
+            platform=item.platform,
+            campaign_id=item.campaign_id,
+            campaign_name=item.campaign_name,
+        )
+        db.add(mapping)
+
+    db.commit()
+    logger.info(f"[SF-MAPPING] Saved {len(request.mappings)} campaign mappings for org {org_id}")
+    return {"status": "ok", "count": len(request.mappings)}
+
+
+@router.get("/available-campaigns")
+async def get_available_campaigns(
+    user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """List all Google Ads + Meta Ads campaigns for this org with 30-day spend."""
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import func
+    from app.models.sqlalchemy_models import CampaignPerformance, MetaAdsInsightsDaily
+
+    org_id = _get_user_org_id(user.id, db)
+    thirty_days_ago = datetime.now(timezone.utc) - timedelta(days=30)
+
+    campaigns = []
+
+    # Google Ads campaigns + 30-day spend
+    google_campaigns = db.query(GoogleAdsCampaign).filter(
+        GoogleAdsCampaign.organization_id == org_id,
+    ).all()
+    # Batch fetch spend
+    g_spend_rows = db.query(
+        CampaignPerformance.campaign_id,
+        func.sum(CampaignPerformance.cost_micros).label("spend_micros"),
+    ).filter(
+        CampaignPerformance.organization_id == org_id,
+        CampaignPerformance.date >= thirty_days_ago,
+    ).group_by(CampaignPerformance.campaign_id).all()
+    g_spend = {r.campaign_id: round(float(r.spend_micros or 0) / 1e6, 2) for r in g_spend_rows}
+
+    for c in google_campaigns:
+        campaigns.append({
+            "campaign_id": str(c.campaign_id),
+            "campaign_name": c.campaign_name or f"Campaign {c.campaign_id}",
+            "platform": "google_ads",
+            "status": c.campaign_status,
+            "spend_30d": g_spend.get(c.campaign_id, 0.0),
+        })
+
+    # Meta Ads campaigns + 30-day spend
+    meta_campaigns = db.query(MetaAdsCampaign).filter(
+        MetaAdsCampaign.organization_id == org_id,
+    ).all()
+    m_spend_rows = db.query(
+        MetaAdsInsightsDaily.campaign_id,
+        func.sum(MetaAdsInsightsDaily.spend).label("spend"),
+    ).filter(
+        MetaAdsInsightsDaily.organization_id == org_id,
+        MetaAdsInsightsDaily.date >= thirty_days_ago,
+    ).group_by(MetaAdsInsightsDaily.campaign_id).all()
+    m_spend = {r.campaign_id: round(float(r.spend or 0), 2) for r in m_spend_rows}
+
+    for c in meta_campaigns:
+        campaigns.append({
+            "campaign_id": c.campaign_id,
+            "campaign_name": c.name or f"Campaign {c.campaign_id}",
+            "platform": "meta_ads",
+            "status": c.status,
+            "spend_30d": m_spend.get(c.campaign_id, 0.0),
+        })
+
+    return {"campaigns": campaigns}

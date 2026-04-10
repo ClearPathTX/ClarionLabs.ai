@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.constants.salesforce_mapping import SYNTH_FUNNEL_STAGES, STAGE_TO_FUNNEL
 from app.models.sqlalchemy_models import (
+    OrganizationLeadSourceCampaignMapping,
     OrganizationLeadSourceMapping,
     OrganizationSalesforceLead,
     OrganizationSalesforceField,
@@ -24,11 +25,12 @@ from app.models.sqlalchemy_models import (
 class OrgSFContext:
     """Cached org context — loads all SF mapping data once per request.
 
-    Loads in 4 queries:
+    Loads in 5 queries:
     1. RLS config
     2. lead_status + opp_stage field IDs
     3. All stage mappings for org
     4. All lead source mappings for org
+    5. All lead source → campaign mappings for org
 
     Then builds lookup dicts for fast in-memory mapping.
     """
@@ -87,7 +89,6 @@ class OrgSFContext:
                 "Viable VOB": "viable_vob", "Viable_VOB": "viable_vob", "VOB Approved": "viable_vob",
                 "Pitched": "pitched", "Pending Admit": "pitched",
                 "Admitted": "admitted",
-                "Referred Out": "referred_out",
             }
         if not self.opp_value_to_funnel:
             self.opp_value_to_funnel = {
@@ -95,7 +96,6 @@ class OrgSFContext:
                 "Viable VOB": "viable_vob",
                 "Negotiation/Review": "pitched", "Proposal/Price Quote": "pitched",
                 "Closed Won": "admitted",
-                "Referred Out": "referred_out",
             }
 
         # Load ALL lead source mappings (1 query)
@@ -109,6 +109,20 @@ class OrgSFContext:
             m.group_name: {"value": m.group_name, "label": m.group_label}
             for m in source_maps
         }.values())
+
+        # Load ALL lead source → campaign mappings (1 query, many-to-many)
+        campaign_maps = db.query(OrganizationLeadSourceCampaignMapping).filter(
+            OrganizationLeadSourceCampaignMapping.organization_id == org_id,
+        ).all()
+        self.source_value_to_campaigns: Dict[str, List[Dict]] = {}
+        for m in campaign_maps:
+            if m.source_value not in self.source_value_to_campaigns:
+                self.source_value_to_campaigns[m.source_value] = []
+            self.source_value_to_campaigns[m.source_value].append({
+                "campaign_id": m.campaign_id,
+                "platform": m.platform,
+                "campaign_name": m.campaign_name,
+            })
 
     def get_source_values_for_group(self, group_name: str) -> List[str]:
         """Get raw SF lead_source values that belong to a source group."""
@@ -136,14 +150,21 @@ class OrgSFContext:
             return OrganizationSalesforceOpportunity.stage_name.in_(vals)
         return None
 
+    def get_admitted_lead_stage_values(self) -> List[str]:
+        """Get raw SF stage_status values that map to the 'admitted' funnel stage."""
+        return [sv for sv, fs in self.lead_value_to_funnel.items() if fs == "admitted"]
+
+    def get_admitted_opp_stage_values(self) -> List[str]:
+        """Get raw SF stage_name values that map to the 'admitted' funnel stage."""
+        return [sv for sv, fs in self.opp_value_to_funnel.items() if fs == "admitted"]
+
 
 def apply_cumulative_funnel(funnel: dict) -> dict:
-    """Apply cumulative funnel logic: new → pending_vob → viable_vob → pitched → admitted.
-    referred_out branches off from pending_vob."""
+    """Apply cumulative funnel logic: new → pending_vob → viable_vob → pitched → admitted."""
     raw = {k: v for k, v in funnel.items()}
     funnel["pitched"] = raw["pitched"] + raw["admitted"]
     funnel["viable_vob"] = raw["viable_vob"] + funnel["pitched"]
-    funnel["pending_vob"] = raw["pending_vob"] + funnel["viable_vob"] + raw["referred_out"]
+    funnel["pending_vob"] = raw["pending_vob"] + funnel["viable_vob"]
     return funnel
 
 
@@ -155,6 +176,6 @@ def apply_cumulative_funnel_with_amounts(counts: dict, amounts: dict):
     amounts["pitched"] = raw_a["pitched"] + raw_a["admitted"]
     counts["viable_vob"] = raw_c["viable_vob"] + counts["pitched"]
     amounts["viable_vob"] = raw_a["viable_vob"] + amounts["pitched"]
-    counts["pending_vob"] = raw_c["pending_vob"] + counts["viable_vob"] + raw_c["referred_out"]
-    amounts["pending_vob"] = raw_a["pending_vob"] + amounts["viable_vob"] + raw_a["referred_out"]
+    counts["pending_vob"] = raw_c["pending_vob"] + counts["viable_vob"]
+    amounts["pending_vob"] = raw_a["pending_vob"] + amounts["viable_vob"]
     return counts, amounts
