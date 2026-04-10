@@ -32,6 +32,7 @@ a2wsgi==1.10.6
 python-Levenshtein==0.26.1
 rapidfuzz==3.10.1
 Pillow==10.4.0
+pillow-heif==0.21.0
 openai==1.58.1
 boto3==1.35.0
 reportlab==4.2.5

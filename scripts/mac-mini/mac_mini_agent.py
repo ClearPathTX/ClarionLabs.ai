@@ -265,7 +265,11 @@ def download_image(url: str) -> tuple:
         }
         ext = ext_map.get(content_type, ".jpg")
 
-        tmp = tempfile.NamedTemporaryFile(suffix=ext, delete=False, dir="/tmp")
+        # Use ~/Downloads instead of /tmp — macOS sandboxing prevents
+        # Messages.app from accessing files in /tmp (error 25)
+        download_dir = os.path.expanduser("~/Downloads/clarion_media")
+        os.makedirs(download_dir, exist_ok=True)
+        tmp = tempfile.NamedTemporaryFile(suffix=ext, delete=False, dir=download_dir)
         for chunk in resp.iter_content(chunk_size=8192):
             tmp.write(chunk)
         tmp.close()
@@ -281,6 +285,10 @@ def send_image_via_applescript(phone_number: str, image_path: str) -> tuple:
     """
     Send an image attachment via iMessage using inline AppleScript.
 
+    macOS sandboxing requires the file to be inside Messages.app's container
+    (~/Library/Containers/com.apple.MobileSMS/Data/tmp/) or Messages.app
+    will silently fail with error 25.
+
     Args:
         phone_number: Recipient phone number
         image_path: Local path to the image file
@@ -288,20 +296,35 @@ def send_image_via_applescript(phone_number: str, image_path: str) -> tuple:
     Returns:
         (success: bool, error: str or None)
     """
-    script = f'''
-    tell application "Messages"
-        set targetService to 1st account whose service type = iMessage
-        set targetBuddy to participant "{phone_number}" of targetService
-        send POSIX file "{image_path}" to targetBuddy
-    end tell
-    '''
     try:
+        # Copy image into Messages.app sandbox container so it can access it
+        messages_tmp = os.path.expanduser(
+            "~/Library/Containers/com.apple.MobileSMS/Data/tmp"
+        )
+        os.makedirs(messages_tmp, exist_ok=True)
+
+        filename = os.path.basename(image_path)
+        sandbox_path = os.path.join(messages_tmp, filename)
+        import shutil
+        shutil.copy2(image_path, sandbox_path)
+
+        script = f'''
+        tell application "Messages"
+            set targetService to 1st account whose service type = iMessage
+            set targetBuddy to participant "{phone_number}" of targetService
+            send POSIX file "{sandbox_path}" to targetBuddy
+        end tell
+        '''
         result = subprocess.run(
             ["osascript", "-e", script],
             capture_output=True,
             text=True,
             timeout=30,
         )
+
+        # DO NOT delete sandbox_path immediately — Messages.app needs time
+        # to read and copy the file into its own Attachments folder.
+        # Files are small and in a tmp dir; macOS will clean them up eventually.
 
         if result.returncode == 0:
             return True, None
@@ -346,9 +369,37 @@ def api_request(config: dict, method: str, path: str, json_data=None):
 
 # --- Main loop steps ---
 
+def convert_heic_to_jpeg(filepath: str) -> str:
+    """
+    Convert HEIC/HEIF image to JPEG using macOS sips.
+    Returns path to the JPEG file, or original path if not HEIC.
+    """
+    if not filepath.lower().endswith((".heic", ".heif")):
+        return filepath
+
+    jpeg_path = filepath.rsplit(".", 1)[0] + ".jpg"
+    try:
+        result = subprocess.run(
+            ["sips", "-s", "format", "jpeg", filepath, "--out", jpeg_path],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if result.returncode == 0 and os.path.exists(jpeg_path):
+            logger.info(f"Converted HEIC to JPEG: {jpeg_path}")
+            return jpeg_path
+        else:
+            logger.warning(f"HEIC conversion failed: {result.stderr}")
+            return filepath
+    except Exception as e:
+        logger.warning(f"HEIC conversion error: {e}")
+        return filepath
+
+
 def upload_inbound_image(config: dict, filepath: str) -> str:
     """
     Upload an inbound image attachment to the backend.
+    Converts HEIC to JPEG first (browsers can't display HEIC).
 
     Returns:
         The media_url from the backend, or empty string on failure.
@@ -357,19 +408,30 @@ def upload_inbound_image(config: dict, filepath: str) -> str:
     headers = {"X-Device-Key": config["device_key"]}
 
     try:
-        import mimetypes
-        mime_type = mimetypes.guess_type(filepath)[0] or "image/jpeg"
+        # Convert HEIC to JPEG for browser compatibility
+        upload_path = convert_heic_to_jpeg(filepath)
 
-        with open(filepath, "rb") as f:
+        import mimetypes
+        mime_type = mimetypes.guess_type(upload_path)[0] or "image/jpeg"
+
+        with open(upload_path, "rb") as f:
             resp = requests.post(
                 url,
                 headers=headers,
-                files={"file": (os.path.basename(filepath), f, mime_type)},
+                files={"file": (os.path.basename(upload_path), f, mime_type)},
                 timeout=30,
             )
         resp.raise_for_status()
         data = resp.json()
         logger.info(f"Uploaded inbound image: {filepath} -> {data.get('s3_key', '?')}")
+
+        # Clean up converted file if different from original
+        if upload_path != filepath:
+            try:
+                os.unlink(upload_path)
+            except OSError:
+                pass
+
         return data.get("media_url", "")
     except Exception as e:
         logger.error(f"Failed to upload inbound image {filepath}: {e}")
@@ -439,21 +501,31 @@ def step_process_outbound(config: dict):
 
         logger.info(f"Sending message {message_id} to {phone}" + (" [+image]" if media_url else ""))
 
-        # Send text content first
-        success, error = send_via_applescript(config["applescript_path"], phone, content)
+        # Send text content (skip if empty — image-only message)
+        success = True
+        error = None
+        if content.strip():
+            success, error = send_via_applescript(config["applescript_path"], phone, content)
 
-        # If text succeeded and there's an image, send the image too
+        # Send image attachment if present
         image_path = None
         if success and media_url:
             image_path, dl_error = download_image(media_url)
             if image_path:
                 img_success, img_error = send_image_via_applescript(phone, image_path)
                 if not img_success:
+                    # If this was image-only, report as failure
+                    if not content.strip():
+                        success = False
+                        error = img_error
                     logger.warning(f"Image send failed for {message_id}: {img_error}")
-                    # Text was sent, so still report success but log image failure
                 else:
                     logger.info(f"Image sent successfully for message {message_id}")
             else:
+                # Image download failed
+                if not content.strip():
+                    success = False
+                    error = dl_error
                 logger.warning(f"Image download failed for {message_id}: {dl_error}")
 
         # Clean up temp image file

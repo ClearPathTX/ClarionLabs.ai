@@ -38,6 +38,7 @@ import { AdminSyncDashboard } from './pages/AdminSyncDashboard'
 import { MessengerInbox } from './pages/MessengerInbox'
 import { LiveCallCoach } from './pages/LiveCallCoach'
 import { CTMDashboard } from './pages/CTMDashboard'
+import { CTMAgentProfile } from './pages/CTMAgentProfile'
 import { SynthReport } from './pages/SynthReport'
 import { CtmPhoneWidget } from './components/CtmPhoneWidget'
 import { HelpWidget } from './components/saas/HelpWidget'
@@ -160,6 +161,7 @@ function App() {
         <Route path="/media-generator" element={<ProtectedRoute><RepGuard><ErrorBoundary><MediaGenerator /></ErrorBoundary></RepGuard></ProtectedRoute>} />
         <Route path="/meta-dashboard" element={<ProtectedRoute><RepGuard><MetaDashboard /></RepGuard></ProtectedRoute>} />
         <Route path="/ctm-dashboard" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><CTMDashboard /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/ctm-dashboard/agent/:agentName" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><CTMAgentProfile /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* B.E.N. - accessible to reps (but still requires auth) */}
         <Route path="/ben" element={<ProtectedRoute><MediaGeneratorGuard><BEN /></MediaGeneratorGuard></ProtectedRoute>} />
@@ -214,6 +216,7 @@ function App() {
         <Route path="/saas/meta" element={<SaaSProtectedRoute><SaaSMetaDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/sync" element={<SaaSProtectedRoute><SaaSSyncDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/ctm-dashboard" element={<SaaSProtectedRoute><CTMDashboard /></SaaSProtectedRoute>} />
+        <Route path="/saas/ctm-dashboard/agent/:agentName" element={<SaaSProtectedRoute><CTMAgentProfile /></SaaSProtectedRoute>} />
         <Route path="/saas/synth-report" element={<SaaSProtectedRoute><SynthReport /></SaaSProtectedRoute>} />
         <Route path="/saas/team" element={<Navigate to="/saas/settings?tab=team" replace />} />
         <Route path="/saas/usage" element={<SaaSProtectedRoute><SaaSUsageDashboard /></SaaSProtectedRoute>} />

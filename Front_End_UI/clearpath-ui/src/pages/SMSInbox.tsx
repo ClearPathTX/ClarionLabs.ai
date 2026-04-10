@@ -361,7 +361,7 @@ export const SMSInbox = () => {
       }
 
       const body: { content: string; media_url?: string } = {
-        content: newMessage.trim() || (pendingImage ? '📷 Image' : ''),
+        content: newMessage.trim(),
       }
       if (mediaUrl) body.media_url = mediaUrl
 
@@ -854,11 +854,22 @@ export const SMSInbox = () => {
                               src={msg.media_url}
                               alt="Attachment"
                               className="max-w-full max-h-48 rounded-lg object-cover cursor-pointer hover:opacity-90 transition-opacity"
-                              onError={(e) => { (e.target as HTMLImageElement).style.display = 'none' }}
+                              onError={(e) => {
+                                const img = e.target as HTMLImageElement
+                                img.style.display = 'none'
+                                const fallback = img.parentElement?.querySelector('.image-error-fallback')
+                                if (fallback) (fallback as HTMLElement).style.display = 'flex'
+                              }}
                             />
+                            <div className="image-error-fallback hidden items-center gap-2 px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-xs">
+                              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                              <span>Image failed to load</span>
+                            </div>
                           </a>
                         )}
-                        <p className="text-sm whitespace-pre-wrap">{msg.content}</p>
+                        {msg.content.trim() && (
+                          <p className="text-sm whitespace-pre-wrap">{msg.content}</p>
+                        )}
                         <div className={`flex items-center gap-2 mt-1 ${
                           msg.direction === 'outbound' ? 'justify-end' : 'justify-start'
                         }`}>

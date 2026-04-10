@@ -1387,7 +1387,10 @@ export const BEN = () => {
             zip_code: formData.zip_code || undefined,
           }),
         })
-        if (!patientRes.ok) throw new Error('Failed to create patient')
+        if (!patientRes.ok) {
+          const errData = await patientRes.json().catch(() => ({}))
+          throw new Error(errData.detail || 'Failed to create patient')
+        }
         const patient = await patientRes.json()
 
         // Step 2: Create policy

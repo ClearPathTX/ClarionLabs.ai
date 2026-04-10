@@ -261,6 +261,11 @@ class DialerRedisStore:
             else:
                 mapping[field] = str(value)
         if mapping:
+            # DEBUG: trace who writes 'stopped' for rep 33
+            if rep_id == 33 and mapping.get("status") == "stopped":
+                import traceback
+                print(f"[DEBUG-33] WRITING stopped to Redis! caller stack:", flush=True)
+                traceback.print_stack()
             self.client.hset(_session_key(rep_id, "state"), mapping=mapping)
 
     def increment_counter(self, rep_id: int, field: str) -> int:

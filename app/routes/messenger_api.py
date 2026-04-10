@@ -284,7 +284,7 @@ async def send_message(
         lead_id=lead_id,
         organization_id=ctx.org_id,
         direction='outbound',
-        content=message.content,
+        content=message.content.strip(),
         media_url=message.media_url,
         status='pending',
         to_phone=lead.phone_number,
@@ -631,7 +631,7 @@ async def list_leads_for_messaging(
 @router.post("/send-direct")
 async def send_direct_message(
     phone_number: str = Query(..., description="Phone number to send to"),
-    content: str = Query(..., description="Message content"),
+    content: Optional[str] = Query("", description="Message content"),
     media_url: Optional[str] = Query(None, description="Optional media URL"),
     facility_name: Optional[str] = Query("Test", description="Facility name for the lead"),
     full_name: Optional[str] = Query("Test Contact", description="Full name for the lead"),
@@ -644,6 +644,10 @@ async def send_direct_message(
     """
     import re
     import traceback
+
+    content_clean = (content or "").strip()
+    if not content_clean and not media_url:
+        raise HTTPException(status_code=400, detail="Message must have content or a media attachment")
 
     try:
         # Normalize phone
@@ -691,7 +695,7 @@ async def send_direct_message(
             lead_id=lead.id,
             organization_id=ctx.org_id,
             direction='outbound',
-            content=content,
+            content=content_clean,
             media_url=media_url,
             status='pending',
             to_phone=phone_clean,
@@ -780,6 +784,24 @@ async def upload_image(
     ext = file.filename.rsplit(".", 1)[-1].lower() if file.filename and "." in file.filename else "jpg"
     if ext not in ("jpg", "jpeg", "png", "gif", "webp", "heic"):
         ext = "jpg"
+    content_type = file.content_type
+
+    # Convert HEIC/HEIF to JPEG — browsers cannot display HEIC
+    if ext in ("heic", "heif") or content_type in ("image/heic", "image/heif"):
+        try:
+            from pillow_heif import register_heif_opener
+            register_heif_opener()
+            from PIL import Image
+            import io
+            img = Image.open(io.BytesIO(contents))
+            buf = io.BytesIO()
+            img.convert("RGB").save(buf, format="JPEG", quality=90)
+            contents = buf.getvalue()
+            ext = "jpg"
+            content_type = "image/jpeg"
+            logger.info(f"Converted HEIC to JPEG ({len(contents)} bytes)")
+        except Exception as e:
+            logger.warning(f"HEIC conversion failed, storing as-is: {e}")
 
     file_key = f"{S3_SMS_MEDIA_PREFIX}/{ctx.org_id}/{uuid.uuid4().hex}.{ext}"
 
@@ -791,7 +813,7 @@ async def upload_image(
             Bucket=S3_META_ADS_BUCKET,
             Key=file_key,
             Body=contents,
-            ContentType=file.content_type,
+            ContentType=content_type,
         )
 
         logger.info(f"Uploaded SMS image: {file_key} ({len(contents)} bytes)")
@@ -803,7 +825,7 @@ async def upload_image(
             "media_url": f"s3:{file_key}",
             "s3_key": file_key,
             "size_bytes": len(contents),
-            "content_type": file.content_type,
+            "content_type": content_type,
         }
 
     except Exception as e:

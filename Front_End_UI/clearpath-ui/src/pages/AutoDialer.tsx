@@ -590,6 +590,8 @@ export const AutoDialer = () => {
   const adminWsRef = useRef<WebSocket | null>(null)
   const repWsRef = useRef<WebSocket | null>(null)
   const wsReconnectAttempts = useRef(0)
+  const wsIntentionalClose = useRef(false)
+  const wsReconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const isTabVisibleRef = useRef(!document.hidden)
 
   // Admin Tab State (rep_admin only)
@@ -655,6 +657,7 @@ export const AutoDialer = () => {
   // Stall detection — tracks if dialer stopped unexpectedly
   const [dialerStalled, setDialerStalled] = useState(false)
   const prevDialerStatusRef = useRef<string | null>(null)
+  const intentionalStopRef = useRef(false)
 
   // Salesforce integration state
   const [salesforceStatuses, setSalesforceStatuses] = useState<Array<{value: string; label: string}>>([])
@@ -1049,6 +1052,10 @@ export const AutoDialer = () => {
   }
 
   const handleStop = async () => {
+    // Mark as intentional so stall detection doesn't show "connection lost"
+    intentionalStopRef.current = true
+    // Disconnect WS before state change to avoid "closed before established" error
+    disconnectRepWebSocket()
     // Optimistic update
     setDialerState(prev => prev ? { ...prev, status: 'stopped' as any, is_paused: false } : prev)
     try {
@@ -1829,11 +1836,12 @@ export const AutoDialer = () => {
 
   // Connect to rep WebSocket for real-time call notifications
   const connectRepWebSocket = () => {
-    // Don't reconnect if already connected
-    if (repWsRef.current && repWsRef.current.readyState === WebSocket.OPEN) {
+    // Don't reconnect if already connected or connecting
+    if (repWsRef.current && (repWsRef.current.readyState === WebSocket.OPEN || repWsRef.current.readyState === WebSocket.CONNECTING)) {
       return
     }
 
+    wsIntentionalClose.current = false
     const token = authApi.getToken()
     if (!token) return
 
@@ -1841,6 +1849,9 @@ export const AutoDialer = () => {
 
     try {
       const ws = new WebSocket(wsUrl)
+      // Assign ref immediately so disconnect can find it, and so stale
+      // onclose handlers from a previous socket can detect they are outdated.
+      repWsRef.current = ws
 
       ws.onopen = () => {
         console.log('Rep WebSocket connected for call notifications')
@@ -1943,30 +1954,43 @@ export const AutoDialer = () => {
       }
 
       ws.onclose = () => {
+        // Ignore close events from stale sockets that were replaced by a newer connection.
+        // Without this guard, a stale onclose can null repWsRef (clobbering the new socket)
+        // and trigger an infinite reconnect loop because wsIntentionalClose was already
+        // reset to false by the newer connectRepWebSocket() call.
+        if (repWsRef.current !== ws) {
+          console.log('Rep WebSocket closed (stale socket, ignoring)')
+          return
+        }
         console.log('Rep WebSocket disconnected')
         repWsRef.current = null
-        // Reconnect with exponential backoff if dialer is running or paused
-        // (paused state still needs WS for call_transferred events)
-        if (dialerState?.status === 'running' || dialerState?.status === 'paused') {
+        // Only auto-reconnect if this was an unexpected close (not user clicking Stop)
+        if (!wsIntentionalClose.current) {
           const delay = Math.min(3000 * Math.pow(2, wsReconnectAttempts.current), 60000)
           wsReconnectAttempts.current += 1
           console.log(`Rep WebSocket reconnecting in ${delay}ms (attempt ${wsReconnectAttempts.current})`)
-          setTimeout(connectRepWebSocket, delay)
+          wsReconnectTimer.current = setTimeout(connectRepWebSocket, delay)
         }
       }
 
       ws.onerror = (err) => {
+        // Suppress error logging for stale sockets
+        if (repWsRef.current !== ws) return
         console.error('Rep WebSocket error:', err)
       }
-
-      repWsRef.current = ws
     } catch (err) {
       console.error('Failed to connect rep WebSocket:', err)
     }
   }
 
-  // Disconnect rep WebSocket
+  // Disconnect rep WebSocket (intentional — suppress auto-reconnect)
   const disconnectRepWebSocket = () => {
+    wsIntentionalClose.current = true
+    // Cancel any pending reconnect timer from a previous close
+    if (wsReconnectTimer.current) {
+      clearTimeout(wsReconnectTimer.current)
+      wsReconnectTimer.current = null
+    }
     if (repWsRef.current) {
       repWsRef.current.close()
       repWsRef.current = null
@@ -1974,20 +1998,24 @@ export const AutoDialer = () => {
   }
 
   // Connect/disconnect rep WebSocket based on dialer status
-  // Keep WS connected during 'paused' state too — the claim modal auto-pauses
-  // the dialer, but we still need WS for call_transferred events
+  // Both 'running' and 'paused' need WS (claim modal auto-pauses but still
+  // needs call_transferred events). Only disconnect when fully stopped.
+  // IMPORTANT: Don't include dialerState?.status as the sole dependency —
+  // pause↔resume transitions would tear down and recreate the WS, causing
+  // "closed before connection established" errors on rapid toggling.
+  const wsNeeded = dialerState?.status === 'running' || dialerState?.status === 'paused'
   useEffect(() => {
-    if (dialerState?.status === 'running' || dialerState?.status === 'paused') {
+    if (wsNeeded) {
       connectRepWebSocket()
     } else {
       disconnectRepWebSocket()
     }
 
-    // Cleanup on unmount
+    // Cleanup on unmount only
     return () => {
       disconnectRepWebSocket()
     }
-  }, [dialerState?.status])
+  }, [wsNeeded])
 
   // Fetch current user on mount to determine role
   useEffect(() => {
@@ -2019,12 +2047,18 @@ export const AutoDialer = () => {
     const currentStatus = dialerState?.status
     const prevStatus = prevDialerStatusRef.current
     if (prevStatus === 'running' && currentStatus === 'stopped') {
-      // Dialer stopped unexpectedly (likely a stall detected by backend heartbeat)
-      setDialerStalled(true)
-      addActivity('Dialer connection lost — click Start to resume', 'failed')
+      if (intentionalStopRef.current) {
+        // User clicked Stop — this is expected, not a stall
+        intentionalStopRef.current = false
+      } else {
+        // Dialer stopped unexpectedly (likely a stall detected by backend heartbeat)
+        setDialerStalled(true)
+        addActivity('Dialer connection lost — click Start to resume', 'failed')
+      }
     }
     if (currentStatus === 'running') {
       setDialerStalled(false)
+      intentionalStopRef.current = false
     }
     prevDialerStatusRef.current = currentStatus || null
   }, [dialerState?.status])

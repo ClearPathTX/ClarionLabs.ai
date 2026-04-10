@@ -141,6 +141,110 @@ export interface LikelihoodBucket {
   count: number
 }
 
+export interface AgentProfileKPIs {
+  total_calls: number
+  answered_calls: number
+  missed_calls: number
+  qualified_calls: number
+  unique_callers: number
+  first_calls: number
+  answer_rate: number
+  miss_rate: number
+  qualification_rate: number
+  avg_duration_seconds: number
+  avg_talk_time_seconds: number
+  avg_ring_time_seconds: number
+  avg_likelihood: number
+  total_duration: number
+  total_talk_time: number
+  total_ring_time: number
+  date_range: { start: string; end: string }
+}
+
+export interface AgentStatusBreakdown {
+  status: string
+  count: number
+}
+
+export interface AgentOutcome {
+  outcome: string
+  count: number
+}
+
+export interface AgentKeyword {
+  keyword: string
+  call_count: number
+  avg_duration: number
+}
+
+export interface AgentSource {
+  source: string
+  call_count: number
+  avg_duration: number
+}
+
+export interface AgentGeo {
+  state: string
+  call_count: number
+  percentage: number
+}
+
+export interface HeatmapCell {
+  dow: number
+  hour: number
+  count: number
+}
+
+export interface HourlyBucket {
+  hour: number
+  count: number
+}
+
+export interface AgentRecentCall {
+  call_id: number
+  call_datetime: string | null
+  call_status: string | null
+  call_duration_seconds: number | null
+  talk_time: number | null
+  ring_time: number | null
+  call_outcome: string | null
+  tracking_source: string | null
+  keyword: string | null
+  state: string | null
+  is_first_call: boolean | null
+  likelihood: number | null
+  recording_url: string | null
+}
+
+export interface AgentProfile {
+  agent_name: string
+  kpis: AgentProfileKPIs
+  daily_trend: VolumeTrendPoint[]
+  status_breakdown: AgentStatusBreakdown[]
+  outcomes: AgentOutcome[]
+  top_keywords: AgentKeyword[]
+  top_sources: AgentSource[]
+  geo: AgentGeo[]
+  hourly_heatmap: HeatmapCell[]
+  hourly_distribution: HourlyBucket[]
+  likelihood_distribution: LikelihoodBucket[]
+  recent_calls: AgentRecentCall[]
+}
+
+export interface CTMAllResponse {
+  kpis: CTMKPIs
+  volume_trend: VolumeTrendPoint[]
+  call_status: CallStatusBreakdown[]
+  tracking_sources: TrackingSource[]
+  tracking_numbers: TrackingNumber[]
+  top_keywords: TopKeyword[]
+  agents: AgentPerformance[]
+  geo: GeoState[]
+  attribution: Attribution
+  first_call: FirstCallAnalysis
+  likelihood: LikelihoodBucket[]
+}
+
 export interface CTMApiOptions {
   days?: number
   startDate?: string
@@ -252,5 +356,13 @@ export const ctmDashboardApi = {
 
   async getLikelihood(options: CTMApiOptions = {}): Promise<LikelihoodBucket[]> {
     return ctmFetch(`likelihood${buildParams(options)}`)
+  },
+
+  async getAll(options: CTMApiOptions = {}): Promise<CTMAllResponse> {
+    return ctmFetch(`all${buildParams(options)}`)
+  },
+
+  async getAgentProfile(agentName: string, options: CTMApiOptions = {}): Promise<AgentProfile> {
+    return ctmFetch(`agents/${encodeURIComponent(agentName)}${buildParams(options)}`)
   },
 }

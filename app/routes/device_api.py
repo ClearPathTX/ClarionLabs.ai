@@ -53,7 +53,7 @@ def verify_device_key(x_device_key: str = Header(...)):
 
 class InboundMessage(BaseModel):
     phone_number: str
-    text: str
+    text: str = ""  # Empty for image-only messages
     apple_timestamp: int  # nanoseconds since 2001-01-01
     rowid: int
     media_url: Optional[str] = None  # S3 presigned URL for image attachment
@@ -231,8 +231,8 @@ def receive_inbound_messages(
 
         for msg in payload.messages:
             phone_clean = _normalize_phone(msg.phone_number)
-            content = msg.text
-            if not phone_clean or not content:
+            content = msg.text or ""
+            if not phone_clean or (not content and not msg.media_url):
                 continue
 
             # Convert Apple timestamp to datetime
@@ -304,11 +304,12 @@ def receive_inbound_messages(
             db.add(new_message)
             received += 1
 
+            display_content = content if content else "[Image attachment]"
             new_inbound_info.append({
                 "lead_id": lead.id,
                 "lead_name": getattr(lead, "full_name", None) or "Unknown",
                 "lead_phone": phone_clean,
-                "content": content,
+                "content": display_content,
                 "device_phone": device_phone or f"device-{device_id}",
                 "device_id": device_id,
             })
@@ -377,11 +378,13 @@ def get_outbound_queue(
                 if msg.media_url:
                     from app.services.s3_meta_media import resolve_media_url
                     resolved_url = resolve_media_url(msg.media_url)
+                    if not resolved_url:
+                        logger.warning(f"Failed to resolve media_url for message {msg.id}: {msg.media_url}")
 
                 results.append(OutboundMessage(
                     message_id=msg.id,
                     phone_number=phone,
-                    content=msg.content,
+                    content=msg.content or "",
                     media_url=resolved_url,
                 ))
 
@@ -670,6 +673,7 @@ async def upload_inbound_image(
 
     The agent reads image attachments from chat.db and uploads them here
     so they can be stored in S3 and displayed in the SMS inbox.
+    HEIC/HEIF images are converted to JPEG server-side since browsers can't display them.
     """
     if file.content_type not in ALLOWED_IMAGE_TYPES:
         raise HTTPException(
@@ -684,6 +688,24 @@ async def upload_inbound_image(
     ext = file.filename.rsplit(".", 1)[-1].lower() if file.filename and "." in file.filename else "jpg"
     if ext not in ("jpg", "jpeg", "png", "gif", "webp", "heic"):
         ext = "jpg"
+    content_type = file.content_type
+
+    # Convert HEIC/HEIF to JPEG — browsers cannot display HEIC
+    if ext in ("heic", "heif") or content_type in ("image/heic", "image/heif"):
+        try:
+            from pillow_heif import register_heif_opener
+            register_heif_opener()
+            from PIL import Image
+            import io
+            img = Image.open(io.BytesIO(contents))
+            buf = io.BytesIO()
+            img.convert("RGB").save(buf, format="JPEG", quality=90)
+            contents = buf.getvalue()
+            ext = "jpg"
+            content_type = "image/jpeg"
+            logger.info(f"Converted HEIC to JPEG ({len(contents)} bytes)")
+        except Exception as e:
+            logger.warning(f"HEIC conversion failed, storing as-is: {e}")
 
     file_key = f"sms-media/inbound/{uuid.uuid4().hex}.{ext}"
 
@@ -695,7 +717,7 @@ async def upload_inbound_image(
             Bucket=S3_META_ADS_BUCKET,
             Key=file_key,
             Body=contents,
-            ContentType=file.content_type,
+            ContentType=content_type,
         )
 
         logger.info(f"Uploaded inbound image: {file_key} ({len(contents)} bytes)")
