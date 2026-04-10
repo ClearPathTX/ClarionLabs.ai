@@ -1868,6 +1868,30 @@ class SaaSApiService {
     if (!response.ok) throw new Error('Failed to delete lead source group')
     return response.json()
   }
+
+  // Campaign mappings
+  async getCampaignMappings(): Promise<{ mappings: Array<{ id: number; source_value: string; platform: string; campaign_id: string; campaign_name: string }> }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/salesforce-mapping/campaign-mappings`)
+    if (!response.ok) throw new Error('Failed to fetch campaign mappings')
+    return response.json()
+  }
+
+  async saveCampaignMappings(
+    mappings: Array<{ source_value: string; platform: string; campaign_id: string; campaign_name: string }>
+  ): Promise<{ status: string; count: number }> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/salesforce-mapping/campaign-mappings`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mappings }) }
+    )
+    if (!response.ok) throw new Error('Failed to save campaign mappings')
+    return response.json()
+  }
+
+  async getAvailableCampaigns(): Promise<{ campaigns: Array<{ campaign_id: string; campaign_name: string; platform: string; status: string | null; spend_30d?: number }> }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/salesforce-mapping/available-campaigns`)
+    if (!response.ok) throw new Error('Failed to fetch available campaigns')
+    return response.json()
+  }
 }
 
 // ---------------------------------------------------------------------------

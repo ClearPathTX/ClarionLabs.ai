@@ -155,9 +155,14 @@ export interface MetaCampaignRow {
 }
 
 // --- SF Leads ---
+export interface StatusBreakdownItem {
+  status: string; count: number; funnel_stage: string
+}
+
 export interface SFFunnelStage {
   stage: string; label: string; color: string; count: number; rate: number
   amount?: number
+  status_breakdown?: StatusBreakdownItem[]
 }
 
 export interface SFConversionMetrics {
@@ -203,9 +208,17 @@ export interface SFOppStageDistResponse {
   period: { start: string; end: string }; total: number; stages: SFOppStageDistRow[]
 }
 
+export interface SourceValueRow {
+  source_value: string; total: number
+  new: number; pending_vob: number; viable_vob: number; pitched: number; admitted: number
+  spend?: number; clicks?: number; impressions?: number; cpl?: number | null; cpa?: number | null
+}
+
 export interface SourceBreakdownRow {
   group_name: string; group_label: string; total: number
   new: number; pending_vob: number; viable_vob: number; pitched: number; admitted: number
+  source_values?: SourceValueRow[]
+  spend?: number; clicks?: number; impressions?: number; cpl?: number | null; cpa?: number | null
 }
 
 export interface SourceBreakdownResponse {
@@ -228,7 +241,7 @@ export interface SFTrendResponse {
 
 export interface SFOwnerBreakdownRow {
   owner_name: string; total: number
-  new: number; pending_vob: number; referred_out: number
+  new: number; pending_vob: number
   viable_vob: number; pitched: number; admitted: number
 }
 
@@ -271,10 +284,18 @@ export interface SFOppsListResponse {
   total: number; page: number; page_size: number; opportunities: SFOppRow[]
 }
 
+export interface OppSourceValueRow {
+  source_value: string; total_count: number; total_amount: number
+  stages: Record<string, { count: number; amount: number }>
+  spend?: number; clicks?: number; impressions?: number; cpl?: number | null; cpa?: number | null
+}
+
 export interface OppSourceBreakdownRow {
   group_name: string; group_label: string
   total_count: number; total_amount: number
   stages: Record<string, { count: number; amount: number }>
+  source_values?: OppSourceValueRow[]
+  spend?: number; clicks?: number; impressions?: number; cpl?: number | null; cpa?: number | null
 }
 
 export interface OppSourceBreakdownResponse {
@@ -290,7 +311,7 @@ export interface StageAnalysisRow {
 
 export interface OwnerPerfRow {
   owner_name: string; total: number; admit_rate: number; stale_leads: number
-  new: number; pending_vob: number; referred_out: number
+  new: number; pending_vob: number
   viable_vob: number; pitched: number; admitted: number
 }
 
@@ -308,8 +329,20 @@ export interface StalenessData {
   active: number; aging: number; stale: number; dead: number; no_activity: number
 }
 
+export interface ConversionBySourceRow {
+  group_name: string; group_label: string; total: number; converted: number; conversion_rate: number
+}
+
+export interface ConversionByOwnerRow {
+  owner_name: string; total: number; converted: number; conversion_rate: number
+}
+
 export interface ConversionData {
   converted_count: number; total: number; conversion_rate: number
+  avg_days_to_convert: number | null
+  by_source: ConversionBySourceRow[]
+  by_owner: ConversionByOwnerRow[]
+  by_funnel_stage: Record<string, number>
 }
 
 export interface VelocityData {
@@ -334,6 +367,9 @@ export interface SFLeadsBatchResponse {
   conversion: ConversionData
   utm_breakdown: UTMBreakdownRow[]
   velocity: VelocityData
+  referred_out_count?: number
+  status_distribution?: { status: string; count: number }[]
+  state_breakdown?: { state: string; count: number }[]
   leads: SFLeadsListResponse
 }
 
@@ -352,7 +388,132 @@ export interface SFOppsBatchResponse {
   stage_analysis: StageAnalysisRow[]
   staleness: StalenessData
   velocity: VelocityData
+  referred_out_count?: number
+  status_distribution?: { status: string; count: number }[]
   leads: SFOppsListResponse
+}
+
+// --- Source Group Detail ---
+
+export interface SourceGroupLeadValue {
+  source_value: string; total: number
+  funnel: Record<string, number>
+  admit_rate: number
+  staleness: StalenessData
+  velocity: VelocityData
+  conversion: { total: number; converted: number; rate: number; avg_days: number | null }
+  trend: { date: string; count: number }[]
+  top_owners: { name: string; count: number }[]
+  spend?: number; clicks?: number; impressions?: number; cpl?: number | null; cpa?: number | null
+}
+
+export interface SourceGroupDetailSummary {
+  total: number
+  funnel: Record<string, number>
+  admit_rate: number
+  avg_velocity_days: number | null
+  stale_pct: number
+  converted_count: number
+  conversion_rate: number
+  total_spend?: number | null; cpl?: number | null; cpa?: number | null
+}
+
+export interface PeriodBreakdownRow {
+  period: string; week_start: string
+  cost: number; clicks: number; impressions: number; cpc: number | null
+  leads: number; click_to_lead_pct: number | null
+  vobs: number; viable_vob: number; pitched: number; admitted: number
+  lead_to_vob_pct: number; vob_to_viable_pct: number; viable_to_pitched_pct: number; pitched_to_admit_pct: number
+  cost_per_lead: number | null; cost_per_vob: number | null; cost_per_viable: number | null; cost_per_admit: number | null
+}
+
+export interface SourceGroupDetailResponse {
+  period: { start: string; end: string }
+  group_name: string; group_label: string
+  summary: SourceGroupDetailSummary
+  has_campaign_mappings?: boolean
+  period_breakdown?: PeriodBreakdownRow[]
+  source_values: SourceGroupLeadValue[]
+}
+
+export interface SourceGroupOppValue {
+  source_value: string; total_count: number; total_amount: number
+  funnel: Record<string, { count: number; amount: number }>
+  admit_rate: number
+  staleness: StalenessData
+  velocity: VelocityData
+  trend: { date: string; count: number; amount: number }[]
+  top_owners: { name: string; count: number }[]
+  spend?: number; clicks?: number; impressions?: number; cpl?: number | null; cpa?: number | null
+}
+
+export interface OppSourceGroupDetailSummary {
+  total_count: number; total_amount: number
+  funnel: Record<string, { count: number; amount: number }>
+  admit_rate: number
+  avg_velocity_days: number | null
+  stale_pct: number
+  win_rate: number
+  total_spend?: number | null; cpl?: number | null; cpa?: number | null
+}
+
+export interface OppSourceGroupDetailResponse {
+  period: { start: string; end: string }
+  group_name: string; group_label: string
+  summary: OppSourceGroupDetailSummary
+  has_campaign_mappings?: boolean
+  source_values: SourceGroupOppValue[]
+}
+
+// --- Actualized Admits ---
+
+export interface AdmitEntry {
+  id: number; name: string | null
+  lead_source: string | null; source_group: string; source_group_label: string
+  owner_name: string; admit_date: string | null; created_date: string | null
+  days_to_admit: number | null; state?: string | null; amount?: number
+}
+
+export interface AdmitsSourceRow { group_name: string; group_label: string; count: number }
+export interface AdmitsOwnerRow { owner_name: string; count: number }
+
+export interface LeadAdmitsResponse {
+  period: { start: string; end: string }
+  total_admits: number; avg_days_to_admit: number | null
+  daily_trend: { date: string; count: number }[]
+  by_source: AdmitsSourceRow[]; by_owner: AdmitsOwnerRow[]
+  admits: AdmitEntry[]
+}
+
+export interface OppAdmitsResponse {
+  period: { start: string; end: string }
+  total_admits: number; total_amount: number; avg_days_to_admit: number | null
+  daily_trend: { date: string; count: number }[]
+  by_source: AdmitsSourceRow[]; by_owner: AdmitsOwnerRow[]
+  admits: AdmitEntry[]
+}
+
+// --- Key Takeaways ---
+
+export interface TakeawayInsight {
+  category: 'CRITICAL' | 'TREND' | 'STRONG' | 'OPPORTUNITY'
+  title: string; body: string; severity: 'red' | 'amber' | 'green'
+}
+
+export interface TakeawayAction {
+  priority: 'HIGH' | 'MEDIUM' | 'ONGOING'
+  action: string; impact: string; timeline: string
+}
+
+export interface TakeawaysData {
+  id: number; generated_at: string; period_start: string; period_end: string
+  report_type: string
+  insights: TakeawayInsight[]
+  recommended_actions: TakeawayAction[]
+}
+
+export interface TakeawaysResponse {
+  takeaways: TakeawaysData | null
 }
 
 // --- Overview ---
@@ -408,6 +569,32 @@ export interface SavedView {
   id: number; report_type: string; name: string
   filters: Record<string, unknown>; is_default: boolean
   created_at: string | null; updated_at: string | null
+}
+
+// --- Stage Transitions ---
+export interface TransitionRow {
+  from_stage_status?: string; to_stage_status?: string
+  from_stage_name?: string; to_stage_name?: string
+  from_funnel_stage: string | null; to_funnel_stage: string | null
+  count: number; is_regression: boolean
+}
+
+export interface TransitionSummaryResponse {
+  period: { start: string; end: string }
+  transitions: TransitionRow[]
+  total_transitions: number
+  regressions: number
+}
+
+export interface LeadTransitionEntry {
+  from_stage_status: string | null; to_stage_status: string
+  from_status: string | null; to_status: string | null
+  transitioned_at: string | null
+}
+
+export interface LeadTransitionHistoryResponse {
+  lead_id: number
+  transitions: LeadTransitionEntry[]
 }
 
 // ===========================================================================
@@ -610,5 +797,43 @@ export const synthReportApi = {
       method: 'DELETE', headers: authHeader(),
     })
     if (!res.ok) throw new Error(`Delete view failed: ${res.status}`)
+  },
+
+  // Stage Transition endpoints
+  async getLeadTransitionSummary(opts: { startDate?: string; endDate?: string }): Promise<TransitionSummaryResponse> {
+    return get<TransitionSummaryResponse>('sf-leads/transition-summary', {
+      start_date: opts.startDate, end_date: opts.endDate,
+    })
+  },
+  async getOppTransitionSummary(opts: { startDate?: string; endDate?: string }): Promise<TransitionSummaryResponse> {
+    return get<TransitionSummaryResponse>('sf-opps/transition-summary', {
+      start_date: opts.startDate, end_date: opts.endDate,
+    })
+  },
+  async getLeadTransitions(leadId: number): Promise<LeadTransitionHistoryResponse> {
+    return get<LeadTransitionHistoryResponse>(`sf-leads/${leadId}/transitions`, {})
+  },
+  async getSFLeadsSourceGroupDetail(opts: {
+    startDate?: string; endDate?: string; groupName: string; includeAll?: boolean
+  }): Promise<SourceGroupDetailResponse> {
+    return get<SourceGroupDetailResponse>('sf-leads/source-group-detail', {
+      start_date: opts.startDate, end_date: opts.endDate, group_name: opts.groupName, include_all: opts.includeAll ? 'true' : undefined,
+    })
+  },
+  async getSFOppsSourceGroupDetail(opts: {
+    startDate?: string; endDate?: string; groupName: string; includeAll?: boolean
+  }): Promise<OppSourceGroupDetailResponse> {
+    return get<OppSourceGroupDetailResponse>('sf-opps/source-group-detail', {
+      start_date: opts.startDate, end_date: opts.endDate, group_name: opts.groupName, include_all: opts.includeAll ? 'true' : undefined,
+    })
+  },
+  async getSFLeadsAdmits(opts: { startDate?: string; endDate?: string }): Promise<LeadAdmitsResponse> {
+    return get<LeadAdmitsResponse>('sf-leads/admits', { start_date: opts.startDate, end_date: opts.endDate })
+  },
+  async getSFOppsAdmits(opts: { startDate?: string; endDate?: string }): Promise<OppAdmitsResponse> {
+    return get<OppAdmitsResponse>('sf-opps/admits', { start_date: opts.startDate, end_date: opts.endDate })
+  },
+  async getTakeaways(reportType?: string): Promise<TakeawaysResponse> {
+    return get<TakeawaysResponse>('takeaways', { report_type: reportType || undefined })
   },
 }
