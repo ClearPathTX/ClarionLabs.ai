@@ -105,9 +105,10 @@ def _normalize_phone(phone: str) -> str:
 def _send_inbound_notifications(db: Session, messages_info: list):
     """Send email + in-app notifications for new inbound messages."""
     domain = getattr(settings, "INBOUND_MESSAGE_NOTIFY_DOMAIN", "clearpathtx.com")
+    excluded_emails = {"kyleg@clearpathtx.com", "kevin@clearpathtx.com"}
     # Email is encrypted — fetch active users and filter by domain in Python
     all_active = db.query(User).filter(User.is_active == True).all()
-    recipients = [u for u in all_active if u.email and u.email.endswith(f"@{domain}")]
+    recipients = [u for u in all_active if u.email and u.email.endswith(f"@{domain}") and u.email.lower() not in excluded_emails]
     if not recipients:
         return
 
