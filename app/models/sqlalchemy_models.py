@@ -5144,6 +5144,23 @@ class GoodCallChunk(Base):
     )
 
 
+class CRMLeadNote(Base):
+    """Activity notes on CRM leads — status changes, assignments, comments, etc."""
+    __tablename__ = "crm_lead_notes"
+
+    id = Column(String, primary_key=True)
+    organization_id = Column(String(36), nullable=False)
+    lead_id = Column(Integer, nullable=False)
+    user_id = Column(Integer, nullable=True)
+    content = Column(Text, nullable=False)
+    note_type = Column(String(50), nullable=False, default="comment")
+    is_pinned = Column(Boolean, default=False)
+    parent_note_id = Column(String, nullable=True)
+    metadata_json = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
 class LeadStageTransition(Base):
     """Records stage_status transitions for SF leads — populated by a PostgreSQL trigger."""
     __tablename__ = "lead_stage_transitions"
