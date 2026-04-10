@@ -196,8 +196,28 @@ async def get_leads(
         else:
             query = query.order_by(sort_col.asc())
 
-        # Separate count query — window function blows temp_file_limit on large orgs
-        total = query.count()
+        # Count: use Postgres planner estimate for unfiltered org-only queries (fast on 1.8M+ rows).
+        # Any filter/search forces an exact count (which is fast with indexes).
+        has_filters = bool(
+            status or vob_verified is not None or admitted is not None or
+            lead_source or campaign_id or assigned_to or search or date_from or date_to
+        )
+        if has_filters:
+            total = query.count()
+        else:
+            # Estimated count via EXPLAIN — ~1ms vs multi-second COUNT(*) on millions of rows
+            from sqlalchemy import text
+            try:
+                explain_sql = text(
+                    "SELECT reltuples::BIGINT AS estimate FROM pg_class WHERE relname = 'crm_enhancement'"
+                )
+                result = db.execute(explain_sql).scalar()
+                total = int(result) if result else 0
+                # Fallback if estimate is unreliable
+                if total <= 0:
+                    total = query.count()
+            except Exception:
+                total = query.count()
 
         # Apply pagination
         offset = (page - 1) * page_size
