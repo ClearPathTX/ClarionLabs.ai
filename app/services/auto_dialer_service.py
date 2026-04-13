@@ -1784,10 +1784,36 @@ class AutoDialerService:
         await self._broadcast_status_update("rep_dialer_started")
 
         logger.info(f"Auto-dialer started{f' for rep {self._rep_id}' if self._rep_id else ''}")
+
+        # Track session event for analytics
+        if self._rep_id and self._session_db_id:
+            try:
+                from app.services.rep_analytics_service import RepAnalyticsService
+                with SessionLocal() as analytics_db:
+                    RepAnalyticsService.log_session_event(
+                        session_id=self._session_db_id,
+                        rep_id=self._rep_id,
+                        event_type='start',
+                        previous_status=None,
+                        new_status='running',
+                        previous_availability=None,
+                        new_availability=True,
+                        triggered_by='user',
+                        organization_id=self._organization_id,
+                        db=analytics_db,
+                    )
+            except Exception as e:
+                logger.error(f"Failed to log session start event: {e}")
+
         return self._state
 
     async def stop(self) -> DialerState:
         """Stop the auto-dialer completely."""
+        # Capture previous status before changing state (for analytics)
+        previous_status = self._state.status.value if self._state.status else None
+        previous_availability = not self._state.is_paused
+        session_started_at = self._state.started_at
+
         self._state.status = DialerStatus.STOPPED
         self._state.is_paused = False
         self._state.rep_available = True
@@ -1815,6 +1841,86 @@ class AutoDialerService:
         await self._broadcast_status_update("rep_dialer_stopped")
 
         logger.info(f"Auto-dialer stopped{f' for rep {self._rep_id}' if self._rep_id else ''}")
+
+        # Track session stop event for analytics
+        if self._rep_id and self._session_db_id:
+            try:
+                from app.services.rep_analytics_service import RepAnalyticsService
+                with SessionLocal() as analytics_db:
+                    RepAnalyticsService.log_session_event(
+                        session_id=self._session_db_id,
+                        rep_id=self._rep_id,
+                        event_type='stop',
+                        previous_status=previous_status,
+                        new_status='stopped',
+                        previous_availability=previous_availability,
+                        new_availability=True,
+                        triggered_by='user',
+                        organization_id=self._organization_id,
+                        db=analytics_db,
+                    )
+            except Exception as e:
+                logger.error(f"Failed to log session stop event: {e}")
+
+        # Update session time in daily stats
+        if self._rep_id and session_started_at:
+            try:
+                from app.models.sqlalchemy_models import RepDailyStatsDB, RepSessionEventDB
+                from sqlalchemy.dialects.postgresql import insert
+
+                now = datetime.utcnow()
+                session_duration = int((now - session_started_at).total_seconds())
+                stat_date = session_started_at.date()
+
+                # Calculate paused time from session events for this session
+                with SessionLocal() as analytics_db:
+                    paused_time = 0
+                    pause_events = analytics_db.query(RepSessionEventDB).filter(
+                        RepSessionEventDB.session_id == self._session_db_id,
+                        RepSessionEventDB.event_type.in_(['pause', 'resume']),
+                    ).order_by(RepSessionEventDB.event_timestamp).all()
+
+                    last_pause_at = None
+                    for evt in pause_events:
+                        # Strip timezone info to match naive UTC used throughout
+                        evt_time = evt.event_timestamp.replace(tzinfo=None) if evt.event_timestamp and evt.event_timestamp.tzinfo else evt.event_timestamp
+                        if evt.event_type == 'pause':
+                            last_pause_at = evt_time
+                        elif evt.event_type == 'resume' and last_pause_at:
+                            paused_time += int((evt_time - last_pause_at).total_seconds())
+                            last_pause_at = None
+
+                    # If currently paused when stopping, count that too
+                    if last_pause_at:
+                        paused_time += int((now - last_pause_at).total_seconds())
+
+                    available_time = session_duration - paused_time
+
+                    # UPSERT into rep_daily_stats
+                    stmt = insert(RepDailyStatsDB).values(
+                        rep_id=self._rep_id,
+                        stat_date=stat_date,
+                        total_session_time_seconds=session_duration,
+                        total_available_time_seconds=available_time,
+                        total_paused_time_seconds=paused_time,
+                        login_count=1,
+                        organization_id=self._organization_id,
+                    ).on_conflict_do_update(
+                        index_elements=['rep_id', 'stat_date'],
+                        set_={
+                            'total_session_time_seconds': RepDailyStatsDB.total_session_time_seconds + session_duration,
+                            'total_available_time_seconds': RepDailyStatsDB.total_available_time_seconds + available_time,
+                            'total_paused_time_seconds': RepDailyStatsDB.total_paused_time_seconds + paused_time,
+                            'login_count': RepDailyStatsDB.login_count + 1,
+                            'updated_at': now,
+                        }
+                    )
+                    analytics_db.execute(stmt)
+                    analytics_db.commit()
+                    logger.info(f"[SESSION-TIME] Rep {self._rep_id} session: {session_duration}s total, {available_time}s available, {paused_time}s paused")
+            except Exception as e:
+                logger.error(f"Failed to update session time: {e}")
+
         return self._state
 
     async def pause(self) -> DialerState:
@@ -1849,6 +1955,27 @@ class AutoDialerService:
         await self._broadcast_status_update("rep_dialer_paused")
 
         logger.info(f"Auto-dialer paused{f' for rep {self._rep_id}' if self._rep_id else ''}")
+
+        # Track session event for analytics
+        if self._rep_id and self._session_db_id:
+            try:
+                from app.services.rep_analytics_service import RepAnalyticsService
+                with SessionLocal() as analytics_db:
+                    RepAnalyticsService.log_session_event(
+                        session_id=self._session_db_id,
+                        rep_id=self._rep_id,
+                        event_type='pause',
+                        previous_status='running',
+                        new_status='paused',
+                        previous_availability=True,
+                        new_availability=False,
+                        triggered_by='user',
+                        organization_id=self._organization_id,
+                        db=analytics_db,
+                    )
+            except Exception as e:
+                logger.error(f"Failed to log session pause event: {e}")
+
         return self.get_state()
 
     async def resume(self) -> DialerState:
@@ -1894,6 +2021,27 @@ class AutoDialerService:
         await self._broadcast_status_update("rep_dialer_resumed")
 
         logger.info(f"Auto-dialer resumed{f' for rep {self._rep_id}' if self._rep_id else ''}")
+
+        # Track session event for analytics
+        if self._rep_id and self._session_db_id:
+            try:
+                from app.services.rep_analytics_service import RepAnalyticsService
+                with SessionLocal() as analytics_db:
+                    RepAnalyticsService.log_session_event(
+                        session_id=self._session_db_id,
+                        rep_id=self._rep_id,
+                        event_type='resume',
+                        previous_status='paused',
+                        new_status='running',
+                        previous_availability=False,
+                        new_availability=True,
+                        triggered_by='user',
+                        organization_id=self._organization_id,
+                        db=analytics_db,
+                    )
+            except Exception as e:
+                logger.error(f"Failed to log session resume event: {e}")
+
         return self.get_state()
 
     async def set_rep_available(self, available: bool) -> DialerState:

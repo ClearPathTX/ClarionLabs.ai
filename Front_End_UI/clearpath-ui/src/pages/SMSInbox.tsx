@@ -21,6 +21,7 @@ import {
   ImagePlus,
 } from 'lucide-react'
 import { ProfileButton } from '../components/ProfileButton'
+import { useToast } from '../components/ui/Toast'
 import { API_BASE_URL } from '../config'
 import { authApi } from '../services/authApi'
 
@@ -136,6 +137,7 @@ interface MessengerStats {
 
 export const SMSInbox = () => {
   const navigate = useNavigate()
+  const toast = useToast()
 
   // Core state
   const [conversations, setConversations] = useState<LeadConversation[]>([])
@@ -148,12 +150,18 @@ export const SMSInbox = () => {
   // Filter state
   const [searchTerm, setSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState<string>('all')
+  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('')
 
   // Pagination
   const [skip, setSkip] = useState(0)
   const [totalLeads, setTotalLeads] = useState(0)
   const [hasMore, setHasMore] = useState(true)
   const LEADS_PER_PAGE = 200
+
+  // Message pagination
+  const [hasOlderMessages, setHasOlderMessages] = useState(false)
+  const MESSAGES_PER_PAGE = 50
+  const shouldAutoScroll = useRef(true)
 
   // Message input
   const [newMessage, setNewMessage] = useState('')
@@ -183,14 +191,26 @@ export const SMSInbox = () => {
   const selectedLeadRef = useRef<LeadConversation | null>(null)
   useEffect(() => { selectedLeadRef.current = selectedLead }, [selectedLead])
 
+  const isPollingRef = useRef(false)
+
+  // Debounce search term for server-side search
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearchTerm(searchTerm)
+    }, 400)
+    return () => clearTimeout(timer)
+  }, [searchTerm])
+
   // Load conversations and set up polling - recreates interval when search/filter change
   useEffect(() => {
     setSkip(0)
     setHasMore(true)
+    isPollingRef.current = false
     loadConversations()
     loadStats()
 
     const interval = setInterval(() => {
+      isPollingRef.current = true
       loadConversations()
       loadStats()
       if (selectedLeadRef.current) {
@@ -199,11 +219,14 @@ export const SMSInbox = () => {
     }, 10000)
 
     return () => clearInterval(interval)
-  }, [searchTerm, statusFilter])
+  }, [debouncedSearchTerm, statusFilter])
 
-  // Scroll to bottom when messages change
+  // Scroll to bottom when messages change (skip when loading older messages)
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    if (shouldAutoScroll.current) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    }
+    shouldAutoScroll.current = true
   }, [messages])
 
   const getAuthHeaders = () => {
@@ -218,7 +241,7 @@ export const SMSInbox = () => {
   const loadConversations = async (loadMore = false) => {
     try {
       const params = new URLSearchParams()
-      if (searchTerm) params.append('search', searchTerm)
+      if (debouncedSearchTerm) params.append('search', debouncedSearchTerm)
       if (statusFilter && statusFilter !== 'all') params.append('filter_type', statusFilter)
 
       // Pagination params
@@ -226,16 +249,32 @@ export const SMSInbox = () => {
       params.append('skip', currentSkip.toString())
       params.append('limit', LEADS_PER_PAGE.toString())
 
+      // Use stable sort during polling to avoid list reshuffling
+      if (isPollingRef.current && !loadMore) {
+        params.append('sort_stable', 'true')
+      }
+
       const url = `${API_BASE_URL}/messenger/leads?${params.toString()}`
       const response = await fetch(url, {
         headers: getAuthHeaders(),
       })
       if (response.ok) {
         const data = await response.json()
-        const newConversations = data.conversations || []
+        const newConversations: LeadConversation[] = data.conversations || []
 
         if (loadMore) {
           setConversations(prev => [...prev, ...newConversations])
+        } else if (isPollingRef.current) {
+          // Merge: update existing items in-place, append new ones
+          setConversations(prev => {
+            const updated = prev.map(existing => {
+              const fresh = newConversations.find(n => n.lead.id === existing.lead.id)
+              return fresh || existing
+            })
+            const existingIds = new Set(prev.map(c => c.lead.id))
+            const brandNew = newConversations.filter(n => !existingIds.has(n.lead.id))
+            return [...updated, ...brandNew]
+          })
         } else {
           setConversations(newConversations)
         }
@@ -265,15 +304,50 @@ export const SMSInbox = () => {
     }
   }
 
-  const loadMessages = async (leadId: number) => {
+  const loadMessages = async (leadId: number, loadOlder = false) => {
     setMessagesLoading(true)
     try {
-      const response = await fetch(`${API_BASE_URL}/messenger/conversations/${leadId}/messages`, {
-        headers: getAuthHeaders(),
-      })
+      // Get total message count
+      const countResp = await fetch(
+        `${API_BASE_URL}/messenger/conversations/${leadId}/messages?skip=0&limit=1`,
+        { headers: getAuthHeaders() }
+      )
+      let total = 0
+      if (countResp.ok) {
+        const countData = await countResp.json()
+        total = countData.total || 0
+      }
+
+      let msgSkip: number
+      let msgLimit: number
+      if (loadOlder) {
+        msgSkip = Math.max(0, total - messages.length - MESSAGES_PER_PAGE)
+        msgLimit = Math.min(MESSAGES_PER_PAGE, total - messages.length)
+        if (msgLimit <= 0) {
+          setHasOlderMessages(false)
+          setMessagesLoading(false)
+          return
+        }
+      } else {
+        msgSkip = Math.max(0, total - MESSAGES_PER_PAGE)
+        msgLimit = MESSAGES_PER_PAGE
+      }
+
+      const response = await fetch(
+        `${API_BASE_URL}/messenger/conversations/${leadId}/messages?skip=${msgSkip}&limit=${msgLimit}`,
+        { headers: getAuthHeaders() }
+      )
       if (response.ok) {
         const data = await response.json()
-        setMessages(data.messages || [])
+        const newMessages: Message[] = data.messages || []
+
+        if (loadOlder) {
+          shouldAutoScroll.current = false
+          setMessages(prev => [...newMessages, ...prev])
+        } else {
+          setMessages(newMessages)
+        }
+        setHasOlderMessages(msgSkip > 0)
       }
     } catch (err) {
       console.error('Failed to load messages:', err)
@@ -282,9 +356,25 @@ export const SMSInbox = () => {
     }
   }
 
-  const selectConversation = (conv: LeadConversation) => {
+  const selectConversation = async (conv: LeadConversation) => {
     setSelectedLead(conv)
+    setHasOlderMessages(false)
     loadMessages(conv.lead.id)
+
+    // Mark messages as read
+    if (conv.unread_count > 0) {
+      try {
+        await fetch(
+          `${API_BASE_URL}/messenger/conversations/${conv.lead.id}/read`,
+          { method: 'POST', headers: getAuthHeaders() }
+        )
+        setConversations(prev => prev.map(c =>
+          c.lead.id === conv.lead.id ? { ...c, unread_count: 0 } : c
+        ))
+      } catch (err) {
+        console.error('Failed to mark messages read:', err)
+      }
+    }
   }
 
   const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -293,11 +383,11 @@ export const SMSInbox = () => {
 
     const allowed = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/heic']
     if (!allowed.includes(file.type)) {
-      alert('Unsupported image type. Use JPG, PNG, GIF, or WebP.')
+      toast.error('Unsupported image type. Use JPG, PNG, GIF, or WebP.')
       return
     }
     if (file.size > 10 * 1024 * 1024) {
-      alert('Image exceeds 10 MB limit.')
+      toast.error('Image exceeds 10 MB limit.')
       return
     }
 
@@ -337,7 +427,7 @@ export const SMSInbox = () => {
       return data.media_url
     } catch (err) {
       console.error('Image upload failed:', err)
-      alert(`Image upload failed: ${err instanceof Error ? err.message : 'Unknown error'}`)
+      toast.error(`Image upload failed: ${err instanceof Error ? err.message : 'Unknown error'}`)
       return null
     } finally {
       setImageUploading(false)
@@ -376,13 +466,14 @@ export const SMSInbox = () => {
         clearPendingImage()
         loadMessages(selectedLead.lead.id)
         loadConversations()
+        toast.success('Message sent')
       } else {
         const error = await response.json()
-        alert(`Failed to send: ${error.detail || 'Unknown error'}`)
+        toast.error(`Failed to send: ${error.detail || 'Unknown error'}`)
       }
     } catch (err) {
       console.error('Failed to send message:', err)
-      alert('Failed to send message')
+      toast.error('Failed to send message')
     } finally {
       setSending(false)
     }
@@ -426,22 +517,11 @@ export const SMSInbox = () => {
     return conv.conversation_status || 'new'
   }
 
-  const filteredConversations = conversations.filter(conv => {
-    if (!searchTerm) return true
-    return (
-      conv.lead.full_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      conv.lead.phone_number.includes(searchTerm) ||
-      conv.lead.facility_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      conv.lead.campaign_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      conv.lead.ad_name?.toLowerCase().includes(searchTerm.toLowerCase())
-    )
-  })
-
   const getStatusBadge = (status: string) => {
     switch (status) {
-      case 'replied': return { bg: 'bg-emerald-500/20', text: 'text-emerald-400', label: 'Replied' }
-      case 'new': return { bg: 'bg-blue-500/20', text: 'text-blue-400', label: 'New' }
-      case 'no_reply': return { bg: 'bg-amber-500/20', text: 'text-amber-400', label: 'Pending' }
+      case 'replied': return { bg: 'bg-emerald-500/20', text: 'text-emerald-400', label: 'Lead Replied' }
+      case 'new': return { bg: 'bg-blue-500/20', text: 'text-blue-400', label: 'Not Contacted' }
+      case 'no_reply': return { bg: 'bg-amber-500/20', text: 'text-amber-400', label: 'Awaiting Reply' }
       case 'closed': return { bg: 'bg-gray-600/20', text: 'text-gray-500', label: 'Closed' }
       default: return { bg: 'bg-gray-500/20', text: 'text-gray-400', label: status }
     }
@@ -571,7 +651,7 @@ export const SMSInbox = () => {
         <div className="grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-6 h-[calc(100vh-180px)]">
 
           {/* Left Panel - Leads Table */}
-          <div className={`${selectedLead ? 'hidden md:flex md:col-span-5' : 'col-span-1 md:col-span-12'} bg-navy-900/50 rounded-2xl border border-cyan-500/20 flex-col overflow-hidden transition-all duration-300`}>
+          <div className={`${selectedLead ? 'hidden md:flex md:col-span-5' : 'col-span-1 md:col-span-12 flex'} bg-navy-900/50 rounded-2xl border border-cyan-500/20 flex-col overflow-hidden transition-all duration-300`}>
             {/* Search & Filters */}
             <div className="p-4 border-b border-cyan-500/10">
               <div className="relative mb-3">
@@ -584,33 +664,50 @@ export const SMSInbox = () => {
                   className="w-full pl-10 pr-4 py-2.5 bg-navy-800/50 border border-cyan-500/20 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500/50"
                 />
               </div>
-              <div className="flex gap-2">
-                {['all', 'replied', 'new', 'no_reply'].map(status => (
-                  <button
-                    key={status}
-                    onClick={() => setStatusFilter(status)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                      statusFilter === status
-                        ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/40'
-                        : 'bg-navy-800/50 text-gray-400 border border-transparent hover:border-cyan-500/20'
-                    }`}
-                  >
-                    {status === 'all' ? 'All' : status === 'no_reply' ? 'Pending' : status.charAt(0).toUpperCase() + status.slice(1)}
-                  </button>
-                ))}
+              <div className="flex gap-2 flex-wrap">
+                {['all', 'mine', 'replied', 'new', 'no_reply'].map(status => {
+                  const tabLabels: Record<string, string> = {
+                    all: 'All',
+                    mine: 'Mine',
+                    replied: 'Lead Replied',
+                    new: 'Not Contacted',
+                    no_reply: 'Awaiting Reply',
+                  }
+                  const unreadReplied = status === 'replied'
+                    ? conversations.filter(c => c.conversation_status === 'replied' && c.unread_count > 0).length
+                    : 0
+                  return (
+                    <button
+                      key={status}
+                      onClick={() => setStatusFilter(status)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1 ${
+                        statusFilter === status
+                          ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/40'
+                          : 'bg-navy-800/50 text-gray-400 border border-transparent hover:border-cyan-500/20'
+                      }`}
+                    >
+                      {tabLabels[status] || status}
+                      {unreadReplied > 0 && (
+                        <span className="px-1.5 py-0.5 bg-emerald-500 text-white text-[10px] rounded-full min-w-[16px] text-center">
+                          {unreadReplied}
+                        </span>
+                      )}
+                    </button>
+                  )
+                })}
                 <span className="ml-auto px-3 py-1.5 bg-cyan-500/20 text-cyan-400 rounded-lg text-xs font-semibold">
-                  {filteredConversations.length} / {totalLeads} leads
+                  {conversations.length} / {totalLeads} leads
                 </span>
               </div>
             </div>
 
             {/* Leads Table */}
-            <div className="flex-1 overflow-hidden">
+            <div className="flex-1 overflow-hidden min-h-0">
               {loading ? (
                 <div className="flex items-center justify-center h-32">
                   <Loader2 className="w-6 h-6 text-cyan-400 animate-spin" />
                 </div>
-              ) : filteredConversations.length === 0 ? (
+              ) : conversations.length === 0 ? (
                 <div className="flex flex-col items-center justify-center h-32 text-gray-400">
                   <MessageCircle className="w-8 h-8 mb-2 opacity-50" />
                   <p className="text-sm">No leads found</p>
@@ -639,7 +736,7 @@ export const SMSInbox = () => {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-navy-700/50">
-                      {filteredConversations.map((conv, idx) => {
+                      {conversations.map((conv, idx) => {
                         const status = getConversationStatus(conv)
                         const badge = getStatusBadge(status)
                         const isSelected = selectedLead?.lead.id === conv.lead.id
@@ -836,7 +933,18 @@ export const SMSInbox = () => {
                     <p className="text-xs mt-1">Send a message to start the conversation</p>
                   </div>
                 ) : (
-                  messages.map(msg => (
+                  <>
+                  {hasOlderMessages && !messagesLoading && (
+                    <div className="flex justify-center py-2">
+                      <button
+                        onClick={() => selectedLead && loadMessages(selectedLead.lead.id, true)}
+                        className="px-4 py-1.5 bg-navy-800/50 hover:bg-navy-700/50 border border-cyan-500/20 rounded-lg text-xs text-cyan-400 transition-colors"
+                      >
+                        Load older messages
+                      </button>
+                    </div>
+                  )}
+                  {messages.map(msg => (
                     <div
                       key={msg.id}
                       className={`flex ${msg.direction === 'outbound' ? 'justify-end' : 'justify-start'}`}
@@ -886,7 +994,8 @@ export const SMSInbox = () => {
                         </div>
                       </div>
                     </div>
-                  ))
+                  ))}
+                  </>
                 )}
                 <div ref={messagesEndRef} />
               </div>

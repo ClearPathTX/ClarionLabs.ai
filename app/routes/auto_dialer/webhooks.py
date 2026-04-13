@@ -693,6 +693,26 @@ async def _handle_answered_via_redis(call_sid: str, answered_by: Optional[str], 
         store.update_state_fields(rep_id, rep_available=True)
         store.set_meta(rep_id, awaiting_decision=False, pending_decision_lead_id="")
         store.remove_active_call(rep_id, call_sid)
+
+        # Write analytics to DB so voicemail calls appear in reports
+        try:
+            from app.services.rep_analytics_service import RepAnalyticsService
+            from app.db.session import SessionLocal
+            from datetime import datetime
+
+            with SessionLocal() as analytics_db:
+                RepAnalyticsService.complete_call_attempt(
+                    call_sid=call_sid,
+                    outcome='voicemail',
+                    ended_at=datetime.utcnow(),
+                    total_duration=0,
+                    transfer_success=False,
+                    organization_id=call_record.organization_id if hasattr(call_record, 'organization_id') else None,
+                    db=analytics_db,
+                )
+        except Exception as e:
+            logger.error(f"[AMD-REDIS] Analytics tracking failed for voicemail {call_sid}: {e}")
+
         response.hangup()
         return Response(content=str(response), media_type="application/xml")
 
@@ -805,9 +825,47 @@ async def _handle_status_via_redis(call_sid: str, status: str, duration: Optiona
         store.update_state_fields(rep_id, rep_available=True)
         store.set_meta(rep_id, awaiting_decision=False, pending_decision_lead_id="")
 
+        # Write analytics to DB so cross-instance calls appear in reports
+        # Only write if the call hasn't already been finalized by the owning instance
+        try:
+            from app.services.rep_analytics_service import RepAnalyticsService
+            from app.db.session import SessionLocal
+            from app.models.sqlalchemy_models import DialerCallAttemptDB
+            from datetime import datetime
+
+            status_to_outcome = {
+                'completed': 'completed',
+                'failed': 'failed',
+                'busy': 'busy',
+                'no-answer': 'no_answer',
+                'canceled': 'no_answer',
+            }
+            outcome = status_to_outcome.get(status, 'failed')
+
+            with SessionLocal() as analytics_db:
+                # Check if outcome is already set (owning instance may have already finalized)
+                existing = analytics_db.query(DialerCallAttemptDB.outcome).filter_by(
+                    call_sid=call_sid
+                ).first()
+                if existing and existing.outcome:
+                    logger.info(f"[STATUS-REDIS] Call {call_sid} already has outcome '{existing.outcome}' — skipping cross-instance write")
+                else:
+                    RepAnalyticsService.complete_call_attempt(
+                        call_sid=call_sid,
+                        outcome=outcome,
+                        ended_at=datetime.utcnow(),
+                        total_duration=duration or 0,
+                        transfer_success=(status == 'completed'),
+                        organization_id=call_record.organization_id if hasattr(call_record, 'organization_id') else None,
+                        db=analytics_db,
+                    )
+        except Exception as e:
+            logger.error(f"[STATUS-REDIS] Analytics tracking failed for {call_sid} status {status}: {e}")
+
         # Broadcast call_ended for real-time UI (claim modal auto-close)
         try:
             from app.services.auto_dialer_service import broadcast_call_ended
+            import asyncio
             asyncio.create_task(broadcast_call_ended(rep_id, call_sid))
         except Exception as e:
             logger.warning(f"[STATUS-REDIS] Failed to broadcast call_ended: {e}")
@@ -827,6 +885,25 @@ async def _handle_dial_status_via_redis(call_sid: str, dial_status: Optional[str
         # Clear decision state so dialing loop can proceed
         store.set_meta(rep_id, awaiting_decision=False, pending_decision_lead_id="")
         store.update_state_fields(rep_id, rep_available=True)
+
+        # Write analytics to DB — call was answered (AMD passed) but rep never connected
+        try:
+            from app.services.rep_analytics_service import RepAnalyticsService
+            from app.db.session import SessionLocal
+            from datetime import datetime
+
+            with SessionLocal() as analytics_db:
+                RepAnalyticsService.complete_call_attempt(
+                    call_sid=call_sid,
+                    outcome='screening_detected',
+                    ended_at=datetime.utcnow(),
+                    total_duration=duration,
+                    transfer_success=False,
+                    organization_id=call_record.organization_id if hasattr(call_record, 'organization_id') else None,
+                    db=analytics_db,
+                )
+        except Exception as e:
+            logger.error(f"[DIAL-STATUS-REDIS] Analytics tracking failed for {call_sid} dial_status {dial_status}: {e}")
 
         # Publish event
         store.publish_event("rep_available", {

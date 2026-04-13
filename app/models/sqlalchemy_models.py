@@ -3960,6 +3960,7 @@ class OrganizationSalesforceLead(Base):
     id = Column(Integer, primary_key=True, index=True)
     organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
     salesforce_id = Column(String(18), nullable=False)
+    source_salesforce_id = Column(String(18), nullable=True)  # Original SF ID from source org (cross-org transfer)
     is_deleted = Column(Boolean, default=False)
 
     # Name fields — encrypted at rest
