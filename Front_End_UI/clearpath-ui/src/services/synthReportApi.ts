@@ -208,10 +208,17 @@ export interface SFOppStageDistResponse {
   period: { start: string; end: string }; total: number; stages: SFOppStageDistRow[]
 }
 
+export interface CampaignInfo {
+  campaign_id: string
+  platform: string
+  campaign_name: string
+}
+
 export interface SourceValueRow {
   source_value: string; total: number
   new: number; pending_vob: number; viable_vob: number; pitched: number; admitted: number
   spend?: number; clicks?: number; impressions?: number; cpl?: number | null; cpa?: number | null
+  campaigns?: CampaignInfo[]
 }
 
 export interface SourceBreakdownRow {
@@ -287,6 +294,7 @@ export interface SFOppsListResponse {
 export interface OppSourceValueRow {
   source_value: string; total_count: number; total_amount: number
   stages: Record<string, { count: number; amount: number }>
+  campaigns?: CampaignInfo[]
   spend?: number; clicks?: number; impressions?: number; cpl?: number | null; cpa?: number | null
 }
 
@@ -405,6 +413,7 @@ export interface SourceGroupLeadValue {
   trend: { date: string; count: number }[]
   top_owners: { name: string; count: number }[]
   spend?: number; clicks?: number; impressions?: number; cpl?: number | null; cpa?: number | null
+  campaigns?: CampaignInfo[]
 }
 
 export interface SourceGroupDetailSummary {
@@ -445,6 +454,7 @@ export interface SourceGroupOppValue {
   trend: { date: string; count: number; amount: number }[]
   top_owners: { name: string; count: number }[]
   spend?: number; clicks?: number; impressions?: number; cpl?: number | null; cpa?: number | null
+  campaigns?: CampaignInfo[]
 }
 
 export interface OppSourceGroupDetailSummary {

@@ -4171,7 +4171,8 @@ async def get_sf_leads_batch(
             sv_stages = dict(sv_bd.get(gn, {}).get(sv, {k: 0 for k in SYNTH_FUNNEL_STAGES}))
             sv_stages["new"] = sv_total
             _apply_cumulative_funnel(sv_stages)
-            sv_row = {"source_value": sv, "total": sv_total, **sv_stages}
+            sv_row = {"source_value": sv, "total": sv_total, **sv_stages,
+                      "campaigns": ctx.source_value_to_campaigns.get(sv, [])}
             sv_spend_data = spend_by_sv.get(sv, {})
             if sv_spend_data:
                 _enrich_with_spend(sv_row, sv_spend_data, sv_total, sv_stages.get("admitted", 0))
@@ -4796,6 +4797,7 @@ async def get_sf_opps_batch(
                 "total_count": sv_data["count"],
                 "total_amount": round(sv_data["amount"], 2),
                 "stages": {k: {"count": sv_counts[k], "amount": round(sv_amounts[k], 2)} for k in SYNTH_FUNNEL_STAGES},
+                "campaigns": ctx.source_value_to_campaigns.get(sv, []),
             }
             sv_spend_data = spend_by_sv.get(sv, {})
             if sv_spend_data:
@@ -5269,6 +5271,7 @@ async def get_sf_leads_source_group_detail(
             },
             "trend": trend,
             "top_owners": sv_owners.get(sv, []),
+            "campaigns": ctx.source_value_to_campaigns.get(sv, []),
         }
         sv_spend_data = spend_by_sv.get(sv, {})
         if sv_spend_data:
@@ -5291,6 +5294,7 @@ async def get_sf_leads_source_group_detail(
                     "velocity": dict(empty_velocity),
                     "conversion": {"total": 0, "converted": 0, "rate": 0.0, "avg_days": None},
                     "trend": [], "top_owners": [],
+                    "campaigns": ctx.source_value_to_campaigns.get(sv_name, []),
                 }
                 sv_spend_data = spend_by_sv.get(sv_name, {})
                 if sv_spend_data:
@@ -5611,6 +5615,7 @@ async def get_sf_opps_source_group_detail(
             "velocity": _avg_velocity_opp(sv_velocity_raw.get(sv, {})),
             "trend": trend,
             "top_owners": sv_owners.get(sv, []),
+            "campaigns": ctx.source_value_to_campaigns.get(sv, []),
         }
         sv_spend_data = spend_by_sv.get(sv, {})
         if sv_spend_data:
@@ -5632,6 +5637,7 @@ async def get_sf_opps_source_group_detail(
                     "staleness": dict(empty_staleness),
                     "velocity": dict(empty_velocity),
                     "trend": [], "top_owners": [],
+                    "campaigns": ctx.source_value_to_campaigns.get(sv_name, []),
                 }
                 sv_spend_data = spend_by_sv.get(sv_name, {})
                 if sv_spend_data:

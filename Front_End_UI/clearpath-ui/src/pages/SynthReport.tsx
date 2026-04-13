@@ -1389,6 +1389,22 @@ function SourceGroupDetailLeads({ groupName, startDate, endDate, onBack }: {
                     {isExpanded && (
                       <tr className="border-b border-navy-800/20">
                         <td colSpan={FUNNEL_STAGES.length + 7 + (hasSpend ? 7 : 0)} className="p-4 bg-navy-900/40">
+                          {sv.campaigns && sv.campaigns.length > 0 && (
+                            <div className="mb-3">
+                              <div className="text-[10px] text-gray-500 uppercase tracking-wider mb-1.5">Assigned Campaigns</div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {sv.campaigns.map((c) => (
+                                  <span key={c.campaign_id} className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium ${
+                                    c.platform === 'google_ads'
+                                      ? 'bg-blue-500/10 text-blue-400 border border-blue-500/20'
+                                      : 'bg-purple-500/10 text-purple-400 border border-purple-500/20'
+                                  }`}>
+                                    {c.platform === 'google_ads' ? 'Google' : 'Meta'}: {c.campaign_name}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
                           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                             {/* Staleness breakdown */}
                             <div>
@@ -1659,6 +1675,22 @@ function SourceGroupDetailOpps({ groupName, startDate, endDate, onBack }: {
                     {isExpanded && (
                       <tr className="border-b border-navy-800/20">
                         <td colSpan={FUNNEL_STAGES.length + 8 + (hasSpend ? 7 : 0)} className="p-4 bg-navy-900/40">
+                          {sv.campaigns && sv.campaigns.length > 0 && (
+                            <div className="mb-3">
+                              <div className="text-[10px] text-gray-500 uppercase tracking-wider mb-1.5">Assigned Campaigns</div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {sv.campaigns.map((c) => (
+                                  <span key={c.campaign_id} className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium ${
+                                    c.platform === 'google_ads'
+                                      ? 'bg-blue-500/10 text-blue-400 border border-blue-500/20'
+                                      : 'bg-purple-500/10 text-purple-400 border border-purple-500/20'
+                                  }`}>
+                                    {c.platform === 'google_ads' ? 'Google' : 'Meta'}: {c.campaign_name}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
                           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                             <div>
                               <div className="text-[10px] text-gray-500 uppercase tracking-wider mb-2">Activity Staleness</div>
@@ -2213,19 +2245,39 @@ function SFLeadsTab({ startDate, endDate }: { startDate: string; endDate: string
                       <td className="py-2.5 w-8 text-center"><ChevronRight size={14} className="text-gray-600 opacity-0 group-hover:opacity-100 transition-opacity" /></td>
                     </tr>
                     {expandedSources.has(row.group_name) && row.source_values?.map((sv) => (
-                      <tr key={`${row.group_name}-${sv.source_value}`} className="border-b border-navy-800/20 bg-navy-900/30">
-                        <td></td>
-                        <td className="py-2 pr-4 pl-4 text-gray-400 text-xs">{sv.source_value}</td>
-                        <td className="py-2 pr-4 text-right text-gray-500 text-xs">{sv.total}</td>
-                        {FUNNEL_STAGES.map(s => (
-                          <td key={s} className="py-2 pr-4 text-right text-gray-500 text-xs">{(sv as unknown as Record<string, number>)[s] || 0}</td>
-                        ))}
-                        {hasSpend && <>
-                          <td className="py-2 pr-4 text-right text-cyan-400/70 text-xs">{sv.spend ? formatCurrency(sv.spend) : '—'}</td>
-                          <td className="py-2 pr-4 text-right text-gray-500 text-xs">{sv.cpl != null ? formatCurrency(sv.cpl) : '—'}</td>
-                          <td className="py-2 pr-4 text-right text-gray-500 text-xs">{sv.cpa != null ? formatCurrency(sv.cpa) : '—'}</td>
-                        </>}
-                      </tr>
+                      <Fragment key={`${row.group_name}-${sv.source_value}`}>
+                        <tr className="border-b border-navy-800/20 bg-navy-900/30">
+                          <td></td>
+                          <td className="py-2 pr-4 pl-4 text-gray-400 text-xs">{sv.source_value}</td>
+                          <td className="py-2 pr-4 text-right text-gray-500 text-xs">{sv.total}</td>
+                          {FUNNEL_STAGES.map(s => (
+                            <td key={s} className="py-2 pr-4 text-right text-gray-500 text-xs">{(sv as unknown as Record<string, number>)[s] || 0}</td>
+                          ))}
+                          {hasSpend && <>
+                            <td className="py-2 pr-4 text-right text-cyan-400/70 text-xs">{sv.spend ? formatCurrency(sv.spend) : '—'}</td>
+                            <td className="py-2 pr-4 text-right text-gray-500 text-xs">{sv.cpl != null ? formatCurrency(sv.cpl) : '—'}</td>
+                            <td className="py-2 pr-4 text-right text-gray-500 text-xs">{sv.cpa != null ? formatCurrency(sv.cpa) : '—'}</td>
+                          </>}
+                        </tr>
+                        {sv.campaigns && sv.campaigns.length > 0 && (
+                          <tr className="bg-navy-900/20">
+                            <td></td>
+                            <td colSpan={FUNNEL_STAGES.length + 1 + (hasSpend ? 3 : 0) + 1} className="py-1.5 pl-6 pb-2">
+                              <div className="flex flex-wrap gap-1.5">
+                                {sv.campaigns.map((c) => (
+                                  <span key={c.campaign_id} className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium ${
+                                    c.platform === 'google_ads'
+                                      ? 'bg-blue-500/10 text-blue-400 border border-blue-500/20'
+                                      : 'bg-purple-500/10 text-purple-400 border border-purple-500/20'
+                                  }`}>
+                                    {c.platform === 'google_ads' ? 'Google' : 'Meta'}: {c.campaign_name}
+                                  </span>
+                                ))}
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
                     ))}
                   </Fragment>
                 ))}
@@ -2708,19 +2760,39 @@ function SFOppsTab({ startDate, endDate }: { startDate: string; endDate: string 
                       <td className="py-2.5 w-8 text-center"><ChevronRight size={14} className="text-gray-600 opacity-0 group-hover:opacity-100 transition-opacity" /></td>
                     </tr>
                     {expandedSources.has(row.group_name) && row.source_values?.map((sv) => (
-                      <tr key={`${row.group_name}-${sv.source_value}`} className="border-b border-navy-800/20 bg-navy-900/30">
-                        <td></td>
-                        <td className="py-2 pr-4 pl-4 text-gray-400 text-xs">{sv.source_value}</td>
-                        <td className="py-2 pr-4 text-right text-gray-500 text-xs">{sv.total_count}</td>
-                        {FUNNEL_STAGES.map(s => (
-                          <td key={s} className="py-2 pr-4 text-right text-gray-500 text-xs">{sv.stages[s]?.count || 0}</td>
-                        ))}
-                        {hasSpend && <>
-                          <td className="py-2 pr-4 text-right text-cyan-400/70 text-xs">{sv.spend ? formatCurrency(sv.spend) : '—'}</td>
-                          <td className="py-2 pr-4 text-right text-gray-500 text-xs">{sv.cpl != null ? formatCurrency(sv.cpl) : '—'}</td>
-                          <td className="py-2 pr-4 text-right text-gray-500 text-xs">{sv.cpa != null ? formatCurrency(sv.cpa) : '—'}</td>
-                        </>}
-                      </tr>
+                      <Fragment key={`${row.group_name}-${sv.source_value}`}>
+                        <tr className="border-b border-navy-800/20 bg-navy-900/30">
+                          <td></td>
+                          <td className="py-2 pr-4 pl-4 text-gray-400 text-xs">{sv.source_value}</td>
+                          <td className="py-2 pr-4 text-right text-gray-500 text-xs">{sv.total_count}</td>
+                          {FUNNEL_STAGES.map(s => (
+                            <td key={s} className="py-2 pr-4 text-right text-gray-500 text-xs">{sv.stages[s]?.count || 0}</td>
+                          ))}
+                          {hasSpend && <>
+                            <td className="py-2 pr-4 text-right text-cyan-400/70 text-xs">{sv.spend ? formatCurrency(sv.spend) : '—'}</td>
+                            <td className="py-2 pr-4 text-right text-gray-500 text-xs">{sv.cpl != null ? formatCurrency(sv.cpl) : '—'}</td>
+                            <td className="py-2 pr-4 text-right text-gray-500 text-xs">{sv.cpa != null ? formatCurrency(sv.cpa) : '—'}</td>
+                          </>}
+                        </tr>
+                        {sv.campaigns && sv.campaigns.length > 0 && (
+                          <tr className="bg-navy-900/20">
+                            <td></td>
+                            <td colSpan={FUNNEL_STAGES.length + 1 + (hasSpend ? 3 : 0) + 1} className="py-1.5 pl-6 pb-2">
+                              <div className="flex flex-wrap gap-1.5">
+                                {sv.campaigns.map((c) => (
+                                  <span key={c.campaign_id} className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium ${
+                                    c.platform === 'google_ads'
+                                      ? 'bg-blue-500/10 text-blue-400 border border-blue-500/20'
+                                      : 'bg-purple-500/10 text-purple-400 border border-purple-500/20'
+                                  }`}>
+                                    {c.platform === 'google_ads' ? 'Google' : 'Meta'}: {c.campaign_name}
+                                  </span>
+                                ))}
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
                     ))}
                   </Fragment>
                 ))}
