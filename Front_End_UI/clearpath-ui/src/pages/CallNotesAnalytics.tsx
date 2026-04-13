@@ -83,6 +83,7 @@ interface BarrierChartData {
 
 export const CallNotesAnalytics = () => {
   const navigate = useNavigate()
+  const crmBase = localStorage.getItem('is_saas_user') === 'true' ? '/saas/crm' : '/crm'
   const [analytics, setAnalytics] = useState<CallNotesAnalytics | null>(null)
   const [timeseries, setTimeseries] = useState<TimeSeriesData | null>(null)
   const [activeTab, setActiveTab] = useState<'barriers' | 'patterns' | 'success' | 'trends'>('barriers')
@@ -213,7 +214,7 @@ export const CallNotesAnalytics = () => {
               <Button
                 variant="tertiary"
                 size="sm"
-                onClick={() => navigate('/crm')}
+                onClick={() => navigate(crmBase)}
               >
                 ← Back to CRM
               </Button>

@@ -342,8 +342,9 @@ async def login(
             user_name = user.full_name or user.email
 
             # Check if account is locked (progressive lockout)
-            is_locked, seconds_remaining = SecurityService.is_account_locked(user.id)
+            is_locked, lock_info = SecurityService.is_account_locked(user.id)
             if is_locked:
+                seconds_remaining = lock_info.get("seconds_remaining", 60) if isinstance(lock_info, dict) else (lock_info or 60)
                 minutes = max(1, seconds_remaining // 60)
                 logger.warning(f"Login attempt for locked account: user_id={user.id} ({seconds_remaining}s remaining)")
                 raise HTTPException(
@@ -363,8 +364,9 @@ async def login(
                 )
 
                 # Check if this failure triggered a lockout
-                is_locked, seconds_remaining = SecurityService.is_account_locked(user.id)
+                is_locked, lock_info = SecurityService.is_account_locked(user.id)
                 if is_locked:
+                    seconds_remaining = lock_info.get("seconds_remaining", 60) if isinstance(lock_info, dict) else (lock_info or 60)
                     # Send lockout notification email
                     try:
                         email_service.send_account_lockout_email(

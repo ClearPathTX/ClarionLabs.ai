@@ -210,6 +210,7 @@ async def _run_eligibility_check(
     provider_npi: Optional[str],
     provider_name: Optional[str],
     provider_taxonomy: Optional[str],
+    requested_by: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Perform a Stedi eligibility check and persist the result."""
     check_id = str(uuid.uuid4())
@@ -222,6 +223,7 @@ async def _run_eligibility_check(
         provider_name_used=provider_name,
         provider_taxonomy_used=provider_taxonomy,
         organization_id=org_id,
+        requested_by=requested_by,
     )
     db.add(db_check)
     db.commit()
@@ -563,7 +565,8 @@ async def execute_import(
     async def _run_with_semaphore(row_idx: int, patient: BenPatient, policy: BenInsurancePolicy):
         async with semaphore:
             return row_idx, await _run_eligibility_check(
-                db, patient, policy, ctx.org_id, provider_npi, provider_name, provider_taxonomy
+                db, patient, policy, ctx.org_id, provider_npi, provider_name, provider_taxonomy,
+                requested_by=str(ctx.user.id) if ctx.user else None,
             )
 
     if eligibility_tasks:

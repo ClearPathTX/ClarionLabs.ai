@@ -348,6 +348,7 @@ class Settings(BaseSettings):
     # Twilio API credentials (HIPAA-eligible account required)
     TWILIO_ACCOUNT_SID: Optional[str] = os.getenv("TWILIO_ACCOUNT_SID")
     TWILIO_AUTH_TOKEN: Optional[str] = os.getenv("TWILIO_AUTH_TOKEN")
+    TWILIO_SMS_FROM_NUMBER: Optional[str] = os.getenv("TWILIO_SMS_FROM_NUMBER")
 
     # Twilio webhook configuration
     # Base URL for Twilio webhooks (must be publicly accessible)
