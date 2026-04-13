@@ -1150,6 +1150,282 @@ class CRMApiService {
 
     return response.json()
   }
+  // =========================================================================
+  // TEAM MEMBERS
+  // =========================================================================
+
+  async getTeamMembers(): Promise<TeamMember[]> {
+    const response = await apiFetch(`${this.baseUrl}/team`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) return []
+    return response.json()
+  }
+
+  // =========================================================================
+  // NOTES / ACTIVITY TIMELINE
+  // =========================================================================
+
+  async getLeadNotes(leadId: number, options?: {
+    noteType?: string
+    pinnedOnly?: boolean
+    page?: number
+    pageSize?: number
+  }): Promise<NotesListResponse> {
+    const params = new URLSearchParams()
+    if (options?.noteType) params.append('note_type', options.noteType)
+    if (options?.pinnedOnly) params.append('pinned_only', 'true')
+    params.append('page', String(options?.page || 1))
+    params.append('page_size', String(options?.pageSize || 50))
+
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/notes?${params.toString()}`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to fetch notes')
+    return response.json()
+  }
+
+  async createLeadNote(leadId: number, data: {
+    content: string
+    note_type?: string
+    is_pinned?: boolean
+    parent_note_id?: string
+    metadata_json?: Record<string, unknown>
+  }): Promise<LeadNote> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/notes`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error.detail || 'Failed to create note')
+    }
+    return response.json()
+  }
+
+  async updateLeadNote(leadId: number, noteId: string, data: {
+    content?: string
+    is_pinned?: boolean
+  }): Promise<LeadNote> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/notes/${noteId}`, {
+      method: 'PATCH',
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error.detail || 'Failed to update note')
+    }
+    return response.json()
+  }
+
+  async deleteLeadNote(leadId: number, noteId: string): Promise<void> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/notes/${noteId}`, {
+      method: 'DELETE',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to delete note')
+  }
+
+  // =========================================================================
+  // TASKS
+  // =========================================================================
+
+  async getLeadTasks(leadId: number, options?: {
+    status?: string
+    includeDone?: boolean
+    page?: number
+    pageSize?: number
+  }): Promise<TasksListResponse> {
+    const params = new URLSearchParams()
+    if (options?.status) params.append('status', options.status)
+    if (options?.includeDone) params.append('include_done', 'true')
+    params.append('page', String(options?.page || 1))
+    params.append('page_size', String(options?.pageSize || 50))
+
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/tasks?${params.toString()}`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to fetch tasks')
+    return response.json()
+  }
+
+  async createLeadTask(leadId: number, data: TaskCreateRequest): Promise<CRMTask> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/tasks`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error.detail || 'Failed to create task')
+    }
+    return response.json()
+  }
+
+  async updateLeadTask(leadId: number, taskId: number, data: TaskUpdateRequest): Promise<CRMTask> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/tasks/${taskId}`, {
+      method: 'PATCH',
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error.detail || 'Failed to update task')
+    }
+    return response.json()
+  }
+
+  async deleteLeadTask(leadId: number, taskId: number): Promise<void> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/tasks/${taskId}`, {
+      method: 'DELETE',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to delete task')
+  }
+
+  async getMyTasks(options?: {
+    status?: string
+    bucket?: string
+    includeDone?: boolean
+    overdueOnly?: boolean
+    page?: number
+    pageSize?: number
+  }): Promise<TasksListResponse> {
+    const params = new URLSearchParams()
+    if (options?.status) params.append('status', options.status)
+    if (options?.bucket) params.append('bucket', options.bucket)
+    if (options?.includeDone) params.append('include_done', 'true')
+    if (options?.overdueOnly) params.append('overdue_only', 'true')
+    params.append('page', String(options?.page || 1))
+    params.append('page_size', String(options?.pageSize || 50))
+
+    const response = await apiFetch(`${this.baseUrl}/tasks/my?${params.toString()}`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to fetch my tasks')
+    return response.json()
+  }
+
+  // =========================================================================
+  // SMS
+  // =========================================================================
+
+  async sendSMS(leadId: number, data: { message: string; to_phone?: string }): Promise<SMSSendResponse> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/sms`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error.detail || 'Failed to send SMS')
+    }
+    return response.json()
+  }
+
+  async getTaskStats(): Promise<TaskStats> {
+    const response = await apiFetch(`${this.baseUrl}/tasks/stats`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to fetch task stats')
+    return response.json()
+  }
+}
+
+// Types for Team
+export interface TeamMember {
+  user_id: number
+  email: string
+  first_name: string | null
+  last_name: string | null
+  role: string
+}
+
+// Types for Notes
+export interface LeadNote {
+  id: string
+  lead_id: number
+  user_id: number | null
+  user_name: string | null
+  user_email: string | null
+  content: string
+  note_type: string
+  is_pinned: boolean
+  parent_note_id: string | null
+  metadata_json: Record<string, unknown> | null
+  created_at: string
+  updated_at: string | null
+  replies: LeadNote[]
+}
+
+export interface NotesListResponse {
+  notes: LeadNote[]
+  total: number
+  has_more: boolean
+}
+
+// Types for SMS
+export interface SMSSendResponse {
+  success: boolean
+  message_sid: string | null
+  error: string | null
+  note_id: string | null
+}
+
+// Types for Tasks
+export interface CRMTask {
+  id: number
+  lead_id: number | null
+  lead_name: string | null
+  task_text: string
+  description: string | null
+  status: string
+  bucket: string
+  priority: string | null
+  due_date: string | null
+  created_at: string
+  updated_at: string | null
+  completed_at: string | null
+  user_id: number
+  user_name: string | null
+  assignee_id: number | null
+  assignee_name: string | null
+  is_overdue: boolean
+}
+
+export interface TasksListResponse {
+  tasks: CRMTask[]
+  total: number
+  has_more: boolean
+}
+
+export interface TaskCreateRequest {
+  task_text: string
+  description?: string
+  due_date?: string
+  priority?: 'low' | 'medium' | 'high'
+  assignee_id?: number
+  bucket?: 'today' | 'upcoming' | 'someday'
+}
+
+export interface TaskUpdateRequest {
+  task_text?: string
+  description?: string
+  status?: 'inbox' | 'active' | 'done'
+  bucket?: 'today' | 'upcoming' | 'someday'
+  due_date?: string
+  priority?: 'low' | 'medium' | 'high' | ''
+  assignee_id?: number
+}
+
+export interface TaskStats {
+  total_open: number
+  overdue: number
+  due_today: number
+  due_this_week: number
+  by_priority: Record<string, number>
 }
 
 // Export singleton instance

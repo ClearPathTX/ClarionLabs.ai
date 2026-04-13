@@ -4,13 +4,14 @@ import {
   ArrowLeft, User, Phone, Mail, MapPin, Building2, Heart,
   DollarSign, Plane, AlertCircle, Briefcase, BarChart3, Settings,
   CheckCircle, Star, Clock, XCircle, TrendingUp, Activity, FileText,
-  Shield, ExternalLink, RefreshCw
+  Shield, ExternalLink, RefreshCw, Send, Pin, MessageSquare, Trash2, Edit3, Reply, PhoneCall, CalendarClock,
+  ListTodo, Plus, Calendar, Flag, Circle, CheckCircle2, AlertTriangle
 } from 'lucide-react'
 import { Button } from '../components/ui/Button'
 import { ProfileButton } from '../components/ProfileButton'
 import { CollapsibleSection, EditableField, FacilityCheckboxGrid, RunVobCheckModal } from '../components/crm'
 import { crmApi } from '../services/crmApi'
-import type { LeadDetail, LeadUpdateRequest, BenEligibilityData } from '../services/crmApi'
+import type { LeadDetail, LeadUpdateRequest, BenEligibilityData, LeadNote, TeamMember, CRMTask, TaskCreateRequest } from '../services/crmApi'
 
 // Facility list for VOB and Admit Alert checkboxes
 const FACILITIES = [
@@ -108,23 +109,252 @@ const LEAD_STATUS_FLAG_OPTIONS = [
   { value: 'green', label: 'Green' },
 ]
 
+// Detect encrypted/garbled PII values that failed to decrypt
+const isEncrypted = (val: string | null | undefined): boolean => {
+  if (!val) return false
+  return val.startsWith('gAAAAA') || val.length > 100 && /^[A-Za-z0-9+/=_-]+$/.test(val)
+}
+
+// Return clean display value, falling back if encrypted
+const cleanPII = (val: string | null | undefined): string | null => {
+  if (!val || isEncrypted(val)) return null
+  return val
+}
+
 export const LeadDetailSalesforce = () => {
   const navigate = useNavigate()
+  const crmBase = localStorage.getItem('is_saas_user') === 'true' ? '/saas/crm' : '/crm'
   const { leadId } = useParams<{ leadId: string }>()
   const [lead, setLead] = useState<LeadDetail | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [activeTab, setActiveTab] = useState<'details' | 'activity' | 'chatter'>('details')
+  const [activeTab, setActiveTab] = useState<'details' | 'activity' | 'chatter' | 'tasks'>('details')
   const [benEligibility, setBenEligibility] = useState<BenEligibilityData | null>(null)
   const [benLoading, setBenLoading] = useState(false)
   const [showVobModal, setShowVobModal] = useState(false)
+
+  // Team members for assignment dropdowns
+  const [teamMembers, setTeamMembers] = useState<TeamMember[]>([])
+
+  // Notes state
+  const [notes, setNotes] = useState<LeadNote[]>([])
+  const [notesLoading, setNotesLoading] = useState(false)
+  const [newNote, setNewNote] = useState('')
+  const [noteType, setNoteType] = useState<'comment' | 'call_note' | 'follow_up'>('comment')
+  const [replyingTo, setReplyingTo] = useState<string | null>(null)
+  const [replyContent, setReplyContent] = useState('')
+  const [editingNote, setEditingNote] = useState<string | null>(null)
+  const [editContent, setEditContent] = useState('')
+  const [notesTotal, setNotesTotal] = useState(0)
+
+  // Tasks state
+  const [tasks, setTasks] = useState<CRMTask[]>([])
+  const [tasksLoading, setTasksLoading] = useState(false)
+  const [tasksTotal, setTasksTotal] = useState(0)
+  const [showTaskForm, setShowTaskForm] = useState(false)
+  const [newTaskText, setNewTaskText] = useState('')
+  const [newTaskDueDate, setNewTaskDueDate] = useState('')
+  const [newTaskPriority, setNewTaskPriority] = useState<'low' | 'medium' | 'high' | ''>('')
+  const [newTaskAssignee, setNewTaskAssignee] = useState<number | ''>('')
+  const [showCompletedTasks, setShowCompletedTasks] = useState(false)
+
+  // SMS state
+  const [showSmsPanel, setShowSmsPanel] = useState(false)
+  const [smsMessage, setSmsMessage] = useState('')
+  const [smsSending, setSmsSending] = useState(false)
+  const [smsResult, setSmsResult] = useState<{ success: boolean; error?: string } | null>(null)
 
   useEffect(() => {
     if (leadId) {
       loadLeadDetails()
       loadBenEligibility()
     }
+    // Load team members once for assignment dropdowns
+    crmApi.getTeamMembers().then(setTeamMembers).catch(() => {})
   }, [leadId])
+
+  // Load notes when Activity or Chatter tab is active
+  useEffect(() => {
+    if (leadId && (activeTab === 'activity' || activeTab === 'chatter')) {
+      loadNotes()
+    }
+  }, [leadId, activeTab])
+
+  // Load tasks when Tasks tab is active
+  useEffect(() => {
+    if (leadId && activeTab === 'tasks') {
+      loadTasks()
+    }
+  }, [leadId, activeTab, showCompletedTasks])
+
+  const loadNotes = async () => {
+    if (!leadId) return
+    setNotesLoading(true)
+    try {
+      const response = await crmApi.getLeadNotes(Number(leadId))
+      setNotes(response.notes)
+      setNotesTotal(response.total)
+    } catch (err) {
+      logger('Failed to load notes:', err)
+    } finally {
+      setNotesLoading(false)
+    }
+  }
+
+  const handleAddNote = async () => {
+    if (!leadId || !newNote.trim()) return
+    try {
+      await crmApi.createLeadNote(Number(leadId), {
+        content: newNote.trim(),
+        note_type: noteType,
+      })
+      setNewNote('')
+      setNoteType('comment')
+      loadNotes()
+    } catch (err) {
+      logger('Failed to add note:', err)
+    }
+  }
+
+  const handleReply = async (parentId: string) => {
+    if (!leadId || !replyContent.trim()) return
+    try {
+      await crmApi.createLeadNote(Number(leadId), {
+        content: replyContent.trim(),
+        note_type: 'comment',
+        parent_note_id: parentId,
+      })
+      setReplyingTo(null)
+      setReplyContent('')
+      loadNotes()
+    } catch (err) {
+      logger('Failed to reply:', err)
+    }
+  }
+
+  const handleEditNote = async (noteId: string) => {
+    if (!leadId || !editContent.trim()) return
+    try {
+      await crmApi.updateLeadNote(Number(leadId), noteId, { content: editContent.trim() })
+      setEditingNote(null)
+      setEditContent('')
+      loadNotes()
+    } catch (err) {
+      logger('Failed to edit note:', err)
+    }
+  }
+
+  const handleDeleteNote = async (noteId: string) => {
+    if (!leadId || !confirm('Delete this note?')) return
+    try {
+      await crmApi.deleteLeadNote(Number(leadId), noteId)
+      loadNotes()
+    } catch (err) {
+      logger('Failed to delete note:', err)
+    }
+  }
+
+  const handlePinNote = async (noteId: string, isPinned: boolean) => {
+    if (!leadId) return
+    try {
+      await crmApi.updateLeadNote(Number(leadId), noteId, { is_pinned: !isPinned })
+      loadNotes()
+    } catch (err) {
+      logger('Failed to pin note:', err)
+    }
+  }
+
+  // Task handlers
+  const loadTasks = async () => {
+    if (!leadId) return
+    setTasksLoading(true)
+    try {
+      const response = await crmApi.getLeadTasks(Number(leadId), { includeDone: showCompletedTasks })
+      setTasks(response.tasks)
+      setTasksTotal(response.total)
+    } catch (err) {
+      console.error('Failed to load tasks:', err)
+    } finally {
+      setTasksLoading(false)
+    }
+  }
+
+  const handleCreateTask = async () => {
+    if (!leadId || !newTaskText.trim()) return
+    try {
+      const data: TaskCreateRequest = {
+        task_text: newTaskText.trim(),
+      }
+      if (newTaskDueDate) data.due_date = newTaskDueDate
+      if (newTaskPriority) data.priority = newTaskPriority as 'low' | 'medium' | 'high'
+      if (newTaskAssignee) data.assignee_id = Number(newTaskAssignee)
+
+      await crmApi.createLeadTask(Number(leadId), data)
+      setNewTaskText('')
+      setNewTaskDueDate('')
+      setNewTaskPriority('')
+      setNewTaskAssignee('')
+      setShowTaskForm(false)
+      loadTasks()
+    } catch (err) {
+      console.error('Failed to create task:', err)
+    }
+  }
+
+  const handleCompleteTask = async (taskId: number) => {
+    if (!leadId) return
+    try {
+      await crmApi.updateLeadTask(Number(leadId), taskId, { status: 'done' })
+      loadTasks()
+    } catch (err) {
+      console.error('Failed to complete task:', err)
+    }
+  }
+
+  const handleReopenTask = async (taskId: number) => {
+    if (!leadId) return
+    try {
+      await crmApi.updateLeadTask(Number(leadId), taskId, { status: 'active' })
+      loadTasks()
+    } catch (err) {
+      console.error('Failed to reopen task:', err)
+    }
+  }
+
+  const handleDeleteTask = async (taskId: number) => {
+    if (!leadId || !confirm('Delete this task?')) return
+    try {
+      await crmApi.deleteLeadTask(Number(leadId), taskId)
+      loadTasks()
+    } catch (err) {
+      console.error('Failed to delete task:', err)
+    }
+  }
+
+  // SMS handler
+  const handleSendSms = async () => {
+    if (!leadId || !smsMessage.trim()) return
+    setSmsSending(true)
+    setSmsResult(null)
+    try {
+      const result = await crmApi.sendSMS(Number(leadId), { message: smsMessage.trim() })
+      if (result.success) {
+        setSmsResult({ success: true })
+        setSmsMessage('')
+        // Reload notes to show the SMS log entry
+        if (activeTab === 'activity' || activeTab === 'chatter') loadNotes()
+      } else {
+        setSmsResult({ success: false, error: result.error || 'Failed to send' })
+      }
+    } catch (err: any) {
+      setSmsResult({ success: false, error: err.message || 'Failed to send SMS' })
+    } finally {
+      setSmsSending(false)
+      setTimeout(() => setSmsResult(null), 5000)
+    }
+  }
+
+  const logger = (...args: unknown[]) => console.error(...args)
 
   const loadLeadDetails = async () => {
     if (!leadId) return
@@ -218,7 +448,7 @@ export const LeadDetailSalesforce = () => {
       <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950 flex items-center justify-center">
         <div className="text-center">
           <p className="text-red-400 mb-4">{error || 'Lead not found'}</p>
-          <Button onClick={() => navigate('/crm')}>Back to Leads</Button>
+          <Button onClick={() => navigate(crmBase)}>Back to Leads</Button>
         </div>
       </div>
     )
@@ -293,7 +523,7 @@ export const LeadDetailSalesforce = () => {
                   )}
                 </div>
                 <h1 className="text-xl font-bold text-white">
-                  {lead.contact_name || lead.patient_name || lead.lead_id}
+                  {cleanPII(lead.contact_name) || cleanPII(lead.patient_name) || lead.lead_id}
                 </h1>
               </div>
             </div>
@@ -331,8 +561,20 @@ export const LeadDetailSalesforce = () => {
                 <span className="text-sm font-medium">View in Salesforce</span>
               </a>
             )}
+            {cleanPII(lead.contact_phone) && (
+              <button
+                onClick={() => setShowSmsPanel(!showSmsPanel)}
+                className={`flex items-center gap-2 px-3 py-2 rounded-lg transition-colors border ${
+                  showSmsPanel ? 'bg-green-500/20 border-green-500/40 text-green-300' : 'bg-navy-700/50 hover:bg-navy-600/50 text-gray-300 border-navy-600/50'
+                }`}
+                title="Send SMS"
+              >
+                <Phone className="w-4 h-4" />
+                <span className="text-sm font-medium">SMS</span>
+              </button>
+            )}
             <button
-              onClick={() => navigate('/crm')}
+              onClick={() => navigate(crmBase)}
               className="flex items-center gap-2 px-3 py-2 bg-navy-700/50 hover:bg-navy-600/50 text-gray-300 rounded-lg transition-colors border border-navy-600/50"
             >
               <span className="text-sm font-medium">Back to Leads</span>
@@ -341,6 +583,42 @@ export const LeadDetailSalesforce = () => {
           </div>
         </div>
       </header>
+
+      {/* SMS Panel (slides in below header) */}
+      {showSmsPanel && (
+        <div className="bg-navy-900/95 border-b border-green-500/20 px-6 py-3 backdrop-blur-xl">
+          <div className="max-w-7xl mx-auto">
+            <div className="flex items-center gap-3">
+              <div className="text-xs text-gray-400 flex-shrink-0">
+                To: <span className="text-white">{cleanPII(lead.contact_phone) || 'No phone'}</span>
+              </div>
+              <input
+                value={smsMessage}
+                onChange={(e) => setSmsMessage(e.target.value)}
+                placeholder="Type your message..."
+                className="flex-1 bg-gray-800/50 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-500 focus:border-green-500 focus:outline-none"
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSendSms() } }}
+                disabled={smsSending}
+                maxLength={1600}
+              />
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={handleSendSms}
+                disabled={smsSending || !smsMessage.trim()}
+              >
+                {smsSending ? 'Sending...' : 'Send'}
+              </Button>
+              {smsResult && (
+                <span className={`text-xs ${smsResult.success ? 'text-green-400' : 'text-red-400'}`}>
+                  {smsResult.success ? 'Sent!' : smsResult.error}
+                </span>
+              )}
+            </div>
+            <p className="text-[10px] text-gray-600 mt-1">{smsMessage.length}/1600 &middot; Press Enter to send</p>
+          </div>
+        </div>
+      )}
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-6 py-6">
@@ -418,6 +696,7 @@ export const LeadDetailSalesforce = () => {
           <div className="flex gap-1 px-2">
             {[
               { id: 'details' as const, label: 'Details', icon: FileText, color: 'cyan' },
+              { id: 'tasks' as const, label: 'Tasks', icon: ListTodo, color: 'amber' },
               { id: 'activity' as const, label: 'Activity', icon: Activity, color: 'blue' },
               { id: 'chatter' as const, label: 'Chatter', icon: Mail, color: 'purple' },
             ].map((tab) => {
@@ -427,11 +706,13 @@ export const LeadDetailSalesforce = () => {
                 cyan: 'text-cyan-400',
                 blue: 'text-blue-400',
                 purple: 'text-purple-400',
+                amber: 'text-amber-400',
               }
               const gradientMap: Record<string, string> = {
                 cyan: 'from-cyan-500 to-blue-500',
                 blue: 'from-blue-500 to-indigo-500',
                 purple: 'from-purple-500 to-pink-500',
+                amber: 'from-amber-500 to-orange-500',
               }
               return (
                 <button
@@ -459,9 +740,37 @@ export const LeadDetailSalesforce = () => {
             {/* Section 1: Lead Information */}
             <CollapsibleSection title="Lead Information" icon={<User className="w-5 h-5" />} accentColor="cyan">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
-                <EditableField label="Lead Owner" value={lead.lead_owner_user_id} fieldKey="lead_owner_user_id" onSave={handleFieldSave} type="number" placeholder="User ID" />
+                <div>
+                  <label className="block text-xs font-medium text-gray-400 mb-1">Lead Owner</label>
+                  <select
+                    value={lead.lead_owner_user_id || ''}
+                    onChange={(e) => handleFieldSave('lead_owner_user_id', e.target.value ? Number(e.target.value) : null)}
+                    className="w-full bg-gray-800 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+                  >
+                    <option value="">Unassigned</option>
+                    {teamMembers.map((m) => (
+                      <option key={m.user_id} value={m.user_id}>
+                        {m.first_name && m.last_name ? `${m.first_name} ${m.last_name}` : m.email} ({m.role})
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 <EditableField label="Lead Source" value={lead.lead_source} fieldKey="lead_source" onSave={handleFieldSave} />
-                <EditableField label="Closer" value={lead.closer_user_id} fieldKey="closer_user_id" onSave={handleFieldSave} type="number" placeholder="User ID" />
+                <div>
+                  <label className="block text-xs font-medium text-gray-400 mb-1">Closer</label>
+                  <select
+                    value={lead.closer_user_id || ''}
+                    onChange={(e) => handleFieldSave('closer_user_id', e.target.value ? Number(e.target.value) : null)}
+                    className="w-full bg-gray-800 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+                  >
+                    <option value="">Unassigned</option>
+                    {teamMembers.map((m) => (
+                      <option key={m.user_id} value={m.user_id}>
+                        {m.first_name && m.last_name ? `${m.first_name} ${m.last_name}` : m.email} ({m.role})
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 <EditableField label="Is Form" value={lead.is_form} fieldKey="is_form" onSave={handleFieldSave} type="checkbox" />
                 <EditableField label="Create Date/Time" value={lead.lead_created_at} fieldKey="lead_created_at" onSave={handleFieldSave} type="datetime" disabled />
                 <EditableField label="Referred By" value={lead.referred_by} fieldKey="referred_by" onSave={handleFieldSave} />
@@ -863,19 +1172,329 @@ export const LeadDetailSalesforce = () => {
           </div>
         )}
 
-        {activeTab === 'activity' && (
-          <div className="p-8 rounded-2xl border-2 border-blue-500/30 bg-gradient-to-br from-blue-500/20 via-indigo-500/10 to-purple-500/5 shadow-lg shadow-blue-500/10 text-center">
-            <Clock className="w-12 h-12 text-blue-400 mx-auto mb-4" />
-            <h3 className="text-lg font-bold text-white mb-2">Activity Timeline</h3>
-            <p className="text-gray-400">Activity tracking coming soon...</p>
+        {activeTab === 'tasks' && (
+          <div className="space-y-4">
+            {/* Header: Add Task + Show Completed toggle */}
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <h3 className="text-sm font-medium text-gray-300">{tasksTotal} task{tasksTotal !== 1 ? 's' : ''}</h3>
+                <label className="flex items-center gap-1.5 text-xs text-gray-500 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showCompletedTasks}
+                    onChange={(e) => setShowCompletedTasks(e.target.checked)}
+                    className="rounded border-gray-600 bg-gray-800 text-cyan-500 focus:ring-cyan-500"
+                  />
+                  Show completed
+                </label>
+              </div>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => setShowTaskForm(!showTaskForm)}
+              >
+                <Plus className="w-4 h-4 mr-1" />
+                Add Task
+              </Button>
+            </div>
+
+            {/* Create Task Form */}
+            {showTaskForm && (
+              <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-500/5">
+                <div className="space-y-3">
+                  <input
+                    value={newTaskText}
+                    onChange={(e) => setNewTaskText(e.target.value)}
+                    placeholder="What needs to be done?"
+                    className="w-full bg-gray-900/50 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
+                    onKeyDown={(e) => { if (e.key === 'Enter') handleCreateTask() }}
+                    autoFocus
+                  />
+                  <div className="flex flex-wrap gap-3">
+                    <div className="flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-gray-500" />
+                      <input
+                        type="date"
+                        value={newTaskDueDate}
+                        onChange={(e) => setNewTaskDueDate(e.target.value)}
+                        className="bg-gray-900/50 border border-gray-600 rounded-lg px-2 py-1 text-xs text-white focus:border-amber-500 focus:outline-none"
+                      />
+                    </div>
+                    <select
+                      value={newTaskPriority}
+                      onChange={(e) => setNewTaskPriority(e.target.value as 'low' | 'medium' | 'high' | '')}
+                      className="bg-gray-900/50 border border-gray-600 rounded-lg px-2 py-1 text-xs text-white focus:border-amber-500 focus:outline-none"
+                    >
+                      <option value="">No Priority</option>
+                      <option value="high">High</option>
+                      <option value="medium">Medium</option>
+                      <option value="low">Low</option>
+                    </select>
+                    <select
+                      value={newTaskAssignee}
+                      onChange={(e) => setNewTaskAssignee(e.target.value ? Number(e.target.value) : '')}
+                      className="bg-gray-900/50 border border-gray-600 rounded-lg px-2 py-1 text-xs text-white focus:border-amber-500 focus:outline-none"
+                    >
+                      <option value="">Assign to me</option>
+                      {teamMembers.map((m) => (
+                        <option key={m.user_id} value={m.user_id}>
+                          {m.first_name ? `${m.first_name} ${m.last_name || ''}`.trim() : m.email}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex gap-2 justify-end">
+                    <Button variant="secondary" size="sm" onClick={() => { setShowTaskForm(false); setNewTaskText('') }}>Cancel</Button>
+                    <Button variant="primary" size="sm" onClick={handleCreateTask} disabled={!newTaskText.trim()}>Create Task</Button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Task List */}
+            {tasksLoading ? (
+              <div className="text-center py-8 text-gray-500">Loading tasks...</div>
+            ) : tasks.length === 0 ? (
+              <div className="text-center py-12 text-gray-500">
+                <ListTodo className="w-10 h-10 mx-auto mb-3 opacity-40" />
+                <p>No tasks yet. Create one to track follow-ups.</p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {tasks.map((task) => {
+                  const isDone = task.status === 'done'
+                  const priorityColor = task.priority === 'high' ? 'text-red-400' : task.priority === 'medium' ? 'text-amber-400' : task.priority === 'low' ? 'text-blue-400' : 'text-gray-500'
+
+                  return (
+                    <div
+                      key={task.id}
+                      className={`group flex items-start gap-3 p-3 rounded-xl border transition-all ${
+                        isDone
+                          ? 'border-gray-700/30 bg-gray-800/20 opacity-60'
+                          : task.is_overdue
+                            ? 'border-red-500/40 bg-red-500/5'
+                            : 'border-gray-700/50 bg-gray-800/30 hover:border-gray-600/50'
+                      }`}
+                    >
+                      {/* Check circle */}
+                      <button
+                        onClick={() => isDone ? handleReopenTask(task.id) : handleCompleteTask(task.id)}
+                        className={`mt-0.5 flex-shrink-0 transition-colors ${
+                          isDone ? 'text-green-500 hover:text-gray-400' : 'text-gray-600 hover:text-green-500'
+                        }`}
+                        title={isDone ? 'Reopen' : 'Complete'}
+                      >
+                        {isDone ? (
+                          <CheckCircle2 className="w-5 h-5" />
+                        ) : (
+                          <Circle className="w-5 h-5" />
+                        )}
+                      </button>
+
+                      {/* Content */}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className={`text-sm ${isDone ? 'line-through text-gray-500' : 'text-white'}`}>
+                            {task.task_text}
+                          </span>
+                          {task.priority && (
+                            <Flag className={`w-3 h-3 flex-shrink-0 ${priorityColor}`} />
+                          )}
+                          {task.is_overdue && !isDone && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-500/20 text-red-400 font-medium">OVERDUE</span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-3 mt-1">
+                          {task.due_date && (
+                            <span className={`text-xs flex items-center gap-1 ${task.is_overdue && !isDone ? 'text-red-400' : 'text-gray-500'}`}>
+                              <Calendar className="w-3 h-3" />
+                              {new Date(task.due_date + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                            </span>
+                          )}
+                          {task.assignee_name && (
+                            <span className="text-xs text-gray-500 flex items-center gap-1">
+                              <User className="w-3 h-3" />
+                              {task.assignee_name}
+                            </span>
+                          )}
+                          {isDone && task.completed_at && (
+                            <span className="text-xs text-green-500/70">
+                              Done {new Date(task.completed_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Delete */}
+                      <button
+                        onClick={() => handleDeleteTask(task.id)}
+                        className="opacity-0 group-hover:opacity-100 p-1 hover:bg-gray-700 rounded text-gray-500 hover:text-red-400 transition-all"
+                        title="Delete"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
           </div>
         )}
 
-        {activeTab === 'chatter' && (
-          <div className="p-8 rounded-2xl border-2 border-purple-500/30 bg-gradient-to-br from-purple-500/20 via-pink-500/10 to-blue-500/5 shadow-lg shadow-purple-500/10 text-center">
-            <Mail className="w-12 h-12 text-purple-400 mx-auto mb-4" />
-            <h3 className="text-lg font-bold text-white mb-2">Chatter</h3>
-            <p className="text-gray-400">Team collaboration coming soon...</p>
+        {(activeTab === 'activity' || activeTab === 'chatter') && (
+          <div className="space-y-4">
+            {/* Add Note Form */}
+            <div className="p-4 rounded-xl border border-gray-700/50 bg-gray-800/50">
+              <div className="flex items-center gap-2 mb-3">
+                <select
+                  value={noteType}
+                  onChange={(e) => setNoteType(e.target.value as 'comment' | 'call_note' | 'follow_up')}
+                  className="bg-gray-700 border border-gray-600 rounded-lg px-3 py-1.5 text-sm text-white focus:border-cyan-500 focus:outline-none"
+                >
+                  <option value="comment">Comment</option>
+                  <option value="call_note">Call Note</option>
+                  <option value="follow_up">Follow-up</option>
+                </select>
+                <span className="text-xs text-gray-500">{notesTotal} note{notesTotal !== 1 ? 's' : ''}</span>
+              </div>
+              <div className="flex gap-2">
+                <textarea
+                  value={newNote}
+                  onChange={(e) => setNewNote(e.target.value)}
+                  placeholder="Add a note..."
+                  rows={2}
+                  className="flex-1 bg-gray-900/50 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-500 focus:border-cyan-500 focus:outline-none resize-none"
+                  onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleAddNote() }}
+                />
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={handleAddNote}
+                  disabled={!newNote.trim()}
+                  className="self-end"
+                >
+                  <Send className="w-4 h-4" />
+                </Button>
+              </div>
+              <p className="text-xs text-gray-600 mt-1">Cmd+Enter to submit</p>
+            </div>
+
+            {/* Notes List */}
+            {notesLoading ? (
+              <div className="text-center py-8 text-gray-500">Loading notes...</div>
+            ) : notes.length === 0 ? (
+              <div className="text-center py-12 text-gray-500">
+                <MessageSquare className="w-10 h-10 mx-auto mb-3 opacity-40" />
+                <p>No notes yet. Add the first one above.</p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {notes.map((note) => {
+                  const noteIcon = note.note_type === 'call_note' ? PhoneCall
+                    : note.note_type === 'follow_up' ? CalendarClock
+                    : note.note_type === 'status_change' ? Activity
+                    : note.note_type === 'system' ? Settings
+                    : MessageSquare
+                  const NoteIcon = noteIcon
+                  const isSystem = note.note_type === 'system' || note.note_type === 'status_change'
+                  const typeColor = note.note_type === 'call_note' ? 'text-green-400 border-green-500/30'
+                    : note.note_type === 'follow_up' ? 'text-amber-400 border-amber-500/30'
+                    : note.note_type === 'status_change' ? 'text-blue-400 border-blue-500/30'
+                    : note.note_type === 'system' ? 'text-gray-400 border-gray-500/30'
+                    : 'text-cyan-400 border-cyan-500/30'
+
+                  return (
+                    <div key={note.id} className={`rounded-xl border ${note.is_pinned ? 'border-amber-500/40 bg-amber-500/5' : 'border-gray-700/50 bg-gray-800/30'} ${isSystem ? 'opacity-70' : ''}`}>
+                      <div className="p-4">
+                        {/* Header */}
+                        <div className="flex items-center justify-between mb-2">
+                          <div className="flex items-center gap-2">
+                            <div className={`p-1.5 rounded-lg border ${typeColor} bg-gray-800/50`}>
+                              <NoteIcon className="w-3.5 h-3.5" />
+                            </div>
+                            <span className="text-sm font-medium text-white">{note.user_name || note.user_email || 'System'}</span>
+                            <span className="text-xs text-gray-500 capitalize">{note.note_type.replace('_', ' ')}</span>
+                            {note.is_pinned && <Pin className="w-3 h-3 text-amber-400" />}
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <span className="text-xs text-gray-500">
+                              {new Date(note.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                              {' '}
+                              {new Date(note.created_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+                            </span>
+                            {!isSystem && (
+                              <div className="flex items-center gap-0.5 ml-2">
+                                <button onClick={() => handlePinNote(note.id, note.is_pinned)} className="p-1 hover:bg-gray-700 rounded text-gray-500 hover:text-amber-400" title={note.is_pinned ? 'Unpin' : 'Pin'}>
+                                  <Pin className="w-3 h-3" />
+                                </button>
+                                <button onClick={() => { setReplyingTo(replyingTo === note.id ? null : note.id); setReplyContent('') }} className="p-1 hover:bg-gray-700 rounded text-gray-500 hover:text-cyan-400" title="Reply">
+                                  <Reply className="w-3 h-3" />
+                                </button>
+                                <button onClick={() => { setEditingNote(note.id); setEditContent(note.content) }} className="p-1 hover:bg-gray-700 rounded text-gray-500 hover:text-white" title="Edit">
+                                  <Edit3 className="w-3 h-3" />
+                                </button>
+                                <button onClick={() => handleDeleteNote(note.id)} className="p-1 hover:bg-gray-700 rounded text-gray-500 hover:text-red-400" title="Delete">
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Content */}
+                        {editingNote === note.id ? (
+                          <div className="flex gap-2 mt-1">
+                            <textarea value={editContent} onChange={(e) => setEditContent(e.target.value)} rows={2} className="flex-1 bg-gray-900/50 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none resize-none" />
+                            <div className="flex flex-col gap-1">
+                              <Button variant="primary" size="sm" onClick={() => handleEditNote(note.id)}>Save</Button>
+                              <Button variant="secondary" size="sm" onClick={() => setEditingNote(null)}>Cancel</Button>
+                            </div>
+                          </div>
+                        ) : (
+                          <p className="text-sm text-gray-300 whitespace-pre-wrap">{note.content}</p>
+                        )}
+
+                        {/* Replies */}
+                        {note.replies.length > 0 && (
+                          <div className="mt-3 ml-6 border-l-2 border-gray-700 pl-3 space-y-2">
+                            {note.replies.map((reply) => (
+                              <div key={reply.id} className="text-sm">
+                                <div className="flex items-center gap-2 mb-0.5">
+                                  <span className="font-medium text-white text-xs">{reply.user_name || reply.user_email || 'System'}</span>
+                                  <span className="text-xs text-gray-500">
+                                    {new Date(reply.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                                    {' '}
+                                    {new Date(reply.created_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+                                  </span>
+                                </div>
+                                <p className="text-gray-400 text-xs">{reply.content}</p>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Reply form */}
+                        {replyingTo === note.id && (
+                          <div className="mt-3 ml-6 flex gap-2">
+                            <input
+                              value={replyContent}
+                              onChange={(e) => setReplyContent(e.target.value)}
+                              placeholder="Write a reply..."
+                              className="flex-1 bg-gray-900/50 border border-gray-600 rounded-lg px-3 py-1.5 text-sm text-white placeholder-gray-500 focus:border-cyan-500 focus:outline-none"
+                              onKeyDown={(e) => { if (e.key === 'Enter') handleReply(note.id) }}
+                              autoFocus
+                            />
+                            <Button variant="primary" size="sm" onClick={() => handleReply(note.id)} disabled={!replyContent.trim()}>
+                              <Send className="w-3 h-3" />
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
           </div>
         )}
       </main>

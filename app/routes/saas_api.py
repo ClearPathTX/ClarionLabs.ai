@@ -950,20 +950,33 @@ async def refresh_token(
     )
 
 
+class LogoutRequest(BaseModel):
+    """Logout request — optionally includes the refresh token to revoke only this session"""
+    refresh_token: Optional[str] = None
+
+
 @router.post("/logout")
 async def logout(
+    body: Optional[LogoutRequest] = None,
     current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db)
 ):
     """
-    Logout user and revoke all refresh tokens.
+    Logout user. If refresh_token is provided, revoke only that session.
+    Otherwise revoke all refresh tokens (legacy behavior / "logout everywhere").
 
     Client should also clear local storage.
     """
-    revoked_count = revoke_all_user_tokens(db, current_user.id)
-    logger.info(f"SaaS logout: {current_user.id}, revoked {revoked_count} tokens")
-
-    return {"message": "Logged out successfully", "tokens_revoked": revoked_count}
+    if body and body.refresh_token:
+        # Revoke only the current device's refresh token
+        revoke_refresh_token(db, body.refresh_token)
+        logger.info(f"SaaS logout: {current_user.id}, revoked 1 token (single device)")
+        return {"message": "Logged out successfully", "tokens_revoked": 1}
+    else:
+        # Legacy: revoke all tokens (explicit "logout everywhere")
+        revoked_count = revoke_all_user_tokens(db, current_user.id)
+        logger.info(f"SaaS logout: {current_user.id}, revoked {revoked_count} tokens (all devices)")
+        return {"message": "Logged out successfully", "tokens_revoked": revoked_count}
 
 
 # =============================================================================
