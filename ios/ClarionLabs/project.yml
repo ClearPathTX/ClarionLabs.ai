@@ -37,8 +37,15 @@ targets:
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: 6P2ZPV9U9D
         GENERATE_INFOPLIST_FILE: YES
+      configs:
+        Debug:
+          APS_ENVIRONMENT: development
+        Release:
+          APS_ENVIRONMENT: production
     entitlements:
       path: ClarionLabs/ClarionLabs.entitlements
+      properties:
+        aps-environment: $(APS_ENVIRONMENT)
 
   ClarionLabsTests:
     type: bundle.unit-test

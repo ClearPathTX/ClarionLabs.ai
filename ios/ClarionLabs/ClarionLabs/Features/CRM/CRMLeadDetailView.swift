@@ -442,7 +442,10 @@ struct CRMLeadDetailView: View {
         } else {
             LazyVStack(spacing: 12) {
                 if let callsError {
-                    ErrorBanner(message: "Call list may be stale: \(callsError)") {
+                    ErrorBanner(
+                        message: "Call list may be stale: \(callsError)",
+                        onRetry: { Task { await loadCalls() } }
+                    ) {
                         self.callsError = nil
                     }
                 }
@@ -540,7 +543,10 @@ struct CRMLeadDetailView: View {
             } else {
                 LazyVStack(spacing: 10) {
                     if let notesError {
-                        ErrorBanner(message: "Notes may be stale: \(notesError)") {
+                        ErrorBanner(
+                            message: "Notes may be stale: \(notesError)",
+                            onRetry: { Task { await loadNotes() } }
+                        ) {
                             self.notesError = nil
                         }
                     }
@@ -691,7 +697,10 @@ struct CRMLeadDetailView: View {
             } else {
                 LazyVStack(spacing: 10) {
                     if let tasksError {
-                        ErrorBanner(message: "Tasks may be stale: \(tasksError)") {
+                        ErrorBanner(
+                            message: "Tasks may be stale: \(tasksError)",
+                            onRetry: { Task { await loadTasks() } }
+                        ) {
                             self.tasksError = nil
                         }
                     }

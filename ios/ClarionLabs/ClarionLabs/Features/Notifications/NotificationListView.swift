@@ -1,4 +1,7 @@
 import SwiftUI
+import os
+
+private let notificationsLog = Logger(subsystem: "com.clarionlabs.ios", category: "Notifications")
 
 @MainActor @Observable
 final class NotificationListViewModel {
@@ -27,7 +30,7 @@ final class NotificationListViewModel {
                 notifications[idx].isRead = true
             }
         } catch {
-            print("[Notifications] Failed to mark read: \(error)")
+            notificationsLog.error("Failed to mark read: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -38,7 +41,7 @@ final class NotificationListViewModel {
                 notifications[i].isRead = true
             }
         } catch {
-            print("[Notifications] Failed to mark all read: \(error)")
+            notificationsLog.error("Failed to mark all read: \(error.localizedDescription, privacy: .public)")
         }
     }
 }
@@ -46,6 +49,11 @@ final class NotificationListViewModel {
 struct NotificationListView: View {
     @Environment(APIClient.self) private var apiClient
     @State private var viewModel: NotificationListViewModel?
+    let focusId: Int?
+
+    init(focusId: Int? = nil) {
+        self.focusId = focusId
+    }
 
     var body: some View {
         ZStack {
@@ -80,36 +88,47 @@ struct NotificationListView: View {
                 let vm = NotificationListViewModel(apiClient: apiClient)
                 viewModel = vm
                 await vm.load()
+                if let focusId {
+                    await vm.markRead(focusId)
+                }
             }
         }
     }
 
     @ViewBuilder
     private func list(_ vm: NotificationListViewModel) -> some View {
-        List {
-            ForEach(vm.notifications) { notification in
-                NotificationRow(notification: notification)
-                    .listRowBackground(notification.isRead == true ? Color.clSurface : Color.clNavy700)
-                    .listRowSeparatorTint(Color.clBorder)
-                    .onTapGesture {
-                        Task { await vm.markRead(notification.id) }
-                    }
+        ScrollViewReader { proxy in
+            List {
+                ForEach(vm.notifications) { notification in
+                    NotificationRow(notification: notification, isFocused: notification.id == focusId)
+                        .id(notification.id)
+                        .listRowBackground(notification.isRead == true ? Color.clSurface : Color.clNavy700)
+                        .listRowSeparatorTint(Color.clBorder)
+                        .onTapGesture {
+                            Task { await vm.markRead(notification.id) }
+                        }
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .refreshable { await vm.load() }
+            .task(id: vm.notifications.count) {
+                guard let focusId, vm.notifications.contains(where: { $0.id == focusId }) else { return }
+                withAnimation { proxy.scrollTo(focusId, anchor: .center) }
             }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .refreshable { await vm.load() }
     }
 }
 
 struct NotificationRow: View {
     let notification: AppNotification
+    var isFocused: Bool = false
 
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: iconFor(notification.notificationType))
                 .font(.title3)
-                .foregroundStyle(notification.isRead == true ? Color.clTextTertiary : Color.clCyan)
+                .foregroundStyle(isFocused ? Color.clCyan : (notification.isRead == true ? Color.clTextTertiary : Color.clCyan))
                 .frame(width: 32)
 
             VStack(alignment: .leading, spacing: 4) {

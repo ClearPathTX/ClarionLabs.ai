@@ -96,14 +96,14 @@ enum AppTab: Int, CaseIterable, Sendable {
 
 // MARK: - Deep Linking
 
-enum DeepLink: Sendable {
+enum DeepLink: Sendable, Equatable {
     case notification(id: Int)
     case lead(id: Int)
     case conversation(leadId: Int, channel: MessageChannel)
     case eligibilityCheck(id: String)
 }
 
-enum MessageChannel: Sendable {
+enum MessageChannel: Sendable, Equatable {
     case team
     case sms
     case messenger

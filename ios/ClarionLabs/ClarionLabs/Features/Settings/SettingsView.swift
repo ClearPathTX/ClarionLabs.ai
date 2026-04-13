@@ -65,7 +65,10 @@ struct SettingsView: View {
         List {
             if let loadError = vm.loadError {
                 Section {
-                    ErrorBanner(message: "Couldn't load profile: \(loadError)") {
+                    ErrorBanner(
+                        message: "Couldn't load profile: \(loadError)",
+                        onRetry: { Task { await vm.loadProfile() } }
+                    ) {
                         vm.loadError = nil
                     }
                     .listRowBackground(Color.clear)

@@ -6,8 +6,15 @@ enum MessageTabType: String, CaseIterable {
     case messenger = "Messenger"
 }
 
+enum MessagesDeepDest: Hashable {
+    case sms(leadId: Int)
+    case messenger(leadId: Int)
+}
+
 struct MessagesTabView: View {
+    @Environment(AppState.self) private var appState
     @State private var selectedTab: MessageTabType = .team
+    @State private var deepDest: MessagesDeepDest?
 
     var body: some View {
         NavigationStack {
@@ -55,7 +62,33 @@ struct MessagesTabView: View {
             .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbarBackground(Color.clNavy900.opacity(0.95), for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
+            .navigationDestination(item: $deepDest) { dest in
+                switch dest {
+                case .sms(let id):
+                    SMSConversationView(leadId: id, leadName: "Lead #\(id)")
+                case .messenger(let id):
+                    FBConversationView(leadId: id, leadName: "Lead #\(id)")
+                }
+            }
+            .task { consumeDeepLink() }
+            .onChange(of: appState.deepLinkPending) { _, _ in consumeDeepLink() }
         }
+    }
+
+    private func consumeDeepLink() {
+        guard let pending = appState.deepLinkPending,
+              case .conversation(let leadId, let channel) = pending else { return }
+        switch channel {
+        case .sms:
+            selectedTab = .sms
+            deepDest = .sms(leadId: leadId)
+        case .messenger:
+            selectedTab = .messenger
+            deepDest = .messenger(leadId: leadId)
+        case .team:
+            selectedTab = .team
+        }
+        appState.deepLinkPending = nil
     }
 }
 

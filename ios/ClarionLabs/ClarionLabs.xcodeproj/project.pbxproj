@@ -27,6 +27,7 @@
 		3008CF411097DB87F2DFBC96 /* View+Shimmer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7A0DEBEB38291A6EE16A0E2 /* View+Shimmer.swift */; };
 		3BA655439A8994AB32DEE067 /* Color+Brand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EEC04CC48FC2465BAAFD5E5 /* Color+Brand.swift */; };
 		3C2E55A29AF193DCEDDFB55B /* EmailVerificationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35ACC09F3EACCD23EC47A015 /* EmailVerificationView.swift */; };
+		3D35B3F8DD11833B9AE5264B /* EligibilityViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6442DF631367C55B7842D41F /* EligibilityViews.swift */; };
 		3F14840A351DD1E909166E41 /* CachedResponse.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6C9E0F9152F3AAC64CC7198 /* CachedResponse.swift */; };
 		419DF43A5ABBD9B674F818DA /* MarkdownView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 928791B49444CE6CFA666E7C /* MarkdownView.swift */; };
 		41A25E6DD1B11F508E7E9CFE /* CRMFilterSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 476E08EB9F0D9371E76C8FC0 /* CRMFilterSheet.swift */; };
@@ -39,8 +40,10 @@
 		48C151A174E4FF9B93F41FB6 /* DataSyncDashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CE2881F6FAF508A2E8F3DBF /* DataSyncDashboardView.swift */; };
 		55C9044FFB39F11E25DA72AE /* AnalystChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0DD307C2317D0329BD5E389 /* AnalystChatView.swift */; };
 		56A19D49D80FFE368E4CE1D4 /* CTMDashboardViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7658ABFD8EC596074BE40899 /* CTMDashboardViewModel.swift */; };
+		56D569D16846314BFBE4D33A /* DeepLinkRouterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2E002BBDE0E277E075F13A3 /* DeepLinkRouterTests.swift */; };
 		5AE9696358FBC38A3AF95EA4 /* CRMLeadDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C7120103A4BF86560E43A4E /* CRMLeadDetailView.swift */; };
 		5B0B765734E387C8F8C9A509 /* SynthKPIs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6739CF9A1736091CDD7E7F65 /* SynthKPIs.swift */; };
+		5B7DB3BE00BF838E6669D9FD /* APIRouterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DAA8C68E79679030499A576 /* APIRouterTests.swift */; };
 		5EB3CA747E1C76C2D5019B07 /* CRMLeadCreateView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B12F9F4A89761004FE9AAA5 /* CRMLeadCreateView.swift */; };
 		6114E908131815CBF9BBCE10 /* CRMDashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02A8A6D8D5106C28490736B3 /* CRMDashboardView.swift */; };
 		644F02D401DA7ACFFFB2358A /* DynamicType.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD11D280DEB0E5827E8FD18B /* DynamicType.swift */; };
@@ -65,6 +68,7 @@
 		9DB30DFE19C265D7B84C3F54 /* DashboardPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C343BE160A7024B5A4FC7C60 /* DashboardPickerView.swift */; };
 		9F2E8343505405F91CDC7811 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 8396AEBDBFE583425A3A1DB6 /* Assets.xcassets */; };
 		A1719E3A41DB132432C6F712 /* APIEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F7F9DB8862E5C5B349B4B1A /* APIEnvironment.swift */; };
+		A4C51AB2DF17E465371B41E5 /* PayerViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F85E7032548182C0BD7D08A9 /* PayerViews.swift */; };
 		A824355973B98F7B495C1726 /* AnalyticsModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 799ED7D4107C8D12024FD61A /* AnalyticsModels.swift */; };
 		ABAAA3A69AFC514D3A337FB5 /* ShareSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDD7828569283F69D4DFF12B /* ShareSheet.swift */; };
 		ABFF290FCA6DAB640808B5F0 /* RegisterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A82554E4B3D58CFD90AF772C /* RegisterView.swift */; };
@@ -96,6 +100,7 @@
 		E5D3B4AFA702C6AE68D2DC4A /* DebugLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1F1E3F2F0C03BE9682939F2 /* DebugLog.swift */; };
 		E866C363E0E5443C5B0CD323 /* Date+Formatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DCB3AE46996CBB3655B94D4 /* Date+Formatting.swift */; };
 		EC93AA6A2BA420B0009D6DAB /* APIRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65EB0D9DCEDB525955EAC34F /* APIRouter.swift */; };
+		ECBBB250CD97F60619F4A13D /* PatientViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7E17555F2E513AF22588E85 /* PatientViews.swift */; };
 		EECFC946648BFFFF2D3B52C5 /* SynthDashboardViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D306241E880BC4026204F6B0 /* SynthDashboardViewModel.swift */; };
 		EF598EAAE3973C0C585E5F74 /* MessagesTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 655E75E50724A2C3A296708A /* MessagesTabView.swift */; };
 		F4BB0CBA93F2CCE69396BEF1 /* PreviewData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42A6B762F05D793EA9B3C861 /* PreviewData.swift */; };
@@ -161,12 +166,14 @@
 		5A90BC3F78EA758BDD2EB5AD /* DashboardCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardCard.swift; sourceTree = "<group>"; };
 		5CEA48DE53784DC9A7B1C03B /* Haptics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Haptics.swift; sourceTree = "<group>"; };
 		636B622F82B31653FDD7227B /* ShimmerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShimmerView.swift; sourceTree = "<group>"; };
+		6442DF631367C55B7842D41F /* EligibilityViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EligibilityViews.swift; sourceTree = "<group>"; };
 		655E75E50724A2C3A296708A /* MessagesTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessagesTabView.swift; sourceTree = "<group>"; };
 		65EB0D9DCEDB525955EAC34F /* APIRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIRouter.swift; sourceTree = "<group>"; };
 		669F5DEBD9D55BAB30AB594E /* SynthOverview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SynthOverview.swift; sourceTree = "<group>"; };
 		66B619526EC374546E1715C0 /* MockAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockAPIClient.swift; sourceTree = "<group>"; };
 		6739CF9A1736091CDD7E7F65 /* SynthKPIs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SynthKPIs.swift; sourceTree = "<group>"; };
 		6A6FB797BCE13CD9A1ABA8CD /* MainTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainTabView.swift; sourceTree = "<group>"; };
+		6DAA8C68E79679030499A576 /* APIRouterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIRouterTests.swift; sourceTree = "<group>"; };
 		6DCB3AE46996CBB3655B94D4 /* Date+Formatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Date+Formatting.swift"; sourceTree = "<group>"; };
 		7449FF2FFDBB6C1E2E1E6F4D /* ClarionLabsApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClarionLabsApp.swift; sourceTree = "<group>"; };
 		7658ABFD8EC596074BE40899 /* CTMDashboardViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CTMDashboardViewModel.swift; sourceTree = "<group>"; };
@@ -198,6 +205,7 @@
 		B0DD307C2317D0329BD5E389 /* AnalystChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnalystChatView.swift; sourceTree = "<group>"; };
 		B0E90EB609C081C8DCD7902E /* EmptyStateView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmptyStateView.swift; sourceTree = "<group>"; };
 		B1F1E3F2F0C03BE9682939F2 /* DebugLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugLog.swift; sourceTree = "<group>"; };
+		B2E002BBDE0E277E075F13A3 /* DeepLinkRouterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepLinkRouterTests.swift; sourceTree = "<group>"; };
 		B429936C7A334E378963E561 /* Organization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Organization.swift; sourceTree = "<group>"; };
 		B7FBC69EE387C532A535C8C0 /* KanbanViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KanbanViewModelTests.swift; sourceTree = "<group>"; };
 		B9E97AB1F0C1C49A5FEDDD1D /* KPICard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KPICard.swift; sourceTree = "<group>"; };
@@ -225,6 +233,8 @@
 		E8172A3674114EB532C7B749 /* ResponseCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResponseCacheTests.swift; sourceTree = "<group>"; };
 		E88F72B0F8B075281B310505 /* CRMKanbanView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CRMKanbanView.swift; sourceTree = "<group>"; };
 		EE9EB85D577AA58301D1F0F2 /* CRMLeadListViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CRMLeadListViewModel.swift; sourceTree = "<group>"; };
+		F7E17555F2E513AF22588E85 /* PatientViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatientViews.swift; sourceTree = "<group>"; };
+		F85E7032548182C0BD7D08A9 /* PayerViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PayerViews.swift; sourceTree = "<group>"; };
 		FD11D280DEB0E5827E8FD18B /* DynamicType.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DynamicType.swift; sourceTree = "<group>"; };
 		FDA86784ECF41D4635EB9397 /* NavigationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationTests.swift; sourceTree = "<group>"; };
 		FDBFE48686ADB96309339277 /* CallNotesAnalyticsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallNotesAnalyticsView.swift; sourceTree = "<group>"; };
@@ -262,6 +272,14 @@
 			path = Auth;
 			sourceTree = "<group>";
 		};
+		0F6BDA23A9CBBB365F1AB0FB /* Navigation */ = {
+			isa = PBXGroup;
+			children = (
+				B2E002BBDE0E277E075F13A3 /* DeepLinkRouterTests.swift */,
+			);
+			path = Navigation;
+			sourceTree = "<group>";
+		};
 		1B116E6FD4D73CEA8243DC9E /* Cache */ = {
 			isa = PBXGroup;
 			children = (
@@ -284,6 +302,9 @@
 			isa = PBXGroup;
 			children = (
 				82848F1CAC7187CD3D02A94C /* BENTabView.swift */,
+				6442DF631367C55B7842D41F /* EligibilityViews.swift */,
+				F7E17555F2E513AF22588E85 /* PatientViews.swift */,
+				F85E7032548182C0BD7D08A9 /* PayerViews.swift */,
 			);
 			path = BEN;
 			sourceTree = "<group>";
@@ -598,6 +619,7 @@
 			isa = PBXGroup;
 			children = (
 				4B32ABA59C8C4FBCE19E91B2 /* Mocks */,
+				0F6BDA23A9CBBB365F1AB0FB /* Navigation */,
 				F5380AE578797C0A43C42478 /* Networking */,
 				2EFA2B337FE31E64693F23C7 /* ViewModels */,
 			);
@@ -671,6 +693,7 @@
 			isa = PBXGroup;
 			children = (
 				801B676731BEB4E71FDFE82F /* APIClientTests.swift */,
+				6DAA8C68E79679030499A576 /* APIRouterTests.swift */,
 				E8172A3674114EB532C7B749 /* ResponseCacheTests.swift */,
 			);
 			path = Networking;
@@ -808,6 +831,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				F8D797294AD68B6982569666 /* APIClientTests.swift in Sources */,
+				5B7DB3BE00BF838E6669D9FD /* APIRouterTests.swift in Sources */,
+				56D569D16846314BFBE4D33A /* DeepLinkRouterTests.swift in Sources */,
 				2C94DFD24ADAC37999E3E088 /* KanbanViewModelTests.swift in Sources */,
 				44139201F5BECD553BD49C44 /* MockAPIClient.swift in Sources */,
 				6929678C0E1EA914B215ABB8 /* ResponseCacheTests.swift in Sources */,
@@ -865,6 +890,7 @@
 				2E2772D53097A7A27C22120F /* DirectMessage.swift in Sources */,
 				644F02D401DA7ACFFFB2358A /* DynamicType.swift in Sources */,
 				1E619D75584C4ABA72102BA2 /* EligibilityCheck.swift in Sources */,
+				3D35B3F8DD11833B9AE5264B /* EligibilityViews.swift in Sources */,
 				3C2E55A29AF193DCEDDFB55B /* EmailVerificationView.swift in Sources */,
 				FBC08A5D0D39D02720370DFC /* EmptyStateView.swift in Sources */,
 				CA3D47D99420A16949F9276E /* EnvironmentKeys.swift in Sources */,
@@ -889,6 +915,8 @@
 				CB6CCDC085D11BD515A6A937 /* OrgPickerView.swift in Sources */,
 				46E04BC9A394C42C03927CFD /* Organization.swift in Sources */,
 				7FF74B3F52004D122BB2AF22 /* Patient.swift in Sources */,
+				ECBBB250CD97F60619F4A13D /* PatientViews.swift in Sources */,
+				A4C51AB2DF17E465371B41E5 /* PayerViews.swift in Sources */,
 				F4BB0CBA93F2CCE69396BEF1 /* PreviewData.swift in Sources */,
 				ABFF290FCA6DAB640808B5F0 /* RegisterView.swift in Sources */,
 				2C3D5773C1794B9AB1B0DEF2 /* RegisterViewModel.swift in Sources */,
@@ -1024,6 +1052,7 @@
 		280712D5DF2216FD850E84DA /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				APS_ENVIRONMENT = production;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = ClarionLabs/ClarionLabs.entitlements;
@@ -1150,6 +1179,7 @@
 		F7E3301A6BD6A461333BB3F7 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				APS_ENVIRONMENT = development;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = ClarionLabs/ClarionLabs.entitlements;
