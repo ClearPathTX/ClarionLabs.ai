@@ -1530,6 +1530,9 @@ class Task(Base):
     # Assignee (for team tasks - nullable for personal tasks)
     assignee_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
 
+    # CRM lead link (optional - for tasks tied to a specific lead)
+    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=True, index=True)
+
     # Recurring task support
     is_recurring = Column(Boolean, default=False)
     recurrence_rule = Column(String(100), nullable=True)  # e.g., 'daily', 'weekly', 'monthly'
@@ -1542,6 +1545,7 @@ class Task(Base):
     # Relationships
     user = relationship("User", foreign_keys=[user_id], backref="tasks")
     assignee = relationship("User", foreign_keys=[assignee_id], backref="assigned_tasks")
+    lead = relationship("CRMEnhancement", backref="tasks")
     tags = relationship("TaskTag", back_populates="task", cascade="all, delete-orphan")
 
     __table_args__ = (
@@ -1549,6 +1553,7 @@ class Task(Base):
         Index('ix_task_user_bucket', 'user_id', 'bucket', 'is_deleted'),
         Index('ix_task_due_date', 'due_date', 'status'),
         Index('ix_task_source', 'source', 'created_at'),
+        Index('ix_task_lead_id', 'lead_id', 'status', 'is_deleted'),
     )
 
 
@@ -5145,20 +5150,30 @@ class GoodCallChunk(Base):
 
 
 class CRMLeadNote(Base):
-    """Activity notes on CRM leads — status changes, assignments, comments, etc."""
+    """Notes and activity entries on CRM leads — powers the Activity Timeline and Chatter tabs."""
     __tablename__ = "crm_lead_notes"
 
-    id = Column(String, primary_key=True)
-    organization_id = Column(String(36), nullable=False)
-    lead_id = Column(Integer, nullable=False)
-    user_id = Column(Integer, nullable=True)
+    id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
+    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
     content = Column(Text, nullable=False)
-    note_type = Column(String(50), nullable=False, default="comment")
+    note_type = Column(String(30), default='comment', nullable=False)
+    # note_type values: comment, call_note, status_change, system, assignment, follow_up
     is_pinned = Column(Boolean, default=False)
-    parent_note_id = Column(String, nullable=True)
+    parent_note_id = Column(String(36), ForeignKey('crm_lead_notes.id', ondelete='CASCADE'), nullable=True)
     metadata_json = Column(JSON, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    user = relationship("User")
+    lead = relationship("CRMEnhancement", backref="lead_notes")
+    replies = relationship("CRMLeadNote", backref=backref("parent", remote_side="CRMLeadNote.id"))
+
+    __table_args__ = (
+        Index("ix_crm_lead_notes_lead_created", "lead_id", "created_at"),
+        Index("ix_crm_lead_notes_org_lead", "organization_id", "lead_id"),
+    )
 
 
 class LeadStageTransition(Base):

@@ -218,6 +218,12 @@ function App() {
         <Route path="/saas/ctm-dashboard" element={<SaaSProtectedRoute><CTMDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/ctm-dashboard/agent/:agentName" element={<SaaSProtectedRoute><CTMAgentProfile /></SaaSProtectedRoute>} />
         <Route path="/saas/synth-report" element={<SaaSProtectedRoute><SynthReport /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm" element={<SaaSProtectedRoute><CRM /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/dashboard" element={<SaaSProtectedRoute><CRMDashboard /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/call-notes-analytics" element={<SaaSProtectedRoute><CallNotesAnalytics /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/leads/:leadId" element={<SaaSProtectedRoute><LeadDetailSalesforce /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/leads/:leadId/classic" element={<SaaSProtectedRoute><LeadDetail /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/meta-leads/:leadId" element={<SaaSProtectedRoute><MetaLeadDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/team" element={<Navigate to="/saas/settings?tab=team" replace />} />
         <Route path="/saas/usage" element={<SaaSProtectedRoute><SaaSUsageDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/admin" element={<Navigate to="/saas/settings?tab=organization" replace />} />

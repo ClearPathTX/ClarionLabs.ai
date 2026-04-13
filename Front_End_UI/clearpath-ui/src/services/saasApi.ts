@@ -549,8 +549,10 @@ class SaaSApiService {
    */
   async logout(): Promise<void> {
     try {
+      const refreshToken = this.getRefreshToken()
       await this.authenticatedFetch(`${SAAS_BASE_URL}/logout`, {
-        method: 'POST'
+        method: 'POST',
+        body: JSON.stringify({ refresh_token: refreshToken || undefined })
       })
     } catch {
       // Ignore errors - clear local storage anyway

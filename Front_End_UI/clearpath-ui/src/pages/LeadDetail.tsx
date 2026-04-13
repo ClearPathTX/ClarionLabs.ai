@@ -403,6 +403,7 @@ const CallCard = ({ call }: { call: CallRecord }) => {
 
 export const LeadDetail = () => {
   const navigate = useNavigate()
+  const crmBase = localStorage.getItem('is_saas_user') === 'true' ? '/saas/crm' : '/crm'
   const { leadId } = useParams<{ leadId: string }>()
   const [lead, setLead] = useState<LeadDetailType | null>(null)
   const [calls, setCalls] = useState<CallRecord[]>([])
@@ -514,7 +515,7 @@ export const LeadDetail = () => {
       <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950 flex items-center justify-center">
         <div className="text-center">
           <p className="text-red-400 mb-4">{error || 'Lead not found'}</p>
-          <Button onClick={() => navigate('/crm')}>Back to Leads</Button>
+          <Button onClick={() => navigate(crmBase)}>Back to Leads</Button>
         </div>
       </div>
     )
@@ -563,7 +564,7 @@ export const LeadDetail = () => {
 
           <div className="flex items-center gap-2">
             <button
-              onClick={() => navigate('/crm')}
+              onClick={() => navigate(crmBase)}
               className="flex items-center gap-2 px-3 py-2 bg-navy-700/50 hover:bg-navy-600/50 text-gray-300 rounded-lg transition-colors border border-navy-600/50"
             >
               <List className="w-4 h-4" />
@@ -916,7 +917,7 @@ export const LeadDetail = () => {
                       variant="secondary"
                       size="sm"
                       className="w-full"
-                      onClick={() => navigate(`/crm?campaign_id=${lead.campaign_id}`)}
+                      onClick={() => navigate(`${crmBase}?campaign_id=${lead.campaign_id}`)}
                     >
                       View All Leads from This Campaign
                     </Button>
@@ -1013,7 +1014,7 @@ export const LeadDetail = () => {
                       variant="secondary"
                       size="sm"
                       className="w-full"
-                      onClick={() => navigate('/crm-dashboard')}
+                      onClick={() => navigate(`${crmBase}/dashboard`)}
                     >
                       View Full Campaign Analytics
                     </Button>
