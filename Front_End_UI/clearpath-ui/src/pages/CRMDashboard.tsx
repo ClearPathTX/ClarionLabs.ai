@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { List, Clock, MapPin, Calendar, BarChart3, Globe, Building, CheckCircle, XCircle, TrendingUp, Phone, Zap, Lightbulb, AlertTriangle, ListTodo, UserX, ArrowRight } from 'lucide-react'
+import { List, Clock, MapPin, Calendar, BarChart3, Globe, Building, CheckCircle, XCircle, TrendingUp, Phone, Zap, Lightbulb, AlertTriangle, ListTodo, ArrowRight } from 'lucide-react'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, LineChart, Line } from 'recharts'
 import { Button } from '../components/ui/Button'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
