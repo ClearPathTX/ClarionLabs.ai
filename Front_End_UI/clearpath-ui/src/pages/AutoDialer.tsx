@@ -432,9 +432,11 @@ export const AutoDialer = () => {
   const [micPermission, setMicPermission] = useState<'granted' | 'denied' | 'prompt' | 'checking'>('checking')
   const [audioTestOpen, setAudioTestOpen] = useState(false)
   const [micLevel, setMicLevel] = useState(0)
+  const [micTestActive, setMicTestActive] = useState(false)
   const [testTonePlaying, setTestTonePlaying] = useState(false)
   const micTestStreamRef = useRef<MediaStream | null>(null)
   const micTestAnimRef = useRef<number | null>(null)
+  const micTestAudioCtxRef = useRef<AudioContext | null>(null)
 
   // Core state
   const [dialerState, setDialerState] = useState<DialerState | null>(null)
@@ -508,11 +510,19 @@ export const AutoDialer = () => {
 
   // Start mic level monitoring for audio test
   const startMicTest = useCallback(async (deviceId?: string) => {
-    // Stop any existing test
+    // Stop any existing test first
     if (micTestStreamRef.current) {
       micTestStreamRef.current.getTracks().forEach(t => t.stop())
+      micTestStreamRef.current = null
     }
-    if (micTestAnimRef.current) cancelAnimationFrame(micTestAnimRef.current)
+    if (micTestAnimRef.current) {
+      cancelAnimationFrame(micTestAnimRef.current)
+      micTestAnimRef.current = null
+    }
+    if (micTestAudioCtxRef.current) {
+      micTestAudioCtxRef.current.close().catch(() => {})
+      micTestAudioCtxRef.current = null
+    }
 
     try {
       const constraints: MediaStreamConstraints = {
@@ -521,23 +531,36 @@ export const AutoDialer = () => {
       const stream = await navigator.mediaDevices.getUserMedia(constraints)
       micTestStreamRef.current = stream
       setMicPermission('granted')
+      setMicTestActive(true)
 
       const audioCtx = new AudioContext()
+      // Chrome suspends AudioContext until user gesture — resume it
+      if (audioCtx.state === 'suspended') await audioCtx.resume()
+      micTestAudioCtxRef.current = audioCtx
+
       const source = audioCtx.createMediaStreamSource(stream)
       const analyser = audioCtx.createAnalyser()
-      analyser.fftSize = 256
+      analyser.fftSize = 512
+      analyser.smoothingTimeConstant = 0.4
       source.connect(analyser)
 
       const dataArray = new Uint8Array(analyser.frequencyBinCount)
       const tick = () => {
+        if (!micTestStreamRef.current) return // Stopped
         analyser.getByteFrequencyData(dataArray)
-        const avg = dataArray.reduce((a, b) => a + b, 0) / dataArray.length
-        setMicLevel(Math.min(100, Math.round((avg / 128) * 100)))
+        // Use max of frequency bins for better sensitivity
+        let max = 0
+        for (let i = 0; i < dataArray.length; i++) {
+          if (dataArray[i] > max) max = dataArray[i]
+        }
+        setMicLevel(Math.min(100, Math.round((max / 255) * 100)))
         micTestAnimRef.current = requestAnimationFrame(tick)
       }
       tick()
-    } catch {
+    } catch (err) {
+      console.error('[AudioTest] Mic test failed:', err)
       setMicPermission('denied')
+      setMicTestActive(false)
     }
   }, [])
 
@@ -550,7 +573,12 @@ export const AutoDialer = () => {
       cancelAnimationFrame(micTestAnimRef.current)
       micTestAnimRef.current = null
     }
+    if (micTestAudioCtxRef.current) {
+      micTestAudioCtxRef.current.close().catch(() => {})
+      micTestAudioCtxRef.current = null
+    }
     setMicLevel(0)
+    setMicTestActive(false)
   }, [])
 
   // Play a test tone through the selected output device
@@ -3809,15 +3837,15 @@ export const AutoDialer = () => {
                     {/* Mic level meter */}
                     <div className="flex items-center gap-3">
                       <button
-                        onClick={() => micLevel > 0 ? stopMicTest() : startMicTest(twilioDevice?.selectedInputId || undefined)}
+                        onClick={() => micTestActive ? stopMicTest() : startMicTest(twilioDevice?.selectedInputId || undefined)}
                         className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                          micLevel > 0
+                          micTestActive
                             ? 'bg-green-500/20 text-green-400 border border-green-500/30'
                             : 'bg-navy-700/50 text-gray-300 border border-navy-500/50 hover:bg-navy-600/50'
                         }`}
                       >
                         <Mic className="w-3.5 h-3.5" />
-                        {micLevel > 0 ? 'Listening...' : 'Test Mic'}
+                        {micTestActive ? 'Stop' : 'Test Mic'}
                       </button>
                       <div className="flex-1 h-3 bg-navy-700/50 rounded-full overflow-hidden border border-navy-500/30">
                         <div
@@ -3828,8 +3856,10 @@ export const AutoDialer = () => {
                         />
                       </div>
                     </div>
-                    {micLevel > 0 && (
-                      <p className="text-xs text-green-400 mt-1.5">Mic is picking up audio</p>
+                    {micTestActive && (
+                      <p className="text-xs text-green-400 mt-1.5">
+                        {micLevel > 10 ? 'Mic is picking up audio' : 'Listening... speak to test'}
+                      </p>
                     )}
                   </div>
 
