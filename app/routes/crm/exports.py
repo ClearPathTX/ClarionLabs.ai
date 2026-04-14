@@ -45,6 +45,22 @@ async def export_leads_csv(
     tenant: TenantContext = Depends(get_tenant_context),
 ):
     """Export CRM leads as CSV with current filters applied."""
+    try:
+        return _export_leads_csv_impl(
+            status=status, search=search, date_from=date_from, date_to=date_to,
+            assigned_to=assigned_to, vob_verified=vob_verified, admitted=admitted,
+            campaign_id=campaign_id, lead_source=lead_source, db=db, tenant=tenant,
+        )
+    except Exception as e:
+        logger.exception(f"CSV export failed for org {tenant.organization_id}: {e}")
+        from fastapi import HTTPException
+        raise HTTPException(status_code=500, detail=f"CSV export failed: {type(e).__name__}: {e}")
+
+
+def _export_leads_csv_impl(
+    status, search, date_from, date_to, assigned_to, vob_verified, admitted,
+    campaign_id, lead_source, db, tenant,
+):
     query = org_query(db, CRMEnhancement, tenant.organization_id)
     query = query.filter(CRMEnhancement.is_deleted == False)
 
@@ -145,6 +161,17 @@ async def get_related_leads(
     tenant: TenantContext = Depends(get_tenant_context),
 ):
     """Find leads related by phone number or email hash."""
+    from fastapi import HTTPException
+    try:
+        return _get_related_leads_impl(lead_id=lead_id, db=db, tenant=tenant)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception(f"Related leads failed for lead {lead_id} org {tenant.organization_id}: {e}")
+        raise HTTPException(status_code=500, detail=f"Related leads failed: {type(e).__name__}: {e}")
+
+
+def _get_related_leads_impl(lead_id: int, db, tenant):
     lead = org_query(db, CRMEnhancement, tenant.organization_id).filter(
         CRMEnhancement.id == lead_id,
         CRMEnhancement.is_deleted == False,
