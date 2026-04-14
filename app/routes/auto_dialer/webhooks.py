@@ -470,11 +470,46 @@ async def webhook_transfer_complete(
             sys.stderr.write(f"[TRANSFER-COMPLETE] Rep connected for {call_sid}, duration={duration}s\n")
             sys.stderr.flush()
 
+            # Write analytics: call was answered and rep spoke to lead
+            try:
+                from app.services.rep_analytics_service import RepAnalyticsService
+                from app.db.session import SessionLocal
+                with SessionLocal() as analytics_db:
+                    RepAnalyticsService.complete_call_attempt(
+                        call_sid=call_sid,
+                        outcome='completed',
+                        ended_at=datetime.utcnow(),
+                        total_duration=duration,
+                        transfer_success=True,
+                        organization_id=call_record.organization_id if hasattr(call_record, 'organization_id') else None,
+                        db=analytics_db,
+                    )
+            except Exception as e:
+                logger.error(f"[TRANSFER-COMPLETE] Analytics write failed for {call_sid}: {e}")
+
         elif DialCallStatus in ["no-answer", "busy", "canceled", "failed"]:
             call_record.rep_connected = False
             store.update_active_call(call_sid, call_record)
             sys.stderr.write(f"[TRANSFER-COMPLETE] Rep NOT connected for {call_sid}, status={DialCallStatus}\n")
             sys.stderr.flush()
+
+            # Write analytics: call answered but rep didn't connect
+            try:
+                from app.services.rep_analytics_service import RepAnalyticsService
+                from app.db.session import SessionLocal
+                dial_outcome = 'screening_detected' if DialCallStatus == 'no-answer' else DialCallStatus
+                with SessionLocal() as analytics_db:
+                    RepAnalyticsService.complete_call_attempt(
+                        call_sid=call_sid,
+                        outcome=dial_outcome,
+                        ended_at=datetime.utcnow(),
+                        total_duration=0,
+                        transfer_success=False,
+                        organization_id=call_record.organization_id if hasattr(call_record, 'organization_id') else None,
+                        db=analytics_db,
+                    )
+            except Exception as e:
+                logger.error(f"[TRANSFER-COMPLETE] Analytics write failed for {call_sid}: {e}")
 
             # Auto-end the CTM call leg if it's still active (e.g., still ringing)
             if DialCallSid:

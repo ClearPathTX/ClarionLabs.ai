@@ -2468,13 +2468,10 @@ class AutoDialerService:
             # Use webhook base URL for callbacks
             webhook_base = settings.TWILIO_WEBHOOK_BASE_URL or "http://localhost:8000"
 
-            # Place the call with SYNC AMD with SHORT timeout for fast human detection
-            # SYNC AMD with 2.5s timeout: Quick detection, then immediate transfer
-            # Trade-off: May occasionally transfer voicemails, but much faster for humans
             call_params = {
                 "to": lead.phone_number,
                 "from_": from_number,
-                # answered webhook fires after AMD completes (with short 2.5s timeout)
+                # answered webhook fires when call is answered (immediately in standalone, after AMD in CTM)
                 "url": f"{webhook_base}/auto-dialer/webhook/answered",
                 "method": "POST",
                 # Timeout: Twilio fallback at 20 seconds (our app also cancels at 20s for retry logic)
@@ -2483,16 +2480,25 @@ class AutoDialerService:
                 "status_callback": f"{webhook_base}/auto-dialer/webhook/status",
                 "status_callback_event": ["initiated", "ringing", "answered", "completed", "no-answer", "busy", "failed"],
                 "status_callback_method": "POST",
-                # SYNC AMD - balanced timeout for accurate voicemail detection without losing humans
-                "machine_detection": "Enable",
-                "machine_detection_timeout": 3500,  # 3.5 seconds (was 2.5s - too aggressive, voicemails slipping through as 'unknown')
-                "machine_detection_speech_threshold": 2200,  # 2.2s of speech = voicemail greeting (was 1.5s)
-                "machine_detection_speech_end_threshold": 800,  # 0.8s silence after speech = determination done (was 0.5s)
-                "machine_detection_silence_timeout": 3500,  # 3.5s silence = machine/voicemail (was 2.5s)
             }
 
+            if settings.DIALER_MODE == "standalone":
+                # STANDALONE MODE: No AMD — rep is connected instantly and can hear
+                # voicemail themselves. This eliminates the 3.5s silence delay that
+                # AMD causes (Twilio listens to the callee before connecting).
+                pass  # No machine_detection params = AMD disabled
+            else:
+                # CTM MODE: SYNC AMD to filter voicemails before transferring to CTM
+                call_params.update({
+                    "machine_detection": "Enable",
+                    "machine_detection_timeout": 3500,
+                    "machine_detection_speech_threshold": 2200,
+                    "machine_detection_speech_end_threshold": 800,
+                    "machine_detection_silence_timeout": 3500,
+                })
+
             import sys
-            sys.stderr.write(f"[PLACE_CALL] Webhook URLs configured (SYNC AMD 3.5s):\n")
+            sys.stderr.write(f"[PLACE_CALL] Webhook URLs configured ({('NO AMD' if settings.DIALER_MODE == 'standalone' else 'SYNC AMD 3.5s')}):\n")
             sys.stderr.write(f"  - answered: {webhook_base}/auto-dialer/webhook/answered (after AMD)\n")
             sys.stderr.write(f"  - status: {webhook_base}/auto-dialer/webhook/status\n")
             sys.stderr.flush()
