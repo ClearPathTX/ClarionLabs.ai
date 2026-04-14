@@ -14,6 +14,22 @@ final class AppState {
     var isSaaSUser: Bool { userType == "saas" }
     var isInternalUser: Bool { userType == "internal" }
 
+    /// Mirrors web: `role === 'owner' || role === 'admin'`.
+    /// Drives visibility of Billing, Team, and Organization settings.
+    var isAdmin: Bool {
+        guard let role = currentUser?.role?.lowercased() else { return false }
+        return role == "owner" || role == "admin"
+    }
+
+    /// Web hides Facility/Connections/Preferences/Usage/SalesforceMapping from viewers.
+    var isViewer: Bool {
+        currentUser?.role?.lowercased() == "viewer"
+    }
+
+    var currentOrgName: String? {
+        currentUser?.companyName
+    }
+
     // Badges
     var unreadNotificationCount = 0
     var unreadMessageCount = 0

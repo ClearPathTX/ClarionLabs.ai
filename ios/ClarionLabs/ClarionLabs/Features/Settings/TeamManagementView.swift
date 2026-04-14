@@ -241,7 +241,7 @@ struct TeamManagementView: View {
                 Text(invite.email)
                     .font(.subheadline)
                     .foregroundStyle(Color.clTextPrimary)
-                if let date = invite.expiresAt {
+                if let date = invite.expiresAtDate {
                     Text("Expires \(date.formatted(.dateTime.month(.abbreviated).day()))")
                         .font(.caption2)
                         .foregroundStyle(Color.clTextTertiary)
