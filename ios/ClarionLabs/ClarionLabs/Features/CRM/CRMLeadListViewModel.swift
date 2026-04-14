@@ -338,10 +338,40 @@ final class CRMLeadListViewModel {
 
     // MARK: - CSV Export
 
-    /// Fetch all leads matching current filters (capped at 10k) and return CSV-formatted data.
-    /// Returns nil on failure; sets `self.error`.
+    /// Try server-side CSV (24 cols, up to 10k rows). If the server endpoint errors
+    /// (backend bug, transient 5xx), fall back to a client-side CSV from the paginated list endpoint.
     func exportCurrentTabAsCSV() async -> URL? {
         let dates = dateRangeDates()
+        let dateFormatter = DateFormatter()
+        dateFormatter.dateFormat = "yyyy-MM-dd"
+        dateFormatter.locale = Locale(identifier: "en_US_POSIX")
+        let fileURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("crm-leads-export-\(dateFormatter.string(from: Date())).csv")
+
+        // 1) Server-side export
+        do {
+            let data = try await apiClient.requestData(
+                .crmExportCSV(
+                    status: statusFilter,
+                    search: searchText.isEmpty ? nil : searchText,
+                    dateFrom: dates.from,
+                    dateTo: dates.to,
+                    assignedTo: nil,
+                    vobVerified: vobFilter,
+                    admitted: admittedFilter,
+                    campaignId: campaignFilter,
+                    leadSource: leadSourceFilter
+                )
+            )
+            if !data.isEmpty {
+                try data.write(to: fileURL)
+                return fileURL
+            }
+        } catch {
+            DebugLog.write("Server CSV export failed, falling back to client loop: \(error)", tag: "CRM")
+        }
+
+        // 2) Fallback: fetch paginated leads and build CSV client-side (12 cols, up to 10k rows).
         do {
             let response: LeadsListResponse = try await apiClient.request(
                 .crmLeads(
@@ -365,17 +395,13 @@ final class CRMLeadListViewModel {
                 self.error = "No leads to export"
                 return nil
             }
-
             let headers = ["ID", "Lead ID", "Status", "Campaign", "Source", "Contact Name", "Contact Phone", "VOB Verified", "Admitted", "Disposition", "Facility", "Created At"]
-            var lines: [String] = [headers.joined(separator: ",")]
-
-            func csvEscape(_ value: String?) -> String {
-                guard let v = value else { return "" }
-                let escaped = v.replacingOccurrences(of: "\"", with: "\"\"")
-                return "\"\(escaped)\""
+            func csvEscape(_ v: String?) -> String {
+                guard let v else { return "" }
+                return "\"\(v.replacingOccurrences(of: "\"", with: "\"\""))\""
             }
-            let isoFormatter = ISO8601DateFormatter()
-
+            let iso = ISO8601DateFormatter()
+            var lines: [String] = [headers.joined(separator: ",")]
             for lead in response.leads {
                 let row: [String] = [
                     "\(lead.id)",
@@ -389,22 +415,14 @@ final class CRMLeadListViewModel {
                     lead.admitted == true ? "Yes" : "No",
                     lead.disposition ?? "",
                     csvEscape(lead.facilityName),
-                    lead.leadCreatedAt.map { isoFormatter.string(from: $0) } ?? ""
+                    lead.leadCreatedAt.map { iso.string(from: $0) } ?? ""
                 ]
                 lines.append(row.joined(separator: ","))
             }
-
-            let csv = lines.joined(separator: "\n")
-            let dateFormatter = DateFormatter()
-            dateFormatter.dateFormat = "yyyy-MM-dd"
-            dateFormatter.locale = Locale(identifier: "en_US_POSIX")
-            let dateString = dateFormatter.string(from: Date())
-            let fileURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("crm-leads-export-\(dateString).csv")
-            try csv.data(using: .utf8)?.write(to: fileURL)
+            try lines.joined(separator: "\n").data(using: .utf8)?.write(to: fileURL)
             return fileURL
         } catch {
-            print("[CRM] CSV export failed: \(error)")
+            DebugLog.write("Client CSV fallback failed: \(error)", tag: "CRM")
             self.error = "Export failed: \(error.localizedDescription)"
             return nil
         }

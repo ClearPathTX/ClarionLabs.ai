@@ -33,7 +33,12 @@ struct CRMDashboardView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     if let loadError {
-                        ErrorBanner(message: loadError) { self.loadError = nil }
+                        ErrorBanner(
+                            message: loadError,
+                            onRetry: { Task { await loadAll() } }
+                        ) {
+                            self.loadError = nil
+                        }
                     }
 
                     dateRangePicker

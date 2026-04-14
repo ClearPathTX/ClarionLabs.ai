@@ -25,13 +25,20 @@ struct EmptyStateView: View {
     }
 }
 
-/// Error banner that can be dismissed
+/// Error banner that can be dismissed and optionally retried
 struct ErrorBanner: View {
     let message: String
     var onDismiss: (() -> Void)?
+    var onRetry: (() -> Void)?
+
+    init(message: String, onRetry: (() -> Void)? = nil, onDismiss: (() -> Void)? = nil) {
+        self.message = message
+        self.onRetry = onRetry
+        self.onDismiss = onDismiss
+    }
 
     var body: some View {
-        HStack {
+        HStack(spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.white)
 
@@ -40,7 +47,23 @@ struct ErrorBanner: View {
                 .foregroundStyle(.white)
                 .lineLimit(2)
 
-            Spacer()
+            Spacer(minLength: 4)
+
+            if let onRetry {
+                Button {
+                    onRetry()
+                } label: {
+                    Label("Retry", systemImage: "arrow.clockwise")
+                        .labelStyle(.titleAndIcon)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.white.opacity(0.18))
+                        .clipShape(Capsule())
+                }
+                .accessibilityLabel("Retry")
+            }
 
             if let onDismiss {
                 Button {
@@ -50,6 +73,7 @@ struct ErrorBanner: View {
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.8))
                 }
+                .accessibilityLabel("Dismiss error")
             }
         }
         .padding(12)

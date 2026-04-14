@@ -3,23 +3,6 @@ import os
 
 private let sseLog = Logger(subsystem: "com.clarionlabs.ios", category: "SSE")
 
-/// Debug: write SSE logs to a file in tmp for easy retrieval
-private func sseDebugLog(_ msg: String) {
-    let path = NSTemporaryDirectory() + "sse_debug.log"
-    let line = "\(Date()): \(msg)\n"
-    if let data = line.data(using: .utf8) {
-        if FileManager.default.fileExists(atPath: path) {
-            if let handle = FileHandle(forWritingAtPath: path) {
-                handle.seekToEndOfFile()
-                handle.write(data)
-                handle.closeFile()
-            }
-        } else {
-            FileManager.default.createFile(atPath: path, contents: data)
-        }
-    }
-}
-
 /// Server-Sent Events client using URLSession.bytes for streaming.
 /// Used exclusively for the AI Analyst's POST /analyst/chat/stream endpoint.
 /// Supports automatic reconnection with exponential backoff on network failures.
@@ -57,19 +40,14 @@ final class SSEClient: Sendable {
                         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
                         request.timeoutInterval = timeout
 
-                        sseDebugLog("[SSE] Connecting to: \(request.url?.absoluteString ?? "nil")")
-                        sseDebugLog("[SSE] Auth header: \(request.value(forHTTPHeaderField: "Authorization")?.prefix(20) ?? "none")...")
+                        sseLog.debug("Connecting to: \(request.url?.absoluteString ?? "nil", privacy: .public)")
 
                         let (bytes, response) = try await URLSession.shared.bytes(for: request)
 
                         guard let httpResponse = response as? HTTPURLResponse,
                               (200...299).contains(httpResponse.statusCode) else {
                             let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
-                            sseDebugLog("[SSE] Failed with status: \(statusCode)")
-                            // Try to read error body for debugging
-                            if let httpResponse = response as? HTTPURLResponse {
-                                sseDebugLog("[SSE] Response headers: \(httpResponse.allHeaderFields)")
-                            }
+                            sseLog.error("Failed with status: \(statusCode, privacy: .public)")
                             // Don't retry on auth errors or client errors
                             if statusCode == 401 || statusCode == 403 || (400..<500).contains(statusCode) {
                                 continuation.finish(throwing: APIError.serverError(statusCode: statusCode, detail: "SSE connection failed with status \(statusCode)"))
@@ -77,7 +55,7 @@ final class SSEClient: Sendable {
                             }
                             throw APIError.serverError(statusCode: statusCode, detail: "SSE connection failed with status \(statusCode)")
                         }
-                        sseDebugLog("[SSE] Connected successfully")
+                        sseLog.debug("Connected successfully")
 
                         // Reset retry count on successful connection
                         retryCount = 0
@@ -86,14 +64,11 @@ final class SSEClient: Sendable {
                         for try await line in bytes.lines {
                             if Task.isCancelled { break }
 
-                            sseDebugLog("[SSE] Line (\(line.count) chars): '\(line.prefix(80))'")
-
                             if line.hasPrefix("data: ") {
                                 let jsonString = String(line.dropFirst(6))
                                 dataBuffer = jsonString
                                 // Parse immediately — don't wait for trailing empty line
                                 if let event = parseEvent(dataBuffer) {
-                                    sseDebugLog("[SSE] Parsed event immediately")
                                     continuation.yield(event)
                                     dataBuffer = ""
                                     if case .done = event {
@@ -101,12 +76,11 @@ final class SSEClient: Sendable {
                                         return
                                     }
                                 } else {
-                                    sseDebugLog("[SSE] Failed to parse: \(dataBuffer.prefix(80))")
+                                    sseLog.debug("Failed to parse event payload")
                                 }
                             } else if line.isEmpty && !dataBuffer.isEmpty {
                                 // Empty line = end of event (standard SSE)
                                 if let event = parseEvent(dataBuffer) {
-                                    sseDebugLog("[SSE] Parsed event on empty line")
                                     continuation.yield(event)
                                     if case .done = event {
                                         continuation.finish()
@@ -132,7 +106,7 @@ final class SSEClient: Sendable {
 
                         // Exponential backoff: 1s, 2s, 4s
                         let delay = baseRetryDelay * pow(2.0, Double(retryCount - 1))
-                        sseDebugLog("[SSE] Connection lost, retrying in \(delay)s (attempt \(retryCount)/\(self.maxRetries))")
+                        sseLog.info("Connection lost, retrying in \(delay, privacy: .public)s (attempt \(retryCount, privacy: .public)/\(self.maxRetries, privacy: .public))")
                         try? await Task.sleep(for: .seconds(delay))
                     }
                 }

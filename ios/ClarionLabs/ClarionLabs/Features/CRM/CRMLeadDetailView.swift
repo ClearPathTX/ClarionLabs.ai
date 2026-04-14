@@ -26,6 +26,9 @@ struct CRMLeadDetailView: View {
     @State private var showSMSSheet = false
     @State private var smsSending = false
     @State private var smsFeedback: String?
+    @State private var showRunVobSheet = false
+    @State private var benEligibility: LeadBenEligibility?
+    @State private var benEligibilityRequested = false
     @State private var notesPage = 1
     @State private var notesHasMore = false
     @State private var notesLoadingMore = false
@@ -34,6 +37,7 @@ struct CRMLeadDetailView: View {
     @State private var tasksLoadingMore = false
     @State private var teamMembers: [TeamMember] = []
     @State private var taskStatusFilter: TaskStatusFilter = .open
+    @State private var noteScopeFilter: NoteScopeFilter = .all
 
     private static let notesPageSize = AppConstants.Pagination.leadNotesPageSize
     private static let tasksPageSize = AppConstants.Pagination.leadTasksPageSize
@@ -277,6 +281,7 @@ struct CRMLeadDetailView: View {
                         if tab == .tasks && tasks.isEmpty { Task { await loadTasks() } }
                         if tab == .sms && notes.isEmpty { Task { await loadNotes() } }
                         if tab == .related && relatedLeads.isEmpty { Task { await loadRelated() } }
+                        if tab == .vob && !benEligibilityRequested { Task { await loadBenEligibility() } }
                     } label: {
                         VStack(spacing: 6) {
                             Text(tab.rawValue)
@@ -442,7 +447,10 @@ struct CRMLeadDetailView: View {
         } else {
             LazyVStack(spacing: 12) {
                 if let callsError {
-                    ErrorBanner(message: "Call list may be stale: \(callsError)") {
+                    ErrorBanner(
+                        message: "Call list may be stale: \(callsError)",
+                        onRetry: { Task { await loadCalls() } }
+                    ) {
                         self.callsError = nil
                     }
                 }
@@ -457,8 +465,9 @@ struct CRMLeadDetailView: View {
     // MARK: - Notes Tab
 
     /// Top-level notes with pinned sorted first, then newest.
+    /// Filtered by `noteScopeFilter` — Chatter = user-generated (comment/call_note/follow_up), Activity = system.
     private var topLevelNotes: [NoteResponse] {
-        let roots = notes.filter { $0.parentNoteId == nil }
+        let roots = notes.filter { $0.parentNoteId == nil && noteScopeFilter.matches($0.noteType) }
         let pinned = roots
             .filter { $0.isPinned == true }
             .sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
@@ -524,6 +533,14 @@ struct CRMLeadDetailView: View {
             .padding(.horizontal, 16)
             .padding(.top, mutationError == nil ? 12 : 0)
 
+            Picker("Scope", selection: $noteScopeFilter) {
+                ForEach(NoteScopeFilter.allCases) { f in
+                    Text(f.label).tag(f)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 16)
+
             if let notesError, notes.isEmpty {
                 EmptyStateView(
                     icon: "exclamationmark.triangle",
@@ -540,7 +557,10 @@ struct CRMLeadDetailView: View {
             } else {
                 LazyVStack(spacing: 10) {
                     if let notesError {
-                        ErrorBanner(message: "Notes may be stale: \(notesError)") {
+                        ErrorBanner(
+                            message: "Notes may be stale: \(notesError)",
+                            onRetry: { Task { await loadNotes() } }
+                        ) {
                             self.notesError = nil
                         }
                     }
@@ -691,7 +711,10 @@ struct CRMLeadDetailView: View {
             } else {
                 LazyVStack(spacing: 10) {
                     if let tasksError {
-                        ErrorBanner(message: "Tasks may be stale: \(tasksError)") {
+                        ErrorBanner(
+                            message: "Tasks may be stale: \(tasksError)",
+                            onRetry: { Task { await loadTasks() } }
+                        ) {
                             self.tasksError = nil
                         }
                     }
@@ -856,6 +879,10 @@ struct CRMLeadDetailView: View {
             }
             .presentationDetents([.medium, .large])
         }
+        .sheet(isPresented: $showRunVobSheet) {
+            RunVobCheckSheet(leadId: leadId, lead: lead)
+                .environment(apiClient)
+        }
     }
 
     // MARK: - VOB Tab
@@ -880,11 +907,32 @@ struct CRMLeadDetailView: View {
                         .foregroundStyle(Color.clTextSecondary)
                         .multilineTextAlignment(.center)
                 }
+
+                Button {
+                    Haptics.selection()
+                    showRunVobSheet = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "bolt.shield")
+                        Text("Run VOB Check").fontWeight(.semibold)
+                    }
+                    .font(.subheadline)
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(LinearGradient.clPrimaryGradient)
+                    .foregroundStyle(.white)
+                    .clipShape(Capsule())
+                }
+                .padding(.top, 6)
             }
             .frame(maxWidth: .infinity)
             .padding(20)
             .background(Color.clSurface)
             .clipShape(RoundedRectangle(cornerRadius: 12))
+
+            // BEN Eligibility (if any checks have been run for this lead)
+            if let ben = benEligibility, ben.hasEligibility {
+                benEligibilityCard(ben)
+            }
 
             // Insurance Details
             if hasInsuranceInfo(lead) {
@@ -1219,6 +1267,47 @@ struct CRMLeadDetailView: View {
         .padding(16)
     }
 
+    // MARK: - BEN Eligibility Card
+
+    @ViewBuilder
+    private func benEligibilityCard(_ ben: LeadBenEligibility) -> some View {
+        detailSection(title: "B.E.N. Eligibility (\(ben.totalChecks) check\(ben.totalChecks == 1 ? "" : "s"))") {
+            HStack(spacing: 10) {
+                Image(systemName: ben.isActive == true ? "checkmark.shield.fill" : "exclamationmark.shield")
+                    .font(.title3)
+                    .foregroundStyle(ben.isActive == true ? Color.clGreen : Color.clWarning)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(ben.coverageStatus ?? (ben.isActive == true ? "Active" : "Unverified"))
+                        .font(.subheadline).fontWeight(.semibold)
+                        .foregroundStyle(Color.clTextPrimary)
+                    if let p = ben.planName ?? ben.payerName {
+                        Text(p).font(.caption).foregroundStyle(Color.clTextSecondary).lineLimit(1)
+                    }
+                }
+                Spacer()
+                if let date = ben.latestCheckDate {
+                    Text(String(date.prefix(10)))
+                        .font(.caption2)
+                        .foregroundStyle(Color.clTextTertiary)
+                }
+            }
+            .padding(.vertical, 4)
+
+            detailRow("Member ID", ben.memberId)
+            detailRow("Group #", ben.groupNumber)
+            if let v = ben.indDeductibleRemaining { detailRow("Deductible Rem.", formatCurrency(v)) }
+            if let v = ben.indOopRemaining { detailRow("OOP Rem.", formatCurrency(v)) }
+            if let v = ben.copayAmount { detailRow("Copay", formatCurrency(v)) }
+            if let v = ben.coinsurancePercent { detailRow("Coinsurance", "\(Int(v))%") }
+            if let v = ben.mhInpatientDaysRemaining { detailRow("MH Inpatient Days Rem.", "\(v)") }
+            if let v = ben.saDetoxDaysRemaining { detailRow("SA Detox Days Rem.", "\(v)") }
+            if let v = ben.residentialDaysRemaining { detailRow("Residential Days Rem.", "\(v)") }
+            if let pa = ben.priorAuthRequired {
+                detailRow("Prior Auth", pa ? "Required" : "Not Required")
+            }
+        }
+    }
+
     // MARK: - Detail Helpers
 
     @ViewBuilder
@@ -1467,6 +1556,15 @@ struct CRMLeadDetailView: View {
         }
     }
 
+    private func loadBenEligibility() async {
+        benEligibilityRequested = true
+        do {
+            benEligibility = try await apiClient.request(.crmLeadBenEligibility(leadId: leadId))
+        } catch {
+            DebugLog.write("loadBenEligibility FAILED: \(error)", tag: "CRM_DETAIL")
+        }
+    }
+
     private func createNote(content: String, noteType: String, isPinned: Bool, parentNoteId: String?) async {
         do {
             let _: NoteResponse = try await apiClient.request(
@@ -1623,6 +1721,32 @@ enum LeadDetailTab: String, CaseIterable {
     case vob = "VOB"
     case campaign = "Campaign"
     case related = "Related"
+}
+
+enum NoteScopeFilter: String, CaseIterable, Identifiable {
+    case all
+    case chatter
+    case activity
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .all: return "All"
+        case .chatter: return "Chatter"
+        case .activity: return "Activity"
+        }
+    }
+
+    /// Returns true if the given note type should be shown under this scope.
+    func matches(_ noteType: String?) -> Bool {
+        let t = (noteType ?? "comment").lowercased()
+        switch self {
+        case .all: return true
+        case .activity: return t == "system"
+        case .chatter: return t != "system"
+        }
+    }
 }
 
 enum TaskStatusFilter: String, CaseIterable, Identifiable {

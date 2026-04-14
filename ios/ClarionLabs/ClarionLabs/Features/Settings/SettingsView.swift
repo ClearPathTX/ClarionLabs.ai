@@ -65,7 +65,10 @@ struct SettingsView: View {
         List {
             if let loadError = vm.loadError {
                 Section {
-                    ErrorBanner(message: "Couldn't load profile: \(loadError)") {
+                    ErrorBanner(
+                        message: "Couldn't load profile: \(loadError)",
+                        onRetry: { Task { await vm.loadProfile() } }
+                    ) {
                         vm.loadError = nil
                     }
                     .listRowBackground(Color.clear)
@@ -113,8 +116,56 @@ struct SettingsView: View {
                 .listRowBackground(Color.clSurface)
             }
 
-            // Organization
+            // Organization — mirrors web SaaSUnifiedSettings tabs.
+            // Role gating: viewers hidden from Connections/Facility/Preferences/Usage;
+            // Team + Billing are admin-only.
             Section("Organization") {
+                if !appState.isViewer {
+                    NavigationLink {
+                        ConnectionsView()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "link")
+                                .foregroundStyle(Color.clCyan)
+                            Text("Connections")
+                                .foregroundStyle(Color.clTextPrimary)
+                        }
+                    }
+
+                    NavigationLink {
+                        FacilityConfigView()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "cross.case")
+                                .foregroundStyle(Color.clCyan)
+                            Text("Facility / B.E.N.")
+                                .foregroundStyle(Color.clTextPrimary)
+                        }
+                    }
+
+                    NavigationLink {
+                        PreferencesView()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "slider.horizontal.3")
+                                .foregroundStyle(Color.clCyan)
+                            Text("Preferences")
+                                .foregroundStyle(Color.clTextPrimary)
+                        }
+                    }
+
+                    NavigationLink {
+                        UsageView()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "chart.bar.fill")
+                                .foregroundStyle(Color.clCyan)
+                            Text("Usage")
+                                .foregroundStyle(Color.clTextPrimary)
+                        }
+                    }
+                }
+
                 NavigationLink {
                     TeamManagementView()
                 } label: {
@@ -125,19 +176,36 @@ struct SettingsView: View {
                             .foregroundStyle(Color.clTextPrimary)
                     }
                 }
-
-                NavigationLink {
-                    ConnectionsView()
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "link")
-                            .foregroundStyle(Color.clCyan)
-                        Text("Connections")
-                            .foregroundStyle(Color.clTextPrimary)
-                    }
-                }
             }
             .listRowBackground(Color.clSurface)
+
+            // Admin — Billing + Invitations (owner/admin only)
+            if appState.isAdmin {
+                Section("Admin") {
+                    NavigationLink {
+                        BillingView()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "creditcard")
+                                .foregroundStyle(Color.clCyan)
+                            Text("Billing")
+                                .foregroundStyle(Color.clTextPrimary)
+                        }
+                    }
+
+                    NavigationLink {
+                        InvitationsView()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "envelope")
+                                .foregroundStyle(Color.clCyan)
+                            Text("Invitations")
+                                .foregroundStyle(Color.clTextPrimary)
+                        }
+                    }
+                }
+                .listRowBackground(Color.clSurface)
+            }
 
             // Security
             Section("Security") {

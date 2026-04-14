@@ -197,9 +197,15 @@ struct BENTabPlaceholder: View {
     }
 }
 
+enum MoreDestination: Hashable {
+    case notifications(focusId: Int?)
+    case messages
+}
+
 struct MoreView: View {
     @Environment(AppState.self) private var appState
     @Environment(AuthManager.self) private var authManager
+    @State private var destination: MoreDestination?
 
     var body: some View {
         NavigationStack {
@@ -291,6 +297,29 @@ struct MoreView: View {
             }
             .navigationTitle("More")
             .toolbarColorScheme(.dark, for: .navigationBar)
+            .navigationDestination(item: $destination) { dest in
+                switch dest {
+                case .notifications(let focusId): NotificationListView(focusId: focusId)
+                case .messages: EmptyView() // SaaS users don't have Messages
+                }
+            }
+            .task { consumeDeepLink() }
+            .onChange(of: appState.deepLinkPending) { _, _ in consumeDeepLink() }
+        }
+    }
+
+    private func consumeDeepLink() {
+        guard let pending = appState.deepLinkPending else { return }
+        switch pending {
+        case .notification(let id):
+            destination = .notifications(focusId: id)
+            appState.deepLinkPending = nil
+        case .conversation:
+            // SaaS users have no messaging surface — clear the pending link
+            // instead of leaving it to haunt a future screen.
+            appState.deepLinkPending = nil
+        default:
+            break
         }
     }
 }
@@ -300,6 +329,7 @@ struct MoreView: View {
 struct InternalMoreView: View {
     @Environment(AppState.self) private var appState
     @Environment(AuthManager.self) private var authManager
+    @State private var destination: MoreDestination?
 
     var body: some View {
         NavigationStack {
@@ -403,6 +433,28 @@ struct InternalMoreView: View {
             }
             .navigationTitle("More")
             .toolbarColorScheme(.dark, for: .navigationBar)
+            .navigationDestination(item: $destination) { dest in
+                switch dest {
+                case .notifications(let focusId): NotificationListView(focusId: focusId)
+                case .messages: MessagesTabView()
+                }
+            }
+            .task { consumeDeepLink() }
+            .onChange(of: appState.deepLinkPending) { _, _ in consumeDeepLink() }
+        }
+    }
+
+    private func consumeDeepLink() {
+        guard let pending = appState.deepLinkPending else { return }
+        switch pending {
+        case .notification(let id):
+            destination = .notifications(focusId: id)
+            appState.deepLinkPending = nil
+        case .conversation:
+            destination = .messages
+            // Leave deepLinkPending — MessagesTabView will consume it
+        default:
+            break
         }
     }
 

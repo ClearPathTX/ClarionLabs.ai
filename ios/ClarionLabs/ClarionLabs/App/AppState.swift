@@ -14,6 +14,22 @@ final class AppState {
     var isSaaSUser: Bool { userType == "saas" }
     var isInternalUser: Bool { userType == "internal" }
 
+    /// Mirrors web: `role === 'owner' || role === 'admin'`.
+    /// Drives visibility of Billing, Team, and Organization settings.
+    var isAdmin: Bool {
+        guard let role = currentUser?.role?.lowercased() else { return false }
+        return role == "owner" || role == "admin"
+    }
+
+    /// Web hides Facility/Connections/Preferences/Usage/SalesforceMapping from viewers.
+    var isViewer: Bool {
+        currentUser?.role?.lowercased() == "viewer"
+    }
+
+    var currentOrgName: String? {
+        currentUser?.companyName
+    }
+
     // Badges
     var unreadNotificationCount = 0
     var unreadMessageCount = 0
@@ -96,14 +112,14 @@ enum AppTab: Int, CaseIterable, Sendable {
 
 // MARK: - Deep Linking
 
-enum DeepLink: Sendable {
+enum DeepLink: Sendable, Equatable {
     case notification(id: Int)
     case lead(id: Int)
     case conversation(leadId: Int, channel: MessageChannel)
     case eligibilityCheck(id: String)
 }
 
-enum MessageChannel: Sendable {
+enum MessageChannel: Sendable, Equatable {
     case team
     case sms
     case messenger

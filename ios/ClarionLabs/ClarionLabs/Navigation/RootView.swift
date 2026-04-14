@@ -1,5 +1,8 @@
 import SwiftUI
 import UserNotifications
+import os
+
+private let pushLog = Logger(subsystem: "com.clarionlabs.ios", category: "Push")
 
 /// Root view that gates between auth flow and main app
 struct RootView: View {
@@ -32,6 +35,11 @@ struct RootView: View {
                 Task { await registerDeviceToken(token) }
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .didTapPushNotification)) { notification in
+            guard let userInfo = notification.userInfo,
+                  let link = DeepLinkRouter.parsePayload(userInfo) else { return }
+            DeepLinkRouter.navigate(to: link, appState: appState)
+        }
     }
 
     private func restoreSession() async {
@@ -58,7 +66,7 @@ struct RootView: View {
                 }
             }
             if let error {
-                print("[Push] Authorization error: \(error.localizedDescription)")
+                pushLog.error("Authorization error: \(error.localizedDescription, privacy: .public)")
             }
         }
     }
@@ -69,9 +77,9 @@ struct RootView: View {
             try await apiClient.requestVoid(
                 .registerDeviceToken(deviceToken: token, deviceId: deviceId)
             )
-            print("[Push] Device token registered with backend")
+            pushLog.info("Device token registered with backend")
         } catch {
-            print("[Push] Failed to register device token: \(error.localizedDescription)")
+            pushLog.error("Failed to register device token: \(error.localizedDescription, privacy: .public)")
         }
     }
 }
