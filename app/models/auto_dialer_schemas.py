@@ -153,6 +153,7 @@ class DialerCall(BaseModel):
     rep_connected: bool = False  # Track if rep actually answered the transfer (not just iPhone screening)
     rep_connected_at: Optional[datetime] = None  # When rep answered the transfer
     rep_call_sid: Optional[str] = None  # Twilio SID of the rep's call (so we can cancel if AMD detects voicemail)
+    organization_id: Optional[str] = None  # Org ID for multi-tenant analytics (used by cross-instance webhooks)
 
 
 class DialerConfig(BaseModel):

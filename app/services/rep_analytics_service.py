@@ -365,8 +365,8 @@ class RepAnalyticsService:
             stat_date = call_attempt.started_at.date() if call_attempt.started_at else date.today()
 
             # Determine call outcome counters
-            calls_answered = 1 if call_attempt.outcome in ['transferred', 'answered'] else 0
-            calls_transferred = 1 if call_attempt.outcome == 'transferred' and call_attempt.transfer_success else 0
+            calls_answered = 1 if call_attempt.outcome in ['transferred', 'completed', 'answered'] else 0
+            calls_transferred = 1 if call_attempt.outcome == 'transferred' else 0
             no_answers = 1 if call_attempt.outcome == 'no_answer' else 0
             busy_signals = 1 if call_attempt.outcome == 'busy' else 0
             voicemails = 1 if call_attempt.outcome == 'voicemail' else 0

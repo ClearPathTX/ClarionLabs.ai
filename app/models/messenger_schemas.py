@@ -44,6 +44,7 @@ class MessageResponse(BaseModel):
     from_phone: Optional[str] = None
     to_phone: Optional[str] = None
     sent_by_user_id: Optional[int] = None
+    sent_by_user_name: Optional[str] = None
     is_read: bool = False
     read_at: Optional[datetime] = None
     created_at: datetime
@@ -110,6 +111,7 @@ class ConversationSummary(BaseModel):
     unread_count: int = 0
     total_messages: int = 0
     conversation_status: str = "new"  # "new" | "replied" | "no_reply"
+    last_outbound_by: Optional[str] = None  # Name of rep who sent last outbound message
 
 
 class ConversationListResponse(BaseModel):

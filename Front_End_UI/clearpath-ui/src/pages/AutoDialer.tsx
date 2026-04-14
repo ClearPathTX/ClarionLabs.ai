@@ -55,8 +55,15 @@ import {
   BarChart3,
   ArrowUpDown,
   PhoneForwarded,
+  Mic,
+  MicOff,
+  Wifi,
+  WifiOff,
 } from 'lucide-react'
 import { API_BASE_URL } from '../config'
+import { useTwilioDeviceContext } from '../contexts/TwilioDeviceContext'
+
+const DIALER_MODE = import.meta.env.VITE_DIALER_MODE || 'ctm'
 import { FacilityCheatSheet } from '../components/FacilityCheatSheet'
 import { FACILITY_NAMES } from '../data/facilityData'
 import { authApi } from '../services/authApi'
@@ -418,6 +425,11 @@ function getDynamicMaxAttempts(createdTime: string | null | undefined, createdAt
 export const AutoDialer = () => {
   const navigate = useNavigate()
   const toast = useToast()
+  const twilioDevice = useTwilioDeviceContext()
+  const isStandaloneMode = DIALER_MODE === 'standalone'
+
+  // Microphone permission state (standalone mode)
+  const [micPermission, setMicPermission] = useState<'granted' | 'denied' | 'prompt' | 'checking'>('checking')
 
   // Core state
   const [dialerState, setDialerState] = useState<DialerState | null>(null)
@@ -465,6 +477,29 @@ export const AutoDialer = () => {
   useEffect(() => {
     setCurrentPage(1)
   }, [debouncedSearchTerm, statusFilter, selectedAgeGroups])
+
+  // Check microphone permission on mount (standalone mode only)
+  useEffect(() => {
+    if (!isStandaloneMode) return
+    navigator.permissions?.query({ name: 'microphone' as PermissionName }).then((result) => {
+      setMicPermission(result.state as 'granted' | 'denied' | 'prompt')
+      result.onchange = () => setMicPermission(result.state as 'granted' | 'denied' | 'prompt')
+    }).catch(() => {
+      // permissions API not supported — will prompt on first call
+      setMicPermission('prompt')
+    })
+  }, [isStandaloneMode])
+
+  // Request microphone access (standalone mode)
+  const requestMicPermission = useCallback(async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      stream.getTracks().forEach(t => t.stop()) // Release immediately
+      setMicPermission('granted')
+    } catch {
+      setMicPermission('denied')
+    }
+  }, [])
 
   // Age group configuration with colors and icons
   const ageGroupConfig = {
@@ -771,6 +806,21 @@ export const AutoDialer = () => {
       console.log('Audio not available')
     }
   }, [])
+
+  // Standalone mode: Play sound when Twilio Device call connects/disconnects
+  const prevTwilioCallRef = useRef<boolean>(false)
+  useEffect(() => {
+    if (!isStandaloneMode) return
+    const hasCall = !!twilioDevice?.activeCall
+    if (hasCall && !prevTwilioCallRef.current) {
+      // Call just connected — play connect sound
+      playSound('connect')
+    } else if (!hasCall && prevTwilioCallRef.current) {
+      // Call just ended — play end sound
+      playSound('end')
+    }
+    prevTwilioCallRef.current = hasCall
+  }, [twilioDevice?.activeCall, isStandaloneMode, playSound])
 
   const addActivity = useCallback((message: string, type: ActivityItem['type'], phone?: string) => {
     const newItem: ActivityItem = {
@@ -3093,7 +3143,7 @@ export const AutoDialer = () => {
                         INCOMING CALL - LEAD ANSWERED!
                       </div>
                       <div className="text-white text-xs mt-1">
-                        Transferring to you now...
+                        {isStandaloneMode ? 'Connecting to your browser now...' : 'Transferring to you now...'}
                       </div>
                     </div>
                   </div>
@@ -3572,6 +3622,137 @@ export const AutoDialer = () => {
                 </div>
               )}
           </div>
+        )}
+
+        {/* ============================================================
+            STANDALONE MODE: Status Banner + Mic Check + Active Call Panel
+        ============================================================ */}
+        {isStandaloneMode && (
+          <>
+            {/* Mode Banner — always visible in standalone mode */}
+            <div className="mb-4">
+              <div className={`px-4 py-3 rounded-xl border flex items-center justify-between ${
+                twilioDevice?.isRegistered
+                  ? 'bg-cyan-500/10 border-cyan-500/30'
+                  : 'bg-amber-500/10 border-amber-500/30'
+              }`}>
+                <div className="flex items-center gap-3">
+                  {twilioDevice?.isRegistered ? (
+                    <Wifi className="w-4 h-4 text-cyan-400" />
+                  ) : (
+                    <WifiOff className="w-4 h-4 text-amber-400" />
+                  )}
+                  <span className={`text-sm font-medium ${twilioDevice?.isRegistered ? 'text-cyan-300' : 'text-amber-300'}`}>
+                    Standalone Mode
+                  </span>
+                  <span className="text-xs text-gray-400">
+                    {twilioDevice?.isRegistered
+                      ? 'Calls connect directly to your browser — no CTM transfer'
+                      : 'Connecting to Twilio...'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {micPermission === 'granted' ? (
+                    <span className="flex items-center gap-1.5 text-xs text-green-400">
+                      <Mic className="w-3.5 h-3.5" /> Mic ready
+                    </span>
+                  ) : micPermission === 'denied' ? (
+                    <span className="flex items-center gap-1.5 text-xs text-red-400">
+                      <MicOff className="w-3.5 h-3.5" /> Mic blocked
+                    </span>
+                  ) : (
+                    <button
+                      onClick={requestMicPermission}
+                      className="flex items-center gap-1.5 text-xs text-amber-400 hover:text-amber-300 underline"
+                    >
+                      <Mic className="w-3.5 h-3.5" /> Enable microphone
+                    </button>
+                  )}
+                  <div className={`w-2 h-2 rounded-full ${twilioDevice?.isRegistered ? 'bg-cyan-400' : 'bg-amber-400 animate-pulse'}`} />
+                </div>
+              </div>
+            </div>
+
+            {/* Microphone Permission Warning — shown when mic is blocked */}
+            {micPermission === 'denied' && (
+              <div className="mb-4 p-4 bg-red-500/10 border border-red-500/30 rounded-xl flex items-center gap-3">
+                <MicOff className="w-5 h-5 text-red-400 flex-shrink-0" />
+                <div>
+                  <p className="text-red-400 font-semibold text-sm">Microphone access is blocked</p>
+                  <p className="text-red-400/70 text-xs mt-0.5">
+                    Standalone mode requires microphone access to talk to leads. Click the lock icon in your browser's address bar and allow microphone access, then reload the page.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* Active Call Panel — prominent in-page controls when on a call */}
+            {twilioDevice?.activeCall && (
+              <div className="mb-4">
+                <div className="p-5 rounded-2xl border-2 border-green-500/50 bg-gradient-to-r from-green-500/15 via-emerald-500/10 to-teal-500/15 relative overflow-hidden">
+                  {/* Animated background pulse */}
+                  <div className="absolute inset-0 bg-green-500/5 animate-pulse" />
+
+                  <div className="relative z-10 flex items-center justify-between">
+                    {/* Left: Call info */}
+                    <div className="flex items-center gap-4">
+                      <div className="w-12 h-12 rounded-full bg-green-500/30 flex items-center justify-center">
+                        <PhoneCall className="w-6 h-6 text-green-400 animate-pulse" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="inline-block w-2.5 h-2.5 bg-green-400 rounded-full animate-ping" />
+                          <span className="text-green-300 text-xs font-bold uppercase tracking-widest">Connected — Speaking to Lead</span>
+                        </div>
+                        {twilioDevice.callerPhone && (
+                          <div className="text-white text-lg font-mono mt-1">{twilioDevice.callerPhone}</div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Center: Timer */}
+                    <div className="text-center">
+                      <div className="text-gray-400 text-xs uppercase tracking-wide">Duration</div>
+                      <div className="text-white text-3xl font-mono font-bold">
+                        {Math.floor(twilioDevice.callDuration / 60)}:{(twilioDevice.callDuration % 60).toString().padStart(2, '0')}
+                      </div>
+                    </div>
+
+                    {/* Right: Controls */}
+                    <div className="flex items-center gap-3">
+                      <button
+                        onClick={twilioDevice.toggleMute}
+                        className={`flex items-center gap-2 px-4 py-3 rounded-xl font-semibold transition-all ${
+                          twilioDevice.isMuted
+                            ? 'bg-amber-500/20 border border-amber-500/40 text-amber-400 hover:bg-amber-500/30'
+                            : 'bg-navy-700/50 border border-navy-500/50 text-gray-300 hover:bg-navy-600/50'
+                        }`}
+                        title={twilioDevice.isMuted ? 'Unmute' : 'Mute'}
+                      >
+                        {twilioDevice.isMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+                        {twilioDevice.isMuted ? 'Unmute' : 'Mute'}
+                      </button>
+                      <button
+                        onClick={twilioDevice.disconnectCall}
+                        className="flex items-center gap-2 px-4 py-3 bg-red-500/20 border border-red-500/40 text-red-400 hover:bg-red-500/30 rounded-xl font-semibold transition-all"
+                        title="Hang up"
+                      >
+                        <PhoneOff className="w-5 h-5" />
+                        Hang Up
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Twilio Device error */}
+                  {twilioDevice.error && (
+                    <div className="mt-3 p-2 bg-red-500/10 border border-red-500/20 rounded-lg text-red-400 text-xs">
+                      {twilioDevice.error}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </>
         )}
 
         {/* Main Control Panel */}
@@ -7059,6 +7240,50 @@ export const AutoDialer = () => {
                 </div>
               </div>
             </div>
+
+            {/* Standalone Mode: Audio Status Bar with call controls */}
+            {isStandaloneMode && isCallActive && (
+              <div className="bg-cyan-500/10 border-t border-b border-cyan-500/20 px-6 py-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    {twilioDevice?.activeCall ? (
+                      <>
+                        <span className="inline-block w-2 h-2 bg-green-400 rounded-full animate-pulse" />
+                        <Mic className="w-4 h-4 text-cyan-400" />
+                        <span className="text-cyan-300 text-xs font-medium">Audio connected — speaking through browser</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="inline-block w-2 h-2 bg-amber-400 rounded-full animate-pulse" />
+                        <span className="text-amber-300 text-xs font-medium">Connecting audio...</span>
+                      </>
+                    )}
+                  </div>
+                  {twilioDevice?.activeCall && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={twilioDevice.toggleMute}
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                          twilioDevice.isMuted
+                            ? 'bg-amber-500/20 text-amber-400 hover:bg-amber-500/30'
+                            : 'bg-navy-700/50 text-gray-300 hover:bg-navy-600/50'
+                        }`}
+                      >
+                        {twilioDevice.isMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                        {twilioDevice.isMuted ? 'Unmute' : 'Mute'}
+                      </button>
+                      <button
+                        onClick={twilioDevice.disconnectCall}
+                        className="flex items-center gap-1.5 px-3 py-1.5 bg-red-500/20 text-red-400 hover:bg-red-500/30 rounded-lg text-xs font-medium transition-all"
+                      >
+                        <PhoneOff className="w-3.5 h-3.5" />
+                        Hang Up
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Disconnect Reason Banner */}
             {disconnectReason && (

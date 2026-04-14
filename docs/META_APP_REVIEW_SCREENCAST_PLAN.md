@@ -1,17 +1,31 @@
 # Meta App Review Screencast Plan
 
-## Goal
-Record **one screencast** that covers all eight permissions needed for Advanced Access:
-- `pages_read_engagement`
-- `pages_manage_metadata`
-- `pages_manage_ads`
-- `pages_show_list`
-- `leads_retrieval`
-- `ads_read`
-- `ads_management`
-- `business_management`
+## Status
 
-Submit to Meta App Review so any external tenant can connect via OAuth (not just app testers), and so webhook delivery (leadgen events) works reliably in production.
+| Permission | Status | Notes |
+|---|---|---|
+| `pages_show_list` | **Approved** | Approved April 6, 2026 |
+| `pages_manage_metadata` | **Approved** | Approved April 6, 2026 |
+| `pages_manage_ads` | **Approved** | Approved April 6, 2026 |
+| `business_management` | **Approved** | Approved April 6, 2026 |
+| `pages_read_engagement` | **Approved** | Approved April 6, 2026 |
+| `leads_retrieval` | **Approved** | Approved April 6, 2026 |
+| `ads_management` | **Approved** | Approved April 6, 2026 |
+| `ads_read` | **Rejected** | "Screencast Not Aligned with Use Case Details" — resubmission needed |
+
+### `ads_read` Rejection Feedback (April 6, 2026)
+
+> Developer Policy 1.6 - Build a Trustworthy Product
+> We have determined that your apps' use case is allowed, however, the submitted screencast fails to demonstrate the end-to-end experience of the use case described in the submission notes, hence the requested permission/feature is rejected.
+
+Meta requires the resubmission screencast to show:
+1. The complete Meta login flow
+2. A user granting app access to the permission/feature
+3. The end-to-end experience of the use case for the requested permission/feature
+4. Best practices from the Screen Recording Guide: English UI, captions/tooltips, explain buttons and UI elements
+5. If server-to-server or system user token: state that explicitly in the screencast
+
+---
 
 ## App Details
 - **App ID**: `939439972419910`
@@ -20,7 +34,156 @@ Submit to Meta App Review so any external tenant can connect via OAuth (not just
 
 ---
 
-## Recording Requirements (from Meta docs)
+# PART 1 — `ads_read` Resubmission Screencast (CURRENT PRIORITY)
+
+This is a focused screencast **only for `ads_read`**. The other 7 permissions are already approved.
+
+## Recording Requirements
+
+| Requirement | Details |
+|---|---|
+| Resolution | 1080p or better. Set browser to 1440px width for readability |
+| Audio | **No audio** — reviewers won't listen to it |
+| Language | English UI |
+| Format | MP4 (use OBS, Camtasia, Snagit, or similar) |
+| Length | **3-5 minutes** (single permission, but must show full end-to-end flow) |
+| Captions | Add text captions throughout explaining every step. Label the permission being demonstrated |
+
+## Pre-Recording Checklist
+
+Before recording, verify:
+- [ ] App is set to **Live** mode
+- [ ] Privacy Policy URL is set in Settings → Basic
+- [ ] App icon (1024x1024) is uploaded in Settings → Basic
+- [ ] At least one successful `ads_read` API call within the last 30 days (confirm Meta Ads Pipeline has synced recently)
+- [ ] Test account is an **Admin/Developer** on the app (so OAuth works during recording)
+- [ ] Use the Flagler Test org or a demo org with **real Meta ad campaigns running and real spend/performance data visible**
+- [ ] Meta Ads dashboard (`/saas/meta`) loads correctly with data across all tabs (summary, campaigns, audience, creative)
+- [ ] AI Analyst (`/saas/analyst`) is working and can answer Meta Ads questions
+- [ ] **Disconnect the test org's Meta connection before recording** so you can show the full OAuth flow from scratch
+
+## Screencast Flow (Scene by Scene)
+
+### Scene 1: Introduce the App (30 sec)
+**Goal**: Establish context — what the app does and why it needs `ads_read`
+
+1. Open `www.clarionlabs.ai` and log in to the SaaS platform
+2. **Caption**: "ClarionLabs.ai is a marketing analytics platform for behavioral health facilities. Clients connect their Meta Ads accounts to view campaign performance and generate AI-powered optimization insights."
+3. **Caption**: "This screencast demonstrates the ads_read permission, which allows the app to read campaign structure and performance metrics from the Meta Marketing API."
+4. Navigate to the **Connections** page (`/saas/settings?tab=connections`)
+5. Show the Meta Ads card in a **disconnected** state
+6. **Caption**: "The user starts on the Connections page, where they can connect external advertising platforms. The Meta Ads integration is currently disconnected."
+
+### Scene 2: Complete Meta Login Flow & Grant Permission (45 sec)
+**Goal**: Show the full OAuth flow — Meta's requirement #1 and #2
+
+1. Click **"Connect"** on the Meta Ads card
+2. **Caption**: "The user clicks Connect to begin the Meta OAuth authorization flow."
+3. Click **"Sign in with Meta"** in the connection modal
+4. The browser redirects to Facebook's login page
+5. **If prompted to log in**: Enter credentials (or show already logged-in state)
+6. **Pause on the permission consent screen** — make sure it's fully visible for several seconds
+7. **Caption**: "The Meta OAuth consent screen displays all requested permissions. The ads_read permission (highlighted here) allows the app to read the user's ad account data, including campaigns, ad sets, ads, and performance metrics."
+8. Point out or annotate `ads_read` in the permission list if visible
+9. Click **Authorize** / **Continue**
+10. **Caption**: "The user grants the app access. The app receives an access token that is stored securely server-side."
+
+### Scene 3: Select Ad Account (30 sec)
+**Goal**: Show the account selection step that precedes data access
+
+1. After OAuth callback, the app redirects to the **account selection page** (`/saas/meta-accounts`)
+2. Show the list of ad accounts discovered
+3. **Caption**: "After authorization, the app discovers the user's ad accounts. The user selects which account(s) to connect for analytics."
+4. Select an ad account (e.g., the Flagler test account)
+5. Click confirm/continue
+6. Complete any remaining setup steps (page selection) to reach the dashboard
+7. **Caption**: "The selected ad account's campaign data will now be synced using the ads_read permission via the Meta Marketing API."
+
+### Scene 4: Campaign Data Synced via `ads_read` — Executive Summary (60 sec)
+**Goal**: Show the primary use case — campaign analytics powered by `ads_read`. This is the core of the screencast.
+
+1. Navigate to the **Meta Ads dashboard** (`/saas/meta?tab=summary`)
+2. **Caption**: "Permission: ads_read — The Meta Ads dashboard displays campaign data retrieved via the Marketing API using the ads_read permission."
+3. **Pause on the KPI cards** at the top — show spend, impressions, clicks, leads, CPL, CTR
+4. **Caption**: "Key performance metrics — total spend, impressions, clicks, leads, cost per lead, and click-through rate — are all read from the Meta Marketing API using ads_read."
+5. Scroll down to the **conversion funnel chart**
+6. **Caption**: "The conversion funnel visualizes the user's ad performance from impressions through clicks to leads, helping identify drop-off points."
+7. Show the **time-series performance chart** (daily spend/impressions/clicks over time)
+8. **Caption**: "Daily performance trends are synced from the Marketing API insights endpoint, which requires ads_read to access campaign-level metrics broken down by date."
+9. Show the **Top 5 campaigns table**
+10. **Caption**: "Campaign-level data including names, statuses, spend, and lead counts are read using ads_read."
+
+### Scene 5: Campaign Data — Campaigns & Ads Tab (45 sec)
+**Goal**: Show deeper campaign/ad structure data that requires `ads_read`
+
+1. Click the **"Campaigns & Ads"** tab (`/saas/meta?tab=campaigns`)
+2. **Caption**: "Permission: ads_read — The Campaigns & Ads tab shows detailed campaign structure and ad-level performance."
+3. Show the **campaign table** with spend, leads, clicks per campaign
+4. **Caption**: "Each campaign's structure (campaigns → ad sets → ads) and associated metrics are read via the Marketing API."
+5. Scroll to **Top Ads by Leads** and **Top Ads by Efficiency** sections
+6. **Caption**: "Ad-level performance data — including which individual ads drive the most leads and which are most cost-efficient — requires ads_read to access."
+7. Show the **Problem Ads** section if visible
+8. **Caption**: "The platform identifies underperforming ads by analyzing spend-to-lead ratios and quality rankings, all sourced from ads_read."
+9. Show **Campaign Pacing** if visible (budget vs. spend)
+10. **Caption**: "Budget pacing compares actual spend against campaign budgets to flag over- or under-delivery."
+
+### Scene 6: Campaign Data — Audience & Creative Tabs (45 sec)
+**Goal**: Show demographic and creative analytics powered by `ads_read`
+
+1. Click the **"Audience Analysis"** tab (`/saas/meta?tab=audience`)
+2. **Caption**: "Permission: ads_read — Audience analysis shows performance broken down by demographics, interests, and geography."
+3. Show **age/gender performance heatmap** or breakdown
+4. **Caption**: "Demographic breakdowns (age and gender) with spend, impressions, clicks, and leads per segment are read from the Marketing API insights endpoint using ads_read."
+5. Show **geographic performance** (state/city/DMA) if visible
+6. Click the **"Creative Analysis"** tab (`/saas/meta?tab=creative`)
+7. **Caption**: "Permission: ads_read — Creative analysis shows which ad creatives and CTAs drive the best results."
+8. Show **CTA performance**, **quality rankings**, or **image gallery with performance**
+9. **Caption**: "Creative metadata, quality rankings, and per-creative performance metrics are all accessed through ads_read."
+
+### Scene 7: AI Analyst Using `ads_read` Data (45 sec)
+**Goal**: Show the end-user value — AI insights built on `ads_read` data
+
+1. Navigate to the **AI Analyst** (`/saas/analyst`)
+2. **Caption**: "Permission: ads_read — The AI Analyst uses campaign data retrieved via ads_read to generate natural-language insights and recommendations."
+3. Type a question like: **"How are my Meta Ads campaigns performing this month?"**
+4. Wait for the response to generate
+5. **Caption**: "The AI analyzes campaign spend, impressions, clicks, leads, CPL, and performance trends — all sourced from the Marketing API via ads_read — to provide actionable recommendations."
+6. Show the AI response with the data summary (spend, leads, top campaigns, etc.)
+7. Optionally ask a follow-up: **"Which campaigns should I increase budget on?"**
+8. **Caption**: "This demonstrates the end-to-end value of ads_read: campaign data flows from the Meta Marketing API into analytics dashboards and AI-powered optimization insights."
+
+### Scene 8: Server-Side Data Sync Disclosure (15 sec)
+**Goal**: Address Meta's requirement #5 — disclose server-to-server usage
+
+1. **Caption**: "Note: This app uses the user's OAuth access token server-side to periodically sync campaign data from the Meta Marketing API. The token is stored encrypted and used by a background sync process to keep dashboard data up to date. There is no system user token — all API calls are made on behalf of the authenticated user."
+
+### Scene 9: Disconnect Flow (15 sec)
+**Goal**: Show the user can revoke access
+
+1. Navigate back to **Connections** page (`/saas/settings?tab=connections`)
+2. Show the Meta connection in a **connected** state
+3. **Caption**: "The user can disconnect their Meta account at any time, which revokes the stored access token and stops all data syncing."
+4. Show the **Disconnect** button (do not click it — just show it exists)
+
+---
+
+## Key Mistakes to Avoid (Based on First Rejection)
+
+1. **Don't rush through the OAuth flow** — Pause on the consent screen for at least 5 seconds. The reviewer needs to see the permission being granted.
+2. **Don't skip to the dashboard** — Show every step: login → consent → account selection → data appears. The "end-to-end experience" means the full journey.
+3. **Don't show multiple permissions** — This screencast is ONLY about `ads_read`. Don't spend time on leads, page subscriptions, or other features.
+4. **Caption every screen** — Every time the screen changes, add a caption explaining what the user is seeing and why `ads_read` enables it.
+5. **Show real data** — Empty dashboards or mock data will get rejected. Use an org with active campaigns and real spend.
+6. **Disclose server-side usage** — Meta specifically asked about this (requirement #5). Add the server-side sync caption.
+7. **Don't show code or API calls** — Meta wants to see the user-facing product, not the backend.
+
+---
+
+# PART 2 — Original All-Permissions Screencast Plan (Reference)
+
+The plan below was used for the initial submission (April 6, 2026). Seven of eight permissions were approved. Kept here for reference.
+
+## Original Recording Requirements
 
 | Requirement | Details |
 |---|---|
@@ -31,9 +194,7 @@ Submit to Meta App Review so any external tenant can connect via OAuth (not just
 | Length | Aim for 5-7 minutes (8 permissions need slightly more time) |
 | Captions | Add text annotations/captions to explain what's happening |
 
----
-
-## Pre-Recording Checklist
+## Original Pre-Recording Checklist
 
 Before recording, verify:
 - [ ] App is set to **Live** mode
@@ -45,9 +206,7 @@ Before recording, verify:
 - [ ] Confirm the webhook endpoint is live (`GET https://api.clarionlabs.ai/meta-leads-webhook/webhook` returns 403)
 - [ ] Have at least one connected page with leadgen forms and recent leads
 
----
-
-## Screencast Flow (Scene by Scene)
+## Original Screencast Flow (Scene by Scene)
 
 ### Scene 1: Show the App (30 sec)
 **What to show**: The ClarionLabs.ai platform landing/dashboard
@@ -135,7 +294,7 @@ Before recording, verify:
 
 ---
 
-## Permission-to-Scene Mapping
+## Original Permission-to-Scene Mapping
 
 | Permission | Primary Scene(s) | What to Show |
 |---|---|---|

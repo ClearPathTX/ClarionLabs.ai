@@ -3999,9 +3999,18 @@ async def get_sf_leads_batch(
         OrganizationSalesforceLead.created_date <= end_dt,
     ]
     if source_group:
-        vals = ctx.get_source_values_for_group(source_group)
-        if vals:
-            base_filters.append(OrganizationSalesforceLead.lead_source.in_(vals))
+        if source_group == "other":
+            # "Other" includes explicitly mapped-to-other values AND truly unmapped/NULL
+            mapped_non_other = [sv for sv, gn in ctx.source_value_to_group.items() if gn != "other"]
+            if mapped_non_other:
+                base_filters.append(or_(
+                    OrganizationSalesforceLead.lead_source.notin_(mapped_non_other),
+                    OrganizationSalesforceLead.lead_source.is_(None),
+                ))
+        else:
+            vals = ctx.get_source_values_for_group(source_group)
+            if vals:
+                base_filters.append(OrganizationSalesforceLead.lead_source.in_(vals))
 
     # ── Main aggregation query ──
     # GROUP BY lead_source, stage_status, owner_name, DATE(created_date)
@@ -4171,7 +4180,8 @@ async def get_sf_leads_batch(
             sv_stages = dict(sv_bd.get(gn, {}).get(sv, {k: 0 for k in SYNTH_FUNNEL_STAGES}))
             sv_stages["new"] = sv_total
             _apply_cumulative_funnel(sv_stages)
-            sv_row = {"source_value": sv, "total": sv_total, **sv_stages}
+            sv_row = {"source_value": sv, "total": sv_total, **sv_stages,
+                      "campaigns": ctx.source_value_to_campaigns.get(sv, [])}
             sv_spend_data = spend_by_sv.get(sv, {})
             if sv_spend_data:
                 _enrich_with_spend(sv_row, sv_spend_data, sv_total, sv_stages.get("admitted", 0))
@@ -4612,9 +4622,17 @@ async def get_sf_opps_batch(
         OrganizationSalesforceOpportunity.created_date <= end_dt,
     ]
     if source_group:
-        vals = ctx.get_source_values_for_group(source_group)
-        if vals:
-            base_filters.append(OrganizationSalesforceOpportunity.lead_source.in_(vals))
+        if source_group == "other":
+            mapped_non_other = [sv for sv, gn in ctx.source_value_to_group.items() if gn != "other"]
+            if mapped_non_other:
+                base_filters.append(or_(
+                    OrganizationSalesforceOpportunity.lead_source.notin_(mapped_non_other),
+                    OrganizationSalesforceOpportunity.lead_source.is_(None),
+                ))
+        else:
+            vals = ctx.get_source_values_for_group(source_group)
+            if vals:
+                base_filters.append(OrganizationSalesforceOpportunity.lead_source.in_(vals))
 
     # ── Main aggregation query ──
     opp_owner_col = func.coalesce(OrganizationSalesforceOpportunity.owner_name, literal_column("'Unassigned'"))
@@ -4796,6 +4814,7 @@ async def get_sf_opps_batch(
                 "total_count": sv_data["count"],
                 "total_amount": round(sv_data["amount"], 2),
                 "stages": {k: {"count": sv_counts[k], "amount": round(sv_amounts[k], 2)} for k in SYNTH_FUNNEL_STAGES},
+                "campaigns": ctx.source_value_to_campaigns.get(sv, []),
             }
             sv_spend_data = spend_by_sv.get(sv, {})
             if sv_spend_data:
@@ -5092,15 +5111,16 @@ async def get_sf_leads_source_group_detail(
         OrganizationSalesforceLead.created_date >= start_dt,
         OrganizationSalesforceLead.created_date <= end_dt,
     ]
-    if vals and not has_other:
-        base_filters.append(OrganizationSalesforceLead.lead_source.in_(vals))
-    elif has_other:
-        mapped_vals = list(ctx.source_value_to_group.keys())
-        if mapped_vals:
+    if has_other:
+        # "Other" includes explicitly mapped-to-other values AND truly unmapped/NULL
+        mapped_non_other = [sv for sv, gn in ctx.source_value_to_group.items() if gn != "other"]
+        if mapped_non_other:
             base_filters.append(or_(
-                OrganizationSalesforceLead.lead_source.notin_(mapped_vals),
+                OrganizationSalesforceLead.lead_source.notin_(mapped_non_other),
                 OrganizationSalesforceLead.lead_source.is_(None),
             ))
+    elif vals:
+        base_filters.append(OrganizationSalesforceLead.lead_source.in_(vals))
 
     # ── Query 1: Main aggregation ──
     agg_rows = (
@@ -5269,6 +5289,7 @@ async def get_sf_leads_source_group_detail(
             },
             "trend": trend,
             "top_owners": sv_owners.get(sv, []),
+            "campaigns": ctx.source_value_to_campaigns.get(sv, []),
         }
         sv_spend_data = spend_by_sv.get(sv, {})
         if sv_spend_data:
@@ -5291,6 +5312,7 @@ async def get_sf_leads_source_group_detail(
                     "velocity": dict(empty_velocity),
                     "conversion": {"total": 0, "converted": 0, "rate": 0.0, "avg_days": None},
                     "trend": [], "top_owners": [],
+                    "campaigns": ctx.source_value_to_campaigns.get(sv_name, []),
                 }
                 sv_spend_data = spend_by_sv.get(sv_name, {})
                 if sv_spend_data:
@@ -5454,15 +5476,16 @@ async def get_sf_opps_source_group_detail(
         OrganizationSalesforceOpportunity.created_date >= start_dt,
         OrganizationSalesforceOpportunity.created_date <= end_dt,
     ]
-    if vals and not has_other:
-        base_filters.append(OrganizationSalesforceOpportunity.lead_source.in_(vals))
-    elif has_other:
-        mapped_vals = list(ctx.source_value_to_group.keys())
-        if mapped_vals:
+    if has_other:
+        # "Other" includes explicitly mapped-to-other values AND truly unmapped/NULL
+        mapped_non_other = [sv for sv, gn in ctx.source_value_to_group.items() if gn != "other"]
+        if mapped_non_other:
             base_filters.append(or_(
-                OrganizationSalesforceOpportunity.lead_source.notin_(mapped_vals),
+                OrganizationSalesforceOpportunity.lead_source.notin_(mapped_non_other),
                 OrganizationSalesforceOpportunity.lead_source.is_(None),
             ))
+    elif vals:
+        base_filters.append(OrganizationSalesforceOpportunity.lead_source.in_(vals))
 
     # ── Query 1: Main aggregation ──
     agg_rows = (
@@ -5611,6 +5634,7 @@ async def get_sf_opps_source_group_detail(
             "velocity": _avg_velocity_opp(sv_velocity_raw.get(sv, {})),
             "trend": trend,
             "top_owners": sv_owners.get(sv, []),
+            "campaigns": ctx.source_value_to_campaigns.get(sv, []),
         }
         sv_spend_data = spend_by_sv.get(sv, {})
         if sv_spend_data:
@@ -5632,6 +5656,7 @@ async def get_sf_opps_source_group_detail(
                     "staleness": dict(empty_staleness),
                     "velocity": dict(empty_velocity),
                     "trend": [], "top_owners": [],
+                    "campaigns": ctx.source_value_to_campaigns.get(sv_name, []),
                 }
                 sv_spend_data = spend_by_sv.get(sv_name, {})
                 if sv_spend_data:
