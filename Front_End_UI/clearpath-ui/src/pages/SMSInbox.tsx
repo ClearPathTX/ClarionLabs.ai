@@ -199,6 +199,7 @@ export const SMSInbox = () => {
   useEffect(() => { selectedLeadRef.current = selectedLead }, [selectedLead])
 
   const isPollingRef = useRef(false)
+  const loadGenRef = useRef(0)  // Generation counter to discard stale responses
 
   // Debounce search term for server-side search
   useEffect(() => {
@@ -213,6 +214,7 @@ export const SMSInbox = () => {
     setSkip(0)
     setHasMore(true)
     isPollingRef.current = false
+    loadGenRef.current += 1
     loadConversations()
     loadStats()
 
@@ -272,6 +274,7 @@ export const SMSInbox = () => {
   }
 
   const loadConversations = async (loadMore = false) => {
+    const thisGen = loadGenRef.current  // Capture generation at call time
     try {
       const params = new URLSearchParams()
       if (debouncedSearchTerm) params.append('search', debouncedSearchTerm)
@@ -294,6 +297,9 @@ export const SMSInbox = () => {
       if (response.ok) {
         const data = await response.json()
         const newConversations: LeadConversation[] = data.conversations || []
+
+        // Discard stale response if search/filter changed while request was in-flight
+        if (thisGen !== loadGenRef.current) return
 
         if (loadMore) {
           setConversations(prev => [...prev, ...newConversations])
