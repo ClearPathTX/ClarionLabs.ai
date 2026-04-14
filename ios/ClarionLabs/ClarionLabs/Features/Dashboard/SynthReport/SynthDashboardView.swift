@@ -4,6 +4,9 @@ import Charts
 struct SynthDashboardView: View {
     @Environment(APIClient.self) private var apiClient
     @State private var viewModel: SynthDashboardViewModel?
+    @State private var exportURL: URL?
+    @State private var isExporting = false
+    @State private var showSavedViewsReportType: IdentifiedString?
 
     var body: some View {
         ZStack {
@@ -24,9 +27,89 @@ struct SynthDashboardView: View {
                 }
             }
         }
+        .toolbar {
+            if let vm = viewModel {
+                ToolbarItem(placement: .topBarTrailing) {
+                    HStack(spacing: 14) {
+                        if let rt = vm.savedViewReportType(for: vm.selectedTab) {
+                            Button {
+                                showSavedViewsReportType = IdentifiedString(value: rt)
+                            } label: {
+                                Image(systemName: "bookmark")
+                                    .foregroundStyle(Color.clCyan)
+                            }
+                        }
+                        Button {
+                            Task { await exportCurrentTab(vm) }
+                        } label: {
+                            if isExporting {
+                                ProgressView().tint(Color.clCyan)
+                            } else {
+                                Image(systemName: "square.and.arrow.up")
+                                    .foregroundStyle(Color.clCyan)
+                            }
+                        }
+                        .disabled(isExporting)
+                    }
+                }
+            }
+        }
+        .sheet(item: $exportURL) { url in
+            SynthShareSheet(items: [url])
+                .ignoresSafeArea()
+        }
+        .sheet(item: $showSavedViewsReportType) { wrapper in
+            if let vm = viewModel {
+                SynthSavedViewsSheet(vm: vm, reportType: wrapper.value)
+            }
+        }
         .task {
             if viewModel == nil { viewModel = SynthDashboardViewModel(apiClient: apiClient) }
             await viewModel?.loadData()
+        }
+    }
+
+    // MARK: - PDF Export
+
+    @MainActor
+    private func exportCurrentTab(_ vm: SynthDashboardViewModel) async {
+        isExporting = true
+        defer { isExporting = false }
+
+        // Off-screen content to rasterize. We strip horizontal padding because
+        // the exporter supplies its own margin.
+        let exportContent = VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("SynthReport")
+                    .font(.title2).fontWeight(.bold)
+                    .foregroundStyle(Color.clTextPrimary)
+                Spacer()
+                Text(vm.selectedTab.title)
+                    .font(.caption)
+                    .foregroundStyle(Color.clTextSecondary)
+            }
+            .padding(.bottom, 8)
+
+            Group {
+                switch vm.selectedTab {
+                case .overview:
+                    overviewContent(vm)
+                case .google:
+                    SynthGoogleTabView(vm: vm)
+                case .meta:
+                    SynthMetaTabView(vm: vm)
+                case .sfLeads:
+                    SynthSFLeadsTabView(vm: vm)
+                case .sfOpps:
+                    SynthSFOppsTabView(vm: vm)
+                }
+            }
+        }
+        .environment(apiClient)
+
+        let filename = "synth-report-\(vm.selectedTab.rawValue)"
+        if let url = SynthPDFExporter.export(view: exportContent, filename: filename) {
+            exportURL = url
         }
     }
 
@@ -34,32 +117,94 @@ struct SynthDashboardView: View {
 
     private func dashboardContent(_ vm: SynthDashboardViewModel) -> some View {
         ScrollView(showsIndicators: false) {
-            VStack(spacing: 20) {
-                // Date range picker
+            VStack(spacing: 16) {
+                // Date range picker — applies to all tabs.
                 DateRangePicker(
-                    selectedPreset: Binding(get: { vm.selectedPreset }, set: { vm.selectedPreset = $0; Task { await vm.loadData() } }),
+                    selectedPreset: Binding(
+                        get: { vm.selectedPreset },
+                        set: { vm.selectedPreset = $0; Task { await vm.dateChanged() } }
+                    ),
                     customStart: Binding(get: { vm.customStart }, set: { vm.customStart = $0 }),
                     customEnd: Binding(get: { vm.customEnd }, set: { vm.customEnd = $0 })
                 )
 
-                // KPI Cards — scrollable horizontal row matching web
-                kpiScrollRow(vm)
+                // Tab picker — Overview / Google / Meta. Mirrors web SynthReport tabs.
+                tabPicker(vm)
 
-                // Daily Ad Spend chart — Google vs Meta lines
-                if !vm.dailySpend.isEmpty {
-                    dailySpendChart(vm)
+                // Tab content
+                Group {
+                    switch vm.selectedTab {
+                    case .overview:
+                        overviewContent(vm)
+                    case .google:
+                        SynthGoogleTabView(vm: vm)
+                    case .meta:
+                        SynthMetaTabView(vm: vm)
+                    case .sfLeads:
+                        SynthSFLeadsTabView(vm: vm)
+                    case .sfOpps:
+                        SynthSFOppsTabView(vm: vm)
+                    }
                 }
+                .padding(.horizontal, 16)
+            }
+            .padding(.top, 4)
+        }
+        .refreshable { await vm.refresh() }
+    }
 
-                // Lead Funnel
-                if !vm.funnel.isEmpty {
-                    leadFunnel(vm)
+    private func tabPicker(_ vm: SynthDashboardViewModel) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(SynthTab.allCases) { tab in
+                    Button {
+                        Haptics.selection()
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            vm.selectedTab = tab
+                        }
+                        Task { await vm.loadTabIfNeeded(tab) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: tab.icon).font(.caption2)
+                            Text(tab.title)
+                                .font(.caption)
+                                .fontWeight(vm.selectedTab == tab ? .semibold : .regular)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(
+                            vm.selectedTab == tab
+                            ? AnyShapeStyle(LinearGradient.clPrimaryGradient)
+                            : AnyShapeStyle(Color.clSurface)
+                        )
+                        .foregroundStyle(vm.selectedTab == tab ? .white : Color.clTextSecondary)
+                        .clipShape(Capsule())
+                        .overlay(
+                            Capsule().stroke(
+                                vm.selectedTab == tab ? Color.clear : Color.clBorder,
+                                lineWidth: 1
+                            )
+                        )
+                    }
                 }
-
-                Spacer().frame(height: 20)
             }
             .padding(.horizontal, 16)
         }
-        .refreshable { await vm.refresh() }
+    }
+
+    @ViewBuilder
+    private func overviewContent(_ vm: SynthDashboardViewModel) -> some View {
+        VStack(spacing: 20) {
+            SynthTakeawaysCard(vm: vm, reportType: "combined")
+            kpiScrollRow(vm)
+            if !vm.dailySpend.isEmpty {
+                dailySpendChart(vm)
+            }
+            if !vm.funnel.isEmpty {
+                leadFunnel(vm)
+            }
+            Spacer().frame(height: 20)
+        }
     }
 
     // MARK: - KPI Scroll Row (horizontal, matching web's 7-card layout)
@@ -254,4 +399,10 @@ struct OverviewKPICard: View {
                 .stroke(Color.clNavy500.opacity(0.3), lineWidth: 1)
         )
     }
+}
+
+/// Wrapper so `.sheet(item:)` can key on a plain String.
+struct IdentifiedString: Identifiable, Equatable {
+    let id = UUID()
+    let value: String
 }

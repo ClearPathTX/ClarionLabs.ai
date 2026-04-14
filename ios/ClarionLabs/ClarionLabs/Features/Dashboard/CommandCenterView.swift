@@ -167,6 +167,15 @@ struct CommandCenterView: View {
                     .font(.title2)
                     .fontWeight(.bold)
                     .foregroundStyle(Color.clTextPrimary)
+                if let org = appState.currentOrgName, !org.isEmpty {
+                    HStack(spacing: 4) {
+                        Image(systemName: "building.2.fill")
+                            .font(.caption2)
+                        Text(org)
+                            .font(.caption)
+                    }
+                    .foregroundStyle(Color.clCyan)
+                }
             }
             Spacer()
         }

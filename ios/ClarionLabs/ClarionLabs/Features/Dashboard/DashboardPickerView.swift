@@ -62,19 +62,22 @@ struct DashboardPickerView: View {
                         )
                 )
 
-                // Dashboard content
+                // Dashboard content — each wrapped in ConnectionGate so SaaS users
+                // see a "Connect" CTA instead of an empty dashboard when the underlying
+                // platform isn't wired up. Mirrors web's per-dashboard connection check.
                 Group {
                     switch selectedDashboard {
                     case .synthReport:
-                        SynthDashboardView()
+                        ConnectionGate(platform: .synthReport) { SynthDashboardView() }
                     case .ctm:
-                        CTMDashboardView()
+                        ConnectionGate(platform: .ctm) { CTMDashboardView() }
                     case .googleAds:
-                        GoogleAdsDashboardView()
+                        ConnectionGate(platform: .googleAds) { GoogleAdsDashboardView() }
                     case .metaAds:
-                        MetaAdsDashboardView()
+                        ConnectionGate(platform: .metaAds) { MetaAdsDashboardView() }
                     }
                 }
+                .id(selectedDashboard)
             }
         }
         .navigationTitle("Dashboard")

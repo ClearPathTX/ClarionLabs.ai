@@ -39,8 +39,15 @@ enum APIRouter: Sendable {
     case synthMetaDemographics(startDate: String?, endDate: String?)
     case synthMetaCreatives(startDate: String?, endDate: String?)
     case synthGoogleKeywords(startDate: String?, endDate: String?)
-    case synthSFLeadsBatch(startDate: String?, endDate: String?)
-    case synthSFOppsBatch(startDate: String?, endDate: String?)
+    case synthSFLeadsBatch(startDate: String?, endDate: String?, owner: String?, stage: String?, sourceGroup: String?)
+    case synthSFOppsBatch(startDate: String?, endDate: String?, owner: String?, stage: String?, sourceGroup: String?)
+    case synthSFLeadsSourceGroupDetail(groupName: String, startDate: String?, endDate: String?)
+    case synthSFOppsSourceGroupDetail(groupName: String, startDate: String?, endDate: String?)
+    case synthTakeaways(reportType: String)
+    case synthListViews(reportType: String?)
+    case synthCreateView(body: SynthSavedViewCreate)
+    case synthUpdateView(viewId: Int, body: SynthSavedViewUpdate)
+    case synthDeleteView(viewId: Int)
 
     // MARK: - CTM Dashboard
 
@@ -52,8 +59,13 @@ enum APIRouter: Sendable {
     case ctmAgentProfile(agentName: String, days: Int?, startDate: String?, endDate: String?)
     case ctmGeo(days: Int?, startDate: String?, endDate: String?)
     case ctmTopKeywords(days: Int?, startDate: String?, endDate: String?)
-    case ctmCalls(days: Int?, startDate: String?, endDate: String?, page: Int, pageSize: Int)
+    case ctmCalls(days: Int?, startDate: String?, endDate: String?, page: Int, pageSize: Int, callStatus: String?, agentName: String?)
     case ctmAll(days: Int?, startDate: String?, endDate: String?)
+    case ctmTrackingSources(days: Int?, startDate: String?, endDate: String?, limit: Int?)
+    case ctmTrackingNumbers(days: Int?, startDate: String?, endDate: String?, limit: Int?)
+    case ctmAttribution(days: Int?, startDate: String?, endDate: String?, limit: Int?)
+    case ctmLikelihood(days: Int?, startDate: String?, endDate: String?)
+    case ctmFirstCall(days: Int?, startDate: String?, endDate: String?)
 
     // MARK: - Google Ads Analytics
 
@@ -62,6 +74,7 @@ enum APIRouter: Sendable {
     case analyticsTimeseries(days: Int?, campaignIds: String?, startDate: String?, endDate: String?)
     case analyticsLandingPages(days: Int?, campaignIds: String?, startDate: String?, endDate: String?)
     case analyticsFacilities
+    case analyticsCampaignDetails(campaignId: Int, days: Int?)
 
     // MARK: - CRM
 
@@ -105,6 +118,8 @@ enum APIRouter: Sendable {
     // MARK: - CRM SMS
 
     case crmSendSMS(leadId: Int, message: String, toPhone: String?)
+    case crmRunVobCheck(leadId: Int, body: RunVobCheckRequest)
+    case crmLeadBenEligibility(leadId: Int)
 
     // MARK: - CRM Team
 
@@ -120,15 +135,30 @@ enum APIRouter: Sendable {
 
     // MARK: - Meta Ads Dashboard
 
-    case metaKPIs(startDate: String?, endDate: String?)
-    case metaFunnel(startDate: String?, endDate: String?)
-    case metaCampaigns(status: String?, limit: Int?, sortBy: String?, startDate: String?, endDate: String?)
-    case metaTopAdsLeads(limit: Int?, startDate: String?, endDate: String?)
-    case metaTopAdsEfficiency(limit: Int?, startDate: String?, endDate: String?)
-    case metaTimeseries(startDate: String?, endDate: String?)
-    case metaDemographicsAge(startDate: String?, endDate: String?)
-    case metaDemographicsGender(startDate: String?, endDate: String?)
-    case metaDemographicsStates(startDate: String?, endDate: String?)
+    case metaAccounts
+    case metaKPIs(startDate: String?, endDate: String?, accountId: String?, campaignId: String?)
+    case metaFunnel(startDate: String?, endDate: String?, accountId: String?, campaignId: String?)
+    case metaCampaigns(days: Int?, status: String?, accountId: String?, campaignId: String?, minSpend: Double?)
+    case metaTopCampaigns(days: Int?, limit: Int?, accountId: String?, campaignId: String?)
+    case metaCampaignsPacing(accountId: String?)
+    case metaTopAdsLeads(limit: Int?, startDate: String?, endDate: String?, accountId: String?, campaignId: String?)
+    case metaTopAdsEfficiency(limit: Int?, startDate: String?, endDate: String?, accountId: String?, campaignId: String?)
+    case metaTimeseries(startDate: String?, endDate: String?, accountId: String?, campaignId: String?)
+    case metaDemographicsAge(startDate: String?, endDate: String?, accountId: String?, campaignId: String?)
+    case metaDemographicsGender(startDate: String?, endDate: String?, accountId: String?, campaignId: String?)
+    case metaDemographicsStates(startDate: String?, endDate: String?, accountId: String?, campaignId: String?)
+    case metaDemographicsAgeGenderHeatmap(startDate: String?, endDate: String?, accountId: String?, campaignId: String?)
+    case metaDemographicsInterest(startDate: String?, endDate: String?, accountId: String?, campaignId: String?)
+    case metaDemographicsLocation(startDate: String?, endDate: String?, accountId: String?, campaignId: String?)
+    case metaDemographicsPlatform(startDate: String?, endDate: String?, accountId: String?, campaignId: String?)
+    case metaDemographicsCities(startDate: String?, endDate: String?, accountId: String?, campaignId: String?)
+    case metaDemographicsRadius(startDate: String?, endDate: String?, accountId: String?, campaignId: String?)
+    case metaDemographicsDMA(startDate: String?, endDate: String?, accountId: String?, campaignId: String?)
+    case metaCreativeCTA(startDate: String?, endDate: String?, accountId: String?, campaignId: String?)
+    case metaCreativeQuality(startDate: String?, endDate: String?, accountId: String?, campaignId: String?)
+    case metaCreativeDayOfWeek(startDate: String?, endDate: String?, accountId: String?, campaignId: String?)
+    case metaMediaGallery(accountId: String, limit: Int?)
+    case metaImagePerformance(accountId: String, imageHash: String, startDate: String?, endDate: String?)
 
     // MARK: - AI Analyst (SSE — handled via SSEClient, but route defined here)
 
@@ -216,7 +246,7 @@ enum APIRouter: Sendable {
 
     // MARK: - CRM Export & Related
 
-    case crmExportCSV(status: String?, search: String?, dateFrom: String?, dateTo: String?)
+    case crmExportCSV(status: String?, search: String?, dateFrom: String?, dateTo: String?, assignedTo: Int?, vobVerified: Bool?, admitted: Bool?, campaignId: Int?, leadSource: String?)
     case crmRelatedLeads(leadId: Int)
 
     // MARK: - Connections
@@ -234,6 +264,30 @@ enum APIRouter: Sendable {
 
     case registerDeviceToken(deviceToken: String, deviceId: String)
 
+    // MARK: - Billing (SaaS, admin-only)
+
+    case billingSubscription
+    case billingHistory
+    case billingPlans
+    case billingCustomerPortal(returnUrl: String)
+
+    // MARK: - Token Usage (SaaS)
+
+    case usageSummary(days: Int?)
+    case usageByEndpoint(days: Int?)
+    case usageByModel(days: Int?)
+    case usageDailyTrend(days: Int?)
+    case usageAdminSummary(days: Int?)
+    case usageAdminByUser(days: Int?)
+
+    // MARK: - SaaS Org Settings & Features
+
+    case saasFeatures
+    case saasOrgSettings
+    case saasUpdateOrgSettings(body: OrgSettingsUpdate)
+    case saasBAAStatus
+    case saasBAAAccept
+
     // MARK: - URL Request Builder
 
     var method: HTTPMethod {
@@ -241,7 +295,7 @@ enum APIRouter: Sendable {
         case .login, .saasLogin, .saasDemoLogin, .register, .refreshToken, .logout(_), .resendVerification,
              .forgotPassword, .resetPassword, .changePassword,
              .crmCreateLead, .crmBulkUpdate, .crmBulkEdit, .crmRestoreLead, .crmCreateNote, .crmCreateTask,
-             .crmSendSMS,
+             .crmSendSMS, .crmRunVobCheck,
              .metaLeadStatusUpdate,
              .analystChatStream,
              .dmSend, .dmMarkAllRead, .chatRoomCreate, .chatRoomSend,
@@ -250,18 +304,21 @@ enum APIRouter: Sendable {
              .benCreatePatient, .benCreatePolicy, .benEligibilityCheck,
              .benSmartVerify, .benAddCheckNote,
              .markAllNotificationsRead, .registerDeviceToken,
-             .teamInvite:
+             .teamInvite,
+             .billingCustomerPortal, .saasBAAAccept,
+             .synthCreateView:
             return .POST
         case .crmUpdateLead, .crmUpdateNote, .crmUpdateTask,
              .metaLeadUpdate,
              .dmMarkRead, .chatRoomMarkRead, .markNotificationRead:
             return .PATCH
-        case .teamUpdateRole:
+        case .teamUpdateRole, .saasUpdateOrgSettings, .synthUpdateView:
             return .PUT
         case .crmDeleteLead, .crmDeleteNote, .crmDeleteTask,
              .crmBulkDelete,
              .benDeletePatient, .benDeletePolicy,
-             .teamRevokeInvitation, .teamRemoveMember:
+             .teamRevokeInvitation, .teamRemoveMember,
+             .synthDeleteView:
             return .DELETE
         case .benUpdatePatient, .benUpdatePolicy:
             return .PATCH
@@ -301,6 +358,11 @@ enum APIRouter: Sendable {
         case .synthGoogleKeywords: return "/synth-report/google/keywords"
         case .synthSFLeadsBatch: return "/synth-report/sf-leads/batch"
         case .synthSFOppsBatch: return "/synth-report/sf-opps/batch"
+        case .synthSFLeadsSourceGroupDetail: return "/synth-report/sf-leads/source-group-detail"
+        case .synthSFOppsSourceGroupDetail: return "/synth-report/sf-opps/source-group-detail"
+        case .synthTakeaways: return "/synth-report/takeaways"
+        case .synthListViews, .synthCreateView: return "/synth-report/views"
+        case .synthUpdateView(let id, _), .synthDeleteView(let id): return "/synth-report/views/\(id)"
 
         // CTM
         case .ctmKPIs: return "/ctm-dashboard/kpis"
@@ -313,6 +375,11 @@ enum APIRouter: Sendable {
         case .ctmTopKeywords: return "/ctm-dashboard/top-keywords"
         case .ctmCalls: return "/ctm-dashboard/calls"
         case .ctmAll: return "/ctm-dashboard/all"
+        case .ctmTrackingSources: return "/ctm-dashboard/tracking-sources"
+        case .ctmTrackingNumbers: return "/ctm-dashboard/tracking-numbers"
+        case .ctmAttribution: return "/ctm-dashboard/attribution"
+        case .ctmLikelihood: return "/ctm-dashboard/likelihood"
+        case .ctmFirstCall: return "/ctm-dashboard/first-call"
 
         // Analytics
         case .analyticsKPIs: return "/analytics/kpis"
@@ -320,6 +387,7 @@ enum APIRouter: Sendable {
         case .analyticsTimeseries: return "/analytics/timeseries"
         case .analyticsLandingPages: return "/analytics/landing-pages"
         case .analyticsFacilities: return "/analytics/facilities"
+        case .analyticsCampaignDetails(let cid, _): return "/analytics/campaigns/\(cid)/details"
 
         // CRM
         case .crmLeads: return "/crm/leads"
@@ -359,6 +427,8 @@ enum APIRouter: Sendable {
 
         // CRM SMS
         case .crmSendSMS(let id, _, _): return "/crm/leads/\(id)/sms"
+        case .crmRunVobCheck(let id, _): return "/crm/leads/\(id)/run-vob-check"
+        case .crmLeadBenEligibility(let id): return "/crm/leads/\(id)/ben-eligibility"
 
         // CRM Team
         case .crmTeam: return "/crm/team"
@@ -371,15 +441,30 @@ enum APIRouter: Sendable {
         case .metaLeadStats: return "/power-dialer-leads/stats"
 
         // Meta Ads
+        case .metaAccounts: return "/meta/accounts"
         case .metaKPIs: return "/meta/kpis"
         case .metaFunnel: return "/meta/funnel"
         case .metaCampaigns: return "/meta/campaigns"
+        case .metaTopCampaigns: return "/meta/campaigns/top"
+        case .metaCampaignsPacing: return "/meta/campaigns/pacing"
         case .metaTopAdsLeads: return "/meta/ads/top/leads"
         case .metaTopAdsEfficiency: return "/meta/ads/top/efficiency"
         case .metaTimeseries: return "/meta/timeseries"
         case .metaDemographicsAge: return "/meta/demographics/age"
         case .metaDemographicsGender: return "/meta/demographics/gender"
         case .metaDemographicsStates: return "/meta/demographics/states"
+        case .metaDemographicsAgeGenderHeatmap: return "/meta/demographics/age-gender-heatmap"
+        case .metaDemographicsInterest: return "/meta/demographics/interest"
+        case .metaDemographicsLocation: return "/meta/demographics/location"
+        case .metaDemographicsPlatform: return "/meta/demographics/platform"
+        case .metaDemographicsCities: return "/meta/demographics/cities"
+        case .metaDemographicsRadius: return "/meta/demographics/cities-by-radius"
+        case .metaDemographicsDMA: return "/meta/demographics/dma"
+        case .metaCreativeCTA: return "/meta/creative/cta-performance"
+        case .metaCreativeQuality: return "/meta/creative/quality-rankings"
+        case .metaCreativeDayOfWeek: return "/meta/creative/day-of-week-heatmap"
+        case .metaMediaGallery(let acc, _): return "/meta/media/gallery/\(acc)"
+        case .metaImagePerformance(let acc, let hash, _, _): return "/meta/image/performance/\(acc)/\(hash)"
 
         // Analyst
         case .analystChatStream: return "/analyst/chat/stream"
@@ -472,6 +557,27 @@ enum APIRouter: Sendable {
 
         // Push
         case .registerDeviceToken: return "/saas/device-token"
+
+        // Billing
+        case .billingSubscription: return "/saas/billing/subscription"
+        case .billingHistory: return "/saas/billing/history"
+        case .billingPlans: return "/saas/billing/plans"
+        case .billingCustomerPortal: return "/saas/billing/customer-portal"
+
+        // Token Usage
+        case .usageSummary: return "/token-usage/summary"
+        case .usageByEndpoint: return "/token-usage/by-endpoint"
+        case .usageByModel: return "/token-usage/by-model"
+        case .usageDailyTrend: return "/token-usage/daily-trend"
+        case .usageAdminSummary: return "/token-usage/admin/summary"
+        case .usageAdminByUser: return "/token-usage/admin/by-user"
+
+        // SaaS Org Settings
+        case .saasFeatures: return "/saas/features"
+        case .saasOrgSettings: return "/saas/settings"
+        case .saasUpdateOrgSettings: return "/saas/settings"
+        case .saasBAAStatus: return "/saas/baa/status"
+        case .saasBAAAccept: return "/saas/baa/accept"
         }
     }
 
@@ -487,6 +593,9 @@ enum APIRouter: Sendable {
         func addBool(_ name: String, _ value: Bool?) {
             if let value { items.append(URLQueryItem(name: name, value: value ? "true" : "false")) }
         }
+        func addDouble(_ name: String, _ value: Double?) {
+            if let value { items.append(URLQueryItem(name: name, value: String(value))) }
+        }
 
         switch self {
         // SynthReport
@@ -495,25 +604,41 @@ enum APIRouter: Sendable {
         case .synthKPIs(let s, let e),
              .synthWeekly(let s, let e), .synthGoogleSummary(let s, let e),
              .synthMetaSummary(let s, let e), .synthMetaDemographics(let s, let e),
-             .synthMetaCreatives(let s, let e), .synthGoogleKeywords(let s, let e),
-             .synthSFLeadsBatch(let s, let e), .synthSFOppsBatch(let s, let e):
+             .synthMetaCreatives(let s, let e), .synthGoogleKeywords(let s, let e):
             add("start_date", s); add("end_date", e)
+        case .synthSFLeadsBatch(let s, let e, let owner, let stage, let sg),
+             .synthSFOppsBatch(let s, let e, let owner, let stage, let sg):
+            add("start_date", s); add("end_date", e)
+            add("owner", owner); add("stage", stage); add("source_group", sg)
         case .synthCampaigns(let s, let e, let ch):
             add("start_date", s); add("end_date", e); add("channel", ch)
         case .synthLeads(let s, let e, let p, let ps):
             add("start_date", s); add("end_date", e); addInt("page", p); addInt("page_size", ps)
+        case .synthTakeaways(let reportType):
+            add("report_type", reportType)
+        case .synthSFLeadsSourceGroupDetail(let gn, let s, let e),
+             .synthSFOppsSourceGroupDetail(let gn, let s, let e):
+            add("group_name", gn); add("start_date", s); add("end_date", e)
+        case .synthListViews(let reportType):
+            add("report_type", reportType)
 
         // CTM
         case .ctmKPIs(let d, let s, let e), .ctmVolumeTrend(let d, let s, let e),
              .ctmCallStatus(let d, let s, let e), .ctmOutcomes(let d, let s, let e),
              .ctmAgents(let d, let s, let e), .ctmGeo(let d, let s, let e),
-             .ctmTopKeywords(let d, let s, let e), .ctmAll(let d, let s, let e):
+             .ctmTopKeywords(let d, let s, let e), .ctmAll(let d, let s, let e),
+             .ctmLikelihood(let d, let s, let e), .ctmFirstCall(let d, let s, let e):
             addInt("days", d); add("start_date", s); add("end_date", e)
         case .ctmAgentProfile(_, let d, let s, let e):
             addInt("days", d); add("start_date", s); add("end_date", e)
-        case .ctmCalls(let d, let s, let e, let p, let ps):
+        case .ctmCalls(let d, let s, let e, let p, let ps, let cs, let an):
             addInt("days", d); add("start_date", s); add("end_date", e)
             addInt("page", p); addInt("page_size", ps)
+            add("call_status", cs); add("agent_name", an)
+        case .ctmTrackingSources(let d, let s, let e, let lim),
+             .ctmTrackingNumbers(let d, let s, let e, let lim),
+             .ctmAttribution(let d, let s, let e, let lim):
+            addInt("days", d); add("start_date", s); add("end_date", e); addInt("limit", lim)
 
         // Analytics
         case .analyticsKPIs(let d, let c, let s, let e),
@@ -521,6 +646,8 @@ enum APIRouter: Sendable {
              .analyticsTimeseries(let d, let c, let s, let e),
              .analyticsLandingPages(let d, let c, let s, let e):
             addInt("days", d); add("campaign_ids", c); add("start_date", s); add("end_date", e)
+        case .analyticsCampaignDetails(_, let d):
+            addInt("days", d)
 
         // CRM
         case .crmLeads(let p, let ps, let st, let q, let sb, let so, let df, let dt, let assignedTo, let vob, let admitted, let campId, let source, let includeDeleted):
@@ -562,15 +689,41 @@ enum APIRouter: Sendable {
             add("campaign_id", cid); add("date_from", df); add("date_to", dt)
 
         // Meta Ads
-        case .metaKPIs(let s, let e), .metaFunnel(let s, let e), .metaTimeseries(let s, let e),
-             .metaDemographicsAge(let s, let e), .metaDemographicsGender(let s, let e),
-             .metaDemographicsStates(let s, let e):
+        case .metaKPIs(let s, let e, let acc, let camp),
+             .metaFunnel(let s, let e, let acc, let camp),
+             .metaTimeseries(let s, let e, let acc, let camp),
+             .metaDemographicsAge(let s, let e, let acc, let camp),
+             .metaDemographicsGender(let s, let e, let acc, let camp),
+             .metaDemographicsStates(let s, let e, let acc, let camp),
+             .metaDemographicsAgeGenderHeatmap(let s, let e, let acc, let camp),
+             .metaDemographicsInterest(let s, let e, let acc, let camp),
+             .metaDemographicsLocation(let s, let e, let acc, let camp),
+             .metaDemographicsPlatform(let s, let e, let acc, let camp),
+             .metaDemographicsCities(let s, let e, let acc, let camp),
+             .metaDemographicsRadius(let s, let e, let acc, let camp),
+             .metaDemographicsDMA(let s, let e, let acc, let camp),
+             .metaCreativeCTA(let s, let e, let acc, let camp),
+             .metaCreativeQuality(let s, let e, let acc, let camp),
+             .metaCreativeDayOfWeek(let s, let e, let acc, let camp):
             add("start_date", s); add("end_date", e)
-        case .metaCampaigns(let status, let limit, let sortBy, let s, let e):
-            add("status", status); addInt("limit", limit); add("sort_by", sortBy)
-            add("start_date", s); add("end_date", e)
-        case .metaTopAdsLeads(let limit, let s, let e), .metaTopAdsEfficiency(let limit, let s, let e):
+            add("account_id", acc); add("campaign_id", camp)
+        case .metaCampaigns(let days, let status, let acc, let camp, let minSpend):
+            addInt("days", days); add("status", status)
+            add("account_id", acc); add("campaign_id", camp)
+            addDouble("min_spend", minSpend)
+        case .metaTopCampaigns(let days, let limit, let acc, let camp):
+            addInt("days", days); addInt("limit", limit)
+            add("account_id", acc); add("campaign_id", camp)
+        case .metaCampaignsPacing(let acc):
+            add("account_id", acc)
+        case .metaTopAdsLeads(let limit, let s, let e, let acc, let camp),
+             .metaTopAdsEfficiency(let limit, let s, let e, let acc, let camp):
             addInt("limit", limit); add("start_date", s); add("end_date", e)
+            add("account_id", acc); add("campaign_id", camp)
+        case .metaMediaGallery(_, let limit):
+            addInt("limit", limit)
+        case .metaImagePerformance(_, _, let s, let e):
+            add("start_date", s); add("end_date", e)
 
         // Messaging
         case .dmMessages(_, let limit, let beforeId):
@@ -616,12 +769,20 @@ enum APIRouter: Sendable {
             add("platform", platform); add("status", status); addInt("limit", limit)
 
         // CRM Export
-        case .crmExportCSV(let status, let search, let df, let dt):
+        case .crmExportCSV(let status, let search, let df, let dt, let assignedTo, let vob, let admitted, let campaignId, let leadSource):
             add("status", status); add("search", search); add("date_from", df); add("date_to", dt)
+            addInt("assigned_to", assignedTo)
+            addBool("vob_verified", vob); addBool("admitted", admitted)
+            addInt("campaign_id", campaignId); add("lead_source", leadSource)
 
         // Notifications
         case .notifications(let l, let u, let t):
             addInt("limit", l); addBool("unread_only", u); add("notification_type", t)
+
+        // Token Usage
+        case .usageSummary(let d), .usageByEndpoint(let d), .usageByModel(let d),
+             .usageDailyTrend(let d), .usageAdminSummary(let d), .usageAdminByUser(let d):
+            addInt("days", d)
 
         default:
             break
@@ -674,6 +835,8 @@ enum APIRouter: Sendable {
             return try? encoder.encode(body)
         case .crmSendSMS(_, let message, let toPhone):
             return try? encoder.encode(SMSLeadBody(message: message, toPhone: toPhone))
+        case .crmRunVobCheck(_, let body):
+            return try? encoder.encode(body)
         case .metaLeadUpdate(_, let body):
             return try? encoder.encode(body)
         case .metaLeadStatusUpdate(_, let status):
@@ -710,6 +873,14 @@ enum APIRouter: Sendable {
             return try? encoder.encode(["email": email, "role": role])
         case .teamUpdateRole(_, let role):
             return try? encoder.encode(["role": role])
+        case .billingCustomerPortal(let returnUrl):
+            return try? encoder.encode(["return_url": returnUrl])
+        case .saasUpdateOrgSettings(let body):
+            return try? encoder.encode(body)
+        case .synthCreateView(let body):
+            return try? encoder.encode(body)
+        case .synthUpdateView(_, let body):
+            return try? encoder.encode(body)
         default:
             return nil
         }

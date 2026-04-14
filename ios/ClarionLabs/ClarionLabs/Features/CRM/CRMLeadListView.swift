@@ -2,6 +2,7 @@ import SwiftUI
 
 struct CRMLeadListView: View {
     @Environment(APIClient.self) private var apiClient
+    @Environment(AppState.self) private var appState
     @State private var viewModel: CRMLeadListViewModel?
     @State private var showFilters = false
     @State private var showCreateLead = false
@@ -11,6 +12,7 @@ struct CRMLeadListView: View {
     @State private var showBulkEditSheet = false
     @State private var exportedCSV: URL?
     @State private var isExporting = false
+    @State private var deepLinkedLeadId: Int?
 
     var body: some View {
         NavigationStack {
@@ -135,13 +137,28 @@ struct CRMLeadListView: View {
                     }
                 }
             }
+            .navigationDestination(item: $deepLinkedLeadId) { leadId in
+                CRMLeadDetailView(leadId: leadId)
+            }
             .task {
                 if viewModel == nil {
                     let vm = CRMLeadListViewModel(apiClient: apiClient)
                     viewModel = vm
                     await vm.loadInitial()
                 }
+                consumePendingDeepLink()
             }
+            .onChange(of: appState.deepLinkPending) { _, _ in
+                consumePendingDeepLink()
+            }
+        }
+    }
+
+    private func consumePendingDeepLink() {
+        guard let pending = appState.deepLinkPending else { return }
+        if case .lead(let id) = pending {
+            deepLinkedLeadId = id
+            appState.deepLinkPending = nil
         }
     }
 
