@@ -16,6 +16,11 @@ import { API_BASE_URL } from '../config'
 import { authApi } from '../services/authApi'
 import { apiFetch } from '../services/apiFetch'
 
+export interface AudioDeviceInfo {
+  deviceId: string
+  label: string
+}
+
 export interface TwilioDeviceState {
   /** Whether the Device is registered and ready to receive calls */
   isRegistered: boolean
@@ -33,6 +38,20 @@ export interface TwilioDeviceState {
   toggleMute: () => void
   /** Disconnect the active call */
   disconnectCall: () => void
+  /** Available input (microphone) devices */
+  inputDevices: AudioDeviceInfo[]
+  /** Available output (speaker) devices */
+  outputDevices: AudioDeviceInfo[]
+  /** Currently selected input device ID */
+  selectedInputId: string | null
+  /** Currently selected output device ID */
+  selectedOutputId: string | null
+  /** Set the input (microphone) device */
+  setInputDevice: (deviceId: string) => Promise<void>
+  /** Set the output (speaker) device */
+  setOutputDevice: (deviceId: string) => Promise<void>
+  /** Refresh the list of available devices */
+  refreshDevices: () => Promise<void>
 }
 
 async function fetchTwilioToken(): Promise<{ token: string; identity: string }> {
@@ -61,6 +80,10 @@ export function useTwilioDevice(enabled: boolean): TwilioDeviceState {
   const [callDuration, setCallDuration] = useState(0)
   const [callerPhone, setCallerPhone] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [inputDevices, setInputDevices] = useState<AudioDeviceInfo[]>([])
+  const [outputDevices, setOutputDevices] = useState<AudioDeviceInfo[]>([])
+  const [selectedInputId, setSelectedInputId] = useState<string | null>(null)
+  const [selectedOutputId, setSelectedOutputId] = useState<string | null>(null)
 
   const deviceRef = useRef<Device | null>(null)
   const durationIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -98,6 +121,46 @@ export function useTwilioDevice(enabled: boolean): TwilioDeviceState {
       activeCall.disconnect()
     }
   }, [activeCall])
+
+  const refreshDevices = useCallback(async () => {
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices()
+      const inputs = devices
+        .filter(d => d.kind === 'audioinput' && d.deviceId)
+        .map(d => ({ deviceId: d.deviceId, label: d.label || `Microphone ${d.deviceId.slice(0, 5)}` }))
+      const outputs = devices
+        .filter(d => d.kind === 'audiooutput' && d.deviceId)
+        .map(d => ({ deviceId: d.deviceId, label: d.label || `Speaker ${d.deviceId.slice(0, 5)}` }))
+      setInputDevices(inputs)
+      setOutputDevices(outputs)
+    } catch (err) {
+      console.error('[TwilioDevice] Failed to enumerate devices:', err)
+    }
+  }, [])
+
+  const setInputDevice = useCallback(async (deviceId: string) => {
+    try {
+      if (deviceRef.current?.audio) {
+        await deviceRef.current.audio.setInputDevice(deviceId)
+      }
+      setSelectedInputId(deviceId)
+      console.log(`[TwilioDevice] Input device set to: ${deviceId}`)
+    } catch (err) {
+      console.error('[TwilioDevice] Failed to set input device:', err)
+    }
+  }, [])
+
+  const setOutputDevice = useCallback(async (deviceId: string) => {
+    try {
+      if (deviceRef.current?.audio) {
+        deviceRef.current.audio.speakerDevices.set(deviceId)
+      }
+      setSelectedOutputId(deviceId)
+      console.log(`[TwilioDevice] Output device set to: ${deviceId}`)
+    } catch (err) {
+      console.error('[TwilioDevice] Failed to set output device:', err)
+    }
+  }, [])
 
   useEffect(() => {
     if (!enabled) {
@@ -147,6 +210,8 @@ export function useTwilioDevice(enabled: boolean): TwilioDeviceState {
           console.log('[TwilioDevice] Device registered and ready')
           setIsRegistered(true)
           setError(null)
+          // Enumerate audio devices after registration
+          refreshDevices()
         })
 
         // Device unregistered
@@ -272,5 +337,12 @@ export function useTwilioDevice(enabled: boolean): TwilioDeviceState {
     error,
     toggleMute,
     disconnectCall,
+    inputDevices,
+    outputDevices,
+    selectedInputId,
+    selectedOutputId,
+    setInputDevice,
+    setOutputDevice,
+    refreshDevices,
   }
 }

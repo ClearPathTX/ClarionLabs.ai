@@ -430,6 +430,11 @@ export const AutoDialer = () => {
 
   // Microphone permission state (standalone mode)
   const [micPermission, setMicPermission] = useState<'granted' | 'denied' | 'prompt' | 'checking'>('checking')
+  const [audioTestOpen, setAudioTestOpen] = useState(false)
+  const [micLevel, setMicLevel] = useState(0)
+  const [testTonePlaying, setTestTonePlaying] = useState(false)
+  const micTestStreamRef = useRef<MediaStream | null>(null)
+  const micTestAnimRef = useRef<number | null>(null)
 
   // Core state
   const [dialerState, setDialerState] = useState<DialerState | null>(null)
@@ -500,6 +505,95 @@ export const AutoDialer = () => {
       setMicPermission('denied')
     }
   }, [])
+
+  // Start mic level monitoring for audio test
+  const startMicTest = useCallback(async (deviceId?: string) => {
+    // Stop any existing test
+    if (micTestStreamRef.current) {
+      micTestStreamRef.current.getTracks().forEach(t => t.stop())
+    }
+    if (micTestAnimRef.current) cancelAnimationFrame(micTestAnimRef.current)
+
+    try {
+      const constraints: MediaStreamConstraints = {
+        audio: deviceId ? { deviceId: { exact: deviceId } } : true,
+      }
+      const stream = await navigator.mediaDevices.getUserMedia(constraints)
+      micTestStreamRef.current = stream
+      setMicPermission('granted')
+
+      const audioCtx = new AudioContext()
+      const source = audioCtx.createMediaStreamSource(stream)
+      const analyser = audioCtx.createAnalyser()
+      analyser.fftSize = 256
+      source.connect(analyser)
+
+      const dataArray = new Uint8Array(analyser.frequencyBinCount)
+      const tick = () => {
+        analyser.getByteFrequencyData(dataArray)
+        const avg = dataArray.reduce((a, b) => a + b, 0) / dataArray.length
+        setMicLevel(Math.min(100, Math.round((avg / 128) * 100)))
+        micTestAnimRef.current = requestAnimationFrame(tick)
+      }
+      tick()
+    } catch {
+      setMicPermission('denied')
+    }
+  }, [])
+
+  const stopMicTest = useCallback(() => {
+    if (micTestStreamRef.current) {
+      micTestStreamRef.current.getTracks().forEach(t => t.stop())
+      micTestStreamRef.current = null
+    }
+    if (micTestAnimRef.current) {
+      cancelAnimationFrame(micTestAnimRef.current)
+      micTestAnimRef.current = null
+    }
+    setMicLevel(0)
+  }, [])
+
+  // Play a test tone through the selected output device
+  const playTestTone = useCallback(async (deviceId?: string) => {
+    setTestTonePlaying(true)
+    try {
+      const audioCtx = new AudioContext()
+      const oscillator = audioCtx.createOscillator()
+      const gain = audioCtx.createGain()
+      oscillator.frequency.value = 440
+      gain.gain.value = 0.15
+      oscillator.connect(gain)
+
+      // Try to route to specific output device if supported
+      if (deviceId && 'setSinkId' in audioCtx.destination) {
+        try {
+          await (audioCtx.destination as unknown as { setSinkId: (id: string) => Promise<void> }).setSinkId(deviceId)
+        } catch {
+          // setSinkId not supported on this AudioContext — fall back to default
+        }
+      }
+
+      gain.connect(audioCtx.destination)
+      oscillator.start()
+      // Play three ascending tones
+      setTimeout(() => { oscillator.frequency.value = 554 }, 200)
+      setTimeout(() => { oscillator.frequency.value = 659 }, 400)
+      setTimeout(() => {
+        oscillator.stop()
+        audioCtx.close()
+        setTestTonePlaying(false)
+      }, 700)
+    } catch {
+      setTestTonePlaying(false)
+    }
+  }, [])
+
+  // Cleanup mic test on audio panel close or unmount
+  useEffect(() => {
+    if (!audioTestOpen) {
+      stopMicTest()
+    }
+  }, [audioTestOpen, stopMicTest])
 
   // Age group configuration with colors and icons
   const ageGroupConfig = {
@@ -3668,10 +3762,114 @@ export const AutoDialer = () => {
                       <Mic className="w-3.5 h-3.5" /> Enable microphone
                     </button>
                   )}
+                  <button
+                    onClick={() => { setAudioTestOpen(!audioTestOpen); if (!audioTestOpen) twilioDevice?.refreshDevices() }}
+                    className="flex items-center gap-1.5 text-xs text-cyan-400 hover:text-cyan-300 px-2 py-1 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 transition-colors"
+                  >
+                    <Volume2 className="w-3.5 h-3.5" /> Audio Setup
+                  </button>
                   <div className={`w-2 h-2 rounded-full ${twilioDevice?.isRegistered ? 'bg-cyan-400' : 'bg-amber-400 animate-pulse'}`} />
                 </div>
               </div>
             </div>
+
+            {/* Audio Test Panel — expandable device selection and test */}
+            {audioTestOpen && (
+              <div className="mb-4 p-5 rounded-xl border border-cyan-500/20 bg-navy-800/60">
+                <div className="flex items-center justify-between mb-4">
+                  <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                    <Volume2 className="w-4 h-4 text-cyan-400" />
+                    Audio Setup
+                  </h3>
+                  <button onClick={() => setAudioTestOpen(false)} className="text-gray-400 hover:text-white">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  {/* Input (Microphone) */}
+                  <div>
+                    <label className="text-xs text-gray-400 uppercase tracking-wide font-medium mb-2 block">
+                      Microphone (Input)
+                    </label>
+                    <select
+                      className="w-full bg-navy-700/50 border border-navy-500/50 rounded-lg px-3 py-2 text-sm text-white mb-3"
+                      value={twilioDevice?.selectedInputId || ''}
+                      onChange={async (e) => {
+                        await twilioDevice?.setInputDevice(e.target.value)
+                        startMicTest(e.target.value)
+                      }}
+                    >
+                      <option value="">Default Microphone</option>
+                      {twilioDevice?.inputDevices.map(d => (
+                        <option key={d.deviceId} value={d.deviceId}>{d.label}</option>
+                      ))}
+                    </select>
+
+                    {/* Mic level meter */}
+                    <div className="flex items-center gap-3">
+                      <button
+                        onClick={() => micLevel > 0 ? stopMicTest() : startMicTest(twilioDevice?.selectedInputId || undefined)}
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                          micLevel > 0
+                            ? 'bg-green-500/20 text-green-400 border border-green-500/30'
+                            : 'bg-navy-700/50 text-gray-300 border border-navy-500/50 hover:bg-navy-600/50'
+                        }`}
+                      >
+                        <Mic className="w-3.5 h-3.5" />
+                        {micLevel > 0 ? 'Listening...' : 'Test Mic'}
+                      </button>
+                      <div className="flex-1 h-3 bg-navy-700/50 rounded-full overflow-hidden border border-navy-500/30">
+                        <div
+                          className={`h-full rounded-full transition-all duration-75 ${
+                            micLevel > 60 ? 'bg-green-500' : micLevel > 20 ? 'bg-cyan-500' : 'bg-gray-600'
+                          }`}
+                          style={{ width: `${micLevel}%` }}
+                        />
+                      </div>
+                    </div>
+                    {micLevel > 0 && (
+                      <p className="text-xs text-green-400 mt-1.5">Mic is picking up audio</p>
+                    )}
+                  </div>
+
+                  {/* Output (Speaker) */}
+                  <div>
+                    <label className="text-xs text-gray-400 uppercase tracking-wide font-medium mb-2 block">
+                      Speaker (Output)
+                    </label>
+                    <select
+                      className="w-full bg-navy-700/50 border border-navy-500/50 rounded-lg px-3 py-2 text-sm text-white mb-3"
+                      value={twilioDevice?.selectedOutputId || ''}
+                      onChange={async (e) => {
+                        await twilioDevice?.setOutputDevice(e.target.value)
+                      }}
+                    >
+                      <option value="">Default Speaker</option>
+                      {twilioDevice?.outputDevices.map(d => (
+                        <option key={d.deviceId} value={d.deviceId}>{d.label}</option>
+                      ))}
+                    </select>
+
+                    <button
+                      onClick={() => playTestTone(twilioDevice?.selectedOutputId || undefined)}
+                      disabled={testTonePlaying}
+                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                        testTonePlaying
+                          ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/30'
+                          : 'bg-navy-700/50 text-gray-300 border border-navy-500/50 hover:bg-navy-600/50'
+                      }`}
+                    >
+                      <Volume2 className="w-3.5 h-3.5" />
+                      {testTonePlaying ? 'Playing...' : 'Play Test Tone'}
+                    </button>
+                    {testTonePlaying && (
+                      <p className="text-xs text-cyan-400 mt-1.5">You should hear a tone now</p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Microphone Permission Warning — shown when mic is blocked */}
             {micPermission === 'denied' && (
