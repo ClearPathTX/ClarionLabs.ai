@@ -500,6 +500,7 @@ export const SMSInbox = () => {
         status: 'sending',
         created_at: new Date().toISOString(),
         sendblue_message_id: null,
+        sent_by_user_name: null,
       }
       setMessages(prev => [...prev, optimisticMsg])
       setNewMessage('')
