@@ -114,6 +114,111 @@ async def webhook_call_answered(
     )
 
 
+@router.post("/webhook/async-amd-result")
+async def webhook_async_amd_result(
+    request: Request,
+    CallSid: str = Form(...),
+    AnsweredBy: str = Form(None),
+    MachineDetectionDuration: str = Form(None),
+    _sig=Depends(verify_twilio_signature),
+):
+    """
+    Twilio webhook: Async AMD result for standalone dialer mode.
+
+    Fires 2-5 seconds AFTER the call is already connected to the rep's browser.
+    If machine/voicemail detected, we auto-hang up both legs. If human, do nothing.
+    """
+    from app.services.dialer_redis_store import get_dialer_store
+    from app.core.config import settings
+    from datetime import datetime
+    import sys
+
+    sys.stderr.write(f"[ASYNC-AMD] CallSid={CallSid}, AnsweredBy={AnsweredBy}, Duration={MachineDetectionDuration}ms\n")
+    sys.stderr.flush()
+    logger.info(f"[ASYNC-AMD] Call {CallSid}: AnsweredBy={AnsweredBy}, Duration={MachineDetectionDuration}ms")
+
+    # Human or unknown — do nothing, rep is already talking to them
+    machine_detected = AnsweredBy in ["machine_start", "machine_end_beep", "machine_end_silence", "fax"]
+    if not machine_detected:
+        logger.info(f"[ASYNC-AMD] Call {CallSid}: Human/unknown ({AnsweredBy}) — no action needed")
+        return {"status": "ok", "action": "none", "answered_by": AnsweredBy}
+
+    # Machine/voicemail/fax detected — auto-hang up
+    logger.info(f"[ASYNC-AMD] Call {CallSid}: Machine detected ({AnsweredBy}) — ending call")
+
+    store = get_dialer_store()
+
+    # Look up call in Redis
+    redis_result = store.get_active_call(CallSid)
+    if not redis_result:
+        logger.warning(f"[ASYNC-AMD] Call {CallSid} not found in Redis — may already be ended")
+        return {"status": "ok", "action": "not_found"}
+
+    rep_id, call_record = redis_result
+
+    # Mark as handled so transfer-complete doesn't double-write analytics
+    store.set_timeout_handled(CallSid)
+
+    # End the outbound call via Twilio API — this also terminates the <Dial><Client> child leg
+    try:
+        from twilio.rest import Client
+        twilio_client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN)
+        twilio_client.calls(CallSid).update(status="completed")
+        sys.stderr.write(f"[ASYNC-AMD] Ended call {CallSid} (voicemail auto-hangup)\n")
+        sys.stderr.flush()
+    except Exception as e:
+        logger.error(f"[ASYNC-AMD] Failed to end call {CallSid}: {e}")
+
+    # Write analytics: voicemail outcome
+    try:
+        from app.services.rep_analytics_service import RepAnalyticsService
+        from app.db.session import SessionLocal
+        with SessionLocal() as analytics_db:
+            RepAnalyticsService.complete_call_attempt(
+                call_sid=CallSid,
+                outcome='voicemail',
+                ended_at=datetime.utcnow(),
+                total_duration=0,
+                transfer_success=False,
+                organization_id=call_record.organization_id if hasattr(call_record, 'organization_id') else None,
+                db=analytics_db,
+            )
+    except Exception as e:
+        logger.error(f"[ASYNC-AMD] Analytics write failed for {CallSid}: {e}")
+
+    # Clean up Redis state: make rep available, clear decision, remove active call
+    store.update_state_fields(rep_id, rep_available=True)
+    store.set_meta(rep_id, awaiting_decision=False, pending_decision_lead_id="")
+    store.increment_counter(rep_id, "no_answers_today")
+    store.remove_active_call(rep_id, CallSid)
+
+    # Schedule retry for the lead
+    service = get_service_for_call(CallSid)
+    if service:
+        lead = store.get_lead_for_call(rep_id, str(call_record.lead_id)) if call_record.lead_id else None
+        if lead:
+            from app.services.auto_dialer_service import CallOutcome
+            lead.last_outcome = CallOutcome.VOICEMAIL
+            lead.status = 'new'
+            service._schedule_retry(lead)
+            sys.stderr.write(f"[ASYNC-AMD] Scheduled retry for lead {lead.id}\n")
+            sys.stderr.flush()
+
+    # Broadcast call_ended to frontend
+    try:
+        from app.routes.admin_ws_api import broadcast_call_ended_to_rep
+        import asyncio
+        asyncio.create_task(broadcast_call_ended_to_rep(
+            rep_id=rep_id,
+            call_sid=CallSid,
+            reason="Voicemail detected",
+        ))
+    except Exception as e:
+        logger.warning(f"[ASYNC-AMD] Failed to broadcast call_ended: {e}")
+
+    return {"status": "ok", "action": "ended", "answered_by": AnsweredBy}
+
+
 @router.post("/webhook/status")
 async def webhook_call_status(
     request: Request,
@@ -462,6 +567,15 @@ async def webhook_transfer_complete(
     if redis_result:
         rep_id, call_record = redis_result
         duration = int(DialCallDuration) if DialCallDuration and DialCallDuration.isdigit() else 0
+
+        # Guard: skip analytics if async AMD already handled this call (voicemail auto-hangup)
+        if store.is_timeout_handled(call_sid):
+            sys.stderr.write(f"[TRANSFER-COMPLETE] {call_sid} already handled by async AMD — skipping analytics\n")
+            sys.stderr.flush()
+            logger.info(f"[TRANSFER-COMPLETE] {call_sid} already handled by async AMD — skipping")
+            response = VoiceResponse()
+            response.hangup()
+            return Response(content=str(response), media_type="application/xml")
 
         if DialCallStatus == "completed" and duration > 0:
             call_record.rep_connected = True

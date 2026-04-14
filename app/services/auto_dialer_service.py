@@ -2483,10 +2483,15 @@ class AutoDialerService:
             }
 
             if settings.DIALER_MODE == "standalone":
-                # STANDALONE MODE: No AMD — rep is connected instantly and can hear
-                # voicemail themselves. This eliminates the 3.5s silence delay that
-                # AMD causes (Twilio listens to the callee before connecting).
-                pass  # No machine_detection params = AMD disabled
+                # STANDALONE MODE: ASYNC AMD — call connects instantly (zero delay),
+                # then Twilio delivers machine detection result via separate webhook.
+                # If voicemail detected, we auto-hang up. If human, do nothing.
+                # DetectMessageEnd waits for the beep for most accurate detection.
+                call_params.update({
+                    "machine_detection": "DetectMessageEnd",
+                    "async_amd_status_callback": f"{webhook_base}/auto-dialer/webhook/async-amd-result",
+                    "async_amd_status_callback_method": "POST",
+                })
             else:
                 # CTM MODE: SYNC AMD to filter voicemails before transferring to CTM
                 call_params.update({
@@ -2498,8 +2503,8 @@ class AutoDialerService:
                 })
 
             import sys
-            sys.stderr.write(f"[PLACE_CALL] Webhook URLs configured ({('NO AMD' if settings.DIALER_MODE == 'standalone' else 'SYNC AMD 3.5s')}):\n")
-            sys.stderr.write(f"  - answered: {webhook_base}/auto-dialer/webhook/answered (after AMD)\n")
+            sys.stderr.write(f"[PLACE_CALL] Webhook URLs configured ({('ASYNC AMD' if settings.DIALER_MODE == 'standalone' else 'SYNC AMD 3.5s')}):\n")
+            sys.stderr.write(f"  - answered: {webhook_base}/auto-dialer/webhook/answered (immediate in standalone)\n")
             sys.stderr.write(f"  - status: {webhook_base}/auto-dialer/webhook/status\n")
             sys.stderr.flush()
             logger.info(f"[PLACE_CALL] Webhook URLs configured (SYNC AMD 3.5s):")
