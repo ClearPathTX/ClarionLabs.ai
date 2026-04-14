@@ -253,8 +253,22 @@ async def get_messages(
         .all()
     )
 
+    # Resolve sender names for outbound messages
+    sender_ids = {m.sent_by_user_id for m in messages if m.sent_by_user_id}
+    sender_names = {}
+    if sender_ids:
+        users = db.query(User.id, User.full_name).filter(User.id.in_(sender_ids)).all()
+        sender_names = {u.id: u.full_name or f"Rep #{u.id}" for u in users}
+
+    msg_responses = []
+    for m in messages:
+        resp = MessageResponse.model_validate(m)
+        if m.sent_by_user_id and m.sent_by_user_id in sender_names:
+            resp.sent_by_user_name = sender_names[m.sent_by_user_id]
+        msg_responses.append(resp)
+
     return MessageListResponse(
-        messages=[MessageResponse.model_validate(m) for m in messages],
+        messages=msg_responses,
         total=total,
     )
 
@@ -627,6 +641,13 @@ async def list_leads_for_messaging(
         )
         last_messages_map = {msg.lead_id: msg for msg in latest_messages}
 
+    # Resolve sender names for last messages
+    sender_ids = {msg.sent_by_user_id for msg in last_messages_map.values() if msg.sent_by_user_id}
+    sender_names = {}
+    if sender_ids:
+        users = db.query(User.id, User.full_name).filter(User.id.in_(sender_ids)).all()
+        sender_names = {u.id: u.full_name or f"Rep #{u.id}" for u in users}
+
     # Build response
     conversations = []
     for row in leads_result:
@@ -641,6 +662,18 @@ async def list_leads_for_messaging(
             conv_status = "replied"
         else:
             conv_status = "no_reply"
+
+        # Resolve who sent the last outbound message
+        last_outbound_by = None
+        if last_msg and last_msg.direction == 'outbound' and last_msg.sent_by_user_id:
+            last_outbound_by = sender_names.get(last_msg.sent_by_user_id)
+
+        # Build last message response with sender name
+        last_msg_resp = None
+        if last_msg:
+            last_msg_resp = MessageResponse.model_validate(last_msg)
+            if last_msg.sent_by_user_id and last_msg.sent_by_user_id in sender_names:
+                last_msg_resp.sent_by_user_name = sender_names[last_msg.sent_by_user_id]
 
         conv = ConversationSummary(
             lead=ConversationLead(
@@ -664,11 +697,12 @@ async def list_leads_for_messaging(
                 last_call_at=row[17],
                 created_time=row[18],
             ),
-            last_message=MessageResponse.model_validate(last_msg) if last_msg else None,
+            last_message=last_msg_resp,
             last_message_at=stats['last_msg_at'],
             unread_count=stats['unread'],
             total_messages=stats['total'],
             conversation_status=conv_status,
+            last_outbound_by=last_outbound_by,
         )
         conversations.append(conv)
 

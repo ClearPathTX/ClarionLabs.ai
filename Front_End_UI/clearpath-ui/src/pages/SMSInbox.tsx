@@ -19,6 +19,7 @@ import {
   Check,
   PenSquare,
   ImagePlus,
+  ChevronDown,
 } from 'lucide-react'
 import { ProfileButton } from '../components/ProfileButton'
 import { useToast } from '../components/ui/Toast'
@@ -115,6 +116,7 @@ interface LeadConversation {
   unread_count: number
   total_messages: number
   conversation_status: string  // "new" | "replied" | "no_reply"
+  last_outbound_by: string | null  // Name of rep who sent last outbound message
 }
 
 interface Message {
@@ -126,6 +128,7 @@ interface Message {
   status: string
   created_at: string
   sendblue_message_id: string | null
+  sent_by_user_name: string | null  // Name of rep who sent this message
 }
 
 interface MessengerStats {
@@ -186,6 +189,10 @@ export const SMSInbox = () => {
   const [composeSending, setComposeSending] = useState(false)
   const [composeError, setComposeError] = useState('')
   const [composeSuccess, setComposeSuccess] = useState(false)
+  const [composeExistingLead, setComposeExistingLead] = useState<string | null>(null)
+
+  // Image lightbox
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null)
 
   // Ref to track selectedLead for polling interval (avoids stale closure)
   const selectedLeadRef = useRef<LeadConversation | null>(null)
@@ -214,7 +221,7 @@ export const SMSInbox = () => {
       loadConversations()
       loadStats()
       if (selectedLeadRef.current) {
-        loadMessages(selectedLeadRef.current.lead.id)
+        loadMessages(selectedLeadRef.current.lead.id, false, true)
       }
     }, 10000)
 
@@ -228,6 +235,32 @@ export const SMSInbox = () => {
     }
     shouldAutoScroll.current = true
   }, [messages])
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // "/" to focus search (when not in an input/textarea)
+      if (e.key === '/' && !['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement).tagName)) {
+        e.preventDefault()
+        const searchInput = document.querySelector<HTMLInputElement>('input[placeholder*="Search"]')
+        searchInput?.focus()
+      }
+      // Escape to close conversation or modals
+      if (e.key === 'Escape') {
+        if (lightboxUrl) {
+          setLightboxUrl(null)
+        } else if (showComposeModal) {
+          resetComposeModal()
+        } else if (showLeadInfoModal) {
+          setShowLeadInfoModal(false)
+        } else if (selectedLead) {
+          setSelectedLead(null)
+        }
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [lightboxUrl, showComposeModal, showLeadInfoModal, selectedLead])
 
   const getAuthHeaders = () => {
     const token = authApi.getToken()
@@ -304,8 +337,8 @@ export const SMSInbox = () => {
     }
   }
 
-  const loadMessages = async (leadId: number, loadOlder = false) => {
-    setMessagesLoading(true)
+  const loadMessages = async (leadId: number, loadOlder = false, silent = false) => {
+    if (!silent) setMessagesLoading(true)
     try {
       // Get total message count
       const countResp = await fetch(
@@ -455,6 +488,23 @@ export const SMSInbox = () => {
       }
       if (mediaUrl) body.media_url = mediaUrl
 
+      // Optimistic: show message immediately
+      const optimisticId = Date.now()
+      const savedMessage = newMessage.trim()
+      const optimisticMsg: Message = {
+        id: optimisticId,
+        lead_id: selectedLead.lead.id,
+        direction: 'outbound' as const,
+        content: savedMessage,
+        media_url: mediaUrl,
+        status: 'sending',
+        created_at: new Date().toISOString(),
+        sendblue_message_id: null,
+      }
+      setMessages(prev => [...prev, optimisticMsg])
+      setNewMessage('')
+      clearPendingImage()
+
       const response = await fetch(`${API_BASE_URL}/messenger/conversations/${selectedLead.lead.id}/send`, {
         method: 'POST',
         headers: getAuthHeaders(),
@@ -462,14 +512,15 @@ export const SMSInbox = () => {
       })
 
       if (response.ok) {
-        setNewMessage('')
-        clearPendingImage()
         loadMessages(selectedLead.lead.id)
         loadConversations()
         toast.success('Message sent')
       } else {
         const error = await response.json()
         toast.error(`Failed to send: ${error.detail || 'Unknown error'}`)
+        // Rollback optimistic message
+        setMessages(prev => prev.filter(m => m.id !== optimisticId))
+        setNewMessage(savedMessage)
       }
     } catch (err) {
       console.error('Failed to send message:', err)
@@ -513,6 +564,17 @@ export const SMSInbox = () => {
     return `${diffDays}d`
   }
 
+  const getMessageDateLabel = (dateStr: string) => {
+    const date = new Date(dateStr)
+    const now = new Date()
+    const yesterday = new Date(now)
+    yesterday.setDate(yesterday.getDate() - 1)
+
+    if (date.toDateString() === now.toDateString()) return 'Today'
+    if (date.toDateString() === yesterday.toDateString()) return 'Yesterday'
+    return date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
+  }
+
   const getConversationStatus = (conv: LeadConversation): string => {
     return conv.conversation_status || 'new'
   }
@@ -541,6 +603,7 @@ export const SMSInbox = () => {
     setComposeError('')
     setComposeSuccess(false)
     setComposeSending(false)
+    setComposeExistingLead(null)
   }
 
   const handleComposeSend = async () => {
@@ -701,8 +764,8 @@ export const SMSInbox = () => {
               </div>
             </div>
 
-            {/* Leads Table */}
-            <div className="flex-1 overflow-hidden min-h-0">
+            {/* Conversation List */}
+            <div className="flex-1 overflow-y-auto min-h-0">
               {loading ? (
                 <div className="flex items-center justify-center h-32">
                   <Loader2 className="w-6 h-6 text-cyan-400 animate-spin" />
@@ -714,157 +777,129 @@ export const SMSInbox = () => {
                   <p className="text-xs mt-1">Leads will appear when they come in via Zapier</p>
                 </div>
               ) : (
-                <div className="overflow-x-auto overflow-y-auto h-full">
-                  <table className="w-full text-xs">
-                    <thead className="bg-navy-800/70 sticky top-0 z-10">
-                      <tr className="border-b border-navy-600">
-                        <th className="text-left px-3 py-2.5 text-xs font-semibold text-gray-400 uppercase tracking-wider">#</th>
-                        <th className="text-left px-3 py-2.5 text-xs font-semibold text-gray-400 uppercase tracking-wider">Name</th>
-                        <th className="text-left px-3 py-2.5 text-xs font-semibold text-gray-400 uppercase tracking-wider">Phone</th>
-                        <th className="text-left px-3 py-2.5 text-xs font-semibold text-gray-400 uppercase tracking-wider">State</th>
-                        <th className="text-left px-3 py-2.5 text-xs font-semibold text-gray-400 uppercase tracking-wider">Age</th>
-                        <th className="text-left px-3 py-2.5 text-xs font-semibold text-gray-400 uppercase tracking-wider">Status</th>
-                        <th className="text-left px-3 py-2.5 text-xs font-semibold text-gray-400 uppercase tracking-wider">Msgs</th>
-                        {!selectedLead && (
-                          <>
-                            <th className="text-left px-3 py-2.5 text-xs font-semibold text-gray-400 uppercase tracking-wider">Campaign</th>
-                            <th className="text-left px-3 py-2.5 text-xs font-semibold text-gray-400 uppercase tracking-wider">Ad</th>
-                            <th className="text-left px-3 py-2.5 text-xs font-semibold text-gray-400 uppercase tracking-wider">Form</th>
-                          </>
-                        )}
-                        <th className="text-right px-3 py-2.5 text-xs font-semibold text-gray-400 uppercase tracking-wider">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-navy-700/50">
-                      {conversations.map((conv, idx) => {
-                        const status = getConversationStatus(conv)
-                        const badge = getStatusBadge(status)
-                        const isSelected = selectedLead?.lead.id === conv.lead.id
+                <div className="divide-y divide-navy-800/50">
+                  {conversations.map((conv) => {
+                    const status = getConversationStatus(conv)
+                    const badge = getStatusBadge(status)
+                    const isSelected = selectedLead?.lead.id === conv.lead.id
+                    const hasUnread = conv.unread_count > 0
+                    const initial = conv.lead.full_name?.charAt(0)?.toUpperCase() || '?'
+                    const maxPreview = selectedLead ? 55 : 80
+                    const preview = conv.last_message?.content
+                      ? conv.last_message.content.length > maxPreview
+                        ? conv.last_message.content.substring(0, maxPreview) + '...'
+                        : conv.last_message.content
+                      : null
 
-                        return (
-                          <tr
-                            key={conv.lead.id}
-                            onClick={() => selectConversation(conv)}
-                            className={`
-                              cursor-pointer transition-colors
-                              ${isSelected
-                                ? 'bg-cyan-500/20'
-                                : 'hover:bg-navy-800/50'
-                              }
-                            `}
-                          >
-                            {/* # */}
-                            <td className="px-3 py-2.5">
-                              <span className="text-gray-500 text-xs font-medium">{idx + 1}</span>
-                            </td>
+                    return (
+                      <div
+                        key={conv.lead.id}
+                        onClick={() => selectConversation(conv)}
+                        className={`
+                          flex items-start gap-3 px-4 py-3 cursor-pointer transition-colors
+                          ${hasUnread ? 'border-l-2 border-emerald-500 bg-navy-800/30' : 'border-l-2 border-transparent'}
+                          ${isSelected ? 'bg-cyan-500/15' : 'hover:bg-navy-800/40'}
+                        `}
+                      >
+                        {/* Avatar */}
+                        <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${
+                          hasUnread
+                            ? 'bg-gradient-to-br from-emerald-500/30 to-green-500/30 border border-emerald-500/40'
+                            : 'bg-gradient-to-br from-cyan-500/20 to-blue-500/20 border border-cyan-500/20'
+                        }`}>
+                          <span className={`text-sm font-bold ${hasUnread ? 'text-emerald-400' : 'text-cyan-400'}`}>
+                            {initial}
+                          </span>
+                        </div>
 
-                            {/* Name */}
-                            <td className="px-3 py-2.5">
-                              <div className="flex items-center gap-2">
-                                <span className="text-white font-medium truncate max-w-[120px]">
-                                  {conv.lead.full_name || 'Unknown'}
-                                </span>
-                                {conv.unread_count > 0 && (
-                                  <span className="px-1.5 py-0.5 bg-emerald-500 text-white text-[10px] rounded-full min-w-[18px] text-center">
-                                    {conv.unread_count}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-xs text-purple-400 mt-0.5 truncate max-w-[120px]">
-                                {conv.lead.facility_name || '—'}
-                              </div>
-                            </td>
-
-                            {/* Phone */}
-                            <td className="px-3 py-2.5">
-                              <CopyablePhone phone={conv.lead.phone_number} className="text-cyan-400 font-mono text-xs" />
-                            </td>
-
-                            {/* State */}
-                            <td className="px-3 py-2.5">
-                              {conv.lead.state ? (
-                                <span className="inline-flex items-center px-2 py-1 rounded-md bg-blue-500/20 text-blue-400 text-xs font-medium">
+                        {/* Content */}
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className={`truncate ${hasUnread ? 'text-white font-semibold' : 'text-gray-200 font-medium'}`}>
+                                {conv.lead.full_name || 'Unknown'}
+                              </span>
+                              {conv.lead.state && (
+                                <span className="px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-400 text-[10px] font-medium shrink-0">
                                   {conv.lead.state}
                                 </span>
-                              ) : (
-                                <span className="text-gray-600">—</span>
                               )}
-                            </td>
-
-                            {/* Age */}
-                            <td className="px-3 py-2.5">
-                              <span className="text-white font-mono text-sm font-semibold">
-                                {getLeadAge(conv.lead)}
-                              </span>
-                            </td>
-
-                            {/* Status */}
-                            <td className="px-3 py-2.5">
-                              <span className={`px-2 py-0.5 rounded text-[10px] font-medium ${badge.bg} ${badge.text}`}>
-                                {badge.label}
-                              </span>
-                            </td>
-
-                            {/* Messages */}
-                            <td className="px-3 py-2.5">
-                              <div className="flex items-center gap-1">
-                                <span className="text-gray-400 text-xs">
-                                  {conv.total_messages || 0}
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              {conv.last_message_at && (
+                                <span className={`text-[11px] ${hasUnread ? 'text-emerald-400 font-medium' : 'text-gray-500'}`} title={new Date(conv.last_message_at).toLocaleString()}>
+                                  {formatTime(conv.last_message_at)}
                                 </span>
-                                {conv.last_message_at && (
-                                  <span className="text-gray-500 text-[10px]">
-                                    ({formatTime(conv.last_message_at)})
-                                  </span>
-                                )}
-                              </div>
-                            </td>
+                              )}
+                              {hasUnread && (
+                                <span className="px-1.5 py-0.5 bg-emerald-500 text-white text-[10px] rounded-full min-w-[18px] text-center font-bold">
+                                  {conv.unread_count}
+                                </span>
+                              )}
+                            </div>
+                          </div>
 
-                            {/* Campaign, Ad, Form - only show when not in message view */}
+                          {/* Facility + Status + Extra info in expanded mode */}
+                          <div className="flex items-center gap-2 mt-0.5">
+                            {conv.lead.facility_name && (
+                              <span className="text-xs text-purple-400 truncate">
+                                {conv.lead.facility_name}
+                              </span>
+                            )}
+                            <span className={`px-1.5 py-0.5 rounded text-[9px] font-medium shrink-0 ${badge.bg} ${badge.text}`}>
+                              {badge.label}
+                            </span>
                             {!selectedLead && (
                               <>
-                                <td className="px-3 py-2.5">
-                                  <span className="text-gray-300 text-xs truncate max-w-[100px] block">
-                                    {conv.lead.campaign_name ? conv.lead.campaign_name.substring(0, 20) + (conv.lead.campaign_name.length > 20 ? '...' : '') : '—'}
-                                  </span>
-                                </td>
-                                <td className="px-3 py-2.5">
-                                  <span className="text-cyan-400 text-xs truncate max-w-[80px] block">
-                                    {conv.lead.ad_name || '—'}
-                                  </span>
-                                </td>
-                                <td className="px-3 py-2.5">
-                                  <span className="text-gray-400 text-xs truncate max-w-[100px] block">
-                                    {conv.lead.form_name ? conv.lead.form_name.substring(0, 15) + (conv.lead.form_name.length > 15 ? '...' : '') : '—'}
-                                  </span>
-                                </td>
+                                <span className="text-gray-600 text-[9px]">|</span>
+                                <span className="text-cyan-400 font-mono text-[10px] shrink-0">
+                                  {conv.lead.phone_number ? conv.lead.phone_number.replace(/(\d{1})(\d{3})(\d{3})(\d{4})/, '($2) $3-$4') : '—'}
+                                </span>
+                                <span className="text-gray-600 text-[9px]">|</span>
+                                <span className="text-gray-400 text-[10px] shrink-0">
+                                  {conv.total_messages || 0} msgs
+                                </span>
+                                <span className="text-gray-600 text-[9px]">|</span>
+                                <span className="text-white font-mono text-[10px] font-semibold shrink-0">
+                                  {getLeadAge(conv.lead)}
+                                </span>
                               </>
                             )}
+                          </div>
 
-                            {/* Actions */}
-                            <td className="px-3 py-2.5 text-right">
-                              <button
-                                onClick={(e) => openLeadInfoModal(conv.lead, e)}
-                                className="p-1.5 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-400 rounded-lg transition-colors"
-                                title="View Lead Info"
-                              >
-                                <Eye className="w-4 h-4" />
-                              </button>
-                            </td>
-                          </tr>
-                        )
-                      })}
-                    </tbody>
-                  </table>
+                          {/* Message Preview */}
+                          <p className={`text-xs mt-1 truncate ${
+                            hasUnread ? 'text-gray-300' : 'text-gray-500'
+                          }`}>
+                            {preview ? (
+                              <>
+                                {conv.last_message?.direction === 'outbound' && (
+                                  <span className="text-cyan-500">
+                                    {conv.last_outbound_by
+                                      ? conv.last_outbound_by.split(' ')[0] + ': '
+                                      : 'You: '}
+                                  </span>
+                                )}
+                                {preview}
+                              </>
+                            ) : (
+                              <span className="italic">No messages yet</span>
+                            )}
+                          </p>
+                        </div>
+                      </div>
+                    )
+                  })}
 
                   {/* Load More Button */}
                   {hasMore && conversations.length > 0 && (
-                    <div className="p-4 border-t border-navy-700/50 flex justify-center">
+                    <div className="p-4 flex justify-center">
                       <button
                         onClick={() => loadConversations(true)}
                         className="px-6 py-2 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-400 rounded-lg text-sm font-medium transition-colors flex items-center gap-2"
                       >
-                        <RefreshCw className="w-4 h-4" />
-                        Load More ({totalLeads - conversations.length} remaining)
+                        <ChevronDown className="w-4 h-4" />
+                        Load more leads ({totalLeads - conversations.length} remaining)
                       </button>
                     </div>
                   )}
@@ -902,6 +937,23 @@ export const SMSInbox = () => {
                         {selectedLead.lead.facility_name}
                       </span>
                     )}
+                    {/* Status + Last Activity */}
+                    <div className="hidden sm:flex items-center gap-2">
+                      {(() => {
+                        const s = getConversationStatus(selectedLead)
+                        const b = getStatusBadge(s)
+                        return (
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-medium ${b.bg} ${b.text}`}>
+                            {b.label}
+                          </span>
+                        )
+                      })()}
+                      {selectedLead.last_message_at && (
+                        <span className="text-[11px] text-gray-500">
+                          Last msg {formatTime(selectedLead.last_message_at)}
+                        </span>
+                      )}
+                    </div>
                     <button
                       onClick={(e) => openLeadInfoModal(selectedLead.lead, e)}
                       className="p-2 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/30 transition-all"
@@ -944,57 +996,79 @@ export const SMSInbox = () => {
                       </button>
                     </div>
                   )}
-                  {messages.map(msg => (
-                    <div
-                      key={msg.id}
-                      className={`flex ${msg.direction === 'outbound' ? 'justify-end' : 'justify-start'}`}
-                    >
-                      <div
-                        className={`max-w-[70%] rounded-2xl px-4 py-2.5 ${
-                          msg.direction === 'outbound'
-                            ? 'bg-gradient-to-r from-cyan-500 to-blue-500 text-white'
-                            : 'bg-navy-800 text-gray-100 border border-cyan-500/20'
-                        }`}
-                      >
-                        {msg.media_url && (
-                          <a href={msg.media_url} target="_blank" rel="noopener noreferrer" className="block mb-2">
-                            <img
-                              src={msg.media_url}
-                              alt="Attachment"
-                              className="max-w-full max-h-48 rounded-lg object-cover cursor-pointer hover:opacity-90 transition-opacity"
-                              onError={(e) => {
-                                const img = e.target as HTMLImageElement
-                                img.style.display = 'none'
-                                const fallback = img.parentElement?.querySelector('.image-error-fallback')
-                                if (fallback) (fallback as HTMLElement).style.display = 'flex'
-                              }}
-                            />
-                            <div className="image-error-fallback hidden items-center gap-2 px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-xs">
-                              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                              <span>Image failed to load</span>
+                  {messages.map((msg, idx) => {
+                    const showDateSeparator = idx === 0 ||
+                      new Date(msg.created_at).toDateString() !== new Date(messages[idx - 1].created_at).toDateString()
+
+                    return (
+                      <div key={msg.id}>
+                        {showDateSeparator && (
+                          <div className="flex items-center gap-3 my-4">
+                            <div className="flex-1 h-px bg-navy-700" />
+                            <span className="text-[11px] text-gray-500 font-medium px-2">
+                              {getMessageDateLabel(msg.created_at)}
+                            </span>
+                            <div className="flex-1 h-px bg-navy-700" />
+                          </div>
+                        )}
+                        <div className={`flex ${msg.direction === 'outbound' ? 'justify-end' : 'justify-start'}`}>
+                          <div
+                            className={`max-w-[70%] rounded-2xl px-4 py-2.5 ${
+                              msg.direction === 'outbound'
+                                ? 'bg-gradient-to-r from-cyan-500 to-blue-500 text-white'
+                                : 'bg-navy-800 text-gray-100 border border-cyan-500/20'
+                            }`}
+                          >
+                            {msg.direction === 'outbound' && msg.sent_by_user_name && (
+                              <p className="text-[10px] text-white/60 font-medium mb-1">
+                                {msg.sent_by_user_name}
+                              </p>
+                            )}
+                            {msg.media_url && (
+                              <div className="block mb-2 cursor-pointer" onClick={(e) => { e.stopPropagation(); setLightboxUrl(msg.media_url) }}>
+                                <img
+                                  src={msg.media_url}
+                                  alt="Attachment"
+                                  className="max-w-full max-h-48 rounded-lg object-cover cursor-pointer hover:opacity-90 transition-opacity"
+                                  onError={(e) => {
+                                    const img = e.target as HTMLImageElement
+                                    img.style.display = 'none'
+                                    const fallback = img.parentElement?.querySelector('.image-error-fallback')
+                                    if (fallback) (fallback as HTMLElement).style.display = 'flex'
+                                  }}
+                                />
+                                <div className="image-error-fallback hidden items-center gap-2 px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-xs">
+                                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Image failed to load</span>
+                                </div>
+                              </div>
+                            )}
+                            {msg.content.trim() && (
+                              <p className="text-sm whitespace-pre-wrap">{msg.content}</p>
+                            )}
+                            <div className={`flex items-center gap-2 mt-1 ${
+                              msg.direction === 'outbound' ? 'justify-end' : 'justify-start'
+                            }`}>
+                              <span className={`text-xs ${
+                                msg.direction === 'outbound' ? 'text-white/70' : 'text-gray-500'
+                              }`} title={new Date(msg.created_at).toLocaleString()}>
+                                {formatMessageTime(msg.created_at)}
+                              </span>
+                              {msg.direction === 'outbound' && (
+                                msg.status === 'sending' ? (
+                                  <Loader2 className="w-3 h-3 text-white/50 animate-spin" />
+                                ) : (
+                                  <CheckCircle className={`w-3 h-3 ${
+                                    msg.status === 'delivered' ? 'text-white' : 'text-white/50'
+                                  }`} />
+                                )
+                              )}
                             </div>
-                          </a>
-                        )}
-                        {msg.content.trim() && (
-                          <p className="text-sm whitespace-pre-wrap">{msg.content}</p>
-                        )}
-                        <div className={`flex items-center gap-2 mt-1 ${
-                          msg.direction === 'outbound' ? 'justify-end' : 'justify-start'
-                        }`}>
-                          <span className={`text-xs ${
-                            msg.direction === 'outbound' ? 'text-white/70' : 'text-gray-500'
-                          }`}>
-                            {formatMessageTime(msg.created_at)}
-                          </span>
-                          {msg.direction === 'outbound' && (
-                            <CheckCircle className={`w-3 h-3 ${
-                              msg.status === 'delivered' ? 'text-white' : 'text-white/50'
-                            }`} />
-                          )}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  ))}
+                    )
+                  })}
                   </>
                 )}
                 <div ref={messagesEndRef} />
@@ -1039,13 +1113,25 @@ export const SMSInbox = () => {
                   >
                     <ImagePlus className="w-5 h-5 text-cyan-400" />
                   </button>
-                  <input
-                    type="text"
+                  <textarea
                     placeholder="Type a message..."
                     value={newMessage}
                     onChange={(e) => setNewMessage(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && sendMessage()}
-                    className="flex-1 px-4 py-3 bg-navy-800/50 border border-cyan-500/20 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500/50"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault()
+                        sendMessage()
+                      }
+                    }}
+                    rows={1}
+                    className="flex-1 px-4 py-3 bg-navy-800/50 border border-cyan-500/20 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500/50 resize-none overflow-hidden"
+                    style={{ maxHeight: '120px', overflowY: newMessage.split('\n').length > 3 ? 'auto' : 'hidden' }}
+                    ref={(el) => {
+                      if (el) {
+                        el.style.height = 'auto'
+                        el.style.height = Math.min(el.scrollHeight, 120) + 'px'
+                      }
+                    }}
                     disabled={sending}
                   />
                   <button
@@ -1301,11 +1387,30 @@ export const SMSInbox = () => {
                     type="tel"
                     placeholder="(555) 123-4567"
                     value={composePhone}
-                    onChange={(e) => { setComposePhone(e.target.value); setComposeError('') }}
+                    onChange={(e) => {
+                      setComposePhone(e.target.value)
+                      setComposeError('')
+                      // Check if lead exists
+                      const digits = e.target.value.replace(/\D/g, '')
+                      if (digits.length >= 10) {
+                        const existing = conversations.find(c =>
+                          c.lead.phone_number.replace(/\D/g, '').includes(digits.slice(-10))
+                        )
+                        setComposeExistingLead(existing ? existing.lead.full_name || existing.lead.phone_number : null)
+                      } else {
+                        setComposeExistingLead(null)
+                      }
+                    }}
                     className="w-full pl-10 pr-4 py-2.5 bg-navy-800/50 border border-cyan-500/20 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500/50"
                     autoFocus
                   />
                 </div>
+                {composeExistingLead && (
+                  <p className="text-xs text-amber-400 mt-1 flex items-center gap-1">
+                    <AlertCircle className="w-3 h-3" />
+                    Lead already exists: {composeExistingLead}
+                  </p>
+                )}
               </div>
 
               {/* Name (optional) */}
@@ -1376,6 +1481,27 @@ export const SMSInbox = () => {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Image Lightbox */}
+      {lightboxUrl && (
+        <div
+          className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[70] flex items-center justify-center p-4"
+          onClick={() => setLightboxUrl(null)}
+        >
+          <button
+            onClick={() => setLightboxUrl(null)}
+            className="absolute top-4 right-4 p-2 bg-black/50 hover:bg-black/70 rounded-full transition-colors"
+          >
+            <X className="w-6 h-6 text-white" />
+          </button>
+          <img
+            src={lightboxUrl}
+            alt="Full size"
+            className="max-w-[90vw] max-h-[85vh] object-contain rounded-lg"
+            onClick={(e) => e.stopPropagation()}
+          />
         </div>
       )}
     </div>

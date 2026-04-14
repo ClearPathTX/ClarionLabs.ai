@@ -3999,9 +3999,18 @@ async def get_sf_leads_batch(
         OrganizationSalesforceLead.created_date <= end_dt,
     ]
     if source_group:
-        vals = ctx.get_source_values_for_group(source_group)
-        if vals:
-            base_filters.append(OrganizationSalesforceLead.lead_source.in_(vals))
+        if source_group == "other":
+            # "Other" includes explicitly mapped-to-other values AND truly unmapped/NULL
+            mapped_non_other = [sv for sv, gn in ctx.source_value_to_group.items() if gn != "other"]
+            if mapped_non_other:
+                base_filters.append(or_(
+                    OrganizationSalesforceLead.lead_source.notin_(mapped_non_other),
+                    OrganizationSalesforceLead.lead_source.is_(None),
+                ))
+        else:
+            vals = ctx.get_source_values_for_group(source_group)
+            if vals:
+                base_filters.append(OrganizationSalesforceLead.lead_source.in_(vals))
 
     # ── Main aggregation query ──
     # GROUP BY lead_source, stage_status, owner_name, DATE(created_date)
@@ -4613,9 +4622,17 @@ async def get_sf_opps_batch(
         OrganizationSalesforceOpportunity.created_date <= end_dt,
     ]
     if source_group:
-        vals = ctx.get_source_values_for_group(source_group)
-        if vals:
-            base_filters.append(OrganizationSalesforceOpportunity.lead_source.in_(vals))
+        if source_group == "other":
+            mapped_non_other = [sv for sv, gn in ctx.source_value_to_group.items() if gn != "other"]
+            if mapped_non_other:
+                base_filters.append(or_(
+                    OrganizationSalesforceOpportunity.lead_source.notin_(mapped_non_other),
+                    OrganizationSalesforceOpportunity.lead_source.is_(None),
+                ))
+        else:
+            vals = ctx.get_source_values_for_group(source_group)
+            if vals:
+                base_filters.append(OrganizationSalesforceOpportunity.lead_source.in_(vals))
 
     # ── Main aggregation query ──
     opp_owner_col = func.coalesce(OrganizationSalesforceOpportunity.owner_name, literal_column("'Unassigned'"))
@@ -5094,15 +5111,16 @@ async def get_sf_leads_source_group_detail(
         OrganizationSalesforceLead.created_date >= start_dt,
         OrganizationSalesforceLead.created_date <= end_dt,
     ]
-    if vals and not has_other:
-        base_filters.append(OrganizationSalesforceLead.lead_source.in_(vals))
-    elif has_other:
-        mapped_vals = list(ctx.source_value_to_group.keys())
-        if mapped_vals:
+    if has_other:
+        # "Other" includes explicitly mapped-to-other values AND truly unmapped/NULL
+        mapped_non_other = [sv for sv, gn in ctx.source_value_to_group.items() if gn != "other"]
+        if mapped_non_other:
             base_filters.append(or_(
-                OrganizationSalesforceLead.lead_source.notin_(mapped_vals),
+                OrganizationSalesforceLead.lead_source.notin_(mapped_non_other),
                 OrganizationSalesforceLead.lead_source.is_(None),
             ))
+    elif vals:
+        base_filters.append(OrganizationSalesforceLead.lead_source.in_(vals))
 
     # ── Query 1: Main aggregation ──
     agg_rows = (
@@ -5458,15 +5476,16 @@ async def get_sf_opps_source_group_detail(
         OrganizationSalesforceOpportunity.created_date >= start_dt,
         OrganizationSalesforceOpportunity.created_date <= end_dt,
     ]
-    if vals and not has_other:
-        base_filters.append(OrganizationSalesforceOpportunity.lead_source.in_(vals))
-    elif has_other:
-        mapped_vals = list(ctx.source_value_to_group.keys())
-        if mapped_vals:
+    if has_other:
+        # "Other" includes explicitly mapped-to-other values AND truly unmapped/NULL
+        mapped_non_other = [sv for sv, gn in ctx.source_value_to_group.items() if gn != "other"]
+        if mapped_non_other:
             base_filters.append(or_(
-                OrganizationSalesforceOpportunity.lead_source.notin_(mapped_vals),
+                OrganizationSalesforceOpportunity.lead_source.notin_(mapped_non_other),
                 OrganizationSalesforceOpportunity.lead_source.is_(None),
             ))
+    elif vals:
+        base_filters.append(OrganizationSalesforceOpportunity.lead_source.in_(vals))
 
     # ── Query 1: Main aggregation ──
     agg_rows = (
