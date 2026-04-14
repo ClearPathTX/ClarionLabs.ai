@@ -2958,9 +2958,9 @@ class AutoDialerService:
                     try:
                         poll_duration = int(twilio_call.duration) if twilio_call.duration else 0
                         if twilio_call.status == 'completed' and poll_duration >= 50:
-                            sf_outcome = "Connected - Transferred to Rep"
+                            sf_outcome = "Connected" if settings.DIALER_MODE == "standalone" else "Connected - Transferred to Rep"
                         elif twilio_call.status == 'completed':
-                            sf_outcome = "Answered - Short Call"
+                            sf_outcome = "Connected - Short Call" if settings.DIALER_MODE == "standalone" else "Answered - Short Call"
                         elif twilio_call.status == 'busy':
                             sf_outcome = "Busy"
                         elif twilio_call.status == 'failed':
@@ -3864,12 +3864,13 @@ class AutoDialerService:
         terminal_statuses = {"completed", "no-answer", "canceled", "busy", "voicemail", "failed"}
         if status in terminal_statuses and lead:
             if status == "completed":
+                is_standalone = settings.DIALER_MODE == "standalone"
                 if call.was_transferred and duration and duration >= 50:
-                    sf_outcome = "Connected - Transferred to Rep"
+                    sf_outcome = "Connected" if is_standalone else "Connected - Transferred to Rep"
                 elif call.was_transferred and duration and duration < 50:
-                    sf_outcome = "Answered - Short Call"
+                    sf_outcome = "Connected - Short Call" if is_standalone else "Answered - Short Call"
                 elif not call.was_transferred and duration and duration > 0:
-                    sf_outcome = "Answered - Not Transferred"
+                    sf_outcome = "Connected - Rep Unavailable" if is_standalone else "Answered - Not Transferred"
                 else:
                     sf_outcome = "Completed"
             elif status == "voicemail":
