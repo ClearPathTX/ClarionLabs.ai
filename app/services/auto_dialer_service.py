@@ -2460,6 +2460,7 @@ class AutoDialerService:
                 agent_name=lead.agent_name if hasattr(lead, 'agent_name') else None,
                 attempt_number=lead.attempts + 1 if hasattr(lead, 'attempts') else 1,
                 retry_step=lead.retry_step if hasattr(lead, 'retry_step') else None,
+                organization_id=self._organization_id,
             )
             sys.stderr.write(f"[PLACE_CALL] Call record created with ID: {call_record.id}, transfer_to_number: {call_record.transfer_to_number}\n")
             sys.stderr.flush()
@@ -2546,6 +2547,7 @@ class AutoDialerService:
                         lead_state=lead.state if hasattr(lead, 'state') else None,
                         facility_name=lead.facility_name if hasattr(lead, 'facility_name') else None,
                         attempt_number=lead.attempts,
+                        organization_id=self._organization_id,
                         db=analytics_db
                     )
             except Exception as e:
@@ -3237,45 +3239,67 @@ class AutoDialerService:
                 digits = "1" + digits
             caller_id_for_dial = f"+{digits}"
 
-        sys.stderr.write(f"[ANSWERED] Dialing CTM {rep_number} with callerId={caller_id_for_dial} (lead phone: {lead_phone})\n")
-        sys.stderr.flush()
-
-        # Store pending transfer for CTM webhook handshake (to update lead name)
-        try:
-            from app.services.ctm_service import store_pending_transfer
-            lead_name_for_ctm = lead.name if lead and hasattr(lead, 'name') else None
-            lead_state_for_ctm = lead.state if lead and hasattr(lead, 'state') else None
-            if lead_phone:
-                rep_name_for_ctm = call_record.transfer_to_name if hasattr(call_record, 'transfer_to_name') and call_record.transfer_to_name else getattr(self, '_rep_name', None)
-                store_pending_transfer(
-                    from_number=lead_phone,
-                    lead_phone=lead_phone,
-                    lead_name=lead_name_for_ctm,
-                    lead_state=lead_state_for_ctm,
-                    facility=facility_name,
-                    call_sid=call_sid,
-                    source="dialer",
-                    rep_name=rep_name_for_ctm,
-                )
-        except Exception as e:
-            logger.error(f"[CTM] Failed to store pending transfer: {e}")
-
-        # Say transfer message to lead, then dial CTM directly
-        response.say("Behavioral Health program connecting you now.", voice="Polly.Joanna")
-
-        # Dial CTM with the lead's phone number as caller ID
         from twilio.twiml.voice_response import Dial
-        dial = Dial(
-            caller_id=caller_id_for_dial,
-            action=f"{webhook_base}/auto-dialer/webhook/transfer-complete?call_sid={call_sid}",
-            timeout=30,
-        )
-        dial.number(
-            rep_number,
-            status_callback=f"{webhook_base}/auto-dialer/webhook/rep-dial-status?original_sid={call_sid}",
-            status_callback_event="initiated ringing answered completed",
-        )
-        response.append(dial)
+
+        if settings.DIALER_MODE == "standalone":
+            # STANDALONE MODE: Bridge call directly to rep's browser via Twilio Client.
+            # No CTM transfer — the rep's browser Device auto-accepts the call.
+            # No transfer message — rep connects instantly, zero delay.
+            client_identity = f"rep_{self._rep_id}"
+            sys.stderr.write(f"[ANSWERED] STANDALONE: Bridging to Client {client_identity} with callerId={caller_id_for_dial}\n")
+            sys.stderr.flush()
+
+            dial = Dial(
+                caller_id=caller_id_for_dial,
+                action=f"{webhook_base}/auto-dialer/webhook/transfer-complete?call_sid={call_sid}",
+                timeout=30,
+            )
+            dial.client(
+                client_identity,
+                status_callback=f"{webhook_base}/auto-dialer/webhook/rep-dial-status?original_sid={call_sid}",
+                status_callback_event="initiated ringing answered completed",
+            )
+            response.append(dial)
+        else:
+            # CTM MODE: Transfer to CTM queue number or rep phone (original behavior)
+            sys.stderr.write(f"[ANSWERED] CTM: Dialing {rep_number} with callerId={caller_id_for_dial} (lead phone: {lead_phone})\n")
+            sys.stderr.flush()
+
+            # Store pending transfer for CTM webhook handshake (to update lead name)
+            try:
+                from app.services.ctm_service import store_pending_transfer
+                lead_name_for_ctm = lead.name if lead and hasattr(lead, 'name') else None
+                lead_state_for_ctm = lead.state if lead and hasattr(lead, 'state') else None
+                if lead_phone:
+                    rep_name_for_ctm = call_record.transfer_to_name if hasattr(call_record, 'transfer_to_name') and call_record.transfer_to_name else getattr(self, '_rep_name', None)
+                    store_pending_transfer(
+                        from_number=lead_phone,
+                        lead_phone=lead_phone,
+                        lead_name=lead_name_for_ctm,
+                        lead_state=lead_state_for_ctm,
+                        facility=facility_name,
+                        call_sid=call_sid,
+                        source="dialer",
+                        rep_name=rep_name_for_ctm,
+                    )
+            except Exception as e:
+                logger.error(f"[CTM] Failed to store pending transfer: {e}")
+
+            # Say transfer message to lead, then dial CTM directly
+            response.say("Behavioral Health program connecting you now.", voice="Polly.Joanna")
+
+            # Dial CTM with the lead's phone number as caller ID
+            dial = Dial(
+                caller_id=caller_id_for_dial,
+                action=f"{webhook_base}/auto-dialer/webhook/transfer-complete?call_sid={call_sid}",
+                timeout=30,
+            )
+            dial.number(
+                rep_number,
+                status_callback=f"{webhook_base}/auto-dialer/webhook/rep-dial-status?original_sid={call_sid}",
+                status_callback_event="initiated ringing answered completed",
+            )
+            response.append(dial)
 
         # Update call record - mark as transferred
         call_record.status = CallOutcome.ANSWERED
@@ -3521,6 +3545,7 @@ class AutoDialerService:
                         call_sid=call_sid,
                         status='transferred',
                         timestamp=call.transferred_at,
+                        organization_id=self._organization_id,
                         db=analytics_db
                     )
             except Exception as e:
@@ -3565,6 +3590,7 @@ class AutoDialerService:
                         ended_at=call.ended_at,
                         total_duration=duration,
                         transfer_success=call.was_transferred,
+                        organization_id=self._organization_id,
                         db=analytics_db
                     )
             except Exception as e:
@@ -3678,6 +3704,7 @@ class AutoDialerService:
                         ended_at=datetime.utcnow(),
                         total_duration=duration,
                         transfer_success=False,
+                        organization_id=self._organization_id,
                         db=analytics_db
                     )
             except Exception as e:
@@ -3717,6 +3744,7 @@ class AutoDialerService:
                         outcome='busy',
                         ended_at=datetime.utcnow(),
                         transfer_success=False,
+                        organization_id=self._organization_id,
                         db=analytics_db
                     )
             except Exception as e:
@@ -3759,6 +3787,7 @@ class AutoDialerService:
                         outcome='voicemail',
                         ended_at=datetime.utcnow(),
                         transfer_success=False,
+                        organization_id=self._organization_id,
                         db=analytics_db
                     )
             except Exception as e:

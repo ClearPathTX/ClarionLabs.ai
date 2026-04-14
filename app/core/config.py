@@ -385,6 +385,16 @@ class Settings(BaseSettings):
     CTM_API_BASE_URL: str = os.getenv("CTM_API_BASE_URL", "https://api.calltrackingmetrics.com")
 
     # ==========================================================================
+    # STANDALONE DIALER MODE — Twilio Voice SDK (browser-based calling)
+    # When DIALER_MODE="standalone", answered calls bridge directly to the rep's
+    # browser via <Dial><Client> instead of transferring to CTM.
+    # ==========================================================================
+    TWILIO_API_KEY: Optional[str] = os.getenv("TWILIO_API_KEY")
+    TWILIO_API_SECRET: Optional[str] = os.getenv("TWILIO_API_SECRET")
+    TWILIO_TWIML_APP_SID: Optional[str] = os.getenv("TWILIO_TWIML_APP_SID")
+    DIALER_MODE: str = os.getenv("DIALER_MODE", "ctm")  # "ctm" or "standalone"
+
+    # ==========================================================================
     # MAC MINI IMESSAGE FLEET - iMessage/SMS Messaging for Lead Auto-Response
     # ==========================================================================
     MAC_MINI_ENABLED: bool = os.getenv("MAC_MINI_ENABLED", "false").lower() == "true"

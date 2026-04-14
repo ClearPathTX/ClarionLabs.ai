@@ -186,6 +186,21 @@ async def webhook_queue_wait(request: Request, facility: str = "", _sig=Depends(
     )
 
 
+@router.post("/webhook/client-voice")
+async def webhook_client_voice(request: Request, _sig=Depends(verify_twilio_signature)):
+    """
+    TwiML App voice URL for Twilio Client (standalone dialer mode).
+
+    Required by the TwiML Application configured in Twilio Console.
+    In standalone mode, calls are bridged via <Dial><Client> from the
+    outbound call leg, so this endpoint is rarely hit directly.
+    """
+    from twilio.twiml.voice_response import VoiceResponse
+
+    response = VoiceResponse()
+    return Response(content=str(response), media_type="application/xml")
+
+
 @router.post("/webhook/inbound")
 async def webhook_inbound_call(
     request: Request,
@@ -522,6 +537,10 @@ async def webhook_ctm_call_start(request: Request, _auth: str = Depends(verify_c
     Matches the incoming call to a pending transfer and updates the CTM
     call record with the lead's real name.
     """
+    from app.core.config import settings as app_settings
+    if app_settings.DIALER_MODE == "standalone":
+        return {"status": "ok", "mode": "standalone", "matched": False}
+
     import sys
     from app.services.ctm_service import match_transfer, update_ctm_call
 
@@ -722,37 +741,52 @@ async def _handle_answered_via_redis(call_sid: str, answered_by: Optional[str], 
     config = store.get_config(rep_id)
     lead = store.get_lead_for_call(rep_id, call_record.lead_id) if call_record.lead_id else None
 
-    # Determine transfer number
-    meta = store.get_meta(rep_id)
-    ctm_queue_number = meta.get("ctm_queue_number", "")
-
-    transfer_number = None
-    if ctm_queue_number:
-        transfer_number = ctm_queue_number
-    elif lead and hasattr(lead, 'facility_transfer_number') and lead.facility_transfer_number:
-        transfer_number = lead.facility_transfer_number
-    elif config:
-        transfer_number = config.rep_phone_number
-
-    if not transfer_number:
-        logger.error(f"[AMD-REDIS] No transfer number for rep {rep_id} call {call_sid}")
-        response.say("We're sorry, we cannot connect your call at this time.", voice="Polly.Matthew")
-        response.hangup()
-        return Response(content=str(response), media_type="application/xml")
-
     # Generate the same TwiML as handle_call_answered but without the service instance
     from app.core.config import settings
     base_url = settings.TWILIO_WEBHOOK_BASE_URL
 
-    sys.stderr.write(f"[AMD-REDIS] Transferring {call_sid} to {transfer_number} for rep {rep_id}\n")
-    sys.stderr.flush()
+    if settings.DIALER_MODE == "standalone":
+        # STANDALONE MODE: Bridge to rep's browser via Twilio Client
+        client_identity = f"rep_{rep_id}"
+        sys.stderr.write(f"[AMD-REDIS] STANDALONE: Bridging {call_sid} to Client {client_identity}\n")
+        sys.stderr.flush()
 
-    dial = response.dial(
-        caller_id=call_record.from_number if call_record and call_record.from_number else None,
-        timeout=30,
-        action=f"{base_url}/auto-dialer/webhook/dial-status",
-    )
-    dial.number(transfer_number)
+        # No transfer message in standalone mode — rep connects instantly
+        dial = response.dial(
+            caller_id=call_record.from_number if call_record and call_record.from_number else None,
+            timeout=30,
+            action=f"{base_url}/auto-dialer/webhook/dial-status",
+        )
+        dial.client(client_identity)
+        transfer_number = client_identity  # For broadcast below
+    else:
+        # CTM MODE: Transfer to CTM queue number or rep phone
+        meta = store.get_meta(rep_id)
+        ctm_queue_number = meta.get("ctm_queue_number", "")
+
+        transfer_number = None
+        if ctm_queue_number:
+            transfer_number = ctm_queue_number
+        elif lead and hasattr(lead, 'facility_transfer_number') and lead.facility_transfer_number:
+            transfer_number = lead.facility_transfer_number
+        elif config:
+            transfer_number = config.rep_phone_number
+
+        if not transfer_number:
+            logger.error(f"[AMD-REDIS] No transfer number for rep {rep_id} call {call_sid}")
+            response.say("We're sorry, we cannot connect your call at this time.", voice="Polly.Matthew")
+            response.hangup()
+            return Response(content=str(response), media_type="application/xml")
+
+        sys.stderr.write(f"[AMD-REDIS] CTM: Transferring {call_sid} to {transfer_number} for rep {rep_id}\n")
+        sys.stderr.flush()
+
+        dial = response.dial(
+            caller_id=call_record.from_number if call_record and call_record.from_number else None,
+            timeout=30,
+            action=f"{base_url}/auto-dialer/webhook/dial-status",
+        )
+        dial.number(transfer_number)
 
     # Update Redis state
     store.update_state_fields(rep_id, rep_available=False)

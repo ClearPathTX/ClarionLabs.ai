@@ -41,9 +41,13 @@ import { CTMDashboard } from './pages/CTMDashboard'
 import { CTMAgentProfile } from './pages/CTMAgentProfile'
 import { SynthReport } from './pages/SynthReport'
 import { CtmPhoneWidget } from './components/CtmPhoneWidget'
+import { TwilioDeviceWidget } from './components/TwilioDeviceWidget'
+import { TwilioDeviceProvider } from './contexts/TwilioDeviceContext'
 import { HelpWidget } from './components/saas/HelpWidget'
 import { MLVersioning } from './pages/MLVersioning'
 import { authApi } from './services/authApi'
+
+const DIALER_MODE = import.meta.env.VITE_DIALER_MODE || 'ctm'
 
 // SaaS Platform imports
 import { SaaSRegister } from './pages/saas/SaaSRegister'
@@ -68,11 +72,15 @@ import { AuditLog } from './pages/AuditLog'
 import { SaaSProtectedRoute } from './components/saas/SaaSProtectedRoute'
 import { SaaSAdminRoute } from './components/saas/SaaSAdminRoute'
 
-const CtmPhoneWidgetGlobal = () => {
+const PhoneWidgetGlobal = () => {
   const location = useLocation()
   if (location.pathname.startsWith('/saas/')) return null
   if (!authApi.isAuthenticated()) return null
   if (!authApi.isRep() && !authApi.isRepAdmin() && !authApi.isAdmin()) return null
+
+  if (DIALER_MODE === 'standalone') {
+    return <TwilioDeviceWidget />
+  }
   return <CtmPhoneWidget />
 }
 
@@ -113,6 +121,7 @@ const MediaGeneratorGuard = ({ children }: { children: React.ReactNode }) => {
 function App() {
   return (
     <ErrorBoundary>
+      <TwilioDeviceProvider>
       <ToastProvider>
         <BrowserRouter>
           <Routes>
@@ -235,11 +244,12 @@ function App() {
         {/* Fallback - redirect to login */}
         <Route path="*" element={<Navigate to="/login" replace />} />
           </Routes>
-          <CtmPhoneWidgetGlobal />
+          <PhoneWidgetGlobal />
           <HelpWidgetGlobal />
           <CookieConsentBanner />
         </BrowserRouter>
       </ToastProvider>
+      </TwilioDeviceProvider>
     </ErrorBoundary>
   )
 }
