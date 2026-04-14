@@ -166,6 +166,22 @@
           "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:TWILIO_WEBHOOK_BASE_URL::"
         },
         {
+          "name": "TWILIO_API_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:TWILIO_API_KEY::"
+        },
+        {
+          "name": "TWILIO_API_SECRET",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:TWILIO_API_SECRET::"
+        },
+        {
+          "name": "TWILIO_TWIML_APP_SID",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:TWILIO_TWIML_APP_SID::"
+        },
+        {
+          "name": "DIALER_MODE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:DIALER_MODE::"
+        },
+        {
           "name": "WEBSOCKET_HOST",
           "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:WEBSOCKET_HOST::"
         },
