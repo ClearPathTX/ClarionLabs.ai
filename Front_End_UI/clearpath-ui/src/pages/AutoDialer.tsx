@@ -1083,6 +1083,23 @@ export const AutoDialer = () => {
     }
   }, [currentCall?.id, addActivity, playSound, recentCalls, error])
 
+  // Clear stale call state when dialer is stopped but active calls exist
+  // This prevents reps from getting stuck on "YOUR ACTIVE CALL" banner after closing/reopening
+  useEffect(() => {
+    if (isStandaloneMode && dialerState?.status === 'stopped' && activeCalls.length > 0) {
+      apiFetch(`${API_BASE_URL}/auto-dialer/my/hangup`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+      }).then(() => {
+        setActiveCalls([])
+        setClaimModalData(null)
+        setTransferredCallNotification(null)
+        setIsCallActive(false)
+      }).catch(() => {})
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dialerState?.status, activeCalls.length])
+
   useEffect(() => {
     fetchStatus()
     // Adaptive polling: 10s when dialer is actively running (needs faster state sync),
@@ -1539,65 +1556,53 @@ export const AutoDialer = () => {
   }
 
   // Handle claim decision from comprehensive Claim Modal
+  // ALWAYS closes modal and cleans up state — even if backend call fails.
+  // This prevents reps from getting stuck on stale modals.
   const handleClaimDecision = async (decision: 'claim' | 'keep_in_dialer') => {
     console.log('handleClaimDecision called with:', decision, 'claimModalData:', claimModalData)
 
-    if (!claimModalData) {
-      console.error('handleClaimDecision: No claimModalData available')
-      toast.error('No lead data available')
-      return
+    // Immediately disconnect audio and update UI — don't wait for backend
+    if (twilioDevice?.activeCall) twilioDevice.disconnectCall()
+    setIsCallActive(false)
+    setDecisionSubmitted(true)
+    setLastDecisionType(decision)
+    toast.success(decision === 'claim' ? 'Lead claimed - removed from dialer' : 'Lead kept in dialer for future calls')
+
+    // Auto-close modal after 1.5s regardless of backend result
+    setTimeout(() => {
+      setClaimModalData(null)
+      setDecisionSubmitted(false)
+      setLastDecisionType(null)
+      setTransferPanelOpen(false)
+    }, 1500)
+
+    // Submit decision to backend (best-effort — modal closes regardless)
+    if (claimModalData?.lead_id) {
+      try {
+        await apiFetch(`${API_BASE_URL}/auto-dialer/my/lead-decision`, {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify({
+            lead_id: claimModalData.lead_id,
+            decision: decision,
+            salesforce_status: selectedSalesforceStatus || undefined,
+            call_notes: callNotes || undefined,
+            call_log_notes: callLogNotes || undefined
+          })
+        })
+      } catch (err) {
+        console.error('Decision submission failed (modal already closed):', err)
+      }
     }
 
-    if (!claimModalData.lead_id) {
-      console.error('handleClaimDecision: No lead_id in claimModalData')
-      toast.error('Lead ID is missing')
-      return
-    }
-
+    // Also call hangup to ensure Redis state is cleaned up
+    // (handles stale modals where the call already ended)
     try {
-      console.log('Submitting decision:', {
-        lead_id: claimModalData.lead_id,
-        decision,
-        salesforce_status: selectedSalesforceStatus || undefined,
-        call_notes: callNotes || undefined,
-        call_log_notes: callLogNotes || undefined
-      })
-      const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/lead-decision`, {
+      await apiFetch(`${API_BASE_URL}/auto-dialer/my/hangup`, {
         method: 'POST',
         headers: getAuthHeaders(),
-        body: JSON.stringify({
-          lead_id: claimModalData.lead_id,
-          decision: decision,
-          salesforce_status: selectedSalesforceStatus || undefined,
-          call_notes: callNotes || undefined,
-          call_log_notes: callLogNotes || undefined
-        })
       })
-
-      console.log('Decision response status:', res.status)
-
-      if (res.ok) {
-        setDecisionSubmitted(true)
-        setLastDecisionType(decision)
-        setIsCallActive(false)
-        toast.success(decision === 'claim' ? 'Lead claimed - removed from dialer' : 'Lead kept in dialer for future calls')
-
-        // Auto-close claim modal after both decisions — dialer auto-resumes
-        // Backend clears awaiting_decision and sets rep_available=True for both
-        setTimeout(() => {
-          setClaimModalData(null)
-          setDecisionSubmitted(false)
-          setLastDecisionType(null)
-        }, 1500)
-      } else {
-        const errorText = await res.text()
-        console.error('Decision submission failed:', res.status, errorText)
-        toast.error(`Failed to submit decision: ${res.status}`)
-      }
-    } catch (err) {
-      console.error('Failed to submit decision:', err)
-      toast.error('Failed to submit decision - network error')
-    }
+    } catch {}
   }
 
   // =========================================================================
@@ -7477,35 +7482,11 @@ export const AutoDialer = () => {
                     </div>
                   </div>
                 </div>
-                <div className="flex items-start gap-3">
-                  <div className="text-right">
-                    <div className="text-white/70 text-xs uppercase tracking-wide">Duration</div>
-                    <div className="text-white text-2xl font-mono font-bold">
-                      <CallTimer startTime={claimModalData.timestamp} />
-                    </div>
+                <div className="text-right">
+                  <div className="text-white/70 text-xs uppercase tracking-wide">Duration</div>
+                  <div className="text-white text-2xl font-mono font-bold">
+                    <CallTimer startTime={claimModalData.timestamp} />
                   </div>
-                  {/* Dismiss button — always available to close stale modals */}
-                  <button
-                    onClick={async () => {
-                      // Clean up backend state + disconnect audio
-                      if (twilioDevice?.activeCall) twilioDevice.disconnectCall()
-                      try {
-                        const authToken = authApi.getToken()
-                        await apiFetch(`${API_BASE_URL}/auto-dialer/my/hangup`, {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json', ...(authToken && { Authorization: `Bearer ${authToken}` }) },
-                        })
-                      } catch {}
-                      setClaimModalData(null)
-                      setIsCallActive(false)
-                      setDecisionSubmitted(false)
-                      setTransferPanelOpen(false)
-                    }}
-                    className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 transition-colors"
-                    title="Dismiss"
-                  >
-                    <X className="w-5 h-5 text-white" />
-                  </button>
                 </div>
               </div>
             </div>
