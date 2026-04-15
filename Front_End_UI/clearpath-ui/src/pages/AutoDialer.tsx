@@ -1086,7 +1086,7 @@ export const AutoDialer = () => {
   // Clear stale call state when dialer is stopped but active calls exist
   // This prevents reps from getting stuck on "YOUR ACTIVE CALL" banner after closing/reopening
   useEffect(() => {
-    if (isStandaloneMode && dialerState?.status === 'stopped' && activeCalls.length > 0) {
+    if (isStandaloneMode && dialerState?.status === 'stopped' && activeCalls.length > 0 && !twilioDevice?.activeCall) {
       apiFetch(`${API_BASE_URL}/auto-dialer/my/hangup`, {
         method: 'POST',
         headers: getAuthHeaders(),
