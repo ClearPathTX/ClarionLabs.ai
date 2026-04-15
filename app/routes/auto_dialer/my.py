@@ -985,6 +985,9 @@ async def get_age_group_stats(
 # Salesforce Integration Endpoints
 # =============================================================================
 
+# In-memory cache for Salesforce lead statuses (rarely changes, expensive to fetch)
+_sf_statuses_cache: dict = {"statuses": None, "connected": None, "expires": 0}
+
 @router.get("/my/salesforce-lead-statuses")
 async def get_salesforce_lead_statuses(
     current_user: User = Depends(get_current_user)
@@ -993,8 +996,14 @@ async def get_salesforce_lead_statuses(
     Fetch available Lead Status picklist values from Salesforce.
 
     Returns empty list if Salesforce is not configured or if fetch fails.
-    Frontend should cache these values for the session.
+    Cached in-memory for 5 minutes to prevent request storms from exhausting
+    the DB connection pool (the auth dependency uses a DB session).
     """
+    import time
+    now = time.time()
+    if _sf_statuses_cache["statuses"] is not None and now < _sf_statuses_cache["expires"]:
+        return {"statuses": _sf_statuses_cache["statuses"], "connected": _sf_statuses_cache["connected"]}
+
     try:
         if not salesforce_service.is_salesforce_configured():
             return {"statuses": [], "connected": False}
@@ -1008,6 +1017,10 @@ async def get_salesforce_lead_statuses(
         statuses = await salesforce_service.get_lead_status_picklist(
             access_token, instance_url
         )
+
+        _sf_statuses_cache["statuses"] = statuses
+        _sf_statuses_cache["connected"] = True
+        _sf_statuses_cache["expires"] = now + 300  # 5 minutes
 
         return {"statuses": statuses, "connected": True}
 
