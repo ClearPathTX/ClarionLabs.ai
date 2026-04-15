@@ -7736,8 +7736,10 @@ export const AutoDialer = () => {
                 )}
               </div>
 
-              {/* Hangup Button — visible in standalone mode whenever claim modal is open */}
-              {isStandaloneMode && !decisionSubmitted && (
+              {/* Hangup Button — ALWAYS visible in standalone mode claim modal.
+                  Never hidden. If the rep hears audio, they must be able to hang up.
+                  Covers: call active, call "ended" but audio still playing, stuck states. */}
+              {isStandaloneMode && (
                 <button
                   onClick={async () => {
                     // Disconnect browser audio first
@@ -7752,21 +7754,20 @@ export const AutoDialer = () => {
                           ...(authToken && { Authorization: `Bearer ${authToken}` }),
                         },
                       })
-                      setIsCallActive(false)
                     } catch (err) {
                       console.error('Hangup failed:', err)
-                      // Force UI update even if backend call fails
-                      setIsCallActive(false)
                     }
+                    // Always update UI regardless of backend result
+                    setIsCallActive(false)
                   }}
                   className={`w-full mb-3 py-3 px-6 rounded-xl font-semibold transition-all flex items-center justify-center gap-2 ${
                     isCallActive
                       ? 'bg-red-500/20 border border-red-500/40 text-red-400 hover:bg-red-500/30'
-                      : 'bg-gray-500/20 border border-gray-500/30 text-gray-400 hover:bg-gray-500/30'
+                      : 'bg-orange-500/20 border border-orange-500/30 text-orange-400 hover:bg-orange-500/30'
                   }`}
                 >
                   <PhoneOff className="w-5 h-5" />
-                  {isCallActive ? 'Hang Up Call' : 'Force End Call'}
+                  {isCallActive ? 'Hang Up Call' : 'End Call & Disconnect Audio'}
                 </button>
               )}
 
