@@ -173,7 +173,9 @@ struct MetaCreativeTabView: View {
     // MARK: - Media Gallery
 
     private func mediaGalleryCard(_ gallery: MetaMediaGalleryResponse) -> some View {
-        DashboardCard(title: "Media Gallery (\(gallery.totalImages) total, \(gallery.images.count) shown)", icon: "photo.on.rectangle.angled") {
+        let accountName = vm.accounts.first(where: { $0.accountId == gallery.accountId })?.name
+        let titleSuffix = accountName.map { " — \($0)" } ?? ""
+        return DashboardCard(title: "Media Gallery\(titleSuffix) (\(gallery.totalImages) total, \(gallery.images.count) shown)", icon: "photo.on.rectangle.angled") {
             let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
             LazyVGrid(columns: cols, spacing: 8) {
                 ForEach(gallery.images) { img in
@@ -184,19 +186,18 @@ struct MetaCreativeTabView: View {
                         ZStack {
                             RoundedRectangle(cornerRadius: 8)
                                 .fill(Color.clNavy500.opacity(0.3))
-                            if let s = img.url, let url = URL(string: s) {
-                                AsyncImage(url: url) { phase in
-                                    switch phase {
-                                    case .success(let i):
-                                        i.resizable().scaledToFill()
-                                    default:
-                                        Image(systemName: "photo")
-                                            .font(.caption)
-                                            .foregroundStyle(Color.clTextTertiary)
-                                    }
-                                }
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                            RefreshableAsyncImage(
+                                initialURL: img.url,
+                                logTag: "META_GALLERY",
+                                refresh: { await vm.refreshGalleryImageURL(imageHash: img.imageHash) }
+                            ) { image in
+                                image.resizable().scaledToFill()
+                            } placeholder: {
+                                Image(systemName: "photo")
+                                    .font(.caption)
+                                    .foregroundStyle(Color.clTextTertiary)
                             }
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
                         }
                         .aspectRatio(1, contentMode: .fit)
                     }

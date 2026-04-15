@@ -66,25 +66,29 @@ struct MetaImageDetailSheet: View {
             RoundedRectangle(cornerRadius: 16)
                 .fill(Color.clSurface)
 
-            if let s = urlString, let url = URL(string: s) {
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let img):
-                        img.resizable().scaledToFit()
-                    case .failure:
-                        Image(systemName: "photo")
-                            .font(.largeTitle)
-                            .foregroundStyle(Color.clTextTertiary)
-                    default:
-                        ProgressView().tint(Color.clCyan)
+            RefreshableAsyncImage(
+                initialURL: urlString,
+                logTag: "META_IMAGE_DETAIL",
+                refresh: {
+                    // Prefer the performance endpoint (it returns a fresh presigned imageUrl);
+                    // fall back to the gallery refresh.
+                    if let fresh = await vm.loadImagePerformance(imageHash: imageHash)?.imageUrl {
+                        return fresh
                     }
+                    return await vm.refreshGalleryImageURL(imageHash: imageHash)
                 }
-                .padding(12)
-            } else {
-                Image(systemName: "photo")
-                    .font(.largeTitle)
-                    .foregroundStyle(Color.clTextTertiary)
+            ) { img in
+                img.resizable().scaledToFit()
+            } placeholder: {
+                if urlString == nil {
+                    Image(systemName: "photo")
+                        .font(.largeTitle)
+                        .foregroundStyle(Color.clTextTertiary)
+                } else {
+                    ProgressView().tint(Color.clCyan)
+                }
             }
+            .padding(12)
         }
         .frame(height: 240)
     }

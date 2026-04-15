@@ -3,11 +3,14 @@ import Foundation
 extension Date {
     // MARK: - API Formatting
 
-    /// Format as YYYY-MM-DD for API query params
+    /// Format as YYYY-MM-DD (UTC) for API query params.
+    /// Must use UTC to match the web frontend's `toISOString().split('T')[0]` — otherwise
+    /// "today"/"yesterday" windows diverge between platforms by up to a day.
     var apiDateString: String {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd"
         formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
         return formatter.string(from: self)
     }
 

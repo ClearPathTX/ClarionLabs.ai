@@ -219,8 +219,11 @@ struct SynthMetaTabView: View {
                                     RoundedRectangle(cornerRadius: 6).fill(Color.clNavy700)
                                 case .success(let image):
                                     image.resizable().aspectRatio(contentMode: .fill)
-                                case .failure:
-                                    RoundedRectangle(cornerRadius: 6).fill(Color.clNavy700)
+                                case .failure(let error):
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .fill(Color.clNavy700)
+                                        .overlay(Image(systemName: "photo").foregroundStyle(Color.clTextTertiary))
+                                        .task { DebugLog.write("Synth creative thumbnail FAILED (\(urlString)): \(error)", tag: "SYNTH_META") }
                                 @unknown default:
                                     EmptyView()
                                 }

@@ -2424,6 +2424,10 @@ async def get_meta_creatives(
     for lr in lead_rows:
         lead_counts[lr.ad_id] = lr.leads
 
+    # Prefer S3 presigned URLs (don't 403 like Meta CDN URLs). Fall back to the raw
+    # thumbnail_url stored on the creative row only if no S3 media is available.
+    from app.services.s3_meta_media import get_image_url_cached, get_thumbnail_url_cached
+
     result = []
     for r in ad_stats:
         ad = ad_info.get(r.ad_id)
@@ -2432,12 +2436,24 @@ async def get_meta_creatives(
         c_clicks = int(r.clicks or 0)
         c_impressions = int(r.impressions or 0)
         c_leads = lead_counts.get(r.ad_id, 0)
+
+        thumbnail_url = None
+        if ad and ad.account_id:
+            image_hash = getattr(ad, "image_hash", None) or (getattr(creative, "image_hash", None) if creative else None)
+            video_id = getattr(ad, "video_id", None) or (getattr(creative, "video_id", None) if creative else None)
+            if image_hash:
+                thumbnail_url = get_image_url_cached(ad.account_id, image_hash)
+            if not thumbnail_url and video_id:
+                thumbnail_url = get_thumbnail_url_cached(ad.account_id, video_id)
+        if not thumbnail_url and creative:
+            thumbnail_url = creative.thumbnail_url
+
         result.append({
             "ad_id": str(r.ad_id),
             "ad_name": ad.name if ad else "Unknown",
             "headline": creative.headline if creative else None,
             "body": (creative.body[:150] + "...") if creative and creative.body and len(creative.body) > 150 else (creative.body if creative else None),
-            "thumbnail_url": creative.thumbnail_url if creative else None,
+            "thumbnail_url": thumbnail_url,
             "media_type": ad.media_type if ad else None,
             "spend": round(c_spend, 2),
             "clicks": c_clicks,

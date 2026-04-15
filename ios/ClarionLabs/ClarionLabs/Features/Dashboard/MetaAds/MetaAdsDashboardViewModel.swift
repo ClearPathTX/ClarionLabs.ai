@@ -62,6 +62,8 @@ final class MetaAdsDashboardViewModel {
     var qualityRankings: [MetaQualityRanking] = []
     var dayOfWeekHeatmap: [MetaDayOfWeekHeatmap] = []
     var mediaGallery: MetaMediaGalleryResponse?
+    // Tracks which account the current gallery was loaded from (for label + refresh).
+    var galleryAccountId: String?
 
     // Leads tab
     var leads: [MetaLead] = []
@@ -88,6 +90,10 @@ final class MetaAdsDashboardViewModel {
     private var creativeLoaded = false
 
     private let apiClient: APIClient
+
+    // Coalesces concurrent gallery refresh calls (many AsyncImage cells can fail at once when
+    // S3 presigned URLs expire — we only want one refetch).
+    private var galleryRefreshTask: Task<MetaMediaGalleryResponse?, Never>?
 
     init(apiClient: APIClient) { self.apiClient = apiClient }
 
@@ -147,12 +153,17 @@ final class MetaAdsDashboardViewModel {
             .metaCreativeDayOfWeek(startDate: range.start, endDate: range.end, accountId: acc, campaignId: nil))
         } catch { DebugLog.write("metaCreativeDayOfWeek FAILED: \(error)", tag: "META_DASHBOARD") }
 
-        // Media gallery requires a specific account — skip if "All Accounts"
-        if let accountId = acc ?? accounts.first?.accountId {
+        // Media gallery is a per-account endpoint (can't aggregate). When "All Accounts" is
+        // selected, fall back to the first account so images still load — the card labels
+        // which account's gallery is shown.
+        self.galleryAccountId = acc ?? accounts.first?.accountId
+        if let accountId = galleryAccountId {
             do {
                 self.mediaGallery = try await apiClient.request(
                     .metaMediaGallery(accountId: accountId, limit: 50))
             } catch { DebugLog.write("metaMediaGallery FAILED: \(error)", tag: "META_DASHBOARD") }
+        } else {
+            self.mediaGallery = nil
         }
 
         creativeLoaded = true
@@ -213,10 +224,34 @@ final class MetaAdsDashboardViewModel {
         await loadLeads(reset: false)
     }
 
+    /// Re-fetches the media gallery to get a fresh presigned URL for the given image hash.
+    /// Concurrent callers share a single in-flight request. Uses `galleryAccountId` so it
+    /// works whether the user is on "All Accounts" (first account) or a specific account.
+    func refreshGalleryImageURL(imageHash: String) async -> String? {
+        guard let accountId = galleryAccountId ?? selectedAccountId ?? accounts.first?.accountId else { return nil }
+
+        if galleryRefreshTask == nil {
+            let client = apiClient
+            galleryRefreshTask = Task { [weak self] in
+                defer { Task { @MainActor [weak self] in self?.galleryRefreshTask = nil } }
+                do {
+                    let fresh: MetaMediaGalleryResponse = try await client.request(
+                        .metaMediaGallery(accountId: accountId, limit: 50))
+                    await MainActor.run { self?.mediaGallery = fresh }
+                    return fresh
+                } catch {
+                    DebugLog.write("metaMediaGallery refresh FAILED: \(error)", tag: "META_DASHBOARD")
+                    return nil
+                }
+            }
+        }
+        let fresh = await galleryRefreshTask?.value
+        return fresh?.images.first { $0.imageHash == imageHash }?.url
+    }
+
     func loadImagePerformance(imageHash: String) async -> MetaImagePerformance? {
         let range = dateRange
-        let acc = selectedAccountId ?? accounts.first?.accountId
-        guard let accountId = acc else { return nil }
+        guard let accountId = galleryAccountId ?? selectedAccountId ?? accounts.first?.accountId else { return nil }
         do {
             let perf: MetaImagePerformance = try await apiClient.request(
                 .metaImagePerformance(accountId: accountId, imageHash: imageHash, startDate: range.start, endDate: range.end))
