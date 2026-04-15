@@ -349,7 +349,8 @@ async def hangup_active_call(
     Force-hangup the rep's active call via Twilio API.
 
     Ends the parent outbound call, which also terminates the <Dial><Client>
-    child leg. Used when the browser-side disconnect doesn't fully end the call.
+    child leg. Always cleans up Redis state even if no active calls found
+    (handles case where call was removed from Redis but Twilio call still active).
     """
     from app.services.dialer_redis_store import get_dialer_store
     from app.core.config import settings
@@ -360,24 +361,40 @@ async def hangup_active_call(
 
     # Find active calls for this rep in Redis
     active_calls = store.get_all_active_calls(rep_id)
-    if not active_calls:
-        raise HTTPException(status_code=404, detail="No active call found")
 
     ended_sids = []
-    for call_sid, call_record in active_calls.items():
+    errors = []
+    for call_sid, call_record in (active_calls or {}).items():
         try:
             client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN)
             client.calls(call_sid).update(status="completed")
             ended_sids.append(call_sid)
             logger.info(f"[HANGUP] Rep {rep_id} force-ended call {call_sid}")
         except Exception as e:
-            logger.error(f"[HANGUP] Failed to end call {call_sid}: {e}")
+            # Call may already be ended — that's fine, still clean up Redis
+            ended_sids.append(call_sid)
+            errors.append(str(e))
+            logger.warning(f"[HANGUP] Could not end call {call_sid} (may already be ended): {e}")
 
-    # Clean up Redis state
+    # ALWAYS clean up Redis state — even if no active calls found in Redis
+    # This handles the case where call was removed from Redis but state is stale
     for call_sid in ended_sids:
         store.remove_active_call(rep_id, call_sid)
     store.update_state_fields(rep_id, rep_available=True)
     store.set_meta(rep_id, awaiting_decision=False, pending_decision_lead_id="")
+
+    # Broadcast call_ended to frontend so claim modal closes
+    try:
+        from app.routes.admin_ws_api import broadcast_call_ended_to_rep
+        import asyncio
+        for call_sid in ended_sids:
+            asyncio.create_task(broadcast_call_ended_to_rep(
+                rep_id=rep_id,
+                call_sid=call_sid,
+                reason="Hung up by rep",
+            ))
+    except Exception as e:
+        logger.warning(f"[HANGUP] Failed to broadcast call_ended: {e}")
 
     return {"status": "ok", "ended": ended_sids}
 
