@@ -529,7 +529,8 @@ class FacilityRepInfo(BaseModel):
 class FacilityCreateRequest(BaseModel):
     """Request to create a new facility."""
     name: str = Field(..., min_length=1, max_length=255, description="Facility name (must be unique)")
-    transfer_number: Optional[str] = Field(None, max_length=20, description="Phone number to transfer calls to")
+    transfer_number: Optional[str] = Field(None, max_length=20, description="CTM queue number (legacy)")
+    external_transfer_number: Optional[str] = Field(None, max_length=20, description="Phone number for rep-initiated call transfers")
     npi: Optional[str] = Field(None, max_length=10, description="10-digit National Provider Identifier")
     is_active: bool = Field(True, description="Whether facility is active for dialing")
 
@@ -537,7 +538,8 @@ class FacilityCreateRequest(BaseModel):
 class FacilityUpdateRequest(BaseModel):
     """Request to update a facility."""
     name: Optional[str] = Field(None, min_length=1, max_length=255, description="New facility name")
-    transfer_number: Optional[str] = Field(None, max_length=20, description="Phone number to transfer calls to")
+    transfer_number: Optional[str] = Field(None, max_length=20, description="CTM queue number (legacy)")
+    external_transfer_number: Optional[str] = Field(None, max_length=20, description="Phone number for rep-initiated call transfers")
     npi: Optional[str] = Field(None, max_length=10, description="10-digit National Provider Identifier")
     is_active: Optional[bool] = Field(None, description="Whether facility is active for dialing")
 
@@ -547,6 +549,7 @@ class FacilityResponse(BaseModel):
     id: str
     name: str
     transfer_number: Optional[str] = None
+    external_transfer_number: Optional[str] = None
     npi: Optional[str] = None
     is_active: bool = True
     created_at: Optional[datetime] = None

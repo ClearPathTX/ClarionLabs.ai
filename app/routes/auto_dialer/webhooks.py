@@ -310,6 +310,76 @@ async def webhook_client_voice(request: Request, _sig=Depends(verify_twilio_sign
     return Response(content=str(response), media_type="application/xml")
 
 
+@router.post("/webhook/rep-transfer-complete")
+async def webhook_rep_transfer_complete(
+    request: Request,
+    call_sid: str = "",
+    transfer_to: str = "",
+    DialCallStatus: str = Form(None),
+    DialCallDuration: str = Form(None),
+    _sig=Depends(verify_twilio_signature),
+):
+    """
+    Twilio webhook: Called when a rep-initiated external transfer completes.
+
+    Fires after the <Dial><Number> to the external facility ends.
+    Writes analytics with outcome='external_transfer'.
+    """
+    from twilio.twiml.voice_response import VoiceResponse
+    from datetime import datetime, timedelta
+    import sys
+
+    duration = int(DialCallDuration) if DialCallDuration and DialCallDuration.isdigit() else 0
+
+    sys.stderr.write(f"[REP-TRANSFER] call_sid={call_sid}, transfer_to={transfer_to}, "
+                     f"DialCallStatus={DialCallStatus}, Duration={duration}\n")
+    sys.stderr.flush()
+    logger.info(f"[REP-TRANSFER] External transfer complete: {call_sid} -> {transfer_to}, status={DialCallStatus}")
+
+    # Write analytics
+    try:
+        from app.services.rep_analytics_service import RepAnalyticsService
+        from app.db.session import SessionLocal
+        from app.services.dialer_redis_store import get_dialer_store
+
+        store = get_dialer_store()
+        redis_result = store.get_active_call(call_sid)
+        org_id = None
+        if redis_result:
+            rep_id, call_record = redis_result
+            org_id = call_record.organization_id if hasattr(call_record, 'organization_id') else None
+            # Clean up Redis
+            store.remove_active_call(rep_id, call_sid)
+
+        now = datetime.utcnow()
+        with SessionLocal() as analytics_db:
+            # Set transferred_at for talk_time calculation
+            if duration > 0:
+                RepAnalyticsService.update_call_status(
+                    call_sid=call_sid,
+                    status='transferred',
+                    timestamp=now - timedelta(seconds=duration),
+                    organization_id=org_id,
+                    db=analytics_db,
+                )
+            RepAnalyticsService.complete_call_attempt(
+                call_sid=call_sid,
+                outcome='external_transfer',
+                ended_at=now,
+                total_duration=duration,
+                transfer_success=(DialCallStatus == 'completed'),
+                organization_id=org_id,
+                db=analytics_db,
+            )
+    except Exception as e:
+        logger.error(f"[REP-TRANSFER] Analytics write failed for {call_sid}: {e}")
+
+    # Return hangup TwiML — call is done
+    response = VoiceResponse()
+    response.hangup()
+    return Response(content=str(response), media_type="application/xml")
+
+
 @router.post("/webhook/inbound")
 async def webhook_inbound_call(
     request: Request,

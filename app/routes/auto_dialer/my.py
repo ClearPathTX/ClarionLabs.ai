@@ -400,6 +400,115 @@ async def hangup_active_call(
 
 
 # =============================================================================
+# Call Transfer Endpoint
+# =============================================================================
+
+@router.post("/my/transfer")
+async def transfer_active_call(
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+):
+    """
+    Transfer the rep's active call to an external phone number.
+
+    Redirects the live Twilio call with new TwiML that dials the transfer
+    destination. The rep's browser leg disconnects and the lead is seamlessly
+    connected to the new number.
+    """
+    from app.services.dialer_redis_store import get_dialer_store
+    from app.core.config import settings
+    from twilio.rest import Client
+
+    body = await request.json()
+    transfer_to = body.get("transfer_to", "").strip()
+    if not transfer_to:
+        raise HTTPException(status_code=400, detail="transfer_to is required")
+
+    # Normalize phone number
+    digits = "".join(c for c in transfer_to if c.isdigit())
+    if len(digits) == 10:
+        digits = "1" + digits
+    if not digits.startswith("1") or len(digits) != 11:
+        raise HTTPException(status_code=400, detail="Invalid phone number format")
+    transfer_to_e164 = f"+{digits}"
+
+    store = get_dialer_store()
+    rep_id = current_user.id
+
+    # Find active call
+    active_calls = store.get_all_active_calls(rep_id)
+    if not active_calls:
+        raise HTTPException(status_code=404, detail="No active call found")
+
+    call_sid = list(active_calls.keys())[0]
+    call_record = active_calls[call_sid]
+
+    # Get lead phone for caller ID passthrough
+    lead_phone = call_record.to_number if hasattr(call_record, 'to_number') else None
+    caller_id = transfer_to_e164  # Default
+    if lead_phone:
+        ld = "".join(c for c in lead_phone if c.isdigit())
+        if len(ld) == 10:
+            ld = "1" + ld
+        caller_id = f"+{ld}"
+
+    # Build transfer TwiML — replaces current call instructions
+    webhook_base = settings.TWILIO_WEBHOOK_BASE_URL
+    twiml = (
+        f'<Response>'
+        f'<Dial callerId="{caller_id}" '
+        f'action="{webhook_base}/auto-dialer/webhook/rep-transfer-complete?call_sid={call_sid}&amp;transfer_to={transfer_to_e164}" '
+        f'timeout="30">'
+        f'<Number>{transfer_to_e164}</Number>'
+        f'</Dial>'
+        f'</Response>'
+    )
+
+    try:
+        client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN)
+        client.calls(call_sid).update(twiml=twiml)
+        logger.info(f"[TRANSFER] Rep {rep_id} transferring call {call_sid} to {transfer_to_e164}")
+    except Exception as e:
+        logger.error(f"[TRANSFER] Failed to transfer call {call_sid}: {e}")
+        raise HTTPException(status_code=500, detail=f"Transfer failed: {e}")
+
+    # Update call record in Redis with transfer destination
+    call_record.transfer_to_number = transfer_to_e164
+    store.update_active_call(call_sid, call_record)
+
+    # Update analytics record with transfer destination
+    try:
+        from app.models.sqlalchemy_models import DialerCallAttemptDB
+        with SessionLocal() as analytics_db:
+            attempt = analytics_db.query(DialerCallAttemptDB).filter_by(
+                call_sid=call_sid
+            ).first()
+            if attempt:
+                attempt.transfer_to_number = transfer_to_e164
+                analytics_db.commit()
+    except Exception as e:
+        logger.error(f"[TRANSFER] Analytics update failed for {call_sid}: {e}")
+
+    # Clean up rep state — rep is done with this call
+    store.update_state_fields(rep_id, rep_available=True)
+    store.set_meta(rep_id, awaiting_decision=False, pending_decision_lead_id="")
+
+    # Broadcast call_ended to frontend so claim modal closes
+    try:
+        from app.routes.admin_ws_api import broadcast_call_ended_to_rep
+        import asyncio
+        asyncio.create_task(broadcast_call_ended_to_rep(
+            rep_id=rep_id,
+            call_sid=call_sid,
+            reason="Transferred",
+        ))
+    except Exception as e:
+        logger.warning(f"[TRANSFER] Failed to broadcast call_ended: {e}")
+
+    return {"status": "ok", "call_sid": call_sid, "transferred_to": transfer_to_e164}
+
+
+# =============================================================================
 # Test Call & Blocking Endpoints
 # =============================================================================
 

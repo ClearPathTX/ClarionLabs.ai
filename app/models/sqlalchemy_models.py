@@ -2505,7 +2505,8 @@ class Facility(Base):
     id = Column(String(36), primary_key=True)  # UUID
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     name = Column(String(255), nullable=False, unique=True, index=True)
-    transfer_number = Column(String(20), nullable=True)
+    transfer_number = Column(String(20), nullable=True)  # CTM queue number (legacy)
+    external_transfer_number = Column(String(20), nullable=True)  # For rep-initiated call transfers to facility call centers
     npi = Column(String(10), nullable=True)  # 10-digit National Provider Identifier
     is_active = Column(Boolean, default=True, nullable=False, index=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
