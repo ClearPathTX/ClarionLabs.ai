@@ -137,10 +137,14 @@ async def webhook_async_amd_result(
     sys.stderr.flush()
     logger.info(f"[ASYNC-AMD] Call {CallSid}: AnsweredBy={AnsweredBy}, Duration={MachineDetectionDuration}ms")
 
-    # Human or unknown — do nothing, rep is already talking to them
-    machine_detected = AnsweredBy in ["machine_start", "machine_end_beep", "machine_end_silence", "fax"]
+    # Determine if machine/voicemail — includes machine_end_other (no beep detected)
+    # and unknown with long detection time (Twilio couldn't determine, likely voicemail)
+    machine_types = ["machine_start", "machine_end_beep", "machine_end_silence", "machine_end_other", "fax"]
+    amd_duration = int(MachineDetectionDuration) if MachineDetectionDuration and MachineDetectionDuration.isdigit() else 0
+    machine_detected = AnsweredBy in machine_types or (AnsweredBy == "unknown" and amd_duration >= 10000)
+
     if not machine_detected:
-        logger.info(f"[ASYNC-AMD] Call {CallSid}: Human/unknown ({AnsweredBy}) — no action needed")
+        logger.info(f"[ASYNC-AMD] Call {CallSid}: Human ({AnsweredBy}, {amd_duration}ms) — no action needed")
         return {"status": "ok", "action": "none", "answered_by": AnsweredBy}
 
     # Machine/voicemail/fax detected — auto-hang up

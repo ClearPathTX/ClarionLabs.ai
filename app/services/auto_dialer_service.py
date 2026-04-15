@@ -2488,10 +2488,15 @@ class AutoDialerService:
                 # If voicemail detected, we auto-hang up. If human, do nothing.
                 # DetectMessageEnd waits for the beep for most accurate detection.
                 call_params.update({
-                    "machine_detection": "DetectMessageEnd",
+                    "machine_detection": "Enable",
                     "async_amd": True,
                     "async_amd_status_callback": f"{webhook_base}/auto-dialer/webhook/async-amd-result",
                     "async_amd_status_callback_method": "POST",
+                    # Faster detection timeouts for async mode (rep is already connected)
+                    "machine_detection_timeout": 4000,
+                    "machine_detection_speech_threshold": 2000,
+                    "machine_detection_speech_end_threshold": 600,
+                    "machine_detection_silence_timeout": 3000,
                 })
             else:
                 # CTM MODE: SYNC AMD to filter voicemails before transferring to CTM

@@ -67,6 +67,16 @@ async def start_my_dialer(
 
     Each rep has their own independent dialer session.
     """
+    # Clear any stale Redis state from previous session (e.g., rep closed tab without stopping)
+    from app.services.dialer_redis_store import get_dialer_store
+    store = get_dialer_store()
+    store.update_state_fields(current_user.id, rep_available=True)
+    store.set_meta(current_user.id, awaiting_decision=False, pending_decision_lead_id="")
+    # Remove any orphaned active calls
+    active_calls = store.get_all_active_calls(current_user.id)
+    for call_sid in active_calls:
+        store.remove_active_call(current_user.id, call_sid)
+
     session = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
