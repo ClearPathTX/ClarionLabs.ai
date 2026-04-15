@@ -3261,10 +3261,14 @@ class AutoDialerService:
         if settings.DIALER_MODE == "standalone":
             # STANDALONE MODE: Bridge call directly to rep's browser via Twilio Client.
             # No CTM transfer — the rep's browser Device auto-accepts the call.
-            # No transfer message — rep connects instantly, zero delay.
+            # 2-second pause gives async AMD time to classify voicemails before
+            # bridging to the rep. If AMD detects a machine during the pause,
+            # the async-amd-result webhook hangs up the call before <Dial> executes.
             client_identity = f"rep_{self._rep_id}"
-            sys.stderr.write(f"[ANSWERED] STANDALONE: Bridging to Client {client_identity} with callerId={caller_id_for_dial}\n")
+            sys.stderr.write(f"[ANSWERED] STANDALONE: Bridging to Client {client_identity} with callerId={caller_id_for_dial} (2s AMD window)\n")
             sys.stderr.flush()
+
+            response.pause(length=2)
 
             dial = Dial(
                 caller_id=caller_id_for_dial,

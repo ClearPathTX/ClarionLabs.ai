@@ -945,10 +945,12 @@ async def submit_lead_decision(
             db=marketing_db, lead_id=lead.id, phone_number=lead.phone_number,
             new_status='claimed', reason='claimed', source_facility=lead.facility_name,
         )
-        # NOTE: Do NOT clear pending decision, set rep_available, or clear active calls here.
-        # The call may still be in progress. Those cleanups happen naturally when
-        # the Twilio call ends via handle_call_status webhook.
-        # Claiming only updates the lead's DB record.
+        # Auto-resume dialer: clear pending decision and make rep available
+        # so the dialer immediately starts dialing the next lead
+        if service:
+            service.clear_pending_decision()
+            service._state.rep_available = True
+            await _clear_active_calls_for_lead(service, request.lead_id)
     else:  # keep_in_dialer
         lead.keep_in_dialer = True
         lead.last_connected_rep_id = current_user.id
@@ -993,12 +995,13 @@ async def submit_lead_decision(
                 DialerCallAttemptDB.rep_id == current_user.id,
             ).order_by(DialerCallAttemptDB.started_at.desc()).first()
             if recent_attempt:
-                if request.decision == 'claim':
-                    recent_attempt.outcome = 'transferred'
-                    recent_attempt.transfer_success = True
-                else:
-                    recent_attempt.outcome = 'transferred_not_claimed'
-                    recent_attempt.transfer_success = False
+                # Only update transfer_success flag — do NOT overwrite outcome
+                # The outcome ('completed', 'voicemail', etc.) was already set correctly
+                # by the transfer-complete or async-amd-result webhook.
+                recent_attempt.transfer_success = (request.decision == 'claim')
+                # If outcome is still NULL (webhook hasn't fired yet), set it
+                if not recent_attempt.outcome:
+                    recent_attempt.outcome = 'completed'
                 analytics_db.commit()
                 logger.info(f"Updated call attempt {recent_attempt.call_sid} with decision={request.decision}")
     except Exception as e:

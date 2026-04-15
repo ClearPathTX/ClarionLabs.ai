@@ -589,17 +589,29 @@ async def webhook_transfer_complete(
             sys.stderr.flush()
 
             # Write analytics: call was answered and rep spoke to lead
+            # First set transferred_at (back-calculated from duration) so talk_time can be computed
             try:
                 from app.services.rep_analytics_service import RepAnalyticsService
                 from app.db.session import SessionLocal
+                from datetime import timedelta
+                now = datetime.utcnow()
+                org_id = call_record.organization_id if hasattr(call_record, 'organization_id') else None
                 with SessionLocal() as analytics_db:
+                    # Set transferred_at = now - duration (approx when rep connected)
+                    RepAnalyticsService.update_call_status(
+                        call_sid=call_sid,
+                        status='transferred',
+                        timestamp=now - timedelta(seconds=duration),
+                        organization_id=org_id,
+                        db=analytics_db,
+                    )
                     RepAnalyticsService.complete_call_attempt(
                         call_sid=call_sid,
                         outcome='completed',
-                        ended_at=datetime.utcnow(),
+                        ended_at=now,
                         total_duration=duration,
                         transfer_success=True,
-                        organization_id=call_record.organization_id if hasattr(call_record, 'organization_id') else None,
+                        organization_id=org_id,
                         db=analytics_db,
                     )
             except Exception as e:
@@ -616,6 +628,7 @@ async def webhook_transfer_complete(
                 from app.services.rep_analytics_service import RepAnalyticsService
                 from app.db.session import SessionLocal
                 dial_outcome = 'screening_detected' if DialCallStatus == 'no-answer' else DialCallStatus
+                org_id = call_record.organization_id if hasattr(call_record, 'organization_id') else None
                 with SessionLocal() as analytics_db:
                     RepAnalyticsService.complete_call_attempt(
                         call_sid=call_sid,
@@ -623,7 +636,7 @@ async def webhook_transfer_complete(
                         ended_at=datetime.utcnow(),
                         total_duration=0,
                         transfer_success=False,
-                        organization_id=call_record.organization_id if hasattr(call_record, 'organization_id') else None,
+                        organization_id=org_id,
                         db=analytics_db,
                     )
             except Exception as e:
@@ -900,11 +913,13 @@ async def _handle_answered_via_redis(call_sid: str, answered_by: Optional[str], 
 
     if settings.DIALER_MODE == "standalone":
         # STANDALONE MODE: Bridge to rep's browser via Twilio Client
+        # 2-second pause gives async AMD time to classify voicemails
         client_identity = f"rep_{rep_id}"
-        sys.stderr.write(f"[AMD-REDIS] STANDALONE: Bridging {call_sid} to Client {client_identity}\n")
+        sys.stderr.write(f"[AMD-REDIS] STANDALONE: Bridging {call_sid} to Client {client_identity} (2s AMD window)\n")
         sys.stderr.flush()
 
-        # No transfer message in standalone mode — rep connects instantly
+        response.pause(length=2)
+
         dial = response.dial(
             caller_id=call_record.from_number if call_record and call_record.from_number else None,
             timeout=30,

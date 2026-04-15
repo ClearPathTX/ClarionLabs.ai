@@ -1574,16 +1574,16 @@ export const AutoDialer = () => {
       if (res.ok) {
         setDecisionSubmitted(true)
         setLastDecisionType(decision)
+        setIsCallActive(false)
         toast.success(decision === 'claim' ? 'Lead claimed - removed from dialer' : 'Lead kept in dialer for future calls')
 
-        // Only auto-close for "keep_in_dialer". "claim" requires manual close.
-        if (decision === 'keep_in_dialer' && !isCallActive) {
-          setTimeout(() => {
-            setClaimModalData(null)
-            setDecisionSubmitted(false)
-            setLastDecisionType(null)
-          }, 1500)
-        }
+        // Auto-close claim modal after both decisions — dialer auto-resumes
+        // Backend clears awaiting_decision and sets rep_available=True for both
+        setTimeout(() => {
+          setClaimModalData(null)
+          setDecisionSubmitted(false)
+          setLastDecisionType(null)
+        }, 1500)
       } else {
         const errorText = await res.text()
         console.error('Decision submission failed:', res.status, errorText)
