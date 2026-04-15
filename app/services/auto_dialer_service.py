@@ -2489,8 +2489,8 @@ class AutoDialerService:
                 # DetectMessageEnd waits for the beep for most accurate detection.
                 call_params.update({
                     "machine_detection": "DetectMessageEnd",
-                    "asyncAmdStatusCallback": f"{webhook_base}/auto-dialer/webhook/async-amd-result",
-                    "asyncAmdStatusCallbackMethod": "POST",
+                    "async_amd_status_callback": f"{webhook_base}/auto-dialer/webhook/async-amd-result",
+                    "async_amd_status_callback_method": "POST",
                 })
             else:
                 # CTM MODE: SYNC AMD to filter voicemails before transferring to CTM
