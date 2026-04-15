@@ -328,6 +328,51 @@ async def add_to_my_queue(
 
 
 # =============================================================================
+# Hangup Endpoint
+# =============================================================================
+
+@router.post("/my/hangup")
+async def hangup_active_call(
+    current_user: User = Depends(get_current_active_user),
+):
+    """
+    Force-hangup the rep's active call via Twilio API.
+
+    Ends the parent outbound call, which also terminates the <Dial><Client>
+    child leg. Used when the browser-side disconnect doesn't fully end the call.
+    """
+    from app.services.dialer_redis_store import get_dialer_store
+    from app.core.config import settings
+    from twilio.rest import Client
+
+    store = get_dialer_store()
+    rep_id = current_user.id
+
+    # Find active calls for this rep in Redis
+    active_calls = store.get_all_active_calls(rep_id)
+    if not active_calls:
+        raise HTTPException(status_code=404, detail="No active call found")
+
+    ended_sids = []
+    for call_sid, call_record in active_calls.items():
+        try:
+            client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN)
+            client.calls(call_sid).update(status="completed")
+            ended_sids.append(call_sid)
+            logger.info(f"[HANGUP] Rep {rep_id} force-ended call {call_sid}")
+        except Exception as e:
+            logger.error(f"[HANGUP] Failed to end call {call_sid}: {e}")
+
+    # Clean up Redis state
+    for call_sid in ended_sids:
+        store.remove_active_call(rep_id, call_sid)
+    store.update_state_fields(rep_id, rep_available=True)
+    store.set_meta(rep_id, awaiting_decision=False, pending_decision_lead_id="")
+
+    return {"status": "ok", "ended": ended_sids}
+
+
+# =============================================================================
 # Test Call & Blocking Endpoints
 # =============================================================================
 

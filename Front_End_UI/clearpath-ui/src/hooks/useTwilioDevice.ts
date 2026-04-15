@@ -117,9 +117,19 @@ export function useTwilioDevice(enabled: boolean): TwilioDeviceState {
   }, [activeCall, isMuted])
 
   const disconnectCall = useCallback(() => {
+    // Disconnect the browser audio leg
     if (activeCall) {
       activeCall.disconnect()
     }
+    // Also end the parent Twilio call via backend API to ensure both legs terminate
+    const authToken = authApi.getToken()
+    apiFetch(`${API_BASE_URL}/auto-dialer/my/hangup`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(authToken && { Authorization: `Bearer ${authToken}` }),
+      },
+    }).catch((err) => console.error('[TwilioDevice] Backend hangup failed:', err))
   }, [activeCall])
 
   const refreshDevices = useCallback(async () => {

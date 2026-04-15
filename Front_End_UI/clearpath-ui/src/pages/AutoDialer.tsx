@@ -7736,6 +7736,29 @@ export const AutoDialer = () => {
                 )}
               </div>
 
+              {/* Hangup Button — always visible when call is active, uses backend API */}
+              {isStandaloneMode && isCallActive && (
+                <button
+                  onClick={() => {
+                    // End call via backend API (terminates parent Twilio call + cleans up Redis)
+                    const authToken = authApi.getToken()
+                    apiFetch(`${API_BASE_URL}/auto-dialer/my/hangup`, {
+                      method: 'POST',
+                      headers: {
+                        'Content-Type': 'application/json',
+                        ...(authToken && { Authorization: `Bearer ${authToken}` }),
+                      },
+                    }).catch((err) => console.error('Hangup failed:', err))
+                    // Also disconnect browser audio if active
+                    if (twilioDevice?.activeCall) twilioDevice.disconnectCall()
+                  }}
+                  className="w-full mb-3 bg-red-500/20 border border-red-500/40 text-red-400 hover:bg-red-500/30 py-3 px-6 rounded-xl font-semibold transition-all flex items-center justify-center gap-2"
+                >
+                  <PhoneOff className="w-5 h-5" />
+                  Hang Up Call
+                </button>
+              )}
+
               {/* Action Buttons */}
               {!decisionSubmitted ? (
                 <div className="flex gap-4">
