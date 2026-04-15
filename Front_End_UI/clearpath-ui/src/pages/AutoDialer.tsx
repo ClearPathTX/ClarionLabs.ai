@@ -1083,10 +1083,17 @@ export const AutoDialer = () => {
     }
   }, [currentCall?.id, addActivity, playSound, recentCalls, error])
 
-  // Clear stale call state when dialer is stopped but active calls exist
-  // This prevents reps from getting stuck on "YOUR ACTIVE CALL" banner after closing/reopening
+  // Clear stale call state on initial page load ONLY
+  // Runs once after first status fetch. Prevents reps from getting stuck on
+  // "YOUR ACTIVE CALL" banner from previous sessions.
+  const staleCheckDone = useRef(false)
   useEffect(() => {
-    if (isStandaloneMode && dialerState?.status === 'stopped' && activeCalls.length > 0 && !twilioDevice?.activeCall) {
+    // Only run once, after we have initial data, and only if dialer is stopped
+    if (staleCheckDone.current) return
+    if (!dialerState) return // Still loading
+    staleCheckDone.current = true
+
+    if (isStandaloneMode && dialerState.status === 'stopped' && activeCalls.length > 0 && !twilioDevice?.activeCall) {
       apiFetch(`${API_BASE_URL}/auto-dialer/my/hangup`, {
         method: 'POST',
         headers: getAuthHeaders(),
@@ -1098,7 +1105,7 @@ export const AutoDialer = () => {
       }).catch(() => {})
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dialerState?.status, activeCalls.length])
+  }, [dialerState])
 
   useEffect(() => {
     fetchStatus()

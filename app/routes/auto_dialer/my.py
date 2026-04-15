@@ -360,11 +360,15 @@ async def hangup_active_call(
     rep_id = current_user.id
 
     # Find active calls for this rep in Redis
-    active_calls = store.get_all_active_calls(rep_id)
+    try:
+        active_calls = store.get_all_active_calls(rep_id) or {}
+    except Exception as e:
+        logger.warning(f"[HANGUP] Failed to get active calls for rep {rep_id}: {e}")
+        active_calls = {}
 
     ended_sids = []
     errors = []
-    for call_sid, call_record in (active_calls or {}).items():
+    for call_sid, call_record in active_calls.items():
         try:
             client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN)
             client.calls(call_sid).update(status="completed")
