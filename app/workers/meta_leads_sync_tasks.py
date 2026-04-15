@@ -265,6 +265,12 @@ def sync_single_form_task(self, form_id: str, facility_name: str, days_back: int
 
     sync_org_id = org_id or CLEARPATH_ORG_ID
 
+    # Block ignored forms early (before any DB or API calls)
+    from app.routes.meta_leads_api import _BLOCKED_FORM_IDS
+    if form_id in _BLOCKED_FORM_IDS:
+        logger.info(f"sync_single_form_task: skipping blocked form {form_id}")
+        return {"synced": 0, "duplicates_skipped": 0, "errors": 0, "forms_processed": [], "skipped": "blocked_form"}
+
     logger.info(f"sync_single_form_task: form={form_id}, facility={facility_name}, days={days_back}, org={sync_org_id}")
 
     db = get_org_scoped_session(sync_org_id)
