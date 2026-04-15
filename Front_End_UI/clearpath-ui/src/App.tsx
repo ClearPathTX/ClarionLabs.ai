@@ -41,7 +41,6 @@ import { CTMDashboard } from './pages/CTMDashboard'
 import { CTMAgentProfile } from './pages/CTMAgentProfile'
 import { SynthReport } from './pages/SynthReport'
 import { CtmPhoneWidget } from './components/CtmPhoneWidget'
-import { TwilioDeviceWidget } from './components/TwilioDeviceWidget'
 import { TwilioDeviceProvider } from './contexts/TwilioDeviceContext'
 import { HelpWidget } from './components/saas/HelpWidget'
 import { MLVersioning } from './pages/MLVersioning'
@@ -79,7 +78,8 @@ const PhoneWidgetGlobal = () => {
   if (!authApi.isRep() && !authApi.isRepAdmin() && !authApi.isAdmin()) return null
 
   if (DIALER_MODE === 'standalone') {
-    return <TwilioDeviceWidget />
+    // Standalone mode uses the in-page call panel in AutoDialer.tsx instead
+    return null
   }
   return <CtmPhoneWidget />
 }
