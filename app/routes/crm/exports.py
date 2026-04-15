@@ -52,7 +52,7 @@ async def export_leads_csv(
             campaign_id=campaign_id, lead_source=lead_source, db=db, tenant=tenant,
         )
     except Exception as e:
-        logger.exception(f"CSV export failed for org {tenant.organization_id}: {e}")
+        logger.exception(f"CSV export failed for org {tenant.org_id}: {e}")
         from fastapi import HTTPException
         raise HTTPException(status_code=500, detail=f"CSV export failed: {type(e).__name__}: {e}")
 
@@ -61,7 +61,7 @@ def _export_leads_csv_impl(
     status, search, date_from, date_to, assigned_to, vob_verified, admitted,
     campaign_id, lead_source, db, tenant,
 ):
-    query = org_query(db, CRMEnhancement, tenant.organization_id)
+    query = org_query(db, CRMEnhancement, tenant.org_id)
     query = query.filter(CRMEnhancement.is_deleted == False)
 
     if status:
@@ -94,7 +94,7 @@ def _export_leads_csv_impl(
     query = query.order_by(CRMEnhancement.created_at.desc())
     leads = query.limit(10000).all()
 
-    logger.info(f"CSV export: {len(leads)} leads for org {tenant.organization_id}")
+    logger.info(f"CSV export: {len(leads)} leads for org {tenant.org_id}")
 
     output = io.StringIO()
     writer = csv.writer(output)
@@ -167,12 +167,12 @@ async def get_related_leads(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception(f"Related leads failed for lead {lead_id} org {tenant.organization_id}: {e}")
+        logger.exception(f"Related leads failed for lead {lead_id} org {tenant.org_id}: {e}")
         raise HTTPException(status_code=500, detail=f"Related leads failed: {type(e).__name__}: {e}")
 
 
 def _get_related_leads_impl(lead_id: int, db, tenant):
-    lead = org_query(db, CRMEnhancement, tenant.organization_id).filter(
+    lead = org_query(db, CRMEnhancement, tenant.org_id).filter(
         CRMEnhancement.id == lead_id,
         CRMEnhancement.is_deleted == False,
     ).first()
@@ -194,7 +194,7 @@ def _get_related_leads_impl(lead_id: int, db, tenant):
         return {"related_leads": [], "total": 0}
 
     related = (
-        org_query(db, CRMEnhancement, tenant.organization_id)
+        org_query(db, CRMEnhancement, tenant.org_id)
         .filter(
             CRMEnhancement.id != lead_id,
             CRMEnhancement.is_deleted == False,
