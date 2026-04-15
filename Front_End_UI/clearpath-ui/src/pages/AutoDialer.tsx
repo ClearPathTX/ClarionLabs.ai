@@ -675,14 +675,15 @@ export const AutoDialer = () => {
   const [formResponsesLead, setFormResponsesLead] = useState<DialerLead | null>(null)
   const [showFormResponsesModal, setShowFormResponsesModal] = useState(false)
 
-  // Helper function to get auth headers
-  const getAuthHeaders = () => {
+  // Helper function to get auth headers — must be useCallback to prevent
+  // infinite re-render loops in useEffect dependencies that depend on this
+  const getAuthHeaders = useCallback(() => {
     const token = authApi.getToken()
     return {
       'Content-Type': 'application/json',
       ...(token && { Authorization: `Bearer ${token}` }),
     }
-  }
+  }, [])
 
   const handleViewFormResponses = (lead: DialerLead) => {
     console.log('=== VIEW FORM RESPONSES DEBUG ===')
@@ -1440,13 +1441,13 @@ export const AutoDialer = () => {
     }
   }, [getAuthHeaders])
 
-  // Fetch Salesforce statuses when claim modal opens
+  // Fetch Salesforce statuses once when claim modal opens
   useEffect(() => {
     if (claimModalData && !decisionSubmitted) {
-      // Fetch Salesforce statuses when modal opens for the first time
       fetchSalesforceStatuses()
     }
-  }, [claimModalData, decisionSubmitted, fetchSalesforceStatuses])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [claimModalData, decisionSubmitted])
 
   // Fetch reps from database
   const fetchReps = async () => {
