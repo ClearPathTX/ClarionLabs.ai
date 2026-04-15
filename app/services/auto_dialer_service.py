@@ -2489,6 +2489,7 @@ class AutoDialerService:
                 # DetectMessageEnd waits for the beep for most accurate detection.
                 call_params.update({
                     "machine_detection": "DetectMessageEnd",
+                    "async_amd": True,
                     "async_amd_status_callback": f"{webhook_base}/auto-dialer/webhook/async-amd-result",
                     "async_amd_status_callback_method": "POST",
                 })
