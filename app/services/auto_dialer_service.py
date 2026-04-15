@@ -3265,10 +3265,10 @@ class AutoDialerService:
             # bridging to the rep. If AMD detects a machine during the pause,
             # the async-amd-result webhook hangs up the call before <Dial> executes.
             client_identity = f"rep_{self._rep_id}"
-            sys.stderr.write(f"[ANSWERED] STANDALONE: Bridging to Client {client_identity} with callerId={caller_id_for_dial} (2s AMD window)\n")
+            sys.stderr.write(f"[ANSWERED] STANDALONE: Bridging to Client {client_identity} with callerId={caller_id_for_dial} (3s AMD window)\n")
             sys.stderr.flush()
 
-            response.pause(length=2)
+            response.pause(length=3)
 
             dial = Dial(
                 caller_id=caller_id_for_dial,

@@ -73,9 +73,9 @@ async def start_my_dialer(
     store.update_state_fields(current_user.id, rep_available=True)
     store.set_meta(current_user.id, awaiting_decision=False, pending_decision_lead_id="")
     # Remove any orphaned active calls
-    active_calls = store.get_all_active_calls(current_user.id)
-    for call_sid in active_calls:
-        store.remove_active_call(current_user.id, call_sid)
+    active_call_list = store.get_all_active_calls(current_user.id)
+    for call in active_call_list:
+        store.remove_active_call(current_user.id, call.call_sid)
 
     session = get_rep_dialer_session_sync(
         rep_id=current_user.id,
@@ -361,14 +361,15 @@ async def hangup_active_call(
 
     # Find active calls for this rep in Redis
     try:
-        active_calls = store.get_all_active_calls(rep_id) or {}
+        active_call_list = store.get_all_active_calls(rep_id) or []
     except Exception as e:
         logger.warning(f"[HANGUP] Failed to get active calls for rep {rep_id}: {e}")
-        active_calls = {}
+        active_call_list = []
 
     ended_sids = []
     errors = []
-    for call_sid, call_record in active_calls.items():
+    for call_record in active_call_list:
+        call_sid = call_record.call_sid
         try:
             client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN)
             client.calls(call_sid).update(status="completed")
@@ -440,12 +441,12 @@ async def transfer_active_call(
     rep_id = current_user.id
 
     # Find active call
-    active_calls = store.get_all_active_calls(rep_id)
-    if not active_calls:
+    active_call_list = store.get_all_active_calls(rep_id)
+    if not active_call_list:
         raise HTTPException(status_code=404, detail="No active call found")
 
-    call_sid = list(active_calls.keys())[0]
-    call_record = active_calls[call_sid]
+    call_record = active_call_list[0]
+    call_sid = call_record.call_sid
 
     # Get lead phone for caller ID passthrough
     lead_phone = call_record.to_number if hasattr(call_record, 'to_number') else None

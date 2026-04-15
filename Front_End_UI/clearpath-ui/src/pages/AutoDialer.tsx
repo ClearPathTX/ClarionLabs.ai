@@ -7459,7 +7459,7 @@ export const AutoDialer = () => {
       {/* Comprehensive Claim Modal - Shows ALL lead data when call connects */}
       {claimModalData && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-[60]">
-          <div className="bg-navy-800 rounded-2xl shadow-2xl max-w-2xl w-full mx-4 border border-navy-600 overflow-hidden animate-fade-in">
+          <div className="bg-navy-800 rounded-2xl shadow-2xl max-w-2xl w-full mx-4 border border-navy-600 overflow-hidden animate-fade-in max-h-[90vh] flex flex-col">
             {/* Header — green gradient when active, red when ended */}
             <div className={`p-6 ${isCallActive ? 'bg-gradient-to-r from-green-600 via-emerald-500 to-teal-500' : 'bg-gradient-to-r from-red-700 via-red-600 to-red-500'}`}>
               <div className="flex items-center justify-between">
@@ -7565,7 +7565,7 @@ export const AutoDialer = () => {
             )}
 
             {/* Content - Scrollable */}
-            <div className="p-6 max-h-[50vh] overflow-y-auto">
+            <div className="p-6 overflow-y-auto flex-1 min-h-0">
               {/* Facility & Campaign Grid */}
               <div className="grid grid-cols-2 gap-4 mb-5">
                 <div className="bg-navy-900/60 rounded-xl p-4 border border-navy-600">

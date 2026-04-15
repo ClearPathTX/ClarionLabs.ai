@@ -985,10 +985,10 @@ async def _handle_answered_via_redis(call_sid: str, answered_by: Optional[str], 
         # STANDALONE MODE: Bridge to rep's browser via Twilio Client
         # 2-second pause gives async AMD time to classify voicemails
         client_identity = f"rep_{rep_id}"
-        sys.stderr.write(f"[AMD-REDIS] STANDALONE: Bridging {call_sid} to Client {client_identity} (2s AMD window)\n")
+        sys.stderr.write(f"[AMD-REDIS] STANDALONE: Bridging {call_sid} to Client {client_identity} (3s AMD window)\n")
         sys.stderr.flush()
 
-        response.pause(length=2)
+        response.pause(length=3)
 
         dial = response.dial(
             caller_id=call_record.from_number if call_record and call_record.from_number else None,
