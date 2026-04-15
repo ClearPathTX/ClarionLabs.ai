@@ -7477,11 +7477,35 @@ export const AutoDialer = () => {
                     </div>
                   </div>
                 </div>
-                <div className="text-right">
-                  <div className="text-white/70 text-xs uppercase tracking-wide">Duration</div>
-                  <div className="text-white text-2xl font-mono font-bold">
-                    <CallTimer startTime={claimModalData.timestamp} />
+                <div className="flex items-start gap-3">
+                  <div className="text-right">
+                    <div className="text-white/70 text-xs uppercase tracking-wide">Duration</div>
+                    <div className="text-white text-2xl font-mono font-bold">
+                      <CallTimer startTime={claimModalData.timestamp} />
+                    </div>
                   </div>
+                  {/* Dismiss button — always available to close stale modals */}
+                  <button
+                    onClick={async () => {
+                      // Clean up backend state + disconnect audio
+                      if (twilioDevice?.activeCall) twilioDevice.disconnectCall()
+                      try {
+                        const authToken = authApi.getToken()
+                        await apiFetch(`${API_BASE_URL}/auto-dialer/my/hangup`, {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json', ...(authToken && { Authorization: `Bearer ${authToken}` }) },
+                        })
+                      } catch {}
+                      setClaimModalData(null)
+                      setIsCallActive(false)
+                      setDecisionSubmitted(false)
+                      setTransferPanelOpen(false)
+                    }}
+                    className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 transition-colors"
+                    title="Dismiss"
+                  >
+                    <X className="w-5 h-5 text-white" />
+                  </button>
                 </div>
               </div>
             </div>
