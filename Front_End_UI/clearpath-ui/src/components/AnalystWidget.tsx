@@ -110,26 +110,21 @@ export function AnalystWidget() {
 
   /** Save the user + assistant message pair to the conversation DB */
   const saveToConversation = useCallback(async (userContent: string, assistantContent: string) => {
-    try {
-      if (conversationId) {
-        // Append both messages to existing conversation
-        await conversationApi.addMessage(conversationId, { role: 'user', content: userContent })
-        await conversationApi.addMessage(conversationId, { role: 'assistant', content: assistantContent })
-      } else {
-        // Create new conversation with the first exchange
-        const title = userContent.substring(0, 60) + (userContent.length > 60 ? '...' : '')
-        const conversation = await conversationApi.createConversation({
-          title,
-          messages: [
-            { role: 'user', content: userContent },
-            { role: 'assistant', content: assistantContent },
-          ],
-        })
-        setConversationId(conversation.id)
-      }
-    } catch (err) {
-      // Don't surface save errors to the user — the chat still works
-      console.error('Failed to save widget conversation:', err)
+    if (conversationId) {
+      // Append both messages to existing conversation
+      await conversationApi.addMessage(conversationId, { role: 'user', content: userContent })
+      await conversationApi.addMessage(conversationId, { role: 'assistant', content: assistantContent })
+    } else {
+      // Create new conversation with the first exchange
+      const title = userContent.substring(0, 60) + (userContent.length > 60 ? '...' : '')
+      const conversation = await conversationApi.createConversation({
+        title,
+        messages: [
+          { role: 'user', content: userContent },
+          { role: 'assistant', content: assistantContent },
+        ],
+      })
+      setConversationId(conversation.id)
     }
   }, [conversationId, setConversationId])
 
@@ -209,10 +204,6 @@ export function AnalystWidget() {
           onDone: () => {
             setIsStreaming(false)
             abortRef.current = null
-            // Persist the exchange to the conversation DB
-            if (streamedContent) {
-              saveToConversation(messageText, streamedContent)
-            }
           },
           onError: (message) => {
             setMessages(prev => prev.map(m =>
@@ -226,6 +217,15 @@ export function AnalystWidget() {
         },
         controller.signal,
       )
+
+      // Persist the exchange to the conversation DB after stream completes
+      try {
+        if (streamedContent) {
+          await saveToConversation(messageText, streamedContent)
+        }
+      } catch (saveErr) {
+        console.error('Failed to save widget conversation:', saveErr)
+      }
     } catch (err: any) {
       if (err.name === 'AbortError') return
       setMessages(prev => prev.map(m =>
