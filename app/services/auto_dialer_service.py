@@ -2618,6 +2618,7 @@ class AutoDialerService:
             is_invalid_number = any(phrase in error_str for phrase in [
                 'not valid', 'invalid', 'is not a valid phone',
                 'unallocated number', 'not a mobile number',
+                'not authorized to call', 'geo-permissions',
             ])
 
             if is_invalid_number:
