@@ -8,10 +8,16 @@ import { API_URL } from '../config'
 import { authApi } from './authApi'
 import { apiFetch } from './apiFetch'
 
+export interface ModuleContext {
+  module: string
+  hints?: string[]
+}
+
 export interface AnalystChatRequest {
   message: string
   conversation_history?: Array<{ role: string; content: string }>
   conversation_id?: number
+  module_context?: ModuleContext
 }
 
 export interface AnalystDataSummary {

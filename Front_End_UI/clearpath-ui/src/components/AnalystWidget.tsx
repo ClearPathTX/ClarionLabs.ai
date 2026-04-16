@@ -1,0 +1,379 @@
+import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react'
+import { Sparkles, X, Send, StopCircle, RotateCcw, Loader2 } from 'lucide-react'
+import { useAnalystWidget, type WidgetMessage } from '../contexts/AnalystWidgetContext'
+import { analystApi, type ModuleContext } from '../services/analystApi'
+
+const ReactMarkdown = lazy(() => import('react-markdown'))
+
+// Tool name → friendly label (matches Analyst.tsx)
+const TOOL_LABELS: Record<string, string> = {
+  fetch_google_ads_data: 'Google Ads',
+  fetch_meta_ads_data: 'Meta Ads',
+  fetch_salesforce_data: 'Salesforce CRM',
+  fetch_ga4_website_data: 'GA4 Website',
+  search_call_notes: 'Call Notes',
+  get_available_ad_accounts: 'Ad Accounts',
+}
+
+// Module key → display name for the header badge
+const MODULE_DISPLAY_NAMES: Record<string, string> = {
+  crm: 'CRM',
+  crm_dashboard: 'CRM Dashboard',
+  meta_dashboard: 'Meta Ads',
+  google_dashboard: 'Google Ads',
+  synth_report: 'SynthReport',
+  ctm_dashboard: 'CTM',
+  auto_dialer: 'Auto Dialer',
+  sms_inbox: 'SMS Inbox',
+  ben: 'B.E.N.',
+  call_notes_analytics: 'Call Notes',
+  outcomes: 'Outcomes',
+}
+
+let idCounter = 0
+function nextId() {
+  return `widget-msg-${++idCounter}-${Date.now()}`
+}
+
+export function AnalystWidget() {
+  const {
+    module,
+    hints,
+    suggestedQueries,
+    isOpen,
+    setIsOpen,
+    messages,
+    setMessages,
+    resetConversation,
+  } = useAnalystWidget()
+
+  const [input, setInput] = useState('')
+  const [isStreaming, setIsStreaming] = useState(false)
+  const [remarkGfmPlugin, setRemarkGfmPlugin] = useState<any>(null)
+
+  const abortRef = useRef<AbortController | null>(null)
+  const messagesEndRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const buttonRef = useRef<HTMLButtonElement>(null)
+
+  // Load remarkGfm plugin on mount
+  useEffect(() => {
+    import('remark-gfm').then(m => setRemarkGfmPlugin(() => m.default))
+  }, [])
+
+  // Scroll to bottom on new messages
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages])
+
+  // Focus input when opened
+  useEffect(() => {
+    if (isOpen) {
+      setTimeout(() => inputRef.current?.focus(), 200)
+    }
+  }, [isOpen])
+
+  // Click outside to close
+  useEffect(() => {
+    if (!isOpen) return
+    const handleClick = (e: MouseEvent) => {
+      if (
+        panelRef.current && !panelRef.current.contains(e.target as Node) &&
+        buttonRef.current && !buttonRef.current.contains(e.target as Node)
+      ) {
+        setIsOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleClick)
+    return () => document.removeEventListener('mousedown', handleClick)
+  }, [isOpen, setIsOpen])
+
+  // Escape to close
+  useEffect(() => {
+    if (!isOpen) return
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsOpen(false)
+    }
+    window.addEventListener('keydown', handleKey)
+    return () => window.removeEventListener('keydown', handleKey)
+  }, [isOpen, setIsOpen])
+
+  const handleAbort = useCallback(() => {
+    abortRef.current?.abort()
+    abortRef.current = null
+    setIsStreaming(false)
+  }, [])
+
+  const handleSend = useCallback(async (text?: string) => {
+    const messageText = (text ?? input).trim()
+    if (!messageText || isStreaming) return
+
+    setInput('')
+
+    // Add user message
+    const userMsg: WidgetMessage = {
+      id: nextId(),
+      role: 'user',
+      content: messageText,
+      timestamp: new Date(),
+    }
+
+    // Add placeholder assistant message
+    const assistantId = nextId()
+    const assistantMsg: WidgetMessage = {
+      id: assistantId,
+      role: 'assistant',
+      content: '',
+      timestamp: new Date(),
+    }
+
+    setMessages(prev => [...prev, userMsg, assistantMsg])
+    setIsStreaming(true)
+
+    const controller = new AbortController()
+    abortRef.current = controller
+
+    // Build conversation history from existing messages (exclude the placeholder)
+    const history = messages
+      .filter(m => m.content)
+      .map(m => ({ role: m.role, content: m.content }))
+
+    // Build module context
+    const moduleContext: ModuleContext | undefined = module
+      ? { module, hints: hints.length > 0 ? hints : undefined }
+      : undefined
+
+    let streamedContent = ''
+
+    try {
+      await analystApi.streamChat(
+        {
+          message: messageText,
+          conversation_history: history.length > 0 ? history : undefined,
+          module_context: moduleContext,
+        },
+        {
+          onToolCall: (toolName, status, parallel) => {
+            const label = TOOL_LABELS[toolName] || toolName.replace(/_/g, ' ').replace('fetch ', '')
+            if (status === 'fetching') {
+              setMessages(prev => prev.map(m => {
+                if (m.id !== assistantId) return m
+                const existing = m.content || ''
+                if (parallel && existing.startsWith('Fetching')) {
+                  return { ...m, content: `${existing.replace('...', '')}, ${label}...` }
+                }
+                return { ...m, content: `Fetching ${label} data...` }
+              }))
+            } else if (status === 'done') {
+              setMessages(prev => prev.map(m =>
+                m.id === assistantId ? { ...m, content: 'Analyzing results...' } : m
+              ))
+            }
+          },
+          onChunk: (text) => {
+            streamedContent += text
+            setMessages(prev => prev.map(m =>
+              m.id === assistantId ? { ...m, content: streamedContent } : m
+            ))
+          },
+          onDone: () => {
+            setIsStreaming(false)
+            abortRef.current = null
+          },
+          onError: (message) => {
+            setMessages(prev => prev.map(m =>
+              m.id === assistantId
+                ? { ...m, content: message || 'Something went wrong. Please try again.', error: true }
+                : m
+            ))
+            setIsStreaming(false)
+            abortRef.current = null
+          },
+        },
+        controller.signal,
+      )
+    } catch (err: any) {
+      if (err.name === 'AbortError') return
+      setMessages(prev => prev.map(m =>
+        m.id === assistantId
+          ? { ...m, content: 'Connection lost. Please try again.', error: true }
+          : m
+      ))
+      setIsStreaming(false)
+      abortRef.current = null
+    }
+  }, [input, isStreaming, messages, module, hints, setMessages])
+
+  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      handleSend()
+    }
+  }, [handleSend])
+
+  const moduleName = module ? MODULE_DISPLAY_NAMES[module] ?? module : null
+
+  return (
+    <>
+      {/* Floating Toggle Button */}
+      <button
+        ref={buttonRef}
+        onClick={() => setIsOpen(!isOpen)}
+        aria-label="Open AI Analyst"
+        className={`fixed bottom-6 right-24 z-50 w-14 h-14 rounded-full bg-gradient-to-br from-purple-500 to-indigo-600 text-white shadow-lg shadow-purple-500/30 hover:shadow-purple-500/50 hover:scale-105 transition-all duration-200 flex items-center justify-center ${
+          isOpen ? 'scale-90 ring-2 ring-purple-400/50' : ''
+        }`}
+      >
+        {isOpen ? (
+          <X className="w-6 h-6" />
+        ) : (
+          <Sparkles className="w-6 h-6" />
+        )}
+      </button>
+
+      {/* Chat Panel */}
+      {isOpen && (
+        <div
+          ref={panelRef}
+          className="fixed bottom-24 right-24 z-50 w-96 max-h-[600px] bg-navy-900 border border-navy-600/50 rounded-2xl shadow-2xl shadow-black/40 overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-200 flex flex-col"
+        >
+          {/* Header */}
+          <div className="px-4 py-3 border-b border-navy-600/30 bg-gradient-to-br from-purple-500/10 to-indigo-500/10 shrink-0 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-purple-400" />
+              <h3 className="text-sm font-bold text-white">AI Analyst</h3>
+              {moduleName && (
+                <span className="px-2 py-0.5 text-[10px] font-medium bg-purple-500/20 text-purple-300 rounded-full">
+                  {moduleName}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1">
+              {messages.length > 0 && (
+                <button
+                  onClick={resetConversation}
+                  title="New conversation"
+                  className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-navy-700/50 transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <button
+                onClick={() => setIsOpen(false)}
+                className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-navy-700/50 transition-colors"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Messages Area */}
+          <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3 min-h-[200px] max-h-[400px]">
+            {messages.length === 0 ? (
+              /* Empty state with suggested queries */
+              <div className="flex flex-col items-center justify-center h-full py-6">
+                <Sparkles className="w-8 h-8 text-purple-400/50 mb-3" />
+                <p className="text-xs text-gray-400 text-center mb-4">
+                  Ask me anything about your{moduleName ? ` ${moduleName}` : ''} data
+                </p>
+                {suggestedQueries.length > 0 && (
+                  <div className="space-y-2 w-full">
+                    {suggestedQueries.map((query, i) => (
+                      <button
+                        key={i}
+                        onClick={() => handleSend(query)}
+                        className="w-full text-left px-3 py-2 text-xs text-gray-300 bg-navy-800/60 border border-navy-600/30 rounded-lg hover:bg-navy-700/50 hover:border-purple-500/30 hover:text-white transition-all"
+                      >
+                        {query}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              /* Message list */
+              messages.map((msg) => (
+                <div
+                  key={msg.id}
+                  className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                >
+                  <div
+                    className={`max-w-[85%] rounded-xl px-3 py-2 text-xs leading-relaxed ${
+                      msg.role === 'user'
+                        ? 'bg-purple-600/30 text-white'
+                        : msg.error
+                          ? 'bg-red-900/20 text-red-300 border border-red-500/20'
+                          : 'bg-navy-800/60 text-gray-200'
+                    }`}
+                  >
+                    {msg.role === 'assistant' && msg.content ? (
+                      /* Tool-fetching status or streaming indicator */
+                      msg.content.startsWith('Fetching') || msg.content === 'Analyzing results...' ? (
+                        <div className="flex items-center gap-2 text-purple-300">
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                          <span>{msg.content}</span>
+                        </div>
+                      ) : (
+                        <Suspense fallback={<span>{msg.content}</span>}>
+                          <div className="analyst-widget-markdown prose prose-invert prose-xs max-w-none [&_table]:text-[10px] [&_th]:px-1.5 [&_td]:px-1.5 [&_p]:my-1 [&_ul]:my-1 [&_ol]:my-1 [&_li]:my-0 [&_h1]:text-sm [&_h2]:text-xs [&_h3]:text-xs [&_pre]:text-[10px] [&_code]:text-[10px]">
+                            <ReactMarkdown remarkPlugins={remarkGfmPlugin ? [remarkGfmPlugin] : []}>
+                              {msg.content}
+                            </ReactMarkdown>
+                          </div>
+                        </Suspense>
+                      )
+                    ) : msg.role === 'assistant' && !msg.content ? (
+                      <div className="flex items-center gap-2 text-purple-300">
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        <span>Thinking...</span>
+                      </div>
+                    ) : (
+                      <span>{msg.content}</span>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+            <div ref={messagesEndRef} />
+          </div>
+
+          {/* Input Area */}
+          <div className="px-3 pb-3 pt-2 border-t border-navy-600/20 shrink-0">
+            <div className="flex items-end gap-2">
+              <textarea
+                ref={inputRef}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={handleKeyDown}
+                placeholder={isStreaming ? 'Waiting for response...' : 'Ask a question...'}
+                disabled={isStreaming}
+                rows={1}
+                className="flex-1 resize-none bg-navy-800/60 border border-navy-600/40 rounded-lg px-3 py-2 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-purple-500/50 transition-colors disabled:opacity-50 max-h-20"
+                style={{ minHeight: '36px' }}
+              />
+              {isStreaming ? (
+                <button
+                  onClick={handleAbort}
+                  className="shrink-0 w-9 h-9 rounded-lg bg-red-500/20 text-red-400 hover:bg-red-500/30 transition-colors flex items-center justify-center"
+                  title="Stop"
+                >
+                  <StopCircle className="w-4 h-4" />
+                </button>
+              ) : (
+                <button
+                  onClick={() => handleSend()}
+                  disabled={!input.trim()}
+                  className="shrink-0 w-9 h-9 rounded-lg bg-purple-600/30 text-purple-300 hover:bg-purple-600/50 hover:text-white transition-colors flex items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed"
+                  title="Send"
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  )
+}

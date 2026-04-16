@@ -43,6 +43,8 @@ import { SynthReport } from './pages/SynthReport'
 import { CtmPhoneWidget } from './components/CtmPhoneWidget'
 import { TwilioDeviceProvider } from './contexts/TwilioDeviceContext'
 import { HelpWidget } from './components/saas/HelpWidget'
+import { AnalystWidgetProvider } from './contexts/AnalystWidgetContext'
+import { AnalystWidgetGlobal } from './components/AnalystWidgetGlobal'
 import { MLVersioning } from './pages/MLVersioning'
 import { authApi } from './services/authApi'
 
@@ -124,6 +126,7 @@ function App() {
       <TwilioDeviceProvider>
       <ToastProvider>
         <BrowserRouter>
+          <AnalystWidgetProvider>
           <Routes>
         {/* Public routes - no authentication required */}
         <Route path="/" element={<Login />} />
@@ -246,7 +249,9 @@ function App() {
           </Routes>
           <PhoneWidgetGlobal />
           <HelpWidgetGlobal />
+          <AnalystWidgetGlobal />
           <CookieConsentBanner />
+          </AnalystWidgetProvider>
         </BrowserRouter>
       </ToastProvider>
       </TwilioDeviceProvider>
