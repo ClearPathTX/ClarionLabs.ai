@@ -1156,15 +1156,14 @@ class AutoDialerService:
                 lead_age_hours = func.extract('epoch', now - effective_created) / 3600
 
                 # Dynamic max_attempts based on lead age (CUMULATIVE caps):
-                # - New (0-24h): 5 cumulative attempts
-                # - Recent (24-72h): 8 cumulative attempts (5 + 3)
-                # - Older (72-168h): 11 cumulative attempts (8 + 3)
-                # - Stale (168h+): 13 cumulative attempts (11 + 2)
+                # - New (0-24h): 4 attempts (aggressive same-day)
+                # - Recent (1-7 days): 22 cumulative (4 + 3/day × 6 days)
+                # - Stale (7-30 days): 45 cumulative (22 + 1/day × 23 days)
                 dynamic_max_attempts = case(
-                    (lead_age_hours < 24, 5),       # New leads: 5 cumulative
-                    (lead_age_hours < 72, 8),       # Recent leads: 8 cumulative
-                    (lead_age_hours < 168, 11),     # Older leads: 11 cumulative
-                    else_=13                        # Stale leads: 13 cumulative
+                    (lead_age_hours < 24, 4),       # New leads: 4 attempts
+                    (lead_age_hours < 168, 22),     # Recent leads: 3 calls/day for 6 days
+                    (lead_age_hours < 720, 45),     # Stale leads: 1 call/day for 23 more days
+                    else_=45                        # Beyond 30 days: stop calling
                 )
 
                 # Build base filters

@@ -494,21 +494,10 @@ async def transfer_active_call(
     except Exception as e:
         logger.error(f"[TRANSFER] Analytics update failed for {call_sid}: {e}")
 
-    # Clean up rep state — rep is done with this call
-    store.update_state_fields(rep_id, rep_available=True)
-    store.set_meta(rep_id, awaiting_decision=False, pending_decision_lead_id="")
-
-    # Broadcast call_ended to frontend so claim modal closes
-    try:
-        from app.routes.admin_ws_api import broadcast_call_ended_to_rep
-        import asyncio
-        asyncio.create_task(broadcast_call_ended_to_rep(
-            rep_id=rep_id,
-            call_sid=call_sid,
-            reason="Transferred",
-        ))
-    except Exception as e:
-        logger.warning(f"[TRANSFER] Failed to broadcast call_ended: {e}")
+    # NOTE: Do NOT clean up Redis state or broadcast call_ended here.
+    # The transfer call is still in progress (ringing the destination).
+    # Cleanup happens when /webhook/rep-transfer-complete fires after
+    # the transfer destination answers or the call times out.
 
     return {"status": "ok", "call_sid": call_sid, "transferred_to": transfer_to_e164}
 

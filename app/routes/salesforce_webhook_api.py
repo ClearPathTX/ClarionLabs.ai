@@ -290,7 +290,7 @@ async def salesforce_dnc_webhook(
                     continue
 
                 now = datetime.utcnow()
-                activate_at = now + timedelta(hours=24)
+                activate_at = now + timedelta(minutes=30)
                 for lead in matching_leads:
                     lead.sf_status_override = raw_status
                     lead.updated_at = now

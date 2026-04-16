@@ -644,21 +644,14 @@ export const AutoDialer = () => {
         text: 'text-emerald-400', iconBg: 'bg-emerald-500/20', countBg: 'bg-emerald-500/30', ring: 'ring-emerald-400/50' }
     },
     recent: {
-      id: 'recent', label: 'Recent', timeRange: '1-3 days',
+      id: 'recent', label: 'Recent', timeRange: '1-7 days',
       icon: Clock,
       colors: { bg: 'bg-blue-500/10', bgSelected: 'bg-gradient-to-br from-blue-500/30 via-cyan-500/25 to-blue-600/30',
         border: 'border-blue-500/30', borderSelected: 'border-blue-400',
         text: 'text-blue-400', iconBg: 'bg-blue-500/20', countBg: 'bg-blue-500/30', ring: 'ring-blue-400/50' }
     },
-    older: {
-      id: 'older', label: 'Older', timeRange: '3-7 days',
-      icon: RefreshCw,
-      colors: { bg: 'bg-amber-500/10', bgSelected: 'bg-gradient-to-br from-amber-500/30 via-yellow-500/25 to-amber-600/30',
-        border: 'border-amber-500/30', borderSelected: 'border-amber-400',
-        text: 'text-amber-400', iconBg: 'bg-amber-500/20', countBg: 'bg-amber-500/30', ring: 'ring-amber-400/50' }
-    },
     stale: {
-      id: 'stale', label: 'Stale', timeRange: '7+ days',
+      id: 'stale', label: 'Stale', timeRange: '7-30 days',
       icon: Database,
       colors: { bg: 'bg-gray-500/10', bgSelected: 'bg-gradient-to-br from-gray-500/30 via-slate-500/25 to-gray-600/30',
         border: 'border-gray-500/30', borderSelected: 'border-gray-400',
@@ -1527,7 +1520,7 @@ export const AutoDialer = () => {
         newGroups = [...current, ageGroup]
       }
       // If all 4 individual groups selected, simplify to 'all'
-      const allIndividual = ['new', 'recent', 'older', 'stale']
+      const allIndividual = ['new', 'recent', 'stale']
       if (allIndividual.every(g => newGroups.includes(g))) {
         newGroups = ['all']
       }
@@ -2768,8 +2761,7 @@ export const AutoDialer = () => {
   // Helper to determine which age group a lead belongs to
   const getAgeGroupForLead = (ageHours: number): string => {
     if (ageHours < 24) return 'new'
-    if (ageHours < 72) return 'recent'
-    if (ageHours < 168) return 'older'
+    if (ageHours < 168) return 'recent'
     return 'stale'
   }
 
@@ -2780,14 +2772,12 @@ export const AutoDialer = () => {
     const colors: Record<string, string> = {
       'new': 'bg-green-500/20 text-green-400 border-green-500/50',
       'recent': 'bg-blue-500/20 text-blue-400 border-blue-500/50',
-      'older': 'bg-yellow-500/20 text-yellow-400 border-yellow-500/50',
       'stale': 'bg-gray-500/20 text-gray-400 border-gray-500/50',
     }
 
     const labels: Record<string, string> = {
       'new': 'NEW',
       'recent': 'REC',
-      'older': 'OLD',
       'stale': 'STL',
     }
 
@@ -7740,6 +7730,104 @@ export const AutoDialer = () => {
                   </div>
                 </div>
               )}
+              {/* Transfer Call — inside scrollable content area */}
+              {isStandaloneMode && isCallActive && !decisionSubmitted && (
+                <div className="mt-4 pt-4 border-t border-navy-600/50">
+                  <button
+                    onClick={() => setTransferPanelOpen(!transferPanelOpen)}
+                    className="w-full py-2.5 px-4 rounded-xl font-medium transition-all flex items-center justify-center gap-2 bg-blue-500/10 border border-blue-500/30 text-blue-400 hover:bg-blue-500/20 text-sm"
+                  >
+                    <PhoneForwarded className="w-4 h-4" />
+                    {transferPanelOpen ? 'Hide Transfer Options' : 'Transfer Call'}
+                  </button>
+
+                  {transferPanelOpen && (
+                    <div className="mt-3 p-3 rounded-xl border border-blue-500/20 bg-navy-900/40">
+                      {/* Manual number input */}
+                      <div className="flex gap-2 mb-3">
+                        <input
+                          type="tel"
+                          placeholder="+1 (555) 123-4567"
+                          value={transferNumber}
+                          onChange={(e) => setTransferNumber(e.target.value)}
+                          className="flex-1 bg-navy-700/50 border border-navy-500/50 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-500"
+                        />
+                        <button
+                          onClick={async () => {
+                            if (!transferNumber.trim()) return
+                            setTransferring(true)
+                            try {
+                              const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/transfer`, {
+                                method: 'POST',
+                                headers: getAuthHeaders(),
+                                body: JSON.stringify({ transfer_to: transferNumber }),
+                              })
+                              if (res.ok) {
+                                toast.success('Call transferred')
+                                setIsCallActive(false)
+                                setTransferPanelOpen(false)
+                                setTransferNumber('')
+                                setTimeout(() => { setClaimModalData(null); setDecisionSubmitted(false) }, 2000)
+                              } else {
+                                const err = await res.text()
+                                toast.error(`Transfer failed: ${err}`)
+                              }
+                            } catch {
+                              toast.error('Transfer failed')
+                            }
+                            setTransferring(false)
+                          }}
+                          disabled={transferring || !transferNumber.trim()}
+                          className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg text-sm font-medium transition-colors"
+                        >
+                          {transferring ? 'Transferring...' : 'Transfer'}
+                        </button>
+                      </div>
+
+                      {/* Facility transfer numbers */}
+                      {facilitiesData.filter(f => f.external_transfer_number).length > 0 && (
+                        <>
+                          <div className="text-xs text-gray-400 uppercase tracking-wide mb-2">Facility Numbers</div>
+                          <div className="space-y-1 max-h-32 overflow-y-auto">
+                            {facilitiesData.filter(f => f.external_transfer_number).map(f => (
+                              <button
+                                key={f.id}
+                                onClick={async () => {
+                                  setTransferring(true)
+                                  try {
+                                    const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/transfer`, {
+                                      method: 'POST',
+                                      headers: getAuthHeaders(),
+                                      body: JSON.stringify({ transfer_to: f.external_transfer_number }),
+                                    })
+                                    if (res.ok) {
+                                      toast.success(`Transferred to ${f.name}`)
+                                      setIsCallActive(false)
+                                      setTransferPanelOpen(false)
+                                      setTimeout(() => { setClaimModalData(null); setDecisionSubmitted(false) }, 2000)
+                                    } else {
+                                      const err = await res.text()
+                                      toast.error(`Transfer failed: ${err}`)
+                                    }
+                                  } catch {
+                                    toast.error('Transfer failed')
+                                  }
+                                  setTransferring(false)
+                                }}
+                                disabled={transferring}
+                                className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-navy-700/30 hover:bg-navy-600/50 transition-colors text-left"
+                              >
+                                <span className="text-sm text-white">{f.name}</span>
+                                <span className="text-xs text-gray-400 font-mono">{f.external_transfer_number}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Footer with Action Buttons */}
@@ -7798,109 +7886,6 @@ export const AutoDialer = () => {
                   <PhoneOff className="w-5 h-5" />
                   {isCallActive ? 'Hang Up Call' : 'End Call & Disconnect Audio'}
                 </button>
-              )}
-
-              {/* Transfer Call Button + Panel */}
-              {isStandaloneMode && isCallActive && !decisionSubmitted && (
-                <>
-                  <button
-                    onClick={() => setTransferPanelOpen(!transferPanelOpen)}
-                    className="w-full mb-3 py-3 px-6 rounded-xl font-semibold transition-all flex items-center justify-center gap-2 bg-blue-500/20 border border-blue-500/40 text-blue-400 hover:bg-blue-500/30"
-                  >
-                    <PhoneForwarded className="w-5 h-5" />
-                    Transfer Call
-                  </button>
-
-                  {transferPanelOpen && (
-                    <div className="mb-3 p-4 rounded-xl border border-blue-500/20 bg-navy-800/60">
-                      <h4 className="text-sm font-semibold text-white mb-3">Transfer to:</h4>
-
-                      {/* Manual number input */}
-                      <div className="flex gap-2 mb-3">
-                        <input
-                          type="tel"
-                          placeholder="+1 (555) 123-4567"
-                          value={transferNumber}
-                          onChange={(e) => setTransferNumber(e.target.value)}
-                          className="flex-1 bg-navy-700/50 border border-navy-500/50 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-500"
-                        />
-                        <button
-                          onClick={async () => {
-                            if (!transferNumber.trim()) return
-                            setTransferring(true)
-                            try {
-                              const authToken = authApi.getToken()
-                              const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/transfer`, {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json', ...(authToken && { Authorization: `Bearer ${authToken}` }) },
-                                body: JSON.stringify({ transfer_to: transferNumber }),
-                              })
-                              if (res.ok) {
-                                toast.success('Call transferred')
-                                if (twilioDevice?.activeCall) twilioDevice.disconnectCall()
-                                setIsCallActive(false)
-                                setTransferPanelOpen(false)
-                                setTransferNumber('')
-                              } else {
-                                const err = await res.text()
-                                toast.error(`Transfer failed: ${err}`)
-                              }
-                            } catch (err) {
-                              toast.error('Transfer failed')
-                            }
-                            setTransferring(false)
-                          }}
-                          disabled={transferring || !transferNumber.trim()}
-                          className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg text-sm font-medium transition-colors"
-                        >
-                          {transferring ? 'Transferring...' : 'Transfer'}
-                        </button>
-                      </div>
-
-                      {/* Facility transfer numbers */}
-                      {facilitiesData.filter(f => f.external_transfer_number).length > 0 && (
-                        <>
-                          <div className="text-xs text-gray-400 uppercase tracking-wide mb-2">Facility Numbers</div>
-                          <div className="space-y-1 max-h-40 overflow-y-auto">
-                            {facilitiesData.filter(f => f.external_transfer_number).map(f => (
-                              <button
-                                key={f.id}
-                                onClick={async () => {
-                                  setTransferring(true)
-                                  try {
-                                    const authToken = authApi.getToken()
-                                    const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/transfer`, {
-                                      method: 'POST',
-                                      headers: { 'Content-Type': 'application/json', ...(authToken && { Authorization: `Bearer ${authToken}` }) },
-                                      body: JSON.stringify({ transfer_to: f.external_transfer_number }),
-                                    })
-                                    if (res.ok) {
-                                      toast.success(`Transferred to ${f.name}`)
-                                      if (twilioDevice?.activeCall) twilioDevice.disconnectCall()
-                                      setIsCallActive(false)
-                                      setTransferPanelOpen(false)
-                                    } else {
-                                      const err = await res.text()
-                                      toast.error(`Transfer failed: ${err}`)
-                                    }
-                                  } catch (err) {
-                                    toast.error('Transfer failed')
-                                  }
-                                  setTransferring(false)
-                                }}
-                                disabled={transferring}
-                                className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-navy-700/30 hover:bg-navy-600/50 transition-colors text-left"
-                              >
-                                <span className="text-sm text-white">{f.name}</span>
-                                <span className="text-xs text-gray-400 font-mono">{f.external_transfer_number}</span>
-                              </button>
-                            ))}
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  )}
-                </>
               )}
 
               {/* Action Buttons */}
