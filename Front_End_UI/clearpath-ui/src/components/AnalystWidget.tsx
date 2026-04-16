@@ -221,8 +221,8 @@ export function AnalystWidget() {
         ref={buttonRef}
         onClick={() => setIsOpen(!isOpen)}
         aria-label="Open AI Analyst"
-        className={`fixed bottom-6 right-24 z-50 w-14 h-14 rounded-full bg-gradient-to-br from-purple-500 to-indigo-600 text-white shadow-lg shadow-purple-500/30 hover:shadow-purple-500/50 hover:scale-105 transition-all duration-200 flex items-center justify-center ${
-          isOpen ? 'scale-90 ring-2 ring-purple-400/50' : ''
+        className={`fixed bottom-6 right-24 z-50 w-14 h-14 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 text-white shadow-lg shadow-cyan-500/30 hover:shadow-cyan-500/50 hover:scale-105 transition-all duration-200 flex items-center justify-center ${
+          isOpen ? 'scale-90 ring-2 ring-cyan-400/50' : ''
         }`}
       >
         {isOpen ? (
@@ -239,12 +239,12 @@ export function AnalystWidget() {
           className="fixed bottom-24 right-24 z-50 w-96 max-h-[600px] bg-navy-900 border border-navy-600/50 rounded-2xl shadow-2xl shadow-black/40 overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-200 flex flex-col"
         >
           {/* Header */}
-          <div className="px-4 py-3 border-b border-navy-600/30 bg-gradient-to-br from-purple-500/10 to-indigo-500/10 shrink-0 flex items-center justify-between">
+          <div className="px-4 py-3 border-b border-navy-600/30 bg-gradient-to-br from-cyan-500/10 to-blue-500/10 shrink-0 flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-purple-400" />
+              <Sparkles className="w-4 h-4 text-cyan-400" />
               <h3 className="text-sm font-bold text-white">AI Analyst</h3>
               {moduleName && (
-                <span className="px-2 py-0.5 text-[10px] font-medium bg-purple-500/20 text-purple-300 rounded-full">
+                <span className="px-2 py-0.5 text-[10px] font-medium bg-cyan-500/20 text-cyan-300 rounded-full">
                   {moduleName}
                 </span>
               )}
@@ -273,7 +273,7 @@ export function AnalystWidget() {
             {messages.length === 0 ? (
               /* Empty state with suggested queries */
               <div className="flex flex-col items-center justify-center h-full py-6">
-                <Sparkles className="w-8 h-8 text-purple-400/50 mb-3" />
+                <Sparkles className="w-8 h-8 text-cyan-400/50 mb-3" />
                 <p className="text-xs text-gray-400 text-center mb-4">
                   Ask me anything about your{moduleName ? ` ${moduleName}` : ''} data
                 </p>
@@ -283,7 +283,7 @@ export function AnalystWidget() {
                       <button
                         key={i}
                         onClick={() => handleSend(query)}
-                        className="w-full text-left px-3 py-2 text-xs text-gray-300 bg-navy-800/60 border border-navy-600/30 rounded-lg hover:bg-navy-700/50 hover:border-purple-500/30 hover:text-white transition-all"
+                        className="w-full text-left px-3 py-2 text-xs text-gray-300 bg-navy-800/60 border border-navy-600/30 rounded-lg hover:bg-navy-700/50 hover:border-cyan-500/30 hover:text-white transition-all"
                       >
                         {query}
                       </button>
@@ -301,22 +301,42 @@ export function AnalystWidget() {
                   <div
                     className={`max-w-[85%] rounded-xl px-3 py-2 text-xs leading-relaxed ${
                       msg.role === 'user'
-                        ? 'bg-purple-600/30 text-white'
+                        ? 'bg-gradient-to-br from-cyan-500 via-primary-500 to-blue-600 text-white shadow-md shadow-cyan-500/20'
                         : msg.error
-                          ? 'bg-red-900/20 text-red-300 border border-red-500/20'
-                          : 'bg-navy-800/60 text-gray-200'
+                          ? 'bg-gradient-to-br from-red-900/30 to-red-950/40 border border-red-500/40 text-red-200'
+                          : 'bg-gradient-to-br from-navy-800/90 to-navy-900/90 border border-cyan-500/20'
                     }`}
                   >
                     {msg.role === 'assistant' && msg.content ? (
                       /* Tool-fetching status or streaming indicator */
                       msg.content.startsWith('Fetching') || msg.content === 'Analyzing results...' ? (
-                        <div className="flex items-center gap-2 text-purple-300">
+                        <div className="flex items-center gap-2 text-cyan-300">
                           <Loader2 className="w-3 h-3 animate-spin" />
                           <span>{msg.content}</span>
                         </div>
                       ) : (
-                        <Suspense fallback={<span>{msg.content}</span>}>
-                          <div className="analyst-widget-markdown prose prose-invert prose-xs max-w-none [&_table]:text-[10px] [&_th]:px-1.5 [&_td]:px-1.5 [&_p]:my-1 [&_ul]:my-1 [&_ol]:my-1 [&_li]:my-0 [&_h1]:text-sm [&_h2]:text-xs [&_h3]:text-xs [&_pre]:text-[10px] [&_code]:text-[10px]">
+                        <Suspense fallback={<span className="text-gray-100">{msg.content}</span>}>
+                          <div className="text-xs leading-relaxed prose prose-invert prose-sm max-w-none
+                            prose-headings:text-cyan-300 prose-headings:font-bold
+                            prose-h1:text-sm prose-h1:mb-2 prose-h1:mt-3
+                            prose-h2:text-xs prose-h2:mb-2 prose-h2:mt-3
+                            prose-h3:text-xs prose-h3:mb-1 prose-h3:mt-2
+                            prose-p:text-gray-100 prose-p:my-1 prose-p:leading-5
+                            prose-strong:text-white prose-strong:font-bold
+                            prose-ul:my-1 prose-ul:list-disc prose-ul:pl-4 prose-ul:space-y-0.5
+                            prose-ol:my-1 prose-ol:list-decimal prose-ol:pl-4 prose-ol:space-y-0.5
+                            prose-li:text-gray-100 prose-li:leading-5
+                            prose-a:text-cyan-400 prose-a:no-underline hover:prose-a:underline
+                            prose-code:text-cyan-300 prose-code:bg-cyan-950/40 prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-code:text-[10px] prose-code:font-mono
+                            prose-pre:bg-navy-800 prose-pre:border prose-pre:border-cyan-500/30 prose-pre:rounded-lg prose-pre:p-2 prose-pre:my-2 prose-pre:text-[10px]
+                            prose-blockquote:border-l-2 prose-blockquote:border-cyan-500 prose-blockquote:pl-2 prose-blockquote:italic prose-blockquote:text-gray-300
+                            prose-table:w-full prose-table:border-collapse prose-table:my-2 prose-table:border prose-table:border-cyan-500/40 prose-table:rounded-lg prose-table:overflow-hidden
+                            prose-thead:bg-gradient-to-r prose-thead:from-cyan-900/90 prose-thead:to-cyan-800/70
+                            prose-th:text-cyan-200 prose-th:font-bold prose-th:text-left prose-th:px-2 prose-th:py-1.5 prose-th:text-[10px] prose-th:uppercase prose-th:tracking-wide prose-th:border-r prose-th:border-cyan-500/40 prose-th:last:border-r-0
+                            prose-tbody:bg-navy-900/50
+                            prose-tr:border-b prose-tr:border-cyan-500/30
+                            prose-td:px-2 prose-td:py-1.5 prose-td:text-gray-100 prose-td:text-[10px] prose-td:border-r prose-td:border-cyan-500/20 prose-td:last:border-r-0
+                            prose-hr:border-cyan-500/30 prose-hr:my-3">
                             <ReactMarkdown remarkPlugins={remarkGfmPlugin ? [remarkGfmPlugin] : []}>
                               {msg.content}
                             </ReactMarkdown>
@@ -324,12 +344,12 @@ export function AnalystWidget() {
                         </Suspense>
                       )
                     ) : msg.role === 'assistant' && !msg.content ? (
-                      <div className="flex items-center gap-2 text-purple-300">
+                      <div className="flex items-center gap-2 text-cyan-300">
                         <Loader2 className="w-3 h-3 animate-spin" />
                         <span>Thinking...</span>
                       </div>
                     ) : (
-                      <span>{msg.content}</span>
+                      <span className="text-white font-medium">{msg.content}</span>
                     )}
                   </div>
                 </div>
@@ -349,7 +369,7 @@ export function AnalystWidget() {
                 placeholder={isStreaming ? 'Waiting for response...' : 'Ask a question...'}
                 disabled={isStreaming}
                 rows={1}
-                className="flex-1 resize-none bg-navy-800/60 border border-navy-600/40 rounded-lg px-3 py-2 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-purple-500/50 transition-colors disabled:opacity-50 max-h-20"
+                className="flex-1 resize-none bg-navy-800/60 border border-navy-600/40 rounded-lg px-3 py-2 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500/50 transition-colors disabled:opacity-50 max-h-20"
                 style={{ minHeight: '36px' }}
               />
               {isStreaming ? (
@@ -364,7 +384,7 @@ export function AnalystWidget() {
                 <button
                   onClick={() => handleSend()}
                   disabled={!input.trim()}
-                  className="shrink-0 w-9 h-9 rounded-lg bg-purple-600/30 text-purple-300 hover:bg-purple-600/50 hover:text-white transition-colors flex items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed"
+                  className="shrink-0 w-9 h-9 rounded-lg bg-cyan-600/30 text-cyan-300 hover:bg-cyan-600/50 hover:text-white transition-colors flex items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed"
                   title="Send"
                 >
                   <Send className="w-4 h-4" />
