@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react'
 import { Sparkles, X, Send, StopCircle, RotateCcw, Loader2 } from 'lucide-react'
 import { useAnalystWidget, type WidgetMessage } from '../contexts/AnalystWidgetContext'
 import { analystApi, type ModuleContext } from '../services/analystApi'
+import { conversationApi } from '../services/conversationApi'
 
 const ReactMarkdown = lazy(() => import('react-markdown'))
 
@@ -44,6 +45,8 @@ export function AnalystWidget() {
     setIsOpen,
     messages,
     setMessages,
+    conversationId,
+    setConversationId,
     resetConversation,
   } = useAnalystWidget()
 
@@ -105,6 +108,31 @@ export function AnalystWidget() {
     setIsStreaming(false)
   }, [])
 
+  /** Save the user + assistant message pair to the conversation DB */
+  const saveToConversation = useCallback(async (userContent: string, assistantContent: string) => {
+    try {
+      if (conversationId) {
+        // Append both messages to existing conversation
+        await conversationApi.addMessage(conversationId, { role: 'user', content: userContent })
+        await conversationApi.addMessage(conversationId, { role: 'assistant', content: assistantContent })
+      } else {
+        // Create new conversation with the first exchange
+        const title = userContent.substring(0, 60) + (userContent.length > 60 ? '...' : '')
+        const conversation = await conversationApi.createConversation({
+          title,
+          messages: [
+            { role: 'user', content: userContent },
+            { role: 'assistant', content: assistantContent },
+          ],
+        })
+        setConversationId(conversation.id)
+      }
+    } catch (err) {
+      // Don't surface save errors to the user — the chat still works
+      console.error('Failed to save widget conversation:', err)
+    }
+  }, [conversationId, setConversationId])
+
   const handleSend = useCallback(async (text?: string) => {
     const messageText = (text ?? input).trim()
     if (!messageText || isStreaming) return
@@ -151,6 +179,7 @@ export function AnalystWidget() {
         {
           message: messageText,
           conversation_history: history.length > 0 ? history : undefined,
+          conversation_id: conversationId ?? undefined,
           module_context: moduleContext,
         },
         {
@@ -180,6 +209,10 @@ export function AnalystWidget() {
           onDone: () => {
             setIsStreaming(false)
             abortRef.current = null
+            // Persist the exchange to the conversation DB
+            if (streamedContent) {
+              saveToConversation(messageText, streamedContent)
+            }
           },
           onError: (message) => {
             setMessages(prev => prev.map(m =>
@@ -203,7 +236,7 @@ export function AnalystWidget() {
       setIsStreaming(false)
       abortRef.current = null
     }
-  }, [input, isStreaming, messages, module, hints, setMessages])
+  }, [input, isStreaming, messages, module, hints, conversationId, setMessages, saveToConversation])
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
