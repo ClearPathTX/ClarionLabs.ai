@@ -57,8 +57,6 @@ export function AnalystWidget() {
   const abortRef = useRef<AbortController | null>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
-  const panelRef = useRef<HTMLDivElement>(null)
-  const buttonRef = useRef<HTMLButtonElement>(null)
 
   // Load remarkGfm plugin on mount
   useEffect(() => {
@@ -77,20 +75,22 @@ export function AnalystWidget() {
     }
   }, [isOpen])
 
-  // Click outside to close
+  // Push page content left when drawer is open.
+  // Note: CSS-transition the padding so the shift feels connected to the
+  // drawer's translate animation. We clean up on unmount so the padding
+  // doesn't linger if the widget is unmounted (e.g., on route change to
+  // an excluded page).
   useEffect(() => {
-    if (!isOpen) return
-    const handleClick = (e: MouseEvent) => {
-      if (
-        panelRef.current && !panelRef.current.contains(e.target as Node) &&
-        buttonRef.current && !buttonRef.current.contains(e.target as Node)
-      ) {
-        setIsOpen(false)
-      }
+    const DRAWER_WIDTH_PX = 480
+    const prevPadding = document.body.style.paddingRight
+    const prevTransition = document.body.style.transition
+    document.body.style.transition = 'padding-right 300ms ease-in-out'
+    document.body.style.paddingRight = isOpen ? `${DRAWER_WIDTH_PX}px` : '0px'
+    return () => {
+      document.body.style.paddingRight = prevPadding
+      document.body.style.transition = prevTransition
     }
-    document.addEventListener('mousedown', handleClick)
-    return () => document.removeEventListener('mousedown', handleClick)
-  }, [isOpen, setIsOpen])
+  }, [isOpen])
 
   // Escape to close
   useEffect(() => {
@@ -249,28 +249,31 @@ export function AnalystWidget() {
 
   return (
     <>
-      {/* Floating Toggle Button */}
-      <button
-        ref={buttonRef}
-        onClick={() => setIsOpen(!isOpen)}
-        aria-label="Open Clarion"
-        className={`fixed bottom-6 right-24 z-50 w-14 h-14 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 text-white shadow-lg shadow-cyan-500/30 hover:shadow-cyan-500/50 hover:scale-105 transition-all duration-200 flex items-center justify-center ${
-          isOpen ? 'scale-90 ring-2 ring-cyan-400/50' : ''
+      {/* Drawer container — anchored to the right edge. Slides off-screen
+          to the right when closed via translateX(480px). The launcher tab
+          sticks out of the drawer's left edge so it's always visible. */}
+      <div
+        className={`fixed top-0 right-0 h-screen z-50 transition-transform duration-300 ease-in-out ${
+          isOpen ? 'translate-x-0' : 'translate-x-[480px]'
         }`}
       >
-        {isOpen ? (
-          <X className="w-6 h-6" />
-        ) : (
-          <Sparkles className="w-6 h-6" />
-        )}
-      </button>
-
-      {/* Chat Panel */}
-      {isOpen && (
-        <div
-          ref={panelRef}
-          className="fixed bottom-24 right-24 z-50 w-[min(720px,calc(100vw-8rem))] h-[min(800px,calc(100vh-8rem))] bg-navy-900 border border-navy-600/50 rounded-2xl shadow-2xl shadow-black/40 overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-200 flex flex-col"
+        {/* Tab / launcher — protrudes to the left of the drawer */}
+        <button
+          onClick={() => setIsOpen(!isOpen)}
+          aria-label={isOpen ? 'Close Clarion' : 'Open Clarion'}
+          className="absolute top-1/2 -translate-y-1/2 -left-10 w-10 h-28 rounded-l-xl bg-gradient-to-br from-cyan-500 to-blue-600 text-white shadow-lg shadow-cyan-500/30 hover:shadow-cyan-500/50 hover:w-11 hover:-left-11 transition-all duration-200 flex flex-col items-center justify-center gap-2"
         >
+          <Sparkles className="w-4 h-4" />
+          <span
+            className="text-[11px] font-bold tracking-wider uppercase"
+            style={{ writingMode: 'vertical-rl' }}
+          >
+            Clarion
+          </span>
+        </button>
+
+        {/* Chat Panel — fills the drawer */}
+        <div className="w-[480px] h-full bg-navy-900 border-l border-navy-600/50 shadow-2xl shadow-black/40 flex flex-col">
           {/* Header */}
           <div className="px-4 py-3 border-b border-navy-600/30 bg-gradient-to-br from-cyan-500/10 to-blue-500/10 shrink-0 flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -426,7 +429,7 @@ export function AnalystWidget() {
             </div>
           </div>
         </div>
-      )}
+      </div>
     </>
   )
 }
