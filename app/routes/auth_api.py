@@ -9,8 +9,6 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 from loguru import logger
 
-from sqlalchemy import func
-
 from app.db.session import get_db
 from app.models.sqlalchemy_models import User, FacilityService, Organization, OrganizationMember
 
@@ -342,6 +340,26 @@ async def login(
                             status_code=status.HTTP_403_FORBIDDEN,
                             detail="This organization requires SSO login. Please use the 'Sign in with SSO' button.",
                         )
+                    # Superuser bypassed enforce_sso — record an audit trail entry
+                    # so a compromised superuser cannot quietly sidestep org policy.
+                    logger.warning(
+                        f"SSO enforce bypass: superuser {user.id} logged in via password "
+                        f"to org {_org.slug} (SSO required)"
+                    )
+                    try:
+                        log_audit(
+                            db=db,
+                            org_id=str(_org.id),
+                            user_id=user.id,
+                            action="sso_enforce_bypass",
+                            resource_type="user",
+                            resource_id=str(user.id),
+                            ip_address=ip_address,
+                            changes={"reason": "superuser_password_login", "org_slug": _org.slug},
+                        )
+                        db.commit()
+                    except Exception as audit_err:
+                        logger.warning(f"Failed to write sso_enforce_bypass audit: {audit_err}")
 
             # Check if account is locked (progressive lockout)
             is_locked, lock_info = SecurityService.is_account_locked(user.id)

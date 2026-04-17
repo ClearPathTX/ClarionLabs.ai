@@ -294,60 +294,6 @@ async def startup_dialer_recovery():
         logger.warning(f"[STARTUP] Redis pub/sub listener failed to start (non-fatal): {e}")
 
 
-@app.on_event("startup")
-async def startup_backfill_email_hashes():
-    """
-    Backfill email_hash for users whose email was encrypted with a different key than
-    the current production key (so EncryptedString auto-decrypt fails, and a hash of
-    the ciphertext would be stored instead of the plaintext).
-
-    Uses known plaintext emails directly — no decryption needed — so the stored hash
-    always matches what the login handler computes from the submitted email string.
-    """
-    try:
-        from app.core.pii_encryption import compute_pii_hash
-        from app.models.sqlalchemy_models import User
-        from app.db.session import SessionLocal
-        from app.core.config import settings
-
-        if not getattr(settings, "PII_HASH_KEY", None):
-            logger.info("[STARTUP] PII_HASH_KEY not set — skipping email_hash backfill")
-            return
-
-        # Users whose emails can't be decrypted by the current production key.
-        # Hash is computed directly from known plaintext so it matches login lookups.
-        KNOWN_EMAIL_FIXES = {
-            87: "eric@clearpathtx.com",
-            88: "alexander@clearpathtx.com",
-        }
-
-        db = SessionLocal()
-        try:
-            updated = 0
-            for uid, plaintext_email in KNOWN_EMAIL_FIXES.items():
-                user = db.query(User).filter(User.id == uid).first()
-                if not user:
-                    continue
-                new_hash = compute_pii_hash(plaintext_email.strip().lower(), "email")
-                if new_hash and user.email_hash != new_hash:
-                    user.email_hash = new_hash
-                    updated += 1
-                    logger.info(f"[STARTUP] Fixed email_hash for user_id={uid}")
-
-            if updated:
-                db.commit()
-                logger.info(f"[STARTUP] email_hash fix complete: {updated} user(s) updated")
-            else:
-                logger.info("[STARTUP] email_hash fix: all target users already correct")
-        except Exception as e:
-            db.rollback()
-            logger.warning(f"[STARTUP] email_hash fix failed (non-fatal): {e}")
-        finally:
-            db.close()
-    except Exception as e:
-        logger.warning(f"[STARTUP] email_hash fix startup hook failed (non-fatal): {e}")
-
-
 @app.on_event("shutdown")
 async def shutdown_integrations():
     """Close shared HTTP clients gracefully on app shutdown."""

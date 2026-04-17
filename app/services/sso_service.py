@@ -10,6 +10,7 @@ Handles enterprise Single Sign-On logic:
 """
 
 import ipaddress
+import json
 import os
 import re
 import secrets
@@ -19,13 +20,11 @@ from urllib.parse import urlparse
 
 import redis
 from loguru import logger
-from sqlalchemy import cast
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.encryption import encrypt_token, decrypt_token
+from app.core.encryption import decrypt_token
 
 from app.models.sqlalchemy_models import User, Organization, OrganizationMember
 
@@ -35,6 +34,9 @@ SAML_REQUEST_PREFIX = "saml_request:"
 SAML_REQUEST_TTL = 600  # 10 minutes
 OIDC_STATE_PREFIX = "oidc_state:"
 OIDC_STATE_TTL = 600
+OIDC_DISCOVERY_PREFIX = "oidc_discovery:"
+OIDC_JWKS_PREFIX = "oidc_jwks:"
+OIDC_DISCOVERY_TTL = 3600  # 1 hour
 
 
 _BLOCKED_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0", "metadata.google.internal", "169.254.169.254"}
@@ -51,10 +53,10 @@ def _validate_discovery_url(url: str) -> None:
         raise ValueError("Discovery URL must not point to localhost or internal addresses")
     try:
         ip = ipaddress.ip_address(hostname)
-        if ip.is_private or ip.is_loopback or ip.is_link_local:
-            raise ValueError("Discovery URL must not resolve to a private/loopback address")
     except ValueError:
-        pass  # hostname is a domain name, not an IP literal — that is fine
+        return  # hostname is a domain name, not an IP literal — that is fine
+    if ip.is_private or ip.is_loopback or ip.is_link_local:
+        raise ValueError("Discovery URL must not resolve to a private/loopback address")
 
 
 def _get_redis_client():
@@ -68,6 +70,51 @@ def _get_redis_client():
         return None
 
 
+def _fetch_oidc_discovery(discovery_url: str) -> dict:
+    """Fetch the OIDC discovery document, with Redis caching."""
+    import httpx
+
+    _validate_discovery_url(discovery_url)
+    r = _get_redis_client()
+    cache_key = f"{OIDC_DISCOVERY_PREFIX}{discovery_url}"
+    if r:
+        cached = r.get(cache_key)
+        if cached:
+            try:
+                return json.loads(cached)
+            except (ValueError, TypeError):
+                pass
+    discovery = httpx.get(discovery_url, timeout=10).json()
+    if r:
+        try:
+            r.setex(cache_key, OIDC_DISCOVERY_TTL, json.dumps(discovery))
+        except Exception as e:
+            logger.warning(f"Failed to cache OIDC discovery: {e}")
+    return discovery
+
+
+def _fetch_oidc_jwks(jwks_uri: str) -> dict:
+    """Fetch the OIDC JWKS document, with Redis caching."""
+    import httpx
+
+    r = _get_redis_client()
+    cache_key = f"{OIDC_JWKS_PREFIX}{jwks_uri}"
+    if r:
+        cached = r.get(cache_key)
+        if cached:
+            try:
+                return json.loads(cached)
+            except (ValueError, TypeError):
+                pass
+    jwks = httpx.get(jwks_uri, timeout=10).json()
+    if r:
+        try:
+            r.setex(cache_key, OIDC_DISCOVERY_TTL, json.dumps(jwks))
+        except Exception as e:
+            logger.warning(f"Failed to cache OIDC JWKS: {e}")
+    return jwks
+
+
 # =============================================================================
 # Organization Domain Resolution
 # =============================================================================
@@ -78,13 +125,24 @@ def get_org_by_email_domain(db: Session, email: str) -> Optional[Organization]:
     if not domain:
         return None
 
-    # Query orgs with SSO enabled that have this domain in allowed_domains
-    orgs = db.query(Organization).filter(
-        Organization.sso_config.isnot(None),
-        Organization.status == "active",
-    ).all()
+    # On Postgres use a JSONB containment query so the DB filters by domain
+    # (works with a GIN index on sso_config). Fallback to in-Python filtering
+    # for SQLite test harness which compiles JSONB to TEXT.
+    dialect = db.bind.dialect.name if db.bind is not None else ""
+    if dialect == "postgresql":
+        from sqlalchemy import and_, text
+        candidates = db.query(Organization).filter(
+            Organization.status == "active",
+            Organization.sso_config.isnot(None),
+            text("sso_config -> 'allowed_domains' @> :dom").bindparams(dom=json.dumps([domain])),
+        ).all()
+    else:
+        candidates = db.query(Organization).filter(
+            Organization.sso_config.isnot(None),
+            Organization.status == "active",
+        ).all()
 
-    for org in orgs:
+    for org in candidates:
         cfg = org.sso_config or {}
         if not cfg.get("enabled"):
             continue
@@ -158,9 +216,11 @@ def build_saml_settings(org: Organization) -> dict:
 def build_saml_request_data(request_url: str, post_data: Optional[dict] = None) -> dict:
     """Build the request data dict expected by python3-saml from a FastAPI request."""
     parsed = urlparse(request_url)
+    if not parsed.hostname:
+        raise ValueError(f"Cannot parse host from request URL: {request_url}")
     return {
         "https": "on" if parsed.scheme == "https" else "off",
-        "http_host": parsed.hostname or "localhost",
+        "http_host": parsed.hostname,
         "server_port": str(parsed.port or (443 if parsed.scheme == "https" else 80)),
         "script_name": parsed.path,
         "get_data": dict(),
@@ -261,12 +321,16 @@ def process_saml_response(
     if not auth.is_authenticated():
         raise ValueError("SAML assertion did not authenticate the user")
 
-    # Replay protection: validate the InResponseTo matches a stored request ID
+    # Replay protection: SP-initiated SAML must include InResponseTo and that
+    # request ID must match one we issued. Reject IdP-initiated and stripped
+    # responses outright.
     response_request_id = auth.get_last_response_in_response_to()
-    if response_request_id:
-        if not validate_saml_request_id(str(org.id), response_request_id):
-            logger.warning(f"SAML replay detected or unknown request ID for org {org.slug}: {response_request_id}")
-            raise ValueError("SAML response failed replay validation")
+    if not response_request_id:
+        logger.warning(f"SAML response missing InResponseTo for org {org.slug}")
+        raise ValueError("SAML response missing InResponseTo (IdP-initiated SSO not allowed)")
+    if not validate_saml_request_id(str(org.id), response_request_id):
+        logger.warning(f"SAML replay detected or unknown request ID for org {org.slug}: {response_request_id}")
+        raise ValueError("SAML response failed replay validation")
 
     # Extract attributes
     name_id = auth.get_nameid()
@@ -337,6 +401,16 @@ def _resolve_role_from_attributes(attributes: dict, role_mapping: dict) -> str:
 # OIDC Helpers
 # =============================================================================
 
+def _oidc_redirect_uri(org_slug: str) -> str:
+    """Compute the OIDC callback URL for an org."""
+    base = getattr(
+        settings,
+        "SSO_OIDC_CALLBACK_BASE",
+        "https://api.clarionlabs.ai/sso/oidc/callback",
+    ).rstrip("/")
+    return f"{base}/{org_slug}"
+
+
 def store_oidc_state(org_id: str, state: str, nonce: str) -> None:
     """Store OIDC state + nonce in Redis."""
     r = _get_redis_client()
@@ -378,16 +452,12 @@ def build_oidc_auth_url(org: Organization) -> Tuple[str, str, str]:
     discovery_url = oidc.get("discovery_url", "")
     scopes = oidc.get("scopes", ["openid", "email", "profile"])
 
-    acs_base = getattr(settings, "SSO_ACS_URL_BASE", "https://api.clarionlabs.ai/sso/oidc/callback")
-    redirect_uri = f"{acs_base.replace('/saml/acs', '/oidc/callback')}/{org.slug}"
+    redirect_uri = _oidc_redirect_uri(org.slug)
 
     state = secrets.token_urlsafe(32)
     nonce = secrets.token_urlsafe(32)
 
-    # Fetch discovery document
-    import httpx
-    _validate_discovery_url(discovery_url)
-    discovery = httpx.get(discovery_url, timeout=10).json()
+    discovery = _fetch_oidc_discovery(discovery_url)
     authorization_endpoint = discovery.get("authorization_endpoint", "")
 
     session = OAuth2Session(client_id=client_id, redirect_uri=redirect_uri, scope=" ".join(scopes))
@@ -433,14 +503,11 @@ def process_oidc_callback(
     except Exception:
         raise ValueError("Failed to decrypt OIDC client secret")
 
-    # Fetch discovery document
-    _validate_discovery_url(discovery_url)
-    discovery = httpx.get(discovery_url, timeout=10).json()
+    discovery = _fetch_oidc_discovery(discovery_url)
     token_endpoint = discovery.get("token_endpoint", "")
     jwks_uri = discovery.get("jwks_uri", "")
 
-    acs_base = getattr(settings, "SSO_ACS_URL_BASE", "https://api.clarionlabs.ai/sso/oidc/callback")
-    redirect_uri = f"{acs_base.replace('/saml/acs', '/oidc/callback')}/{org.slug}"
+    redirect_uri = _oidc_redirect_uri(org.slug)
 
     # Exchange code for tokens
     token_response = httpx.post(
@@ -463,8 +530,8 @@ def process_oidc_callback(
     if not id_token:
         raise ValueError("OIDC response missing id_token")
 
-    # Fetch JWKS and validate ID token
-    jwks = httpx.get(jwks_uri, timeout=10).json()
+    # Fetch JWKS (cached) and validate ID token
+    jwks = _fetch_oidc_jwks(jwks_uri)
     claims = authlib_jwt.decode(id_token, jwks)
     claims.validate()
 

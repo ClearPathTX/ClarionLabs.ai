@@ -245,6 +245,7 @@ class Settings(BaseSettings):
     # SSO/SAML configuration
     SSO_SP_ENTITY_ID: str = os.getenv("SSO_SP_ENTITY_ID", "https://app.clarionlabs.ai")
     SSO_ACS_URL_BASE: str = os.getenv("SSO_ACS_URL_BASE", "https://api.clarionlabs.ai/sso/saml/acs")
+    SSO_OIDC_CALLBACK_BASE: str = os.getenv("SSO_OIDC_CALLBACK_BASE", "https://api.clarionlabs.ai/sso/oidc/callback")
 
     # Inbound message notification - email domain to notify
     INBOUND_MESSAGE_NOTIFY_DOMAIN: str = os.getenv("INBOUND_MESSAGE_NOTIFY_DOMAIN", "clearpathtx.com")

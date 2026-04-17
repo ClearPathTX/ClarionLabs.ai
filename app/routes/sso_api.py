@@ -20,7 +20,7 @@ Admin endpoints (require admin role):
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Form
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse, Response
 from loguru import logger
 from pydantic import BaseModel, Field
@@ -33,7 +33,7 @@ from app.core.tenant import TenantContext
 from app.core.feature_gate import require_admin_role
 from app.db.session import get_db
 from app.models.sqlalchemy_models import Organization
-from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
+from app.services.audit_service import log_audit, get_client_ip, ACTION_UPDATE, ACTION_DELETE
 from app.services import sso_service
 
 router = APIRouter(prefix="/sso", tags=["SSO Authentication"])
@@ -71,6 +71,48 @@ class SSOConfigResponse(BaseModel):
 class SSOTestResponse(BaseModel):
     success: bool
     error: Optional[str] = None
+
+
+def _sp_metadata_url(org_slug: str) -> str:
+    """Build the public SP metadata URL for an org's SAML config."""
+    base = settings.SSO_ACS_URL_BASE.rstrip("/")
+    metadata_base = base.replace("/saml/acs", "/saml/metadata") if "/saml/acs" in base else f"{base}/saml/metadata"
+    return f"{metadata_base}/{org_slug}"
+
+
+def _build_sso_config_response(org: Organization) -> SSOConfigResponse:
+    """Project an Organization's sso_config into the safe API response shape."""
+    cfg = org.sso_config or {}
+
+    response = SSOConfigResponse(
+        enabled=cfg.get("enabled", False),
+        enforce_sso=cfg.get("enforce_sso", False),
+        provider_type=cfg.get("provider_type"),
+        allowed_domains=cfg.get("allowed_domains", []),
+    )
+
+    if cfg.get("provider_type") == "saml":
+        saml = cfg.get("saml", {})
+        response.saml = {
+            "idp_entity_id": saml.get("idp_entity_id", ""),
+            "idp_sso_url": saml.get("idp_sso_url", ""),
+            "idp_certificate": "***" if saml.get("idp_certificate") else "",
+            "idp_metadata_url": saml.get("idp_metadata_url", ""),
+            "attribute_mapping": saml.get("attribute_mapping", {}),
+            "role_mapping": saml.get("role_mapping", {}),
+        }
+        response.sp_metadata_url = _sp_metadata_url(org.slug)
+
+    elif cfg.get("provider_type") == "oidc":
+        oidc = cfg.get("oidc", {})
+        response.oidc = {
+            "client_id": oidc.get("client_id", ""),
+            "client_secret_encrypted": "***" if oidc.get("client_secret_encrypted") else "",
+            "discovery_url": oidc.get("discovery_url", ""),
+            "scopes": oidc.get("scopes", ["openid", "email", "profile"]),
+        }
+
+    return response
 
 
 # =============================================================================
@@ -176,7 +218,7 @@ async def saml_acs(
         # Audit log
         log_audit(
             db=db,
-            org_id=org.id,
+            org_id=str(org.id),
             user_id=user.id,
             action="sso_login",
             resource_type="user",
@@ -261,9 +303,9 @@ async def oidc_login(
 @router.get("/oidc/callback/{org_slug}")
 async def oidc_callback(
     org_slug: str,
+    request: Request,
     code: str = Query(...),
     state: str = Query(...),
-    request: Request = None,
     db: Session = Depends(get_db),
 ):
     """OIDC authorization code callback."""
@@ -284,8 +326,8 @@ async def oidc_callback(
         refresh_token = create_saas_refresh_token(
             db=db,
             user_id=user.id,
-            user_agent=request.headers.get("user-agent") if request else None,
-            ip_address=get_client_ip(request) if request else None,
+            user_agent=request.headers.get("user-agent"),
+            ip_address=get_client_ip(request),
         )
 
         db.commit()
@@ -293,12 +335,12 @@ async def oidc_callback(
         # Audit log
         log_audit(
             db=db,
-            org_id=org.id,
+            org_id=str(org.id),
             user_id=user.id,
             action="sso_login",
             resource_type="user",
             resource_id=str(user.id),
-            ip_address=get_client_ip(request) if request else None,
+            ip_address=get_client_ip(request),
             changes={"provider": "oidc", "org_slug": org_slug},
         )
         db.commit()
@@ -336,39 +378,7 @@ async def get_sso_config(
     db: Session = Depends(get_db),
 ):
     """Get the current SSO configuration for the organization."""
-    org = ctx.organization
-    cfg = org.sso_config or {}
-
-    response = SSOConfigResponse(
-        enabled=cfg.get("enabled", False),
-        enforce_sso=cfg.get("enforce_sso", False),
-        provider_type=cfg.get("provider_type"),
-        allowed_domains=cfg.get("allowed_domains", []),
-    )
-
-    # Include provider-specific config (mask secrets)
-    if cfg.get("provider_type") == "saml":
-        saml = cfg.get("saml", {})
-        response.saml = {
-            "idp_entity_id": saml.get("idp_entity_id", ""),
-            "idp_sso_url": saml.get("idp_sso_url", ""),
-            "idp_certificate": "***" if saml.get("idp_certificate") else "",
-            "idp_metadata_url": saml.get("idp_metadata_url", ""),
-            "attribute_mapping": saml.get("attribute_mapping", {}),
-            "role_mapping": saml.get("role_mapping", {}),
-        }
-        response.sp_metadata_url = f"{settings.SSO_ACS_URL_BASE.replace('/saml/acs', '/saml/metadata')}/{org.slug}"
-
-    elif cfg.get("provider_type") == "oidc":
-        oidc = cfg.get("oidc", {})
-        response.oidc = {
-            "client_id": oidc.get("client_id", ""),
-            "client_secret_encrypted": "***" if oidc.get("client_secret_encrypted") else "",
-            "discovery_url": oidc.get("discovery_url", ""),
-            "scopes": oidc.get("scopes", ["openid", "email", "profile"]),
-        }
-
-    return response
+    return _build_sso_config_response(ctx.organization)
 
 
 @router.put("/admin/config", response_model=SSOConfigResponse)
@@ -399,7 +409,7 @@ async def update_sso_config(
 
     log_audit(
         db=db,
-        org_id=org.id,
+        org_id=str(org.id),
         user_id=ctx.user.id,
         action=ACTION_UPDATE,
         resource_type="sso_config",
@@ -410,8 +420,7 @@ async def update_sso_config(
 
     logger.info(f"SSO config updated for org {org.slug} by user {ctx.user.id}")
 
-    # Return the updated config via the GET endpoint logic
-    return await get_sso_config(ctx=ctx, db=db)
+    return _build_sso_config_response(org)
 
 
 @router.post("/admin/test", response_model=SSOTestResponse)
@@ -433,16 +442,11 @@ async def test_sso_config(
     elif provider_type == "oidc":
         # For OIDC, validate that we can fetch the discovery document
         try:
-            import httpx
             discovery_url = org.sso_config.get("oidc", {}).get("discovery_url", "")
-            sso_service._validate_discovery_url(discovery_url)
-            resp = httpx.get(discovery_url, timeout=10)
-            if resp.status_code == 200:
-                doc = resp.json()
-                if "authorization_endpoint" in doc and "token_endpoint" in doc:
-                    return SSOTestResponse(success=True)
-                return SSOTestResponse(success=False, error="Discovery document missing required endpoints")
-            return SSOTestResponse(success=False, error=f"Discovery fetch returned HTTP {resp.status_code}")
+            doc = sso_service._fetch_oidc_discovery(discovery_url)
+            if "authorization_endpoint" in doc and "token_endpoint" in doc:
+                return SSOTestResponse(success=True)
+            return SSOTestResponse(success=False, error="Discovery document missing required endpoints")
         except Exception as e:
             return SSOTestResponse(success=False, error=str(e))
 
@@ -466,7 +470,7 @@ async def delete_sso_config(
 
     log_audit(
         db=db,
-        org_id=org.id,
+        org_id=str(org.id),
         user_id=ctx.user.id,
         action=ACTION_DELETE,
         resource_type="sso_config",

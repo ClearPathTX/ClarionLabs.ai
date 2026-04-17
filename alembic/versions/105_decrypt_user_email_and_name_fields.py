@@ -78,16 +78,23 @@ def upgrade() -> None:
     # Log and validate decryption results
     if _decryption_failures:
         logger.error(f"Decryption failures during migration: {len(_decryption_failures)} fields failed")
-
-    # Abort if any emails are still encrypted (critical for unique index)
-    remaining_encrypted = conn.execute(
-        sa.text("SELECT COUNT(*) FROM users WHERE email LIKE 'gAAAAA%'")
-    ).scalar()
-    if remaining_encrypted and remaining_encrypted > 0:
+        for failure in _decryption_failures[:10]:
+            logger.error(f"  user_id={failure['user_id']} field={failure['field']} error={failure['error']}")
         raise RuntimeError(
-            f"Migration cannot proceed: {remaining_encrypted} users still have encrypted email. "
-            f"Check PII_ENCRYPTION_KEY is set correctly."
+            f"Migration aborted: {len(_decryption_failures)} field(s) failed to decrypt. "
+            f"Check PII_ENCRYPTION_KEY is set correctly and matches the key used to encrypt."
         )
+
+    # Belt-and-suspenders: abort if any of the four columns still hold ciphertext.
+    for col in ("email", "full_name", "first_name", "last_name"):
+        remaining_encrypted = conn.execute(
+            sa.text(f"SELECT COUNT(*) FROM users WHERE {col} LIKE 'gAAAAA%'")
+        ).scalar()
+        if remaining_encrypted and remaining_encrypted > 0:
+            raise RuntimeError(
+                f"Migration cannot proceed: {remaining_encrypted} users still have encrypted '{col}'. "
+                f"Check PII_ENCRYPTION_KEY is set correctly."
+            )
 
     # Alter column types from TEXT (EncryptedString impl) to VARCHAR(255)
     op.alter_column('users', 'email', type_=sa.String(255), existing_nullable=False)
