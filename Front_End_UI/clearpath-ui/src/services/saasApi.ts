@@ -1729,6 +1729,12 @@ class SaaSApiService {
       throw new Error('Session expired')
     }
 
+    // Sliding window: pick up renewed token from server
+    const newToken = response.headers.get('X-New-Access-Token')
+    if (newToken) {
+      this.setToken(newToken)
+    }
+
     return response
   }
 

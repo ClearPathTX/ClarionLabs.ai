@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.services.cache_service import get_redis_client
 from app.services.rate_limit_service import rate_limit
+from app.services.webhook_security import webhook_payload_limit, webhook_ip_allowlist
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember, OrganizationBillingEvent
 )
@@ -282,6 +283,8 @@ async def stripe_webhook(
     stripe_signature: str = Header(None, alias="Stripe-Signature"),
     db: Session = Depends(get_db),
     _rate_limit: None = Depends(rate_limit(100, 60, key_func=_stripe_ip_key)),
+    _size: None = Depends(webhook_payload_limit(5_242_880)),
+    _ip: None = Depends(webhook_ip_allowlist("STRIPE_WEBHOOK_IP_ALLOWLIST")),
 ):
     """
     Handle Stripe webhook events.

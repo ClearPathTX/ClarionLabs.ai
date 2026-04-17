@@ -176,17 +176,13 @@ class SaaSRegisterRequest(BaseModel):
     first_name: str = Field(..., min_length=1, max_length=100)
     last_name: str = Field(..., min_length=1, max_length=100)
     baa_accepted: bool = Field(default=False, description="Whether the user accepted the BAA")
-    invitation_token: Optional[str] = Field(default=None, description="Token from team invitation email")
+    invitation_token: Optional[str] = Field(default=None, max_length=512, description="Token from team invitation email")
 
     @field_validator('password')
     @classmethod
     def validate_password(cls, v: str) -> str:
-        if '\x00' in v:
-            raise ValueError('Password must not contain null bytes')
-        from app.core.common_passwords import COMMON_PASSWORDS
-        if v.lower() in COMMON_PASSWORDS:
-            raise ValueError('This password is too common. Please choose a stronger password.')
-        return v
+        from app.core.password_validation import validate_password_complexity
+        return validate_password_complexity(v)
 
     @field_validator('company_name', 'first_name', 'last_name')
     @classmethod
@@ -864,8 +860,14 @@ async def get_profile(
 
 
 class ChangePasswordRequest(BaseModel):
-    current_password: str
-    new_password: str = Field(..., min_length=8, max_length=100)
+    current_password: str = Field(..., max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+    @field_validator('new_password')
+    @classmethod
+    def validate_new_password(cls, v: str) -> str:
+        from app.core.password_validation import validate_password_complexity
+        return validate_password_complexity(v)
 
 
 @router.put("/profile/password")
@@ -884,6 +886,9 @@ async def change_password(
     try:
         current_user.hashed_password = get_password_hash(request.new_password)
         current_user.updated_at = datetime.utcnow()
+
+        # Invalidate all existing access tokens (iat check in get_current_user)
+        current_user.tokens_invalidated_at = datetime.utcnow()
 
         # Revoke all existing refresh tokens
         revoke_all_user_tokens(db, current_user.id)

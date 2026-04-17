@@ -47,6 +47,10 @@ app = FastAPI(
     redirect_slashes=False  # Avoid redirect loops with nginx proxy
 )
 
+# Log validated CORS origins at startup
+_cors_origins = settings.get_allowed_origins
+logger.info(f"CORS allowed origins ({len(_cors_origins)}): {_cors_origins}")
+
 # Middleware is applied LIFO: last added = outermost = first to handle requests.
 # CORS must be outermost so it adds Access-Control-Allow-Origin to ALL responses,
 # including early rejections from CSRF/HTTPS middleware and 500s from inner layers.
@@ -75,7 +79,7 @@ app.add_middleware(StickySessionMiddleware)
 # This ensures CORS headers are present even when inner middleware returns early (403, 301, etc.)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.get_allowed_origins,
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=[
@@ -83,7 +87,26 @@ app.add_middleware(
         "X-Webhook-Secret", "X-API-Key", "X-Request-ID",
         "sentry-trace", "baggage",
     ],
+    expose_headers=[
+        "X-New-Access-Token", "X-Token-Expires-In",
+    ],
 )
+
+# CORS rejection logging — registered last so it runs outermost and can observe
+# whether CORSMiddleware added Access-Control-Allow-Origin to the response.
+@app.middleware("http")
+async def log_cors_rejections(request: Request, call_next):
+    response = await call_next(request)
+    origin = request.headers.get("origin")
+    if origin and "access-control-allow-origin" not in response.headers:
+        forwarded = request.headers.get("x-forwarded-for")
+        client_ip = forwarded.split(",")[0].strip() if forwarded else (
+            request.client.host if request.client else "unknown"
+        )
+        logger.warning(
+            f"CORS rejected: origin={origin}, path={request.url.path}, ip={client_ip}"
+        )
+    return response
 
 logger.info(f"CORS configured with allowed origins: {settings.get_allowed_origins}")
 logger.info("Activity tracking middleware enabled with auth state extraction")
