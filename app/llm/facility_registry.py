@@ -542,10 +542,15 @@ class FacilityRegistry:
             ).all()
 
         if not google_rows and not meta_rows and not ga4_rows:
+            # A SaaS org with zero connections is a successful (empty) DB load,
+            # not a failure. Returning True prevents _load_facilities() from
+            # falling back to _merge_hardcoded_data(), which would leak the
+            # global FACILITY_REGISTRY_DATA (other tenants' account IDs) to
+            # this org.
             logger.info(
                 f"[FacilityRegistry] No active accounts for org {self.organization_id} ({org.name})"
             )
-            return False
+            return True
 
         canonical_name = org.name
         canonical_lower = canonical_name.lower().strip()
