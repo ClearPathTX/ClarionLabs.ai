@@ -1,18 +1,20 @@
 """
 Authentication State Middleware
 
-Sets request.state.user_id early in the request lifecycle
-so that other middleware (like activity tracking) can access it.
+Sets request.state.user_id early in the request lifecycle so that other
+middleware (like activity tracking) can access it.
 
-Also implements sliding window token renewal for SaaS tokens: when a token
-is past 50% of its lifetime, a fresh token is issued in the X-New-Access-Token
-response header so active users are never interrupted.
+Sliding-window renewal for SaaS tokens:
+  - This middleware does NOT mint renewal tokens. It only emits the
+    X-New-Access-Token header if the auth dependency (get_current_user)
+    has already verified the caller and flagged the request for renewal.
+    That ensures renewals go through every auth check — revocation,
+    tokens_invalidated_at, blacklist, is_active, absolute session cap —
+    instead of being issued based on JWT signature + expiry alone.
 
-This middleware does NOT enforce authentication - it just extracts the user_id
-from the JWT token if present. The actual auth enforcement is done by route dependencies.
+This middleware does NOT enforce authentication. The actual enforcement
+is done by route dependencies.
 """
-from datetime import datetime
-
 from loguru import logger
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -25,26 +27,23 @@ from app.core.security import SECRET_KEY, ALGORITHM
 
 class AuthStateMiddleware(BaseHTTPMiddleware):
     """
-    Middleware that extracts user_id from JWT token and sets it in request.state.
+    Extracts user_id from JWT and stores on request.state so downstream
+    middleware can read it without re-decoding.
 
-    This allows other middleware (like ActivityTrackingMiddleware) to know
-    which user is making the request without having to decode the token themselves.
-
-    For SaaS tokens, implements sliding window renewal: if the token is past 50%
-    of its lifetime, a fresh token is returned in the X-New-Access-Token header.
+    For SaaS sliding-window renewal, emits X-New-Access-Token only when the
+    auth dependency has set request.state.renew_saas_token = True.
     """
 
     async def dispatch(self, request: Request, call_next):
-        # Initialize user_id and cached JWT payload as None
         request.state.user_id = None
         request.state.jwt_payload = None
+        request.state.renew_saas_token = False
+        request.state.renew_saas_new_token = None
+        request.state.renew_saas_expires_in = None
 
-        payload = None
-
-        # Try to extract user_id from Authorization header
         auth_header = request.headers.get("authorization")
         if auth_header and auth_header.startswith("Bearer "):
-            token = auth_header[7:]  # Remove "Bearer " prefix
+            token = auth_header[7:]
             try:
                 payload = jwt.decode(
                     token,
@@ -58,34 +57,20 @@ class AuthStateMiddleware(BaseHTTPMiddleware):
                     request.state.jwt_payload = payload
                     logger.debug(f"AuthStateMiddleware: Set user_id={user_id}")
             except JWTError as e:
-                # Token is invalid, but we don't block - let auth dependency handle it
+                # Let the auth dependency surface the error.
                 logger.debug(f"AuthStateMiddleware: Invalid token - {e}")
             except Exception as e:
                 logger.warning(f"AuthStateMiddleware: Unexpected error - {e}")
 
         response = await call_next(request)
 
-        # Sliding window: renew SaaS tokens that are past 50% of their lifetime
-        if payload and payload.get("type") == "saas_access":
-            try:
-                iat = payload.get("iat")
-                exp = payload.get("exp")
-                if iat and exp:
-                    now = datetime.utcnow().timestamp()
-                    total_lifetime = exp - iat
-                    elapsed = now - iat
-                    # Renew when past 50% of lifetime (e.g., >15 min into a 30-min token)
-                    if total_lifetime > 0 and elapsed > (total_lifetime * 0.5):
-                        from app.core.saas_security import create_saas_access_token
-                        new_token = create_saas_access_token(
-                            user_id=payload.get("sub"),
-                            email=payload.get("email", ""),
-                        )
-                        remaining = int(exp - now)
-                        response.headers["X-New-Access-Token"] = new_token
-                        response.headers["X-Token-Expires-In"] = str(remaining)
-            except Exception as e:
-                # Never block requests due to token renewal failure
-                logger.debug(f"AuthStateMiddleware: Token renewal skipped - {e}")
+        # Emit renewal header only if get_current_user vouched for this request.
+        if getattr(request.state, "renew_saas_token", False):
+            new_token = getattr(request.state, "renew_saas_new_token", None)
+            expires_in = getattr(request.state, "renew_saas_expires_in", None)
+            if new_token:
+                response.headers["X-New-Access-Token"] = new_token
+                if expires_in is not None:
+                    response.headers["X-Token-Expires-In"] = str(expires_in)
 
         return response

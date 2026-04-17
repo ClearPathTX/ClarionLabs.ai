@@ -118,14 +118,18 @@ def create_saas_access_token(
     if expires_delta is None:
         expires_delta = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
 
-    expire = datetime.utcnow() + expires_delta
+    now = datetime.utcnow()
+    expire = now + expires_delta
 
     to_encode = {
         "sub": user_id,
         "email": email,
         "type": "saas_access",
         "exp": expire,
-        "iat": datetime.utcnow()
+        "iat": now,
+        # auth_time anchors the absolute session cap. Renewals pass the
+        # original value via extra_claims; fresh logins default to iat.
+        "auth_time": int(now.timestamp()),
     }
 
     if extra_claims:

@@ -22,10 +22,28 @@ from loguru import logger
 # =============================================================================
 
 def _client_ip(request: Request) -> str:
-    """Best-effort client IP (respects X-Forwarded-For from ALB)."""
+    """Best-effort client IP that survives X-Forwarded-For spoofing.
+
+    X-Forwarded-For is appended by every proxy in the chain, so a caller
+    that connects directly to the task can forge the first entry. We count
+    back from the rightmost entry by TRUSTED_PROXY_COUNT (default 1 for
+    AWS ALB). Any entry further left is caller-controlled and is ignored.
+
+    If the XFF chain is shorter than the configured trusted-proxy count,
+    the request did not traverse the expected proxies — fall back to the
+    direct client IP.
+    """
+    trusted_proxies = max(0, int(os.getenv("TRUSTED_PROXY_COUNT", "1")))
     forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
+    if forwarded and trusted_proxies > 0:
+        hops = [h.strip() for h in forwarded.split(",") if h.strip()]
+        # The rightmost `trusted_proxies` entries are from our own
+        # infrastructure; the entry just to the left of them is the last
+        # untrusted hop and is what we want.
+        if len(hops) >= trusted_proxies:
+            idx = len(hops) - trusted_proxies - 1
+            if idx >= 0:
+                return hops[idx]
     if request.client:
         return request.client.host
     return "unknown"
@@ -150,11 +168,16 @@ def validate_webhook_timestamps(
     tolerance_seconds: Optional[int] = None,
     source_label: str = "webhook",
     request: Optional[Request] = None,
+    require_field: bool = False,
 ) -> None:
     """
     Reject webhook payloads whose entry timestamps are too old or in the future.
 
     Works with Meta-style payloads where ``entry[].time`` is a Unix epoch.
+
+    When ``require_field`` is True, entries missing the timestamp field are
+    also rejected — use this for sources that always provide a timestamp,
+    so a replayer cannot strip the field to bypass the check.
     """
     from app.core.config import settings
     if tolerance_seconds is None:
@@ -163,7 +186,14 @@ def validate_webhook_timestamps(
     now = time.time()
     for entry in entries:
         entry_time = entry.get(time_field)
-        if not entry_time:
+        if entry_time is None:
+            if require_field:
+                if request:
+                    log_webhook_failure(
+                        source_label, "missing_timestamp", request,
+                        extra={"time_field": time_field},
+                    )
+                raise HTTPException(status_code=403, detail="Missing timestamp")
             continue
         age = now - entry_time
         if age > tolerance_seconds:
@@ -180,3 +210,57 @@ def validate_webhook_timestamps(
                     extra={"age_seconds": int(age)},
                 )
             raise HTTPException(status_code=403, detail="Invalid timestamp")
+
+
+def validate_stripe_timestamp(
+    signature_header: Optional[str],
+    *,
+    tolerance_seconds: Optional[int] = None,
+    request: Optional[Request] = None,
+) -> None:
+    """Validate the ``t=`` timestamp embedded in a Stripe-Signature header.
+
+    Stripe docs: the header format is ``t=<unix_ts>,v1=<sig>,v0=<sig>``.
+    This guards against replay independent of the signature check (which
+    the Stripe SDK performs separately). Raises 403 if the timestamp is
+    missing, malformed, too old, or in the future.
+    """
+    from app.core.config import settings
+    if tolerance_seconds is None:
+        tolerance_seconds = settings.WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS
+
+    if not signature_header:
+        if request:
+            log_webhook_failure("stripe", "missing_signature_header", request)
+        raise HTTPException(status_code=403, detail="Missing Stripe-Signature")
+
+    timestamp: Optional[int] = None
+    for part in signature_header.split(","):
+        part = part.strip()
+        if part.startswith("t="):
+            try:
+                timestamp = int(part[2:])
+            except ValueError:
+                timestamp = None
+            break
+
+    if timestamp is None:
+        if request:
+            log_webhook_failure("stripe", "malformed_timestamp", request)
+        raise HTTPException(status_code=403, detail="Invalid Stripe-Signature")
+
+    age = time.time() - timestamp
+    if age > tolerance_seconds:
+        if request:
+            log_webhook_failure(
+                "stripe", "replay_rejected", request,
+                extra={"age_seconds": int(age), "tolerance": tolerance_seconds},
+            )
+        raise HTTPException(status_code=403, detail="Request too old")
+    if age < -60:
+        if request:
+            log_webhook_failure(
+                "stripe", "future_timestamp", request,
+                extra={"age_seconds": int(age)},
+            )
+        raise HTTPException(status_code=403, detail="Invalid timestamp")

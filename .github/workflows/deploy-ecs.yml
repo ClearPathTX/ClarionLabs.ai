@@ -132,7 +132,7 @@ jobs:
 
     - name: Scan backend image for vulnerabilities
       if: ${{ inputs.services == 'all' || inputs.services == 'backend' }}
-      uses: aquasecurity/trivy-action@master
+      uses: aquasecurity/trivy-action@0.28.0
       with:
         image-ref: 'clearpath/backend:pre-push'
         format: 'table'
@@ -159,7 +159,7 @@ jobs:
 
     - name: Scan nginx image for vulnerabilities
       if: ${{ inputs.services == 'all' || inputs.services == 'backend' }}
-      uses: aquasecurity/trivy-action@master
+      uses: aquasecurity/trivy-action@0.28.0
       with:
         image-ref: 'clearpath/nginx:pre-push'
         format: 'table'
@@ -186,7 +186,7 @@ jobs:
 
     - name: Scan celery image for vulnerabilities
       if: ${{ inputs.services == 'all' || inputs.services == 'celery' }}
-      uses: aquasecurity/trivy-action@master
+      uses: aquasecurity/trivy-action@0.28.0
       with:
         image-ref: 'clearpath/celery:pre-push'
         format: 'table'

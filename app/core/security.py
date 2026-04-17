@@ -331,8 +331,64 @@ async def get_current_user(
     user.last_login = datetime.utcnow()
     db.commit()
 
+    # Sliding-window renewal for SaaS tokens. Only flagged AFTER all auth
+    # checks pass (revocation, tokens_invalidated_at, is_active), so a
+    # compromised or logged-out token cannot be swapped for a fresh one.
+    # Enforces an absolute session cap via the auth_time claim.
+    if payload.get("type") == "saas_access":
+        _maybe_flag_saas_renewal(request, payload, user)
+
     logger.debug(f"Authentication successful for user ID: {user.id} (type: {user.user_type})")
     return user
+
+
+# Absolute session cap — sliding-window renewal cannot extend a session
+# beyond this horizon from the original login.
+_SAAS_ABSOLUTE_SESSION_SECONDS = 24 * 60 * 60  # 24 hours
+
+
+def _maybe_flag_saas_renewal(request: Request, payload: dict, user: User) -> None:
+    """Flag the request for sliding-window renewal if the SaaS token is past
+    50% of its lifetime and still within the absolute session cap.
+
+    The AuthStateMiddleware reads request.state.renew_saas_token after the
+    response is built and attaches X-New-Access-Token accordingly.
+    """
+    try:
+        iat = payload.get("iat")
+        exp = payload.get("exp")
+        if not iat or not exp:
+            return
+
+        now_ts = datetime.utcnow().timestamp()
+        total_lifetime = exp - iat
+        elapsed = now_ts - iat
+        if total_lifetime <= 0 or elapsed <= (total_lifetime * 0.5):
+            return
+
+        # Absolute session cap — auth_time is set at login and carried
+        # through every renewal. Tokens minted before auth_time support was
+        # added fall back to iat, so legacy tokens get a single 24h window
+        # from first renewal.
+        auth_time = payload.get("auth_time") or iat
+        if (now_ts - auth_time) >= _SAAS_ABSOLUTE_SESSION_SECONDS:
+            logger.info(
+                f"SaaS session cap reached for user {user.id} — no renewal"
+            )
+            return
+
+        from app.core.saas_security import create_saas_access_token
+        new_token = create_saas_access_token(
+            user_id=payload.get("sub"),
+            email=payload.get("email", ""),
+            extra_claims={"auth_time": int(auth_time)},
+        )
+        request.state.renew_saas_token = True
+        request.state.renew_saas_new_token = new_token
+        request.state.renew_saas_expires_in = int(exp - now_ts)
+    except Exception as e:
+        # Never block requests because of a renewal failure.
+        logger.debug(f"SaaS renewal skipped: {e}")
 
 
 async def get_current_active_user(
