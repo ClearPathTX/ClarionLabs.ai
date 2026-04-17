@@ -2525,14 +2525,15 @@ class AutoDialerService:
             if settings.DIALER_MODE == "standalone":
                 # STANDALONE MODE: ASYNC AMD — call connects with a short TwiML
                 # pause so AMD has time to classify the pickup before the rep
-                # is bridged in. Tuned for fast classification:
+                # is bridged in. Tuned for:
                 #   - speech_threshold=1800ms: a human "hello, this is Jane"
-                #     is usually <1.8s, a voicemail greeting runs longer and
-                #     gets flagged as machine by 2-3s.
-                #   - timeout=5000ms: overall AMD budget; matches the 3s TwiML
-                #     pause + ~2s Twilio Client ring setup.
-                # If AMD fires after the rep bridges (slow voicemail), the
-                # async-amd-result webhook still auto-hangs the call.
+                #     is usually <1.8s, voicemail greetings run longer and
+                #     are flagged as machine.
+                #   - silence_timeout=5000ms: if the callee is silent (didn't
+                #     say hello), wait 5s before returning. If Twilio can't
+                #     classify, it returns AnsweredBy=unknown, which we now
+                #     treat as a (silent) human rather than auto-hanging up.
+                #   - timeout=5000ms: overall AMD budget.
                 call_params.update({
                     "machine_detection": "Enable",
                     "async_amd": True,
@@ -2541,7 +2542,7 @@ class AutoDialerService:
                     "machine_detection_timeout": 5000,
                     "machine_detection_speech_threshold": 1800,
                     "machine_detection_speech_end_threshold": 1000,
-                    "machine_detection_silence_timeout": 3500,
+                    "machine_detection_silence_timeout": 5000,
                 })
             else:
                 # CTM MODE: SYNC AMD to filter voicemails before transferring to CTM

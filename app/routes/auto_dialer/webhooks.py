@@ -137,14 +137,17 @@ async def webhook_async_amd_result(
     sys.stderr.flush()
     logger.info(f"[ASYNC-AMD] Call {CallSid}: AnsweredBy={AnsweredBy}, Duration={MachineDetectionDuration}ms")
 
-    # Determine if machine/voicemail — includes machine_end_other (no beep detected)
-    # and unknown with long detection time (Twilio couldn't determine, likely voicemail).
-    # Threshold matches machine_detection_timeout (5s): an "unknown" result
-    # >=3500ms strongly suggests Twilio was listening to a voicemail greeting
-    # and gave up, rather than a quick human "hello".
+    # Determine if machine/voicemail. Only treat confident signals as machine:
+    # - machine_start / machine_end_* / fax: Twilio is confident this is a
+    #   voicemail/beep.
+    # - unknown: AMBIGUOUS — could be a silent human (they picked up but
+    #   haven't spoken yet) OR an unclassifiable voicemail. Reps reported
+    #   quiet pickups were getting hung up on, so we now give the benefit
+    #   of the doubt and bridge the call. If the "unknown" was actually a
+    #   voicemail, the rep will hear it briefly and can hang up manually.
     machine_types = ["machine_start", "machine_end_beep", "machine_end_silence", "machine_end_other", "fax"]
     amd_duration = int(MachineDetectionDuration) if MachineDetectionDuration and MachineDetectionDuration.isdigit() else 0
-    machine_detected = AnsweredBy in machine_types or (AnsweredBy == "unknown" and amd_duration >= 3500)
+    machine_detected = AnsweredBy in machine_types
 
     if not machine_detected:
         sys.stderr.write(f"[ASYNC-AMD] Call {CallSid}: Human ({AnsweredBy}, {amd_duration}ms) — promoting to connected state + emitting broadcast\n")
