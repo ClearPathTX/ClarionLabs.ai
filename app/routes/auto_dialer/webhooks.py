@@ -203,6 +203,7 @@ async def webhook_async_amd_result(
                     agent_name=getattr(call_record, 'agent_name', None),
                     salesforce_lead_id=getattr(lead, 'salesforce_lead_id', None) if lead else None,
                     salesforce_instance_url=getattr(lead, 'salesforce_instance_url', None) if lead else None,
+                    from_number=getattr(call_record, 'from_number', None),
                 )
         except Exception as e:
             logger.warning(f"[ASYNC-AMD] Failed to emit deferred broadcast for {CallSid}: {e}")
@@ -1204,6 +1205,7 @@ async def _handle_answered_via_redis(call_sid: str, answered_by: Optional[str], 
             last_outcome=lead_last_outcome,
             agent_id=call_record.agent_id if hasattr(call_record, 'agent_id') else None,
             agent_name=call_record.agent_name if hasattr(call_record, 'agent_name') else None,
+            from_number=call_record.from_number if hasattr(call_record, 'from_number') else None,
         )
     except Exception as e:
         logger.error(f"[AMD-REDIS] Failed to broadcast call_transferred: {e}")

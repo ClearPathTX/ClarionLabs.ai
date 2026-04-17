@@ -48,7 +48,6 @@ import {
   UserCheck,
   MapPin,
   ChevronDown,
-  ChevronRight,
   ChevronUp,
   BookOpen,
   Target,
@@ -349,6 +348,9 @@ interface ClaimModalData {
   // Salesforce integration
   salesforce_lead_id: string | null
   salesforce_instance_url: string | null
+  // Outbound caller ID used for this call — shown in the transfer panel
+  // so the rep can tell the destination facility what number to expect.
+  from_number?: string | null
 }
 
 interface FacilityRepAssignment {
@@ -467,21 +469,6 @@ export const AutoDialer = () => {
   const [showDecisionModal, setShowDecisionModal] = useState(false)
   const [pendingDecisionLead, setPendingDecisionLead] = useState<any>(null)
 
-  // Scheduled calls panel state
-  const [queuePanelExpanded, setQueuePanelExpanded] = useState<boolean>(() => {
-    const saved = localStorage.getItem('dialerQueuePanelExpanded')
-    return saved !== null ? JSON.parse(saved) : false // Default: collapsed (reps rarely need this)
-  })
-  const [leadQueueTableExpanded, setLeadQueueTableExpanded] = useState<boolean>(() => {
-    const saved = localStorage.getItem('dialerLeadQueueTableExpanded')
-    return saved !== null ? JSON.parse(saved) : false // Default: collapsed (reps rarely scroll here)
-  })
-
-  // Persist lead queue table collapse state
-  useEffect(() => {
-    localStorage.setItem('dialerLeadQueueTableExpanded', JSON.stringify(leadQueueTableExpanded))
-  }, [leadQueueTableExpanded])
-
   // Persistent Lead Queue / Recent Calls panel tab
   const [drawerTab, setDrawerTab] = useState<'queue' | 'recent'>('queue')
   // Recent Calls filters
@@ -494,11 +481,6 @@ export const AutoDialer = () => {
     const saved = localStorage.getItem('dialerPageSize')
     return saved ? Number(saved) : 50  // Default 50 leads per page
   })
-
-  // Save panel state to localStorage
-  useEffect(() => {
-    localStorage.setItem('dialerQueuePanelExpanded', JSON.stringify(queuePanelExpanded))
-  }, [queuePanelExpanded])
 
   // Save page size to localStorage
   useEffect(() => {
@@ -889,7 +871,6 @@ export const AutoDialer = () => {
     ? Math.round((dialerState?.transferred_today || 0) / totalCalls * 100)
     : 0
   const totalInQueue = queue.length
-  const completedFromQueue = (dialerState?.completed_today || 0)
 
   // Close cheat sheet dropdown when clicking outside
   useEffect(() => {
@@ -2089,6 +2070,7 @@ export const AutoDialer = () => {
             timestamp: new Date().toISOString(),
             salesforce_lead_id: data.salesforce_lead_id || null,
             salesforce_instance_url: data.salesforce_instance_url || null,
+            from_number: data.from_number || null,
           })
           setIsCallActive(true)
           setDecisionSubmitted(false)
@@ -7940,6 +7922,16 @@ export const AutoDialer = () => {
 
                   {transferPanelOpen && (
                     <div className="mt-3 p-3 rounded-xl border border-blue-500/20 bg-navy-900/40">
+                      {/* Caller ID pill — lets the rep tell the destination
+                          what inbound number to watch for. Shown only if the
+                          backend included from_number in the claim payload. */}
+                      {claimModalData?.from_number && (
+                        <div className="mb-3 flex items-center gap-2 px-3 py-2 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-xs">
+                          <PhoneIncoming className="w-3.5 h-3.5 text-cyan-400 flex-shrink-0" />
+                          <span className="text-gray-300">Destination will see incoming call from</span>
+                          <CopyablePhone phone={claimModalData.from_number} className="text-sm text-cyan-300 font-mono font-semibold" />
+                        </div>
+                      )}
                       {/* Manual number input with Blind and Warm buttons */}
                       <div className="mb-3">
                         <input

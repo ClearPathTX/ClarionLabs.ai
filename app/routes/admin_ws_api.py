@@ -453,6 +453,7 @@ async def broadcast_call_transferred_to_rep(
     agent_name: Optional[str] = None,
     salesforce_lead_id: Optional[str] = None,
     salesforce_instance_url: Optional[str] = None,
+    from_number: Optional[str] = None,
 ):
     """
     Broadcast call_transferred event to a specific rep.
@@ -481,6 +482,7 @@ async def broadcast_call_transferred_to_rep(
         'agent_name': agent_name,
         'salesforce_lead_id': salesforce_lead_id,
         'salesforce_instance_url': salesforce_instance_url,
+        'from_number': from_number,
     }
 
     manager = RepWebSocketManager.get_instance()
