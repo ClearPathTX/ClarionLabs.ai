@@ -253,7 +253,7 @@ export function AnalystWidget() {
       <button
         ref={buttonRef}
         onClick={() => setIsOpen(!isOpen)}
-        aria-label="Open AI Analyst"
+        aria-label="Open Clarion"
         className={`fixed bottom-6 right-24 z-50 w-14 h-14 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 text-white shadow-lg shadow-cyan-500/30 hover:shadow-cyan-500/50 hover:scale-105 transition-all duration-200 flex items-center justify-center ${
           isOpen ? 'scale-90 ring-2 ring-cyan-400/50' : ''
         }`}
@@ -269,13 +269,13 @@ export function AnalystWidget() {
       {isOpen && (
         <div
           ref={panelRef}
-          className="fixed bottom-24 right-24 z-50 w-96 max-h-[600px] bg-navy-900 border border-navy-600/50 rounded-2xl shadow-2xl shadow-black/40 overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-200 flex flex-col"
+          className="fixed bottom-24 right-24 z-50 w-[min(720px,calc(100vw-8rem))] h-[min(800px,calc(100vh-8rem))] bg-navy-900 border border-navy-600/50 rounded-2xl shadow-2xl shadow-black/40 overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-200 flex flex-col"
         >
           {/* Header */}
           <div className="px-4 py-3 border-b border-navy-600/30 bg-gradient-to-br from-cyan-500/10 to-blue-500/10 shrink-0 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-cyan-400" />
-              <h3 className="text-sm font-bold text-white">AI Analyst</h3>
+              <h3 className="text-sm font-bold text-white">Clarion</h3>
               {moduleName && (
                 <span className="px-2 py-0.5 text-[10px] font-medium bg-cyan-500/20 text-cyan-300 rounded-full">
                   {moduleName}
@@ -302,7 +302,7 @@ export function AnalystWidget() {
           </div>
 
           {/* Messages Area */}
-          <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3 min-h-[200px] max-h-[400px]">
+          <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3 min-h-[200px]">
             {messages.length === 0 ? (
               /* Empty state with suggested queries */
               <div className="flex flex-col items-center justify-center h-full py-6">
