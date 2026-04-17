@@ -1733,6 +1733,70 @@ class SaaSApiService {
   }
 
   // ===========================================================================
+  // SSO / SAML / OIDC
+  // ===========================================================================
+
+  async checkSSODomain(email: string): Promise<{
+    sso_enabled: boolean
+    provider_type: string | null
+    org_slug: string | null
+  }> {
+    const response = await fetch(
+      `${API_URL}/sso/check-domain?email=${encodeURIComponent(email)}`
+    )
+    if (!response.ok) {
+      return { sso_enabled: false, provider_type: null, org_slug: null }
+    }
+    return response.json()
+  }
+
+  getSSOLoginUrl(orgSlug: string, providerType: string): string {
+    const base = providerType === 'oidc' ? 'oidc' : 'saml'
+    return `${API_URL}/sso/${base}/login/${orgSlug}`
+  }
+
+  async getSSOConfig(): Promise<SSOConfigResponse> {
+    const response = await this.authenticatedFetch(`${API_URL}/sso/admin/config`)
+    if (!response.ok) throw new Error('Failed to fetch SSO config')
+    return response.json()
+  }
+
+  async updateSSOConfig(config: SSOConfigUpdate): Promise<SSOConfigResponse> {
+    const response = await this.authenticatedFetch(`${API_URL}/sso/admin/config`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(config),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      const detail = error?.detail
+      const errorMsg = Array.isArray(detail?.errors)
+        ? detail.errors.join(', ')
+        : typeof detail === 'string' ? detail : 'Failed to update SSO config'
+      throw new Error(errorMsg)
+    }
+    return response.json()
+  }
+
+  async testSSOConfig(): Promise<{ success: boolean; error?: string }> {
+    const response = await this.authenticatedFetch(`${API_URL}/sso/admin/test`, {
+      method: 'POST',
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error?.detail || 'Failed to test SSO config')
+    }
+    return response.json()
+  }
+
+  async deleteSSOConfig(): Promise<void> {
+    const response = await this.authenticatedFetch(`${API_URL}/sso/admin/config`, {
+      method: 'DELETE',
+    })
+    if (!response.ok) throw new Error('Failed to delete SSO config')
+  }
+
+  // ===========================================================================
   // Salesforce Field & Stage Mapping
   // ===========================================================================
 
@@ -1893,6 +1957,50 @@ class SaaSApiService {
     const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/salesforce-mapping/available-campaigns`)
     if (!response.ok) throw new Error('Failed to fetch available campaigns')
     return response.json()
+  }
+}
+
+// SSO Types
+export interface SSOConfigResponse {
+  enabled: boolean
+  enforce_sso: boolean
+  provider_type: string | null
+  allowed_domains: string[]
+  saml?: {
+    idp_entity_id: string
+    idp_sso_url: string
+    idp_certificate: string
+    idp_metadata_url: string
+    attribute_mapping: Record<string, string>
+    role_mapping: Record<string, unknown>
+  } | null
+  oidc?: {
+    client_id: string
+    client_secret_encrypted: string
+    discovery_url: string
+    scopes: string[]
+  } | null
+  sp_metadata_url?: string | null
+}
+
+export interface SSOConfigUpdate {
+  enabled: boolean
+  enforce_sso: boolean
+  provider_type: 'saml' | 'oidc'
+  allowed_domains: string[]
+  saml?: {
+    idp_entity_id?: string
+    idp_sso_url?: string
+    idp_certificate?: string
+    idp_metadata_url?: string
+    attribute_mapping?: Record<string, string>
+    role_mapping?: Record<string, unknown>
+  }
+  oidc?: {
+    client_id?: string
+    client_secret?: string
+    discovery_url?: string
+    scopes?: string[]
   }
 }
 
