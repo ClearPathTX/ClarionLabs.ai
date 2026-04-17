@@ -92,6 +92,8 @@ class DialerLead(BaseModel):
     status: LeadStatus = LeadStatus.PENDING
     attempts: int = 0
     max_attempts: int = 5  # Max retry attempts (dynamic based on lead age, 5 is max for new leads)
+    attempts_today: int = 0  # Attempts made today (resets daily)
+    daily_target: int = 1  # Per-day call target based on age group
     last_attempt: Optional[datetime] = None
     last_outcome: Optional[CallOutcome] = None
     next_retry_at: Optional[datetime] = None  # Scheduled retry time

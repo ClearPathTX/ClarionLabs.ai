@@ -242,6 +242,11 @@ class Settings(BaseSettings):
     # API Base URL (for internal service-to-service calls, e.g. Celery tasks)
     API_BASE_URL: str = os.getenv("API_BASE_URL", "https://api.clarionlabs.ai")
 
+    # SSO/SAML configuration
+    SSO_SP_ENTITY_ID: str = os.getenv("SSO_SP_ENTITY_ID", "https://app.clarionlabs.ai")
+    SSO_ACS_URL_BASE: str = os.getenv("SSO_ACS_URL_BASE", "https://api.clarionlabs.ai/sso/saml/acs")
+    SSO_OIDC_CALLBACK_BASE: str = os.getenv("SSO_OIDC_CALLBACK_BASE", "https://api.clarionlabs.ai/sso/oidc/callback")
+
     # Inbound message notification - email domain to notify
     INBOUND_MESSAGE_NOTIFY_DOMAIN: str = os.getenv("INBOUND_MESSAGE_NOTIFY_DOMAIN", "clearpathtx.com")
 
@@ -612,10 +617,68 @@ class Settings(BaseSettings):
 
     @property
     def get_allowed_origins(self) -> list[str]:
-        """Parse ALLOWED_ORIGINS into a list"""
-        if self.ALLOWED_ORIGINS == "*":
+        """Parse ALLOWED_ORIGINS into a validated list of origins.
+
+        Safeguards for every non-development environment (production AND
+        staging — anything other than ``ENVIRONMENT=development``):
+        - Rejects wildcard ``*``
+        - Strips localhost / 127.0.0.1 origins
+        - Rejects non-HTTPS origins
+        - Logs a startup warning if ALLOWED_ORIGINS env var is not set
+
+        This property is invoked at import time by main.py so that an
+        invalid configuration fails startup rather than every request.
+        """
+        from loguru import logger
+        env = (self.ENVIRONMENT or "").lower()
+        is_hardened = env != "development"
+
+        raw = self.ALLOWED_ORIGINS
+        if not raw or raw == "":
+            if is_hardened:
+                logger.warning(
+                    f"SECURITY: ALLOWED_ORIGINS is not set in {env or 'unknown'}. "
+                    "CORS will reject all cross-origin requests."
+                )
+            return []
+
+        if raw.strip() == "*":
+            if is_hardened:
+                raise ValueError(
+                    f"CRITICAL: ALLOWED_ORIGINS=* is not allowed in {env}. "
+                    "Wildcard CORS would let any website make authenticated requests. "
+                    "Set explicit origins in ALLOWED_ORIGINS."
+                )
             return ["*"]
-        return [origin.strip() for origin in self.ALLOWED_ORIGINS.split(",") if origin.strip()]
+
+        origins = [o.strip() for o in raw.split(",") if o.strip()]
+        validated = []
+        for origin in origins:
+            if is_hardened and ("localhost" in origin or "127.0.0.1" in origin):
+                logger.warning(f"CORS: Stripping localhost origin in {env}: {origin}")
+                continue
+            if is_hardened and not origin.startswith("https://"):
+                logger.warning(f"CORS: Rejecting non-HTTPS origin in {env}: {origin}")
+                continue
+            validated.append(origin)
+
+        if is_hardened and not validated:
+            logger.warning(
+                f"SECURITY: No valid CORS origins after {env} filtering. "
+                "All cross-origin requests will be rejected."
+            )
+
+        return validated
 
 
 settings = Settings()
+
+# Fail fast at import time if CORS is misconfigured. Running this here
+# means an invalid ALLOWED_ORIGINS surfaces during container startup
+# instead of as 500s on the first request that reads the property.
+try:
+    settings.get_allowed_origins
+except ValueError:
+    # Re-raise so uvicorn fails to start. Logging happens before the raise
+    # in get_allowed_origins.
+    raise

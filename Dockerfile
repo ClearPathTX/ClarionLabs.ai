@@ -11,6 +11,9 @@ RUN apt-get update && apt-get install -y \
     libpq-dev \
     libheif-dev \
     curl \
+    libxmlsec1-dev \
+    libxmlsec1-openssl \
+    pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Poetry
@@ -38,6 +41,8 @@ RUN apt-get update && apt-get install -y \
     libgomp1 \
     fonts-dejavu-core \
     ffmpeg \
+    libxmlsec1 \
+    libxmlsec1-openssl \
     libheif1 \
     && rm -rf /var/lib/apt/lists/*
 
@@ -50,6 +55,7 @@ COPY ./app ./app
 COPY ./alembic ./alembic
 COPY ./alembic.ini ./alembic.ini
 COPY ./scripts ./scripts
+RUN sed -i 's/\r$//' scripts/*.sh
 COPY ./migrations ./migrations
 COPY ./area_code_to_state_mapping.py ./area_code_to_state_mapping.py
 

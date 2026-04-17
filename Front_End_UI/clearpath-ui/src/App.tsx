@@ -64,6 +64,7 @@ import { SaaSUsageDashboard } from './pages/saas/SaaSUsageDashboard'
 import { SaaSUnifiedSettings } from './pages/saas/SaaSUnifiedSettings'
 import { SaaSHelpCenter } from './pages/saas/SaaSHelpCenter'
 import { SaaSVerifyEmail } from './pages/saas/SaaSVerifyEmail'
+import { SSOCallback } from './pages/saas/SSOCallback'
 import { PrivacyPolicy } from './pages/PrivacyPolicy'
 import { CookiePolicy } from './pages/CookiePolicy'
 import { CookieConsentBanner } from './components/CookieConsentBanner'
@@ -204,6 +205,8 @@ function App() {
 
         {/* SaaS Platform routes */}
         <Route path="/saas/register" element={<SaaSRegister />} />
+        {/* SSO callback — receives tokens from IdP redirect */}
+        <Route path="/sso/callback" element={<SSOCallback />} />
         {/* Redirect /saas/login to unified login - all users login the same way */}
         <Route path="/saas/login" element={<Navigate to="/login" replace />} />
         <Route path="/saas/dashboard" element={<SaaSProtectedRoute><SaaSDashboard /></SaaSProtectedRoute>} />

@@ -515,6 +515,37 @@ class DialerRedisStore:
         return DialerLead.model_validate_json(raw)
 
     # =========================================================================
+    # Warm Transfer State
+    # =========================================================================
+
+    def set_warm_transfer(self, call_sid: str, data: Dict[str, Any], ttl: int = 1800) -> None:
+        """Store warm transfer state (conference_name, rep_call_sid, dest_call_sid, etc)."""
+        if not self.client:
+            return self._safe("set_warm_transfer")
+        key = f"{_PREFIX}:warm_transfer:{call_sid}"
+        self.client.set(key, json.dumps(data), ex=ttl)
+
+    def get_warm_transfer(self, call_sid: str) -> Optional[Dict[str, Any]]:
+        """Get warm transfer state for a call."""
+        if not self.client:
+            return self._safe("get_warm_transfer")
+        key = f"{_PREFIX}:warm_transfer:{call_sid}"
+        raw = self.client.get(key)
+        if not raw:
+            return None
+        try:
+            return json.loads(raw)
+        except Exception:
+            return None
+
+    def delete_warm_transfer(self, call_sid: str) -> None:
+        """Clear warm transfer state."""
+        if not self.client:
+            return self._safe("delete_warm_transfer")
+        key = f"{_PREFIX}:warm_transfer:{call_sid}"
+        self.client.delete(key)
+
+    # =========================================================================
     # Timeout Tracking (Race Condition Prevention)
     # =========================================================================
 

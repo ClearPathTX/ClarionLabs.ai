@@ -26,6 +26,7 @@ AGE_GROUP_CONFIGS = {
         "age_min_hours": 0,
         "age_max_hours": 24,
         "max_attempts": 4,
+        "daily_target": 4,  # All 4 attempts happen in the first day
         # 4 total attempts: 1→2: +5min, 2→3: +30min, 3→4: +60min
         "cadence_minutes": [5, 30, 60],
         "color": "green",
@@ -37,6 +38,7 @@ AGE_GROUP_CONFIGS = {
         "age_min_hours": 24,
         "age_max_hours": 168,
         "max_attempts": 22,  # Cumulative: 4 + (3/day × 6 days = 18)
+        "daily_target": 3,  # 3 calls per day
         # 3 calls per day: 1hr apart within the day, then wait until next day
         # Pattern repeats: call, +1hr, +1hr, +~22hrs (next day), call, +1hr, +1hr, ...
         "cadence_minutes": [60, 60, 1320],  # 1hr, 1hr, then 22hrs to next day
@@ -49,12 +51,19 @@ AGE_GROUP_CONFIGS = {
         "age_min_hours": 168,
         "age_max_hours": 720,  # 30 days
         "max_attempts": 45,  # Cumulative: 22 + (1/day × 23 days = 23)
+        "daily_target": 1,  # 1 call per day
         # 1 call per day
         "cadence_minutes": [1440],  # 24 hours
         "color": "gray",
         "description": "Stale leads - 1 call per day"
     },
 }
+
+
+def get_daily_target_for_age_group(age_group: str) -> int:
+    """Get the per-day call target for an age group."""
+    config = AGE_GROUP_CONFIGS.get(age_group)
+    return config.get("daily_target", 1) if config else 1
 
 VALID_AGE_GROUPS = ['all', 'new', 'recent', 'stale']
 

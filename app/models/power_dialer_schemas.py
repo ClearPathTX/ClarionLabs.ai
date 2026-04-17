@@ -149,6 +149,9 @@ class PowerDialerLeadResponse(BaseModel):
     # Dialer retry tracking
     attempts: Optional[int] = None
     max_attempts: Optional[int] = None
+    attempts_today: Optional[int] = None  # Calls made today (resets daily)
+    daily_target: Optional[int] = None  # Per-day call target based on age group
+    last_attempt_date: Optional[Any] = None  # Date of last attempt (for reset logic)
     last_call_at: Optional[datetime] = None
     next_retry_at: Optional[datetime] = None
     last_outcome: Optional[str] = None
