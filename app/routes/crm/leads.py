@@ -35,7 +35,7 @@ from .schemas import (
 from .helpers import get_user_or_api_key, get_org_id_for_user
 from app.core.security import get_api_key, get_current_user
 from app.db.session import get_db
-from app.models.sqlalchemy_models import User, CRMEnhancement, CallLevelData, PowerDialerLead
+from app.models.sqlalchemy_models import User, CRMEnhancement, CallLevelData, PowerDialerLead, CRMLeadNote
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from app.services.audit_service import log_audit, compute_changes, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE, ACTION_VIEW, ACTION_EXPORT
 
@@ -75,8 +75,41 @@ async def get_leads(
     try:
         org_id = get_org_id_for_user(user, db)
 
-        # Build query
-        query = db.query(CRMEnhancement)
+        # Build query — load_only list-view columns to avoid temp_file_limit on large orgs (Flagler = 1.8M rows)
+        from sqlalchemy.orm import load_only
+        query = db.query(CRMEnhancement).options(load_only(
+            CRMEnhancement.id,
+            CRMEnhancement.lead_id,
+            CRMEnhancement.status,
+            CRMEnhancement.campaign_name,
+            CRMEnhancement.campaign_id,
+            CRMEnhancement.ad_group_name,
+            CRMEnhancement.lead_source,
+            CRMEnhancement.lead_created_at,
+            CRMEnhancement.vob_verified,
+            CRMEnhancement.admitted,
+            CRMEnhancement.vob_status,
+            CRMEnhancement.rate,
+            CRMEnhancement.gclid,
+            CRMEnhancement.notes,
+            CRMEnhancement.contact_name,
+            CRMEnhancement.contact_phone,
+            CRMEnhancement.contact_email,
+            CRMEnhancement.lead_score,
+            CRMEnhancement.assigned_to_user_id,
+            CRMEnhancement.next_follow_up_at,
+            CRMEnhancement.is_manual_entry,
+            CRMEnhancement.is_deleted,
+            CRMEnhancement.lead_status_flag,
+            CRMEnhancement.disposition,
+            CRMEnhancement.facility_name,
+            CRMEnhancement.is_hotlist,
+            CRMEnhancement.last_activity_at,
+            CRMEnhancement.organization_id,
+            CRMEnhancement.contact_phone_hash,
+            CRMEnhancement.contact_email_hash,
+            CRMEnhancement.ben_patient_id,
+        ))
 
         if org_id:
             query = query.filter(CRMEnhancement.organization_id == org_id)
@@ -163,21 +196,32 @@ async def get_leads(
         else:
             query = query.order_by(sort_col.asc())
 
-        # Single query with window function for total count (avoids separate COUNT query)
-        count_col = func.count().over().label("total_count")
-        query_with_count = query.add_columns(count_col)
+        # Count: use Postgres planner estimate for unfiltered org-only queries (fast on 1.8M+ rows).
+        # Any filter/search forces an exact count (which is fast with indexes).
+        has_filters = bool(
+            status or vob_verified is not None or admitted is not None or
+            lead_source or campaign_id or assigned_to or search or date_from or date_to
+        )
+        if has_filters:
+            total = query.count()
+        else:
+            # Estimated count via EXPLAIN — ~1ms vs multi-second COUNT(*) on millions of rows
+            from sqlalchemy import text
+            try:
+                explain_sql = text(
+                    "SELECT reltuples::BIGINT AS estimate FROM pg_class WHERE relname = 'crm_enhancement'"
+                )
+                result = db.execute(explain_sql).scalar()
+                total = int(result) if result else 0
+                # Fallback if estimate is unreliable
+                if total <= 0:
+                    total = query.count()
+            except Exception:
+                total = query.count()
 
         # Apply pagination
         offset = (page - 1) * page_size
-        results = query_with_count.offset(offset).limit(page_size).all()
-
-        # Extract leads and total from results
-        if results:
-            leads = [row[0] for row in results]
-            total = results[0][1]
-        else:
-            leads = []
-            total = 0
+        leads = query.offset(offset).limit(page_size).all()
 
         # Calculate total pages
         total_pages = (total + page_size - 1) // page_size
@@ -508,9 +552,17 @@ async def bulk_update_leads(
                     errors.append(f"Lead {lead_id} not found or deleted")
                     continue
 
-                # Apply updates
+                # Apply updates (with auto-logging for status/assignment changes)
                 updates = bulk_data.updates
-                if "status" in updates and updates["status"] is not None:
+                import uuid as _uuid
+                if "status" in updates and updates["status"] is not None and updates["status"] != lead.status:
+                    db.add(CRMLeadNote(
+                        id=str(_uuid.uuid4()), organization_id=lead.organization_id,
+                        lead_id=lead.id, user_id=user.id if user else None,
+                        content=f"Status changed from **{lead.status or 'none'}** to **{updates['status']}** (bulk update)",
+                        note_type="status_change",
+                        metadata_json={"old_status": lead.status, "new_status": updates["status"], "bulk": True},
+                    ))
                     lead.status = updates["status"]
                 if "vob_verified" in updates and updates["vob_verified"] is not None:
                     lead.vob_verified = updates["vob_verified"]
@@ -717,6 +769,96 @@ async def restore_lead(
         raise HTTPException(status_code=500, detail=f"Error restoring lead: {str(e)}")
 
 
+def _create_system_notes(db: Session, lead, update_data, user):
+    """Auto-create system notes for significant field changes."""
+    import uuid as _uuid
+    notes_to_add = []
+    user_id = user.id if user else None
+
+    # Status change
+    if update_data.status is not None and update_data.status != lead.status:
+        notes_to_add.append(CRMLeadNote(
+            id=str(_uuid.uuid4()),
+            organization_id=lead.organization_id,
+            lead_id=lead.id,
+            user_id=user_id,
+            content=f"Status changed from **{lead.status or 'none'}** to **{update_data.status}**",
+            note_type="status_change",
+            metadata_json={"old_status": lead.status, "new_status": update_data.status},
+        ))
+
+    # Assignment change
+    if update_data.assigned_to_user_id is not None and update_data.assigned_to_user_id != lead.assigned_to_user_id:
+        assignee = db.query(User).filter(User.id == update_data.assigned_to_user_id).first() if update_data.assigned_to_user_id else None
+        assignee_name = f"{getattr(assignee, 'first_name', '') or ''} {getattr(assignee, 'last_name', '') or ''}".strip() if assignee else "Unassigned"
+        assignee_name = assignee_name or (assignee.email if assignee else "Unassigned")
+        notes_to_add.append(CRMLeadNote(
+            id=str(_uuid.uuid4()),
+            organization_id=lead.organization_id,
+            lead_id=lead.id,
+            user_id=user_id,
+            content=f"Lead assigned to **{assignee_name}**",
+            note_type="assignment",
+            metadata_json={"old_assignee": lead.assigned_to_user_id, "new_assignee": update_data.assigned_to_user_id},
+        ))
+
+    # Lead owner change
+    if hasattr(update_data, 'lead_owner_user_id') and update_data.lead_owner_user_id is not None and update_data.lead_owner_user_id != getattr(lead, 'lead_owner_user_id', None):
+        owner = db.query(User).filter(User.id == update_data.lead_owner_user_id).first() if update_data.lead_owner_user_id else None
+        owner_name = f"{getattr(owner, 'first_name', '') or ''} {getattr(owner, 'last_name', '') or ''}".strip() if owner else "Unassigned"
+        owner_name = owner_name or (owner.email if owner else "Unassigned")
+        notes_to_add.append(CRMLeadNote(
+            id=str(_uuid.uuid4()),
+            organization_id=lead.organization_id,
+            lead_id=lead.id,
+            user_id=user_id,
+            content=f"Lead owner set to **{owner_name}**",
+            note_type="assignment",
+            metadata_json={"field": "lead_owner_user_id", "new_value": update_data.lead_owner_user_id},
+        ))
+
+    # VOB verified
+    if update_data.vob_verified is not None and update_data.vob_verified != lead.vob_verified:
+        action = "verified" if update_data.vob_verified else "unverified"
+        notes_to_add.append(CRMLeadNote(
+            id=str(_uuid.uuid4()),
+            organization_id=lead.organization_id,
+            lead_id=lead.id,
+            user_id=user_id,
+            content=f"VOB marked as **{action}**",
+            note_type="system",
+            metadata_json={"field": "vob_verified", "value": update_data.vob_verified},
+        ))
+
+    # Admitted
+    if update_data.admitted is not None and update_data.admitted != lead.admitted:
+        action = "admitted" if update_data.admitted else "un-admitted"
+        notes_to_add.append(CRMLeadNote(
+            id=str(_uuid.uuid4()),
+            organization_id=lead.organization_id,
+            lead_id=lead.id,
+            user_id=user_id,
+            content=f"Lead marked as **{action}**",
+            note_type="system",
+            metadata_json={"field": "admitted", "value": update_data.admitted},
+        ))
+
+    # Disposition change
+    if hasattr(update_data, 'disposition') and update_data.disposition is not None and update_data.disposition != getattr(lead, 'disposition', None):
+        notes_to_add.append(CRMLeadNote(
+            id=str(_uuid.uuid4()),
+            organization_id=lead.organization_id,
+            lead_id=lead.id,
+            user_id=user_id,
+            content=f"Disposition set to **{update_data.disposition}**",
+            note_type="system",
+            metadata_json={"field": "disposition", "old": getattr(lead, 'disposition', None), "new": update_data.disposition},
+        ))
+
+    for note in notes_to_add:
+        db.add(note)
+
+
 @router.patch("/leads/{lead_id}/status")
 async def update_lead_status(
     request: Request,
@@ -743,6 +885,9 @@ async def update_lead_status(
         # Check if lead is soft-deleted
         if lead.is_deleted:
             raise HTTPException(status_code=400, detail="Cannot update a deleted lead")
+
+        # Auto-log significant changes BEFORE applying updates (captures old values)
+        _create_system_notes(db, lead, update_data, user)
 
         # Update original fields if provided
         if update_data.status is not None:

@@ -27,7 +27,9 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 # Set the SQLAlchemy URL — consolidated single database
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URI)
+# Escape % for configparser interpolation (URL-encoded passwords contain %)
+_db_uri = settings.DATABASE_URI.replace("%", "%%")
+config.set_main_option("sqlalchemy.url", _db_uri)
 
 # add your model's MetaData object here for 'autogenerate' support
 target_metadata = Base.metadata

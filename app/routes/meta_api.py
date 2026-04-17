@@ -828,11 +828,27 @@ async def get_campaign_pacing(
 async def get_top_campaigns(
     days: int = Query(30, ge=1, le=365),
     limit: int = Query(5, ge=1, le=20),
+    account_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context)
 ):
-    """Get top performing campaigns by leads"""
-    campaigns = await get_campaigns(days=days, db=db, ctx=ctx)
+    """Get top performing campaigns by leads.
+
+    Explicitly pass None for the Query-defaulted args on `get_campaigns` — calling
+    a FastAPI handler function directly bypasses dep resolution, so defaults stay
+    as `Query(...)` sentinels and blow up downstream (e.g. strptime on Query).
+    """
+    campaigns = await get_campaigns(
+        days=days,
+        start_date=None,
+        end_date=None,
+        account_id=account_id,
+        limit=None,
+        offset=0,
+        sort_by="spend",
+        db=db,
+        ctx=ctx,
+    )
     return sorted(campaigns, key=lambda c: c.leads, reverse=True)[:limit]
 
 

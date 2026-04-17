@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Search, Phone, CheckCircle, XCircle, Users, BarChart3, X, Filter, Calendar, Globe, Megaphone, UserPlus, Eye, TrendingUp } from 'lucide-react'
+import { Search, Phone, CheckCircle, XCircle, Users, BarChart3, X, Filter, Calendar, Globe, Megaphone, UserPlus, Eye, TrendingUp, Download, LayoutGrid, List, GripVertical } from 'lucide-react'
+import { DndContext, DragOverlay, closestCenter, PointerSensor, useSensor, useSensors, useDroppable, type DragStartEvent, type DragEndEvent } from '@dnd-kit/core'
+import { useDraggable } from '@dnd-kit/core'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
@@ -12,11 +14,149 @@ import { formatNumber, formatPercent } from '../lib/utils'
 import type { LeadListItem, CRMAnalytics, LeadDetail, BulkUpdateResponse } from '../services/crmApi'
 import type { MetaLead, MetaLeadsStats } from '../services/powerDialerLeadsApi'
 
+// =============================================================================
+// Helpers
+// =============================================================================
+
+const cleanPII = (val: string | null | undefined): string | null => {
+  if (!val) return null
+  if (val.startsWith('gAAAAA') || (val.length > 100 && /^[A-Za-z0-9+/=_-]+$/.test(val))) return null
+  return val
+}
+
+// =============================================================================
+// Kanban DnD Components
+// =============================================================================
+
+const KANBAN_STATUS_COLORS: Record<string, string> = {
+  new: 'border-blue-500/40 bg-blue-500/5',
+  contacted: 'border-amber-500/40 bg-amber-500/5',
+  vob: 'border-purple-500/40 bg-purple-500/5',
+  qualified: 'border-cyan-500/40 bg-cyan-500/5',
+  admitted: 'border-green-500/40 bg-green-500/5',
+  lost: 'border-red-500/40 bg-red-500/5',
+}
+
+const KANBAN_STATUS_DOTS: Record<string, string> = {
+  new: 'bg-blue-400',
+  contacted: 'bg-amber-400',
+  vob: 'bg-purple-400',
+  qualified: 'bg-cyan-400',
+  admitted: 'bg-green-400',
+  lost: 'bg-red-400',
+}
+
+const KANBAN_DROP_HIGHLIGHT: Record<string, string> = {
+  new: 'border-blue-400 bg-blue-500/10',
+  contacted: 'border-amber-400 bg-amber-500/10',
+  vob: 'border-purple-400 bg-purple-500/10',
+  qualified: 'border-cyan-400 bg-cyan-500/10',
+  admitted: 'border-green-400 bg-green-500/10',
+  lost: 'border-red-400 bg-red-500/10',
+}
+
+function KanbanColumn({ status, leads, crmBase, navigate }: {
+  status: string
+  leads: LeadListItem[]
+  crmBase: string
+  navigate: (path: string) => void
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id: status })
+  const statusLeads = leads.filter((l) => (l.status || 'new') === status)
+
+  return (
+    <div
+      ref={setNodeRef}
+      className={`flex-shrink-0 w-72 rounded-xl border-2 flex flex-col transition-all duration-200 ${
+        isOver ? KANBAN_DROP_HIGHLIGHT[status] : KANBAN_STATUS_COLORS[status]
+      }`}
+    >
+      <div className="px-4 py-3 border-b border-gray-700/30 flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <div className={`w-2.5 h-2.5 rounded-full ${KANBAN_STATUS_DOTS[status]}`} />
+          <span className="text-sm font-semibold text-white capitalize">{status === 'vob' ? 'VOB' : status}</span>
+        </div>
+        <span className="text-xs text-gray-500 bg-gray-800 px-2 py-0.5 rounded-full">{statusLeads.length}</span>
+      </div>
+
+      <div className="p-2 space-y-2 flex-1 overflow-y-auto max-h-[65vh]">
+        {statusLeads.length === 0 && (
+          <div className={`text-center py-8 text-xs ${isOver ? 'text-white' : 'text-gray-600'}`}>
+            {isOver ? 'Drop here' : 'No leads'}
+          </div>
+        )}
+        {statusLeads.slice(0, 50).map((lead) => (
+          <KanbanCard key={lead.id} lead={lead} crmBase={crmBase} navigate={navigate} />
+        ))}
+        {statusLeads.length > 50 && (
+          <div className="text-center py-2 text-xs text-gray-500">+{statusLeads.length - 50} more</div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function KanbanCard({ lead, crmBase, navigate }: {
+  lead: LeadListItem
+  crmBase: string
+  navigate: (path: string) => void
+}) {
+  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
+    id: lead.id,
+  })
+
+  const style = transform ? {
+    transform: `translate(${transform.x}px, ${transform.y}px)`,
+  } : undefined
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      className={`p-3 rounded-lg border border-gray-700/50 bg-gray-800/60 hover:bg-gray-800 hover:border-cyan-500/30 cursor-grab active:cursor-grabbing transition-all group ${
+        isDragging ? 'opacity-30' : ''
+      }`}
+      {...listeners}
+      {...attributes}
+    >
+      <div className="flex items-center justify-between mb-1.5">
+        <span
+          className="text-xs font-medium text-white truncate max-w-[160px] cursor-pointer hover:text-cyan-400"
+          onClick={(e) => { e.stopPropagation(); navigate(`${crmBase}/leads/${lead.id}`) }}
+        >
+          {cleanPII(lead.contact_name) || lead.lead_id || `Lead #${lead.id}`}
+        </span>
+        <GripVertical className="w-3 h-3 text-gray-600 group-hover:text-gray-400" />
+      </div>
+      {lead.campaign_name && (
+        <p className="text-xs text-gray-500 truncate mb-1">{lead.campaign_name}</p>
+      )}
+      <div className="flex items-center justify-between">
+        <span className="text-xs text-gray-600">
+          {lead.lead_created_at ? new Date(lead.lead_created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''}
+        </span>
+        <div className="flex items-center gap-1">
+          {lead.vob_verified && <CheckCircle className="w-3 h-3 text-green-400" />}
+          {lead.contact_phone && <Phone className="w-3 h-3 text-gray-500" />}
+        </div>
+      </div>
+      {lead.facility_name && (
+        <span className="inline-block mt-1.5 text-[10px] px-1.5 py-0.5 rounded bg-gray-700/50 text-gray-400 truncate max-w-full">{lead.facility_name}</span>
+      )}
+    </div>
+  )
+}
+
+// =============================================================================
+
 export const CRM = () => {
   const navigate = useNavigate()
+  const isSaaS = localStorage.getItem('is_saas_user') === 'true'
+  const crmBase = isSaaS ? '/saas/crm' : '/crm'
 
   // Tab state
   const [activeTab, setActiveTab] = useState<'google' | 'meta'>('google')
+  const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list')
 
   // Google Ads Leads state
   const [leads, setLeads] = useState<LeadListItem[]>([])
@@ -55,6 +195,39 @@ export const CRM = () => {
   const [selectedLeadIds, setSelectedLeadIds] = useState<Set<number>>(new Set())
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [showBulkEditModal, setShowBulkEditModal] = useState(false)
+
+  // Kanban drag-and-drop
+  const [draggedLead, setDraggedLead] = useState<LeadListItem | null>(null)
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } })
+  )
+
+  const handleDragStart = (event: DragStartEvent) => {
+    const lead = leads.find(l => l.id === Number(event.active.id))
+    if (lead) setDraggedLead(lead)
+  }
+
+  const handleDragEnd = async (event: DragEndEvent) => {
+    setDraggedLead(null)
+    const { active, over } = event
+    if (!over) return
+
+    const leadId = Number(active.id)
+    const newStatus = String(over.id)
+    const lead = leads.find(l => l.id === leadId)
+    if (!lead || (lead.status || 'new') === newStatus) return
+
+    // Optimistic update
+    setLeads(prev => prev.map(l => l.id === leadId ? { ...l, status: newStatus } : l))
+
+    try {
+      await crmApi.updateLeadStatus(leadId, { status: newStatus })
+    } catch (err) {
+      console.error('Failed to update lead status:', err)
+      // Revert on failure
+      setLeads(prev => prev.map(l => l.id === leadId ? { ...l, status: lead.status } : l))
+    }
+  }
 
 
   const pageSize = 50
@@ -323,6 +496,55 @@ export const CRM = () => {
     }
   }, [selectedLeadIds])
 
+  const handleExportCSV = useCallback(async () => {
+    try {
+      // Fetch up to 10k leads with current filters
+      const response = await crmApi.getLeads({
+        page: 1,
+        page_size: 10000,
+        status: statusFilter || undefined,
+        campaign_id: campaignFilter,
+        search: searchQuery || undefined,
+      } as any)
+      const rows = response.leads
+
+      if (!rows.length) {
+        alert('No leads to export')
+        return
+      }
+
+      const headers = ['ID', 'Lead ID', 'Status', 'Campaign', 'Source', 'Contact Name', 'Contact Phone', 'VOB Verified', 'Admitted', 'Disposition', 'Facility', 'Created At']
+      const csvRows = [
+        headers.join(','),
+        ...rows.map((l: any) => [
+          l.id,
+          `"${(l.lead_id || '').replace(/"/g, '""')}"`,
+          l.status || '',
+          `"${(l.campaign_name || '').replace(/"/g, '""')}"`,
+          l.lead_source || '',
+          `"${(l.contact_name || '').replace(/"/g, '""')}"`,
+          `"${(l.contact_phone || '').replace(/"/g, '""')}"`,
+          l.vob_verified ? 'Yes' : 'No',
+          l.admitted ? 'Yes' : 'No',
+          l.disposition || '',
+          `"${(l.facility_name || '').replace(/"/g, '""')}"`,
+          l.lead_created_at || '',
+        ].join(','))
+      ]
+
+      const blob = new Blob([csvRows.join('\n')], { type: 'text/csv' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `crm-leads-export-${new Date().toISOString().split('T')[0]}.csv`
+      a.click()
+      URL.revokeObjectURL(url)
+    } catch (err) {
+      console.error('Export failed:', err)
+      alert('Failed to export leads')
+    }
+  }, [statusFilter, campaignFilter, searchQuery])
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950">
       {/* Header */}
@@ -334,7 +556,7 @@ export const CRM = () => {
             <div className="flex items-center gap-4">
               <div
                 className="relative group cursor-pointer"
-                onClick={() => navigate('/home')}
+                onClick={() => navigate(isSaaS ? '/saas/dashboard' : '/home')}
               >
                 <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300"></div>
                 <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-11 w-11 object-contain" />
@@ -347,20 +569,26 @@ export const CRM = () => {
               </div>
             </div>
             <div className="flex items-center gap-2">
-              {activeTab === 'google' && (
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={() => setShowCreateModal(true)}
-                >
-                  <UserPlus className="w-4 h-4 mr-2" />
-                  Create Lead
-                </Button>
-              )}
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => setShowCreateModal(true)}
+              >
+                <UserPlus className="w-4 h-4 mr-2" />
+                Create Lead
+              </Button>
               <Button
                 variant="secondary"
                 size="sm"
-                onClick={() => navigate('/crm/dashboard')}
+                onClick={handleExportCSV}
+              >
+                <Download className="w-4 h-4 mr-2" />
+                Export CSV
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => navigate(`${crmBase}/dashboard`)}
               >
                 <BarChart3 className="w-4 h-4 mr-2" />
                 Dashboard & Analytics
@@ -368,7 +596,7 @@ export const CRM = () => {
               <Button
                 variant="secondary"
                 size="sm"
-                onClick={() => navigate('/crm/call-notes-analytics')}
+                onClick={() => navigate(`${crmBase}/call-notes-analytics`)}
               >
                 <TrendingUp className="w-4 h-4 mr-2" />
                 Call Notes Analytics
@@ -420,6 +648,32 @@ export const CRM = () => {
             </button>
           </div>
         </div>
+
+        {/* View Toggle */}
+        {activeTab === 'google' && (
+          <div className="flex justify-end mb-4">
+            <div className="inline-flex rounded-lg border border-gray-700 bg-gray-800/50 p-0.5">
+              <button
+                onClick={() => setViewMode('list')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all ${
+                  viewMode === 'list' ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40' : 'text-gray-400 hover:text-white'
+                }`}
+              >
+                <List className="w-3.5 h-3.5" />
+                List
+              </button>
+              <button
+                onClick={() => setViewMode('kanban')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all ${
+                  viewMode === 'kanban' ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40' : 'text-gray-400 hover:text-white'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                Pipeline
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Google Ads Content */}
         {activeTab === 'google' && (
@@ -721,8 +975,37 @@ export const CRM = () => {
           </div>
         )}
 
+        {/* Pipeline / Kanban View with Drag-and-Drop */}
+        {viewMode === 'kanban' && activeTab === 'google' && !isLoading && leads.length > 0 && (
+          <div className="mb-6">
+            <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
+              <div className="flex gap-3 overflow-x-auto pb-4" style={{ minHeight: '70vh' }}>
+                {['new', 'contacted', 'vob', 'qualified', 'admitted', 'lost'].map((status) => (
+                  <KanbanColumn key={status} status={status} leads={leads} crmBase={crmBase} navigate={navigate} />
+                ))}
+              </div>
+
+              <DragOverlay>
+                {draggedLead && (
+                  <div className="p-3 rounded-lg border border-cyan-500/50 bg-gray-800 shadow-2xl shadow-cyan-500/20 w-72 opacity-90">
+                    <div className="flex items-center justify-between mb-1.5">
+                      <span className="text-xs font-medium text-white truncate max-w-[160px]">
+                        {cleanPII(draggedLead.contact_name) || draggedLead.lead_id || `Lead #${draggedLead.id}`}
+                      </span>
+                      <GripVertical className="w-3 h-3 text-cyan-400" />
+                    </div>
+                    {draggedLead.campaign_name && (
+                      <p className="text-xs text-gray-400 truncate">{draggedLead.campaign_name}</p>
+                    )}
+                  </div>
+                )}
+              </DragOverlay>
+            </DndContext>
+          </div>
+        )}
+
         {/* Leads Table */}
-        {!isLoading && leads.length > 0 && (
+        {viewMode === 'list' && !isLoading && leads.length > 0 && (
           <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 shadow-lg overflow-hidden">
             {/* Table Header */}
             <div className="px-6 py-4 border-b border-navy-500/30 bg-gradient-to-r from-navy-800/50 to-navy-700/50">
@@ -799,23 +1082,23 @@ export const CRM = () => {
                             className="h-4 w-4 rounded border-gray-500 text-cyan-500 focus:ring-cyan-500 cursor-pointer"
                           />
                         </td>
-                        <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`/crm/leads/${lead.id}`)}>
+                        <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
                           <span className="text-sm font-semibold text-white group-hover:text-cyan-300 transition-colors">
                             {lead.lead_id}
                           </span>
                         </td>
-                        <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`/crm/leads/${lead.id}`)}>
+                        <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
                           <span className="text-sm text-gray-300">{lead.campaign_name || '-'}</span>
                         </td>
-                        <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`/crm/leads/${lead.id}`)}>
+                        <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
                           <span className={`inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-medium border ${statusStyle.bg} ${statusStyle.text} ${statusStyle.border}`}>
                             {lead.status || 'Unknown'}
                           </span>
                         </td>
-                        <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`/crm/leads/${lead.id}`)}>
+                        <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
                           <span className="text-sm text-gray-300">{lead.lead_source || '-'}</span>
                         </td>
-                        <td className="px-6 py-4 text-center cursor-pointer" onClick={() => navigate(`/crm/leads/${lead.id}`)}>
+                        <td className="px-6 py-4 text-center cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
                           {lead.vob_verified ? (
                             <div className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-green-500/20 border border-green-500/30">
                               <CheckCircle className="w-4 h-4 text-green-400" />
@@ -826,7 +1109,7 @@ export const CRM = () => {
                             </div>
                           )}
                         </td>
-                        <td className="px-6 py-4 text-center cursor-pointer" onClick={() => navigate(`/crm/leads/${lead.id}`)}>
+                        <td className="px-6 py-4 text-center cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
                           {lead.admitted ? (
                             <div className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-green-500/20 border border-green-500/30">
                               <CheckCircle className="w-4 h-4 text-green-400" />
@@ -837,7 +1120,7 @@ export const CRM = () => {
                             </div>
                           )}
                         </td>
-                        <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`/crm/leads/${lead.id}`)}>
+                        <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
                           <span className="text-sm text-gray-400">
                             {lead.lead_created_at ? new Date(lead.lead_created_at).toLocaleDateString() : '-'}
                           </span>
@@ -1247,7 +1530,7 @@ export const CRM = () => {
                           >
                             <td className="px-6 py-4">
                               <button
-                                onClick={() => navigate(`/crm/meta-leads/${lead.id}`)}
+                                onClick={() => navigate(`${crmBase}/meta-leads/${lead.id}`)}
                                 className="text-sm font-semibold text-white group-hover:text-purple-300 transition-colors hover:underline text-left"
                               >
                                 {lead.full_name || 'Unknown'}
@@ -1274,7 +1557,7 @@ export const CRM = () => {
                             </td>
                             <td className="px-6 py-4 text-center">
                               <button
-                                onClick={() => navigate(`/crm/meta-leads/${lead.id}`)}
+                                onClick={() => navigate(`${crmBase}/meta-leads/${lead.id}`)}
                                 className="p-2 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-400 rounded-lg transition-colors"
                                 title="View Lead Details"
                               >

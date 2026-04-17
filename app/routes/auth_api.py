@@ -344,8 +344,9 @@ async def login(
                         )
 
             # Check if account is locked (progressive lockout)
-            is_locked, seconds_remaining = SecurityService.is_account_locked(user.id)
+            is_locked, lock_info = SecurityService.is_account_locked(user.id)
             if is_locked:
+                seconds_remaining = lock_info.get("seconds_remaining", 60) if isinstance(lock_info, dict) else (lock_info or 60)
                 minutes = max(1, seconds_remaining // 60)
                 logger.warning(f"Login attempt for locked account: user_id={user.id} ({seconds_remaining}s remaining)")
                 raise HTTPException(
@@ -354,13 +355,9 @@ async def login(
                     headers={"Retry-After": str(seconds_remaining)},
                 )
 
-            # Verify password (SaaS users use SHA-256 pre-hash + bcrypt)
-            if user_type == 'saas':
-                password_valid = verify_saas_password(credentials.password, user.hashed_password)
-            else:
-                password_valid = verify_password(credentials.password, user.hashed_password)
-
-            if not password_valid:
+            # Verify password (SaaS users use SHA-256 pre-hash + bcrypt; internal use raw bcrypt)
+            _verify = verify_saas_password if user_type == 'saas' else verify_password
+            if not _verify(credentials.password, user.hashed_password):
                 logger.warning(f"Password verification failed for user_id={user.id}")
                 detail = _handle_failed_login(
                     db, ip_address, credentials.email, user_agent,
@@ -369,8 +366,9 @@ async def login(
                 )
 
                 # Check if this failure triggered a lockout
-                is_locked, seconds_remaining = SecurityService.is_account_locked(user.id)
+                is_locked, lock_info = SecurityService.is_account_locked(user.id)
                 if is_locked:
+                    seconds_remaining = lock_info.get("seconds_remaining", 60) if isinstance(lock_info, dict) else (lock_info or 60)
                     # Send lockout notification email
                     try:
                         email_service.send_account_lockout_email(

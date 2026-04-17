@@ -166,7 +166,7 @@ class StateBreakdownEntry(BaseModel):
 # =============================================================================
 
 # Outcomes that indicate the call was picked up (for dead air detection)
-ANSWERED_OUTCOMES = ('transferred', 'completed', 'answered')
+ANSWERED_OUTCOMES = ('transferred', 'completed', 'answered', 'external_transfer')
 # Minimum talk_time in seconds to count as a real connection (not dead air)
 MIN_TALK_SECONDS = 5
 
@@ -260,7 +260,7 @@ async def get_report_summary(
     row = db.query(
         func.count(DCA.id).label('total_calls'),
         func.sum(case((DCA.outcome.in_(ANSWERED_OUTCOMES), 1), else_=0)).label('calls_answered'),
-        func.sum(case((DCA.outcome == 'transferred', 1), else_=0)).label('calls_transferred'),
+        func.sum(case((DCA.outcome.in_(('transferred', 'external_transfer')), 1), else_=0)).label('calls_transferred'),
         func.sum(case((DCA.outcome == 'completed', 1), else_=0)).label('calls_completed'),
         func.sum(_is_connected_case()).label('truly_connected'),
         func.sum(_is_dead_air_case()).label('dead_air'),
@@ -371,7 +371,7 @@ async def get_daily_trends(
         func.sum(case((DCA.outcome == 'voicemail', 1), else_=0)).label('voicemails'),
         func.sum(case((DCA.outcome == 'screening_detected', 1), else_=0)).label('screening'),
         func.sum(case((DCA.outcome == 'busy', 1), else_=0)).label('busy'),
-        func.sum(case((DCA.outcome == 'transferred', 1), else_=0)).label('transfers'),
+        func.sum(case((DCA.outcome.in_(('transferred', 'external_transfer')), 1), else_=0)).label('transfers'),
         func.avg(case((DCA.talk_time > 0, DCA.talk_time), else_=None)).label('avg_talk'),
         func.count(func.distinct(DCA.rep_id)).label('active_reps'),
     ).filter(*filters).group_by(day_col).order_by(day_col).all()
@@ -412,7 +412,7 @@ async def get_rep_leaderboard(
         func.sum(case((DCA.outcome.in_(ANSWERED_OUTCOMES), 1), else_=0)).label('answered'),
         func.sum(_is_connected_case()).label('connected'),
         func.sum(_is_dead_air_case()).label('dead_air'),
-        func.sum(case((DCA.outcome == 'transferred', 1), else_=0)).label('transfers'),
+        func.sum(case((DCA.outcome.in_(('transferred', 'external_transfer')), 1), else_=0)).label('transfers'),
         func.sum(case((DCA.outcome == 'no_answer', 1), else_=0)).label('no_answers'),
         func.sum(case((DCA.outcome == 'voicemail', 1), else_=0)).label('voicemails'),
         func.sum(case((DCA.outcome == 'screening_detected', 1), else_=0)).label('screening'),
@@ -515,7 +515,7 @@ async def get_facility_breakdown(
     call_rows = db.query(
         DCA.facility_name,
         func.count(DCA.id).label('total_calls'),
-        func.sum(case((DCA.outcome == 'transferred', 1), else_=0)).label('transfers'),
+        func.sum(case((DCA.outcome.in_(('transferred', 'external_transfer')), 1), else_=0)).label('transfers'),
     ).filter(
         *filters,
         DCA.facility_name != None,

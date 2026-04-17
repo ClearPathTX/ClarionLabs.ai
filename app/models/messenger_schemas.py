@@ -5,13 +5,21 @@ Schemas for two-way messaging conversations with leads via Mac Mini iMessage fle
 """
 from datetime import datetime
 from typing import Optional, List
-from pydantic import BaseModel, ConfigDict, Field
+from loguru import logger
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 # Message schemas
 class MessageBase(BaseModel):
-    content: str = Field(..., min_length=1)
+    content: str = Field(default="", max_length=5000)
     media_url: Optional[str] = Field(None, max_length=500)
+
+    @model_validator(mode="after")
+    def require_content_or_media(self):
+        """At least one of content or media_url must be provided."""
+        if not self.content.strip() and not self.media_url:
+            raise ValueError("Message must have content or an image attachment")
+        return self
 
 
 class MessageCreate(MessageBase):
@@ -36,12 +44,30 @@ class MessageResponse(BaseModel):
     from_phone: Optional[str] = None
     to_phone: Optional[str] = None
     sent_by_user_id: Optional[int] = None
+    sent_by_user_name: Optional[str] = None
     is_read: bool = False
     read_at: Optional[datetime] = None
     created_at: datetime
     sent_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+    @model_validator(mode="after")
+    def resolve_s3_media_url(self):
+        """Convert s3: prefixed keys to fresh presigned URLs on serialization."""
+        if self.media_url and self.media_url.startswith("s3:"):
+            try:
+                from app.services.s3_meta_media import resolve_media_url
+                resolved = resolve_media_url(self.media_url)
+                if resolved:
+                    self.media_url = resolved
+                else:
+                    logger.warning(f"S3 presigned URL generation returned None for {self.media_url}")
+                    self.media_url = None
+            except Exception as e:
+                logger.warning(f"Failed to resolve S3 media URL {self.media_url}: {e}")
+                self.media_url = None
+        return self
 
 
 class MessageListResponse(BaseModel):
@@ -85,6 +111,7 @@ class ConversationSummary(BaseModel):
     unread_count: int = 0
     total_messages: int = 0
     conversation_status: str = "new"  # "new" | "replied" | "no_reply"
+    last_outbound_by: Optional[str] = None  # Name of rep who sent last outbound message
 
 
 class ConversationListResponse(BaseModel):

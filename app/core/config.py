@@ -352,6 +352,7 @@ class Settings(BaseSettings):
     # Twilio API credentials (HIPAA-eligible account required)
     TWILIO_ACCOUNT_SID: Optional[str] = os.getenv("TWILIO_ACCOUNT_SID")
     TWILIO_AUTH_TOKEN: Optional[str] = os.getenv("TWILIO_AUTH_TOKEN")
+    TWILIO_SMS_FROM_NUMBER: Optional[str] = os.getenv("TWILIO_SMS_FROM_NUMBER")
 
     # Twilio webhook configuration
     # Base URL for Twilio webhooks (must be publicly accessible)
@@ -386,6 +387,16 @@ class Settings(BaseSettings):
     CTM_SECRET_KEY: Optional[str] = os.getenv("CTM_SECRET_KEY")
     CTM_ACCOUNT_ID: Optional[str] = os.getenv("CALL_TRACKING_METRICS_ACCOUNT_ID")
     CTM_API_BASE_URL: str = os.getenv("CTM_API_BASE_URL", "https://api.calltrackingmetrics.com")
+
+    # ==========================================================================
+    # STANDALONE DIALER MODE — Twilio Voice SDK (browser-based calling)
+    # When DIALER_MODE="standalone", answered calls bridge directly to the rep's
+    # browser via <Dial><Client> instead of transferring to CTM.
+    # ==========================================================================
+    TWILIO_API_KEY: Optional[str] = os.getenv("TWILIO_API_KEY")
+    TWILIO_API_SECRET: Optional[str] = os.getenv("TWILIO_API_SECRET")
+    TWILIO_TWIML_APP_SID: Optional[str] = os.getenv("TWILIO_TWIML_APP_SID")
+    DIALER_MODE: str = os.getenv("DIALER_MODE", "ctm")  # "ctm" or "standalone"
 
     # ==========================================================================
     # MAC MINI IMESSAGE FLEET - iMessage/SMS Messaging for Lead Auto-Response

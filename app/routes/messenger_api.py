@@ -6,11 +6,13 @@ Provides endpoints for:
 - Getting message history
 - Sending messages to leads
 - Receiving inbound messages via webhook
+- Uploading image attachments (S3)
 """
 import logging
+import uuid
 from datetime import datetime
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks, UploadFile, File
 from sqlalchemy.orm import Session
 from sqlalchemy import func, desc, and_, or_, Integer
 from sqlalchemy.sql.expression import cast
@@ -251,8 +253,22 @@ async def get_messages(
         .all()
     )
 
+    # Resolve sender names for outbound messages
+    sender_ids = {m.sent_by_user_id for m in messages if m.sent_by_user_id}
+    sender_names = {}
+    if sender_ids:
+        users = db.query(User.id, User.full_name).filter(User.id.in_(sender_ids)).all()
+        sender_names = {u.id: u.full_name or f"Rep #{u.id}" for u in users}
+
+    msg_responses = []
+    for m in messages:
+        resp = MessageResponse.model_validate(m)
+        if m.sent_by_user_id and m.sent_by_user_id in sender_names:
+            resp.sent_by_user_name = sender_names[m.sent_by_user_id]
+        msg_responses.append(resp)
+
     return MessageListResponse(
-        messages=[MessageResponse.model_validate(m) for m in messages],
+        messages=msg_responses,
         total=total,
     )
 
@@ -282,10 +298,11 @@ async def send_message(
         lead_id=lead_id,
         organization_id=ctx.org_id,
         direction='outbound',
-        content=message.content,
+        content=message.content.strip(),
         media_url=message.media_url,
         status='pending',
         to_phone=lead.phone_number,
+        sent_by_user_id=ctx.user.id,
         created_at=datetime.utcnow(),
     )
     db.add(db_message)
@@ -401,7 +418,8 @@ async def mark_messages_read(
 async def list_leads_for_messaging(
     facility_name: Optional[str] = Query(None, description="Filter by facility"),
     search: Optional[str] = Query(None, description="Search by name or phone"),
-    filter_type: Optional[str] = Query(None, description="Filter: replied, new, no_reply"),
+    filter_type: Optional[str] = Query(None, description="Filter: replied, new, no_reply, mine"),
+    sort_stable: bool = Query(False, description="Use stable sort (no reshuffle on read)"),
     skip: int = Query(0, ge=0),
     limit: int = Query(200, ge=1, le=1000),
     ctx: TenantContext = Depends(get_tenant_context),
@@ -415,6 +433,7 @@ async def list_leads_for_messaging(
     - new: Leads we haven't messaged yet (no messages)
     - replied: Leads that have replied (has inbound messages)
     - no_reply: Leads we messaged but haven't replied (has outbound only)
+    - mine: Leads where the current user has sent messages
     """
     from sqlalchemy import text
 
@@ -431,15 +450,45 @@ async def list_leads_for_messaging(
         params["facility_name"] = facility_name
 
     if search:
-        where_clauses.append("(full_name ILIKE :search OR phone_number ILIKE :search)")
-        where_clauses_p.append("(p.full_name ILIKE :search OR p.phone_number ILIKE :search)")
-        params["search"] = f"%{search}%"
+        from app.core.pii_encryption import compute_pii_hash
+        digits_only = ''.join(filter(str.isdigit, search))
+        if len(digits_only) >= 7:
+            # Phone search: use hash for exact matching on encrypted column
+            phone_formats = [digits_only]
+            if len(digits_only) == 10:
+                phone_formats.append('+1' + digits_only)
+            elif len(digits_only) == 11 and digits_only.startswith('1'):
+                phone_formats.append('+' + digits_only)
+            hash_conditions = []
+            for i, fmt in enumerate(phone_formats):
+                param_key = f"phone_hash_{i}"
+                hash_conditions.append(f"phone_number_hash = :{param_key}")
+                params[param_key] = compute_pii_hash(fmt, "phone")
+            hash_sql = "(" + " OR ".join(hash_conditions) + ")"
+            where_clauses.append(hash_sql)
+            where_clauses_p.append(hash_sql.replace("phone_number_hash", "p.phone_number_hash"))
+        else:
+            # Name search: decrypt-and-filter (PII is encrypted in DB)
+            org_leads = db.query(PowerDialerLead).filter(
+                PowerDialerLead.organization_id == org_id
+            ).all()
+            search_lower = search.strip().lower()
+            matching_ids = [
+                l.id for l in org_leads
+                if l.full_name and search_lower in l.full_name.lower()
+            ]
+            if matching_ids:
+                where_clauses.append("id = ANY(:search_ids)")
+                where_clauses_p.append("p.id = ANY(:search_ids)")
+                params["search_ids"] = matching_ids
+            else:
+                return ConversationListResponse(conversations=[], total=0)
 
     # For filter_type, we need to first get lead IDs from message stats
     lead_ids_to_include = None
     lead_ids_to_exclude = None
 
-    if filter_type in ("replied", "no_reply", "new"):
+    if filter_type in ("replied", "no_reply", "new", "mine"):
         # Get last message direction per lead (single source of truth for status)
         last_msg_stats = db.execute(text("""
             SELECT lm.lead_id, lm.direction AS last_direction
@@ -469,6 +518,14 @@ async def list_leads_for_messaging(
             lead_ids_to_include = leads_last_inbound
         elif filter_type == "no_reply":
             lead_ids_to_include = leads_last_outbound
+        elif filter_type == "mine":
+            # Leads where the current user has sent at least one message
+            my_leads = db.execute(text("""
+                SELECT DISTINCT lead_id FROM lead_messages
+                WHERE organization_id = :filter_org_id
+                AND sent_by_user_id = :current_user_id
+            """), {"filter_org_id": org_id, "current_user_id": ctx.user.id}).fetchall()
+            lead_ids_to_include = {row.lead_id for row in my_leads}
 
     # Build the final query with ID filtering
     if lead_ids_to_include is not None:
@@ -503,6 +560,12 @@ async def list_leads_for_messaging(
     elif filter_type == "new":
         # Uncontacted leads: newest first
         order_sql = "ORDER BY COALESCE(p.created_time, p.created_at) DESC"
+    elif filter_type == "mine":
+        # My conversations: most recently active first
+        order_sql = "ORDER BY COALESCE(m.last_msg_at, p.created_time, p.created_at) DESC"
+    elif sort_stable:
+        # Stable sort for polling: no reshuffle when messages are read
+        order_sql = "ORDER BY COALESCE(m.last_msg_at, p.created_time, p.created_at) DESC"
     else:
         # "all": unread replies first, then most recent activity
         order_sql = "ORDER BY COALESCE(m.unread, 0) DESC, COALESCE(m.last_msg_at, p.created_time, p.created_at) DESC"
@@ -578,6 +641,13 @@ async def list_leads_for_messaging(
         )
         last_messages_map = {msg.lead_id: msg for msg in latest_messages}
 
+    # Resolve sender names for last messages
+    sender_ids = {msg.sent_by_user_id for msg in last_messages_map.values() if msg.sent_by_user_id}
+    sender_names = {}
+    if sender_ids:
+        users = db.query(User.id, User.full_name).filter(User.id.in_(sender_ids)).all()
+        sender_names = {u.id: u.full_name or f"Rep #{u.id}" for u in users}
+
     # Build response
     conversations = []
     for row in leads_result:
@@ -592,6 +662,18 @@ async def list_leads_for_messaging(
             conv_status = "replied"
         else:
             conv_status = "no_reply"
+
+        # Resolve who sent the last outbound message
+        last_outbound_by = None
+        if last_msg and last_msg.direction == 'outbound' and last_msg.sent_by_user_id:
+            last_outbound_by = sender_names.get(last_msg.sent_by_user_id)
+
+        # Build last message response with sender name
+        last_msg_resp = None
+        if last_msg:
+            last_msg_resp = MessageResponse.model_validate(last_msg)
+            if last_msg.sent_by_user_id and last_msg.sent_by_user_id in sender_names:
+                last_msg_resp.sent_by_user_name = sender_names[last_msg.sent_by_user_id]
 
         conv = ConversationSummary(
             lead=ConversationLead(
@@ -615,11 +697,12 @@ async def list_leads_for_messaging(
                 last_call_at=row[17],
                 created_time=row[18],
             ),
-            last_message=MessageResponse.model_validate(last_msg) if last_msg else None,
+            last_message=last_msg_resp,
             last_message_at=stats['last_msg_at'],
             unread_count=stats['unread'],
             total_messages=stats['total'],
             conversation_status=conv_status,
+            last_outbound_by=last_outbound_by,
         )
         conversations.append(conv)
 
@@ -629,7 +712,7 @@ async def list_leads_for_messaging(
 @router.post("/send-direct")
 async def send_direct_message(
     phone_number: str = Query(..., description="Phone number to send to"),
-    content: str = Query(..., description="Message content"),
+    content: Optional[str] = Query("", description="Message content"),
     media_url: Optional[str] = Query(None, description="Optional media URL"),
     facility_name: Optional[str] = Query("Test", description="Facility name for the lead"),
     full_name: Optional[str] = Query("Test Contact", description="Full name for the lead"),
@@ -642,6 +725,10 @@ async def send_direct_message(
     """
     import re
     import traceback
+
+    content_clean = (content or "").strip()
+    if not content_clean and not media_url:
+        raise HTTPException(status_code=400, detail="Message must have content or a media attachment")
 
     try:
         # Normalize phone
@@ -689,10 +776,11 @@ async def send_direct_message(
             lead_id=lead.id,
             organization_id=ctx.org_id,
             direction='outbound',
-            content=content,
+            content=content_clean,
             media_url=media_url,
             status='pending',
             to_phone=phone_clean,
+            sent_by_user_id=ctx.user.id,
             created_at=datetime.utcnow(),
         )
         db.add(db_message)
@@ -746,5 +834,84 @@ async def send_direct_message(
         error_trace = traceback.format_exc()
         logger.error(f"send-direct error: {e}\n{error_trace}")
         raise HTTPException(status_code=500, detail=f"Error: {str(e)}")
+
+
+ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp", "image/heic"}
+MAX_IMAGE_SIZE = 10 * 1024 * 1024  # 10 MB
+
+S3_SMS_MEDIA_PREFIX = "sms-media"
+
+
+@router.post("/upload-image")
+async def upload_image(
+    file: UploadFile = File(...),
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """
+    Upload an image for SMS/iMessage attachment.
+
+    Stores to S3 (clarion-meta-ads-media bucket) under sms-media/{org_id}/{uuid}.{ext}.
+    Returns a presigned URL the agent can download from.
+    """
+    if file.content_type not in ALLOWED_IMAGE_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file type: {file.content_type}. Allowed: {', '.join(ALLOWED_IMAGE_TYPES)}",
+        )
+
+    contents = await file.read()
+    if len(contents) > MAX_IMAGE_SIZE:
+        raise HTTPException(status_code=400, detail="Image exceeds 10 MB limit")
+
+    ext = file.filename.rsplit(".", 1)[-1].lower() if file.filename and "." in file.filename else "jpg"
+    if ext not in ("jpg", "jpeg", "png", "gif", "webp", "heic"):
+        ext = "jpg"
+    content_type = file.content_type
+
+    # Convert HEIC/HEIF to JPEG — browsers cannot display HEIC
+    if ext in ("heic", "heif") or content_type in ("image/heic", "image/heif"):
+        try:
+            from pillow_heif import register_heif_opener
+            register_heif_opener()
+            from PIL import Image
+            import io
+            img = Image.open(io.BytesIO(contents))
+            buf = io.BytesIO()
+            img.convert("RGB").save(buf, format="JPEG", quality=90)
+            contents = buf.getvalue()
+            ext = "jpg"
+            content_type = "image/jpeg"
+            logger.info(f"Converted HEIC to JPEG ({len(contents)} bytes)")
+        except Exception as e:
+            logger.warning(f"HEIC conversion failed, storing as-is: {e}")
+
+    file_key = f"{S3_SMS_MEDIA_PREFIX}/{ctx.org_id}/{uuid.uuid4().hex}.{ext}"
+
+    try:
+        from app.services.s3_meta_media import get_s3_client, S3_META_ADS_BUCKET
+
+        s3 = get_s3_client()
+        s3.put_object(
+            Bucket=S3_META_ADS_BUCKET,
+            Key=file_key,
+            Body=contents,
+            ContentType=content_type,
+        )
+
+        logger.info(f"Uploaded SMS image: {file_key} ({len(contents)} bytes)")
+
+        # Return s3: prefixed key for DB storage (never expires)
+        # The API will generate fresh presigned URLs on read
+        return {
+            "success": True,
+            "media_url": f"s3:{file_key}",
+            "s3_key": file_key,
+            "size_bytes": len(contents),
+            "content_type": content_type,
+        }
+
+    except Exception as e:
+        logger.error(f"Failed to upload image to S3: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Upload failed: {str(e)}")
 
 

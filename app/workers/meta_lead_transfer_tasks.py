@@ -111,11 +111,17 @@ def transfer_sf_leads_to_org(self, target_org_id: str, dry_run: bool = False):
             logger.debug(f"SF lead transfer: no new leads for org {target_org_id}")
             return {"transferred": 0, "skipped": 0, "total_source": 0}
 
-        # Get existing phone_hashes in target org for dedup
+        # Get existing phone_hashes and email_hashes in target org for dedup
         existing_phone_hashes = set(
             row[0] for row in db.query(OrganizationSalesforceLead.phone_hash).filter(
                 OrganizationSalesforceLead.organization_id == target_org_id,
                 OrganizationSalesforceLead.phone_hash.isnot(None),
+            ).all()
+        )
+        existing_email_hashes = set(
+            row[0] for row in db.query(OrganizationSalesforceLead.email_hash).filter(
+                OrganizationSalesforceLead.organization_id == target_org_id,
+                OrganizationSalesforceLead.email_hash.isnot(None),
             ).all()
         )
 
@@ -128,8 +134,14 @@ def transfer_sf_leads_to_org(self, target_org_id: str, dry_run: bool = False):
             batch = source_leads[i:i + BATCH_SIZE]
 
             for lead in batch:
-                # Dedup by phone_hash
+                # Dedup by phone_hash or email_hash
+                is_dup = False
                 if lead.phone_hash and lead.phone_hash in existing_phone_hashes:
+                    is_dup = True
+                elif lead.email_hash and lead.email_hash in existing_email_hashes:
+                    is_dup = True
+
+                if is_dup:
                     skipped_dup += 1
                     if lead.synced_at:
                         last_synced_at = lead.synced_at
@@ -162,9 +174,11 @@ def transfer_sf_leads_to_org(self, target_org_id: str, dry_run: bool = False):
 
                     transferred += 1
 
-                    # Add to dedup set so later leads in same batch are caught
+                    # Add to dedup sets so later leads in same batch are caught
                     if lead.phone_hash:
                         existing_phone_hashes.add(lead.phone_hash)
+                    if lead.email_hash:
+                        existing_email_hashes.add(lead.email_hash)
 
                     if lead.synced_at:
                         last_synced_at = lead.synced_at
@@ -252,6 +266,7 @@ def _copy_lead(source: OrganizationSalesforceLead, target_org_id: str) -> dict:
 
     # Override target fields
     insert_data["organization_id"] = target_org_id
+    insert_data["source_salesforce_id"] = insert_data.get("salesforce_id")  # Preserve original SF ID for audit
     insert_data["synced_at"] = datetime.now(timezone.utc)
     insert_data["sync_hash"] = None
 

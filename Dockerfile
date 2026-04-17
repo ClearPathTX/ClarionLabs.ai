@@ -4,11 +4,12 @@ FROM python:3.11-slim as builder
 # Set working directory
 WORKDIR /app
 
-# Install system dependencies
+# Install system dependencies (libheif-dev needed for pillow-heif HEIC→JPEG conversion)
 RUN apt-get update && apt-get install -y \
     gcc \
     g++ \
     libpq-dev \
+    libheif-dev \
     curl \
     libxmlsec1-dev \
     libxmlsec1-openssl \
@@ -33,7 +34,7 @@ FROM python:3.11-slim
 # Set working directory
 WORKDIR /app
 
-# Install only runtime dependencies (including fonts for Pillow text rendering and FFmpeg for video overlays)
+# Install only runtime dependencies (including fonts for Pillow text rendering, FFmpeg for video overlays, libheif for HEIC images)
 RUN apt-get update && apt-get install -y \
     libpq5 \
     curl \
@@ -42,6 +43,7 @@ RUN apt-get update && apt-get install -y \
     ffmpeg \
     libxmlsec1 \
     libxmlsec1-openssl \
+    libheif1 \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy installed packages from builder

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { List, Clock, MapPin, Calendar, BarChart3, Globe, Building, CheckCircle, XCircle, TrendingUp, Phone, Zap, Lightbulb } from 'lucide-react'
+import { List, Clock, MapPin, Calendar, BarChart3, Globe, Building, CheckCircle, XCircle, TrendingUp, Phone, Zap, Lightbulb, AlertTriangle, ListTodo, ArrowRight } from 'lucide-react'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, LineChart, Line } from 'recharts'
 import { Button } from '../components/ui/Button'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
@@ -11,10 +11,11 @@ import {
   formatPercent,
   formatDuration,
 } from '../lib/utils'
-import type { CallAnalytics, GeographicAnalytics } from '../services/crmApi'
+import type { CallAnalytics, GeographicAnalytics, TaskStats, CRMTask } from '../services/crmApi'
 
 export const CRMDashboard = () => {
   const navigate = useNavigate()
+  const crmBase = localStorage.getItem('is_saas_user') === 'true' ? '/saas/crm' : '/crm'
   const [callAnalytics, setCallAnalytics] = useState<CallAnalytics | null>(null)
   const [geoAnalytics, setGeoAnalytics] = useState<GeographicAnalytics | null>(null)
   const [ctmMetrics, setCtmMetrics] = useState<any>(null)
@@ -22,6 +23,11 @@ export const CRMDashboard = () => {
   const [dateRange, setDateRange] = useState<number>(30)
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  // Actionable dashboard widgets
+  const [taskStats, setTaskStats] = useState<TaskStats | null>(null)
+  const [overdueTasks, setOverdueTasks] = useState<CRMTask[]>([])
+  const [overview, setOverview] = useState<any>(null)
 
   useEffect(() => {
     loadDashboardData()
@@ -51,6 +57,25 @@ export const CRMDashboard = () => {
 
     // Load CTM metrics separately (non-blocking)
     loadCtmMetrics()
+
+    // Load actionable widgets (non-blocking)
+    loadActionableWidgets()
+  }
+
+  const loadActionableWidgets = async () => {
+    try {
+      const [stats, myTasks, overviewData] = await Promise.allSettled([
+        crmApi.getTaskStats(),
+        crmApi.getMyTasks({ overdueOnly: true, pageSize: 5 }),
+        crmApi.getAnalytics(),
+      ])
+
+      if (stats.status === 'fulfilled') setTaskStats(stats.value)
+      if (myTasks.status === 'fulfilled') setOverdueTasks(myTasks.value.tasks)
+      if (overviewData.status === 'fulfilled') setOverview(overviewData.value)
+    } catch {
+      // Non-critical — don't show error
+    }
   }
 
   const loadCtmMetrics = async () => {
@@ -90,7 +115,7 @@ export const CRMDashboard = () => {
               <Button
                 variant="tertiary"
                 size="sm"
-                onClick={() => navigate('/crm')}
+                onClick={() => navigate(crmBase)}
               >
                 <List className="w-4 h-4 mr-2" />
                 Back to Leads
@@ -123,6 +148,109 @@ export const CRMDashboard = () => {
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-6 py-6">
+
+        {/* Actionable Widgets Row */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+          {/* My Tasks Today */}
+          <div className="rounded-xl border border-amber-500/30 bg-gradient-to-br from-amber-500/10 to-orange-500/5 p-4">
+            <div className="flex items-center gap-2 mb-2">
+              <ListTodo className="w-4 h-4 text-amber-400" />
+              <span className="text-xs font-medium text-amber-400/80 uppercase tracking-wider">My Tasks</span>
+            </div>
+            <p className="text-3xl font-bold text-white">{taskStats?.due_today ?? '—'}</p>
+            <p className="text-xs text-gray-500 mt-1">due today &middot; {taskStats?.total_open ?? 0} open total</p>
+          </div>
+
+          {/* Overdue Tasks */}
+          <div className={`rounded-xl border p-4 ${
+            (taskStats?.overdue ?? 0) > 0
+              ? 'border-red-500/40 bg-gradient-to-br from-red-500/10 to-rose-500/5'
+              : 'border-green-500/30 bg-gradient-to-br from-green-500/10 to-emerald-500/5'
+          }`}>
+            <div className="flex items-center gap-2 mb-2">
+              <AlertTriangle className={`w-4 h-4 ${(taskStats?.overdue ?? 0) > 0 ? 'text-red-400' : 'text-green-400'}`} />
+              <span className={`text-xs font-medium uppercase tracking-wider ${(taskStats?.overdue ?? 0) > 0 ? 'text-red-400/80' : 'text-green-400/80'}`}>Overdue</span>
+            </div>
+            <p className={`text-3xl font-bold ${(taskStats?.overdue ?? 0) > 0 ? 'text-red-400' : 'text-green-400'}`}>
+              {taskStats?.overdue ?? '—'}
+            </p>
+            <p className="text-xs text-gray-500 mt-1">{taskStats?.due_this_week ?? 0} due this week</p>
+          </div>
+
+          {/* Pipeline Summary */}
+          <div className="rounded-xl border border-cyan-500/30 bg-gradient-to-br from-cyan-500/10 to-blue-500/5 p-4">
+            <div className="flex items-center gap-2 mb-2">
+              <TrendingUp className="w-4 h-4 text-cyan-400" />
+              <span className="text-xs font-medium text-cyan-400/80 uppercase tracking-wider">Pipeline</span>
+            </div>
+            <p className="text-3xl font-bold text-white">{overview?.total_leads ?? '—'}</p>
+            <p className="text-xs text-gray-500 mt-1">
+              {overview?.vob_verified_count ?? 0} VOB &middot; {overview?.admitted_count ?? 0} admitted
+            </p>
+          </div>
+
+          {/* Conversion Rate */}
+          <div className="rounded-xl border border-purple-500/30 bg-gradient-to-br from-purple-500/10 to-indigo-500/5 p-4">
+            <div className="flex items-center gap-2 mb-2">
+              <CheckCircle className="w-4 h-4 text-purple-400" />
+              <span className="text-xs font-medium text-purple-400/80 uppercase tracking-wider">Admit Rate</span>
+            </div>
+            <p className="text-3xl font-bold text-white">
+              {overview?.admission_rate != null ? `${(overview.admission_rate * 100).toFixed(1)}%` : '—'}
+            </p>
+            <p className="text-xs text-gray-500 mt-1">
+              VOB rate: {overview?.vob_rate != null ? `${(overview.vob_rate * 100).toFixed(1)}%` : '—'}
+            </p>
+          </div>
+        </div>
+
+        {/* Overdue Tasks List (if any) */}
+        {overdueTasks.length > 0 && (
+          <div className="mb-6 rounded-xl border border-red-500/30 bg-red-500/5 p-4">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-semibold text-red-400 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4" />
+                Overdue Tasks
+              </h3>
+              <button
+                onClick={() => navigate(crmBase)}
+                className="text-xs text-gray-400 hover:text-white flex items-center gap-1"
+              >
+                View all <ArrowRight className="w-3 h-3" />
+              </button>
+            </div>
+            <div className="space-y-2">
+              {overdueTasks.map((task) => (
+                <div key={task.id} className="flex items-center justify-between p-2 rounded-lg bg-gray-800/50 border border-gray-700/30">
+                  <div className="flex-1 min-w-0">
+                    <span className="text-sm text-white">{task.task_text}</span>
+                    {task.lead_name && (
+                      <span className="ml-2 text-xs text-gray-500">
+                        &middot; {task.lead_name}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 ml-3">
+                    {task.due_date && (
+                      <span className="text-xs text-red-400">
+                        {new Date(task.due_date + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                      </span>
+                    )}
+                    {task.lead_id && (
+                      <button
+                        onClick={() => navigate(`${crmBase}/leads/${task.lead_id}`)}
+                        className="text-xs text-cyan-400 hover:text-cyan-300"
+                      >
+                        Open
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* CTM First-Call Metrics Section */}
         {ctmMetrics && (
           <div className="mb-6 rounded-2xl border-2 border-emerald-500/30 bg-gradient-to-br from-emerald-500/10 via-teal-500/5 to-navy-900/80 shadow-lg shadow-emerald-500/10 overflow-hidden">

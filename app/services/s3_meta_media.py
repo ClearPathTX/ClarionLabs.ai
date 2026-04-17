@@ -102,6 +102,40 @@ def _get_presigned_url(key: str) -> Optional[str]:
         return None
 
 
+def get_sms_media_url(s3_key: str) -> Optional[str]:
+    """
+    Generate a presigned URL for an SMS media S3 key.
+
+    Skips the head_object existence check for speed — the key was
+    written by our own upload endpoints so it should always exist.
+    """
+    try:
+        client = get_s3_client()
+        url = client.generate_presigned_url(
+            'get_object',
+            Params={'Bucket': S3_META_ADS_BUCKET, 'Key': s3_key},
+            ExpiresIn=PRESIGNED_URL_EXPIRY,
+        )
+        return url
+    except Exception as e:
+        logger.error(f"Error generating presigned URL for {s3_key}: {e}")
+        return None
+
+
+def resolve_media_url(media_url: Optional[str]) -> Optional[str]:
+    """
+    Resolve a media_url value from the database.
+
+    If it starts with 's3:' it's an S3 key — generate a fresh presigned URL.
+    Otherwise return as-is (legacy presigned URL or external URL).
+    """
+    if not media_url:
+        return None
+    if media_url.startswith("s3:"):
+        return get_sms_media_url(media_url[3:])
+    return media_url
+
+
 def list_account_media(account_id: str, media_type: str = "images") -> List[Dict]:
     """
     List all media files for an account.

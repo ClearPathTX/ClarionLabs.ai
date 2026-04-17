@@ -44,36 +44,43 @@ async def create_patient(
     """
     Create a new patient record.
     """
-    db_patient = BenPatient(
-        id=str(uuid.uuid4()),
-        organization_id=ctx.org_id,
-        lead_id=patient.lead_id,
-        first_name=patient.first_name,
-        last_name=patient.last_name,
-        date_of_birth=patient.date_of_birth,
-        gender=patient.gender,
-        ssn_last_four=patient.ssn_last_four,
-        phone=patient.phone,
-        email=patient.email,
-        address_line1=patient.address_line1,
-        address_line2=patient.address_line2,
-        city=patient.city,
-        state=patient.state,
-        zip_code=patient.zip_code,
-        # PII hash columns for searchability
-        first_name_hash=compute_pii_hash(patient.first_name, "name"),
-        last_name_hash=compute_pii_hash(patient.last_name, "name"),
-        dob_hash=compute_pii_hash(str(patient.date_of_birth), "default"),
-        phone_hash=compute_pii_hash(patient.phone, "phone") if patient.phone else None,
-        email_hash=compute_pii_hash(patient.email, "email") if patient.email else None,
-        ssn_last_four_hash=compute_pii_hash(patient.ssn_last_four, "default") if patient.ssn_last_four else None,
-    )
+    try:
+        db_patient = BenPatient(
+            id=str(uuid.uuid4()),
+            organization_id=ctx.org_id,
+            lead_id=patient.lead_id,
+            first_name=patient.first_name,
+            last_name=patient.last_name,
+            date_of_birth=patient.date_of_birth,
+            gender=patient.gender,
+            ssn_last_four=patient.ssn_last_four,
+            phone=patient.phone,
+            email=patient.email,
+            address_line1=patient.address_line1,
+            address_line2=patient.address_line2,
+            city=patient.city,
+            state=patient.state,
+            zip_code=patient.zip_code,
+            # PII hash columns for searchability
+            first_name_hash=compute_pii_hash(patient.first_name, "name"),
+            last_name_hash=compute_pii_hash(patient.last_name, "name"),
+            dob_hash=compute_pii_hash(str(patient.date_of_birth), "default"),
+            phone_hash=compute_pii_hash(patient.phone, "phone") if patient.phone else None,
+            email_hash=compute_pii_hash(patient.email, "email") if patient.email else None,
+            ssn_last_four_hash=compute_pii_hash(patient.ssn_last_four, "default") if patient.ssn_last_four else None,
+        )
 
-    db.add(db_patient)
-    log_audit(db, ctx.org_id, ctx.user.id, ACTION_CREATE, "BenPatient",
-              resource_id=db_patient.id, ip_address=get_client_ip(request))
-    db.commit()
-    db.refresh(db_patient)
+        db.add(db_patient)
+        log_audit(db, ctx.org_id, ctx.user.id, ACTION_CREATE, "BenPatient",
+                  resource_id=db_patient.id, ip_address=get_client_ip(request))
+        db.commit()
+        db.refresh(db_patient)
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Failed to create patient for org {ctx.org_id}: {e}")
+        raise HTTPException(status_code=400, detail=f"Failed to create patient: {e}")
 
     logger.info(f"Created patient: {db_patient.id} - {mask_name(db_patient.last_name)}")
 

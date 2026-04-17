@@ -38,11 +38,15 @@ import { AdminSyncDashboard } from './pages/AdminSyncDashboard'
 import { MessengerInbox } from './pages/MessengerInbox'
 import { LiveCallCoach } from './pages/LiveCallCoach'
 import { CTMDashboard } from './pages/CTMDashboard'
+import { CTMAgentProfile } from './pages/CTMAgentProfile'
 import { SynthReport } from './pages/SynthReport'
 import { CtmPhoneWidget } from './components/CtmPhoneWidget'
+import { TwilioDeviceProvider } from './contexts/TwilioDeviceContext'
 import { HelpWidget } from './components/saas/HelpWidget'
 import { MLVersioning } from './pages/MLVersioning'
 import { authApi } from './services/authApi'
+
+const DIALER_MODE = import.meta.env.VITE_DIALER_MODE || 'ctm'
 
 // SaaS Platform imports
 import { SaaSRegister } from './pages/saas/SaaSRegister'
@@ -68,11 +72,16 @@ import { AuditLog } from './pages/AuditLog'
 import { SaaSProtectedRoute } from './components/saas/SaaSProtectedRoute'
 import { SaaSAdminRoute } from './components/saas/SaaSAdminRoute'
 
-const CtmPhoneWidgetGlobal = () => {
+const PhoneWidgetGlobal = () => {
   const location = useLocation()
   if (location.pathname.startsWith('/saas/')) return null
   if (!authApi.isAuthenticated()) return null
   if (!authApi.isRep() && !authApi.isRepAdmin() && !authApi.isAdmin()) return null
+
+  if (DIALER_MODE === 'standalone') {
+    // Standalone mode uses the in-page call panel in AutoDialer.tsx instead
+    return null
+  }
   return <CtmPhoneWidget />
 }
 
@@ -113,6 +122,7 @@ const MediaGeneratorGuard = ({ children }: { children: React.ReactNode }) => {
 function App() {
   return (
     <ErrorBoundary>
+      <TwilioDeviceProvider>
       <ToastProvider>
         <BrowserRouter>
           <Routes>
@@ -161,6 +171,7 @@ function App() {
         <Route path="/media-generator" element={<ProtectedRoute><RepGuard><ErrorBoundary><MediaGenerator /></ErrorBoundary></RepGuard></ProtectedRoute>} />
         <Route path="/meta-dashboard" element={<ProtectedRoute><RepGuard><MetaDashboard /></RepGuard></ProtectedRoute>} />
         <Route path="/ctm-dashboard" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><CTMDashboard /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/ctm-dashboard/agent/:agentName" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><CTMAgentProfile /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* B.E.N. - accessible to reps (but still requires auth) */}
         <Route path="/ben" element={<ProtectedRoute><MediaGeneratorGuard><BEN /></MediaGeneratorGuard></ProtectedRoute>} />
@@ -217,7 +228,14 @@ function App() {
         <Route path="/saas/meta" element={<SaaSProtectedRoute><SaaSMetaDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/sync" element={<SaaSProtectedRoute><SaaSSyncDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/ctm-dashboard" element={<SaaSProtectedRoute><CTMDashboard /></SaaSProtectedRoute>} />
+        <Route path="/saas/ctm-dashboard/agent/:agentName" element={<SaaSProtectedRoute><CTMAgentProfile /></SaaSProtectedRoute>} />
         <Route path="/saas/synth-report" element={<SaaSProtectedRoute><SynthReport /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm" element={<SaaSProtectedRoute><CRM /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/dashboard" element={<SaaSProtectedRoute><CRMDashboard /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/call-notes-analytics" element={<SaaSProtectedRoute><CallNotesAnalytics /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/leads/:leadId" element={<SaaSProtectedRoute><LeadDetailSalesforce /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/leads/:leadId/classic" element={<SaaSProtectedRoute><LeadDetail /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/meta-leads/:leadId" element={<SaaSProtectedRoute><MetaLeadDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/team" element={<Navigate to="/saas/settings?tab=team" replace />} />
         <Route path="/saas/usage" element={<SaaSProtectedRoute><SaaSUsageDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/admin" element={<Navigate to="/saas/settings?tab=organization" replace />} />
@@ -229,11 +247,12 @@ function App() {
         {/* Fallback - redirect to login */}
         <Route path="*" element={<Navigate to="/login" replace />} />
           </Routes>
-          <CtmPhoneWidgetGlobal />
+          <PhoneWidgetGlobal />
           <HelpWidgetGlobal />
           <CookieConsentBanner />
         </BrowserRouter>
       </ToastProvider>
+      </TwilioDeviceProvider>
     </ErrorBoundary>
   )
 }

@@ -2,12 +2,22 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
 // Backend API target for dev proxy (avoids CORS issues with AWS backend)
+// Production: 'https://api.clarionlabs.ai'
+// Local Docker: 'http://localhost:8000'
 const API_TARGET = 'http://localhost:8000'
 
 const proxyConfig = {
   target: API_TARGET,
   changeOrigin: true,
-  secure: true,
+  secure: false,
+}
+
+// WebSocket proxy — needs ws: true for upgrade handling
+const wsProxyConfig = {
+  target: API_TARGET,
+  changeOrigin: true,
+  secure: false,
+  ws: true,
 }
 
 // Routes that share a prefix with SPA pages need a bypass so browser
@@ -64,6 +74,9 @@ export default defineConfig({
       '/recommendations': spaProxyConfig,
       '/ben': spaProxyConfig,
       '/auto-dialer': spaProxyConfig,
+      // WebSocket routes — must use wsProxyConfig for upgrade handling
+      '/rep': wsProxyConfig,
+      '/admin/ws': wsProxyConfig,
       '/crm': spaProxyConfig,
       '/meta': spaProxyConfig,
       '/saas': spaProxyConfig,

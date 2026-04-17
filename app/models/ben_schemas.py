@@ -393,6 +393,23 @@ class SmartVerifyResponse(BaseModel):
     # Raw discovered coverages (when method="discovery" and no eligibility check possible)
     discovered_coverages: Optional[List[Dict[str, Any]]] = None
 
+    # Per-benefit detail rows (in-network + out-of-network) so the UI can render
+    # the In-Network and Out-of-Network tabs after a Smart Verify run, the same
+    # way it does after a regular eligibility check.
+    benefits: List["BenefitDetail"] = []
+
+    # Out-of-network summary fields (mirrors EligibilityCheckResponse)
+    ind_deductible_oon_total: Optional[float] = None
+    ind_deductible_oon_remaining: Optional[float] = None
+    ind_oop_oon_max: Optional[float] = None
+    ind_oop_oon_remaining: Optional[float] = None
+    copay_oon_amount: Optional[float] = None
+    coinsurance_oon_percent: Optional[float] = None
+    mh_copay_oon: Optional[float] = None
+    mh_coinsurance_oon_percent: Optional[float] = None
+    sa_copay_oon: Optional[float] = None
+    sa_coinsurance_oon_percent: Optional[float] = None
+
 
 # =============================================================================
 # CODE REFERENCE SCHEMAS
