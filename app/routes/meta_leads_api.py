@@ -46,6 +46,12 @@ META_GRAPH_API_BASE = f"https://graph.facebook.com/{META_GRAPH_API_VERSION}"
 _CACHE_KEY_PAGES_FORMS = "meta_sync:pages_forms_cache"
 _CACHE_TTL_SECONDS = 1800  # 30 minutes
 
+# Form IDs to ignore during sync (leads from these forms are never saved)
+_BLOCKED_FORM_IDS: set[str] = {
+    "824036880225290",      # "Home team A-copy" on Flagler Health & Wellness page
+    "26604675215866121",    # "Home team A-copy-copy" on Flagler Health & Wellness page
+}
+
 
 class MetaRateLimitError(Exception):
     """Raised when Meta Graph API rate limit is hit (error code 4)."""
@@ -423,6 +429,11 @@ async def bulk_sync_all_leads(
             page_id = form.get("page_id", "")
             page_name = form.get("page_name", "Unknown Page")
             page_token = form.get("page_token")
+
+            # Skip blocked forms entirely (no leads fetched or saved)
+            if form_id in _BLOCKED_FORM_IDS:
+                logger.info(f"Skipping blocked form '{form_name}' ({form_id})")
+                continue
 
             # Determine facility from form/page/page_name
             facility_name = determine_facility_from_form(form_name, page_id, page_name)

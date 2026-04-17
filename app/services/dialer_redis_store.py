@@ -48,7 +48,7 @@ _TIMEOUT = f"{_PREFIX}:timeout_handled"
 _EVENTS = f"{_PREFIX}:events"
 
 # TTLs in seconds
-_OWNER_TTL = 30
+_OWNER_TTL = 60
 _CALL_TTL = 7200  # 2 hours
 _TIMEOUT_TTL = 30
 _HISTORY_MAX = 50
@@ -261,6 +261,11 @@ class DialerRedisStore:
             else:
                 mapping[field] = str(value)
         if mapping:
+            # DEBUG: trace who writes 'stopped' for rep 33
+            if rep_id == 33 and mapping.get("status") == "stopped":
+                import traceback
+                print(f"[DEBUG-33] WRITING stopped to Redis! caller stack:", flush=True)
+                traceback.print_stack()
             self.client.hset(_session_key(rep_id, "state"), mapping=mapping)
 
     def increment_counter(self, rep_id: int, field: str) -> int:
@@ -268,6 +273,49 @@ class DialerRedisStore:
         if not self.client:
             return self._safe("increment_counter", 0)
         return self.client.hincrby(_session_key(rep_id, "state"), field, 1)
+
+    def set_loop_heartbeat(self, rep_id: int) -> None:
+        """Write a heartbeat timestamp so we can detect stalled loops."""
+        if not self.client:
+            return self._safe("set_loop_heartbeat")
+        self.client.hset(_session_key(rep_id, "state"), "loop_heartbeat_at", datetime.utcnow().isoformat())
+
+    def get_loop_heartbeat_age(self, rep_id: int) -> Optional[float]:
+        """Return seconds since last loop heartbeat, or None if no heartbeat exists."""
+        if not self.client:
+            return self._safe("get_loop_heartbeat_age", None)
+        val = self.client.hget(_session_key(rep_id, "state"), "loop_heartbeat_at")
+        if not val:
+            return None
+        try:
+            hb = datetime.fromisoformat(val)
+            return (datetime.utcnow() - hb).total_seconds()
+        except (ValueError, TypeError):
+            return None
+
+    # =========================================================================
+    # Blocked Numbers (shared across instances via Redis)
+    # =========================================================================
+
+    def add_blocked_number(self, rep_id: int, phone: str, reason: str, ttl: int = 7200) -> None:
+        """Block a phone number for this rep's dialer session (shared across all instances)."""
+        if not self.client:
+            return self._safe("add_blocked_number")
+        key = _session_key(rep_id, "blocked")
+        self.client.hset(key, phone, reason)
+        self.client.expire(key, ttl)
+
+    def is_number_blocked(self, rep_id: int, phone: str) -> bool:
+        """Check if a phone number is blocked for this rep."""
+        if not self.client:
+            return self._safe("is_number_blocked", False)
+        return self.client.hexists(_session_key(rep_id, "blocked"), phone)
+
+    def get_blocked_reason(self, rep_id: int, phone: str) -> Optional[str]:
+        """Get the reason a number is blocked, or None if not blocked."""
+        if not self.client:
+            return self._safe("get_blocked_reason", None)
+        return self.client.hget(_session_key(rep_id, "blocked"), phone)
 
     # =========================================================================
     # Session Meta
@@ -465,6 +513,37 @@ class DialerRedisStore:
         if not raw:
             return None
         return DialerLead.model_validate_json(raw)
+
+    # =========================================================================
+    # Warm Transfer State
+    # =========================================================================
+
+    def set_warm_transfer(self, call_sid: str, data: Dict[str, Any], ttl: int = 1800) -> None:
+        """Store warm transfer state (conference_name, rep_call_sid, dest_call_sid, etc)."""
+        if not self.client:
+            return self._safe("set_warm_transfer")
+        key = f"{_PREFIX}:warm_transfer:{call_sid}"
+        self.client.set(key, json.dumps(data), ex=ttl)
+
+    def get_warm_transfer(self, call_sid: str) -> Optional[Dict[str, Any]]:
+        """Get warm transfer state for a call."""
+        if not self.client:
+            return self._safe("get_warm_transfer")
+        key = f"{_PREFIX}:warm_transfer:{call_sid}"
+        raw = self.client.get(key)
+        if not raw:
+            return None
+        try:
+            return json.loads(raw)
+        except Exception:
+            return None
+
+    def delete_warm_transfer(self, call_sid: str) -> None:
+        """Clear warm transfer state."""
+        if not self.client:
+            return self._safe("delete_warm_transfer")
+        key = f"{_PREFIX}:warm_transfer:{call_sid}"
+        self.client.delete(key)
 
     # =========================================================================
     # Timeout Tracking (Race Condition Prevention)

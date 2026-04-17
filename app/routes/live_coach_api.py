@@ -30,6 +30,7 @@ Testing without a live call:
 
 import asyncio
 import json
+import re
 import threading
 from datetime import datetime
 from typing import Any, Dict, Optional, Set
@@ -2017,9 +2018,9 @@ Learn the situation: substance, how long, prior treatment, living situation, wha
 STAGE 4 — INSURANCE (seg 10+, once rapport is built)
 Ask about insurance before introducing the Two-Step.
 → "Before we go any further — do you have any insurance that might help offset the cost of treatment?"
-→ If yes: "Great, [carrier] is one we work with. Let me pull that up."
-→ If state/Medicaid: "We do work with some Medicaid plans — there can be some wait times, but we can also look at private pay options."
-→ If no insurance: "No worries at all — we can look at private pay, and there's also SAMHSA at 1-800-662-4357 for free referrals."
+→ If yes (private carrier): "Great, [carrier] is one we work with. Let me pull that up."
+→ If Medicaid/Medicare: "We actually work with private insurance plans — we don't accept Medicaid or Medicare directly. But there's SAMHSA at 1-800-662-4357 that can connect you with free resources, and we can also look at private pay options. Is there any private insurance through an employer or family member?"
+→ If no insurance: "No worries at all — we can look at private pay options. There's also SAMHSA at 1-800-662-4357 for free referrals."
 
 STAGE 5 — TWO-STEP (once insurance is addressed)
 Introduce the process and get buy-in.
@@ -2044,6 +2045,7 @@ PRIORITY OVERRIDES — check these first, before stage flow:
    - Won't go → "We can look at all the options now so you're ready when they are."
    - Specific facility → "We're nationwide — our Two-Step will find what's covered and what fits."
    → [Objection]
+   IMPORTANT: If the rep already gave the rebuttal above and the patient's last response was neutral or accepting (e.g. "okay", "which one?", "alright"), the objection is RESOLVED. Do NOT repeat [Objection]. Resume the stage flow.
 
 FORMAT — every response must follow this exactly:
 [Label] "exact words for the rep to say, in quotes"
@@ -2060,51 +2062,136 @@ def _detect_call_checklist(segments: list) -> dict:
     rep_text = " ".join(s.get("text", "").lower() for s in segments if s.get("speaker") == "agent")
     caller_text = " ".join(s.get("text", "").lower() for s in segments if s.get("speaker") == "caller")
     rep_turns = [s for s in segments if s.get("speaker") == "agent"]
+    # Fix 2: caller-side relationship detection — if caller has already revealed who
+    # needs help, the self/loved-one question is answered even if rep never formally asked.
+    caller_revealed_who = any(w in caller_text for w in [
+        "for myself", "for me ", "it's me", "i need help", "i'm calling for myself",
+        "my brother", "my sister", "my son", "my daughter", "my husband",
+        "my wife", "my mom", "my dad", "my father", "my mother",
+        "my friend", "my partner", "my boyfriend", "my girlfriend",
+        "someone i love", "a family member",
+    ])
+    # Fix 5: short-answer callers who only say "okay", "yes", spell their name, give their DOB.
+    # If the caller has provided a date of birth (digits in MM/DD/YYYY or MMDDYYYY form),
+    # they are clearly calling for themselves — treat as answered.
+    caller_gave_dob = bool(re.search(r"\b\d{1,2}[/\-]\d{1,2}[/\-]\d{2,4}\b|\b\d{8}\b", caller_text))
     return {
-        "asked_self_or_loved_one": any(p in rep_text for p in [
-            "yourself or", "for yourself", "for you or", "loved one",
-            "someone you care about", "family member", "friend of yours",
-            "is this for you", "calling for yourself",
-        ]),
+        "asked_self_or_loved_one": (
+            any(p in rep_text for p in [
+                "yourself or", "for yourself", "for you or", "loved one",
+                "someone you care about", "family member", "friend of yours",
+                "is this for you", "calling for yourself",
+            ])
+            or caller_revealed_who
+            or caller_gave_dob
+        ),
         "built_rapport": len(rep_turns) >= 3,
         "explained_two_step": any(p in rep_text for p in [
             "two-step", "2-step", "two step", "2 step",
             "two part", "2 part", "two stages", "intake process",
         ]),
-        "asked_insurance": any(p in rep_text for p in [
-            "insurance", "coverage", "benefits", "medicaid", "medicare",
-            "do you have insurance", "what insurance", "type of coverage",
-        ]),
+        "asked_insurance": (
+            any(p in rep_text for p in [
+                "insurance", "coverage", "benefits",
+                "do you have insurance", "what insurance", "type of coverage",
+            ])
+            # Caller volunteered private insurance info — question is effectively answered
+            or any(w in caller_text for w in [
+                "i have insurance", "i have aetna", "i have cigna", "i have blue cross",
+                "i have bcbs", "i have united", "i have humana", "i have anthem",
+                "i have tricare", "i have kaiser", "i have ambetter", "i have molina",
+                "my insurance", "i'm insured", "really good insurance", "great insurance",
+                "through my employer", "through my job", "through my wife", "through my husband",
+                "through my parent", "no insurance", "self-pay", "self pay",
+                "private pay", "out of pocket", "don't have insurance", "i have medical mutual",
+                "i have primera", "i have regence",
+            ])
+        ),
         "insurance_answered": any(w in caller_text for w in [
-            "insurance", "medicaid", "medicare", "aetna", "cigna",
-            "blue cross", "bcbs", "united", "humana", "no insurance",
-            "don't have", "i have", "self-pay", "self pay", "private pay",
-            "out of pocket",
+            "aetna", "cigna", "blue cross", "bcbs", "united", "humana", "anthem",
+            "tricare", "kaiser", "ambetter", "molina", "medical mutual", "primera",
+            "regence", "no insurance", "don't have", "self-pay", "self pay",
+            "private pay", "out of pocket",
         ]),
+        # Caller has government insurance only — needs private pay / SAMHSA pivot
+        "caller_has_government_insurance_only": (
+            any(w in caller_text for w in ["medicaid", "medicare", "medi-cal", "medi cal"])
+            and not any(w in caller_text for w in [
+                "aetna", "cigna", "blue cross", "bcbs", "united", "humana", "anthem",
+                "tricare", "kaiser", "ambetter", "molina", "medical mutual", "primera",
+                "regence", "private", "employer", "through my job",
+            ])
+        ),
     }
 
 
 def _detect_active_rebuttal(segments: list) -> Optional[str]:
-    """Check if the caller's recent turns contain a known objection."""
-    caller_turns = [s for s in segments if s.get("speaker") == "caller"][-3:]
-    recent_caller = " ".join(s.get("text", "").lower() for s in caller_turns)
-    if not recent_caller:
+    """Check if the caller's recent turns contain a known objection.
+
+    Fix 1: Transient objections (location, outpatient, AA) are checked against
+    only the LAST caller turn — these resolve in one exchange once the agent
+    gives the rebuttal. Persistent objections (suboxone, won't-go, intervention)
+    use a 3-turn window because they take multiple exchanges to work through.
+    """
+    all_caller = [s for s in segments if s.get("speaker") == "caller"]
+    if not all_caller:
         return None
-    rebuttal_map = {
+
+    last_1 = all_caller[-1]["text"].lower()
+    last_3 = " ".join(s["text"].lower() for s in all_caller[-3:])
+
+    # Transient — check last turn only (resolved as soon as agent rebuts)
+    transient_map = {
         "location": ["where are you located", "what state", "where is the facility", "where are you based"],
         "local": ["stay local", "don't want to travel", "close to home", "near me", "in my area"],
         "outpatient": ["outpatient", "iop", "php", "partial hospitalization"],
         "aa_na": ["aa meeting", "na meeting", "alcoholics anonymous", "narcotics anonymous", "12 step"],
+        "therapist": ["talk line", "just want to talk to someone", "just need someone to talk to"],
+    }
+    for key, triggers in transient_map.items():
+        if any(t in last_1 for t in triggers):
+            return key
+
+    # Persistent — keep 3-turn window (take multiple exchanges to resolve)
+    persistent_map = {
         "suboxone": ["methadone", "suboxone", "medication assisted", "buprenorphine", "vivitrol"],
         "wont_go": ["won't get help", "refuses to go", "not willing", "doesn't want to go", "won't go"],
         "intervention": ["intervention", "interventionist"],
-        "therapist": ["therapist", "talk line", "someone to talk to", "just want to talk"],
         "specific_facility": ["specific facility", "looking for a specific", "i want to go to"],
     }
-    for key, triggers in rebuttal_map.items():
-        if any(t in recent_caller for t in triggers):
+    for key, triggers in persistent_map.items():
+        if any(t in last_3 for t in triggers):
             return key
+
     return None
+
+
+def _detect_objection_resolved(segments: list) -> bool:
+    """Fix 3: True if the agent just delivered a rebuttal and the caller's
+    most recent response was neutral/accepting — meaning the objection is handled
+    and we should resume stage flow rather than re-firing [Objection]."""
+    agent_turns = [s for s in segments if s.get("speaker") == "agent"]
+    caller_turns = [s for s in segments if s.get("speaker") == "caller"]
+    if not agent_turns or not caller_turns:
+        return False
+
+    last_agent = agent_turns[-1]["text"].lower()
+    last_caller = caller_turns[-1]["text"].lower()
+
+    agent_gave_rebuttal = any(p in last_agent for p in [
+        "locations nationwide", "two-step", "find what's covered",
+        "find what fits", "all options", "we can help with that",
+        "we can absolutely help", "nationwide",
+    ])
+    # Caller response is short and contains no new objection language
+    caller_accepted = (
+        len(last_caller.split()) <= 20
+        and not any(t in last_caller for t in [
+            "don't want", "won't", "can't", "not willing", "refuse",
+            "too far", "outpatient", "suboxone", "methadone", "no i",
+        ])
+    )
+    return agent_gave_rebuttal and caller_accepted
 
 _anthropic_client = anthropic.Anthropic(
     api_key=settings.ANTHROPIC_API_KEY,
@@ -2225,9 +2312,15 @@ async def _generate_coaching(
         stage_items.append("insurance NOT asked yet — overdue")
     if not checklist["explained_two_step"] and seg_count >= 14:
         stage_items.append("Two-Step NOT introduced yet — overdue")
+    if checklist["caller_has_government_insurance_only"]:
+        stage_items.append("⚠️ caller mentioned Medicaid/Medicare only — we do NOT accept these, pivot to private pay or SAMHSA")
     checklist_context = "Call state: " + ", ".join(stage_items) + "\n"
 
     rebuttal = _detect_active_rebuttal(transcript_segments)
+    # Fix 3: if the agent already gave the rebuttal and caller accepted, clear the flag
+    # so stage flow resumes instead of Claude firing [Objection] again.
+    if rebuttal and _detect_objection_resolved(transcript_segments):
+        rebuttal = None
     rebuttal_context = f"⚠️ Patient raised objection: '{rebuttal}' — rep needs the rebuttal for this.\n" if rebuttal else ""
 
     # RAG: only retrieve when there's an active objection — that's when a real call example

@@ -48,6 +48,12 @@ MEMBER_ID_PATTERNS: List[Tuple[str, str, int]] = [
 # These 2-4 char prefixes on BCBS member IDs identify which regional plan owns the policy.
 # When we can extract this prefix we can route to the right plan without knowing the state.
 BCBS_ALPHA_PREFIX_MAP: Dict[str, Dict[str, str]] = {
+    # BCBS Federal Employee Program (FEP / "BlueCross BlueShield FEP")
+    # FEP enrollment codes are always "R" + 8 digits (OPM standard).
+    # No single national Stedi trading partner exists for FEP — route via the
+    # BlueCard hub (BCBS Texas = QDTRP); the 271 "Administered By" field
+    # identifies the servicing home-plan state.
+    "R":   {"name": "BCBS Federal Employee Program (FEP)", "state": None, "stedi_id": "QDTRP"},
     # Florida Blue
     "VMY": {"name": "Florida Blue (BCBS of Florida)", "state": "FL"},
     "XEE": {"name": "Florida Blue (BCBS of Florida)", "state": "FL"},
@@ -89,6 +95,9 @@ BCBS_ALPHA_PREFIX_MAP: Dict[str, Dict[str, str]] = {
     "MNK": {"name": "Highmark Blue Cross Blue Shield (PA)", "state": "PA"},
     "PNG": {"name": "Highmark Blue Cross Blue Shield (PA)", "state": "PA"},
     "BSB": {"name": "Highmark Blue Cross Blue Shield (PA)", "state": "PA"},
+    # Highmark Delaware — DDE is the BlueCard prefix for Highmark BCBS of Delaware.
+    # Stedi has a dedicated payer for it; route direct instead of via BlueCard hub.
+    "DDE": {"name": "Highmark Blue Cross Blue Shield of Delaware", "state": "DE", "stedi_id": "ILQUL"},
     # BCBS of Alabama
     "MBN": {"name": "Blue Cross Blue Shield of Alabama", "state": "AL"},
     "QEA": {"name": "Blue Cross Blue Shield of Alabama", "state": "AL"},
@@ -171,7 +180,8 @@ BCBS_ALPHA_PREFIX_MAP: Dict[str, Dict[str, str]] = {
     # BCBS of Wyoming
     "WYB": {"name": "Blue Cross Blue Shield of Wyoming", "state": "WY"},
     # BCBS of North Dakota
-    "NDB": {"name": "Blue Cross Blue Shield of North Dakota", "state": "ND"},
+    "NDB": {"name": "Blue Cross Blue Shield of North Dakota", "state": "ND", "stedi_id": "AWBDZ"},
+    "YQJ": {"name": "Blue Cross Blue Shield of North Dakota", "state": "ND", "stedi_id": "AWBDZ"},
     # BCBS of Nebraska
     "NEB": {"name": "Blue Cross Blue Shield of Nebraska", "state": "NE"},
     # BCBS of Oklahoma
@@ -259,8 +269,14 @@ class SmartPayerService:
         e.g. 'VMYH75857160'  -> 'VMY' (first 3 chars is the standard BlueCard prefix)
              'XEE12345678'   -> 'XEE'
              'UWSNE5903385'  -> 'UWS' (5-char prefix, truncated to 3 for map lookup)
+
+        Special case: a single 'R' followed by 8 digits is the FEP (Federal Employee
+        Program) format — returned as 'R' so the caller can route it to FEP.
         """
         member_id_clean = member_id.strip().upper()
+        # FEP: R + 8 digits (per OPM enrollment code standard)
+        if re.match(r'^R\d{8}$', member_id_clean):
+            return "R"
         match = re.match(r'^([A-Z]{2,5})\d', member_id_clean)
         if match:
             prefix = match.group(1)
@@ -283,12 +299,10 @@ class SmartPayerService:
             logger.info(f"BCBS alpha prefix '{prefix}' matched: {BCBS_ALPHA_PREFIX_MAP[prefix]['name']}")
             return BCBS_ALPHA_PREFIX_MAP[prefix]
 
-        # Try the first 2 chars in case our 3-char prefix is slightly off
-        prefix_2 = prefix[:2]
-        for key, val in BCBS_ALPHA_PREFIX_MAP.items():
-            if key.startswith(prefix_2):
-                logger.info(f"BCBS alpha prefix '{prefix}' partial match via '{key}': {val['name']}")
-                return val
+        # No 2-char fallback — sharing 2 letters doesn't mean same home plan
+        # (e.g. YQJ=BCBS ND vs YQD=BCBS MI). When the exact 3-char prefix is
+        # unknown, fall through to the BlueCard hub below; the 271 "Party
+        # Performing Verification" field identifies the real home plan.
 
         # Unknown prefix but it still looks like a BlueCard ID (alpha chars + digits).
         # Route via BCBS Texas (QDTRP) — the BlueCard routing hub handles all unknown home plans.
@@ -298,7 +312,7 @@ class SmartPayerService:
             f"BCBS alpha prefix '{prefix}' not in local map — routing via BlueCard (BCBS Texas). "
             f"'Administered By' in 271 response will identify the actual home plan."
         )
-        return {"name": "Blue Cross Blue Shield of Texas", "state": "TX"}
+        return {"name": "Blue Cross Blue Shield of Texas", "state": "TX", "stedi_id": "QDTRP"}
 
     async def search_payers_async(
         self,

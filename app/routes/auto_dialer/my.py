@@ -67,6 +67,16 @@ async def start_my_dialer(
 
     Each rep has their own independent dialer session.
     """
+    # Clear any stale Redis state from previous session (e.g., rep closed tab without stopping)
+    from app.services.dialer_redis_store import get_dialer_store
+    store = get_dialer_store()
+    store.update_state_fields(current_user.id, rep_available=True)
+    store.set_meta(current_user.id, awaiting_decision=False, pending_decision_lead_id="")
+    # Remove any orphaned active calls
+    active_call_list = store.get_all_active_calls(current_user.id)
+    for call in active_call_list:
+        store.remove_active_call(current_user.id, call.call_sid)
+
     session = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
@@ -328,6 +338,454 @@ async def add_to_my_queue(
 
 
 # =============================================================================
+# Hangup Endpoint
+# =============================================================================
+
+@router.post("/my/hangup")
+async def hangup_active_call(
+    current_user: User = Depends(get_current_active_user),
+):
+    """
+    Force-hangup the rep's active call via Twilio API.
+
+    Ends the parent outbound call, which also terminates the <Dial><Client>
+    child leg. Always cleans up Redis state even if no active calls found
+    (handles case where call was removed from Redis but Twilio call still active).
+    """
+    from app.services.dialer_redis_store import get_dialer_store
+    from app.core.config import settings
+    from twilio.rest import Client
+
+    store = get_dialer_store()
+    rep_id = current_user.id
+
+    # Find active calls for this rep in Redis
+    try:
+        active_call_list = store.get_all_active_calls(rep_id) or []
+    except Exception as e:
+        logger.warning(f"[HANGUP] Failed to get active calls for rep {rep_id}: {e}")
+        active_call_list = []
+
+    ended_sids = []
+    errors = []
+    for call_record in active_call_list:
+        call_sid = call_record.call_sid
+        try:
+            client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN)
+            client.calls(call_sid).update(status="completed")
+            ended_sids.append(call_sid)
+            logger.info(f"[HANGUP] Rep {rep_id} force-ended call {call_sid}")
+        except Exception as e:
+            # Call may already be ended — that's fine, still clean up Redis
+            ended_sids.append(call_sid)
+            errors.append(str(e))
+            logger.warning(f"[HANGUP] Could not end call {call_sid} (may already be ended): {e}")
+
+    # ALWAYS clean up Redis state — even if no active calls found in Redis
+    # This handles the case where call was removed from Redis but state is stale
+    for call_sid in ended_sids:
+        store.remove_active_call(rep_id, call_sid)
+    store.update_state_fields(rep_id, rep_available=True)
+    store.set_meta(rep_id, awaiting_decision=False, pending_decision_lead_id="")
+
+    # Broadcast call_ended to frontend so claim modal closes
+    try:
+        from app.routes.admin_ws_api import broadcast_call_ended_to_rep
+        import asyncio
+        for call_sid in ended_sids:
+            asyncio.create_task(broadcast_call_ended_to_rep(
+                rep_id=rep_id,
+                call_sid=call_sid,
+                reason="Hung up by rep",
+            ))
+    except Exception as e:
+        logger.warning(f"[HANGUP] Failed to broadcast call_ended: {e}")
+
+    return {"status": "ok", "ended": ended_sids}
+
+
+# =============================================================================
+# Call Transfer Endpoint
+# =============================================================================
+
+@router.post("/my/transfer")
+async def transfer_active_call(
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+):
+    """
+    Transfer the rep's active call to an external phone number.
+
+    Redirects the live Twilio call with new TwiML that dials the transfer
+    destination. The rep's browser leg disconnects and the lead is seamlessly
+    connected to the new number.
+    """
+    from app.services.dialer_redis_store import get_dialer_store
+    from app.core.config import settings
+    from twilio.rest import Client
+
+    body = await request.json()
+    transfer_to = body.get("transfer_to", "").strip()
+    if not transfer_to:
+        raise HTTPException(status_code=400, detail="transfer_to is required")
+
+    # Normalize phone number
+    digits = "".join(c for c in transfer_to if c.isdigit())
+    if len(digits) == 10:
+        digits = "1" + digits
+    if not digits.startswith("1") or len(digits) != 11:
+        raise HTTPException(status_code=400, detail="Invalid phone number format")
+    transfer_to_e164 = f"+{digits}"
+
+    store = get_dialer_store()
+    rep_id = current_user.id
+
+    # Find active call
+    active_call_list = store.get_all_active_calls(rep_id)
+    if not active_call_list:
+        raise HTTPException(status_code=404, detail="No active call found")
+
+    call_record = active_call_list[0]
+    call_sid = call_record.call_sid
+
+    # Get lead phone for caller ID passthrough
+    lead_phone = call_record.to_number if hasattr(call_record, 'to_number') else None
+    caller_id = transfer_to_e164  # Default
+    if lead_phone:
+        ld = "".join(c for c in lead_phone if c.isdigit())
+        if len(ld) == 10:
+            ld = "1" + ld
+        caller_id = f"+{ld}"
+
+    # Build transfer TwiML — replaces current call instructions
+    webhook_base = settings.TWILIO_WEBHOOK_BASE_URL
+    twiml = (
+        f'<Response>'
+        f'<Dial callerId="{caller_id}" '
+        f'action="{webhook_base}/auto-dialer/webhook/rep-transfer-complete?call_sid={call_sid}&amp;transfer_to={transfer_to_e164}" '
+        f'timeout="30">'
+        f'<Number>{transfer_to_e164}</Number>'
+        f'</Dial>'
+        f'</Response>'
+    )
+
+    try:
+        client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN)
+        client.calls(call_sid).update(twiml=twiml)
+        logger.info(f"[TRANSFER] Rep {rep_id} transferring call {call_sid} to {transfer_to_e164}")
+    except Exception as e:
+        logger.error(f"[TRANSFER] Failed to transfer call {call_sid}: {e}")
+        raise HTTPException(status_code=500, detail=f"Transfer failed: {e}")
+
+    # Update call record in Redis with transfer destination
+    call_record.transfer_to_number = transfer_to_e164
+    store.update_active_call(call_sid, call_record)
+
+    # Update analytics record with transfer destination
+    try:
+        from app.models.sqlalchemy_models import DialerCallAttemptDB
+        with SessionLocal() as analytics_db:
+            attempt = analytics_db.query(DialerCallAttemptDB).filter_by(
+                call_sid=call_sid
+            ).first()
+            if attempt:
+                attempt.transfer_to_number = transfer_to_e164
+                analytics_db.commit()
+    except Exception as e:
+        logger.error(f"[TRANSFER] Analytics update failed for {call_sid}: {e}")
+
+    # NOTE: Do NOT clean up Redis state or broadcast call_ended here.
+    # The transfer call is still in progress (ringing the destination).
+    # Cleanup happens when /webhook/rep-transfer-complete fires after
+    # the transfer destination answers or the call times out.
+
+    return {"status": "ok", "call_sid": call_sid, "transferred_to": transfer_to_e164}
+
+
+# =============================================================================
+# Warm (Attended) Transfer Endpoints
+# =============================================================================
+
+@router.post("/my/warm-transfer")
+async def warm_transfer_active_call(
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+):
+    """
+    Start a warm transfer: move lead into a Conference, bring rep and destination in.
+    Rep stays on the call so they can hear ringing and introduce the lead.
+    """
+    from app.services.dialer_redis_store import get_dialer_store
+    from app.core.config import settings
+    from twilio.rest import Client
+    import uuid
+    from datetime import datetime
+
+    body = await request.json()
+    transfer_to = body.get("transfer_to", "").strip()
+    if not transfer_to:
+        raise HTTPException(status_code=400, detail="transfer_to is required")
+
+    # Normalize phone
+    digits = "".join(c for c in transfer_to if c.isdigit())
+    if len(digits) == 10:
+        digits = "1" + digits
+    if not digits.startswith("1") or len(digits) != 11:
+        raise HTTPException(status_code=400, detail="Invalid phone number format")
+    transfer_to_e164 = f"+{digits}"
+
+    store = get_dialer_store()
+    rep_id = current_user.id
+
+    # Find active call
+    active_call_list = store.get_all_active_calls(rep_id)
+    if not active_call_list:
+        raise HTTPException(status_code=404, detail="No active call found")
+
+    call_record = active_call_list[0]
+    call_sid = call_record.call_sid
+
+    # Caller ID for the outbound conference legs (must be a Twilio-owned or
+    # verified number — Twilio rejects spoofing arbitrary lead phone numbers).
+    # Use the lead's original `from_number` (already verified on the account).
+    caller_id = (
+        getattr(call_record, 'from_number', None)
+        or settings.TWILIO_FROM_NUMBER
+        or settings.TWILIO_WEBHOOK_BASE_URL  # sentinel fallback, never reached normally
+    )
+
+    # Unique conference name
+    conference_name = f"wt_{call_sid[:12]}_{uuid.uuid4().hex[:8]}"
+    webhook_base = settings.TWILIO_WEBHOOK_BASE_URL
+    client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN)
+
+    # Step 1: Redirect lead's call into the conference.
+    # waitUrl plays hold music for the lead while the rep + destination are
+    # being bridged in (otherwise Twilio plays silence to a solo participant).
+    lead_twiml = (
+        f'<Response>'
+        f'<Dial>'
+        f'<Conference '
+        f'endConferenceOnExit="false" '
+        f'startConferenceOnEnter="true" '
+        f'waitUrl="http://com.twilio.sounds.music.s3.amazonaws.com/ClockworkWaltz.mp3" '
+        f'statusCallback="{webhook_base}/auto-dialer/webhook/conference-status?call_sid={call_sid}" '
+        f'statusCallbackMethod="POST" '
+        f'statusCallbackEvent="join leave end">'
+        f'{conference_name}'
+        f'</Conference>'
+        f'</Dial>'
+        f'</Response>'
+    )
+    try:
+        client.calls(call_sid).update(twiml=lead_twiml)
+        logger.info(f"[WARM-TRANSFER] Lead {call_sid} redirected to conference {conference_name}")
+    except Exception as e:
+        logger.error(f"[WARM-TRANSFER] Failed to redirect lead: {e}")
+        raise HTTPException(status_code=500, detail=f"Warm transfer failed: {e}")
+
+    # Step 2: Bring rep into the conference (call rep's browser Client)
+    rep_join_twiml = (
+        f'<Response>'
+        f'<Dial>'
+        f'<Conference endConferenceOnExit="false" startConferenceOnEnter="true">'
+        f'{conference_name}'
+        f'</Conference>'
+        f'</Dial>'
+        f'</Response>'
+    )
+    try:
+        rep_call = client.calls.create(
+            to=f"client:rep_{rep_id}",
+            from_=caller_id,
+            twiml=rep_join_twiml,
+        )
+        rep_call_sid = rep_call.sid
+        logger.info(f"[WARM-TRANSFER] Rep {rep_id} joining conference via call {rep_call_sid}")
+    except Exception as e:
+        logger.error(f"[WARM-TRANSFER] Failed to call rep: {e}")
+        raise HTTPException(status_code=500, detail=f"Rep join failed: {e}")
+
+    # Step 3: Dial destination into conference
+    dest_twiml = (
+        f'<Response>'
+        f'<Dial>'
+        f'<Conference '
+        f'endConferenceOnExit="false" '
+        f'startConferenceOnEnter="true" '
+        f'waitUrl="http://com.twilio.sounds.music.s3.amazonaws.com/ClockworkWaltz.mp3">'
+        f'{conference_name}'
+        f'</Conference>'
+        f'</Dial>'
+        f'</Response>'
+    )
+    try:
+        dest_call = client.calls.create(
+            to=transfer_to_e164,
+            from_=caller_id,
+            twiml=dest_twiml,
+            status_callback=f"{webhook_base}/auto-dialer/webhook/destination-status?call_sid={call_sid}",
+            status_callback_method="POST",
+            status_callback_event=["initiated", "ringing", "answered", "completed"],
+            timeout=30,
+        )
+        dest_call_sid = dest_call.sid
+        logger.info(f"[WARM-TRANSFER] Destination {transfer_to_e164} dialed into conference: {dest_call_sid}")
+    except Exception as e:
+        logger.error(f"[WARM-TRANSFER] Failed to dial destination: {e}")
+        raise HTTPException(status_code=500, detail=f"Destination dial failed: {e}")
+
+    # Store warm transfer state
+    store.set_warm_transfer(call_sid, {
+        "conference_name": conference_name,
+        "rep_call_sid": rep_call_sid,
+        "dest_call_sid": dest_call_sid,
+        "transfer_to": transfer_to_e164,
+        "rep_id": rep_id,
+        "started_at": datetime.utcnow().isoformat(),
+    })
+
+    return {
+        "status": "ok",
+        "call_sid": call_sid,
+        "conference_name": conference_name,
+        "rep_call_sid": rep_call_sid,
+        "dest_call_sid": dest_call_sid,
+    }
+
+
+@router.post("/my/complete-warm-transfer")
+async def complete_warm_transfer(
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+):
+    """
+    Complete the warm transfer: remove rep from conference.
+    Lead and destination stay connected.
+    """
+    from app.services.dialer_redis_store import get_dialer_store
+    from app.core.config import settings
+    from twilio.rest import Client
+    from datetime import datetime, timedelta
+
+    body = await request.json()
+    call_sid = body.get("call_sid", "").strip()
+    if not call_sid:
+        raise HTTPException(status_code=400, detail="call_sid is required")
+
+    store = get_dialer_store()
+    rep_id = current_user.id
+
+    wt = store.get_warm_transfer(call_sid)
+    if not wt:
+        raise HTTPException(status_code=404, detail="No warm transfer in progress")
+
+    rep_call_sid = wt.get("rep_call_sid")
+    transfer_to = wt.get("transfer_to")
+
+    # End rep's leg — lead + destination remain
+    try:
+        client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN)
+        client.calls(rep_call_sid).update(status="completed")
+        logger.info(f"[WARM-TRANSFER] Rep {rep_id} dropped from conference {wt['conference_name']}")
+    except Exception as e:
+        logger.warning(f"[WARM-TRANSFER] Failed to drop rep (may already be ended): {e}")
+
+    # Write analytics: successful external transfer
+    try:
+        from app.services.rep_analytics_service import RepAnalyticsService
+        from app.models.sqlalchemy_models import DialerCallAttemptDB
+        org_id = None
+        active_calls = store.get_all_active_calls(rep_id)
+        for c in active_calls:
+            if c.call_sid == call_sid and hasattr(c, 'organization_id'):
+                org_id = c.organization_id
+                break
+
+        # Calculate duration since warm transfer started
+        started_at = datetime.fromisoformat(wt.get("started_at"))
+        duration = int((datetime.utcnow() - started_at).total_seconds())
+
+        with SessionLocal() as analytics_db:
+            # Set transferred_at for talk_time calculation if needed
+            attempt = analytics_db.query(DialerCallAttemptDB).filter_by(call_sid=call_sid).first()
+            if attempt:
+                attempt.transfer_to_number = transfer_to
+                analytics_db.commit()
+            RepAnalyticsService.complete_call_attempt(
+                call_sid=call_sid,
+                outcome='external_transfer',
+                ended_at=datetime.utcnow(),
+                total_duration=duration,
+                transfer_success=True,
+                organization_id=org_id,
+                db=analytics_db,
+            )
+    except Exception as e:
+        logger.error(f"[WARM-TRANSFER] Analytics write failed: {e}")
+
+    # Clean up
+    store.delete_warm_transfer(call_sid)
+    store.remove_active_call(rep_id, call_sid)
+    store.update_state_fields(rep_id, rep_available=True)
+    store.set_meta(rep_id, awaiting_decision=False, pending_decision_lead_id="")
+
+    # Broadcast call_ended
+    try:
+        from app.routes.admin_ws_api import broadcast_call_ended_to_rep
+        import asyncio
+        asyncio.create_task(broadcast_call_ended_to_rep(
+            rep_id=rep_id,
+            call_sid=call_sid,
+            reason="Warm transfer completed",
+        ))
+    except Exception as e:
+        logger.warning(f"[WARM-TRANSFER] Failed to broadcast call_ended: {e}")
+
+    return {"status": "ok", "transferred_to": transfer_to}
+
+
+@router.post("/my/cancel-warm-transfer")
+async def cancel_warm_transfer(
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+):
+    """
+    Cancel the warm transfer: remove destination from conference.
+    Rep + lead remain in conference — rep can continue talking to lead.
+    """
+    from app.services.dialer_redis_store import get_dialer_store
+    from app.core.config import settings
+    from twilio.rest import Client
+
+    body = await request.json()
+    call_sid = body.get("call_sid", "").strip()
+    if not call_sid:
+        raise HTTPException(status_code=400, detail="call_sid is required")
+
+    store = get_dialer_store()
+
+    wt = store.get_warm_transfer(call_sid)
+    if not wt:
+        raise HTTPException(status_code=404, detail="No warm transfer in progress")
+
+    dest_call_sid = wt.get("dest_call_sid")
+
+    # End destination's leg — rep + lead remain
+    try:
+        client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN)
+        client.calls(dest_call_sid).update(status="completed")
+        logger.info(f"[WARM-TRANSFER] Destination dropped from conference {wt['conference_name']}")
+    except Exception as e:
+        logger.warning(f"[WARM-TRANSFER] Failed to drop destination (may already be ended): {e}")
+
+    # Clear warm transfer state (rep + lead still in conference)
+    store.delete_warm_transfer(call_sid)
+
+    return {"status": "ok", "cancelled": True}
+
+
+# =============================================================================
 # Test Call & Blocking Endpoints
 # =============================================================================
 
@@ -353,6 +811,40 @@ async def make_my_test_call(
 
     if not call:
         raise HTTPException(status_code=500, detail="Failed to place test call")
+
+    return call
+
+
+@router.post("/my/redial-lead", response_model=DialerCall)
+async def redial_my_lead(
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """
+    Ad-hoc redial of a specific lead from Recent Calls.
+
+    Unlike /my/test-call, this:
+      - Uses the real lead row (shows real name + facility in the claim modal).
+      - Increments lifetime `attempts` + `attempts_today` + `last_attempt_date`.
+      - Does NOT add the lead back to the queue or change `next_retry_at`.
+    """
+    body = await request.json()
+    lead_id_raw = body.get("lead_id")
+    try:
+        lead_id = int(lead_id_raw)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="lead_id (integer) is required")
+
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+        organization_id=ctx.org_id,
+    )
+
+    call = await session.redial_lead(lead_id)
+    if not call:
+        raise HTTPException(status_code=404, detail="Lead not found or call failed")
 
     return call
 
@@ -672,26 +1164,35 @@ async def set_age_group_selection(
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
 ):
-    """Set the rep's selected age group for dialing."""
+    """Set the rep's selected age group(s) for dialing. Supports multi-select."""
     from app.config.agent_cadences import VALID_AGE_GROUPS
 
-    if request.age_group not in VALID_AGE_GROUPS:
-        raise HTTPException(status_code=400, detail=f"Invalid age group. Must be one of: {VALID_AGE_GROUPS}")
+    # Normalize: accept either age_groups (list) or age_group (single, backward compat)
+    age_groups = request.age_groups or ([request.age_group] if request.age_group else ["all"])
+
+    for ag in age_groups:
+        if ag not in VALID_AGE_GROUPS:
+            raise HTTPException(status_code=400, detail=f"Invalid age group '{ag}'. Must be one of: {VALID_AGE_GROUPS}")
+
+    # If "all" is in the list, simplify to just ["all"]
+    if "all" in age_groups:
+        age_groups = ["all"]
 
     service = get_dialer_service(current_user.id)
     if service:
-        service.set_age_group_selection(request.age_group)
+        service.set_age_group_selection(age_groups)
 
-    # Also persist to database
+    # Persist to database as comma-separated string
+    stored_value = ",".join(age_groups)
     session = db.query(RepDialerSessionDB).filter(
         RepDialerSessionDB.rep_id == current_user.id,
         RepDialerSessionDB.organization_id == ctx.org_id,
     ).first()
     if session:
-        session.selected_age_group = request.age_group
+        session.selected_age_group = stored_value
         db.commit()
 
-    return {"status": "ok", "age_group": request.age_group}
+    return {"status": "ok", "age_groups": age_groups}
 
 
 @router.get("/my/age-group")
@@ -700,13 +1201,14 @@ async def get_age_group_selection(
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
 ):
-    """Get the rep's current age group selection."""
+    """Get the rep's current age group selection (supports multi-select)."""
     session = db.query(RepDialerSessionDB).filter(
         RepDialerSessionDB.rep_id == current_user.id,
         RepDialerSessionDB.organization_id == ctx.org_id,
     ).first()
-    age_group = session.selected_age_group if session else "all"
-    return {"age_group": age_group}
+    stored = session.selected_age_group if session else "all"
+    age_groups = stored.split(",") if stored else ["all"]
+    return {"age_groups": age_groups}
 
 
 @router.get("/my/age-group-stats")
@@ -715,12 +1217,18 @@ async def get_age_group_stats(
     marketing_db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
 ):
-    """Get lead counts per age group for the rep's assigned facilities."""
+    """Get lead counts per age group for the rep's assigned facilities.
+
+    Returns for each age group:
+      - callable: leads in actionable status (new/retry/scheduled)
+      - total: all leads in the age group
+      - callable_today: leads still needing calls today (attempts_today < daily_target)
+      - daily_target: per-day call target for this age group
+    """
     from app.config.agent_cadences import AGE_GROUP_CONFIGS
-    from datetime import timedelta
+    from datetime import timedelta, date as date_cls
 
     # Get rep's assigned facilities from FacilityRepAssignmentDB
-    # NOTE: FacilityRepAssignmentDB is in the marketing database, not app database
     assignments = marketing_db.query(FacilityRepAssignmentDB).filter(
         FacilityRepAssignmentDB.rep_id == current_user.id,
         FacilityRepAssignmentDB.is_active == True,
@@ -729,52 +1237,68 @@ async def get_age_group_stats(
     facility_names = [a.facility_name for a in assignments]
 
     if not facility_names:
-        stats = {group: 0 for group in AGE_GROUP_CONFIGS.keys()}
-        stats["all"] = 0
-        return {"stats": stats, "total": 0}
+        stats = {group: {"callable": 0, "total": 0, "callable_today": 0, "daily_target": cfg.get("daily_target", 1)} for group, cfg in AGE_GROUP_CONFIGS.items()}
+        stats["all"] = {"callable": 0, "total": 0, "callable_today": 0, "daily_target": 0}
+        return {"stats": stats, "total": 0, "callable_total": 0}
 
     now = datetime.utcnow()
+    today = now.date()
     stats = {}
     callable_total = 0
     grand_total = 0
+    callable_today_total = 0
 
-    # Use created_time if available, otherwise treat as current time (0 hours old = new)
-    # This matches frontend logic: if (!lead.created_time) return { hours: 0, display: '—' }
     effective_created = func.coalesce(PowerDialerLead.created_time, now)
     callable_statuses = ['new', 'retry', 'scheduled']
 
-    # Base filters shared by all queries
     base_filter = and_(
         PowerDialerLead.facility_name.in_(facility_names),
         PowerDialerLead.organization_id == ctx.org_id,
         PowerDialerLead.is_duplicate == False,
     )
 
-    # Query leads by facility assignment (consistent with frontend age calculation)
+    # "Callable today" filter: lead hasn't hit its daily target yet
+    # Either last_attempt_date != today (fresh day) OR attempts_today < daily_target
     for group_id, config in AGE_GROUP_CONFIGS.items():
         min_age = timedelta(hours=config["age_min_hours"])
         max_age = timedelta(hours=config["age_max_hours"]) if config["age_max_hours"] != float('inf') else timedelta(days=365*10)
+        daily_target = config.get("daily_target", 1)
 
         min_created = now - max_age
         max_created = now - min_age
-
         age_filter = and_(effective_created >= min_created, effective_created < max_created)
 
-        # Total leads in this age group (all non-duplicate leads)
         total_count = marketing_db.query(func.count(PowerDialerLead.id)).filter(
             base_filter, age_filter
         ).scalar() or 0
 
-        # Callable leads in this age group (in queue with actionable status)
         callable_count = marketing_db.query(func.count(PowerDialerLead.id)).filter(
             base_filter, age_filter,
             PowerDialerLead.keep_in_dialer == True,
             PowerDialerLead.dialer_status.in_(callable_statuses),
         ).scalar() or 0
 
-        stats[group_id] = {"callable": callable_count, "total": total_count}
+        # Callable today: callable AND (fresh day OR attempts_today < daily_target)
+        callable_today_count = marketing_db.query(func.count(PowerDialerLead.id)).filter(
+            base_filter, age_filter,
+            PowerDialerLead.keep_in_dialer == True,
+            PowerDialerLead.dialer_status.in_(callable_statuses),
+            or_(
+                PowerDialerLead.last_attempt_date.is_(None),
+                PowerDialerLead.last_attempt_date != today,
+                func.coalesce(PowerDialerLead.attempts_today, 0) < daily_target,
+            ),
+        ).scalar() or 0
+
+        stats[group_id] = {
+            "callable": callable_count,
+            "total": total_count,
+            "callable_today": callable_today_count,
+            "daily_target": daily_target,
+        }
         callable_total += callable_count
         grand_total += total_count
+        callable_today_total += callable_today_count
 
     # Calculate "all" counts
     all_total = marketing_db.query(func.count(PowerDialerLead.id)).filter(
@@ -785,7 +1309,12 @@ async def get_age_group_stats(
         PowerDialerLead.keep_in_dialer == True,
         PowerDialerLead.dialer_status.in_(callable_statuses),
     ).scalar() or 0
-    stats["all"] = {"callable": all_callable, "total": all_total}
+    stats["all"] = {
+        "callable": all_callable,
+        "total": all_total,
+        "callable_today": callable_today_total,
+        "daily_target": 0,  # mixed across groups
+    }
 
     return {"stats": stats, "total": all_total, "callable_total": all_callable}
 
@@ -793,6 +1322,9 @@ async def get_age_group_stats(
 # =============================================================================
 # Salesforce Integration Endpoints
 # =============================================================================
+
+# In-memory cache for Salesforce lead statuses (rarely changes, expensive to fetch)
+_sf_statuses_cache: dict = {"statuses": None, "connected": None, "expires": 0}
 
 @router.get("/my/salesforce-lead-statuses")
 async def get_salesforce_lead_statuses(
@@ -802,8 +1334,14 @@ async def get_salesforce_lead_statuses(
     Fetch available Lead Status picklist values from Salesforce.
 
     Returns empty list if Salesforce is not configured or if fetch fails.
-    Frontend should cache these values for the session.
+    Cached in-memory for 5 minutes to prevent request storms from exhausting
+    the DB connection pool (the auth dependency uses a DB session).
     """
+    import time
+    now = time.time()
+    if _sf_statuses_cache["statuses"] is not None and now < _sf_statuses_cache["expires"]:
+        return {"statuses": _sf_statuses_cache["statuses"], "connected": _sf_statuses_cache["connected"]}
+
     try:
         if not salesforce_service.is_salesforce_configured():
             return {"statuses": [], "connected": False}
@@ -817,6 +1355,10 @@ async def get_salesforce_lead_statuses(
         statuses = await salesforce_service.get_lead_status_picklist(
             access_token, instance_url
         )
+
+        _sf_statuses_cache["statuses"] = statuses
+        _sf_statuses_cache["connected"] = True
+        _sf_statuses_cache["expires"] = now + 300  # 5 minutes
 
         return {"statuses": statuses, "connected": True}
 
@@ -863,10 +1405,12 @@ async def submit_lead_decision(
             db=marketing_db, lead_id=lead.id, phone_number=lead.phone_number,
             new_status='claimed', reason='claimed', source_facility=lead.facility_name,
         )
-        # NOTE: Do NOT clear pending decision, set rep_available, or clear active calls here.
-        # The call may still be in progress. Those cleanups happen naturally when
-        # the Twilio call ends via handle_call_status webhook.
-        # Claiming only updates the lead's DB record.
+        # Auto-resume dialer: clear pending decision and make rep available
+        # so the dialer immediately starts dialing the next lead
+        if service:
+            service.clear_pending_decision()
+            service._state.rep_available = True
+            await _clear_active_calls_for_lead(service, request.lead_id)
     else:  # keep_in_dialer
         lead.keep_in_dialer = True
         lead.last_connected_rep_id = current_user.id
@@ -900,6 +1444,28 @@ async def submit_lead_decision(
               resource_id=request.lead_id, ip_address=get_client_ip(http_request),
               changes={"decision": request.decision})
     marketing_db.commit()
+
+    # Track claim/keep decision in analytics DB (dialer_call_attempts)
+    # Find the most recent call attempt for this lead and update its outcome
+    try:
+        from app.models.sqlalchemy_models import DialerCallAttemptDB
+        with SessionLocal() as analytics_db:
+            recent_attempt = analytics_db.query(DialerCallAttemptDB).filter(
+                DialerCallAttemptDB.lead_id == int(request.lead_id),
+                DialerCallAttemptDB.rep_id == current_user.id,
+            ).order_by(DialerCallAttemptDB.started_at.desc()).first()
+            if recent_attempt:
+                # Only update transfer_success flag — do NOT overwrite outcome
+                # The outcome ('completed', 'voicemail', etc.) was already set correctly
+                # by the transfer-complete or async-amd-result webhook.
+                recent_attempt.transfer_success = (request.decision == 'claim')
+                # If outcome is still NULL (webhook hasn't fired yet), set it
+                if not recent_attempt.outcome:
+                    recent_attempt.outcome = 'completed'
+                analytics_db.commit()
+                logger.info(f"Updated call attempt {recent_attempt.call_sid} with decision={request.decision}")
+    except Exception as e:
+        logger.error(f"Failed to update call attempt analytics for lead {request.lead_id}: {e}")
 
     # ==========================================================================
     # Extract lead data needed for Salesforce, then RELEASE the DB connection.

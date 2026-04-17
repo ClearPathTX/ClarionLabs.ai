@@ -4,12 +4,16 @@ FROM python:3.11-slim as builder
 # Set working directory
 WORKDIR /app
 
-# Install system dependencies
+# Install system dependencies (libheif-dev needed for pillow-heif HEIC→JPEG conversion)
 RUN apt-get update && apt-get install -y \
     gcc \
     g++ \
     libpq-dev \
+    libheif-dev \
     curl \
+    libxmlsec1-dev \
+    libxmlsec1-openssl \
+    pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Poetry
@@ -30,13 +34,16 @@ FROM python:3.11-slim
 # Set working directory
 WORKDIR /app
 
-# Install only runtime dependencies (including fonts for Pillow text rendering and FFmpeg for video overlays)
+# Install only runtime dependencies (including fonts for Pillow text rendering, FFmpeg for video overlays, libheif for HEIC images)
 RUN apt-get update && apt-get install -y \
     libpq5 \
     curl \
     libgomp1 \
     fonts-dejavu-core \
     ffmpeg \
+    libxmlsec1 \
+    libxmlsec1-openssl \
+    libheif1 \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy installed packages from builder
@@ -48,6 +55,7 @@ COPY ./app ./app
 COPY ./alembic ./alembic
 COPY ./alembic.ini ./alembic.ini
 COPY ./scripts ./scripts
+RUN sed -i 's/\r$//' scripts/*.sh
 COPY ./migrations ./migrations
 COPY ./area_code_to_state_mapping.py ./area_code_to_state_mapping.py
 

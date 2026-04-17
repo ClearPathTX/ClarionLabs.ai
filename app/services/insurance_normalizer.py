@@ -36,8 +36,11 @@ _EXACT_MAP: dict[str, Tuple[Optional[str], Optional[str], Optional[str], Optiona
     # =========================================================================
     # CIGNA
     # =========================================================================
-    "cigna":                              ("Cigna", "HGJLR", "cigna", None, True),
-    "cigna health":                       ("Cigna", "HGJLR", "cigna", None, True),
+    "cigna":                              ("Cigna Health Life Insurance Company", "HGJLR", "cigna", None, True),
+    "cigna health":                       ("Cigna Health Life Insurance Company", "HGJLR", "cigna", None, True),
+    "chlic":                              ("Cigna Health Life Insurance Company", "HGJLR", "cigna", None, True),
+    "cigna health life insurance":        ("Cigna Health Life Insurance Company", "HGJLR", "cigna", None, True),
+    "cigna health life insurance company":("Cigna Health Life Insurance Company", "HGJLR", "cigna", None, True),
 
     # =========================================================================
     # UNITEDHEALTH / UHC / UMR
@@ -175,6 +178,31 @@ _EXACT_MAP: dict[str, Tuple[Optional[str], Optional[str], Optional[str], Optiona
     # =========================================================================
     "kaiser":                             ("Kaiser Permanente", None, "kaiser", None, True),
     "kaiser permanente":                  ("Kaiser Permanente", None, "kaiser", None, True),
+
+    # =========================================================================
+    # AMBETTER (Centene marketplace brand)
+    # Ambetter resolves to the Centene Medical trading partner on Stedi (IMJGY)
+    # across all states. State hint is preserved but search_query stays "ambetter"
+    # — including state names in the query (e.g. "ambetter florida") causes
+    # Stedi to return Florida Blue as top match instead of Ambetter.
+    # =========================================================================
+    "ambetter":                           ("Ambetter", "IMJGY", "ambetter", None, True),
+    "ambetter health":                    ("Ambetter", "IMJGY", "ambetter", None, True),
+    "ambetter from superior healthplan":  ("Ambetter from Superior HealthPlan", "IMJGY", "ambetter", "TX", True),
+    "ambetter superior":                  ("Ambetter from Superior HealthPlan", "IMJGY", "ambetter", "TX", True),
+    "ambetter of tennessee":              ("Ambetter of Tennessee", "IMJGY", "ambetter", "TN", True),
+    "ambetter of north carolina":         ("Ambetter of North Carolina", "IMJGY", "ambetter", "NC", True),
+    "ambetter of georgia":                ("Ambetter of Georgia", "IMJGY", "ambetter", "GA", True),
+    "ambetter of florida":                ("Ambetter from Sunshine Health", "IMJGY", "ambetter", "FL", True),
+    "ambetter sunshine health":           ("Ambetter from Sunshine Health", "IMJGY", "ambetter", "FL", True),
+    "ambetter from sunshine health":      ("Ambetter from Sunshine Health", "IMJGY", "ambetter", "FL", True),
+    "ambetter of arizona":                ("Ambetter from Arizona Complete Health", "IMJGY", "ambetter", "AZ", True),
+    "ambetter of california":             ("Ambetter of California", "IMJGY", "ambetter", "CA", True),
+    "ambetter of ohio":                   ("Ambetter of Ohio", "IMJGY", "ambetter", "OH", True),
+    "ambetter of indiana":                ("Ambetter from MHS Indiana", "IMJGY", "ambetter", "IN", True),
+    "ambetter of illinois":               ("Ambetter from Illinicare Health", "IMJGY", "ambetter", "IL", True),
+    "ambetter of missouri":               ("Ambetter from Home State Health", "IMJGY", "ambetter", "MO", True),
+    "ambetter of washington":             ("Ambetter of Washington", "IMJGY", "ambetter", "WA", True),
 
     # =========================================================================
     # MOLINA / CENTENE / MEDICAID MANAGED CARE

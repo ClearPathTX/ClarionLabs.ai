@@ -208,7 +208,7 @@ export const MetaAccountPicker = () => {
             </p>
             <Button
               variant="secondary"
-              onClick={() => navigate('/saas/connections')}
+              onClick={() => navigate('/saas/settings?tab=connections')}
             >
               Back to Connections
             </Button>

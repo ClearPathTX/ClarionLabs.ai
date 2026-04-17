@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 
+import sqlalchemy as sa
 from sqlalchemy import Column, Integer, String, Float, DateTime, Date, ForeignKey, ForeignKeyConstraint, Text, Boolean, BigInteger, Double, \
     Index, UniqueConstraint, Numeric, func, JSON
 from sqlalchemy.dialects.postgresql import JSONB, ARRAY
@@ -45,8 +46,9 @@ class User(Base):
     deletion_scheduled_for = Column(DateTime, nullable=True, index=True)
     deletion_status = Column(String(20), nullable=True)  # pending, cancelled, completed, anonymized
 
-    # HMAC-SHA256 hash for email lookup (replaces plaintext email in WHERE clauses)
-    email_hash = Column(String(64), nullable=True, unique=True, index=True)
+    # DEPRECATED: email_hash no longer used — direct email lookup instead.
+    # Column retained for backward compatibility; will be removed in a future migration.
+    email_hash = Column(String(64), nullable=True, index=True)
 
     # SaaS user fields (added for unified auth)
     user_type = Column(String(20), default='internal', nullable=False, index=True)  # 'internal' or 'saas'
@@ -72,6 +74,11 @@ class User(Base):
     facility_tax_id = Column(String(255), nullable=True)  # Tax ID / EIN (optional)
     facility_service_codes = Column(JSONB, nullable=True)  # Service type codes offered (e.g., ["BJ", "AI", "MH"])
 
+    # SSO identity linking
+    sso_provider = Column(String(50), nullable=True, index=True)  # 'saml', 'oidc'
+    sso_subject_id = Column(String(255), nullable=True)  # IdP NameID or OIDC sub claim
+    sso_linked_at = Column(DateTime, nullable=True)
+
     # Relationship to conversations
     conversations = relationship("Conversation", back_populates="user", cascade="all, delete-orphan")
     facility_services = relationship("FacilityService", back_populates="user", cascade="all, delete-orphan")
@@ -81,6 +88,8 @@ class User(Base):
     __table_args__ = (
         Index('ix_user_email_active', 'email', 'is_active'),
         Index('ix_user_role', 'role'),
+        Index('ix_user_sso_identity', 'sso_provider', 'sso_subject_id', unique=True,
+              postgresql_where=sa.text('sso_provider IS NOT NULL AND sso_subject_id IS NOT NULL')),
     )
 
 
@@ -496,6 +505,9 @@ class CallLevelData(Base):
     __table_args__ = (
         Index('ix_call_org_campaign_datetime', 'organization_id', 'campaign_id', 'call_datetime'),  # Call analytics
         Index('ix_call_org_state', 'organization_id', 'state'),  # Geographic aggregations
+        Index('ix_call_org_dir_datetime', 'organization_id', 'direction', 'call_datetime'),  # CTM dashboard base filter
+        Index('ix_call_org_agent_datetime', 'organization_id', 'agent_name', 'call_datetime'),  # Agent wait time + profile
+        Index('ix_call_org_source', 'organization_id', 'source'),  # Client scoping LIKE filter
     )
 
 
@@ -1527,6 +1539,9 @@ class Task(Base):
     # Assignee (for team tasks - nullable for personal tasks)
     assignee_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
 
+    # CRM lead link (optional - for tasks tied to a specific lead)
+    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=True, index=True)
+
     # Recurring task support
     is_recurring = Column(Boolean, default=False)
     recurrence_rule = Column(String(100), nullable=True)  # e.g., 'daily', 'weekly', 'monthly'
@@ -1539,6 +1554,7 @@ class Task(Base):
     # Relationships
     user = relationship("User", foreign_keys=[user_id], backref="tasks")
     assignee = relationship("User", foreign_keys=[assignee_id], backref="assigned_tasks")
+    lead = relationship("CRMEnhancement", backref="tasks")
     tags = relationship("TaskTag", back_populates="task", cascade="all, delete-orphan")
 
     __table_args__ = (
@@ -1546,6 +1562,7 @@ class Task(Base):
         Index('ix_task_user_bucket', 'user_id', 'bucket', 'is_deleted'),
         Index('ix_task_due_date', 'due_date', 'status'),
         Index('ix_task_source', 'source', 'created_at'),
+        Index('ix_task_lead_id', 'lead_id', 'status', 'is_deleted'),
     )
 
 
@@ -2067,8 +2084,10 @@ class PowerDialerLead(Base):
     # dialer_status values: new, queued, calling, contacted, qualified, not_interested, invalid, duplicate
 
     # Auto Dialer tracking (added 2026-01-08)
-    attempts = Column(Integer, default=0, nullable=True)  # Number of call attempts
+    attempts = Column(Integer, default=0, nullable=True)  # Total cumulative call attempts
     max_attempts = Column(Integer, default=5, nullable=True)  # Default 5 for new leads, adjusted dynamically based on lead age
+    attempts_today = Column(Integer, default=0, nullable=True)  # Attempts made today (resets daily)
+    last_attempt_date = Column(Date, nullable=True)  # Date of last attempt (for resetting attempts_today)
     last_call_at = Column(DateTime(timezone=True), nullable=True)  # Last call timestamp
     next_retry_at = Column(DateTime(timezone=True), nullable=True)  # When to retry (NULL = call now)
     last_outcome = Column(String(50), nullable=True)  # no-answer, busy, voicemail, answered, failed
@@ -2497,7 +2516,8 @@ class Facility(Base):
     id = Column(String(36), primary_key=True)  # UUID
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     name = Column(String(255), nullable=False, unique=True, index=True)
-    transfer_number = Column(String(20), nullable=True)
+    transfer_number = Column(String(20), nullable=True)  # CTM queue number (legacy)
+    external_transfer_number = Column(String(20), nullable=True)  # For rep-initiated call transfers to facility call centers
     npi = Column(String(10), nullable=True)  # 10-digit National Provider Identifier
     is_active = Column(Boolean, default=True, nullable=False, index=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
@@ -3470,6 +3490,9 @@ class Organization(Base):
     # Add-on modules (e.g. {"ben": True, "media_generator": True})
     add_ons = Column(JSONB, default=dict)
 
+    # SSO/SAML configuration (per-organization)
+    sso_config = Column(JSONB, nullable=True)
+
     # Stripe billing (for SaaS customers)
     stripe_customer_id = Column(String(255), nullable=True, unique=True, index=True)
     stripe_subscription_id = Column(String(255), nullable=True, unique=True, index=True)
@@ -3478,6 +3501,10 @@ class Organization(Base):
     trial_ends_at = Column(DateTime, nullable=True)
     subscription_current_period_end = Column(DateTime, nullable=True)
     subscription_cancel_at_period_end = Column(Boolean, default=False)
+
+    # CTM integration — keyword to match source column in call_level_data
+    # e.g. "flagler" matches "Flagler Health & Wellness - Meta Ads"
+    ctm_source_keyword = Column(String(100), nullable=True)
 
     # Status
     status = Column(String(20), default='active', nullable=False, index=True)
@@ -3497,6 +3524,15 @@ class Organization(Base):
     invitations = relationship("OrganizationInvitation", back_populates="organization", cascade="all, delete-orphan")
     meta_pages = relationship("OrganizationMetaPage", back_populates="organization", cascade="all, delete-orphan")
     meta_leads = relationship("OrganizationMetaLead", back_populates="organization", cascade="all, delete-orphan")
+    salesforce_objects = relationship("OrganizationSalesforceObject", back_populates="organization", cascade="all, delete-orphan")
+    salesforce_fields = relationship("OrganizationSalesforceField", back_populates="organization", cascade="all, delete-orphan")
+    stage_mappings = relationship("OrganizationStageMapping", back_populates="organization", cascade="all, delete-orphan")
+    lead_source_mappings = relationship("OrganizationLeadSourceMapping", back_populates="organization", cascade="all, delete-orphan")
+    lead_source_campaign_mappings = relationship("OrganizationLeadSourceCampaignMapping", back_populates="organization", cascade="all, delete-orphan")
+    report_saved_views = relationship("ReportSavedView", back_populates="organization", cascade="all, delete-orphan")
+
+    # Salesforce mapping completion
+    sf_mapping_completed_at = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         Index('ix_organization_status', 'status'),
@@ -3939,6 +3975,7 @@ class OrganizationSalesforceLead(Base):
     id = Column(Integer, primary_key=True, index=True)
     organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
     salesforce_id = Column(String(18), nullable=False)
+    source_salesforce_id = Column(String(18), nullable=True)  # Original SF ID from source org (cross-org transfer)
     is_deleted = Column(Boolean, default=False)
 
     # Name fields — encrypted at rest
@@ -4424,6 +4461,275 @@ class OrganizationSalesforceCampaignMember(Base):
 
 
 # =============================================================================
+# Salesforce Metadata & Mapping Models
+# =============================================================================
+
+class OrganizationSalesforceObject(Base):
+    """Salesforce object metadata — tracks which SF objects are available per org."""
+    __tablename__ = "organization_salesforce_objects"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+
+    # Object identification
+    object_api_name = Column(String(100), nullable=False)
+    object_label = Column(String(255))
+    object_label_plural = Column(String(255))
+
+    # Object characteristics
+    is_custom = Column(Boolean, default=False)
+    is_queryable = Column(Boolean, default=True)
+    is_searchable = Column(Boolean, default=True)
+    is_createable = Column(Boolean, default=False)
+    is_updateable = Column(Boolean, default=False)
+    is_deletable = Column(Boolean, default=False)
+
+    # Record stats
+    record_count = Column(Integer)
+    record_count_updated_at = Column(DateTime(timezone=True))
+
+    # Sync configuration
+    sync_enabled = Column(Boolean, default=False)
+    sync_priority = Column(Integer, default=0)
+    last_sync_at = Column(DateTime(timezone=True))
+    last_sync_record_count = Column(Integer)
+    last_sync_status = Column(String(50))
+
+    # Historical backfill tracking
+    historical_sync_status = Column(String(50))
+    historical_sync_completed_at = Column(DateTime(timezone=True))
+
+    # Metadata
+    discovered_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+    # Relationships
+    organization = relationship("Organization", back_populates="salesforce_objects")
+    fields = relationship("OrganizationSalesforceField", back_populates="sf_object", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'object_api_name', name='uq_user_sf_object'),
+        Index('ix_user_sf_objects_user', 'organization_id'),
+        Index('ix_user_sf_objects_sync', 'organization_id', 'sync_enabled'),
+    )
+
+
+class OrganizationSalesforceField(Base):
+    """Salesforce field metadata — per-object field discovery with mapping configuration."""
+    __tablename__ = "organization_salesforce_fields"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    object_id = Column(Integer, ForeignKey("organization_salesforce_objects.id", ondelete="CASCADE"), nullable=False)
+
+    # Field identification
+    field_api_name = Column(String(255), nullable=False)
+    field_label = Column(String(255))
+
+    # Field characteristics
+    field_type = Column(String(50))
+    field_length = Column(Integer)
+    is_custom = Column(Boolean, default=False)
+    is_required = Column(Boolean, default=False)
+    is_unique = Column(Boolean, default=False)
+    is_filterable = Column(Boolean, default=True)
+    is_sortable = Column(Boolean, default=True)
+
+    # Reference field info
+    reference_to = Column(String(255))
+
+    # Picklist values
+    picklist_values = Column(JSONB)
+
+    # Field mapping
+    mapped_to_standard = Column(String(100))
+    is_auto_mapped = Column(Boolean, default=False)
+    mapping_confidence = Column(Float)
+
+    # Sync configuration
+    sync_enabled = Column(Boolean, default=True)
+    include_in_query = Column(Boolean, default=True)
+
+    # Metadata
+    discovered_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+    # Relationships
+    organization = relationship("Organization", back_populates="salesforce_fields")
+    sf_object = relationship("OrganizationSalesforceObject", back_populates="fields")
+    stage_mappings = relationship("OrganizationStageMapping", back_populates="source_field", cascade="all, delete-orphan")
+    lead_source_mappings = relationship("OrganizationLeadSourceMapping", back_populates="source_field", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'object_id', 'field_api_name', name='uq_user_sf_field'),
+        Index('ix_user_sf_fields_object', 'object_id'),
+        Index('ix_user_sf_fields_mapping', 'organization_id', 'mapped_to_standard'),
+    )
+
+
+class OrganizationStageMapping(Base):
+    """Maps Salesforce picklist values to standardized pipeline stages."""
+    __tablename__ = "organization_stage_mappings"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    source_field_id = Column(Integer, ForeignKey("organization_salesforce_fields.id", ondelete="CASCADE"), nullable=False)
+
+    # The raw Salesforce picklist value
+    source_value = Column(String(255), nullable=False)
+
+    # Our standardized stage
+    standard_stage = Column(String(100), nullable=False)
+
+    # Display
+    display_order = Column(Integer, default=0)
+    is_active = Column(Boolean, default=True)
+
+    # Timestamps
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+    # Relationships
+    organization = relationship("Organization", back_populates="stage_mappings")
+    source_field = relationship("OrganizationSalesforceField", back_populates="stage_mappings")
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'source_field_id', 'source_value', name='uq_org_stage_mapping'),
+        Index('ix_org_stage_mappings_stage', 'organization_id', 'standard_stage'),
+        Index('ix_org_stage_mappings_field', 'source_field_id'),
+    )
+
+
+class OrganizationLeadSourceMapping(Base):
+    """Maps Salesforce lead_source picklist values to standard grouping buckets.
+
+    Groups like 'google_ads', 'meta_ads', 'other' are defaults.
+    Orgs can also create custom groups (e.g. 'referral', 'website').
+    Used by SF Leads and SF Opportunities tabs in the synth report.
+    """
+    __tablename__ = "organization_lead_source_mappings"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    source_field_id = Column(Integer, ForeignKey("organization_salesforce_fields.id", ondelete="CASCADE"), nullable=False)
+
+    # The raw Salesforce lead_source picklist value
+    source_value = Column(String(255), nullable=False)
+
+    # Grouping bucket
+    group_name = Column(String(100), nullable=False)    # "google_ads", "meta_ads", "other", or custom slug
+    group_label = Column(String(255), nullable=False)   # Display name ("Google Ads", "Meta Ads", custom name)
+    is_default_group = Column(Boolean, default=False)    # True for google_ads/meta_ads/other
+
+    # Display
+    display_order = Column(Integer, default=0)
+    is_active = Column(Boolean, default=True)
+
+    # Timestamps
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+    # Relationships
+    organization = relationship("Organization", back_populates="lead_source_mappings")
+    source_field = relationship("OrganizationSalesforceField", back_populates="lead_source_mappings")
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'source_field_id', 'source_value', name='uq_org_lead_source_mapping'),
+        Index('ix_org_lead_source_mappings_group', 'organization_id', 'group_name'),
+        Index('ix_org_lead_source_mappings_field', 'source_field_id'),
+    )
+
+
+class OrganizationLeadSourceCampaignMapping(Base):
+    """Maps a Salesforce lead_source value to a specific ad platform campaign.
+
+    Enables per-source spend/performance attribution by linking SF lead sources
+    to Google Ads or Meta Ads campaign IDs. One campaign per source_value;
+    many source_values can point to the same campaign.
+    """
+    __tablename__ = "organization_lead_source_campaign_mappings"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+
+    # The raw SF lead_source picklist value (same value used in OrganizationLeadSourceMapping)
+    source_value = Column(String(255), nullable=False)
+
+    # Ad platform identification
+    platform = Column(String(50), nullable=False)           # "google_ads" or "meta_ads"
+    campaign_id = Column(String(100), nullable=False)       # String for both platforms
+    campaign_name = Column(String(500), nullable=True)      # Denormalized for display
+
+    # Timestamps
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc),
+                        onupdate=lambda: datetime.now(timezone.utc))
+
+    # Relationships
+    organization = relationship("Organization", back_populates="lead_source_campaign_mappings")
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'source_value', 'campaign_id', name='uq_org_lead_source_campaign_mapping'),
+        Index('ix_org_ls_campaign_mappings_org', 'organization_id'),
+    )
+
+
+class SynthReportTakeaway(Base):
+    """AI-generated key takeaways for synth report, produced weekly by Clarion."""
+    __tablename__ = "synth_report_takeaways"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    generated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    period_start = Column(DateTime(timezone=True), nullable=False)
+    period_end = Column(DateTime(timezone=True), nullable=False)
+    report_type = Column(String(50), nullable=False, default="combined")  # "sf_leads", "sf_opps", "combined"
+    insights = Column(JSONB, nullable=True)            # [{category, title, body, severity}]
+    recommended_actions = Column(JSONB, nullable=True)  # [{priority, action, impact, timeline}]
+    model_used = Column(String(100), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+    organization = relationship("Organization")
+
+    __table_args__ = (
+        Index('ix_synth_takeaways_org_date', 'organization_id', 'generated_at'),
+    )
+
+
+class ReportSavedView(Base):
+    """Database-backed saved view configs for synth report tabs.
+
+    Each view stores filter selections (date range, lead source groups, stages,
+    visible columns, etc.) scoped to a user + org + report type.
+    """
+    __tablename__ = "report_saved_views"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+
+    # Which report tab this view belongs to
+    report_type = Column(String(50), nullable=False)  # "google_ads", "meta_ads", "sf_leads", "sf_opportunities"
+
+    # View metadata
+    name = Column(String(255), nullable=False)
+    filters = Column(JSONB, nullable=False, default=dict)  # {date_range, lead_source_groups, stages, columns, etc.}
+    is_default = Column(Boolean, default=False)
+
+    # Timestamps
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+    # Relationships
+    organization = relationship("Organization", back_populates="report_saved_views")
+    user = relationship("User")
+
+    __table_args__ = (
+        Index('ix_report_saved_views_user', 'organization_id', 'user_id', 'report_type'),
+    )
+
+
+# =============================================================================
 # SaaS Onboarding Models
 # =============================================================================
 
@@ -4856,4 +5162,73 @@ class GoodCallChunk(Base):
         Index("ix_good_call_chunks_call_id", "ctm_call_id"),
         Index("ix_good_call_chunks_outcome", "outcome"),
         Index("ix_good_call_chunks_stage", "call_stage"),
+    )
+
+
+class CRMLeadNote(Base):
+    """Notes and activity entries on CRM leads — powers the Activity Timeline and Chatter tabs."""
+    __tablename__ = "crm_lead_notes"
+
+    id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
+    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
+    content = Column(Text, nullable=False)
+    note_type = Column(String(30), default='comment', nullable=False)
+    # note_type values: comment, call_note, status_change, system, assignment, follow_up
+    is_pinned = Column(Boolean, default=False)
+    parent_note_id = Column(String(36), ForeignKey('crm_lead_notes.id', ondelete='CASCADE'), nullable=True)
+    metadata_json = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    user = relationship("User")
+    lead = relationship("CRMEnhancement", backref="lead_notes")
+    replies = relationship("CRMLeadNote", backref=backref("parent", remote_side="CRMLeadNote.id"))
+
+    __table_args__ = (
+        Index("ix_crm_lead_notes_lead_created", "lead_id", "created_at"),
+        Index("ix_crm_lead_notes_org_lead", "organization_id", "lead_id"),
+    )
+
+
+class LeadStageTransition(Base):
+    """Records stage_status transitions for SF leads — populated by a PostgreSQL trigger."""
+    __tablename__ = "lead_stage_transitions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), nullable=False)
+    lead_id = Column(Integer, nullable=False)
+    salesforce_id = Column(String(18))
+
+    from_stage_status = Column(String(100))
+    to_stage_status = Column(String(100), nullable=False)
+    from_status = Column(String(100))
+    to_status = Column(String(100))
+
+    transitioned_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+    __table_args__ = (
+        Index("ix_lst_org_lead_time", "organization_id", "lead_id", "transitioned_at"),
+        Index("ix_lst_org_time", "organization_id", "transitioned_at"),
+    )
+
+
+class OppStageTransition(Base):
+    """Records stage_name transitions for SF opportunities — populated by a PostgreSQL trigger."""
+    __tablename__ = "opp_stage_transitions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), nullable=False)
+    opportunity_id = Column(Integer, nullable=False)
+    salesforce_id = Column(String(18))
+
+    from_stage_name = Column(String(100))
+    to_stage_name = Column(String(100), nullable=False)
+
+    transitioned_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+    __table_args__ = (
+        Index("ix_ost_org_opp_time", "organization_id", "opportunity_id", "transitioned_at"),
+        Index("ix_ost_org_time", "organization_id", "transitioned_at"),
     )

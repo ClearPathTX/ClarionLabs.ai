@@ -11,6 +11,7 @@ Contains endpoints for:
 - Code reference endpoints
 - Caching/refresh endpoints
 """
+import re
 import uuid
 from datetime import datetime, date, timedelta
 from typing import List, Optional
@@ -48,6 +49,7 @@ from app.models.ben_schemas import (
     ServiceTypeCodeInfo,
     SmartVerifyRequest,
     SmartVerifyResponse,
+    BenefitDetail,
 )
 from app.services.stedi_service import stedi_service
 from app.services.smart_payer_service import get_smart_payer_service
@@ -56,6 +58,208 @@ from app.routes.ben.helpers import build_check_response
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(tags=["B.E.N. - Eligibility"])
+
+
+# Behavioral-health service type codes — when any of these is in the request and
+# the payer returns Inactive, we retry with STC 30 only to distinguish a genuine
+# inactive policy from a BH carve-out (active general coverage, BH outsourced).
+_BH_STCS = frozenset({"MH", "A4", "A6", "AJ", "AI", "AK", "BH", "BJ", "A8", "82", "83", "BB"})
+
+# FEP (Federal Employee Program) enrollment code pattern — always "R" + 8 digits
+# per OPM standard. FEP enrollment codes are family-wide; all members share the
+# same code. When queried without a dependent block, carriers return the primary
+# policyholder, so dependents on the plan appear to return someone else's data.
+_FEP_MEMBER_ID_RE = re.compile(r"^R\d{8}$", re.IGNORECASE)
+
+
+def _normalize_name_for_match(s: Optional[str]) -> str:
+    """Normalize a name for comparison: uppercase, strip non-alpha, strip common suffixes."""
+    if not s:
+        return ""
+    cleaned = re.sub(r"[^A-Za-z ]", "", s).upper().strip()
+    # Drop trailing suffixes that shouldn't affect identity match
+    for suffix in (" JR", " SR", " II", " III", " IV"):
+        if cleaned.endswith(suffix):
+            cleaned = cleaned[: -len(suffix)].strip()
+    return cleaned
+
+
+async def _maybe_fep_dependent_retry(
+    *,
+    parsed: dict,
+    response_payload: dict,
+    request_payload: dict,
+    check_label: str,
+    payer_id: str,
+    member_id: Optional[str],
+    first_name: str,
+    last_name: str,
+    date_of_birth,
+    gender: Optional[str],
+    service_type_codes: Optional[List[str]],
+    date_of_service=None,
+    provider_name: Optional[str] = None,
+    provider_npi: Optional[str] = None,
+    provider_taxonomy: Optional[str] = None,
+):
+    """
+    FEP enrollment codes are family-wide, so a 'self' query returns the primary
+    policyholder regardless of which family member was requested. If the 271
+    subscriber name doesn't match the requested patient, retry with the 271's
+    subscriber echoed back as the subscriber and the original patient moved to
+    the dependent slot. Returns (parsed, response_payload, request_payload) —
+    unchanged if not an FEP mismatch or retry didn't improve the match.
+    """
+    if not member_id or not _FEP_MEMBER_ID_RE.match(member_id.strip()):
+        return parsed, response_payload, request_payload
+
+    response_subscriber = parsed.get("subscriber_name") or ""
+    requested = _normalize_name_for_match(f"{first_name} {last_name}")
+    got = _normalize_name_for_match(response_subscriber)
+    if not requested or not got:
+        return parsed, response_payload, request_payload
+
+    # Compare last names primarily; a family typically shares a last name, so
+    # a last-name match with first-name mismatch is the classic FEP signature
+    # (primary policyholder returned instead of the requested dependent).
+    requested_last = _normalize_name_for_match(last_name)
+    got_parts = got.split()
+    got_last = got_parts[-1] if got_parts else ""
+    # If first + last match, no retry needed — we got the right person.
+    if requested == got or (requested_last == got_last and requested.split()[0] == got_parts[0]):
+        return parsed, response_payload, request_payload
+
+    subscriber_first = got_parts[0] if got_parts else ""
+    subscriber_last = " ".join(got_parts[1:]) if len(got_parts) > 1 else got_last
+    subscriber_dob_echo = parsed.get("subscriber_dob_from_response")
+    if not (subscriber_first and subscriber_last):
+        return parsed, response_payload, request_payload
+
+    logger.info(
+        f"{check_label} FEP mismatch — requested '{first_name} {last_name}' "
+        f"but 271 subscriber is '{response_subscriber}'. Retrying with patient "
+        f"as dependent and 271 subscriber as subscriber."
+    )
+    try:
+        fep_req, fep_resp = await stedi_service.check_eligibility(
+            payer_id=payer_id,
+            member_id=member_id,
+            first_name=first_name,
+            last_name=last_name,
+            date_of_birth=date_of_birth,
+            gender=gender,
+            service_type_codes=service_type_codes or ["30"],
+            date_of_service=date_of_service,
+            subscriber_first_name=subscriber_first,
+            subscriber_last_name=subscriber_last,
+            subscriber_dob=subscriber_dob_echo,
+            subscriber_relationship="other",  # any non-self triggers the dependent block
+            provider_name=provider_name,
+            provider_npi=provider_npi,
+            provider_taxonomy=provider_taxonomy,
+        )
+        fep_parsed = stedi_service.parse_response(fep_resp)
+        fep_subscriber = _normalize_name_for_match(fep_parsed.get("subscriber_name") or "")
+        fep_dependent = _normalize_name_for_match(fep_parsed.get("dependent_name") or "")
+        # Retry is useful if we now have a dependent block matching the patient,
+        # OR the response still contains plan info (accept partial improvements).
+        if fep_dependent == requested or fep_parsed.get("is_active") is not None:
+            logger.info(
+                f"{check_label} FEP dependent retry returned "
+                f"subscriber='{fep_parsed.get('subscriber_name')}' "
+                f"dependent='{fep_parsed.get('dependent_name')}' "
+                f"is_active={fep_parsed.get('is_active')}"
+            )
+            return fep_parsed, fep_resp, fep_req
+    except Exception as fe:
+        logger.warning(f"{check_label} FEP dependent retry failed: {fe}")
+    return parsed, response_payload, request_payload
+
+
+async def _maybe_bh_carveout_retry(
+    *,
+    parsed: dict,
+    response_payload: dict,
+    request_payload: dict,
+    service_codes_used: Optional[List[str]],
+    check_label: str,
+    payer_id: str,
+    member_id: Optional[str],
+    first_name: str,
+    last_name: str,
+    date_of_birth,
+    gender: Optional[str],
+    subscriber_first_name: Optional[str] = None,
+    subscriber_last_name: Optional[str] = None,
+    subscriber_dob=None,
+    subscriber_relationship: Optional[str] = "self",
+    date_of_service=None,
+    provider_name: Optional[str] = None,
+    provider_npi: Optional[str] = None,
+    provider_taxonomy: Optional[str] = None,
+):
+    """
+    If the first check returned Inactive and we asked about BH codes, retry with
+    STC 30 only. If that comes back Active, the policy has a BH carve-out —
+    surface it as 'Active (General)' with a note explaining BH needs separate
+    verification. Returns (parsed, response_payload, request_payload) —
+    unchanged if no retry happened or retry didn't flip the verdict.
+    """
+    requested_codes = set(service_codes_used or [])
+    if not (
+        parsed.get("is_active") is False
+        and requested_codes & _BH_STCS
+        and requested_codes != {"30"}
+    ):
+        return parsed, response_payload, request_payload
+
+    logger.info(
+        f"{check_label} returned Inactive for BH codes {sorted(requested_codes)}; "
+        f"retrying with STC 30 only to test for BH carve-out"
+    )
+    try:
+        fallback_req, fallback_resp = await stedi_service.check_eligibility(
+            payer_id=payer_id,
+            member_id=member_id,
+            first_name=first_name,
+            last_name=last_name,
+            date_of_birth=date_of_birth,
+            gender=gender,
+            service_type_codes=["30"],
+            date_of_service=date_of_service,
+            subscriber_first_name=subscriber_first_name,
+            subscriber_last_name=subscriber_last_name,
+            subscriber_dob=subscriber_dob,
+            subscriber_relationship=subscriber_relationship or "self",
+            provider_name=provider_name,
+            provider_npi=provider_npi,
+            provider_taxonomy=provider_taxonomy,
+        )
+        fallback_parsed = stedi_service.parse_response(fallback_resp)
+        if fallback_parsed.get("is_active") is True:
+            logger.info(
+                f"{check_label} BH carve-out confirmed: STC 30 returned Active. "
+                f"Overriding coverage_status to 'Active (General)'"
+            )
+            fallback_parsed["coverage_status"] = "Active (General)"
+            bh_note = (
+                "BH-specific benefits returned Inactive by payer, but general "
+                "health coverage (STC 30) is Active. Verify behavioral health "
+                "benefits directly with the payer — this may indicate a BH carve-out."
+            )
+            fallback_parsed["bh_benefits_note"] = bh_note
+            existing_notes = fallback_parsed.get("payer_notes") or ""
+            fallback_parsed["payer_notes"] = (
+                f"{bh_note}\n\n{existing_notes}" if existing_notes else bh_note
+            )
+            return fallback_parsed, fallback_resp, fallback_req
+        logger.info(
+            f"{check_label} BH carve-out retry also returned Inactive — "
+            f"coverage is genuinely inactive"
+        )
+    except Exception as fe:
+        logger.warning(f"{check_label} BH carve-out retry failed: {fe}")
+    return parsed, response_payload, request_payload
 
 
 # =============================================================================
@@ -130,28 +334,80 @@ async def check_eligibility(
         provider_name_used=provider_name,
         provider_taxonomy_used=provider_taxonomy,
         organization_id=ctx.org_id,
+        requested_by=str(ctx.user.id) if ctx.user else None,
     )
     db.add(db_check)
     db.commit()
 
-    logger.info(f"Starting eligibility check: {check_id} for patient {patient.id}, payer {policy.payer_name}, provider_npi={provider_npi or 'NOT SET'}")
+    logger.info(f"Starting eligibility check: {check_id} org={ctx.org_id} user={ctx.user.id if ctx.user else 'NONE'} for patient {patient.id}, payer {policy.payer_name}, provider_npi={provider_npi or 'NOT SET'}")
 
     try:
         # Resolve payer ID: use stored ID, or normalize the payer name to get a valid Stedi ID
         resolved_payer_id = policy.payer_id
         if not resolved_payer_id and policy.payer_name:
-            norm = normalize_insurance(policy.payer_name)
-            if norm.stedi_payer_id:
-                resolved_payer_id = norm.stedi_payer_id
-                logger.info(f"Resolved payer '{policy.payer_name}' → {resolved_payer_id} via normalizer")
-            elif norm.search_query:
-                # Try live Stedi payer search as last resort
+            norm = normalize_insurance(policy.payer_name, state_hint=patient.state)
+
+            # BCBS prefix check — if this is a BCBS-family plan and the member ID
+            # carries a recognizable BlueCard alpha prefix, that prefix identifies
+            # the home plan more authoritatively than the free-text payer name or
+            # patient state. Critical for FEP ("R" + 8 digits → Federal, not the
+            # patient's state BCBS) and BlueCard cross-state policies.
+            payer_is_bcbs = (
+                norm.canonical_name
+                and any(kw in norm.canonical_name.lower() for kw in ("blue cross", "blue shield", "bcbs", "anthem"))
+            ) or (
+                policy.payer_name
+                and any(kw in policy.payer_name.lower() for kw in ("blue cross", "blue shield", "bcbs", "anthem"))
+            )
+            if payer_is_bcbs and policy.member_id:
                 try:
                     smart = get_smart_payer_service()
-                    payer_results = smart.search_payers(norm.search_query, limit=1)
+                    prefix_info = smart.lookup_bcbs_by_prefix(policy.member_id)
+                    if prefix_info and prefix_info.get("stedi_id"):
+                        # Direct hit — prefix entry has a known Stedi trading partner ID
+                        resolved_payer_id = prefix_info["stedi_id"]
+                        logger.info(
+                            f"Resolved BCBS payer '{policy.payer_name}' → {resolved_payer_id} "
+                            f"({prefix_info['name']}) via member-ID alpha prefix"
+                        )
+                    elif prefix_info and prefix_info.get("name"):
+                        # Prefix identifies the plan but we don't have a hardcoded ID —
+                        # search Stedi for that specific plan name (constrained by state)
+                        plan_results = smart.search_payers(
+                            prefix_info["name"],
+                            state=prefix_info.get("state"),
+                            limit=3,
+                        )
+                        if plan_results:
+                            resolved_payer_id = plan_results[0].id
+                            logger.info(
+                                f"Resolved BCBS payer '{policy.payer_name}' → {resolved_payer_id} "
+                                f"({plan_results[0].name}) via prefix→search "
+                                f"(prefix-suggested {prefix_info['name']})"
+                            )
+                except Exception as pe:
+                    logger.warning(f"BCBS prefix lookup failed for '{policy.member_id}': {pe}")
+
+            if not resolved_payer_id and norm.stedi_payer_id:
+                resolved_payer_id = norm.stedi_payer_id
+                logger.info(f"Resolved payer '{policy.payer_name}' → {resolved_payer_id} via normalizer")
+            elif not resolved_payer_id and norm.search_query:
+                # Try live Stedi payer search as last resort.
+                # Pass state so multi-state brands (Ambetter, BCBS, Anthem) return the correct plan.
+                try:
+                    smart = get_smart_payer_service()
+                    state_for_search = norm.state_hint or patient.state
+                    payer_results = smart.search_payers(
+                        norm.search_query,
+                        state=state_for_search,
+                        limit=5,
+                    )
                     if payer_results:
                         resolved_payer_id = payer_results[0].id
-                        logger.info(f"Resolved payer '{policy.payer_name}' → {resolved_payer_id} via Stedi search")
+                        logger.info(
+                            f"Resolved payer '{policy.payer_name}' → {resolved_payer_id} "
+                            f"({payer_results[0].name}) via Stedi search state={state_for_search}"
+                        )
                 except Exception as pe:
                     logger.warning(f"Payer search failed for '{policy.payer_name}': {pe}")
         if not resolved_payer_id:
@@ -179,6 +435,48 @@ async def check_eligibility(
 
         # Parse response
         parsed = stedi_service.parse_response(response_payload)
+
+        # FEP family enrollment retry first — may replace `parsed` with the
+        # right patient's data before we evaluate BH carve-out.
+        parsed, response_payload, request_payload = await _maybe_fep_dependent_retry(
+            parsed=parsed,
+            response_payload=response_payload,
+            request_payload=request_payload,
+            check_label=f"Check {check_id}",
+            payer_id=resolved_payer_id,
+            member_id=policy.member_id,
+            first_name=patient.first_name,
+            last_name=patient.last_name,
+            date_of_birth=patient.date_of_birth,
+            gender=patient.gender,
+            service_type_codes=service_codes_to_use,
+            date_of_service=request.date_of_service,
+            provider_name=provider_name,
+            provider_npi=provider_npi,
+            provider_taxonomy=provider_taxonomy,
+        )
+
+        parsed, response_payload, request_payload = await _maybe_bh_carveout_retry(
+            parsed=parsed,
+            response_payload=response_payload,
+            request_payload=request_payload,
+            service_codes_used=service_codes_to_use,
+            check_label=f"Check {check_id}",
+            payer_id=resolved_payer_id,
+            member_id=policy.member_id,
+            first_name=patient.first_name,
+            last_name=patient.last_name,
+            date_of_birth=patient.date_of_birth,
+            gender=patient.gender,
+            subscriber_first_name=policy.subscriber_first_name,
+            subscriber_last_name=policy.subscriber_last_name,
+            subscriber_dob=policy.subscriber_dob,
+            subscriber_relationship=policy.subscriber_relationship,
+            date_of_service=request.date_of_service,
+            provider_name=provider_name,
+            provider_npi=provider_npi,
+            provider_taxonomy=provider_taxonomy,
+        )
 
         # Extract benefits
         benefits = stedi_service.extract_benefits(response_payload)
@@ -435,6 +733,7 @@ async def check_eligibility(
             id=str(uuid.uuid4()),
             check_id=check_id,
             action="created",
+            performed_by=str(ctx.user.id) if ctx.user else None,
             details={"service_type_codes": request.service_type_codes},
             organization_id=ctx.org_id,
         )
@@ -584,26 +883,56 @@ async def list_eligibility_checks(
     # Build list items with patient/payer info
     items = []
     for check in checks:
-        patient = check.patient
-        policy = check.policy
-        items.append(EligibilityCheckListItem(
-            id=check.id,
-            patient_id=check.patient_id,
-            policy_id=check.policy_id,
-            patient_name=f"{patient.last_name}, {patient.first_name}",
-            payer_name=policy.payer_name,
-            member_id=policy.member_id,
-            status=check.status,
-            is_active=check.is_active,
-            coverage_status=check.coverage_status,
-            created_at=check.created_at,
-            # New fields
-            plan_type=check.plan_type or policy.plan_type,
-            facility_name=check.provider_name_used,
-            verified_by_id=check.requested_by,
-            verified_by_name=users_map.get(check.requested_by) if check.requested_by else None,
-            patient_state=patient.state,
-        ))
+        try:
+            patient = check.patient
+            policy = check.policy
+            if patient is None or policy is None:
+                logger.warning(
+                    f"Check {check.id} has missing related record "
+                    f"(patient={patient is not None}, policy={policy is not None}); "
+                    f"org={check.organization_id}. Returning placeholder row."
+                )
+                items.append(EligibilityCheckListItem(
+                    id=check.id,
+                    patient_id=check.patient_id,
+                    policy_id=check.policy_id,
+                    patient_name="(unavailable)",
+                    payer_name=check.payer_name_from_response or "(unavailable)",
+                    member_id=None,
+                    status=check.status,
+                    is_active=check.is_active,
+                    coverage_status=check.coverage_status,
+                    created_at=check.created_at,
+                    plan_type=check.plan_type,
+                    facility_name=check.provider_name_used,
+                    verified_by_id=check.requested_by,
+                    verified_by_name=users_map.get(check.requested_by) if check.requested_by else None,
+                    patient_state=None,
+                ))
+                continue
+
+            items.append(EligibilityCheckListItem(
+                id=check.id,
+                patient_id=check.patient_id,
+                policy_id=check.policy_id,
+                patient_name=f"{patient.last_name}, {patient.first_name}",
+                payer_name=policy.payer_name,
+                member_id=policy.member_id,
+                status=check.status,
+                is_active=check.is_active,
+                coverage_status=check.coverage_status,
+                created_at=check.created_at,
+                # New fields
+                plan_type=check.plan_type or policy.plan_type,
+                facility_name=check.provider_name_used,
+                verified_by_id=check.requested_by,
+                verified_by_name=users_map.get(check.requested_by) if check.requested_by else None,
+                patient_state=patient.state,
+            ))
+        except Exception as row_err:
+            # Don't let a single bad row (PII decryption failure, etc.) break the entire list
+            logger.error(f"Failed to serialize check {check.id}: {row_err}")
+            continue
 
     return EligibilityCheckListResponse(
         checks=items,
@@ -960,17 +1289,26 @@ async def smart_verify(
     if not identified_payer_id:
         prefix_info = payer_service.lookup_bcbs_by_prefix(member_id_clean)
         if prefix_info:
-            plan_payers = payer_service.search_payers(
-                prefix_info["name"],
-                state=prefix_info.get("state"),
-                limit=3,
-            )
-            if plan_payers:
-                identified_payer_id = plan_payers[0].id
-                identified_payer_name = plan_payers[0].name
+            # If lookup already resolved to a known Stedi ID (e.g. BlueCard fallback), use it directly
+            # to avoid a payer search that fails when state filters over-restrict results.
+            if prefix_info.get("stedi_id"):
+                identified_payer_id = prefix_info["stedi_id"]
+                identified_payer_name = prefix_info["name"]
                 identification_method = "alpha_prefix"
                 confidence = 85
-                logger.info(f"Smart verify: BCBS alpha prefix match → {identified_payer_name}")
+                logger.info(f"Smart verify: BCBS alpha prefix direct ID → {identified_payer_name} ({identified_payer_id})")
+            else:
+                plan_payers = payer_service.search_payers(
+                    prefix_info["name"],
+                    state=prefix_info.get("state"),
+                    limit=3,
+                )
+                if plan_payers:
+                    identified_payer_id = plan_payers[0].id
+                    identified_payer_name = plan_payers[0].name
+                    identification_method = "alpha_prefix"
+                    confidence = 85
+                    logger.info(f"Smart verify: BCBS alpha prefix match → {identified_payer_name}")
 
     # Try member ID pattern matching (UHC, Aetna, Cigna, Medicare, Humana, generic BCBS)
     # Pass state as a scoring hint if available — not required
@@ -1036,7 +1374,7 @@ async def smart_verify(
                      else DEFAULT_BH_SERVICE_CODES)
 
     try:
-        _, response_payload = await stedi_service.check_eligibility(
+        request_payload, response_payload = await stedi_service.check_eligibility(
             payer_id=identified_payer_id,
             member_id=member_id_clean,
             first_name=request.first_name,
@@ -1061,7 +1399,47 @@ async def smart_verify(
             discovered_coverages=discovered_coverages,
         )
 
-    parsed = stedi_service.parse_response(response_payload)
+    try:
+        parsed = stedi_service.parse_response(response_payload)
+    except Exception as e:
+        logger.error(f"Smart verify: parse_response failed for payer {identified_payer_id}: {e}")
+        raise HTTPException(status_code=500, detail=f"Eligibility check succeeded but response parsing failed: {e}")
+
+    # FEP family enrollment retry first — then BH carve-out.
+    parsed, response_payload, request_payload = await _maybe_fep_dependent_retry(
+        parsed=parsed,
+        response_payload=response_payload,
+        request_payload=request_payload,
+        check_label=f"Smart verify (payer={identified_payer_id})",
+        payer_id=identified_payer_id,
+        member_id=member_id_clean,
+        first_name=request.first_name,
+        last_name=request.last_name,
+        date_of_birth=request.date_of_birth,
+        gender=request.gender,
+        service_type_codes=service_codes,
+        provider_name=provider_name,
+        provider_npi=provider_npi,
+        provider_taxonomy=provider_taxonomy,
+    )
+
+    parsed, response_payload, request_payload = await _maybe_bh_carveout_retry(
+        parsed=parsed,
+        response_payload=response_payload,
+        request_payload=request_payload,
+        service_codes_used=service_codes,
+        check_label=f"Smart verify (payer={identified_payer_id})",
+        payer_id=identified_payer_id,
+        member_id=member_id_clean,
+        first_name=request.first_name,
+        last_name=request.last_name,
+        date_of_birth=request.date_of_birth,
+        gender=request.gender,
+        subscriber_relationship=request.subscriber_relationship or "self",
+        provider_name=provider_name,
+        provider_npi=provider_npi,
+        provider_taxonomy=provider_taxonomy,
+    )
 
     # Use Stedi's 271 payer name only if it's more descriptive than the Stedi ID
     payer_name_from_271 = parsed.get("payer_name_from_response")
@@ -1123,6 +1501,7 @@ async def smart_verify(
                     provider_name_used=provider_name,
                     provider_taxonomy_used=provider_taxonomy,
                     organization_id=ctx.org_id,
+                    requested_by=str(ctx.user.id) if ctx.user else None,
                     is_active=parsed.get("is_active"),
                     coverage_status=parsed.get("coverage_status"),
                     plan_name=parsed.get("plan_name"),
@@ -1159,10 +1538,63 @@ async def smart_verify(
                     sa_coinsurance_percent=parsed.get("sa_coinsurance_percent"),
                     sa_inpatient_days_remaining=parsed.get("sa_inpatient_days_remaining"),
                     sa_detox_days_remaining=parsed.get("sa_detox_days_remaining"),
+                    # Out-of-network summary fields
+                    ind_deductible_oon_total=parsed.get("ind_deductible_oon_total"),
+                    ind_deductible_oon_remaining=parsed.get("ind_deductible_oon_remaining"),
+                    ind_oop_oon_max=parsed.get("ind_oop_oon_max"),
+                    ind_oop_oon_remaining=parsed.get("ind_oop_oon_remaining"),
+                    copay_oon_amount=parsed.get("copay_oon_amount"),
+                    coinsurance_oon_percent=parsed.get("coinsurance_oon_percent"),
+                    mh_copay_oon=parsed.get("mh_copay_oon"),
+                    mh_coinsurance_oon_percent=parsed.get("mh_coinsurance_oon_percent"),
+                    sa_copay_oon=parsed.get("sa_copay_oon"),
+                    sa_coinsurance_oon_percent=parsed.get("sa_coinsurance_oon_percent"),
                     prior_auth_required=parsed.get("prior_auth_required"),
                     response_payload=response_payload,
                 )
                 db.add(db_check)
+                db.flush()  # flush so saved_check_id is usable as FK below
+
+                # Persist per-benefit detail rows so In-Network and Out-of-Network
+                # tabs render data after Smart Verify (was previously only saved
+                # by the explicit /eligibility/check path).
+                try:
+                    for benefit_data in stedi_service.extract_benefits(response_payload):
+                        db.add(BenBenefit(
+                            id=benefit_data.get("id") or str(uuid.uuid4()),
+                            check_id=saved_check_id,
+                            organization_id=ctx.org_id,
+                            code=benefit_data.get("code"),
+                            name=benefit_data.get("name"),
+                            service_type_codes=benefit_data.get("service_type_codes"),
+                            service_types=benefit_data.get("service_types"),
+                            coverage_level_code=benefit_data.get("coverage_level_code"),
+                            coverage_level=benefit_data.get("coverage_level"),
+                            in_plan_network_indicator=benefit_data.get("in_plan_network_indicator"),
+                            is_in_network=benefit_data.get("is_in_network"),
+                            benefit_amount=benefit_data.get("benefit_amount"),
+                            benefit_percent=benefit_data.get("benefit_percent"),
+                            benefit_quantity=benefit_data.get("benefit_quantity"),
+                            benefit_quantity_qualifier=benefit_data.get("benefit_quantity_qualifier"),
+                            benefit_quantity_qualifier_name=benefit_data.get("benefit_quantity_qualifier_name"),
+                            time_qualifier_code=benefit_data.get("time_qualifier_code"),
+                            time_qualifier=benefit_data.get("time_qualifier"),
+                            auth_or_cert_indicator=benefit_data.get("auth_or_cert_indicator"),
+                            additional_info=benefit_data.get("additional_info"),
+                            related_entities=benefit_data.get("related_entities"),
+                            raw_benefit=benefit_data.get("raw_benefit"),
+                            plan_coverage=benefit_data.get("plan_coverage"),
+                            insurance_type_code=benefit_data.get("insurance_type_code"),
+                            insurance_type=benefit_data.get("insurance_type"),
+                            description=benefit_data.get("description"),
+                            message_text=benefit_data.get("message_text"),
+                            benefits_date_info=benefit_data.get("benefits_date_info"),
+                            place_of_service=benefit_data.get("place_of_service"),
+                            place_of_service_code=benefit_data.get("place_of_service_code"),
+                        ))
+                except Exception as benefit_err:
+                    logger.warning(f"Smart verify: benefit extraction failed (check still saved): {benefit_err}")
+
                 db.commit()
                 logger.info(f"Smart verify: saved check {saved_check_id} for patient {patient.id}")
         except Exception as e:
@@ -1172,6 +1604,34 @@ async def smart_verify(
     # Build payer_phone from contact info
     payer_contact = parsed.get("payer_contact_info") or {}
     payer_phone = payer_contact.get("phone") if isinstance(payer_contact, dict) else None
+
+    # Build per-benefit detail rows so In-Network/Out-of-Network tabs render in the UI
+    response_benefits = []
+    try:
+        for bd in stedi_service.extract_benefits(response_payload):
+            response_benefits.append(BenefitDetail(
+                id=bd.get("id") or str(uuid.uuid4()),
+                code=bd.get("code"),
+                name=bd.get("name"),
+                service_type_codes=bd.get("service_type_codes"),
+                service_types=bd.get("service_types"),
+                coverage_level=bd.get("coverage_level"),
+                is_in_network=bd.get("is_in_network"),
+                benefit_amount=bd.get("benefit_amount"),
+                benefit_percent=bd.get("benefit_percent"),
+                benefit_quantity=bd.get("benefit_quantity"),
+                benefit_quantity_qualifier=bd.get("benefit_quantity_qualifier"),
+                time_qualifier=bd.get("time_qualifier"),
+                auth_or_cert_indicator=bd.get("auth_or_cert_indicator"),
+                additional_info=bd.get("additional_info"),
+                plan_coverage=bd.get("plan_coverage"),
+                insurance_type=bd.get("insurance_type"),
+                description=bd.get("description"),
+                message_text=bd.get("message_text"),
+                benefits_date_info=bd.get("benefits_date_info"),
+            ))
+    except Exception as be:
+        logger.warning(f"Smart verify: building response benefits failed: {be}")
 
     return SmartVerifyResponse(
         status="verified",
@@ -1206,6 +1666,18 @@ async def smart_verify(
         sa_coinsurance_percent=parsed.get("sa_coinsurance_percent"),
         sa_inpatient_days_remaining=parsed.get("sa_inpatient_days_remaining"),
         sa_detox_days_remaining=parsed.get("sa_detox_days_remaining"),
+        # OON summary
+        ind_deductible_oon_total=parsed.get("ind_deductible_oon_total"),
+        ind_deductible_oon_remaining=parsed.get("ind_deductible_oon_remaining"),
+        ind_oop_oon_max=parsed.get("ind_oop_oon_max"),
+        ind_oop_oon_remaining=parsed.get("ind_oop_oon_remaining"),
+        copay_oon_amount=parsed.get("copay_oon_amount"),
+        coinsurance_oon_percent=parsed.get("coinsurance_oon_percent"),
+        mh_copay_oon=parsed.get("mh_copay_oon"),
+        mh_coinsurance_oon_percent=parsed.get("mh_coinsurance_oon_percent"),
+        sa_copay_oon=parsed.get("sa_copay_oon"),
+        sa_coinsurance_oon_percent=parsed.get("sa_coinsurance_oon_percent"),
+        benefits=response_benefits,
         payer_phone=payer_phone,
         prior_auth_required=parsed.get("prior_auth_required"),
     )
@@ -1320,6 +1792,7 @@ async def get_cached_eligibility(
 @router.post("/eligibility/refresh/{patient_id}")
 async def refresh_eligibility(
     patient_id: str,
+    http_request: Request,
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
 ):
@@ -1359,4 +1832,4 @@ async def refresh_eligibility(
     )
 
     # Perform check (reuse existing endpoint logic)
-    return await check_eligibility(request, db, ctx)
+    return await check_eligibility(request, http_request, db, ctx)

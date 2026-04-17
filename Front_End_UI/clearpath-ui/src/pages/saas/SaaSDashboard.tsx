@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { MessageSquare, BarChart3, Facebook, RefreshCw, Zap, Calendar, Clock, Shield, Video, Compass, TrendingUp } from 'lucide-react'
+import { MessageSquare, BarChart3, Facebook, RefreshCw, Zap, Calendar, Clock, Shield, Video, Compass, TrendingUp, Phone, Users } from 'lucide-react'
 import { saasApi } from '../../services/saasApi'
 import type { SaaSUser } from '../../services/saasApi'
 import { useCallback } from 'react'
@@ -90,7 +90,7 @@ export const SaaSDashboard = () => {
   const modules = [
     {
       id: 'analyst',
-      title: 'AI Analyst',
+      title: 'Clarion',
       description: 'Conversational AI for instant insights',
       icon: MessageSquare,
       path: '/saas/analyst',
@@ -122,12 +122,28 @@ export const SaaSDashboard = () => {
       gradient: 'from-purple-500 to-pink-600',
     },
     {
+      id: 'ctm-dashboard',
+      title: 'CTM Dashboard',
+      description: 'Call tracking metrics & analytics',
+      icon: Phone,
+      path: '/saas/ctm-dashboard',
+      gradient: 'from-cyan-500 to-teal-600',
+    },
+    {
       id: 'synth-report',
       title: 'SynthReport',
       description: 'Unified performance dashboard',
       icon: TrendingUp,
       path: '/saas/synth-report',
       gradient: 'from-violet-500 to-purple-700',
+    },
+    {
+      id: 'crm',
+      title: 'CRM',
+      description: 'Lead management & call tracking',
+      icon: Users,
+      path: '/saas/crm',
+      gradient: 'from-amber-500 to-orange-600',
     },
   ]
 
@@ -243,7 +259,7 @@ export const SaaSDashboard = () => {
               </p>
               <div className="mt-4 flex items-center gap-2 px-4 py-1.5 bg-cyan-500/10 rounded-full border border-cyan-500/20">
                 <div className="w-2 h-2 bg-cyan-400 rounded-full animate-pulse" />
-                <span className="text-xs font-medium text-cyan-300">Claude Powered</span>
+                <span className="text-xs font-medium text-cyan-300">AI Powered</span>
               </div>
             </div>
             <div className="absolute top-6 left-1/2 -translate-x-1/2 w-16 h-0.5 bg-gradient-to-r from-transparent via-cyan-500/50 to-transparent" />

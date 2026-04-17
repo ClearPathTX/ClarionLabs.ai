@@ -10,7 +10,10 @@ Tasks:
   to org admins about any connections that remain in a failing/stale state.
 """
 
+import os
 from datetime import datetime, timedelta
+
+import redis
 from loguru import logger
 
 from app.workers.celery_app import celery_app
@@ -103,58 +106,60 @@ def _check_org_connections(org_id: str, db) -> dict:
     for acct in google_accounts:
         results.append(_get_account_health(acct, "google_ads"))
 
-    # CTM connections — check health via CPTS sync job status (CPTS owns CTM credentials)
-    ctm_connections = db.query(OrganizationOAuthConnection).filter(
+    # CTM + Salesforce connections — check health via CPTS sync job status
+    # (CPTS owns credentials and creates DataSyncJob records for both services)
+    oauth_connections = db.query(OrganizationOAuthConnection).filter(
         OrganizationOAuthConnection.organization_id == org_id,
-        OrganizationOAuthConnection.service == "ctm",
+        OrganizationOAuthConnection.service.in_(["ctm", "salesforce"]),
         OrganizationOAuthConnection.is_connected == True,
     ).all()
 
-    for conn in ctm_connections:
-        conn_label = conn.label or conn.account_name or "CTM"
+    for conn in oauth_connections:
+        platform = conn.service  # "ctm" or "salesforce"
+        conn_label = conn.label or conn.account_name or platform.upper()
         now = datetime.utcnow()
         try:
-            # Look for recent CTM sync jobs from CPTS for this org
+            # Look for recent completed sync jobs from CPTS for this org
             recent_sync = db.query(DataSyncJob).filter(
                 DataSyncJob.organization_id == org_id,
-                DataSyncJob.platform == "ctm",
+                DataSyncJob.platform == platform,
                 DataSyncJob.status == "completed",
                 DataSyncJob.completed_at >= now - timedelta(hours=STALE_HOURS),
             ).order_by(DataSyncJob.completed_at.desc()).first()
 
             if recent_sync:
-                healthy = True
+                is_healthy = True
                 conn.is_healthy = True
                 conn.error_message = None
             else:
                 # Check if there are recent failed syncs
                 recent_failed = db.query(DataSyncJob).filter(
                     DataSyncJob.organization_id == org_id,
-                    DataSyncJob.platform == "ctm",
+                    DataSyncJob.platform == platform,
                     DataSyncJob.status == "failed",
                     DataSyncJob.created_at >= now - timedelta(hours=STALE_HOURS),
                 ).order_by(DataSyncJob.created_at.desc()).first()
 
                 if recent_failed:
-                    healthy = False
+                    is_healthy = False
                     conn.is_healthy = False
-                    conn.error_message = f"CTM sync failing: {recent_failed.error_message or 'unknown error'}"
+                    conn.error_message = f"{platform.upper()} sync failing: {recent_failed.error_message or 'unknown error'}"
                 else:
                     # No recent syncs at all — stale
-                    healthy = False
+                    is_healthy = False
                     conn.is_healthy = False
-                    conn.error_message = "No CTM sync completed in the last 48 hours"
+                    conn.error_message = f"No {platform.upper()} sync completed in the last 48 hours"
         except Exception as e:
-            healthy = False
+            is_healthy = False
             conn.is_healthy = False
             conn.error_message = f"Health check failed: {str(e)[:200]}"
         conn.last_health_check = now
         results.append({
             "account_id": conn.account_id or conn.id,
             "account_name": conn_label,
-            "platform": "ctm",
-            "status": "healthy" if healthy else "failing",
-            "consecutive_failures": 0 if healthy else 1,
+            "platform": platform,
+            "status": "healthy" if is_healthy else "failing",
+            "consecutive_failures": 0 if is_healthy else 1,
             "last_sync_at": conn.last_health_check,
         })
 
@@ -281,6 +286,13 @@ def check_all_connections():
                 )
 
         db.commit()
+        # Write heartbeat to Redis
+        try:
+            r = redis.from_url(os.getenv("REDIS_URL", "redis://localhost:6379/0"), decode_responses=True)
+            r.set("worker_heartbeat:check-connection-health", str(int(datetime.utcnow().timestamp())))
+        except Exception:
+            pass
+
         logger.info(
             f"Connection health check complete: {total_checked} accounts checked, "
             f"{total_issues} issues found across {len(orgs)} orgs"
@@ -372,6 +384,14 @@ def notify_failing_connections():
                 notified_count += 1
 
         db.commit()
+
+        # Write heartbeat to Redis
+        try:
+            r = redis.from_url(os.getenv("REDIS_URL", "redis://localhost:6379/0"), decode_responses=True)
+            r.set("worker_heartbeat:notify-failing-connections", str(int(datetime.utcnow().timestamp())))
+        except Exception:
+            pass
+
         logger.info(f"Daily sync health notifications sent: {notified_count} notifications")
         return {"notifications_sent": notified_count}
 

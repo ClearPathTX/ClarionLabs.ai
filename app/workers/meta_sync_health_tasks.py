@@ -127,6 +127,12 @@ def check_meta_sync_health():
         + ")"
     )
 
+    # Write heartbeat for this monitoring task itself
+    try:
+        r.set("worker_heartbeat:check-meta-sync-health", str(int(now.timestamp())))
+    except Exception:
+        pass
+
     if stale_minutes < STALE_THRESHOLD_MINUTES:
         result = {
             "status": "healthy",

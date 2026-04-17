@@ -77,6 +77,11 @@ export interface OrgSyncOverview {
   organization_name: string
   meta_accounts_count: number
   google_accounts_count: number
+  ga4_accounts_count: number
+  salesforce_connected: boolean
+  salesforce_healthy: boolean
+  ctm_connected: boolean
+  ctm_healthy: boolean
   active_jobs: number
   failing_accounts: number
   stale_accounts: number
@@ -137,8 +142,26 @@ export interface AdminSyncJobSummary {
   date_end: string | null
   retry_count: number
   max_retries: number
+  worker_codebase: string | null
   created_at: string
   updated_at: string | null
+}
+
+export interface BeatTaskStatus {
+  task_name: string
+  schedule_display: string
+  category: string
+  last_run_at: string | null
+  status: string
+}
+
+export interface WorkerStatusResponse {
+  celery_workers: Record<string, { active: number; reserved: number }>
+  worker_count: number
+  total_active_tasks: number
+  beat_tasks: BeatTaskStatus[]
+  meta_sync_health: Record<string, any>
+  checked_at: string
 }
 
 export interface AdminConnectedAccountStatus {
@@ -503,6 +526,19 @@ class AnalyticsApiService {
     })
     if (!response.ok) {
       throw new Error('Failed to fetch connection health')
+    }
+    return response.json()
+  }
+
+  async getWorkerStatus(): Promise<WorkerStatusResponse> {
+    const response = await apiFetch(`${this.baseUrl}/admin/sync-monitor/workers`, {
+      headers: {
+        'Authorization': this.getAuthHeader(),
+        'Content-Type': 'application/json',
+      },
+    })
+    if (!response.ok) {
+      throw new Error('Failed to fetch worker status')
     }
     return response.json()
   }

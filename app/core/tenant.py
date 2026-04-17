@@ -197,7 +197,11 @@ async def get_tenant_context(
             "/onboarding/dismiss", "/onboarding/dismiss-dashboard",
             "/onboarding/tour-completed", "/invitations/accept",
         )
-        if not any(path.endswith(p) for p in viewer_writable):
+        # Allow viewers to use the messenger (sending messages to leads is a core operational task)
+        viewer_writable_prefixes = ("/messenger/",)
+        if not any(path.endswith(p) for p in viewer_writable) and not any(
+            path.startswith(p) for p in viewer_writable_prefixes
+        ):
             raise HTTPException(
                 status_code=403,
                 detail="Your account has view-only permissions. Contact your admin for write access.",

@@ -242,7 +242,7 @@ export const SaaSMetaLeads = () => {
         <div className="max-w-6xl mx-auto px-6 py-6">
           {/* Back nav */}
           <button
-            onClick={() => navigate('/saas/connections')}
+            onClick={() => navigate('/saas/settings?tab=connections')}
             className="flex items-center gap-1.5 text-sm text-gray-400 hover:text-white transition-colors mb-4"
           >
             <ArrowLeft className="w-4 h-4" />

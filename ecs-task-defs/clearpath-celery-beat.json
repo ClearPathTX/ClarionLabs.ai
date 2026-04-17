@@ -48,6 +48,22 @@
         {
           "name": "CELERY_RESULT_BACKEND",
           "value": "rediss://master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/0"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_1_HOST",
+          "value": "10.1.10.169"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_2_HOST",
+          "value": "10.1.10.10"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_3_HOST",
+          "value": "10.1.10.162"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_4_HOST",
+          "value": "10.1.10.137"
         }
       ],
       "secrets": [
@@ -134,6 +150,22 @@
         {
           "name": "TWILIO_WEBHOOK_BASE_URL",
           "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:TWILIO_WEBHOOK_BASE_URL::"
+        },
+        {
+          "name": "TWILIO_API_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:TWILIO_API_KEY::"
+        },
+        {
+          "name": "TWILIO_API_SECRET",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:TWILIO_API_SECRET::"
+        },
+        {
+          "name": "TWILIO_TWIML_APP_SID",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:TWILIO_TWIML_APP_SID::"
+        },
+        {
+          "name": "DIALER_MODE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:DIALER_MODE::"
         },
         {
           "name": "WEBSOCKET_HOST",
@@ -388,10 +420,6 @@
           "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_USE_GEOGRAPHIC_ROUTING::"
         },
         {
-          "name": "MAC_MINI_DEVICE_1_HOST",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_1_HOST::"
-        },
-        {
           "name": "MAC_MINI_DEVICE_1_SSH_USER",
           "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_1_SSH_USER::"
         },
@@ -422,10 +450,6 @@
         {
           "name": "MAC_MINI_DEVICE_1_LON",
           "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_1_LON::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_2_HOST",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_2_HOST::"
         },
         {
           "name": "MAC_MINI_DEVICE_2_SSH_USER",
@@ -460,10 +484,6 @@
           "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_2_LON::"
         },
         {
-          "name": "MAC_MINI_DEVICE_3_HOST",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_3_HOST::"
-        },
-        {
           "name": "MAC_MINI_DEVICE_3_SSH_USER",
           "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_3_SSH_USER::"
         },
@@ -494,10 +514,6 @@
         {
           "name": "MAC_MINI_DEVICE_3_LON",
           "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_3_LON::"
-        },
-        {
-          "name": "MAC_MINI_DEVICE_4_HOST",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_4_HOST::"
         },
         {
           "name": "MAC_MINI_DEVICE_4_SSH_USER",

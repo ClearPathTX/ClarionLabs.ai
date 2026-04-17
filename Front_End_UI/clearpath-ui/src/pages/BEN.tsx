@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import {
   Shield,
   Plus,
@@ -38,6 +38,7 @@ import {
   Pause,
   Copy,
   Check,
+  Calendar,
 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { API_URL } from '../config'
@@ -61,7 +62,7 @@ const API_BASE = API_URL
 // Auth header helper - all /ben/ endpoints require JWT authentication
 const getAuthHeaders = (includeContentType = false): HeadersInit => {
   const token = authApi.getToken()
-  const headers: HeadersInit = {}
+  const headers: HeadersInit = { 'X-Requested-With': 'XMLHttpRequest' }
   if (token) headers['Authorization'] = `Bearer ${token}`
   if (includeContentType) headers['Content-Type'] = 'application/json'
   return headers
@@ -488,6 +489,111 @@ const CHART_COLORS = [
   '#10b981', // emerald-500
 ]
 
+// Parse user-entered DOB in a variety of formats → ISO YYYY-MM-DD.
+// Accepts: MM/DD/YYYY, M/D/YYYY, MM-DD-YYYY, MM/DD/YY, YYYY-MM-DD, YYYYMMDD.
+// Returns the original string unchanged if unparseable so in-progress typing isn't lost.
+const parseDobToISO = (raw: string): string => {
+  const trimmed = (raw || '').trim()
+  if (!trimmed) return ''
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed
+  let m = /^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/.exec(trimmed)
+  if (m) return `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`
+  m = /^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2})$/.exec(trimmed)
+  if (m) {
+    const yy = parseInt(m[3], 10)
+    // 2-digit years: 30+ → 1900s, else → 2000s. Reasonable for DOB data.
+    const yyyy = yy >= 30 ? 1900 + yy : 2000 + yy
+    return `${yyyy}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`
+  }
+  m = /^(\d{4})(\d{2})(\d{2})$/.exec(trimmed)
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`
+  return trimmed
+}
+
+// ISO YYYY-MM-DD → MM/DD/YYYY for display in the text input.
+const dobToDisplay = (iso: string): string => {
+  if (!iso) return ''
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+    const [y, mo, d] = iso.split('-')
+    return `${mo}/${d}/${y}`
+  }
+  return iso
+}
+
+// Pasteable DOB input — free-form MM/DD/YYYY text that normalizes to ISO on blur.
+// Calendar icon opens the native date picker for users who prefer clicking.
+const DobInput = ({
+  value,
+  onChange,
+  required,
+  className,
+  placeholder = 'MM/DD/YYYY',
+}: {
+  value: string
+  onChange: (iso: string) => void
+  required?: boolean
+  className?: string
+  placeholder?: string
+}) => {
+  const [draft, setDraft] = useState(dobToDisplay(value))
+  useEffect(() => {
+    setDraft(dobToDisplay(value))
+  }, [value])
+  const pickerRef = useRef<HTMLInputElement>(null)
+  return (
+    <div className="relative">
+      <input
+        type="text"
+        inputMode="numeric"
+        autoComplete="bday"
+        placeholder={placeholder}
+        required={required}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={(e) => {
+          const iso = parseDobToISO(e.target.value)
+          onChange(iso)
+          setDraft(dobToDisplay(iso))
+        }}
+        onPaste={(e) => {
+          const pasted = e.clipboardData.getData('text')
+          const iso = parseDobToISO(pasted)
+          if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+            e.preventDefault()
+            onChange(iso)
+            setDraft(dobToDisplay(iso))
+          }
+        }}
+        className={className}
+      />
+      <input
+        ref={pickerRef}
+        type="date"
+        value={/^\d{4}-\d{2}-\d{2}$/.test(value) ? value : ''}
+        onChange={(e) => {
+          onChange(e.target.value)
+          setDraft(dobToDisplay(e.target.value))
+        }}
+        className="absolute inset-y-0 right-2 w-0 h-0 opacity-0"
+        tabIndex={-1}
+        aria-label="Pick date from calendar"
+      />
+      <button
+        type="button"
+        onClick={() => {
+          const el = pickerRef.current as unknown as { showPicker?: () => void } | null
+          if (el?.showPicker) el.showPicker()
+          else pickerRef.current?.focus()
+        }}
+        className="absolute inset-y-0 right-2 flex items-center text-gray-400 hover:text-emerald-400"
+        aria-label="Open calendar"
+      >
+        <Calendar className="w-4 h-4" />
+      </button>
+    </div>
+  )
+}
+
 export const BEN = () => {
   const navigate = useNavigate()
 
@@ -614,6 +720,12 @@ export const BEN = () => {
     city: '',
     state: '',
     zip_code: '',
+    // Dependent / subscriber fields — when patient is NOT the insurance holder
+    is_dependent: false,
+    subscriber_relationship: 'Self',
+    subscriber_first_name: '',
+    subscriber_last_name: '',
+    subscriber_dob: '',
   })
 
   // Insurance Discovery form state
@@ -1387,7 +1499,10 @@ export const BEN = () => {
             zip_code: formData.zip_code || undefined,
           }),
         })
-        if (!patientRes.ok) throw new Error('Failed to create patient')
+        if (!patientRes.ok) {
+          const errData = await patientRes.json().catch(() => ({}))
+          throw new Error(errData.detail || 'Failed to create patient')
+        }
         const patient = await patientRes.json()
 
         // Step 2: Create policy
@@ -1400,6 +1515,14 @@ export const BEN = () => {
             payer_name: formData.payer_name,
             member_id: formData.member_id,
             group_number: formData.group_number || undefined,
+            // When patient is a dependent, identify the insurance holder so Stedi
+            // can look up the dependent's coverage rather than returning the
+            // subscriber's record (which is what happens if the dependent is
+            // sent in the subscriber slot of the 270).
+            subscriber_relationship: formData.is_dependent ? (formData.subscriber_relationship || 'Spouse') : 'Self',
+            subscriber_first_name: formData.is_dependent ? (formData.subscriber_first_name || undefined) : undefined,
+            subscriber_last_name: formData.is_dependent ? (formData.subscriber_last_name || undefined) : undefined,
+            subscriber_dob: formData.is_dependent ? (formData.subscriber_dob || undefined) : undefined,
           }),
         })
         if (!policyRes.ok) throw new Error('Failed to create policy')
@@ -1458,6 +1581,11 @@ export const BEN = () => {
         city: '',
         state: '',
         zip_code: '',
+        is_dependent: false,
+        subscriber_relationship: 'Self',
+        subscriber_first_name: '',
+        subscriber_last_name: '',
+        subscriber_dob: '',
       })
       setPayerSearch('')
       setPayerAutoMatched(false)
@@ -1639,12 +1767,35 @@ export const BEN = () => {
       // Try to get patient and policy info
       const listItem = recentChecks.find(c => c.id === checkId)
 
+      // Fetch the patient record so we display the user-entered DOB rather than
+      // whatever the payer echoed back in the 271 — some payers shift DOBs by a
+      // day (local-midnight-UTC truncation), so the patient record is the
+      // source of truth.
+      let patientDob: string | undefined
+      let patientGender: string | undefined
+      if (check.patient_id) {
+        try {
+          const pRes = await fetch(`${API_BASE}/ben/patients/${check.patient_id}`, {
+            headers: getAuthHeaders(),
+          })
+          if (pRes.ok) {
+            const p = await pRes.json()
+            patientDob = p.date_of_birth ? String(p.date_of_birth).split('T')[0] : undefined
+            patientGender = p.gender
+          }
+        } catch {
+          // non-fatal — fall back to subscriber_dob_from_response
+        }
+      }
+
       const extendedCheck: ExtendedCheck = {
         ...check,
         payer_name: listItem?.payer_name,
         member_id: listItem?.member_id,
         patient_first_name: listItem?.patient_name?.split(', ')[1],
         patient_last_name: listItem?.patient_name?.split(', ')[0],
+        patient_dob: patientDob,
+        patient_gender: patientGender,
       }
 
       setCurrentCheck(extendedCheck)
@@ -1658,11 +1809,16 @@ export const BEN = () => {
   }
 
   const formatDate = (dateStr: string) => {
-    return new Date(dateStr).toLocaleDateString('en-US', {
-      month: 'short',
-      day: '2-digit',
-      year: 'numeric',
-    })
+    if (!dateStr) return '-'
+    // Plain YYYY-MM-DD (e.g. date_of_birth) is parsed as UTC midnight by Date(),
+    // which renders as the previous day for users west of UTC. Treat it as a
+    // calendar date by constructing in local time.
+    const dateOnly = /^\d{4}-\d{2}-\d{2}$/.exec(dateStr)
+    const d = dateOnly
+      ? new Date(Number(dateOnly[0].slice(0, 4)), Number(dateOnly[0].slice(5, 7)) - 1, Number(dateOnly[0].slice(8, 10)))
+      : new Date(dateStr)
+    if (isNaN(d.getTime())) return '-'
+    return d.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' })
   }
 
   const formatCurrency = (amount?: number) => {
@@ -1673,7 +1829,13 @@ export const BEN = () => {
   const calculateAge = (dob?: string) => {
     if (!dob) return '-'
     const today = new Date()
-    const birthDate = new Date(dob)
+    // Same UTC-vs-local issue as formatDate — parse plain YYYY-MM-DD as a
+    // calendar date so age doesn't shift around midnight UTC.
+    const dateOnly = /^\d{4}-\d{2}-\d{2}$/.exec(dob)
+    const birthDate = dateOnly
+      ? new Date(Number(dateOnly[0].slice(0, 4)), Number(dateOnly[0].slice(5, 7)) - 1, Number(dateOnly[0].slice(8, 10)))
+      : new Date(dob)
+    if (isNaN(birthDate.getTime())) return '-'
     let age = today.getFullYear() - birthDate.getFullYear()
     const m = today.getMonth() - birthDate.getMonth()
     if (m < 0 || (m === 0 && today.getDate() < birthDate.getDate())) {
@@ -1975,11 +2137,10 @@ export const BEN = () => {
               <label className="block text-sm font-medium text-gray-300 mb-1">
                 Date of birth <span className="text-emerald-400">*</span>
               </label>
-              <input
-                type="date"
+              <DobInput
                 value={formData.date_of_birth}
-                onChange={(e) => setFormData({ ...formData, date_of_birth: e.target.value })}
-                className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 [color-scheme:dark]"
+                onChange={(iso) => setFormData({ ...formData, date_of_birth: iso })}
+                className="w-full px-4 py-3 pr-9 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
               />
             </div>
 
@@ -1993,6 +2154,61 @@ export const BEN = () => {
                 onChange={(e) => setFormData({ ...formData, as_of_date: e.target.value })}
                 className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 [color-scheme:dark]"
               />
+            </div>
+
+            {/* Dependent / Insurance Holder block */}
+            <div className="border border-navy-600 rounded-lg p-3 bg-navy-900/40">
+              <label className="flex items-center gap-2 text-sm text-gray-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={formData.is_dependent}
+                  onChange={(e) => setFormData({ ...formData, is_dependent: e.target.checked })}
+                  className="w-4 h-4 accent-emerald-500"
+                />
+                Patient is a dependent (someone else holds the insurance)
+              </label>
+              {formData.is_dependent && (
+                <div className="mt-3 grid grid-cols-2 gap-3">
+                  <div className="col-span-2">
+                    <label className="block text-xs text-gray-400 mb-1">Relationship to subscriber</label>
+                    <select
+                      value={formData.subscriber_relationship}
+                      onChange={(e) => setFormData({ ...formData, subscriber_relationship: e.target.value })}
+                      className="w-full px-3 py-2 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    >
+                      <option value="Spouse">Spouse</option>
+                      <option value="Child">Child</option>
+                      <option value="Other">Other</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Insurance holder first name</label>
+                    <input
+                      type="text"
+                      value={formData.subscriber_first_name}
+                      onChange={(e) => setFormData({ ...formData, subscriber_first_name: e.target.value })}
+                      className="w-full px-3 py-2 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Insurance holder last name</label>
+                    <input
+                      type="text"
+                      value={formData.subscriber_last_name}
+                      onChange={(e) => setFormData({ ...formData, subscriber_last_name: e.target.value })}
+                      className="w-full px-3 py-2 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                  <div className="col-span-2">
+                    <label className="block text-xs text-gray-400 mb-1">Insurance holder date of birth</label>
+                    <DobInput
+                      value={formData.subscriber_dob}
+                      onChange={(iso) => setFormData({ ...formData, subscriber_dob: iso })}
+                      className="w-full px-3 py-2 pr-9 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Additional Information Accordion */}
@@ -2223,11 +2439,10 @@ export const BEN = () => {
                 <label className="block text-sm font-medium text-gray-300 mb-1">
                   Date of Birth <span className="text-cyan-400">*</span>
                 </label>
-                <input
-                  type="date"
+                <DobInput
                   value={discoveryFormData.date_of_birth}
-                  onChange={(e) => setDiscoveryFormData({ ...discoveryFormData, date_of_birth: e.target.value })}
-                  className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-cyan-500 [color-scheme:dark]"
+                  onChange={(iso) => setDiscoveryFormData({ ...discoveryFormData, date_of_birth: iso })}
+                  className="w-full px-4 py-3 pr-9 bg-navy-800 border border-navy-600 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-cyan-500"
                 />
               </div>
 
@@ -2502,7 +2717,19 @@ export const BEN = () => {
               <div className="p-2 bg-emerald-500/20 rounded-lg"><Edit3 className="w-5 h-5 text-emerald-400" /></div>
               <div>
                 <h2 className="text-lg font-semibold text-white">Edit Check</h2>
-                <p className="text-xs text-gray-400">{currentCheck.subscriber_name || `${currentCheck.patient_first_name} ${currentCheck.patient_last_name}`}</p>
+                {(() => {
+                  const patientName = `${currentCheck.patient_first_name || ''} ${currentCheck.patient_last_name || ''}`.trim()
+                  const subscriberName = (currentCheck.subscriber_name || '').trim()
+                  const showSubscriber = subscriberName && subscriberName.toLowerCase() !== patientName.toLowerCase()
+                  return (
+                    <p className="text-xs text-gray-400">
+                      {patientName || subscriberName || '—'}
+                      {showSubscriber && (
+                        <span className="ml-2 text-gray-500">· subscriber: {subscriberName}</span>
+                      )}
+                    </p>
+                  )
+                })()}
               </div>
             </div>
             <button onClick={() => setShowEditModal(false)} className="text-gray-400 hover:text-white p-1 rounded">✕</button>
@@ -2593,8 +2820,11 @@ export const BEN = () => {
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs text-gray-400 mb-1">Date of Birth</label>
-                    <input type="date" value={editPatientForm.date_of_birth} onChange={e => setEditPatientForm(p => ({ ...p, date_of_birth: e.target.value }))}
-                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500" />
+                    <DobInput
+                      value={editPatientForm.date_of_birth}
+                      onChange={(iso) => setEditPatientForm(p => ({ ...p, date_of_birth: iso }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 pr-9 text-white text-sm focus:outline-none focus:border-emerald-500"
+                    />
                   </div>
                   <div>
                     <label className="block text-xs text-gray-400 mb-1">Gender</label>
@@ -4132,10 +4362,18 @@ export const BEN = () => {
           <div className="bg-navy-800/50 rounded-xl p-4 border border-navy-700">
             <h3 className="text-sm font-medium text-gray-400 mb-3">Patient</h3>
             <p className="text-xl font-bold text-white">
-              {currentCheck.subscriber_name || `${currentCheck.patient_first_name} ${currentCheck.patient_last_name}`}
+              {currentCheck.dependent_name
+                || `${currentCheck.patient_first_name || ''} ${currentCheck.patient_last_name || ''}`.trim()
+                || currentCheck.subscriber_name
+                || '—'}
             </p>
+            {currentCheck.subscriber_name &&
+              currentCheck.subscriber_name.toUpperCase() !==
+                `${currentCheck.patient_first_name || ''} ${currentCheck.patient_last_name || ''}`.trim().toUpperCase() && (
+              <p className="text-xs text-gray-500 mt-0.5">Policy held by {currentCheck.subscriber_name}</p>
+            )}
             <p className="text-sm text-gray-400">
-              DOB: {formatDate(currentCheck.subscriber_dob_from_response || currentCheck.patient_dob || '')} |
+              DOB: {formatDate(currentCheck.patient_dob || currentCheck.subscriber_dob_from_response || '')} |
               Member ID: {currentCheck.subscriber_member_id || currentCheck.member_id || '-'}
             </p>
           </div>
@@ -4608,9 +4846,15 @@ export const BEN = () => {
               <span className="text-gray-400">Name</span>
               <div className="flex items-center gap-2">
                 <span className="text-white font-medium uppercase">
-                  {currentCheck.subscriber_name || `${currentCheck.patient_first_name} ${currentCheck.patient_last_name}`}
+                  {currentCheck.dependent_name
+                    || `${currentCheck.patient_first_name || ''} ${currentCheck.patient_last_name || ''}`.trim()
+                    || currentCheck.subscriber_name
+                    || '—'}
                 </span>
-                <button onClick={() => copyField('name', currentCheck.subscriber_name || `${currentCheck.patient_first_name} ${currentCheck.patient_last_name}`)} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                <button onClick={() => copyField('name', currentCheck.dependent_name
+                  || `${currentCheck.patient_first_name || ''} ${currentCheck.patient_last_name || ''}`.trim()
+                  || currentCheck.subscriber_name
+                  || '')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
                   {copiedField === 'name' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                 </button>
               </div>
@@ -4619,11 +4863,11 @@ export const BEN = () => {
               <span className="text-gray-400">Date of Birth</span>
               <div className="flex items-center gap-2">
                 <span className="text-white">
-                  {(currentCheck.subscriber_dob_from_response || currentCheck.patient_dob)
-                    ? formatDate(currentCheck.subscriber_dob_from_response || currentCheck.patient_dob || '')
+                  {(currentCheck.patient_dob || currentCheck.subscriber_dob_from_response)
+                    ? formatDate(currentCheck.patient_dob || currentCheck.subscriber_dob_from_response || '')
                     : '-'}
                 </span>
-                <button onClick={() => copyField('dob', (currentCheck.subscriber_dob_from_response || currentCheck.patient_dob) ? formatDate(currentCheck.subscriber_dob_from_response || currentCheck.patient_dob || '') : '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                <button onClick={() => copyField('dob', (currentCheck.patient_dob || currentCheck.subscriber_dob_from_response) ? formatDate(currentCheck.patient_dob || currentCheck.subscriber_dob_from_response || '') : '-')} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
                   {copiedField === 'dob' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                 </button>
               </div>
@@ -4631,8 +4875,8 @@ export const BEN = () => {
             <div className="flex justify-between items-center py-3 border-b border-navy-700">
               <span className="text-gray-400">Age</span>
               <div className="flex items-center gap-2">
-                <span className="text-white">{calculateAge(currentCheck.subscriber_dob_from_response || currentCheck.patient_dob)}</span>
-                <button onClick={() => copyField('age', String(calculateAge(currentCheck.subscriber_dob_from_response || currentCheck.patient_dob)))} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                <span className="text-white">{calculateAge(currentCheck.patient_dob || currentCheck.subscriber_dob_from_response)}</span>
+                <button onClick={() => copyField('age', String(calculateAge(currentCheck.patient_dob || currentCheck.subscriber_dob_from_response)))} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
                   {copiedField === 'age' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                 </button>
               </div>
@@ -6099,8 +6343,16 @@ export const BEN = () => {
                 <div className="flex items-center gap-4">
                   <div>
                     <h1 className="text-2xl font-bold text-white">
-                      {currentCheck.subscriber_name || `${currentCheck.patient_first_name} ${currentCheck.patient_last_name}`}
+                      {currentCheck.dependent_name
+                        || `${currentCheck.patient_first_name || ''} ${currentCheck.patient_last_name || ''}`.trim()
+                        || currentCheck.subscriber_name
+                        || '—'}
                     </h1>
+                    {currentCheck.subscriber_name &&
+                      currentCheck.subscriber_name.toUpperCase() !==
+                        `${currentCheck.patient_first_name || ''} ${currentCheck.patient_last_name || ''}`.trim().toUpperCase() && (
+                      <p className="text-xs text-gray-500 mt-0.5">Policy held by {currentCheck.subscriber_name}</p>
+                    )}
                     <div className="flex items-center gap-3 mt-1">
                       <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium ${
                         currentCheck.is_active
@@ -6245,8 +6497,11 @@ export const BEN = () => {
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs text-gray-400 mb-1">Date of Birth *</label>
-                    <input type="date" value={smartVerifyForm.date_of_birth} onChange={e => setSmartVerifyForm(p => ({ ...p, date_of_birth: e.target.value }))}
-                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-violet-500" />
+                    <DobInput
+                      value={smartVerifyForm.date_of_birth}
+                      onChange={(iso) => setSmartVerifyForm(p => ({ ...p, date_of_birth: iso }))}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 pr-9 text-white text-sm focus:outline-none focus:border-violet-500"
+                    />
                   </div>
                   <div>
                     <label className="block text-xs text-gray-400 mb-1">Gender</label>

@@ -11,10 +11,11 @@ Authentication: X-Device-Key header with shared secret.
 import logging
 import os
 import re
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, UploadFile, File
 from pydantic import BaseModel
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -52,9 +53,10 @@ def verify_device_key(x_device_key: str = Header(...)):
 
 class InboundMessage(BaseModel):
     phone_number: str
-    text: str
+    text: str = ""  # Empty for image-only messages
     apple_timestamp: int  # nanoseconds since 2001-01-01
     rowid: int
+    media_url: Optional[str] = None  # S3 presigned URL for image attachment
 
 
 class InboundMessagesRequest(BaseModel):
@@ -71,6 +73,7 @@ class OutboundMessage(BaseModel):
     message_id: int
     phone_number: str
     content: str
+    media_url: Optional[str] = None
 
 
 class SendResultRequest(BaseModel):
@@ -102,9 +105,10 @@ def _normalize_phone(phone: str) -> str:
 def _send_inbound_notifications(db: Session, messages_info: list):
     """Send email + in-app notifications for new inbound messages."""
     domain = getattr(settings, "INBOUND_MESSAGE_NOTIFY_DOMAIN", "clearpathtx.com")
+    excluded_emails = {"kyleg@clearpathtx.com", "kevin@clearpathtx.com"}
     # Email is encrypted — fetch active users and filter by domain in Python
     all_active = db.query(User).filter(User.is_active == True).all()
-    recipients = [u for u in all_active if u.email and u.email.endswith(f"@{domain}")]
+    recipients = [u for u in all_active if u.email and u.email.endswith(f"@{domain}") and u.email.lower() not in excluded_emails]
     if not recipients:
         return
 
@@ -228,8 +232,8 @@ def receive_inbound_messages(
 
         for msg in payload.messages:
             phone_clean = _normalize_phone(msg.phone_number)
-            content = msg.text
-            if not phone_clean or not content:
+            content = msg.text or ""
+            if not phone_clean or (not content and not msg.media_url):
                 continue
 
             # Convert Apple timestamp to datetime
@@ -287,6 +291,7 @@ def receive_inbound_messages(
                 organization_id=lead.organization_id,
                 direction="inbound",
                 content=content,
+                media_url=msg.media_url if msg.media_url else None,
                 message_provider="mac_mini",
                 message_provider_id=f"mac_mini_{device_id}_{msg.rowid}",
                 mac_mini_device_id=device_id,
@@ -300,11 +305,12 @@ def receive_inbound_messages(
             db.add(new_message)
             received += 1
 
+            display_content = content if content else "[Image attachment]"
             new_inbound_info.append({
                 "lead_id": lead.id,
                 "lead_name": getattr(lead, "full_name", None) or "Unknown",
                 "lead_phone": phone_clean,
-                "content": content,
+                "content": display_content,
                 "device_phone": device_phone or f"device-{device_id}",
                 "device_id": device_id,
             })
@@ -368,10 +374,19 @@ def get_outbound_queue(
                 phone = lead.phone_number if lead else None
 
             if phone:
+                # Resolve s3: keys to presigned URLs for the agent to download
+                resolved_url = None
+                if msg.media_url:
+                    from app.services.s3_meta_media import resolve_media_url
+                    resolved_url = resolve_media_url(msg.media_url)
+                    if not resolved_url:
+                        logger.warning(f"Failed to resolve media_url for message {msg.id}: {msg.media_url}")
+
                 results.append(OutboundMessage(
                     message_id=msg.id,
                     phone_number=phone,
-                    content=msg.content,
+                    content=msg.content or "",
+                    media_url=resolved_url,
                 ))
 
         return results
@@ -641,3 +656,80 @@ def report_command_result(
         raise HTTPException(status_code=500, detail=str(e))
     finally:
         db.close()
+
+
+# --- Inbound Image Upload ---
+
+ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp", "image/heic"}
+MAX_IMAGE_SIZE = 10 * 1024 * 1024  # 10 MB
+
+
+@router.post("/upload-inbound-image")
+async def upload_inbound_image(
+    file: UploadFile = File(...),
+    _key: str = Depends(verify_device_key),
+):
+    """
+    Upload an inbound image attachment from a Mac Mini agent.
+
+    The agent reads image attachments from chat.db and uploads them here
+    so they can be stored in S3 and displayed in the SMS inbox.
+    HEIC/HEIF images are converted to JPEG server-side since browsers can't display them.
+    """
+    if file.content_type not in ALLOWED_IMAGE_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file type: {file.content_type}",
+        )
+
+    contents = await file.read()
+    if len(contents) > MAX_IMAGE_SIZE:
+        raise HTTPException(status_code=400, detail="Image exceeds 10 MB limit")
+
+    ext = file.filename.rsplit(".", 1)[-1].lower() if file.filename and "." in file.filename else "jpg"
+    if ext not in ("jpg", "jpeg", "png", "gif", "webp", "heic"):
+        ext = "jpg"
+    content_type = file.content_type
+
+    # Convert HEIC/HEIF to JPEG — browsers cannot display HEIC
+    if ext in ("heic", "heif") or content_type in ("image/heic", "image/heif"):
+        try:
+            from pillow_heif import register_heif_opener
+            register_heif_opener()
+            from PIL import Image
+            import io
+            img = Image.open(io.BytesIO(contents))
+            buf = io.BytesIO()
+            img.convert("RGB").save(buf, format="JPEG", quality=90)
+            contents = buf.getvalue()
+            ext = "jpg"
+            content_type = "image/jpeg"
+            logger.info(f"Converted HEIC to JPEG ({len(contents)} bytes)")
+        except Exception as e:
+            logger.warning(f"HEIC conversion failed, storing as-is: {e}")
+
+    file_key = f"sms-media/inbound/{uuid.uuid4().hex}.{ext}"
+
+    try:
+        from app.services.s3_meta_media import get_s3_client, S3_META_ADS_BUCKET
+
+        s3 = get_s3_client()
+        s3.put_object(
+            Bucket=S3_META_ADS_BUCKET,
+            Key=file_key,
+            Body=contents,
+            ContentType=content_type,
+        )
+
+        logger.info(f"Uploaded inbound image: {file_key} ({len(contents)} bytes)")
+
+        # Return s3: prefixed key for DB storage (never expires)
+        return {
+            "success": True,
+            "media_url": f"s3:{file_key}",
+            "s3_key": file_key,
+        }
+
+    except Exception as e:
+        logger.error(f"Failed to upload inbound image to S3: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Upload failed: {str(e)}")

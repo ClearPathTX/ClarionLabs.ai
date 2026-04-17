@@ -46,6 +46,8 @@ _EXEMPT_PATH_PREFIXES = (
     "/live-coach/webhook/",
     # Mac Mini device agents — server-to-server with X-Device-Key auth, not browsers
     "/device/",
+    # Public website intake — unauthenticated form submissions from external websites
+    "/website-intake/",
     # Infrastructure
     "/health",
     "/docs",

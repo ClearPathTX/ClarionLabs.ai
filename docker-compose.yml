@@ -88,6 +88,12 @@ services:
       - CTM_SECRET_KEY=${CTM_SECRET_KEY}
       - CALL_TRACKING_METRICS_ACCOUNT_ID=${CALL_TRACKING_METRICS_ACCOUNT_ID}
 
+      # Standalone Dialer Mode — Twilio Voice SDK (browser-based calling)
+      - TWILIO_API_KEY=${TWILIO_API_KEY}
+      - TWILIO_API_SECRET=${TWILIO_API_SECRET}
+      - TWILIO_TWIML_APP_SID=${TWILIO_TWIML_APP_SID}
+      - DIALER_MODE=${DIALER_MODE:-ctm}
+
       # Stedi API (for B.E.N. Insurance Eligibility)
       - STEDI_API_KEY=${STEDI_API_KEY}
 

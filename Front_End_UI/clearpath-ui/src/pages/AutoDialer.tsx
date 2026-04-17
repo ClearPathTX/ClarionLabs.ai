@@ -48,17 +48,41 @@ import {
   UserCheck,
   MapPin,
   ChevronDown,
-  ChevronRight,
+  ChevronUp,
   BookOpen,
   Target,
+  BarChart3,
+  ArrowUpDown,
+  PhoneForwarded,
+  Mic,
+  MicOff,
+  Wifi,
+  WifiOff,
 } from 'lucide-react'
 import { API_BASE_URL } from '../config'
+import { useTwilioDeviceContext } from '../contexts/TwilioDeviceContext'
+
+const DIALER_MODE = import.meta.env.VITE_DIALER_MODE || 'ctm'
 import { FacilityCheatSheet } from '../components/FacilityCheatSheet'
 import { FACILITY_NAMES } from '../data/facilityData'
 import { authApi } from '../services/authApi'
 import type { RepAccount } from '../services/authApi'
 import { apiFetch } from '../services/apiFetch'
 import { useToast } from '../components/ui/Toast'
+import {
+  AreaChart, Area, BarChart, Bar, PieChart, Pie, Cell,
+  XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
+} from 'recharts'
+import {
+  fetchReportSummary, fetchDailyTrends, fetchRepLeaderboard,
+  fetchFacilityBreakdown, fetchHourlyHeatmap, fetchLeadFunnel,
+  fetchOutcomeDistribution, fetchStateBreakdown,
+} from '../services/dialerReportsApi'
+import type {
+  ReportSummary, DailyTrendEntry, RepLeaderboardEntry,
+  FacilityBreakdownEntry, HourlyHeatmapEntry, LeadFunnel,
+  OutcomeDistribution, StateBreakdownEntry,
+} from '../services/dialerReportsApi'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 
 // Salesforce cloud logo icon
@@ -246,6 +270,9 @@ interface DialerLead {
   status: string
   attempts: number
   max_attempts?: number
+  attempts_today?: number
+  daily_target?: number
+  last_attempt_date?: string
   last_outcome?: string
   next_retry_at?: string
   blocked_at?: string
@@ -321,6 +348,9 @@ interface ClaimModalData {
   // Salesforce integration
   salesforce_lead_id: string | null
   salesforce_instance_url: string | null
+  // Outbound caller ID used for this call — shown in the transfer panel
+  // so the rep can tell the destination facility what number to expect.
+  from_number?: string | null
 }
 
 interface FacilityRepAssignment {
@@ -335,6 +365,7 @@ interface FacilityDetail {
   name: string
   npi: string | null
   transfer_number: string | null
+  external_transfer_number: string | null
   is_active: boolean
   lead_count: number
   rep_count: number
@@ -381,7 +412,9 @@ interface FacilityLeadSummary {
 type LeadSourceTab = 'manual' | 'sheets' | 'crm'
 
 // Admin Tab Types
-type AutoDialerTabType = 'dialer' | 'search' | 'admin' | 'facilities' | 'history'
+type AutoDialerTabType = 'dialer' | 'search' | 'admin' | 'facilities' | 'history' | 'reports'
+
+type ReportsSubTab = 'overview' | 'reps' | 'facilities' | 'leads'
 
 // Dynamic max_attempts based on lead age (mirrors backend agent_cadences.py)
 // New (0-24h): 5, Recent (24-72h): 8, Older (72-168h): 11, Stale (168h+): 13
@@ -398,6 +431,24 @@ function getDynamicMaxAttempts(createdTime: string | null | undefined, createdAt
 export const AutoDialer = () => {
   const navigate = useNavigate()
   const toast = useToast()
+  const twilioDevice = useTwilioDeviceContext()
+  const isStandaloneMode = DIALER_MODE === 'standalone'
+
+  // Microphone permission state (standalone mode)
+  const [micPermission, setMicPermission] = useState<'granted' | 'denied' | 'prompt' | 'checking'>('checking')
+  const [audioTestOpen, setAudioTestOpen] = useState(false)
+  const [transferPanelOpen, setTransferPanelOpen] = useState(false)
+  const [transferNumber, setTransferNumber] = useState('')
+  const [transferring, setTransferring] = useState(false)
+  const [warmTransferActive, setWarmTransferActive] = useState(false)
+  const [warmTransferDestStatus, setWarmTransferDestStatus] = useState<string>('')
+  const [warmTransferInfo, setWarmTransferInfo] = useState<{ call_sid: string; transfer_to: string; facility_name?: string } | null>(null)
+  const [micLevel, setMicLevel] = useState(0)
+  const [micTestActive, setMicTestActive] = useState(false)
+  const [testTonePlaying, setTestTonePlaying] = useState(false)
+  const micTestStreamRef = useRef<MediaStream | null>(null)
+  const micTestAnimRef = useRef<number | null>(null)
+  const micTestAudioCtxRef = useRef<AudioContext | null>(null)
 
   // Core state
   const [dialerState, setDialerState] = useState<DialerState | null>(null)
@@ -412,17 +463,17 @@ export const AutoDialer = () => {
   const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState<string>('all')
 
-  // Age group selection state (Phase 5)
-  const [selectedAgeGroup, setSelectedAgeGroup] = useState<string>('all')
-  const [ageGroupStats, setAgeGroupStats] = useState<Record<string, { callable: number; total: number }>>({})
+  // Age group selection state (Phase 5) — supports multi-select
+  const [selectedAgeGroups, setSelectedAgeGroups] = useState<string[]>(['all'])
+  const [ageGroupStats, setAgeGroupStats] = useState<Record<string, { callable: number; total: number; callable_today?: number; daily_target?: number }>>({})
   const [showDecisionModal, setShowDecisionModal] = useState(false)
   const [pendingDecisionLead, setPendingDecisionLead] = useState<any>(null)
 
-  // Scheduled calls panel state
-  const [queuePanelExpanded, setQueuePanelExpanded] = useState<boolean>(() => {
-    const saved = localStorage.getItem('dialerQueuePanelExpanded')
-    return saved !== null ? JSON.parse(saved) : true // Default: expanded
-  })
+  // Persistent Lead Queue / Recent Calls panel tab
+  const [drawerTab, setDrawerTab] = useState<'queue' | 'recent'>('queue')
+  // Recent Calls filters
+  const [recentCallsFilter, setRecentCallsFilter] = useState<'all' | 'connected' | 'voicemail' | 'no_answer' | 'failed'>('all')
+  const [recentCallsSearch, setRecentCallsSearch] = useState('')
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1)
@@ -430,11 +481,6 @@ export const AutoDialer = () => {
     const saved = localStorage.getItem('dialerPageSize')
     return saved ? Number(saved) : 50  // Default 50 leads per page
   })
-
-  // Save panel state to localStorage
-  useEffect(() => {
-    localStorage.setItem('dialerQueuePanelExpanded', JSON.stringify(queuePanelExpanded))
-  }, [queuePanelExpanded])
 
   // Save page size to localStorage
   useEffect(() => {
@@ -444,7 +490,145 @@ export const AutoDialer = () => {
   // Reset page when filters change
   useEffect(() => {
     setCurrentPage(1)
-  }, [debouncedSearchTerm, statusFilter, selectedAgeGroup])
+  }, [debouncedSearchTerm, statusFilter, selectedAgeGroups])
+
+  // Check microphone permission on mount (standalone mode only)
+  useEffect(() => {
+    if (!isStandaloneMode) return
+    navigator.permissions?.query({ name: 'microphone' as PermissionName }).then((result) => {
+      setMicPermission(result.state as 'granted' | 'denied' | 'prompt')
+      result.onchange = () => setMicPermission(result.state as 'granted' | 'denied' | 'prompt')
+    }).catch(() => {
+      // permissions API not supported — will prompt on first call
+      setMicPermission('prompt')
+    })
+  }, [isStandaloneMode])
+
+  // Request microphone access (standalone mode)
+  const requestMicPermission = useCallback(async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      stream.getTracks().forEach(t => t.stop()) // Release immediately
+      setMicPermission('granted')
+    } catch {
+      setMicPermission('denied')
+    }
+  }, [])
+
+  // Start mic level monitoring for audio test
+  const startMicTest = useCallback(async (deviceId?: string) => {
+    // Stop any existing test first
+    if (micTestStreamRef.current) {
+      micTestStreamRef.current.getTracks().forEach(t => t.stop())
+      micTestStreamRef.current = null
+    }
+    if (micTestAnimRef.current) {
+      cancelAnimationFrame(micTestAnimRef.current)
+      micTestAnimRef.current = null
+    }
+    if (micTestAudioCtxRef.current) {
+      micTestAudioCtxRef.current.close().catch(() => {})
+      micTestAudioCtxRef.current = null
+    }
+
+    try {
+      const constraints: MediaStreamConstraints = {
+        audio: deviceId ? { deviceId: { exact: deviceId } } : true,
+      }
+      const stream = await navigator.mediaDevices.getUserMedia(constraints)
+      micTestStreamRef.current = stream
+      setMicPermission('granted')
+      setMicTestActive(true)
+
+      const audioCtx = new AudioContext()
+      // Chrome suspends AudioContext until user gesture — resume it
+      if (audioCtx.state === 'suspended') await audioCtx.resume()
+      micTestAudioCtxRef.current = audioCtx
+
+      const source = audioCtx.createMediaStreamSource(stream)
+      const analyser = audioCtx.createAnalyser()
+      analyser.fftSize = 512
+      analyser.smoothingTimeConstant = 0.4
+      source.connect(analyser)
+
+      const dataArray = new Uint8Array(analyser.frequencyBinCount)
+      const tick = () => {
+        if (!micTestStreamRef.current) return // Stopped
+        analyser.getByteFrequencyData(dataArray)
+        // Use max of frequency bins for better sensitivity
+        let max = 0
+        for (let i = 0; i < dataArray.length; i++) {
+          if (dataArray[i] > max) max = dataArray[i]
+        }
+        setMicLevel(Math.min(100, Math.round((max / 255) * 100)))
+        micTestAnimRef.current = requestAnimationFrame(tick)
+      }
+      tick()
+    } catch (err) {
+      console.error('[AudioTest] Mic test failed:', err)
+      setMicPermission('denied')
+      setMicTestActive(false)
+    }
+  }, [])
+
+  const stopMicTest = useCallback(() => {
+    if (micTestStreamRef.current) {
+      micTestStreamRef.current.getTracks().forEach(t => t.stop())
+      micTestStreamRef.current = null
+    }
+    if (micTestAnimRef.current) {
+      cancelAnimationFrame(micTestAnimRef.current)
+      micTestAnimRef.current = null
+    }
+    if (micTestAudioCtxRef.current) {
+      micTestAudioCtxRef.current.close().catch(() => {})
+      micTestAudioCtxRef.current = null
+    }
+    setMicLevel(0)
+    setMicTestActive(false)
+  }, [])
+
+  // Play a test tone through the selected output device
+  const playTestTone = useCallback(async (deviceId?: string) => {
+    setTestTonePlaying(true)
+    try {
+      const audioCtx = new AudioContext()
+      const oscillator = audioCtx.createOscillator()
+      const gain = audioCtx.createGain()
+      oscillator.frequency.value = 440
+      gain.gain.value = 0.15
+      oscillator.connect(gain)
+
+      // Try to route to specific output device if supported
+      if (deviceId && 'setSinkId' in audioCtx.destination) {
+        try {
+          await (audioCtx.destination as unknown as { setSinkId: (id: string) => Promise<void> }).setSinkId(deviceId)
+        } catch {
+          // setSinkId not supported on this AudioContext — fall back to default
+        }
+      }
+
+      gain.connect(audioCtx.destination)
+      oscillator.start()
+      // Play three ascending tones
+      setTimeout(() => { oscillator.frequency.value = 554 }, 200)
+      setTimeout(() => { oscillator.frequency.value = 659 }, 400)
+      setTimeout(() => {
+        oscillator.stop()
+        audioCtx.close()
+        setTestTonePlaying(false)
+      }, 700)
+    } catch {
+      setTestTonePlaying(false)
+    }
+  }, [])
+
+  // Cleanup mic test on audio panel close or unmount
+  useEffect(() => {
+    if (!audioTestOpen) {
+      stopMicTest()
+    }
+  }, [audioTestOpen, stopMicTest])
 
   // Age group configuration with colors and icons
   const ageGroupConfig = {
@@ -463,21 +647,14 @@ export const AutoDialer = () => {
         text: 'text-emerald-400', iconBg: 'bg-emerald-500/20', countBg: 'bg-emerald-500/30', ring: 'ring-emerald-400/50' }
     },
     recent: {
-      id: 'recent', label: 'Recent', timeRange: '1-3 days',
+      id: 'recent', label: 'Recent', timeRange: '1-7 days',
       icon: Clock,
       colors: { bg: 'bg-blue-500/10', bgSelected: 'bg-gradient-to-br from-blue-500/30 via-cyan-500/25 to-blue-600/30',
         border: 'border-blue-500/30', borderSelected: 'border-blue-400',
         text: 'text-blue-400', iconBg: 'bg-blue-500/20', countBg: 'bg-blue-500/30', ring: 'ring-blue-400/50' }
     },
-    older: {
-      id: 'older', label: 'Older', timeRange: '3-7 days',
-      icon: RefreshCw,
-      colors: { bg: 'bg-amber-500/10', bgSelected: 'bg-gradient-to-br from-amber-500/30 via-yellow-500/25 to-amber-600/30',
-        border: 'border-amber-500/30', borderSelected: 'border-amber-400',
-        text: 'text-amber-400', iconBg: 'bg-amber-500/20', countBg: 'bg-amber-500/30', ring: 'ring-amber-400/50' }
-    },
     stale: {
-      id: 'stale', label: 'Stale', timeRange: '7+ days',
+      id: 'stale', label: 'Stale', timeRange: '7-30 days',
       icon: Database,
       colors: { bg: 'bg-gray-500/10', bgSelected: 'bg-gradient-to-br from-gray-500/30 via-slate-500/25 to-gray-600/30',
         border: 'border-gray-500/30', borderSelected: 'border-gray-400',
@@ -498,14 +675,15 @@ export const AutoDialer = () => {
   const [formResponsesLead, setFormResponsesLead] = useState<DialerLead | null>(null)
   const [showFormResponsesModal, setShowFormResponsesModal] = useState(false)
 
-  // Helper function to get auth headers
-  const getAuthHeaders = () => {
+  // Helper function to get auth headers — must be useCallback to prevent
+  // infinite re-render loops in useEffect dependencies that depend on this
+  const getAuthHeaders = useCallback(() => {
     const token = authApi.getToken()
     return {
       'Content-Type': 'application/json',
       ...(token && { Authorization: `Bearer ${token}` }),
     }
-  }
+  }, [])
 
   const handleViewFormResponses = (lead: DialerLead) => {
     console.log('=== VIEW FORM RESPONSES DEBUG ===')
@@ -570,6 +748,8 @@ export const AutoDialer = () => {
   const adminWsRef = useRef<WebSocket | null>(null)
   const repWsRef = useRef<WebSocket | null>(null)
   const wsReconnectAttempts = useRef(0)
+  const wsIntentionalClose = useRef(false)
+  const wsReconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const isTabVisibleRef = useRef(!document.hidden)
 
   // Admin Tab State (rep_admin only)
@@ -630,6 +810,12 @@ export const AutoDialer = () => {
   const [isCallActive, setIsCallActive] = useState(false)
   const [decisionSubmitted, setDecisionSubmitted] = useState(false)
   const [lastDecisionType, setLastDecisionType] = useState<'claim' | 'keep_in_dialer' | null>(null)
+  const [disconnectReason, setDisconnectReason] = useState<string | null>(null)
+
+  // Stall detection — tracks if dialer stopped unexpectedly
+  const [dialerStalled, setDialerStalled] = useState(false)
+  const prevDialerStatusRef = useRef<string | null>(null)
+  const intentionalStopRef = useRef(false)
 
   // Salesforce integration state
   const [salesforceStatuses, setSalesforceStatuses] = useState<Array<{value: string; label: string}>>([])
@@ -637,6 +823,22 @@ export const AutoDialer = () => {
   const [selectedSalesforceStatus, setSelectedSalesforceStatus] = useState<string>('')
   const [callNotes, setCallNotes] = useState<string>('')
   const [callLogNotes, setCallLogNotes] = useState<string>('')
+
+  // Reports Tab State (rep_admin only)
+  const [reportSubTab, setReportSubTab] = useState<ReportsSubTab>('overview')
+  const [reportLoading, setReportLoading] = useState(false)
+  const [reportStartDate, setReportStartDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [reportEndDate, setReportEndDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [reportSummary, setReportSummary] = useState<ReportSummary | null>(null)
+  const [reportTrends, setReportTrends] = useState<DailyTrendEntry[]>([])
+  const [repLeaderboard, setRepLeaderboard] = useState<RepLeaderboardEntry[]>([])
+  const [facilityBreakdown, setFacilityBreakdown] = useState<FacilityBreakdownEntry[]>([])
+  const [hourlyHeatmap, setHourlyHeatmap] = useState<HourlyHeatmapEntry[]>([])
+  const [leadFunnel, setLeadFunnel] = useState<LeadFunnel | null>(null)
+  const [outcomeDistribution, setOutcomeDistribution] = useState<OutcomeDistribution | null>(null)
+  const [stateBreakdown, setStateBreakdown] = useState<StateBreakdownEntry[]>([])
+  const [reportSortCol, setReportSortCol] = useState<string>('total_calls')
+  const [reportSortAsc, setReportSortAsc] = useState(false)
 
   // Add Leads Modal State
   const [leadSourceTab, setLeadSourceTab] = useState<LeadSourceTab>('manual')
@@ -669,7 +871,6 @@ export const AutoDialer = () => {
     ? Math.round((dialerState?.transferred_today || 0) / totalCalls * 100)
     : 0
   const totalInQueue = queue.length
-  const completedFromQueue = (dialerState?.completed_today || 0)
 
   // Close cheat sheet dropdown when clicking outside
   useEffect(() => {
@@ -727,6 +928,21 @@ export const AutoDialer = () => {
       console.log('Audio not available')
     }
   }, [])
+
+  // Standalone mode: Play sound when Twilio Device call connects/disconnects
+  const prevTwilioCallRef = useRef<boolean>(false)
+  useEffect(() => {
+    if (!isStandaloneMode) return
+    const hasCall = !!twilioDevice?.activeCall
+    if (hasCall && !prevTwilioCallRef.current) {
+      // Call just connected — play connect sound
+      playSound('connect')
+    } else if (!hasCall && prevTwilioCallRef.current) {
+      // Call just ended — play end sound
+      playSound('end')
+    }
+    prevTwilioCallRef.current = hasCall
+  }, [twilioDevice?.activeCall, isStandaloneMode, playSound])
 
   const addActivity = useCallback((message: string, type: ActivityItem['type'], phone?: string) => {
     const newItem: ActivityItem = {
@@ -862,6 +1078,30 @@ export const AutoDialer = () => {
     }
   }, [currentCall?.id, addActivity, playSound, recentCalls, error])
 
+  // Clear stale call state on initial page load ONLY
+  // Runs once after first status fetch. Prevents reps from getting stuck on
+  // "YOUR ACTIVE CALL" banner from previous sessions.
+  const staleCheckDone = useRef(false)
+  useEffect(() => {
+    // Only run once, after we have initial data, and only if dialer is stopped
+    if (staleCheckDone.current) return
+    if (!dialerState) return // Still loading
+    staleCheckDone.current = true
+
+    if (isStandaloneMode && dialerState.status === 'stopped' && activeCalls.length > 0 && !twilioDevice?.activeCall) {
+      apiFetch(`${API_BASE_URL}/auto-dialer/my/hangup`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+      }).then(() => {
+        setActiveCalls([])
+        setClaimModalData(null)
+        setTransferredCallNotification(null)
+        setIsCallActive(false)
+      }).catch(() => {})
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dialerState])
+
   useEffect(() => {
     fetchStatus()
     // Adaptive polling: 10s when dialer is actively running (needs faster state sync),
@@ -887,9 +1127,9 @@ export const AutoDialer = () => {
 
     try {
       const authHeaders = getAuthHeaders()
-      // Pass age_group to get leads specifically for the selected group
-      // This ensures we don't miss leads when filtering by age group
-      const ageGroupParam = selectedAgeGroup !== 'all' ? `&age_group=${selectedAgeGroup}` : ''
+      // Pass age_group to get leads specifically for the selected group(s)
+      // Supports comma-separated multi-select
+      const ageGroupParam = !selectedAgeGroups.includes('all') ? `&age_group=${selectedAgeGroups.join(',')}` : ''
       const queueRes = await apiFetch(`${API_BASE_URL}/power-dialer-leads/?limit=1000${ageGroupParam}`, { headers: authHeaders })
 
       if (queueRes.ok) {
@@ -906,6 +1146,9 @@ export const AutoDialer = () => {
           status: lead.dialer_status === 'do_not_call' ? 'blocked' : lead.dialer_status,
           attempts: lead.attempts || 0,
           max_attempts: getDynamicMaxAttempts(lead.created_time, lead.created_at),
+          attempts_today: lead.attempts_today || 0,
+          daily_target: lead.daily_target || 1,
+          last_attempt_date: lead.last_attempt_date || undefined,
           last_outcome: lead.last_outcome || undefined,
           next_retry_at: lead.next_retry_at || undefined,
           blocked_at: lead.blocked_at || undefined,
@@ -942,7 +1185,7 @@ export const AutoDialer = () => {
     } finally {
       isFetchingLeadsRef.current = false
     }
-  }, [selectedAgeGroup])
+  }, [selectedAgeGroups])
 
   useEffect(() => {
     fetchLeads()
@@ -1008,6 +1251,10 @@ export const AutoDialer = () => {
   }
 
   const handleStop = async () => {
+    // Mark as intentional so stall detection doesn't show "connection lost"
+    intentionalStopRef.current = true
+    // Disconnect WS before state change to avoid "closed before established" error
+    disconnectRepWebSocket()
     // Optimistic update
     setDialerState(prev => prev ? { ...prev, status: 'stopped' as any, is_paused: false } : prev)
     try {
@@ -1220,13 +1467,13 @@ export const AutoDialer = () => {
     }
   }, [getAuthHeaders])
 
-  // Fetch Salesforce statuses when claim modal opens
+  // Fetch Salesforce statuses once when claim modal opens
   useEffect(() => {
     if (claimModalData && !decisionSubmitted) {
-      // Fetch Salesforce statuses when modal opens for the first time
       fetchSalesforceStatuses()
     }
-  }, [claimModalData, decisionSubmitted, fetchSalesforceStatuses])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [claimModalData, decisionSubmitted])
 
   // Fetch reps from database
   const fetchReps = async () => {
@@ -1260,16 +1507,41 @@ export const AutoDialer = () => {
     }
   }
 
-  const setAgeGroup = async (ageGroup: string) => {
+  const toggleAgeGroup = async (ageGroup: string) => {
+    let newGroups: string[]
+
+    if (ageGroup === 'all') {
+      // "All" toggles between all and none
+      newGroups = ['all']
+    } else {
+      // Toggle individual group in/out
+      const current = selectedAgeGroups.filter(g => g !== 'all')
+      if (current.includes(ageGroup)) {
+        // Remove it — if nothing left, revert to 'all'
+        const remaining = current.filter(g => g !== ageGroup)
+        newGroups = remaining.length > 0 ? remaining : ['all']
+      } else {
+        // Add it
+        newGroups = [...current, ageGroup]
+      }
+      // If all 4 individual groups selected, simplify to 'all'
+      const allIndividual = ['new', 'recent', 'stale']
+      if (allIndividual.every(g => newGroups.includes(g))) {
+        newGroups = ['all']
+      }
+    }
+
     try {
       await apiFetch(`${API_BASE_URL}/auto-dialer/my/age-group`, {
         method: 'POST',
         headers: getAuthHeaders(),
-        body: JSON.stringify({ age_group: ageGroup })
+        body: JSON.stringify({ age_groups: newGroups })
       })
-      setSelectedAgeGroup(ageGroup)
+      setSelectedAgeGroups(newGroups)
+      // Force immediate lead re-fetch (bypass debounce/ref guard)
+      isFetchingLeadsRef.current = false
     } catch (error) {
-      console.error('Failed to set age group:', error)
+      console.error('Failed to set age groups:', error)
     }
   }
 
@@ -1289,65 +1561,53 @@ export const AutoDialer = () => {
   }
 
   // Handle claim decision from comprehensive Claim Modal
+  // ALWAYS closes modal and cleans up state — even if backend call fails.
+  // This prevents reps from getting stuck on stale modals.
   const handleClaimDecision = async (decision: 'claim' | 'keep_in_dialer') => {
     console.log('handleClaimDecision called with:', decision, 'claimModalData:', claimModalData)
 
-    if (!claimModalData) {
-      console.error('handleClaimDecision: No claimModalData available')
-      toast.error('No lead data available')
-      return
+    // Immediately disconnect audio and update UI — don't wait for backend
+    if (twilioDevice?.activeCall) twilioDevice.disconnectCall()
+    setIsCallActive(false)
+    setDecisionSubmitted(true)
+    setLastDecisionType(decision)
+    toast.success(decision === 'claim' ? 'Lead claimed - removed from dialer' : 'Lead kept in dialer for future calls')
+
+    // Auto-close modal after 1.5s regardless of backend result
+    setTimeout(() => {
+      setClaimModalData(null)
+      setDecisionSubmitted(false)
+      setLastDecisionType(null)
+      setTransferPanelOpen(false)
+    }, 1500)
+
+    // Submit decision to backend (best-effort — modal closes regardless)
+    if (claimModalData?.lead_id) {
+      try {
+        await apiFetch(`${API_BASE_URL}/auto-dialer/my/lead-decision`, {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify({
+            lead_id: claimModalData.lead_id,
+            decision: decision,
+            salesforce_status: selectedSalesforceStatus || undefined,
+            call_notes: callNotes || undefined,
+            call_log_notes: callLogNotes || undefined
+          })
+        })
+      } catch (err) {
+        console.error('Decision submission failed (modal already closed):', err)
+      }
     }
 
-    if (!claimModalData.lead_id) {
-      console.error('handleClaimDecision: No lead_id in claimModalData')
-      toast.error('Lead ID is missing')
-      return
-    }
-
+    // Also call hangup to ensure Redis state is cleaned up
+    // (handles stale modals where the call already ended)
     try {
-      console.log('Submitting decision:', {
-        lead_id: claimModalData.lead_id,
-        decision,
-        salesforce_status: selectedSalesforceStatus || undefined,
-        call_notes: callNotes || undefined,
-        call_log_notes: callLogNotes || undefined
-      })
-      const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/lead-decision`, {
+      await apiFetch(`${API_BASE_URL}/auto-dialer/my/hangup`, {
         method: 'POST',
         headers: getAuthHeaders(),
-        body: JSON.stringify({
-          lead_id: claimModalData.lead_id,
-          decision: decision,
-          salesforce_status: selectedSalesforceStatus || undefined,
-          call_notes: callNotes || undefined,
-          call_log_notes: callLogNotes || undefined
-        })
       })
-
-      console.log('Decision response status:', res.status)
-
-      if (res.ok) {
-        setDecisionSubmitted(true)
-        setLastDecisionType(decision)
-        toast.success(decision === 'claim' ? 'Lead claimed - removed from dialer' : 'Lead kept in dialer for future calls')
-
-        // Only auto-close for "keep_in_dialer". "claim" requires manual close.
-        if (decision === 'keep_in_dialer' && !isCallActive) {
-          setTimeout(() => {
-            setClaimModalData(null)
-            setDecisionSubmitted(false)
-            setLastDecisionType(null)
-          }, 1500)
-        }
-      } else {
-        const errorText = await res.text()
-        console.error('Decision submission failed:', res.status, errorText)
-        toast.error(`Failed to submit decision: ${res.status}`)
-      }
-    } catch (err) {
-      console.error('Failed to submit decision:', err)
-      toast.error('Failed to submit decision - network error')
-    }
+    } catch {}
   }
 
   // =========================================================================
@@ -1691,16 +1951,84 @@ export const AutoDialer = () => {
     } else if (tab === 'facilities') {
       await fetchFacilitiesData()
       await fetchReps()
+    } else if (tab === 'reports') {
+      await loadReportData(reportStartDate, reportEndDate, 'overview')
     }
   }
 
+  // ---- Reports Data Loading ----
+  const loadReportData = async (start: string, end: string, subTab?: ReportsSubTab) => {
+    const tab = subTab || reportSubTab
+    setReportLoading(true)
+    try {
+      if (tab === 'overview') {
+        const [summary, trends, outcomes, hourly, states] = await Promise.all([
+          fetchReportSummary(start, end),
+          fetchDailyTrends(start, end),
+          fetchOutcomeDistribution(start, end),
+          fetchHourlyHeatmap(start, end),
+          fetchStateBreakdown(start, end),
+        ])
+        setReportSummary(summary)
+        setReportTrends(trends)
+        setOutcomeDistribution(outcomes)
+        setHourlyHeatmap(hourly)
+        setStateBreakdown(states)
+      } else if (tab === 'reps') {
+        const lb = await fetchRepLeaderboard(start, end)
+        setRepLeaderboard(lb)
+      } else if (tab === 'facilities') {
+        const fb = await fetchFacilityBreakdown(start, end)
+        setFacilityBreakdown(fb)
+      } else if (tab === 'leads') {
+        const fn = await fetchLeadFunnel(start, end)
+        setLeadFunnel(fn)
+      }
+    } catch (err: any) {
+      console.error('[Reports] Error loading data:', err)
+    } finally {
+      setReportLoading(false)
+    }
+  }
+
+  const handleReportDateChange = (start: string, end: string) => {
+    setReportStartDate(start)
+    setReportEndDate(end)
+    loadReportData(start, end)
+  }
+
+  const handleReportSubTabChange = (tab: ReportsSubTab) => {
+    setReportSubTab(tab)
+    loadReportData(reportStartDate, reportEndDate, tab)
+  }
+
+  const handleReportSort = (col: string) => {
+    if (reportSortCol === col) {
+      setReportSortAsc(!reportSortAsc)
+    } else {
+      setReportSortCol(col)
+      setReportSortAsc(false)
+    }
+  }
+
+  const sortedLeaderboard = useMemo(() => {
+    const sorted = [...repLeaderboard]
+    sorted.sort((a, b) => {
+      const av = (a as any)[reportSortCol] ?? 0
+      const bv = (b as any)[reportSortCol] ?? 0
+      return reportSortAsc ? av - bv : bv - av
+    })
+    return sorted
+  }, [repLeaderboard, reportSortCol, reportSortAsc])
+
   // Connect to rep WebSocket for real-time call notifications
   const connectRepWebSocket = () => {
-    // Don't reconnect if already connected
-    if (repWsRef.current && repWsRef.current.readyState === WebSocket.OPEN) {
+    // Don't reconnect if already connected or connecting
+    if (repWsRef.current && (repWsRef.current.readyState === WebSocket.OPEN || repWsRef.current.readyState === WebSocket.CONNECTING)) {
       return
     }
 
+    wsIntentionalClose.current = false
     const token = authApi.getToken()
     if (!token) return
 
@@ -1708,6 +2036,9 @@ export const AutoDialer = () => {
 
     try {
       const ws = new WebSocket(wsUrl)
+      // Assign ref immediately so disconnect can find it, and so stale
+      // onclose handlers from a previous socket can detect they are outdated.
+      repWsRef.current = ws
 
       ws.onopen = () => {
         console.log('Rep WebSocket connected for call notifications')
@@ -1739,9 +2070,11 @@ export const AutoDialer = () => {
             timestamp: new Date().toISOString(),
             salesforce_lead_id: data.salesforce_lead_id || null,
             salesforce_instance_url: data.salesforce_instance_url || null,
+            from_number: data.from_number || null,
           })
           setIsCallActive(true)
           setDecisionSubmitted(false)
+          setDisconnectReason(null)
           // Reset Salesforce form fields
           setSelectedSalesforceStatus('')
           setCallNotes('')
@@ -1785,9 +2118,25 @@ export const AutoDialer = () => {
           // If this is the call in the claim modal, mark it as ended
           if (claimModalData && claimModalData.call_sid === data.call_sid) {
             setIsCallActive(false)
+            // Show disconnect reason banner if provided
+            if (data.reason) {
+              setDisconnectReason(data.reason)
+              // Auto-dismiss after 5 seconds
+              setTimeout(() => setDisconnectReason(null), 5000)
+            }
           }
           // Trigger immediate poll to sync full state
           fetchStatus()
+        }
+
+        if (data.type === 'warm_transfer_status') {
+          console.log('Warm transfer status:', data.destination_status)
+          setWarmTransferDestStatus(data.destination_status || '')
+          if (data.destination_status === 'no-answer' || data.destination_status === 'busy' || data.destination_status === 'failed') {
+            toast.error(`Destination ${data.destination_status}`)
+          } else if (data.destination_status === 'answered' || data.destination_status === 'in-progress') {
+            toast.success('Destination answered — introduce the caller')
+          }
         }
 
         if (data.type === 'heartbeat') {
@@ -1803,30 +2152,43 @@ export const AutoDialer = () => {
       }
 
       ws.onclose = () => {
+        // Ignore close events from stale sockets that were replaced by a newer connection.
+        // Without this guard, a stale onclose can null repWsRef (clobbering the new socket)
+        // and trigger an infinite reconnect loop because wsIntentionalClose was already
+        // reset to false by the newer connectRepWebSocket() call.
+        if (repWsRef.current !== ws) {
+          console.log('Rep WebSocket closed (stale socket, ignoring)')
+          return
+        }
         console.log('Rep WebSocket disconnected')
         repWsRef.current = null
-        // Reconnect with exponential backoff if dialer is running or paused
-        // (paused state still needs WS for call_transferred events)
-        if (dialerState?.status === 'running' || dialerState?.status === 'paused') {
+        // Only auto-reconnect if this was an unexpected close (not user clicking Stop)
+        if (!wsIntentionalClose.current) {
           const delay = Math.min(3000 * Math.pow(2, wsReconnectAttempts.current), 60000)
           wsReconnectAttempts.current += 1
           console.log(`Rep WebSocket reconnecting in ${delay}ms (attempt ${wsReconnectAttempts.current})`)
-          setTimeout(connectRepWebSocket, delay)
+          wsReconnectTimer.current = setTimeout(connectRepWebSocket, delay)
         }
       }
 
       ws.onerror = (err) => {
+        // Suppress error logging for stale sockets
+        if (repWsRef.current !== ws) return
         console.error('Rep WebSocket error:', err)
       }
-
-      repWsRef.current = ws
     } catch (err) {
       console.error('Failed to connect rep WebSocket:', err)
     }
   }
 
-  // Disconnect rep WebSocket
+  // Disconnect rep WebSocket (intentional — suppress auto-reconnect)
   const disconnectRepWebSocket = () => {
+    wsIntentionalClose.current = true
+    // Cancel any pending reconnect timer from a previous close
+    if (wsReconnectTimer.current) {
+      clearTimeout(wsReconnectTimer.current)
+      wsReconnectTimer.current = null
+    }
     if (repWsRef.current) {
       repWsRef.current.close()
       repWsRef.current = null
@@ -1834,20 +2196,24 @@ export const AutoDialer = () => {
   }
 
   // Connect/disconnect rep WebSocket based on dialer status
-  // Keep WS connected during 'paused' state too — the claim modal auto-pauses
-  // the dialer, but we still need WS for call_transferred events
+  // Both 'running' and 'paused' need WS (claim modal auto-pauses but still
+  // needs call_transferred events). Only disconnect when fully stopped.
+  // IMPORTANT: Don't include dialerState?.status as the sole dependency —
+  // pause↔resume transitions would tear down and recreate the WS, causing
+  // "closed before connection established" errors on rapid toggling.
+  const wsNeeded = dialerState?.status === 'running' || dialerState?.status === 'paused'
   useEffect(() => {
-    if (dialerState?.status === 'running' || dialerState?.status === 'paused') {
+    if (wsNeeded) {
       connectRepWebSocket()
     } else {
       disconnectRepWebSocket()
     }
 
-    // Cleanup on unmount
+    // Cleanup on unmount only
     return () => {
       disconnectRepWebSocket()
     }
-  }, [dialerState?.status])
+  }, [wsNeeded])
 
   // Fetch current user on mount to determine role
   useEffect(() => {
@@ -1873,6 +2239,27 @@ export const AutoDialer = () => {
     const interval = setInterval(fetchAgeGroupStats, 30000) // Refresh every 30 seconds
     return () => clearInterval(interval)
   }, [])
+
+  // Detect stalled dialer: if status goes from running → stopped without user action
+  useEffect(() => {
+    const currentStatus = dialerState?.status
+    const prevStatus = prevDialerStatusRef.current
+    if (prevStatus === 'running' && currentStatus === 'stopped') {
+      if (intentionalStopRef.current) {
+        // User clicked Stop — this is expected, not a stall
+        intentionalStopRef.current = false
+      } else {
+        // Dialer stopped unexpectedly (likely a stall detected by backend heartbeat)
+        setDialerStalled(true)
+        addActivity('Dialer connection lost — click Start to resume', 'failed')
+      }
+    }
+    if (currentStatus === 'running') {
+      setDialerStalled(false)
+      intentionalStopRef.current = false
+    }
+    prevDialerStatusRef.current = currentStatus || null
+  }, [dialerState?.status])
 
   // Auto-close Claim Modal when both decision submitted AND call ended (only for "keep_in_dialer")
   // "claim" decisions require manual close so rep can review lead info
@@ -1933,6 +2320,7 @@ export const AutoDialer = () => {
           name: f.name,
           npi: f.npi || null,
           transfer_number: f.transfer_number || null,
+          external_transfer_number: f.external_transfer_number || null,
           is_active: f.is_active,
           lead_count: f.total_leads || 0,
           rep_count: f.assigned_reps_count || f.assigned_reps?.length || 0,
@@ -1998,6 +2386,15 @@ export const AutoDialer = () => {
       fetchFacilitiesData()
     }
   }, [activeTab])
+
+  // Also load facilities data on mount (standalone mode) so transfer panel
+  // has facility transfer numbers available without requiring a facilities tab visit
+  useEffect(() => {
+    if (isStandaloneMode && facilitiesData.length === 0) {
+      fetchFacilitiesData()
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isStandaloneMode])
 
   // =========================================================================
   // History Tab Functions
@@ -2389,8 +2786,7 @@ export const AutoDialer = () => {
   // Helper to determine which age group a lead belongs to
   const getAgeGroupForLead = (ageHours: number): string => {
     if (ageHours < 24) return 'new'
-    if (ageHours < 72) return 'recent'
-    if (ageHours < 168) return 'older'
+    if (ageHours < 168) return 'recent'
     return 'stale'
   }
 
@@ -2401,14 +2797,12 @@ export const AutoDialer = () => {
     const colors: Record<string, string> = {
       'new': 'bg-green-500/20 text-green-400 border-green-500/50',
       'recent': 'bg-blue-500/20 text-blue-400 border-blue-500/50',
-      'older': 'bg-yellow-500/20 text-yellow-400 border-yellow-500/50',
       'stale': 'bg-gray-500/20 text-gray-400 border-gray-500/50',
     }
 
     const labels: Record<string, string> = {
       'new': 'NEW',
       'recent': 'REC',
-      'older': 'OLD',
       'stale': 'STL',
     }
 
@@ -2541,9 +2935,9 @@ export const AutoDialer = () => {
     // Status filter
     const matchesStatus = statusFilter === 'all' || lead.status === statusFilter
 
-    // Age group filter - filter displayed leads by selected age group
-    const matchesAgeGroup = selectedAgeGroup === 'all' ||
-      getAgeGroupForLead(getLeadAge(lead).hours) === selectedAgeGroup
+    // Age group filter - filter displayed leads by selected age group(s)
+    const matchesAgeGroup = selectedAgeGroups.includes('all') ||
+      selectedAgeGroups.includes(getAgeGroupForLead(getLeadAge(lead).hours))
 
     return matchesSearch && matchesStatus && matchesAgeGroup
   })
@@ -2677,7 +3071,7 @@ export const AutoDialer = () => {
     <div className="min-h-screen bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900">
       {/* Header */}
       <header className="bg-navy-900/80 border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-40 backdrop-blur-xl">
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
+        <div className="max-w-[1800px] mx-auto flex items-center justify-between">
           <div className="flex items-center gap-4">
             {/* Logo - links to home/command center */}
             <button
@@ -2707,7 +3101,7 @@ export const AutoDialer = () => {
 
           <div className="flex items-center gap-2">
             {/* Admin Dashboard Button - Only visible to rep_admin */}
-            {currentUserRole === 'rep_admin' && (
+            {(currentUserRole === 'rep_admin' || currentUserRole === 'admin') && (
               <button
                 onClick={openAdminDashboard}
                 className="flex items-center gap-2 px-3 py-2 bg-gradient-to-r from-amber-500/20 to-orange-500/20 hover:from-amber-500/30 hover:to-orange-500/30 text-amber-400 rounded-lg transition-colors border border-amber-500/30"
@@ -2770,7 +3164,7 @@ export const AutoDialer = () => {
 
       {/* Tab Navigation - Dialer & History visible to all, Admin & Facilities to rep_admin only */}
       <div className="bg-navy-900/60 border-b border-navy-700/50 sticky top-[73px] z-30 backdrop-blur-xl">
-        <div className="max-w-7xl mx-auto px-6">
+        <div className="max-w-[1800px] mx-auto px-6">
           <div className="flex gap-1">
             <button
               onClick={() => handleTabChange('dialer')}
@@ -2820,7 +3214,7 @@ export const AutoDialer = () => {
                 <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-blue-500 to-indigo-500" />
               )}
             </button>
-            {currentUserRole === 'rep_admin' && (
+            {(currentUserRole === 'rep_admin' || currentUserRole === 'admin') && (
               <>
                 <button
                   onClick={() => handleTabChange('admin')}
@@ -2854,13 +3248,29 @@ export const AutoDialer = () => {
                     <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-purple-500 to-pink-500" />
                   )}
                 </button>
+                <button
+                  onClick={() => handleTabChange('reports')}
+                  className={`px-6 py-3 font-medium text-sm transition-all relative ${
+                    activeTab === 'reports'
+                      ? 'text-rose-400'
+                      : 'text-gray-400 hover:text-white'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <BarChart3 className="w-4 h-4" />
+                    Reports
+                  </div>
+                  {activeTab === 'reports' && (
+                    <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-rose-500 to-red-500" />
+                  )}
+                </button>
               </>
             )}
           </div>
         </div>
       </div>
 
-      <main className="max-w-7xl mx-auto px-6 py-6">
+      <main className="max-w-[1800px] mx-auto px-6 py-6">
         {/* =========================================================================
             DIALER TAB CONTENT
         ========================================================================= */}
@@ -2888,7 +3298,7 @@ export const AutoDialer = () => {
                         INCOMING CALL - LEAD ANSWERED!
                       </div>
                       <div className="text-white text-xs mt-1">
-                        Transferring to you now...
+                        {isStandaloneMode ? 'Connecting to your browser now...' : 'Transferring to you now...'}
                       </div>
                     </div>
                   </div>
@@ -2956,11 +3366,15 @@ export const AutoDialer = () => {
           </div>
         )}
 
-        {/* Multi-Call View - Show ALL active calls */}
+        {/* Multi-Call View */}
         {activeCalls.length > 0 && (
           <div className="mb-6">
-            {/* YOUR ACTIVE CALL - Prominent banner for the transferred/connected call */}
-            {(() => {
+            {/* YOUR ACTIVE CALL — prominent pink/purple banner. Hidden in
+                standalone mode: the claim modal is the canonical connect
+                surface, and this banner misleadingly fires on voicemails
+                during the AMD window. The Active Calls grid below still
+                renders so reps can see dialing / in-progress cards. */}
+            {!isStandaloneMode && (() => {
               // Find the call that's been transferred to the rep (answered/in-progress with transfer info)
               const repActiveCall = activeCalls.find(c =>
                 (c.status === 'answered' || c.status === 'in-progress') &&
@@ -3292,8 +3706,9 @@ export const AutoDialer = () => {
                       </div>
                       <div className="space-y-2">
                         <div>
-                          <span className="text-xs text-gray-500">Previous Attempts</span>
-                          <p className="text-lg font-semibold text-white">{detailLead.attempts || 0} / {detailLead.max_attempts || 5}</p>
+                          <span className="text-xs text-gray-500">Today's Attempts</span>
+                          <p className="text-lg font-semibold text-cyan-400">{detailLead.attempts_today || 0} / {detailLead.daily_target || 1}</p>
+                          <p className="text-xs text-gray-500 mt-0.5">Lifetime: {detailLead.attempts || 0} / {detailLead.max_attempts || 5}</p>
                         </div>
                         {detailLead.last_outcome && (
                           <div>
@@ -3369,147 +3784,480 @@ export const AutoDialer = () => {
           </div>
         )}
 
-        {/* Main Control Panel */}
-        <div className="mb-6">
-          <div className={`p-6 rounded-2xl border-2 transition-all ${
-            dialerState?.status === 'running' && !dialerState?.is_paused
-              ? 'bg-green-500/10 border-green-500/50'
-              : dialerState?.is_paused
-              ? 'bg-yellow-500/10 border-yellow-500/50'
-              : 'bg-navy-800/50 border-navy-600/50'
-          }`}>
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="flex items-center gap-4">
-                <div className={`w-4 h-4 rounded-full ${
-                  dialerState?.status === 'running' && !dialerState?.is_paused
-                    ? 'bg-green-500 animate-pulse'
-                    : dialerState?.is_paused
-                    ? 'bg-yellow-500'
-                    : 'bg-gray-500'
-                }`} />
-                <div>
-                  <h2 className="text-xl font-bold text-white">
-                    {dialerState?.status === 'running' && !dialerState?.is_paused
-                      ? 'Dialing in Progress'
-                      : dialerState?.is_paused
-                      ? 'Dialer Paused'
-                      : 'Dialer Stopped'}
-                  </h2>
-                  <p className="text-sm text-gray-400">
-                    {dialerState?.status === 'running' && !dialerState?.is_paused
-                      ? `${queue.length} leads remaining • Calling at ${config?.calls_per_minute || 5}/min`
-                      : dialerState?.is_paused
-                      ? 'Click Resume to continue dialing'
-                      : 'Add leads and click Start to begin'}
-                  </p>
-                </div>
-              </div>
+        {/* ============================================================
+            COCKPIT STATUS STRIP — sticky top, merges standalone banner,
+            mic status, audio setup, dialer state, controls, and stats.
+        ============================================================ */}
+        <div className="sticky top-0 z-30 -mx-4 px-4 py-2 mb-4 bg-navy-900/85 backdrop-blur-md border-b border-navy-600/40">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            {/* Dialer state pill */}
+            <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full border text-sm font-semibold ${
+              dialerState?.status === 'running' && !dialerState?.is_paused
+                ? 'bg-green-500/15 border-green-500/40 text-green-300'
+                : dialerState?.is_paused
+                ? 'bg-yellow-500/15 border-yellow-500/40 text-yellow-300'
+                : 'bg-navy-700/50 border-navy-500/50 text-gray-300'
+            }`}>
+              <span className={`inline-block w-2 h-2 rounded-full ${
+                dialerState?.status === 'running' && !dialerState?.is_paused
+                  ? 'bg-green-400 animate-pulse'
+                  : dialerState?.is_paused
+                  ? 'bg-yellow-400'
+                  : 'bg-gray-500'
+              }`} />
+              {dialerState?.status === 'running' && !dialerState?.is_paused
+                ? 'Running'
+                : dialerState?.is_paused
+                ? 'Paused'
+                : 'Stopped'}
+            </div>
 
-              <div className="flex items-center gap-3">
-                {dialerState?.status === 'stopped' ? (
-                  <button
-                    onClick={handleStart}
-                    disabled={queue.length === 0}
-                    className="flex items-center gap-2 px-8 py-4 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-lg rounded-xl transition-all shadow-lg shadow-green-500/25"
-                  >
-                    <Play className="w-6 h-6" />
-                    Start Dialer
-                  </button>
+            {/* Compact stat chips */}
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-navy-800/60 border border-navy-600/50 text-sm">
+                <Users className="w-3.5 h-3.5 text-gray-400" />
+                <span className="text-gray-400">Queue</span>
+                <span className="text-white font-bold">{totalInQueue}</span>
+              </span>
+              <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-navy-800/60 border border-navy-600/50 text-sm">
+                <Phone className="w-3.5 h-3.5 text-cyan-400" />
+                <span className="text-gray-400">Dialed</span>
+                <span className="text-cyan-400 font-bold">{totalCalls}</span>
+              </span>
+              <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-navy-800/60 border border-navy-600/50 text-sm">
+                <CheckCircle className="w-3.5 h-3.5 text-green-400" />
+                <span className="text-gray-400">Conn</span>
+                <span className="text-green-400 font-bold">{dialerState?.transferred_today || 0}</span>
+                <span className="text-purple-300 text-xs">({connectRate}%)</span>
+              </span>
+              <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-navy-800/60 border border-navy-600/50 text-sm">
+                <Voicemail className="w-3.5 h-3.5 text-yellow-400" />
+                <span className="text-gray-400">VM</span>
+                <span className="text-yellow-400 font-bold">{dialerState?.voicemails_today || 0}</span>
+              </span>
+              <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-navy-800/60 border border-navy-600/50 text-sm">
+                <PhoneMissed className="w-3.5 h-3.5 text-orange-400" />
+                <span className="text-gray-400">NA</span>
+                <span className="text-orange-400 font-bold">{dialerState?.no_answers_today || 0}</span>
+              </span>
+            </div>
+
+            {/* Spacer */}
+            <div className="flex-1 min-w-0" />
+
+            {/* Standalone-only indicators */}
+            {isStandaloneMode && (
+              <div className="flex items-center gap-2">
+                <span className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border ${
+                  twilioDevice?.isRegistered
+                    ? 'bg-cyan-500/10 border-cyan-500/30 text-cyan-300'
+                    : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                }`} title={twilioDevice?.isRegistered ? 'Calls connect in browser' : 'Connecting to Twilio…'}>
+                  {twilioDevice?.isRegistered ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
+                  Standalone
+                </span>
+                {micPermission === 'granted' ? (
+                  <span className="flex items-center gap-1 px-2 py-1 rounded-lg bg-green-500/10 border border-green-500/30 text-green-400 text-xs" title="Microphone ready">
+                    <Mic className="w-3.5 h-3.5" /> Mic
+                  </span>
+                ) : micPermission === 'denied' ? (
+                  <span className="flex items-center gap-1 px-2 py-1 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 text-xs" title="Microphone blocked — click lock icon in address bar">
+                    <MicOff className="w-3.5 h-3.5" /> Blocked
+                  </span>
                 ) : (
+                  <button
+                    onClick={requestMicPermission}
+                    className="flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-400 hover:bg-amber-500/20 text-xs transition-colors"
+                  >
+                    <Mic className="w-3.5 h-3.5" /> Enable mic
+                  </button>
+                )}
+                <button
+                  onClick={() => { setAudioTestOpen(!audioTestOpen); if (!audioTestOpen) twilioDevice?.refreshDevices() }}
+                  className={`flex items-center gap-1 px-2 py-1 rounded-lg border text-xs transition-colors ${
+                    audioTestOpen
+                      ? 'bg-cyan-500/20 border-cyan-500/40 text-cyan-300'
+                      : 'bg-navy-700/50 border-navy-500/50 text-gray-300 hover:bg-navy-600/50'
+                  }`}
+                  title="Audio device setup"
+                >
+                  <Volume2 className="w-3.5 h-3.5" /> Audio
+                </button>
+
+                {/* Active call mini-controls — prevents losing hang-up access during Chunk A */}
+                {twilioDevice?.activeCall && (
                   <>
+                    <span className="flex items-center gap-1 px-2 py-1 rounded-lg bg-green-500/15 border border-green-500/40 text-green-300 text-xs font-mono" title="Active call duration">
+                      <PhoneCall className="w-3.5 h-3.5 animate-pulse" />
+                      {Math.floor(twilioDevice.callDuration / 60)}:{(twilioDevice.callDuration % 60).toString().padStart(2, '0')}
+                    </span>
                     <button
-                      onClick={handlePauseToggle}
-                      className={`flex items-center gap-2 px-6 py-4 font-bold rounded-xl transition-all ${
-                        dialerState?.is_paused
-                          ? 'bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 text-white'
-                          : 'bg-gradient-to-r from-yellow-500 to-orange-500 hover:from-yellow-600 hover:to-orange-600 text-white'
+                      onClick={twilioDevice.toggleMute}
+                      className={`flex items-center gap-1 px-2 py-1 rounded-lg border text-xs transition-colors ${
+                        twilioDevice.isMuted
+                          ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
+                          : 'bg-navy-700/50 border-navy-500/50 text-gray-300 hover:bg-navy-600/50'
                       }`}
+                      title={twilioDevice.isMuted ? 'Unmute' : 'Mute'}
                     >
-                      {dialerState?.is_paused ? (
-                        <>
-                          <Play className="w-5 h-5" />
-                          Resume
-                        </>
-                      ) : (
-                        <>
-                          <Pause className="w-5 h-5" />
-                          Pause
-                        </>
-                      )}
+                      {twilioDevice.isMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                      {twilioDevice.isMuted ? 'Unmute' : 'Mute'}
                     </button>
                     <button
-                      onClick={handleStop}
-                      className="flex items-center gap-2 px-6 py-4 bg-gradient-to-r from-red-500 to-rose-600 hover:from-red-600 hover:to-rose-700 text-white font-bold rounded-xl transition-all"
+                      onClick={twilioDevice.disconnectCall}
+                      className="flex items-center gap-1 px-2 py-1 rounded-lg bg-red-500/15 border border-red-500/40 text-red-300 hover:bg-red-500/25 text-xs transition-colors"
+                      title="Hang up"
                     >
-                      <Square className="w-5 h-5" />
-                      Stop
+                      <PhoneOff className="w-3.5 h-3.5" /> Hang up
                     </button>
                   </>
                 )}
               </div>
+            )}
+
+            {/* Dialer controls */}
+            <div className="flex items-center gap-2">
+              {dialerState?.status === 'stopped' ? (
+                <button
+                  onClick={() => { setDialerStalled(false); handleStart() }}
+                  disabled={queue.length === 0}
+                  className="flex items-center gap-1.5 px-4 py-1.5 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-sm rounded-lg transition-all shadow-md shadow-green-500/25"
+                >
+                  <Play className="w-4 h-4" />
+                  {dialerStalled ? 'Restart' : 'Start'}
+                </button>
+              ) : (
+                <>
+                  <button
+                    onClick={handlePauseToggle}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 font-semibold rounded-lg text-sm transition-all ${
+                      dialerState?.is_paused
+                        ? 'bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 text-white'
+                        : 'bg-gradient-to-r from-yellow-500 to-orange-500 hover:from-yellow-600 hover:to-orange-600 text-white'
+                    }`}
+                  >
+                    {dialerState?.is_paused ? <><Play className="w-4 h-4" /> Resume</> : <><Pause className="w-4 h-4" /> Pause</>}
+                  </button>
+                  <button
+                    onClick={handleStop}
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-red-500 to-rose-600 hover:from-red-600 hover:to-rose-700 text-white font-semibold rounded-lg text-sm transition-all"
+                  >
+                    <Square className="w-4 h-4" /> Stop
+                  </button>
+                </>
+              )}
             </div>
           </div>
+
+          {/* Subtitle + stall banner — thin row below the strip */}
+          {(dialerStalled && dialerState?.status === 'stopped') || dialerState?.status === 'stopped' || dialerState?.is_paused ? (
+            <div className="mt-2 text-xs text-gray-400 flex items-center gap-2">
+              {dialerStalled && dialerState?.status === 'stopped' ? (
+                <span className="flex items-center gap-2 text-red-400">
+                  <AlertCircle className="w-3.5 h-3.5" /> Dialer connection lost — click Start to resume.
+                </span>
+              ) : dialerState?.is_paused ? (
+                <span>Click Resume to continue dialing.</span>
+              ) : (
+                <span>Add leads and click Start to begin.</span>
+              )}
+            </div>
+          ) : dialerState?.status === 'running' && !dialerState?.is_paused ? (
+            <div className="mt-2 text-xs text-gray-400">
+              {queue.length} leads remaining • Calling at {config?.calls_per_minute || 5}/min
+            </div>
+          ) : null}
         </div>
 
-        {/* Stats Dashboard */}
-        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4 mb-6">
-          <div className="bg-navy-800/50 rounded-xl border border-navy-600/50 p-4">
-            <div className="flex items-center gap-2 text-gray-400 text-sm mb-1">
-              <Users className="w-4 h-4" />
-              Queue
-            </div>
-            <div className="text-3xl font-bold text-white">{totalInQueue}</div>
-            <div className="text-xs text-gray-500">leads remaining</div>
-          </div>
+        {/* Standalone helpers: audio panel + mic warning */}
+        {isStandaloneMode && (
+          <>
+            {/* Audio Test Panel — expandable device selection and test */}
+            {audioTestOpen && (
+              <div className="mb-4 p-5 rounded-xl border border-cyan-500/20 bg-navy-800/60">
+                <div className="flex items-center justify-between mb-4">
+                  <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                    <Volume2 className="w-4 h-4 text-cyan-400" />
+                    Audio Setup
+                  </h3>
+                  <button onClick={() => setAudioTestOpen(false)} className="text-gray-400 hover:text-white">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
 
-          <div className="bg-navy-800/50 rounded-xl border border-navy-600/50 p-4">
-            <div className="flex items-center gap-2 text-gray-400 text-sm mb-1">
-              <Phone className="w-4 h-4" />
-              Dialed
-            </div>
-            <div className="text-3xl font-bold text-cyan-400">{totalCalls}</div>
-            <div className="text-xs text-gray-500">calls today</div>
-          </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  {/* Input (Microphone) */}
+                  <div>
+                    <label className="text-xs text-gray-400 uppercase tracking-wide font-medium mb-2 block">
+                      Microphone (Input)
+                    </label>
+                    <select
+                      className="w-full bg-navy-700/50 border border-navy-500/50 rounded-lg px-3 py-2 text-sm text-white mb-3"
+                      value={twilioDevice?.selectedInputId || ''}
+                      onChange={async (e) => {
+                        await twilioDevice?.setInputDevice(e.target.value)
+                        startMicTest(e.target.value)
+                      }}
+                    >
+                      <option value="">Default Microphone</option>
+                      {twilioDevice?.inputDevices.map(d => (
+                        <option key={d.deviceId} value={d.deviceId}>{d.label}</option>
+                      ))}
+                    </select>
 
-          <div className="bg-navy-800/50 rounded-xl border border-navy-600/50 p-4">
-            <div className="flex items-center gap-2 text-gray-400 text-sm mb-1">
-              <CheckCircle className="w-4 h-4" />
-              Connected
-            </div>
-            <div className="text-3xl font-bold text-green-400">{dialerState?.transferred_today || 0}</div>
-            <div className="text-xs text-gray-500">transferred</div>
-          </div>
+                    {/* Mic level meter */}
+                    <div className="flex items-center gap-3">
+                      <button
+                        onClick={() => micTestActive ? stopMicTest() : startMicTest(twilioDevice?.selectedInputId || undefined)}
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                          micTestActive
+                            ? 'bg-green-500/20 text-green-400 border border-green-500/30'
+                            : 'bg-navy-700/50 text-gray-300 border border-navy-500/50 hover:bg-navy-600/50'
+                        }`}
+                      >
+                        <Mic className="w-3.5 h-3.5" />
+                        {micTestActive ? 'Stop' : 'Test Mic'}
+                      </button>
+                      <div className="flex-1 h-3 bg-navy-700/50 rounded-full overflow-hidden border border-navy-500/30">
+                        <div
+                          className={`h-full rounded-full transition-all duration-75 ${
+                            micLevel > 60 ? 'bg-green-500' : micLevel > 20 ? 'bg-cyan-500' : 'bg-gray-600'
+                          }`}
+                          style={{ width: `${micLevel}%` }}
+                        />
+                      </div>
+                    </div>
+                    {micTestActive && (
+                      <p className="text-xs text-green-400 mt-1.5">
+                        {micLevel > 10 ? 'Mic is picking up audio' : 'Listening... speak to test'}
+                      </p>
+                    )}
+                  </div>
 
-          <div className="bg-navy-800/50 rounded-xl border border-navy-600/50 p-4">
-            <div className="flex items-center gap-2 text-gray-400 text-sm mb-1">
-              <TrendingUp className="w-4 h-4" />
-              Connect Rate
-            </div>
-            <div className="text-3xl font-bold text-purple-400">{connectRate}%</div>
-            <div className="text-xs text-gray-500">success rate</div>
-          </div>
+                  {/* Output (Speaker) */}
+                  <div>
+                    <label className="text-xs text-gray-400 uppercase tracking-wide font-medium mb-2 block">
+                      Speaker (Output)
+                    </label>
+                    <select
+                      className="w-full bg-navy-700/50 border border-navy-500/50 rounded-lg px-3 py-2 text-sm text-white mb-3"
+                      value={twilioDevice?.selectedOutputId || ''}
+                      onChange={async (e) => {
+                        await twilioDevice?.setOutputDevice(e.target.value)
+                      }}
+                    >
+                      <option value="">Default Speaker</option>
+                      {twilioDevice?.outputDevices.map(d => (
+                        <option key={d.deviceId} value={d.deviceId}>{d.label}</option>
+                      ))}
+                    </select>
 
-          <div className="bg-navy-800/50 rounded-xl border border-navy-600/50 p-4">
-            <div className="flex items-center gap-2 text-gray-400 text-sm mb-1">
-              <Voicemail className="w-4 h-4" />
-              Voicemail
-            </div>
-            <div className="text-3xl font-bold text-yellow-400">{dialerState?.voicemails_today || 0}</div>
-            <div className="text-xs text-gray-500">detected</div>
-          </div>
+                    <button
+                      onClick={() => playTestTone(twilioDevice?.selectedOutputId || undefined)}
+                      disabled={testTonePlaying}
+                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                        testTonePlaying
+                          ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/30'
+                          : 'bg-navy-700/50 text-gray-300 border border-navy-500/50 hover:bg-navy-600/50'
+                      }`}
+                    >
+                      <Volume2 className="w-3.5 h-3.5" />
+                      {testTonePlaying ? 'Playing...' : 'Play Test Tone'}
+                    </button>
+                    {testTonePlaying && (
+                      <p className="text-xs text-cyan-400 mt-1.5">You should hear a tone now</p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
 
-          <div className="bg-navy-800/50 rounded-xl border border-navy-600/50 p-4">
-            <div className="flex items-center gap-2 text-gray-400 text-sm mb-1">
-              <PhoneMissed className="w-4 h-4" />
-              No Answer
-            </div>
-            <div className="text-3xl font-bold text-orange-400">{dialerState?.no_answers_today || 0}</div>
-            <div className="text-xs text-gray-500">missed</div>
-          </div>
-        </div>
+            {/* Microphone Permission Warning — shown when mic is blocked */}
+            {micPermission === 'denied' && (
+              <div className="mb-4 p-4 bg-red-500/10 border border-red-500/30 rounded-xl flex items-center gap-3">
+                <MicOff className="w-5 h-5 text-red-400 flex-shrink-0" />
+                <div>
+                  <p className="text-red-400 font-semibold text-sm">Microphone access is blocked</p>
+                  <p className="text-red-400/70 text-xs mt-0.5">
+                    Standalone mode requires microphone access to talk to leads. Click the lock icon in your browser's address bar and allow microphone access, then reload the page.
+                  </p>
+                </div>
+              </div>
+            )}
 
-        {/* Age Group Selector (Phase 5) */}
-        <div className="mb-6 bg-navy-800/50 rounded-2xl border border-navy-600/50 p-6">
+            {/* Twilio Device error — shown inline during active call */}
+            {twilioDevice?.activeCall && twilioDevice.error && (
+              <div className="mb-4 p-2 bg-red-500/10 border border-red-500/20 rounded-lg text-red-400 text-xs">
+                {twilioDevice.error}
+              </div>
+            )}
+          </>
+        )}
+
+        {/* ============================================================
+            COCKPIT GRID — main column (queue progress + drawer-bound tables)
+            + right rail (Queue Rail + Activity Rail).
+        ============================================================ */}
+        <div className="grid grid-cols-1 xl:grid-cols-[1fr_380px] gap-4">
+
+          {/* Right Rail — rendered first in DOM on narrow, repositioned via xl:order-2 */}
+          <aside className="xl:order-2 space-y-4 xl:sticky xl:top-[88px] xl:self-start xl:max-h-[calc(100vh-100px)] xl:overflow-y-auto">
+            {/* Queue Rail — next 10 leads */}
+            <div className="bg-navy-800/50 rounded-2xl border border-purple-500/20 overflow-hidden">
+              <div className="px-4 py-2.5 bg-gradient-to-r from-purple-900/30 to-indigo-900/30 border-b border-purple-500/20 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-purple-400" />
+                  <h3 className="text-sm font-semibold text-gray-200">Next up</h3>
+                  {scheduledCalls.length > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-purple-500/20 text-purple-300 text-[10px] font-bold">
+                      {scheduledCalls.length}
+                    </span>
+                  )}
+                </div>
+                {readyNowCount > 0 ? (
+                  <span className="text-[10px] text-emerald-400 font-semibold animate-pulse">
+                    {readyNowCount} ready
+                  </span>
+                ) : nextCallTime ? (
+                  <span className="text-[10px] text-gray-400">
+                    Next <CountdownTimer targetTime={nextCallTime} className="text-[10px]" />
+                  </span>
+                ) : null}
+              </div>
+              <div className="max-h-[420px] overflow-y-auto">
+                {scheduledCalls.length === 0 ? (
+                  <div className="px-4 py-6 text-center">
+                    <Clock className="w-8 h-8 text-gray-600 mx-auto mb-2" />
+                    <p className="text-xs text-gray-500">No calls queued</p>
+                  </div>
+                ) : (
+                  <ul className="divide-y divide-navy-700/50">
+                    {scheduledCalls.slice(0, 10).map((lead, index) => {
+                      const isReadyNow = !lead.next_retry_at
+                      const pct = Math.min(100, ((lead.attempts_today || 0) / (lead.daily_target || 1)) * 100)
+                      return (
+                        <li
+                          key={lead.id}
+                          className={`px-3 py-2.5 hover:bg-purple-500/10 cursor-pointer transition-colors ${
+                            isReadyNow && index < 3 ? 'bg-emerald-500/5' : ''
+                          }`}
+                          onClick={() => { setFormResponsesLead(lead); setShowFormResponsesModal(true) }}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                              <span className={`flex-shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                                index === 0 ? 'bg-emerald-500/20 text-emerald-400' :
+                                index < 3 ? 'bg-cyan-500/20 text-cyan-400' :
+                                'bg-gray-700/50 text-gray-400'
+                              }`}>
+                                #{index + 1}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1">
+                                  <span className="text-xs font-medium text-gray-200 truncate">
+                                    {lead.name || 'Unknown'}
+                                  </span>
+                                  {lead.salesforce_lead_id && lead.salesforce_instance_url && (
+                                    <a
+                                      href={`${lead.salesforce_instance_url}/lightning/r/Lead/${lead.salesforce_lead_id}/view`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="text-[#00A1E0] hover:text-[#00A1E0]/80 flex-shrink-0"
+                                      title="View in Salesforce"
+                                      onClick={(e) => e.stopPropagation()}
+                                    >
+                                      <SalesforceIcon className="w-3 h-3" />
+                                    </a>
+                                  )}
+                                </div>
+                                <div className="text-[10px] text-gray-500 font-mono truncate">
+                                  {lead.phone_number}
+                                </div>
+                              </div>
+                            </div>
+                            <span className="text-[10px] text-gray-500 flex-shrink-0">
+                              {isReadyNow ? (
+                                <span className="text-emerald-400 font-semibold">ready</span>
+                              ) : (
+                                <CountdownTimer targetTime={lead.next_retry_at || null} />
+                              )}
+                            </span>
+                          </div>
+                          <div className="mt-1.5 flex items-center gap-2" title={`Lifetime: ${lead.attempts || 0}/${lead.max_attempts || 5}`}>
+                            <div className="flex-1 bg-navy-700 rounded-full h-1">
+                              <div
+                                className="bg-gradient-to-r from-cyan-500 to-blue-500 h-1 rounded-full transition-all"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                            <span className="text-[10px] text-gray-500 whitespace-nowrap">
+                              {lead.attempts_today || 0}/{lead.daily_target || 1}
+                            </span>
+                          </div>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+              </div>
+            </div>
+
+            {/* Activity Rail — vertical stream */}
+            <div className="bg-navy-800/50 rounded-2xl border border-green-500/20 overflow-hidden">
+              <div className="px-4 py-2.5 bg-navy-900/40 border-b border-navy-600/50 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Activity className="w-4 h-4 text-green-400" />
+                  <h3 className="text-sm font-semibold text-gray-200">Live Activity</h3>
+                </div>
+                <button
+                  onClick={() => setSoundEnabled(!soundEnabled)}
+                  className={`p-1 rounded transition-colors ${
+                    soundEnabled ? 'bg-green-500/20 text-green-400' : 'bg-gray-500/20 text-gray-400'
+                  }`}
+                  title={soundEnabled ? 'Sound On' : 'Sound Off'}
+                >
+                  {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+              <div className="h-64 overflow-y-auto px-3 py-2">
+                {activityFeed.length === 0 ? (
+                  <div className="text-gray-500 text-xs py-2 text-center">Waiting for activity…</div>
+                ) : (
+                  <ul className="space-y-1.5">
+                    {activityFeed.slice(0, 30).map((item) => (
+                      <li
+                        key={item.id}
+                        className={`flex items-start gap-2 text-[11px] animate-fade-in rounded px-2 py-1.5 border ${
+                          item.type === 'connected'
+                            ? 'bg-green-500/10 text-green-400 border-green-500/20'
+                            : item.type === 'dialing'
+                            ? 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20'
+                            : item.type === 'voicemail'
+                            ? 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20'
+                            : item.type === 'no_answer'
+                            ? 'bg-orange-500/10 text-orange-400 border-orange-500/20'
+                            : item.type === 'failed'
+                            ? 'bg-red-500/10 text-red-400 border-red-500/20'
+                            : 'bg-gray-500/10 text-gray-400 border-gray-500/20'
+                        }`}
+                      >
+                        <span className="opacity-60 font-mono flex-shrink-0">
+                          {item.time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                        </span>
+                        <span className="break-words">{item.message}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          </aside>
+
+          {/* Main Column */}
+          <div className="xl:order-1 space-y-4 min-w-0">
+
+        {/* Age Group Selector — lives in the main column, same width as Lead Queue */}
+        <div className="bg-navy-800/50 rounded-2xl border border-navy-600/50 p-6">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-lg font-semibold text-white flex items-center gap-2">
               <Clock className="w-5 h-5 text-cyan-400" />
@@ -3535,20 +4283,23 @@ export const AutoDialer = () => {
           </div>
 
           {/* Age Group Selector Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             {Object.values(ageGroupConfig).map((group) => {
-              const isSelected = selectedAgeGroup === group.id
+              const isSelected = group.id === 'all'
+                ? selectedAgeGroups.includes('all')
+                : selectedAgeGroups.includes(group.id)
               const Icon = group.icon
               const groupStats = ageGroupStats[group.id] || { callable: 0, total: 0 }
-              const count = groupStats.callable
+              const callableToday = groupStats.callable_today ?? groupStats.callable
+              const dailyTarget = groupStats.daily_target || 0
 
               return (
                 <button
                   key={group.id}
-                  onClick={() => setAgeGroup(group.id)}
+                  onClick={() => toggleAgeGroup(group.id)}
                   className={`
                     relative flex flex-col items-center justify-center
-                    min-h-[100px] p-4 rounded-xl transition-all duration-200
+                    min-h-[120px] p-4 rounded-xl transition-all duration-200
                     ${isSelected
                       ? `${group.colors.bgSelected} ${group.colors.borderSelected} border-2 ring-2 ${group.colors.ring} shadow-lg`
                       : `${group.colors.bg} ${group.colors.border} border hover:bg-opacity-20 hover:scale-[1.02]`
@@ -3556,7 +4307,16 @@ export const AutoDialer = () => {
                     active:scale-[0.98]
                     focus:outline-none focus:ring-2 ${group.colors.ring}
                   `}
+                  title={`${group.label}: ${groupStats.callable.toLocaleString()} total callable, ${callableToday.toLocaleString()} still need calls today`}
                 >
+                  {/* Daily target badge (top-right) */}
+                  {dailyTarget > 0 && group.id !== 'all' && (
+                    <span className={`absolute top-2 right-2 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide
+                      ${isSelected ? 'bg-white/20 text-white' : 'bg-navy-700 text-gray-400'}`}>
+                      {dailyTarget}/day
+                    </span>
+                  )}
+
                   {/* Icon */}
                   <div className={`w-10 h-10 rounded-lg flex items-center justify-center mb-2
                     ${isSelected ? group.colors.iconBg : 'bg-navy-700/50'}`}>
@@ -3571,12 +4331,17 @@ export const AutoDialer = () => {
                   {/* Time Range */}
                   <span className="text-[10px] text-gray-500 mb-2">{group.timeRange}</span>
 
-                  {/* Count Badge */}
+                  {/* Count Badge — now shows "ready today" */}
                   <div className={`px-3 py-1 rounded-full font-bold flex items-baseline gap-1
                     ${isSelected ? `${group.colors.countBg} ${group.colors.text}` : 'bg-navy-600/50 text-gray-400'}`}>
-                    <span className="text-lg">{count.toLocaleString()}</span>
-                    <span className={`text-xs ${isSelected ? 'opacity-60' : 'text-gray-500'}`}>/ {groupStats.total.toLocaleString()}</span>
+                    <span className="text-lg">{callableToday.toLocaleString()}</span>
+                    <span className={`text-xs ${isSelected ? 'opacity-60' : 'text-gray-500'}`}>ready today</span>
                   </div>
+
+                  {/* Total callable (less prominent) */}
+                  <span className="text-[10px] text-gray-500 mt-1">
+                    {groupStats.callable.toLocaleString()} total / {groupStats.total.toLocaleString()} leads
+                  </span>
                 </button>
               )
             })}
@@ -3585,275 +4350,69 @@ export const AutoDialer = () => {
           {/* Queue Logic Info */}
           <div className="mt-4 p-3 bg-navy-700/50 rounded-lg border border-navy-600/50">
             <div className="text-xs text-gray-400 leading-relaxed">
-              <span className="text-cyan-400 font-semibold">Age Group Filter:</span> Select an age group to focus on specific lead segments.
-              Newer leads have higher priority and more aggressive callback schedules.
+              <span className="text-cyan-400 font-semibold">Daily Call Goals:</span>{' '}
+              <span className="text-green-400 font-medium">New</span> leads get 4 calls same-day (5min, 30min, 1hr apart).{' '}
+              <span className="text-blue-400 font-medium">Recent</span> leads get 3 calls/day for 6 days.{' '}
+              <span className="text-gray-300 font-medium">Stale</span> leads get 1 call/day for up to 30 days.
+              "Ready today" = leads that still need more calls today.
             </div>
-          </div>
-
-          {/* Scheduled Calls Queue Panel */}
-          <div className="mt-6">
-            {/* Panel Header - Always Visible */}
-            <div
-              className={`
-                bg-gradient-to-r from-purple-900/20 to-indigo-900/20
-                border border-purple-500/30 rounded-lg
-                cursor-pointer hover:border-purple-400/50 transition-all
-                ${queuePanelExpanded ? 'rounded-b-none' : ''}
-              `}
-              onClick={() => setQueuePanelExpanded(!queuePanelExpanded)}
-            >
-              <div className="px-4 py-3 flex items-center justify-between">
-                {/* Left: Title and Count */}
-                <div className="flex items-center gap-3">
-                  {queuePanelExpanded ? (
-                    <ChevronDown className="w-5 h-5 text-purple-400" />
-                  ) : (
-                    <ChevronRight className="w-5 h-5 text-purple-400" />
-                  )}
-                  <Clock className="w-5 h-5 text-purple-400" />
-                  <div>
-                    <h3 className="text-sm font-medium text-gray-200">
-                      Upcoming Calls
-                      {scheduledCalls.length > 0 && (
-                        <span className="ml-2 px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-400 text-xs">
-                          {scheduledCalls.length}
-                        </span>
-                      )}
-                    </h3>
-                    {!queuePanelExpanded && nextCallTime && (
-                      <p className="text-xs text-gray-400 mt-0.5">
-                        Next call in <CountdownTimer targetTime={nextCallTime} className="text-xs" />
-                      </p>
-                    )}
-                    {!queuePanelExpanded && readyNowCount > 0 && (
-                      <p className="text-xs text-emerald-400 mt-0.5 animate-pulse">
-                        {readyNowCount} {readyNowCount === 1 ? 'call' : 'calls'} ready now
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                {/* Right: Expand/Collapse Text */}
-                <span className="text-xs text-gray-400">
-                  {queuePanelExpanded ? 'Collapse' : 'Expand'}
-                </span>
-              </div>
-            </div>
-
-            {/* Panel Body - Collapsible */}
-            {queuePanelExpanded && (
-              <div className="border border-t-0 border-purple-500/30 rounded-b-lg bg-navy-800/50 overflow-hidden">
-                {scheduledCalls.length === 0 ? (
-                  // Empty State
-                  <div className="px-4 py-8 text-center">
-                    <Clock className="w-12 h-12 text-gray-600 mx-auto mb-3" />
-                    <p className="text-sm text-gray-400">No calls scheduled in this age group</p>
-                  </div>
-                ) : (
-                  // Queue Table
-                  <div className="overflow-x-auto max-h-[400px] overflow-y-auto">
-                    <table className="w-full text-xs">
-                      <thead className="bg-navy-700/50 sticky top-0">
-                        <tr>
-                          <th className="px-3 py-2 text-left text-gray-400 font-medium">#</th>
-                          <th className="px-3 py-2 text-left text-gray-400 font-medium">Next Call In</th>
-                          <th className="px-3 py-2 text-left text-gray-400 font-medium">Name</th>
-                          <th className="px-3 py-2 text-left text-gray-400 font-medium">Phone</th>
-                          <th className="px-3 py-2 text-left text-gray-400 font-medium">Attempts</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-navy-700/50">
-                        {scheduledCalls.map((lead, index) => {
-                          const isReadyNow = !lead.next_retry_at
-                          const isTopReady = isReadyNow && index < 3
-                          const queuePosition = index + 1
-
-                          // Queue position styling
-                          let positionBg = 'bg-gray-700/30 text-gray-400'
-                          if (queuePosition === 1) positionBg = 'bg-emerald-500/20 text-emerald-400 font-bold'
-                          else if (queuePosition <= 5) positionBg = 'bg-cyan-500/20 text-cyan-400 font-medium'
-
-                          return (
-                            <tr
-                              key={lead.id}
-                              className={`
-                                hover:bg-purple-500/10 cursor-pointer transition-colors
-                                ${isTopReady ? 'bg-emerald-500/5' : ''}
-                              `}
-                              onClick={() => {
-                                setFormResponsesLead(lead)
-                                setShowFormResponsesModal(true)
-                              }}
-                            >
-                              {/* Queue Position */}
-                              <td className="px-3 py-2">
-                                <span className={`px-2 py-1 rounded text-xs ${positionBg}`}>
-                                  #{queuePosition}
-                                </span>
-                              </td>
-
-                              {/* Next Call In */}
-                              <td className="px-3 py-2">
-                                <CountdownTimer targetTime={lead.next_retry_at || null} />
-                              </td>
-
-                              {/* Name */}
-                              <td className="px-3 py-2">
-                                <div className="max-w-[200px] truncate">
-                                  <div className="flex items-center gap-1.5">
-                                    <div className="text-gray-200 font-medium">{lead.name || 'Unknown'}</div>
-                                    {lead.salesforce_lead_id && lead.salesforce_instance_url && (
-                                      <a
-                                        href={`${lead.salesforce_instance_url}/lightning/r/Lead/${lead.salesforce_lead_id}/view`}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="text-[#00A1E0] hover:text-[#00A1E0]/80 transition-colors flex-shrink-0"
-                                        title="View in Salesforce"
-                                        onClick={(e) => e.stopPropagation()}
-                                      >
-                                        <SalesforceIcon className="w-3.5 h-3.5" />
-                                      </a>
-                                    )}
-                                  </div>
-                                  {lead.account_name && (
-                                    <div className="text-gray-500 text-xs">{lead.account_name}</div>
-                                  )}
-                                </div>
-                              </td>
-
-                              {/* Phone */}
-                              <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
-                                <CopyablePhone
-                                  phone={lead.phone_number}
-                                  className="text-xs"
-                                  showIcon={false}
-                                />
-                              </td>
-
-                              {/* Attempts */}
-                              <td className="px-3 py-2">
-                                <div className="flex items-center gap-2">
-                                  <div className="flex-1 bg-navy-700 rounded-full h-1.5 w-16">
-                                    <div
-                                      className="bg-gradient-to-r from-cyan-500 to-blue-500 h-1.5 rounded-full transition-all"
-                                      style={{
-                                        width: `${((lead.attempts || 0) / (lead.max_attempts || 5)) * 100}%`
-                                      }}
-                                    />
-                                  </div>
-                                  <span className="text-gray-400 text-xs">
-                                    {lead.attempts || 0}/{lead.max_attempts || 5}
-                                  </span>
-                                </div>
-                              </td>
-                            </tr>
-                          )
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            )}
           </div>
         </div>
 
-        {/* Queue Progress Bar */}
-        {totalInQueue > 0 && (
-          <div className="mb-6 bg-navy-800/50 rounded-xl border border-navy-600/50 p-4">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-sm text-gray-400">Queue Progress</span>
-              <span className="text-sm text-white font-medium">
-                {completedFromQueue} / {completedFromQueue + totalInQueue} leads
+        {/* Persistent Lead Queue + Recent Calls panel — lives in the main column,
+            sharing horizontal space with the rails on the right. */}
+        <div className="bg-navy-800/40 rounded-2xl border border-navy-600/50 overflow-hidden">
+          {/* Panel header with tabs */}
+          <div className="flex items-center justify-between px-5 py-3 border-b border-navy-600/60 bg-navy-900/40">
+            <div className="flex items-center gap-1 bg-navy-900/60 rounded-lg p-1">
+              <button
+                onClick={() => setDrawerTab('queue')}
+                className={`flex items-center gap-2 px-4 py-1.5 rounded-md text-sm font-semibold transition-all ${
+                  drawerTab === 'queue'
+                    ? 'bg-cyan-500/20 text-cyan-300 shadow-sm'
+                    : 'text-gray-400 hover:text-gray-200'
+                }`}
+              >
+                <Users className="w-4 h-4" />
+                Lead Queue
+                <span className="px-1.5 py-0.5 bg-navy-700 text-gray-300 text-[10px] font-bold rounded">
+                  {filteredLeads.length}{filteredLeads.length !== queue.length ? `/${queue.length}` : ''}
+                </span>
+              </button>
+              <button
+                onClick={() => setDrawerTab('recent')}
+                className={`flex items-center gap-2 px-4 py-1.5 rounded-md text-sm font-semibold transition-all ${
+                  drawerTab === 'recent'
+                    ? 'bg-cyan-500/20 text-cyan-300 shadow-sm'
+                    : 'text-gray-400 hover:text-gray-200'
+                }`}
+              >
+                <Clock className="w-4 h-4" />
+                Recent Calls
+                <span className="px-1.5 py-0.5 bg-navy-700 text-gray-300 text-[10px] font-bold rounded">
+                  {recentCalls.length}
+                </span>
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={fetchStatus}
+                className="p-2 bg-purple-500/20 hover:bg-purple-500/30 text-purple-400 rounded-lg transition-colors"
+                title="Refresh leads from database"
+              >
+                <RefreshCw className="w-4 h-4" />
+              </button>
+              <span className="text-xs text-gray-400 flex items-center gap-1.5">
+                <Database className="w-3.5 h-3.5" />
+                Live sync (1s)
               </span>
             </div>
-            <div className="h-3 bg-navy-700 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-gradient-to-r from-cyan-500 to-blue-500 transition-all duration-500"
-                style={{
-                  width: `${(completedFromQueue / (completedFromQueue + totalInQueue)) * 100}%`
-                }}
-              />
-            </div>
           </div>
-        )}
 
-        {/* Live Activity Feed */}
-        <div className="mb-6 bg-navy-800/50 rounded-2xl border border-navy-600/50 p-4">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-              <Activity className="w-4 h-4 text-green-400" />
-              Live Activity
-            </h2>
-            <button
-              onClick={() => setSoundEnabled(!soundEnabled)}
-              className={`p-1.5 rounded-lg transition-colors ${
-                soundEnabled ? 'bg-green-500/20 text-green-400' : 'bg-gray-500/20 text-gray-400'
-              }`}
-              title={soundEnabled ? 'Sound On' : 'Sound Off'}
-            >
-              {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
-            </button>
-          </div>
-          <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-thin">
-            {activityFeed.length === 0 ? (
-              <div className="text-gray-500 text-sm py-2">Waiting for activity...</div>
-            ) : (
-              activityFeed.slice(0, 10).map((item) => (
-                <div
-                  key={item.id}
-                  className={`flex-shrink-0 px-3 py-2 rounded-lg text-xs font-medium whitespace-nowrap animate-fade-in ${
-                    item.type === 'connected'
-                      ? 'bg-green-500/20 text-green-400 border border-green-500/30'
-                      : item.type === 'dialing'
-                      ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/30'
-                      : item.type === 'voicemail'
-                      ? 'bg-yellow-500/20 text-yellow-400 border border-yellow-500/30'
-                      : item.type === 'no_answer'
-                      ? 'bg-orange-500/20 text-orange-400 border border-orange-500/30'
-                      : item.type === 'failed'
-                      ? 'bg-red-500/20 text-red-400 border border-red-500/30'
-                      : 'bg-gray-500/20 text-gray-400 border border-gray-500/30'
-                  }`}
-                >
-                  <span className="opacity-60 mr-2">
-                    {item.time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                  </span>
-                  {item.message}
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-
-        {/* Main Content Grid */}
-        <div className="grid grid-cols-1 gap-6">
-          {/* Lead Queue - Full Width Table */}
-          <div className="bg-navy-800/50 rounded-2xl border border-navy-600/50 p-6">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-3">
-                <h2 className="text-lg font-semibold text-white flex items-center gap-2">
-                  <Users className="w-5 h-5 text-cyan-400" />
-                  Lead Queue
-                </h2>
-                <span className="px-3 py-1 bg-cyan-500/20 text-cyan-400 rounded-lg text-sm font-semibold">
-                  {filteredLeads.length} {filteredLeads.length !== queue.length && `/ ${queue.length}`} leads
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={fetchStatus}
-                  className="p-2 bg-purple-500/20 hover:bg-purple-500/30 text-purple-400 rounded-lg transition-colors"
-                  title="Refresh leads from database"
-                >
-                  <RefreshCw className="w-4 h-4" />
-                </button>
-                <span className="text-xs text-gray-400 flex items-center gap-1.5">
-                  <Database className="w-3.5 h-3.5" />
-                  Live sync (1s)
-                </span>
-              </div>
-            </div>
+          {/* Panel body */}
+          <div className="p-4">
+            {drawerTab === 'queue' ? (
+            <div><>
 
             {/* Search and Filters */}
             <div className="flex items-center gap-3 mb-4">
@@ -4059,22 +4618,22 @@ export const AutoDialer = () => {
                         <td className="px-3 py-3">
                           {getLeadStatusBadge(lead)}
                         </td>
-                        <td className="px-3 py-3">
+                        <td className="px-3 py-3" title={`Lifetime: ${lead.attempts || 0}/${lead.max_attempts || 5}`}>
                           <div className="flex items-center gap-1.5">
                             <div className="flex-1 bg-navy-700 rounded-full h-1.5 w-16">
                               <div
                                 className={`h-full rounded-full transition-all ${
-                                  (lead.attempts || 0) >= (lead.max_attempts || 5)
-                                    ? 'bg-red-500'
-                                    : (lead.attempts || 0) > (lead.max_attempts || 5) / 2
-                                    ? 'bg-yellow-500'
-                                    : 'bg-green-500'
+                                  (lead.attempts_today || 0) >= (lead.daily_target || 1)
+                                    ? 'bg-green-500'
+                                    : (lead.attempts_today || 0) > 0
+                                    ? 'bg-cyan-500'
+                                    : 'bg-gray-600'
                                 }`}
-                                style={{ width: `${((lead.attempts || 0) / (lead.max_attempts || 5)) * 100}%` }}
+                                style={{ width: `${Math.min(100, ((lead.attempts_today || 0) / (lead.daily_target || 1)) * 100)}%` }}
                               />
                             </div>
                             <span className="text-gray-400 text-xs font-mono whitespace-nowrap">
-                              {lead.attempts || 0}/{lead.max_attempts || 5}
+                              {lead.attempts_today || 0}/{lead.daily_target || 1} today
                             </span>
                           </div>
                         </td>
@@ -4183,77 +4742,231 @@ export const AutoDialer = () => {
                 </table>
               </div>
             )}
-          </div>
 
-          {/* Recent Calls */}
-          <div className="bg-navy-800/50 rounded-2xl border border-navy-600/50 p-6">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-semibold text-white flex items-center gap-2">
-                <Clock className="w-5 h-5 text-cyan-400" />
-                Recent Calls
-              </h2>
-              <span className="text-sm text-gray-400">{recentCalls.length} calls</span>
+              </>
             </div>
-
-            {recentCalls.length === 0 ? (
-              <div className="text-center py-12">
-                <Phone className="w-16 h-16 mx-auto mb-4 text-gray-600" />
-                <p className="text-gray-500">No calls yet today</p>
-              </div>
             ) : (
-              <div className="space-y-2 max-h-[500px] overflow-y-auto pr-2">
-                {recentCalls.map((call) => (
-                  <div
-                    key={call.id}
-                    className="flex items-center justify-between p-4 bg-navy-700/30 hover:bg-navy-700/50 rounded-xl transition-colors"
+            <div>
+              {(() => {
+                // Categorize calls for filter counts
+                const isConnected = (s: string) => s === 'transferred' || s === 'completed' || s === 'connected'
+                const isVoicemail = (s: string) => s === 'voicemail'
+                const isNoAnswer = (s: string) => s === 'no_answer' || s === 'no-answer'
+                const isFailed = (s: string) => s === 'failed'
+                const counts = {
+                  all: recentCalls.length,
+                  connected: recentCalls.filter(c => isConnected(c.status)).length,
+                  voicemail: recentCalls.filter(c => isVoicemail(c.status)).length,
+                  no_answer: recentCalls.filter(c => isNoAnswer(c.status)).length,
+                  failed: recentCalls.filter(c => isFailed(c.status)).length,
+                }
+                const searchLc = recentCallsSearch.trim().toLowerCase()
+                const filtered = recentCalls.filter(call => {
+                  // Outcome filter
+                  if (recentCallsFilter === 'connected' && !isConnected(call.status)) return false
+                  if (recentCallsFilter === 'voicemail' && !isVoicemail(call.status)) return false
+                  if (recentCallsFilter === 'no_answer' && !isNoAnswer(call.status)) return false
+                  if (recentCallsFilter === 'failed' && !isFailed(call.status)) return false
+                  // Search
+                  if (searchLc) {
+                    const hay = [call.lead_name, call.to_number, call.account_name, call.agent_name]
+                      .filter(Boolean)
+                      .join(' ')
+                      .toLowerCase()
+                    if (!hay.includes(searchLc)) return false
+                  }
+                  return true
+                })
+
+                const filterChip = (key: typeof recentCallsFilter, label: string, count: number, colorClass: string) => (
+                  <button
+                    onClick={() => setRecentCallsFilter(key)}
+                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-all border ${
+                      recentCallsFilter === key
+                        ? `${colorClass} border-current`
+                        : 'bg-navy-700/40 text-gray-400 border-navy-600 hover:bg-navy-700/70'
+                    }`}
                   >
-                    <div className="flex items-center gap-4">
-                      <div className="w-10 h-10 rounded-full bg-navy-600 flex items-center justify-center">
-                        {getCallStatusIcon(call.status)}
-                      </div>
-                      <div>
-                        <div className="text-white font-medium">
-                          <CopyablePhone phone={call.to_number} />
-                        </div>
-                        <div className="text-xs text-gray-400">
-                          {new Date(call.created_at).toLocaleTimeString()}
-                          {call.amd_result && ` • AMD: ${call.amd_result}`}
-                        </div>
+                    {label}
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                      recentCallsFilter === key ? 'bg-white/10' : 'bg-navy-900/40'
+                    }`}>
+                      {count}
+                    </span>
+                  </button>
+                )
+
+                return (
+                  <>
+                    {/* Filter + search bar */}
+                    <div className="flex items-center gap-2 flex-wrap mb-3 pb-3 border-b border-navy-700/50">
+                      {filterChip('all', 'All', counts.all, 'bg-cyan-500/20 text-cyan-300')}
+                      {filterChip('connected', 'Connected', counts.connected, 'bg-green-500/20 text-green-300')}
+                      {filterChip('voicemail', 'Voicemail', counts.voicemail, 'bg-yellow-500/20 text-yellow-300')}
+                      {filterChip('no_answer', 'No Answer', counts.no_answer, 'bg-orange-500/20 text-orange-300')}
+                      {filterChip('failed', 'Failed', counts.failed, 'bg-red-500/20 text-red-300')}
+                      <div className="flex-1 min-w-[180px] relative">
+                        <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-500" />
+                        <input
+                          type="text"
+                          value={recentCallsSearch}
+                          onChange={(e) => setRecentCallsSearch(e.target.value)}
+                          placeholder="Search name, phone, facility..."
+                          className="w-full bg-navy-900/50 border border-navy-700 text-white text-xs rounded-lg pl-8 pr-2 py-1.5 focus:outline-none focus:border-cyan-500/60"
+                        />
                       </div>
                     </div>
-                    <div className="text-right">
-                      <div className={`text-sm font-medium capitalize ${
-                        call.status === 'transferred' || call.status === 'completed'
-                          ? 'text-green-400'
-                          : call.status === 'voicemail'
-                          ? 'text-yellow-400'
-                          : call.status === 'no_answer' || call.status === 'no-answer'
-                          ? 'text-orange-400'
-                          : call.status === 'failed'
-                          ? 'text-red-400'
-                          : 'text-gray-400'
-                      }`}>
-                        {call.status.replace('_', ' ').replace('-', ' ')}
+
+                    {filtered.length === 0 ? (
+                      <div className="text-center py-12">
+                        <Phone className="w-16 h-16 mx-auto mb-4 text-gray-600" />
+                        <p className="text-gray-500">
+                          {recentCalls.length === 0 ? 'No calls yet today' : 'No calls match these filters'}
+                        </p>
                       </div>
-                      {call.duration_seconds !== undefined && call.duration_seconds > 0 && (
-                        <div className="text-xs text-gray-500">
-                          {formatTime(call.duration_seconds)}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
+                    ) : (
+                      <div className="space-y-1.5 max-h-[600px] overflow-y-auto pr-2">
+                        {filtered.map((call) => {
+                          // Look up the lead in the queue to get salesforce + extra info
+                          const linkedLead = queue.find(l => l.id === call.lead_id)
+                          const statusColor =
+                            isConnected(call.status) ? 'text-green-400' :
+                            isVoicemail(call.status) ? 'text-yellow-400' :
+                            isNoAnswer(call.status) ? 'text-orange-400' :
+                            isFailed(call.status) ? 'text-red-400' :
+                            'text-gray-400'
+                          const statusBg =
+                            isConnected(call.status) ? 'bg-green-500/10 border-green-500/30' :
+                            isVoicemail(call.status) ? 'bg-yellow-500/10 border-yellow-500/30' :
+                            isNoAnswer(call.status) ? 'bg-orange-500/10 border-orange-500/30' :
+                            isFailed(call.status) ? 'bg-red-500/10 border-red-500/30' :
+                            'bg-navy-700/30 border-navy-600/50'
+
+                          return (
+                            <div
+                              key={call.id}
+                              className="group flex items-center gap-3 px-3 py-2 bg-navy-700/20 hover:bg-navy-700/40 rounded-lg border border-navy-700/50 transition-colors"
+                            >
+                              {/* Outcome badge */}
+                              <div className={`w-9 h-9 rounded-lg flex items-center justify-center border ${statusBg} flex-shrink-0`}>
+                                {getCallStatusIcon(call.status)}
+                              </div>
+
+                              {/* Lead identity */}
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2">
+                                  <span className="text-sm text-white font-medium truncate">
+                                    {call.lead_name || 'Unknown'}
+                                  </span>
+                                  {linkedLead?.salesforce_lead_id && linkedLead?.salesforce_instance_url && (
+                                    <a
+                                      href={`${linkedLead.salesforce_instance_url}/lightning/r/Lead/${linkedLead.salesforce_lead_id}/view`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="text-[#00A1E0] hover:text-[#00A1E0]/80 flex-shrink-0"
+                                      title="View in Salesforce"
+                                      onClick={(e) => e.stopPropagation()}
+                                    >
+                                      <SalesforceIcon className="w-3.5 h-3.5" />
+                                    </a>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-2 mt-0.5 text-xs text-gray-400">
+                                  <CopyablePhone phone={call.to_number} className="text-xs" showIcon={false} />
+                                  {call.account_name && (
+                                    <span className="truncate">• {call.account_name}</span>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* AMD badge */}
+                              {call.amd_result && (
+                                <span className="hidden md:inline-block px-2 py-0.5 bg-navy-900/50 text-gray-400 text-[10px] rounded font-mono uppercase tracking-wider flex-shrink-0">
+                                  {call.amd_result}
+                                </span>
+                              )}
+
+                              {/* Status pill */}
+                              <div className={`hidden sm:flex flex-col items-end flex-shrink-0 min-w-[90px]`}>
+                                <span className={`text-xs font-semibold capitalize ${statusColor}`}>
+                                  {call.status.replace('_', ' ').replace('-', ' ')}
+                                </span>
+                                <span className="text-[10px] text-gray-500">
+                                  {new Date(call.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                  {call.duration_seconds !== undefined && call.duration_seconds > 0 && ` • ${formatTime(call.duration_seconds)}`}
+                                </span>
+                              </div>
+
+                              {/* Action buttons — visible on hover, always shown on mobile */}
+                              <div className="flex items-center gap-1 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+                                <button
+                                  onClick={async () => {
+                                    if (!call.lead_id) {
+                                      toast.error('Cannot redial — no lead ID on this call')
+                                      return
+                                    }
+                                    try {
+                                      const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/redial-lead`, {
+                                        method: 'POST',
+                                        headers: getAuthHeaders(),
+                                        body: JSON.stringify({ lead_id: call.lead_id }),
+                                      })
+                                      if (res.ok) toast.success(`Redialing ${call.lead_name || call.to_number}`)
+                                      else {
+                                        const err = await res.json().catch(() => ({} as any))
+                                        toast.error(`Redial failed: ${err.detail || 'Unknown error'}`)
+                                      }
+                                    } catch {
+                                      toast.error('Redial failed')
+                                    }
+                                  }}
+                                  className="p-1.5 rounded bg-green-500/10 hover:bg-green-500/20 text-green-400 transition-colors"
+                                  title="Redial this lead — counts as a real attempt"
+                                >
+                                  <Phone className="w-3.5 h-3.5" />
+                                </button>
+                                {linkedLead && (
+                                  <button
+                                    onClick={() => { setFormResponsesLead(linkedLead); setShowFormResponsesModal(true) }}
+                                    className="p-1.5 rounded bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-400 transition-colors"
+                                    title="View lead form responses"
+                                  >
+                                    <FileText className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                                <button
+                                  onClick={() => {
+                                    navigator.clipboard.writeText(call.to_number)
+                                    toast.success('Phone copied')
+                                  }}
+                                  className="p-1.5 rounded bg-navy-600/30 hover:bg-navy-600/60 text-gray-300 transition-colors"
+                                  title="Copy phone number"
+                                >
+                                  <Copy className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </>
+                )
+              })()}
+            </div>
             )}
-          </div>
-        </div>
+          </div> {/* end panel body */}
+        </div> {/* end panel card */}
+
+          </div> {/* end main column (xl:order-1) */}
+        </div> {/* end cockpit grid */}
           </>
         )}
 
         {/* =========================================================================
             ADMIN TAB CONTENT
         ========================================================================= */}
-        {activeTab === 'admin' && currentUserRole === 'rep_admin' && (
+        {activeTab === 'admin' && (currentUserRole === 'rep_admin' || currentUserRole === 'admin') && (
           <div className="space-y-6">
             {/* System Statistics */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -4531,7 +5244,7 @@ export const AutoDialer = () => {
         {/* =========================================================================
             FACILITIES TAB CONTENT
         ========================================================================= */}
-        {activeTab === 'facilities' && currentUserRole === 'rep_admin' && (
+        {activeTab === 'facilities' && (currentUserRole === 'rep_admin' || currentUserRole === 'admin') && (
           <div className="space-y-6">
             {/* Header Section */}
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -4683,7 +5396,7 @@ export const AutoDialer = () => {
                       ) : (
                         <>
                           <Phone className="w-4 h-4 text-gray-500" />
-                          <span className="text-gray-400">Transfer:</span>
+                          <span className="text-gray-400">CTM:</span>
                           {facility.transfer_number ? (
                             <span className="text-cyan-400 font-mono">{formatPhoneDisplay(facility.transfer_number)}</span>
                           ) : (
@@ -4695,11 +5408,22 @@ export const AutoDialer = () => {
                               setTransferNumberInput(facility.transfer_number || '')
                             }}
                             className="ml-auto p-1 text-gray-500 hover:text-cyan-400 transition-colors"
-                            title="Edit transfer number"
+                            title="Edit CTM number"
                           >
                             <Edit className="w-3.5 h-3.5" />
                           </button>
                         </>
+                      )}
+                    </div>
+
+                    {/* External Transfer Number */}
+                    <div className="flex items-center gap-2 text-sm mb-4">
+                      <PhoneForwarded className="w-4 h-4 text-blue-500" />
+                      <span className="text-gray-400">Transfer:</span>
+                      {facility.external_transfer_number ? (
+                        <span className="text-blue-400 font-mono">{formatPhoneDisplay(facility.external_transfer_number)}</span>
+                      ) : (
+                        <span className="text-gray-600 italic">Not set</span>
                       )}
                     </div>
 
@@ -5263,6 +5987,573 @@ export const AutoDialer = () => {
                 <p className="text-gray-500 text-sm">
                   Search by name, phone number, or facility name across the entire database
                 </p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* =========================================================================
+            REPORTS TAB CONTENT (rep_admin only)
+        ========================================================================= */}
+        {activeTab === 'reports' && (currentUserRole === 'rep_admin' || currentUserRole === 'admin') && (
+          <div className="space-y-6">
+            {/* Header + Date Range */}
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-rose-500 to-red-600 flex items-center justify-center shadow-lg shadow-rose-500/30">
+                  <BarChart3 className="w-6 h-6 text-white" />
+                </div>
+                <div>
+                  <h2 className="text-xl font-bold text-white">Dialer Reports</h2>
+                  <p className="text-gray-400 text-sm">In-depth analytics &amp; performance metrics</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                {[
+                  { label: 'Today', days: 0 },
+                  { label: '7d', days: 6 },
+                  { label: '30d', days: 29 },
+                  { label: '90d', days: 89 },
+                ].map(p => {
+                  const end = new Date().toISOString().slice(0, 10)
+                  const sd = new Date(); sd.setDate(sd.getDate() - p.days)
+                  const start = sd.toISOString().slice(0, 10)
+                  const isActive = reportStartDate === start && reportEndDate === end
+                  return (
+                    <button
+                      key={p.label}
+                      onClick={() => handleReportDateChange(start, end)}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-xl border transition-all ${
+                        isActive
+                          ? 'bg-rose-500/20 border-rose-500/50 text-rose-300'
+                          : 'bg-navy-800/50 border-navy-600/30 text-gray-400 hover:border-rose-500/30 hover:text-rose-300'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  )
+                })}
+                <div className="flex items-center gap-2 ml-2">
+                  <input
+                    type="date"
+                    value={reportStartDate}
+                    onChange={e => handleReportDateChange(e.target.value, reportEndDate)}
+                    className="px-3 py-1.5 bg-navy-900/80 border border-cyan-500/20 text-white text-xs rounded-xl focus:border-cyan-500/50 focus:outline-none"
+                  />
+                  <span className="text-cyan-500/40 text-xs">to</span>
+                  <input
+                    type="date"
+                    value={reportEndDate}
+                    onChange={e => handleReportDateChange(reportStartDate, e.target.value)}
+                    className="px-3 py-1.5 bg-navy-900/80 border border-cyan-500/20 text-white text-xs rounded-xl focus:border-cyan-500/50 focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Sub-tabs */}
+            <div className="flex items-center gap-1 bg-navy-900/60 rounded-2xl p-1 border border-cyan-500/10 w-fit">
+              {([
+                { key: 'overview' as ReportsSubTab, label: 'Overview', icon: <Activity className="w-4 h-4" /> },
+                { key: 'reps' as ReportsSubTab, label: 'Reps', icon: <Users className="w-4 h-4" /> },
+                { key: 'facilities' as ReportsSubTab, label: 'Facilities', icon: <Building2 className="w-4 h-4" /> },
+                { key: 'leads' as ReportsSubTab, label: 'Leads', icon: <Target className="w-4 h-4" /> },
+              ]).map(t => (
+                <button
+                  key={t.key}
+                  onClick={() => handleReportSubTabChange(t.key)}
+                  className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 ${
+                    reportSubTab === t.key
+                      ? 'bg-gradient-to-r from-navy-800 to-navy-700 text-white shadow-lg border border-rose-500/20'
+                      : 'text-gray-500 hover:text-gray-300 hover:bg-navy-800/40'
+                  }`}
+                >
+                  <span className={reportSubTab === t.key ? 'text-rose-400' : ''}>{t.icon}</span>
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Loading State */}
+            {reportLoading && (
+              <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/20 p-12 text-center">
+                <div className="w-10 h-10 rounded-full border-3 border-rose-500/30 border-t-rose-400 animate-spin mx-auto mb-3" />
+                <p className="text-cyan-100/70 text-sm">Loading report data...</p>
+              </div>
+            )}
+
+            {/* ===== OVERVIEW SUB-TAB ===== */}
+            {reportSubTab === 'overview' && !reportLoading && reportSummary && (
+              <>
+                {/* KPI Cards Row 1 */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  {[
+                    { label: 'Total Calls', value: reportSummary.total_calls.toLocaleString(), icon: <Phone className="w-3.5 h-3.5" />, gradient: 'from-blue-500 to-cyan-600', sub: `${reportSummary.active_reps} reps active` },
+                    { label: 'Truly Connected', value: reportSummary.truly_connected_calls.toLocaleString(), icon: <PhoneCall className="w-3.5 h-3.5" />, gradient: 'from-emerald-500 to-teal-600', sub: `${reportSummary.true_connection_rate}% rate` },
+                    { label: 'Dead Air', value: reportSummary.dead_air_calls.toLocaleString(), icon: <VolumeX className="w-3.5 h-3.5" />, gradient: 'from-red-500 to-rose-600', sub: `${reportSummary.screening_detected} screening` },
+                    { label: 'Transfer Rate', value: `${reportSummary.transfer_rate}%`, icon: <PhoneForwarded className="w-3.5 h-3.5" />, gradient: 'from-violet-500 to-purple-600', sub: `${reportSummary.calls_transferred.toLocaleString()} transfers` },
+                  ].map(card => (
+                    <div key={card.label} className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 hover:border-cyan-500/30 transition-all p-4">
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="text-[11px] text-gray-500 font-medium uppercase tracking-wider">{card.label}</span>
+                        <div className={`w-7 h-7 rounded-lg bg-gradient-to-br ${card.gradient} flex items-center justify-center`}>
+                          <span className="text-white">{card.icon}</span>
+                        </div>
+                      </div>
+                      <div className="text-2xl font-bold text-white tracking-tight">{card.value}</div>
+                      {card.sub && <div className="text-[11px] text-gray-500 mt-0.5">{card.sub}</div>}
+                    </div>
+                  ))}
+                </div>
+
+                {/* KPI Cards Row 2 */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  {[
+                    { label: 'Avg Talk Time', value: `${reportSummary.avg_talk_time}s`, icon: <Clock className="w-3.5 h-3.5" />, gradient: 'from-amber-500 to-orange-600', sub: `${Math.round(reportSummary.total_talk_time / 60)} min total` },
+                    { label: 'Calls/Rep/Day', value: reportSummary.calls_per_rep_per_day.toString(), icon: <TrendingUp className="w-3.5 h-3.5" />, gradient: 'from-cyan-500 to-blue-600', sub: `${reportSummary.days_in_range} days` },
+                    { label: 'Lead Claim Rate', value: `${reportSummary.leads_claimed_rate}%`, icon: <CheckCircle className="w-3.5 h-3.5" />, gradient: 'from-emerald-500 to-green-600', sub: `${reportSummary.leads_claimed} claimed / ${reportSummary.unique_leads_called} called` },
+                    { label: 'Utilization', value: `${reportSummary.utilization_rate}%`, icon: <Activity className="w-3.5 h-3.5" />, gradient: 'from-pink-500 to-rose-600', sub: `${Math.round(reportSummary.total_session_time / 3600)}h session time` },
+                  ].map(card => (
+                    <div key={card.label} className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 hover:border-cyan-500/30 transition-all p-4">
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="text-[11px] text-gray-500 font-medium uppercase tracking-wider">{card.label}</span>
+                        <div className={`w-7 h-7 rounded-lg bg-gradient-to-br ${card.gradient} flex items-center justify-center`}>
+                          <span className="text-white">{card.icon}</span>
+                        </div>
+                      </div>
+                      <div className="text-2xl font-bold text-white tracking-tight">{card.value}</div>
+                      {card.sub && <div className="text-[11px] text-gray-500 mt-0.5">{card.sub}</div>}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Daily Volume Trend Chart */}
+                <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 p-5">
+                  <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Daily Call Volume</h3>
+                  {reportTrends.length > 0 ? (
+                    <ResponsiveContainer width="100%" height={280}>
+                      <AreaChart data={reportTrends} margin={{ top: 5, right: 5, bottom: 0, left: 5 }}>
+                        <defs>
+                          <linearGradient id="gradConnected" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="#22d3ee" stopOpacity={0.3} />
+                            <stop offset="100%" stopColor="#22d3ee" stopOpacity={0.02} />
+                          </linearGradient>
+                          <linearGradient id="gradDeadAir" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="#f43f5e" stopOpacity={0.3} />
+                            <stop offset="100%" stopColor="#f43f5e" stopOpacity={0.02} />
+                          </linearGradient>
+                          <linearGradient id="gradNoAnswer" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="#6b7280" stopOpacity={0.3} />
+                            <stop offset="100%" stopColor="#6b7280" stopOpacity={0.02} />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                        <XAxis dataKey="date" tick={{ fontSize: 10, fill: '#6b7280' }} />
+                        <YAxis tick={{ fontSize: 10, fill: '#6b7280' }} width={40} />
+                        <Tooltip
+                          contentStyle={{ background: '#0f172a', border: '1px solid #164e63', borderRadius: '12px', fontSize: '12px' }}
+                          labelStyle={{ color: '#94a3b8' }}
+                        />
+                        <Legend wrapperStyle={{ fontSize: '11px' }} />
+                        <Area type="monotone" dataKey="connected" name="Connected" stackId="1" stroke="#22d3ee" strokeWidth={2} fill="url(#gradConnected)" />
+                        <Area type="monotone" dataKey="dead_air" name="Dead Air" stackId="1" stroke="#f43f5e" strokeWidth={1.5} fill="url(#gradDeadAir)" />
+                        <Area type="monotone" dataKey="no_answers" name="No Answer" stackId="1" stroke="#6b7280" strokeWidth={1} fill="url(#gradNoAnswer)" />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <p className="text-sm text-gray-600 text-center py-8">No data for selected range</p>
+                  )}
+                </div>
+
+                {/* Outcome Distribution + Hourly Heatmap side by side */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  {/* Outcome Donut */}
+                  <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 p-5">
+                    <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Call Outcomes</h3>
+                    {outcomeDistribution && outcomeDistribution.outcomes.length > 0 ? (
+                      <div className="flex items-center gap-6">
+                        <ResponsiveContainer width="50%" height={200}>
+                          <PieChart>
+                            <Pie
+                              data={outcomeDistribution.outcomes as unknown as Record<string, unknown>[]}
+                              dataKey="count"
+                              nameKey="outcome"
+                              cx="50%"
+                              cy="50%"
+                              innerRadius={50}
+                              outerRadius={80}
+                              paddingAngle={2}
+                            >
+                              {outcomeDistribution.outcomes.map((entry, i) => {
+                                const colors: Record<string, string> = {
+                                  Connected: '#22d3ee', 'Dead Air': '#f43f5e', 'No Answer': '#6b7280',
+                                  Voicemail: '#f59e0b', Busy: '#a78bfa', Screening: '#fb923c', Failed: '#ef4444', Pending: '#475569',
+                                }
+                                return <Cell key={i} fill={colors[entry.outcome] || '#475569'} />
+                              })}
+                            </Pie>
+                            <Tooltip contentStyle={{ background: '#0f172a', border: '1px solid #164e63', borderRadius: '8px', fontSize: '12px' }} />
+                          </PieChart>
+                        </ResponsiveContainer>
+                        <div className="flex-1 space-y-2">
+                          {outcomeDistribution.outcomes.map(o => {
+                            const colors: Record<string, string> = {
+                              Connected: '#22d3ee', 'Dead Air': '#f43f5e', 'No Answer': '#6b7280',
+                              Voicemail: '#f59e0b', Busy: '#a78bfa', Screening: '#fb923c', Failed: '#ef4444',
+                            }
+                            return (
+                              <div key={o.outcome} className="flex items-center justify-between">
+                                <div className="flex items-center gap-2">
+                                  <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: colors[o.outcome] || '#475569' }} />
+                                  <span className="text-xs text-gray-400">{o.outcome}</span>
+                                </div>
+                                <div className="flex items-center gap-3">
+                                  <span className="text-xs font-medium text-white">{o.count.toLocaleString()}</span>
+                                  <span className="text-xs text-gray-500 w-12 text-right">{o.percentage}%</span>
+                                </div>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-sm text-gray-600 text-center py-8">No data</p>
+                    )}
+                  </div>
+
+                  {/* Hourly Heatmap */}
+                  <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 p-5">
+                    <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Calls by Hour (ET)</h3>
+                    {hourlyHeatmap.length > 0 ? (
+                      <ResponsiveContainer width="100%" height={200}>
+                        <BarChart data={hourlyHeatmap.filter(h => h.total_calls > 0)} margin={{ top: 5, right: 5, bottom: 0, left: 5 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                          <XAxis
+                            dataKey="hour"
+                            tick={{ fontSize: 10, fill: '#6b7280' }}
+                            tickFormatter={(h: number) => `${h % 12 || 12}${h < 12 ? 'a' : 'p'}`}
+                          />
+                          <YAxis tick={{ fontSize: 10, fill: '#6b7280' }} width={30} />
+                          <Tooltip
+                            contentStyle={{ background: '#0f172a', border: '1px solid #164e63', borderRadius: '8px', fontSize: '12px' }}
+                            formatter={(val: number, name: string) => [val, name]}
+                          />
+                          <Bar dataKey="connected_calls" name="Connected" fill="#22d3ee" radius={[4, 4, 0, 0]} stackId="a" />
+                          <Bar dataKey="dead_air_calls" name="Dead Air" fill="#f43f5e" radius={[4, 4, 0, 0]} stackId="a" />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    ) : (
+                      <p className="text-sm text-gray-600 text-center py-8">No data</p>
+                    )}
+                  </div>
+                </div>
+
+                {/* State Breakdown */}
+                {stateBreakdown.length > 0 && (
+                  <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 p-5">
+                    <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Calls by State (Top 20)</h3>
+                    <div className="space-y-2">
+                      {stateBreakdown.map(s => {
+                        const maxCalls = stateBreakdown[0]?.total_calls || 1
+                        return (
+                          <div key={s.state} className="flex items-center gap-3">
+                            <div className="w-8 text-right">
+                              <span className="text-xs font-bold text-gray-300">{s.state}</span>
+                            </div>
+                            <div className="flex-1 relative">
+                              <div className="h-7 rounded-lg bg-navy-900/60 overflow-hidden flex">
+                                <div
+                                  className="h-full bg-cyan-500/30 border-l-2 border-cyan-400 flex items-center px-2 transition-all"
+                                  style={{ width: `${Math.max((s.connected / maxCalls) * 100, 1)}%` }}
+                                >
+                                  {s.connected > 0 && <span className="text-[10px] font-medium text-white whitespace-nowrap">{s.connected}</span>}
+                                </div>
+                                {s.dead_air > 0 && (
+                                  <div
+                                    className="h-full bg-rose-500/30 border-l border-rose-400 flex items-center px-1"
+                                    style={{ width: `${(s.dead_air / maxCalls) * 100}%` }}
+                                  >
+                                    <span className="text-[10px] text-rose-300 whitespace-nowrap">{s.dead_air}</span>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                            <div className="w-20 text-right flex items-center justify-end gap-2">
+                              <span className="text-xs text-gray-400">{s.total_calls}</span>
+                              <span className="text-[10px] text-gray-500">({s.connection_rate}%)</span>
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* ===== REPS SUB-TAB ===== */}
+            {reportSubTab === 'reps' && !reportLoading && (
+              <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 p-5">
+                <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Rep Leaderboard</h3>
+                {sortedLeaderboard.length > 0 ? (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b border-navy-700/40">
+                          {[
+                            { key: 'rep_name', label: 'Rep' },
+                            { key: 'total_calls', label: 'Calls' },
+                            { key: 'connected_calls', label: 'Connected' },
+                            { key: 'dead_air_calls', label: 'Dead Air' },
+                            { key: 'transfers', label: 'Transfers' },
+                            { key: 'true_connection_rate', label: 'Conn %' },
+                            { key: 'transfer_rate', label: 'Transfer %' },
+                            { key: 'avg_talk_time', label: 'Avg Talk' },
+                            { key: 'leads_claimed', label: 'Claimed' },
+                            { key: 'claim_rate', label: 'Claim %' },
+                            { key: 'calls_per_day', label: 'Calls/Day' },
+                            { key: 'utilization_rate', label: 'Util %' },
+                            { key: 'days_active', label: 'Days' },
+                          ].map(col => (
+                            <th
+                              key={col.key}
+                              onClick={() => handleReportSort(col.key)}
+                              className="text-left text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-3 cursor-pointer hover:text-cyan-400 transition-colors whitespace-nowrap"
+                            >
+                              <div className="flex items-center gap-1">
+                                {col.label}
+                                {reportSortCol === col.key ? (
+                                  reportSortAsc ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />
+                                ) : (
+                                  <ArrowUpDown className="w-3 h-3 opacity-30" />
+                                )}
+                              </div>
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {sortedLeaderboard.map(rep => (
+                          <tr key={rep.rep_id} className="border-b border-navy-800/30 hover:bg-navy-800/30 transition-colors">
+                            <td className="py-2.5 pr-3 text-white font-medium whitespace-nowrap">{rep.rep_name}</td>
+                            <td className="py-2.5 pr-3 text-gray-300">{rep.total_calls}</td>
+                            <td className="py-2.5 pr-3">
+                              <span className="text-emerald-400 font-medium">{rep.connected_calls}</span>
+                            </td>
+                            <td className="py-2.5 pr-3">
+                              <span className={rep.dead_air_calls > 0 ? 'text-rose-400' : 'text-gray-500'}>{rep.dead_air_calls}</span>
+                            </td>
+                            <td className="py-2.5 pr-3 text-cyan-300">{rep.transfers}</td>
+                            <td className="py-2.5 pr-3">
+                              <span className={`font-medium ${rep.true_connection_rate >= 30 ? 'text-emerald-400' : rep.true_connection_rate >= 15 ? 'text-amber-400' : 'text-rose-400'}`}>
+                                {rep.true_connection_rate}%
+                              </span>
+                            </td>
+                            <td className="py-2.5 pr-3">
+                              <span className={`font-medium ${rep.transfer_rate >= 50 ? 'text-emerald-400' : rep.transfer_rate >= 25 ? 'text-amber-400' : 'text-rose-400'}`}>
+                                {rep.transfer_rate}%
+                              </span>
+                            </td>
+                            <td className="py-2.5 pr-3 text-gray-300">{rep.avg_talk_time}s</td>
+                            <td className="py-2.5 pr-3 text-cyan-300">{rep.leads_claimed}</td>
+                            <td className="py-2.5 pr-3">
+                              <span className={`font-medium ${rep.claim_rate >= 20 ? 'text-emerald-400' : rep.claim_rate >= 10 ? 'text-amber-400' : 'text-gray-400'}`}>
+                                {rep.claim_rate}%
+                              </span>
+                            </td>
+                            <td className="py-2.5 pr-3 text-gray-300">{rep.calls_per_day}</td>
+                            <td className="py-2.5 pr-3">
+                              <span className={`font-medium ${rep.utilization_rate >= 70 ? 'text-emerald-400' : rep.utilization_rate >= 40 ? 'text-amber-400' : 'text-rose-400'}`}>
+                                {rep.utilization_rate}%
+                              </span>
+                            </td>
+                            <td className="py-2.5 pr-3 text-gray-400">{rep.days_active}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="text-sm text-gray-600 text-center py-8">No rep data for selected range</p>
+                )}
+              </div>
+            )}
+
+            {/* ===== FACILITIES SUB-TAB ===== */}
+            {reportSubTab === 'facilities' && !reportLoading && (
+              <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 p-5">
+                <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Facility Performance</h3>
+                {facilityBreakdown.length > 0 ? (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b border-navy-700/40">
+                          {['Facility', 'Calls', 'Transfers', 'Transfer %', 'Total Leads', 'Claimed', 'Claim %', 'New Leads'].map(h => (
+                            <th key={h} className="text-left text-[11px] font-medium text-gray-500 uppercase tracking-wider pb-2 pr-4 whitespace-nowrap">{h}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {facilityBreakdown.map(fac => (
+                          <tr key={fac.facility_name} className="border-b border-navy-800/30 hover:bg-navy-800/30 transition-colors">
+                            <td className="py-2.5 pr-4 text-white font-medium max-w-[200px] truncate">{fac.facility_name}</td>
+                            <td className="py-2.5 pr-4 text-gray-300">{fac.total_calls.toLocaleString()}</td>
+                            <td className="py-2.5 pr-4 text-cyan-300">{fac.transfers.toLocaleString()}</td>
+                            <td className="py-2.5 pr-4">
+                              <div className="flex items-center gap-2">
+                                <div className="w-16 h-2 bg-navy-900/60 rounded-full overflow-hidden">
+                                  <div className="h-full bg-cyan-500/60 rounded-full" style={{ width: `${Math.min(fac.transfer_rate, 100)}%` }} />
+                                </div>
+                                <span className="text-xs text-gray-400">{fac.transfer_rate}%</span>
+                              </div>
+                            </td>
+                            <td className="py-2.5 pr-4 text-gray-300">{fac.total_leads.toLocaleString()}</td>
+                            <td className="py-2.5 pr-4 text-emerald-400">{fac.claimed_leads.toLocaleString()}</td>
+                            <td className="py-2.5 pr-4">
+                              <div className="flex items-center gap-2">
+                                <div className="w-16 h-2 bg-navy-900/60 rounded-full overflow-hidden">
+                                  <div className="h-full bg-emerald-500/60 rounded-full" style={{ width: `${Math.min(fac.claim_rate, 100)}%` }} />
+                                </div>
+                                <span className="text-xs text-gray-400">{fac.claim_rate}%</span>
+                              </div>
+                            </td>
+                            <td className="py-2.5 pr-4">
+                              <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                                fac.new_leads > 0 ? 'bg-amber-500/20 text-amber-400' : 'bg-gray-800 text-gray-500'
+                              }`}>
+                                {fac.new_leads}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="text-sm text-gray-600 text-center py-8">No facility data for selected range</p>
+                )}
+              </div>
+            )}
+
+            {/* ===== LEADS SUB-TAB ===== */}
+            {reportSubTab === 'leads' && !reportLoading && leadFunnel && (
+              <>
+                {/* Lead Funnel Visualization */}
+                <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 p-5">
+                  <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Lead Funnel</h3>
+                  <div className="space-y-3">
+                    {(() => {
+                      const stages = [
+                        { label: 'Total Leads', count: leadFunnel.total_leads, color: '#6366f1' },
+                        { label: 'Contacted', count: leadFunnel.contacted, color: '#3b82f6' },
+                        { label: 'Connected', count: leadFunnel.connected, color: '#22d3ee' },
+                        { label: 'Claimed', count: leadFunnel.claimed, color: '#10b981' },
+                        { label: 'Claimed (Period)', count: leadFunnel.claimed_in_range, color: '#34d399' },
+                      ]
+                      const maxCount = Math.max(...stages.map(s => s.count), 1)
+                      return stages.map(s => (
+                        <div key={s.label} className="flex items-center gap-3">
+                          <div className="w-28 text-right">
+                            <span className="text-xs font-medium text-gray-300">{s.label}</span>
+                          </div>
+                          <div className="flex-1 relative">
+                            <div className="h-9 rounded-lg bg-navy-900/60 overflow-hidden">
+                              <div
+                                className="h-full rounded-lg transition-all duration-500 flex items-center px-3"
+                                style={{
+                                  width: `${Math.max((s.count / maxCount) * 100, 2)}%`,
+                                  backgroundColor: s.color + '33',
+                                  borderLeft: `3px solid ${s.color}`,
+                                }}
+                              >
+                                <span className="text-sm font-bold text-white">{s.count.toLocaleString()}</span>
+                              </div>
+                            </div>
+                          </div>
+                          <div className="w-14 text-right">
+                            <span className="text-xs text-gray-500">
+                              {maxCount > 0 ? ((s.count / stages[0].count) * 100).toFixed(1) : 0}%
+                            </span>
+                          </div>
+                        </div>
+                      ))
+                    })()}
+                  </div>
+                </div>
+
+                {/* Funnel KPIs + Status Breakdown */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 p-5">
+                    <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Key Metrics</h3>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="bg-navy-900/60 rounded-xl p-4 border border-navy-600">
+                        <div className="text-gray-400 text-xs uppercase tracking-wide mb-1">Avg Attempts to Claim</div>
+                        <div className="text-2xl font-bold text-cyan-400">{leadFunnel.avg_attempts_to_claim}</div>
+                      </div>
+                      <div className="bg-navy-900/60 rounded-xl p-4 border border-navy-600">
+                        <div className="text-gray-400 text-xs uppercase tracking-wide mb-1">Exhausted Leads</div>
+                        <div className="text-2xl font-bold text-rose-400">{leadFunnel.exhausted.toLocaleString()}</div>
+                        <div className="text-[11px] text-gray-500">Max attempts reached, unclaimed</div>
+                      </div>
+                      <div className="bg-navy-900/60 rounded-xl p-4 border border-navy-600">
+                        <div className="text-gray-400 text-xs uppercase tracking-wide mb-1">Claim Rate (All Time)</div>
+                        <div className="text-2xl font-bold text-emerald-400">
+                          {leadFunnel.total_leads > 0 ? ((leadFunnel.claimed / leadFunnel.total_leads) * 100).toFixed(1) : 0}%
+                        </div>
+                      </div>
+                      <div className="bg-navy-900/60 rounded-xl p-4 border border-navy-600">
+                        <div className="text-gray-400 text-xs uppercase tracking-wide mb-1">Contact Rate</div>
+                        <div className="text-2xl font-bold text-blue-400">
+                          {leadFunnel.total_leads > 0 ? ((leadFunnel.contacted / leadFunnel.total_leads) * 100).toFixed(1) : 0}%
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 p-5">
+                    <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-4">Lead Status Distribution</h3>
+                    <div className="space-y-2">
+                      {Object.entries(leadFunnel.status_breakdown)
+                        .sort(([, a], [, b]) => b - a)
+                        .map(([status, count]) => {
+                          const maxVal = Math.max(...Object.values(leadFunnel.status_breakdown), 1)
+                          const statusColors: Record<string, string> = {
+                            new: '#3b82f6', queued: '#8b5cf6', calling: '#f59e0b',
+                            contacted: '#22d3ee', qualified: '#10b981', not_interested: '#6b7280',
+                            invalid: '#ef4444', duplicate: '#f97316',
+                          }
+                          return (
+                            <div key={status} className="flex items-center gap-3">
+                              <div className="w-24 text-right">
+                                <span className="text-xs text-gray-400 capitalize">{status.replace('_', ' ')}</span>
+                              </div>
+                              <div className="flex-1 h-6 bg-navy-900/60 rounded overflow-hidden">
+                                <div
+                                  className="h-full rounded flex items-center px-2 transition-all"
+                                  style={{
+                                    width: `${Math.max((count / maxVal) * 100, 2)}%`,
+                                    backgroundColor: (statusColors[status] || '#475569') + '44',
+                                    borderLeft: `2px solid ${statusColors[status] || '#475569'}`,
+                                  }}
+                                >
+                                  <span className="text-[10px] font-medium text-white">{count.toLocaleString()}</span>
+                                </div>
+                              </div>
+                            </div>
+                          )
+                        })}
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* Empty state when no data loaded yet */}
+            {!reportLoading && !reportSummary && reportSubTab === 'overview' && (
+              <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/20 p-12 text-center">
+                <BarChart3 className="w-16 h-16 text-gray-600 mx-auto mb-4" />
+                <h3 className="text-lg font-medium text-gray-400 mb-2">No Report Data</h3>
+                <p className="text-gray-500 text-sm">Select a date range to generate reports</p>
               </div>
             )}
           </div>
@@ -6234,18 +7525,18 @@ export const AutoDialer = () => {
       {/* Comprehensive Claim Modal - Shows ALL lead data when call connects */}
       {claimModalData && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-[60]">
-          <div className="bg-navy-800 rounded-2xl shadow-2xl max-w-2xl w-full mx-4 border border-navy-600 overflow-hidden animate-fade-in">
-            {/* Header with green gradient */}
-            <div className="bg-gradient-to-r from-green-600 via-emerald-500 to-teal-500 p-6">
+          <div className="bg-navy-800 rounded-2xl shadow-2xl max-w-2xl w-full mx-4 border border-navy-600 overflow-hidden animate-fade-in max-h-[90vh] flex flex-col">
+            {/* Header — green gradient when active, red when ended */}
+            <div className={`p-6 ${isCallActive ? 'bg-gradient-to-r from-green-600 via-emerald-500 to-teal-500' : 'bg-gradient-to-r from-red-700 via-red-600 to-red-500'}`}>
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-4">
-                  <div className="w-14 h-14 rounded-full bg-white/20 flex items-center justify-center animate-pulse">
-                    <PhoneIncoming className="w-7 h-7 text-white" />
+                  <div className={`w-14 h-14 rounded-full flex items-center justify-center ${isCallActive ? 'bg-white/20 animate-pulse' : 'bg-white/20'}`}>
+                    {isCallActive ? <PhoneIncoming className="w-7 h-7 text-white" /> : <PhoneOff className="w-7 h-7 text-white" />}
                   </div>
                   <div>
-                    <div className="text-white/80 text-xs font-medium uppercase tracking-wider flex items-center gap-2">
-                      <span className="inline-block w-2.5 h-2.5 bg-white rounded-full animate-ping" />
-                      {isCallActive ? 'CALL IN PROGRESS' : 'CALL ENDED'}
+                    <div className={`font-medium uppercase tracking-wider flex items-center gap-2 ${isCallActive ? 'text-white/80 text-xs' : 'text-white text-sm'}`}>
+                      {isCallActive && <span className="inline-block w-2.5 h-2.5 bg-white rounded-full animate-ping" />}
+                      {isCallActive ? 'CALL IN PROGRESS' : (disconnectReason || 'CALL ENDED')}
                     </div>
                     <div className="text-white text-2xl font-bold">
                       {claimModalData.lead_name || 'Unknown Caller'}
@@ -6273,6 +7564,76 @@ export const AutoDialer = () => {
               </div>
             </div>
 
+            {/* Standalone Mode: Audio Status Bar with call controls */}
+            {isStandaloneMode && isCallActive && (
+              <div className="bg-cyan-500/10 border-t border-b border-cyan-500/20 px-6 py-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    {twilioDevice?.activeCall ? (
+                      <>
+                        <span className="inline-block w-2 h-2 bg-green-400 rounded-full animate-pulse" />
+                        <Mic className="w-4 h-4 text-cyan-400" />
+                        <span className="text-cyan-300 text-xs font-medium">Audio connected — speaking through browser</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="inline-block w-2 h-2 bg-amber-400 rounded-full animate-pulse" />
+                        <span className="text-amber-300 text-xs font-medium">Connecting audio...</span>
+                      </>
+                    )}
+                  </div>
+                  {twilioDevice?.activeCall && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={twilioDevice.toggleMute}
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                          twilioDevice.isMuted
+                            ? 'bg-amber-500/20 text-amber-400 hover:bg-amber-500/30'
+                            : 'bg-navy-700/50 text-gray-300 hover:bg-navy-600/50'
+                        }`}
+                      >
+                        {twilioDevice.isMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                        {twilioDevice.isMuted ? 'Unmute' : 'Mute'}
+                      </button>
+                      {!decisionSubmitted && !warmTransferActive && (
+                        <button
+                          onClick={() => {
+                            setTransferPanelOpen(true)
+                            // Scroll the transfer panel into view after it opens
+                            setTimeout(() => {
+                              document.getElementById('transfer-panel-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                            }, 50)
+                          }}
+                          className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-500/20 text-blue-300 hover:bg-blue-500/30 rounded-lg text-xs font-medium transition-all"
+                          title="Warm or blind transfer to facility / number"
+                        >
+                          <PhoneForwarded className="w-3.5 h-3.5" />
+                          Transfer
+                        </button>
+                      )}
+                      <button
+                        onClick={twilioDevice.disconnectCall}
+                        className="flex items-center gap-1.5 px-3 py-1.5 bg-red-500/20 text-red-400 hover:bg-red-500/30 rounded-lg text-xs font-medium transition-all"
+                      >
+                        <PhoneOff className="w-3.5 h-3.5" />
+                        Hang Up
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Disconnect Reason Banner */}
+            {disconnectReason && (
+              <div className="bg-red-500/20 border-t border-b border-red-500/30 px-6 py-3 animate-pulse">
+                <div className="flex items-center gap-2">
+                  <PhoneOff className="w-5 h-5 text-red-400 flex-shrink-0" />
+                  <p className="text-red-400 text-sm font-semibold">{disconnectReason}</p>
+                </div>
+              </div>
+            )}
+
             {/* Dialer Paused Indicator */}
             {dialerState?.is_paused && (
               <div className="bg-yellow-500/20 border-t border-b border-yellow-500/30 px-6 py-3">
@@ -6286,7 +7647,7 @@ export const AutoDialer = () => {
             )}
 
             {/* Content - Scrollable */}
-            <div className="p-6 max-h-[50vh] overflow-y-auto">
+            <div className="p-6 overflow-y-auto flex-1 min-h-0">
               {/* Facility & Campaign Grid */}
               <div className="grid grid-cols-2 gap-4 mb-5">
                 <div className="bg-navy-900/60 rounded-xl p-4 border border-navy-600">
@@ -6461,6 +7822,239 @@ export const AutoDialer = () => {
                   </div>
                 </div>
               )}
+              {/* Warm Transfer Active — Complete/Cancel buttons */}
+              {isStandaloneMode && warmTransferActive && warmTransferInfo && (
+                <div className="mt-4 pt-4 border-t border-blue-500/40">
+                  <div className="p-4 rounded-xl border-2 border-blue-500/40 bg-blue-500/10">
+                    <div className="flex items-center justify-between mb-3">
+                      <div>
+                        <div className="text-xs text-blue-300 uppercase tracking-wide mb-1">Warm Transfer In Progress</div>
+                        <div className="text-sm text-white font-medium">
+                          → {warmTransferInfo.facility_name || warmTransferInfo.transfer_to}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="inline-block w-2 h-2 rounded-full bg-blue-400 animate-pulse" />
+                        <span className="text-xs text-blue-300">
+                          {warmTransferDestStatus === 'answered' || warmTransferDestStatus === 'in-progress' ? 'Connected' :
+                           warmTransferDestStatus === 'ringing' ? 'Ringing...' :
+                           warmTransferDestStatus === 'no-answer' ? 'No answer' :
+                           warmTransferDestStatus === 'busy' ? 'Busy' :
+                           warmTransferDestStatus === 'failed' ? 'Failed' :
+                           'Starting...'}
+                        </span>
+                      </div>
+                    </div>
+                    {/* Explainer: which button does what */}
+                    <div className="mb-3 grid grid-cols-2 gap-2 text-[11px] leading-snug">
+                      <div className="p-2 rounded-lg bg-green-500/5 border border-green-500/20">
+                        <div className="font-semibold text-green-300 mb-0.5">Complete Transfer</div>
+                        <div className="text-gray-300">You drop off. Lead stays connected to facility — successful handoff.</div>
+                      </div>
+                      <div className="p-2 rounded-lg bg-red-500/5 border border-red-500/20">
+                        <div className="font-semibold text-red-300 mb-0.5">Cancel Transfer</div>
+                        <div className="text-gray-300">Facility drops off. You stay on the call with the lead.</div>
+                      </div>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={async () => {
+                          try {
+                            await apiFetch(`${API_BASE_URL}/auto-dialer/my/complete-warm-transfer`, {
+                              method: 'POST',
+                              headers: getAuthHeaders(),
+                              body: JSON.stringify({ call_sid: warmTransferInfo.call_sid }),
+                            })
+                            toast.success('Transfer completed')
+                            setWarmTransferActive(false)
+                            setWarmTransferInfo(null)
+                            setWarmTransferDestStatus('')
+                            setIsCallActive(false)
+                            setTransferPanelOpen(false)
+                            setTimeout(() => { setClaimModalData(null); setDecisionSubmitted(false) }, 1500)
+                          } catch {
+                            toast.error('Failed to complete transfer')
+                          }
+                        }}
+                        title="You drop off the call. Lead + facility stay connected — successful handoff."
+                        className="flex-1 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg text-sm font-semibold transition-colors flex items-center justify-center gap-2"
+                      >
+                        <CheckCircle className="w-4 h-4" />
+                        Complete Transfer
+                      </button>
+                      <button
+                        onClick={async () => {
+                          try {
+                            await apiFetch(`${API_BASE_URL}/auto-dialer/my/cancel-warm-transfer`, {
+                              method: 'POST',
+                              headers: getAuthHeaders(),
+                              body: JSON.stringify({ call_sid: warmTransferInfo.call_sid }),
+                            })
+                            toast.info('Transfer cancelled — back on call with lead')
+                            setWarmTransferActive(false)
+                            setWarmTransferInfo(null)
+                            setWarmTransferDestStatus('')
+                          } catch {
+                            toast.error('Failed to cancel transfer')
+                          }
+                        }}
+                        title="Facility drops off. You stay on the call with the lead — use if the intro didn't work out."
+                        className="flex-1 px-4 py-2 bg-red-500/20 border border-red-500/40 text-red-400 hover:bg-red-500/30 rounded-lg text-sm font-semibold transition-colors flex items-center justify-center gap-2"
+                      >
+                        <X className="w-4 h-4" />
+                        Cancel Transfer
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Transfer Call — inside scrollable content area */}
+              {isStandaloneMode && isCallActive && !decisionSubmitted && !warmTransferActive && (
+                <div id="transfer-panel-anchor" className="mt-4 pt-4 border-t border-navy-600/50">
+                  <button
+                    onClick={() => setTransferPanelOpen(!transferPanelOpen)}
+                    className="w-full py-2.5 px-4 rounded-xl font-medium transition-all flex items-center justify-center gap-2 bg-blue-500/10 border border-blue-500/30 text-blue-400 hover:bg-blue-500/20 text-sm"
+                  >
+                    <PhoneForwarded className="w-4 h-4" />
+                    {transferPanelOpen ? 'Hide Transfer Options' : 'Transfer Call'}
+                  </button>
+
+                  {transferPanelOpen && (
+                    <div className="mt-3 p-3 rounded-xl border border-blue-500/20 bg-navy-900/40">
+                      {/* Caller ID pill — lets the rep tell the destination
+                          what inbound number to watch for. Shown only if the
+                          backend included from_number in the claim payload. */}
+                      {claimModalData?.from_number && (
+                        <div className="mb-3 flex items-center gap-2 px-3 py-2 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-xs">
+                          <PhoneIncoming className="w-3.5 h-3.5 text-cyan-400 flex-shrink-0" />
+                          <span className="text-gray-300">Destination will see incoming call from</span>
+                          <CopyablePhone phone={claimModalData.from_number} className="text-sm text-cyan-300 font-mono font-semibold" />
+                        </div>
+                      )}
+                      {/* Manual number input with Blind and Warm buttons */}
+                      <div className="mb-3">
+                        <input
+                          type="tel"
+                          placeholder="+1 (555) 123-4567"
+                          value={transferNumber}
+                          onChange={(e) => setTransferNumber(e.target.value)}
+                          className="w-full bg-navy-700/50 border border-navy-500/50 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-500 mb-2"
+                        />
+                        <div className="flex gap-2">
+                          <button
+                            onClick={async () => {
+                              if (!transferNumber.trim()) return
+                              setTransferring(true)
+                              try {
+                                const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/warm-transfer`, {
+                                  method: 'POST',
+                                  headers: getAuthHeaders(),
+                                  body: JSON.stringify({ transfer_to: transferNumber }),
+                                })
+                                if (res.ok) {
+                                  const data = await res.json()
+                                  toast.info('Warm transfer started — destination ringing')
+                                  setWarmTransferActive(true)
+                                  setWarmTransferInfo({ call_sid: data.call_sid, transfer_to: transferNumber })
+                                  setWarmTransferDestStatus('ringing')
+                                  setTransferNumber('')
+                                  setTransferPanelOpen(false)
+                                } else {
+                                  const err = await res.text()
+                                  toast.error(`Warm transfer failed: ${err}`)
+                                }
+                              } catch {
+                                toast.error('Warm transfer failed')
+                              }
+                              setTransferring(false)
+                            }}
+                            disabled={transferring || !transferNumber.trim()}
+                            className="flex-1 px-3 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg text-sm font-medium transition-colors"
+                            title="Stay on the call, introduce the lead"
+                          >
+                            Warm Transfer
+                          </button>
+                          <button
+                            onClick={async () => {
+                              if (!transferNumber.trim()) return
+                              setTransferring(true)
+                              try {
+                                const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/transfer`, {
+                                  method: 'POST',
+                                  headers: getAuthHeaders(),
+                                  body: JSON.stringify({ transfer_to: transferNumber }),
+                                })
+                                if (res.ok) {
+                                  toast.success('Call transferred')
+                                  setIsCallActive(false)
+                                  setTransferPanelOpen(false)
+                                  setTransferNumber('')
+                                  setTimeout(() => { setClaimModalData(null); setDecisionSubmitted(false) }, 2000)
+                                } else {
+                                  const err = await res.text()
+                                  toast.error(`Transfer failed: ${err}`)
+                                }
+                              } catch {
+                                toast.error('Transfer failed')
+                              }
+                              setTransferring(false)
+                            }}
+                            disabled={transferring || !transferNumber.trim()}
+                            className="flex-1 px-3 py-2 bg-navy-600 hover:bg-navy-500 disabled:opacity-50 text-white rounded-lg text-sm font-medium transition-colors"
+                            title="Blind transfer — rep drops immediately"
+                          >
+                            Blind Transfer
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Facility transfer numbers */}
+                      {facilitiesData.filter(f => f.external_transfer_number).length > 0 && (
+                        <>
+                          <div className="text-xs text-gray-400 uppercase tracking-wide mb-2">Facilities (Warm Transfer)</div>
+                          <div className="space-y-1 max-h-32 overflow-y-auto">
+                            {facilitiesData.filter(f => f.external_transfer_number).map(f => (
+                              <button
+                                key={f.id}
+                                onClick={async () => {
+                                  setTransferring(true)
+                                  try {
+                                    const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/warm-transfer`, {
+                                      method: 'POST',
+                                      headers: getAuthHeaders(),
+                                      body: JSON.stringify({ transfer_to: f.external_transfer_number }),
+                                    })
+                                    if (res.ok) {
+                                      const data = await res.json()
+                                      toast.info(`Warm transfer to ${f.name} — ringing`)
+                                      setWarmTransferActive(true)
+                                      setWarmTransferInfo({ call_sid: data.call_sid, transfer_to: f.external_transfer_number!, facility_name: f.name })
+                                      setWarmTransferDestStatus('ringing')
+                                      setTransferPanelOpen(false)
+                                    } else {
+                                      const err = await res.text()
+                                      toast.error(`Transfer failed: ${err}`)
+                                    }
+                                  } catch {
+                                    toast.error('Transfer failed')
+                                  }
+                                  setTransferring(false)
+                                }}
+                                disabled={transferring}
+                                className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-navy-700/30 hover:bg-navy-600/50 transition-colors text-left"
+                              >
+                                <span className="text-sm text-white">{f.name}</span>
+                                <span className="text-xs text-gray-400 font-mono">{f.external_transfer_number}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Footer with Action Buttons */}
@@ -6474,8 +8068,8 @@ export const AutoDialer = () => {
                   </>
                 ) : (
                   <>
-                    <span className="inline-block w-2.5 h-2.5 bg-gray-500 rounded-full" />
-                    <span className="text-gray-400 text-sm font-medium">Call Ended</span>
+                    <span className="inline-block w-2.5 h-2.5 bg-red-500 rounded-full" />
+                    <span className="text-red-400 text-sm font-semibold">{disconnectReason || 'Call Ended'}</span>
                   </>
                 )}
                 {decisionSubmitted && (
@@ -6485,6 +8079,41 @@ export const AutoDialer = () => {
                   </span>
                 )}
               </div>
+
+              {/* Hangup Button — ALWAYS visible in standalone mode claim modal.
+                  Never hidden. If the rep hears audio, they must be able to hang up.
+                  Covers: call active, call "ended" but audio still playing, stuck states. */}
+              {isStandaloneMode && (
+                <button
+                  onClick={async () => {
+                    // Disconnect browser audio first
+                    if (twilioDevice?.activeCall) twilioDevice.disconnectCall()
+                    // End call via backend API (terminates parent Twilio call + cleans up Redis)
+                    try {
+                      const authToken = authApi.getToken()
+                      await apiFetch(`${API_BASE_URL}/auto-dialer/my/hangup`, {
+                        method: 'POST',
+                        headers: {
+                          'Content-Type': 'application/json',
+                          ...(authToken && { Authorization: `Bearer ${authToken}` }),
+                        },
+                      })
+                    } catch (err) {
+                      console.error('Hangup failed:', err)
+                    }
+                    // Always update UI regardless of backend result
+                    setIsCallActive(false)
+                  }}
+                  className={`w-full mb-3 py-3 px-6 rounded-xl font-semibold transition-all flex items-center justify-center gap-2 ${
+                    isCallActive
+                      ? 'bg-red-500/20 border border-red-500/40 text-red-400 hover:bg-red-500/30'
+                      : 'bg-orange-500/20 border border-orange-500/30 text-orange-400 hover:bg-orange-500/30'
+                  }`}
+                >
+                  <PhoneOff className="w-5 h-5" />
+                  {isCallActive ? 'Hang Up Call' : 'End Call & Disconnect Audio'}
+                </button>
+              )}
 
               {/* Action Buttons */}
               {!decisionSubmitted ? (

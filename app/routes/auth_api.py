@@ -5,14 +5,13 @@ from datetime import datetime, timedelta
 from typing import Optional, List
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, Request, Query
 from pydantic import BaseModel, EmailStr, Field, field_validator
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from loguru import logger
 
-from sqlalchemy import func
-
 from app.db.session import get_db
-from app.models.sqlalchemy_models import User, FacilityService, OrganizationMember
-from app.core.pii_encryption import compute_pii_hash
+from app.models.sqlalchemy_models import User, FacilityService, Organization, OrganizationMember
+
 
 from app.core.saas_security import (
     verify_password as verify_saas_password,
@@ -133,7 +132,9 @@ async def register(
     """
     try:
         # Check if user already exists
-        existing_user = db.query(User).filter(func.lower(User.email) == user_data.email.strip().lower()).first()
+        existing_user = db.query(User).filter(
+            func.lower(User.email) == user_data.email.strip().lower()
+        ).first()
         if existing_user:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -311,35 +312,55 @@ async def login(
         logger.info(f"Login attempt for email: {mask_email(credentials.email)}")
 
         # Look up user by email (handles both internal and SaaS users)
-        user = db.query(User).filter(func.lower(User.email) == credentials.email.strip().lower()).first()
-
-        # Production backfill: users created without email_hash (NULL) can still log in.
-        # Scans only users with NULL email_hash, compares decrypted email directly
-        # (EncryptedString auto-decrypts on access), then backfills the hash so future
-        # logins use the fast hash path. Safe: password still verified below.
-        if user is None and email_hash is not None:
-            login_email = credentials.email.strip().lower()
-            null_hash_users = db.query(User).filter(User.email_hash == None).all()
-            for candidate in null_hash_users:
-                try:
-                    # candidate.email is already plaintext (EncryptedString auto-decrypts)
-                    stored = (candidate.email or "").strip().lower()
-                    if stored == login_email:
-                        user = candidate
-                        user.email_hash = email_hash  # backfill so next login is fast
-                        logger.info(f"Backfilled email_hash for user_id={candidate.id}")
-                        break
-                except Exception:
-                    continue
+        user = db.query(User).filter(
+            func.lower(User.email) == credentials.email.strip().lower()
+        ).first()
 
         if user:
             user_type = getattr(user, 'user_type', 'internal')
             logger.info(f"User found: ID={user.id}, type={user_type}")
             user_name = user.full_name or user.email
 
+            # Check if user's organization enforces SSO-only login
+            _member = db.query(OrganizationMember).filter(
+                OrganizationMember.user_id == user.id,
+                OrganizationMember.status == 'active',
+            ).first()
+            if _member:
+                _org = db.query(Organization).filter(Organization.id == _member.organization_id).first()
+                _sso_cfg = _org.sso_config if _org else None
+                if _sso_cfg and _sso_cfg.get('enabled') and _sso_cfg.get('enforce_sso'):
+                    if not getattr(user, 'is_superuser', False):
+                        logger.warning(f"Login blocked — SSO enforced for user {user.id}")
+                        raise HTTPException(
+                            status_code=status.HTTP_403_FORBIDDEN,
+                            detail="This organization requires SSO login. Please use the 'Sign in with SSO' button.",
+                        )
+                    # Superuser bypassed enforce_sso — record an audit trail entry
+                    # so a compromised superuser cannot quietly sidestep org policy.
+                    logger.warning(
+                        f"SSO enforce bypass: superuser {user.id} logged in via password "
+                        f"to org {_org.slug} (SSO required)"
+                    )
+                    try:
+                        log_audit(
+                            db=db,
+                            org_id=str(_org.id),
+                            user_id=user.id,
+                            action="sso_enforce_bypass",
+                            resource_type="user",
+                            resource_id=str(user.id),
+                            ip_address=ip_address,
+                            changes={"reason": "superuser_password_login", "org_slug": _org.slug},
+                        )
+                        db.commit()
+                    except Exception as audit_err:
+                        logger.warning(f"Failed to write sso_enforce_bypass audit: {audit_err}")
+
             # Check if account is locked (progressive lockout)
-            is_locked, seconds_remaining = SecurityService.is_account_locked(user.id)
+            is_locked, lock_info = SecurityService.is_account_locked(user.id)
             if is_locked:
+                seconds_remaining = lock_info.get("seconds_remaining", 60) if isinstance(lock_info, dict) else (lock_info or 60)
                 minutes = max(1, seconds_remaining // 60)
                 logger.warning(f"Login attempt for locked account: user_id={user.id} ({seconds_remaining}s remaining)")
                 raise HTTPException(
@@ -348,7 +369,7 @@ async def login(
                     headers={"Retry-After": str(seconds_remaining)},
                 )
 
-            # Verify password (SaaS users use SHA-256 pre-hash + bcrypt)
+            # Verify password (SaaS users use SHA-256 pre-hash + bcrypt; internal use raw bcrypt)
             if user_type == 'saas':
                 password_valid = verify_saas_password(credentials.password, user.hashed_password)
             else:
@@ -363,8 +384,9 @@ async def login(
                 )
 
                 # Check if this failure triggered a lockout
-                is_locked, seconds_remaining = SecurityService.is_account_locked(user.id)
+                is_locked, lock_info = SecurityService.is_account_locked(user.id)
                 if is_locked:
+                    seconds_remaining = lock_info.get("seconds_remaining", 60) if isinstance(lock_info, dict) else (lock_info or 60)
                     # Send lockout notification email
                     try:
                         email_service.send_account_lockout_email(
@@ -1413,7 +1435,9 @@ async def create_rep_account(
 
     try:
         # Check if email already exists
-        existing_user = db.query(User).filter(func.lower(User.email) == rep_data.email.strip().lower()).first()
+        existing_user = db.query(User).filter(
+            func.lower(User.email) == rep_data.email.strip().lower()
+        ).first()
         if existing_user:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,

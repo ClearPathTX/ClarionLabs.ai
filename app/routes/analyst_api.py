@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from typing import Optional, List, Dict, Any
 from loguru import logger
 
-from app.db.session import get_db
+from app.db.session import get_db, deactivate_rls_for_internal_user
 from app.core.security import get_current_user
 from app.core.tenant import TenantContext, get_tenant_context
 from app.models.sqlalchemy_models import User, OrganizationMetaAdsAccount
@@ -93,11 +93,7 @@ async def analyst_chat_stream(
       {"type": "error",        "message": "..."}
     """
     # Bypass RLS for internal users
-    if current_user.user_type == "internal":
-        try:
-            db.execute(text("RESET ROLE"))
-        except Exception:
-            pass  # SQLite in tests
+    deactivate_rls_for_internal_user(db, current_user)
 
     # Extract values before async generator (ORM objects may detach)
     _user_id = current_user.id
@@ -145,12 +141,14 @@ async def analyst_chat_stream(
                 if isinstance(event, dict):
                     # Tool execution event from ClaudeService
                     tool_name = event.get("tool", "unknown")
+                    status = event.get("status", "executing")
+                    parallel = event.get("parallel", False)
                     yield (
-                        f"data: {json.dumps({'type': 'tool_call', 'tool': tool_name, 'status': 'executing'})}\n\n"
+                        f"data: {json.dumps({'type': 'tool_call', 'tool': tool_name, 'status': status, 'parallel': parallel})}\n\n"
                     )
 
-                    # After tool events, send aggregated data_summary
-                    if executor.fetched_summaries and not data_summary_sent:
+                    # After tool "done" events, send aggregated data_summary
+                    if status == "done" and executor.fetched_summaries and not data_summary_sent:
                         summary = _build_data_summary(executor.fetched_summaries)
                         yield (
                             f"data: {json.dumps({'type': 'data_summary', 'data': summary})}\n\n"
