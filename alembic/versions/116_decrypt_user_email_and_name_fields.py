@@ -9,17 +9,17 @@ type changes and index changes but does NOT re-encrypt data. Once emails
 are stored as plaintext, re-encryption requires the PII_ENCRYPTION_KEY
 and a separate data migration.
 
-Revision ID: 105_decrypt_user_email_and_name_fields
-Revises: 104_add_sso_fields
-Create Date: 2026-03-27
+Revision ID: 116_decrypt_user_email_and_name_fields
+Revises: 115_add_sso_fields
+Create Date: 2026-04-17
 """
 
 from alembic import op
 import sqlalchemy as sa
 from loguru import logger
 
-revision = '105_decrypt_user_email_and_name_fields'
-down_revision = '104_add_sso_fields'
+revision = '116_decrypt_user_email_and_name_fields'
+down_revision = '115_add_sso_fields'
 branch_labels = None
 depends_on = None
 
