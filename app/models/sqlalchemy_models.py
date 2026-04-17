@@ -2075,8 +2075,10 @@ class PowerDialerLead(Base):
     # dialer_status values: new, queued, calling, contacted, qualified, not_interested, invalid, duplicate
 
     # Auto Dialer tracking (added 2026-01-08)
-    attempts = Column(Integer, default=0, nullable=True)  # Number of call attempts
+    attempts = Column(Integer, default=0, nullable=True)  # Total cumulative call attempts
     max_attempts = Column(Integer, default=5, nullable=True)  # Default 5 for new leads, adjusted dynamically based on lead age
+    attempts_today = Column(Integer, default=0, nullable=True)  # Attempts made today (resets daily)
+    last_attempt_date = Column(Date, nullable=True)  # Date of last attempt (for resetting attempts_today)
     last_call_at = Column(DateTime(timezone=True), nullable=True)  # Last call timestamp
     next_retry_at = Column(DateTime(timezone=True), nullable=True)  # When to retry (NULL = call now)
     last_outcome = Column(String(50), nullable=True)  # no-answer, busy, voicemail, answered, failed

@@ -138,14 +138,76 @@ async def webhook_async_amd_result(
     logger.info(f"[ASYNC-AMD] Call {CallSid}: AnsweredBy={AnsweredBy}, Duration={MachineDetectionDuration}ms")
 
     # Determine if machine/voicemail — includes machine_end_other (no beep detected)
-    # and unknown with long detection time (Twilio couldn't determine, likely voicemail)
+    # and unknown with long detection time (Twilio couldn't determine, likely voicemail).
+    # Threshold matches machine_detection_timeout (5s): an "unknown" result
+    # >=3500ms strongly suggests Twilio was listening to a voicemail greeting
+    # and gave up, rather than a quick human "hello".
     machine_types = ["machine_start", "machine_end_beep", "machine_end_silence", "machine_end_other", "fax"]
     amd_duration = int(MachineDetectionDuration) if MachineDetectionDuration and MachineDetectionDuration.isdigit() else 0
-    machine_detected = AnsweredBy in machine_types or (AnsweredBy == "unknown" and amd_duration >= 10000)
+    machine_detected = AnsweredBy in machine_types or (AnsweredBy == "unknown" and amd_duration >= 3500)
 
     if not machine_detected:
-        logger.info(f"[ASYNC-AMD] Call {CallSid}: Human ({AnsweredBy}, {amd_duration}ms) — no action needed")
-        return {"status": "ok", "action": "none", "answered_by": AnsweredBy}
+        sys.stderr.write(f"[ASYNC-AMD] Call {CallSid}: Human ({AnsweredBy}, {amd_duration}ms) — promoting to connected state + emitting broadcast\n")
+        sys.stderr.flush()
+
+        # In standalone mode, handle_call_answered left the call in DIALING
+        # state and skipped the connected-counter bump. Now that AMD has
+        # confirmed a human, promote the call to ANSWERED, bump the counter,
+        # and emit the deferred call_transferred broadcast (shows claim modal).
+        try:
+            store_local = get_dialer_store()
+            redis_result = store_local.get_active_call(CallSid)
+            if redis_result:
+                rep_id, call_record = redis_result
+
+                # Promote call status + increment connected counter
+                try:
+                    from app.services.auto_dialer_service import CallOutcome
+                    prev_status = getattr(call_record, 'status', None)
+                    if prev_status != CallOutcome.ANSWERED:
+                        call_record.status = CallOutcome.ANSWERED
+                        store_local.update_active_call(CallSid, call_record)
+                        store_local.increment_counter(rep_id, "transferred_today")
+                        sys.stderr.write(f"[ASYNC-AMD] Promoted {CallSid} DIALING -> ANSWERED, bumped transferred_today for rep {rep_id}\n")
+                        sys.stderr.flush()
+                    else:
+                        sys.stderr.write(f"[ASYNC-AMD] Call {CallSid} already ANSWERED (prev_status={prev_status}) — skipping counter bump\n")
+                        sys.stderr.flush()
+                except Exception as e:
+                    sys.stderr.write(f"[ASYNC-AMD] Failed to promote call to ANSWERED: {e}\n")
+                    sys.stderr.flush()
+
+                lead = store_local.get_lead_for_call(rep_id, str(call_record.lead_id)) if call_record.lead_id else None
+                lead_attempts = lead.attempts if lead and hasattr(lead, 'attempts') else 0
+                lead_last_outcome = None
+                if lead and hasattr(lead, 'last_outcome') and lead.last_outcome:
+                    lead_last_outcome = lead.last_outcome.value if hasattr(lead.last_outcome, 'value') else str(lead.last_outcome)
+
+                from app.routes.admin_ws_api import broadcast_call_transferred_to_rep
+                await broadcast_call_transferred_to_rep(
+                    rep_id=rep_id,
+                    call_sid=CallSid,
+                    lead_name=call_record.lead_name,
+                    lead_phone=call_record.to_number,
+                    facility_name=call_record.account_name,
+                    lead_state=getattr(call_record, 'lead_state', None),
+                    form_responses=getattr(call_record, 'form_responses', None),
+                    transfer_to_number=getattr(call_record, 'transfer_to_number', None),
+                    lead_id=call_record.lead_id,
+                    campaign_name=getattr(call_record, 'campaign_name', None),
+                    ad_name=getattr(call_record, 'ad_name', None),
+                    form_name=getattr(call_record, 'form_name', None),
+                    attempts=lead_attempts,
+                    last_outcome=lead_last_outcome,
+                    agent_id=getattr(call_record, 'agent_id', None),
+                    agent_name=getattr(call_record, 'agent_name', None),
+                    salesforce_lead_id=getattr(lead, 'salesforce_lead_id', None) if lead else None,
+                    salesforce_instance_url=getattr(lead, 'salesforce_instance_url', None) if lead else None,
+                )
+        except Exception as e:
+            logger.warning(f"[ASYNC-AMD] Failed to emit deferred broadcast for {CallSid}: {e}")
+
+        return {"status": "ok", "action": "human_confirmed", "answered_by": AnsweredBy}
 
     # Machine/voicemail/fax detected — auto-hang up
     logger.info(f"[ASYNC-AMD] Call {CallSid}: Machine detected ({AnsweredBy}) — ending call")
@@ -161,7 +223,7 @@ async def webhook_async_amd_result(
     rep_id, call_record = redis_result
 
     # Mark as handled so transfer-complete doesn't double-write analytics
-    store.set_timeout_handled(CallSid)
+    store.mark_timeout_handled(CallSid)
 
     # End the outbound call via Twilio API — this also terminates the <Dial><Client> child leg
     try:
@@ -378,6 +440,83 @@ async def webhook_rep_transfer_complete(
     response = VoiceResponse()
     response.hangup()
     return Response(content=str(response), media_type="application/xml")
+
+
+@router.post("/webhook/conference-status")
+async def webhook_conference_status(
+    request: Request,
+    call_sid: str = "",
+    ConferenceSid: str = Form(None),
+    StatusCallbackEvent: str = Form(None),
+    CallSid: str = Form(None),
+    _sig=Depends(verify_twilio_signature),
+):
+    """
+    Twilio webhook: Conference participant events (join, leave, end).
+
+    Used to broadcast state updates to the frontend during warm transfers.
+    """
+    import sys
+    sys.stderr.write(f"[CONFERENCE] call_sid={call_sid}, event={StatusCallbackEvent}, participant={CallSid}\n")
+    sys.stderr.flush()
+
+    from app.services.dialer_redis_store import get_dialer_store
+    store = get_dialer_store()
+    wt = store.get_warm_transfer(call_sid) if call_sid else None
+
+    if not wt:
+        return {"status": "ok"}
+
+    # On conference end, clean up state
+    if StatusCallbackEvent == "conference-end":
+        store.delete_warm_transfer(call_sid)
+        store.remove_active_call(wt.get("rep_id"), call_sid)
+        logger.info(f"[CONFERENCE] Cleaned up warm transfer state for {call_sid}")
+
+    return {"status": "ok"}
+
+
+@router.post("/webhook/destination-status")
+async def webhook_destination_status(
+    request: Request,
+    call_sid: str = "",
+    CallSid: str = Form(None),
+    CallStatus: str = Form(None),
+    _sig=Depends(verify_twilio_signature),
+):
+    """
+    Twilio webhook: Status updates for the warm transfer destination call.
+
+    Broadcasts destination state to the frontend so the rep knows when
+    the destination is ringing, answered, or failed.
+    """
+    import sys
+    sys.stderr.write(f"[DEST-STATUS] call_sid={call_sid}, dest_sid={CallSid}, status={CallStatus}\n")
+    sys.stderr.flush()
+
+    from app.services.dialer_redis_store import get_dialer_store
+    store = get_dialer_store()
+    wt = store.get_warm_transfer(call_sid) if call_sid else None
+
+    if not wt:
+        return {"status": "ok"}
+
+    rep_id = wt.get("rep_id")
+
+    # Broadcast destination status to rep's frontend via WebSocket
+    try:
+        from app.routes.admin_ws_api import RepWebSocketManager
+        if rep_id:
+            manager = RepWebSocketManager.get_instance()
+            await manager.send_to_rep(rep_id, {
+                "type": "warm_transfer_status",
+                "call_sid": call_sid,
+                "destination_status": CallStatus,
+            })
+    except Exception as e:
+        logger.debug(f"[DEST-STATUS] Broadcast failed: {e}")
+
+    return {"status": "ok"}
 
 
 @router.post("/webhook/inbound")
@@ -982,13 +1121,16 @@ async def _handle_answered_via_redis(call_sid: str, answered_by: Optional[str], 
     base_url = settings.TWILIO_WEBHOOK_BASE_URL
 
     if settings.DIALER_MODE == "standalone":
-        # STANDALONE MODE: Bridge to rep's browser via Twilio Client
-        # 2-second pause gives async AMD time to classify voicemails
+        # STANDALONE MODE: Bridge to rep's browser via Twilio Client.
+        # The pause gives async AMD time to classify voicemails before the
+        # rep is bridged in — if AMD returns "machine" during the pause, the
+        # async-amd-result webhook hangs up the call and the rep never hears
+        # the voicemail greeting. 5s matches the 6s machine_detection_timeout.
         client_identity = f"rep_{rep_id}"
-        sys.stderr.write(f"[AMD-REDIS] STANDALONE: Bridging {call_sid} to Client {client_identity} (3s AMD window)\n")
+        sys.stderr.write(f"[AMD-REDIS] STANDALONE: Bridging {call_sid} to Client {client_identity} (5s AMD window)\n")
         sys.stderr.flush()
 
-        response.pause(length=3)
+        response.pause(length=5)
 
         dial = response.dial(
             caller_id=call_record.from_number if call_record and call_record.from_number else None,
