@@ -261,7 +261,7 @@ export function AnalystWidget() {
         <button
           onClick={() => setIsOpen(!isOpen)}
           aria-label={isOpen ? 'Close Clarion' : 'Open Clarion'}
-          className="absolute top-1/2 -translate-y-1/2 -left-10 w-10 h-28 rounded-l-xl bg-gradient-to-br from-cyan-500 to-blue-600 text-white shadow-lg shadow-cyan-500/30 hover:shadow-cyan-500/50 hover:w-11 hover:-left-11 transition-all duration-200 flex flex-col items-center justify-center gap-2"
+          className="absolute top-1/2 -translate-y-1/2 -left-14 w-14 h-32 rounded-l-xl bg-gradient-to-br from-cyan-500 to-blue-600 text-white shadow-lg shadow-cyan-500/30 hover:shadow-cyan-500/50 hover:w-16 hover:-left-16 transition-all duration-200 flex flex-col items-center justify-center gap-2"
         >
           <Sparkles className="w-4 h-4" />
           <span
