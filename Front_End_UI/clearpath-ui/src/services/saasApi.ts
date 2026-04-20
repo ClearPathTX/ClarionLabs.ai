@@ -350,6 +350,16 @@ export interface DiscoveredGoogleAdsAccount {
   historical_sync_status: string | null
 }
 
+export interface DiscoveredGA4Property {
+  id: string | null
+  property_id: string
+  property_name: string | null
+  account_id: string | null
+  account_name: string | null
+  is_active: boolean
+  sync_enabled: boolean
+}
+
 export interface DiscoveryStatusResponse {
   discovery: Record<string, DiscoveryPlatformStatus>
 }
@@ -1257,6 +1267,44 @@ class SaaSApiService {
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: 'Failed to activate accounts' }))
       throw new Error(error.detail || 'Failed to activate accounts')
+    }
+    return response.json()
+  }
+
+  // ===========================================================================
+  // GA4 Property Selection
+  // ===========================================================================
+
+  /**
+   * Get all discovered GA4 properties for the org (after OAuth discovery).
+   */
+  async getDiscoveredGA4Properties(connectionId?: string): Promise<DiscoveredGA4Property[]> {
+    const params = connectionId ? `?connection_id=${connectionId}` : ''
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ga4/accounts/discovered${params}`)
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to fetch discovered properties' }))
+      throw new Error(error.detail || 'Failed to fetch discovered properties')
+    }
+    return response.json()
+  }
+
+  /**
+   * Activate selected GA4 properties for syncing.
+   */
+  async activateGA4Properties(
+    propertyIds: string[],
+    connectionId?: string,
+  ): Promise<{ message: string; activated: number; properties: Array<{ property_id: string; property_name: string }> }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/ga4/accounts/activate`, {
+      method: 'POST',
+      body: JSON.stringify({
+        property_ids: propertyIds,
+        connection_id: connectionId,
+      }),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to activate properties' }))
+      throw new Error(error.detail || 'Failed to activate properties')
     }
     return response.json()
   }
