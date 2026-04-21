@@ -226,6 +226,63 @@ ANALYST_TOOL_DEFINITIONS: List[Dict[str, Any]] = [
             "required": ["start_date", "end_date"],
         },
     },
+    {
+        "name": "fetch_dialer_analytics",
+        "description": (
+            "Fetch internal Power Dialer performance data for the user's "
+            "organization — call volume, answer / transfer / connection / "
+            "dead-air rates, per-rep leaderboards, facility + hourly "
+            "breakdowns, and lead funnel (claim rates, attempts to claim). "
+            "Use this for any question about internal rep performance, "
+            "dialer KPIs, speed-to-call, call outcomes, utilization, or the "
+            "lead-claim pipeline within the Power Dialer. Always specify a "
+            "date range. "
+            "IMPORTANT: this dataset is STANDALONE — it is the internal "
+            "call-center dialer, NOT ad-platform call tracking. Do not "
+            "cross-reference or join with Google Ads, Meta Ads, GA4, or "
+            "Salesforce data. Admin access required; will return a "
+            "permission error for non-admin users."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "start_date": {
+                    "type": "string",
+                    "description": "Start date in YYYY-MM-DD format.",
+                },
+                "end_date": {
+                    "type": "string",
+                    "description": "End date in YYYY-MM-DD format.",
+                },
+                "focus": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": (
+                        "Which report sections to include. Options: 'summary' "
+                        "(org-wide KPIs), 'daily_trends' (time-series by day), "
+                        "'rep_leaderboard' (per-rep breakdown), "
+                        "'facility_breakdown' (per-facility), 'hourly_heatmap' "
+                        "(call volume + connection rate by hour 0-23), "
+                        "'outcome_distribution' (no_answer / voicemail / "
+                        "connected etc.), 'lead_funnel' (contacted / claimed / "
+                        "exhausted). Defaults to ['summary']. Pass multiple "
+                        "to answer compound questions in one call."
+                    ),
+                },
+                "rep_filter": {
+                    "type": "string",
+                    "description": (
+                        "Optional: partial rep name to scope rep_leaderboard "
+                        "to a specific rep or small set of reps. Case-"
+                        "insensitive substring match against the rep's "
+                        "full_name. Only used when 'rep_leaderboard' is in "
+                        "focus. Omit to see all reps."
+                    ),
+                },
+            },
+            "required": ["start_date", "end_date"],
+        },
+    },
 ]
 
 
@@ -253,12 +310,14 @@ class AnalystToolExecutor:
         user_id: int,
         accessible_meta_accounts: Optional[List[str]] = None,
         user_type: str = "saas",
+        is_rep_admin: bool = False,
     ):
         self.db = db
         self.organization_id = organization_id
         self.user_id = user_id
         self.accessible_meta_accounts = accessible_meta_accounts
         self.user_type = user_type
+        self.is_rep_admin = is_rep_admin
         self.fetched_summaries: List[Dict[str, Any]] = []
 
         # Initialize registry (lazy — loads from DB on first use)
@@ -394,6 +453,7 @@ class AnalystToolExecutor:
             "search_call_notes": self._handle_call_notes,
             "get_available_ad_accounts": self._handle_get_ad_accounts,
             "fetch_salesforce_data": self._handle_salesforce,
+            "fetch_dialer_analytics": self._handle_dialer_analytics,
         }
 
         handler = handlers.get(name)
@@ -696,6 +756,119 @@ class AnalystToolExecutor:
         })
 
         return _format_data_for_claude(data, "Salesforce CRM", max_chars=self._parallel_max_chars or 200_000)
+
+    async def _handle_dialer_analytics(self, params: Dict[str, Any]) -> str:
+        """
+        Fetch internal Power Dialer KPIs. Admin-only (is_rep_admin=True).
+
+        Admin gating happens here rather than by hiding the tool definition,
+        so there is a single code path and Claude relays the denial naturally.
+        """
+        if not self.is_rep_admin:
+            return (
+                "Power Dialer analytics are restricted to rep admins. "
+                "The current user does not have the required role."
+            )
+
+        from app.services import dialer_analytics_service as das
+
+        start_date = _parse_date(params["start_date"])
+        end_date = _parse_date(params["end_date"])
+        focus = params.get("focus") or ["summary"]
+        rep_filter = (params.get("rep_filter") or "").strip()
+
+        valid_sections = {
+            "summary", "daily_trends", "rep_leaderboard",
+            "facility_breakdown", "hourly_heatmap",
+            "outcome_distribution", "lead_funnel",
+        }
+        sections = [s for s in focus if s in valid_sections] or ["summary"]
+
+        # Resolve rep_filter (only consumed by rep_leaderboard)
+        rep_ids_filter: Optional[List[int]] = None
+        rep_filter_resolution: Optional[Dict[str, Any]] = None
+        if rep_filter:
+            matches = das.resolve_rep_ids_by_name(
+                self.db, self.organization_id, rep_filter
+            )
+            if not matches:
+                rep_filter_resolution = {
+                    "query": rep_filter,
+                    "matched": [],
+                    "note": (
+                        f"No rep in this organization matched '{rep_filter}'. "
+                        f"Leaderboard will include all reps."
+                    ),
+                }
+            else:
+                rep_ids_filter = [m["rep_id"] for m in matches]
+                rep_filter_resolution = {
+                    "query": rep_filter,
+                    "matched": matches,
+                }
+
+        payload: Dict[str, Any] = {
+            "date_range": {
+                "start": str(start_date),
+                "end": str(end_date),
+            },
+            "sections_returned": sections,
+        }
+        if rep_filter_resolution is not None:
+            payload["rep_filter"] = rep_filter_resolution
+
+        for section in sections:
+            if section == "summary":
+                payload["summary"] = das.get_summary(
+                    self.db, self.organization_id, start_date, end_date
+                )
+            elif section == "daily_trends":
+                payload["daily_trends"] = das.get_daily_trends(
+                    self.db, self.organization_id, start_date, end_date
+                )
+            elif section == "rep_leaderboard":
+                payload["rep_leaderboard"] = das.get_rep_leaderboard(
+                    self.db, self.organization_id, start_date, end_date,
+                    rep_ids=rep_ids_filter,
+                )
+            elif section == "facility_breakdown":
+                payload["facility_breakdown"] = das.get_facility_breakdown(
+                    self.db, self.organization_id, start_date, end_date
+                )
+            elif section == "hourly_heatmap":
+                payload["hourly_heatmap"] = das.get_hourly_heatmap(
+                    self.db, self.organization_id, start_date, end_date
+                )
+            elif section == "outcome_distribution":
+                payload["outcome_distribution"] = das.get_outcome_distribution(
+                    self.db, self.organization_id, start_date, end_date
+                )
+            elif section == "lead_funnel":
+                payload["lead_funnel"] = das.get_lead_funnel(
+                    self.db, self.organization_id, start_date, end_date
+                )
+
+        summary_keys: Dict[str, Any] = {}
+        if "summary" in payload:
+            s = payload["summary"]
+            summary_keys = {
+                "total_calls": s.get("total_calls"),
+                "answer_rate": s.get("answer_rate"),
+                "transfer_rate": s.get("transfer_rate"),
+                "active_reps": s.get("active_reps"),
+            }
+        self.fetched_summaries.append({
+            "tool": "fetch_dialer_analytics",
+            "platform": "power_dialer",
+            "date_range": {"start": str(start_date), "end": str(end_date)},
+            "sections": sections,
+            "summary": summary_keys,
+        })
+
+        return _format_data_for_claude(
+            payload, "Power Dialer",
+            max_chars=self._parallel_max_chars or 200_000,
+        )
 
     # ----- Helpers -----
 
