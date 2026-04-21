@@ -7,18 +7,25 @@
 # If either process dies, the script kills the other and exits non-zero
 # so ECS restarts the task.
 #
-# --- Phase 2: multi-worker support ---
-# API_WORKERS env var controls uvicorn --workers for app.main. Default 2.
-# Setting to 1 gives the original single-worker behaviour and is the
-# emergency rollback path. Raising past 2 requires:
-#   - Task size ≥ 2 vCPU / 4GB (Phase 3) so workers don't OOM each other
-#   - All Phase 2 per-process state migrations shipped and bake-tested
-# Never set --workers > 1 without Phase 2 in place — see
-# app/routes/admin_ws_api.py + scripts/check_no_module_state.py for why.
+# --- API_WORKERS: pinned to 1 ---
+# The dialer requires a single uvicorn worker per task. Three separate
+# attempts at multi-worker (Jan 2026, Mar 2026, Apr 2026 Phase 2) have
+# all broken the dialer in production — claim modal missing, REP ACTIVE
+# card stuck, cross-worker WS delivery unreliable. Root causes were
+# never fully isolated before rollback, so "per-process state was
+# audited" is not sufficient evidence that multi-worker is safe.
+#
+# Scale horizontally (more ECS tasks) instead — autoscaling goes 4-12
+# tasks and that has been stable for months.
+#
+# Before attempting multi-worker again: ship a /health/pubsub endpoint,
+# convert admin_ws_api to loguru so pub/sub logs are visible, emit
+# DialerEventsPublished/Dispatched CloudWatch metrics, then stage-bake
+# ≥24h with real rep traffic. Do not simply flip API_WORKERS.
 
 set -e
 
-API_WORKERS="${API_WORKERS:-2}"
+API_WORKERS="${API_WORKERS:-1}"
 echo "[start-backend] Starting API worker on port 8000 with ${API_WORKERS} uvicorn worker(s)..."
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers "${API_WORKERS}" &
 API_PID=$!

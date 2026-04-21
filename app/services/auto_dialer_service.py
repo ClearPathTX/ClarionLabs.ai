@@ -2566,6 +2566,10 @@ class AutoDialerService:
                 campaign_name=lead.campaign_name if hasattr(lead, 'campaign_name') else None,
                 ad_name=lead.ad_name if hasattr(lead, 'ad_name') else None,
                 form_name=lead.form_name if hasattr(lead, 'form_name') else None,
+                # Salesforce link — let Recent Calls show the SF icon after
+                # the lead drops out of the active queue
+                salesforce_lead_id=getattr(lead, 'salesforce_lead_id', None),
+                salesforce_instance_url=getattr(lead, 'salesforce_instance_url', None),
                 # Agent tracking
                 agent_id=lead.agent_id if hasattr(lead, 'agent_id') else None,
                 agent_name=lead.agent_name if hasattr(lead, 'agent_name') else None,
