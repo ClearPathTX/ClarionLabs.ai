@@ -1,5 +1,12 @@
 """
-Celery application configuration
+Celery application configuration.
+
+NOTE: This file is a secondary Celery app that is NOT used by the live
+prod worker/beat. ECS tasks run `celery -A app.worker ...` which resolves
+to `app.core.task_manager.celery_app`. The Phase 1 scaling config
+(task_acks_late, task_routes, beat jitter, publish-*-metrics beat entries)
+lives in both files — this one is kept in sync so local dev + future
+consolidation have the same intended config.
 """
 import random
 import ssl
