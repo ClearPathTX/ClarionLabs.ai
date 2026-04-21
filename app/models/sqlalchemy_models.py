@@ -3580,6 +3580,63 @@ class OrganizationMember(Base):
         return f"<OrganizationMember(org={self.organization_id}, user={self.user_id}, role='{self.role}')>"
 
 
+class OrganizationUserGroup(Base):
+    """
+    Named user groups within an organization (e.g. "Sales Reps", "Managers").
+
+    Admins/owners create and manage groups; any org member can view which
+    groups they belong to.
+    """
+    __tablename__ = "organization_user_groups"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(120), nullable=False)
+    description = Column(Text, nullable=True)
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    organization = relationship("Organization")
+    members = relationship(
+        "OrganizationUserGroupMember",
+        back_populates="group",
+        cascade="all, delete-orphan",
+    )
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'name', name='uq_org_user_group_name'),
+        Index('ix_org_user_group_org', 'organization_id'),
+    )
+
+    def __repr__(self):
+        return f"<OrganizationUserGroup(id={self.id}, org={self.organization_id}, name='{self.name}')>"
+
+
+class OrganizationUserGroupMember(Base):
+    """Join table: users ↔ organization user groups."""
+    __tablename__ = "organization_user_group_members"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    group_id = Column(String(36), ForeignKey("organization_user_groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    added_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    added_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    group = relationship("OrganizationUserGroup", back_populates="members")
+    user = relationship("User", foreign_keys=[user_id], backref="user_group_memberships")
+
+    __table_args__ = (
+        UniqueConstraint('group_id', 'user_id', name='uq_user_group_member'),
+        Index('ix_user_group_member_user', 'user_id'),
+        Index('ix_user_group_member_org', 'organization_id'),
+    )
+
+    def __repr__(self):
+        return f"<OrganizationUserGroupMember(group={self.group_id}, user={self.user_id})>"
+
+
 class OrganizationGoogleAdsAccount(Base):
     """
     Google Ads account connections per organization.
