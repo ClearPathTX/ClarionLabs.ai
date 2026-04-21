@@ -1,14 +1,14 @@
 """Add secondary insurance columns to crm_enhancement
 
-Revision ID: 117
-Revises: 116
+Revision ID: 123_secondary_insurance
+Revises: 122_crm_list_views
 Create Date: 2026-04-17
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "117_secondary_insurance"
-down_revision = "116_crm_list_views"
+revision = "123_secondary_insurance"
+down_revision = "122_crm_list_views"
 branch_labels = None
 depends_on = None
 

@@ -6,8 +6,8 @@ alumni, families, past inquiries not yet ready to admit. Distinct from active le
 
 Accounts roll multiple contacts up to a parent organization (referring facility, family unit).
 
-Revision ID: 114_crm_contacts
-Revises: 113_crm_vob_records
+Revision ID: 120_crm_contacts
+Revises: 119_add_rep_daily_stats_nonneg_checks
 Create Date: 2026-04-16
 """
 from alembic import op
@@ -15,8 +15,8 @@ import sqlalchemy as sa
 from sqlalchemy import inspect
 
 
-revision = '114_crm_contacts'
-down_revision = '113_crm_vob_records'
+revision = '120_crm_contacts'
+down_revision = '119_add_rep_daily_stats_nonneg_checks'
 branch_labels = None
 depends_on = None
 

@@ -3,13 +3,14 @@
 Allows tasks and notes to be linked to nurture contacts,
 not just active leads.
 
-Revision ID: 118
+Revision ID: 124_contact_id_tasks_notes
+Revises: 123_secondary_insurance
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = '118_contact_id_tasks_notes'
-down_revision = '117_secondary_insurance'
+revision = '124_contact_id_tasks_notes'
+down_revision = '123_secondary_insurance'
 branch_labels = None
 depends_on = None
 

@@ -4,8 +4,8 @@ Each user can save named filter+column combinations ("Recently Viewed",
 "My Leads", "LTFU Potential") that persist across sessions. Shared views
 (is_shared=True) are visible to all org members.
 
-Revision ID: 116_crm_list_views
-Revises: 115_lead_qualifying
+Revision ID: 122_crm_list_views
+Revises: 121_lead_qualifying
 Create Date: 2026-04-17
 """
 from alembic import op
@@ -14,8 +14,8 @@ from sqlalchemy import inspect
 from sqlalchemy.dialects.postgresql import JSONB
 
 
-revision = '116_crm_list_views'
-down_revision = '115_lead_qualifying'
+revision = '122_crm_list_views'
+down_revision = '121_lead_qualifying'
 branch_labels = None
 depends_on = None
 

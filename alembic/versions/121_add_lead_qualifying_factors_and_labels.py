@@ -6,8 +6,8 @@ Salesforce "Patient Inquiry" new-lead modal exposes:
 "My Leads" dashboard needs per-lead activity buckets
   (no_activity / idle / no_upcoming / overdue / due_today / upcoming).
 
-Revision ID: 115_lead_qualifying
-Revises: 114_crm_contacts
+Revision ID: 121_lead_qualifying
+Revises: 120_crm_contacts
 Create Date: 2026-04-16
 """
 from alembic import op
@@ -16,8 +16,8 @@ from sqlalchemy import inspect
 from sqlalchemy.dialects.postgresql import JSONB
 
 
-revision = '115_lead_qualifying'
-down_revision = '114_crm_contacts'
+revision = '121_lead_qualifying'
+down_revision = '120_crm_contacts'
 branch_labels = None
 depends_on = None
 

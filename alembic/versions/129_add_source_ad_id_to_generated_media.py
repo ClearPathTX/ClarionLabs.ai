@@ -1,15 +1,15 @@
 """Add source_ad_id to generated_media for creative lineage tracking.
 
-Revision ID: 124_source_ad_id
-Revises: 123_crm_notif_prefs
+Revision ID: 129_source_ad_id
+Revises: 128_crm_notif_prefs
 Create Date: 2026-04-20
 """
 
 from alembic import op
 import sqlalchemy as sa
 
-revision = '124_source_ad_id'
-down_revision = '123_crm_notif_prefs'
+revision = '129_source_ad_id'
+down_revision = '128_crm_notif_prefs'
 branch_labels = None
 depends_on = None
 

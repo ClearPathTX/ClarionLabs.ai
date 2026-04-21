@@ -1,13 +1,14 @@
 """Create custom_field_definitions table for metadata-driven custom fields.
 
-Revision ID: 120
+Revision ID: 126_custom_field_defs
+Revises: 125_custom_fields_jsonb
 """
 from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision = '120_custom_field_defs'
-down_revision = '119_custom_fields_jsonb'
+revision = '126_custom_field_defs'
+down_revision = '125_custom_fields_jsonb'
 branch_labels = None
 depends_on = None
 

@@ -1,13 +1,14 @@
 """Add custom_fields JSONB column to crm_contacts and crm_accounts.
 
-Revision ID: 119
+Revision ID: 125_custom_fields_jsonb
+Revises: 124_contact_id_tasks_notes
 """
 from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision = '119_custom_fields_jsonb'
-down_revision = '118_contact_id_tasks_notes'
+revision = '125_custom_fields_jsonb'
+down_revision = '124_contact_id_tasks_notes'
 branch_labels = None
 depends_on = None
 

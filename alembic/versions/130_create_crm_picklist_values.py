@@ -1,15 +1,15 @@
 """Create crm_picklist_values table for org-configurable CRM dropdowns.
 
-Revision ID: 125_crm_picklist_values
-Revises: 124_source_ad_id
+Revision ID: 130_crm_picklist_values
+Revises: 129_source_ad_id
 Create Date: 2026-04-20
 """
 
 from alembic import op
 import sqlalchemy as sa
 
-revision = '125_crm_picklist_values'
-down_revision = '124_source_ad_id'
+revision = '130_crm_picklist_values'
+down_revision = '129_source_ad_id'
 branch_labels = None
 depends_on = None
 

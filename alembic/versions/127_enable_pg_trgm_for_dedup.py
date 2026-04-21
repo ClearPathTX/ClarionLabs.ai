@@ -1,11 +1,12 @@
 """Enable pg_trgm extension and add trigram GIN indexes for duplicate detection.
 
-Revision ID: 122
+Revision ID: 127_pg_trgm_dedup
+Revises: 126_custom_field_defs
 """
 from alembic import op
 
-revision = '122_pg_trgm_dedup'
-down_revision = '120_custom_field_defs'
+revision = '127_pg_trgm_dedup'
+down_revision = '126_custom_field_defs'
 branch_labels = None
 depends_on = None
 

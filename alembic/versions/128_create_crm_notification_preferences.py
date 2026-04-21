@@ -1,12 +1,13 @@
 """Create crm_notification_prefs table for per-user CRM event notification preferences.
 
-Revision ID: 123
+Revision ID: 128_crm_notif_prefs
+Revises: 127_pg_trgm_dedup
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = '123_crm_notif_prefs'
-down_revision = '122_pg_trgm_dedup'
+revision = '128_crm_notif_prefs'
+down_revision = '127_pg_trgm_dedup'
 branch_labels = None
 depends_on = None
 
