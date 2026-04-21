@@ -506,6 +506,10 @@ def send_welcome_message(
         facility_name: DEPRECATED — fetched from DB to avoid PII in Redis task queue
         organization_id: Organization ID for tenant isolation
     """
+    if settings.SMS_SENDING_PAUSED:
+        logger.info(f"SMS sending paused — skipping welcome message for lead {lead_id}")
+        return {"status": "paused", "lead_id": lead_id}
+
     db = get_unscoped_session()
 
     try:

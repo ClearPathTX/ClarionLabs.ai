@@ -282,6 +282,9 @@ async def send_message(
 ):
     """Send a message to a lead via Mac mini iMessage fleet"""
 
+    if settings.SMS_SENDING_PAUSED:
+        raise HTTPException(status_code=503, detail="SMS sending is temporarily paused")
+
     # Verify lead exists and belongs to org
     lead = db.query(PowerDialerLead).filter(
         PowerDialerLead.id == lead_id,
@@ -725,6 +728,9 @@ async def send_direct_message(
     """
     import re
     import traceback
+
+    if settings.SMS_SENDING_PAUSED:
+        raise HTTPException(status_code=503, detail="SMS sending is temporarily paused")
 
     content_clean = (content or "").strip()
     if not content_clean and not media_url:

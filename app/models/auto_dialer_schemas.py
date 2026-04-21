@@ -146,6 +146,13 @@ class DialerCall(BaseModel):
     ad_name: Optional[str] = None             # Meta Ads ad name
     form_name: Optional[str] = None           # Meta Ads form name
 
+    # Salesforce link — embedded so Recent Calls in the UI can show the SF
+    # icon/link after the lead drops out of the active queue. Without this,
+    # the frontend depends on linkedLead (queue lookup) which goes null
+    # once the call completes, and the icon disappears.
+    salesforce_lead_id: Optional[str] = None
+    salesforce_instance_url: Optional[str] = None
+
     # Agent tracking (added for UI visibility)
     agent_id: Optional[int] = None  # Which agent (1-8) made this call
     agent_name: Optional[str] = None  # Human-readable agent name

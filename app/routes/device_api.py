@@ -349,6 +349,9 @@ def get_outbound_queue(
     The Mac Mini agent polls this endpoint to pick up messages
     that need to be sent via AppleScript.
     """
+    if settings.SMS_SENDING_PAUSED:
+        return []
+
     db = get_unscoped_session()
     try:
         queued = (

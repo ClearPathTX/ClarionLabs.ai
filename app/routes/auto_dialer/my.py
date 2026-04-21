@@ -1329,6 +1329,8 @@ async def get_age_group_stats(
 # and each task's first request still hit SF + the pool.
 _SF_STATUSES_CACHE_KEY = "sf:lead_statuses"
 _SF_STATUSES_TTL = 300
+_SF_DISPOSITIONS_CACHE_KEY = "sf:lead_dispositions"
+_SF_DISPOSITIONS_TTL = 300
 
 from app.middleware.rate_limiting import limiter as _limiter
 
@@ -1375,6 +1377,51 @@ async def get_salesforce_lead_statuses(
     except Exception as e:
         logger.error(f"Error fetching Salesforce lead statuses: {e}")
         return {"statuses": [], "connected": False}
+
+
+@router.get("/my/salesforce-dispositions")
+@_limiter.limit("30/minute")
+async def get_salesforce_dispositions(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Fetch active picklist values for the custom Lead.Disposition__c field.
+
+    Same caching + rate-limit treatment as /my/salesforce-lead-statuses:
+    Redis-backed 5-min cache shared across ECS tasks so a misbehaving
+    frontend (or bored rep spamming the dropdown) can't hammer Salesforce
+    or the DB pool. Falls through to a live describe on cache miss.
+    """
+    from app.services.cache_service import cache_get, cache_set
+
+    cached = cache_get(_SF_DISPOSITIONS_CACHE_KEY)
+    if cached is not None:
+        return cached
+
+    try:
+        if not salesforce_service.is_salesforce_configured():
+            response = {"dispositions": [], "connected": False}
+            cache_set(_SF_DISPOSITIONS_CACHE_KEY, response, _SF_DISPOSITIONS_TTL)
+            return response
+
+        try:
+            access_token, instance_url = await salesforce_service.get_salesforce_access_token()
+        except salesforce_service.SalesforceAPIError as e:
+            logger.warning(f"Failed to get Salesforce token: {e}")
+            return {"dispositions": [], "connected": False}
+
+        dispositions = await salesforce_service.get_lead_disposition_picklist(
+            access_token, instance_url
+        )
+
+        response = {"dispositions": dispositions, "connected": True}
+        cache_set(_SF_DISPOSITIONS_CACHE_KEY, response, _SF_DISPOSITIONS_TTL)
+        return response
+
+    except Exception as e:
+        logger.error(f"Error fetching Salesforce lead dispositions: {e}")
+        return {"dispositions": [], "connected": False}
 
 
 # =============================================================================
@@ -1561,6 +1608,14 @@ async def submit_lead_decision(
                         if success:
                             sync_tasks.append("status")
                             logger.info(f"Updated Salesforce Lead {sf_lead_id} status to: {request.salesforce_status}")
+
+                    if request.salesforce_disposition:
+                        success = await salesforce_service.update_lead_disposition(
+                            sf_lead_id, request.salesforce_disposition, access_token, instance_url
+                        )
+                        if success:
+                            sync_tasks.append("disposition")
+                            logger.info(f"Updated Salesforce Lead {sf_lead_id} disposition to: {request.salesforce_disposition}")
 
                     if request.call_notes:
                         success = await salesforce_service.append_to_lead_description(

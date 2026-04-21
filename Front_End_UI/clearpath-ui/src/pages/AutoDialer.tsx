@@ -322,6 +322,10 @@ interface DialerCall {
   campaign_name?: string
   ad_name?: string
   form_name?: string
+  // Salesforce link — embedded so Recent Calls can show the SF icon
+  // after the lead drops out of the active queue
+  salesforce_lead_id?: string
+  salesforce_instance_url?: string
 }
 
 interface DialerConfig {
@@ -825,8 +829,10 @@ export const AutoDialer = () => {
 
   // Salesforce integration state
   const [salesforceStatuses, setSalesforceStatuses] = useState<Array<{value: string; label: string}>>([])
+  const [salesforceDispositions, setSalesforceDispositions] = useState<Array<{value: string; label: string}>>([])
   const [salesforceConnected, setSalesforceConnected] = useState(false)
   const [selectedSalesforceStatus, setSelectedSalesforceStatus] = useState<string>('')
+  const [selectedSalesforceDisposition, setSelectedSalesforceDisposition] = useState<string>('')
   const [callNotes, setCallNotes] = useState<string>('')
   const [callLogNotes, setCallLogNotes] = useState<string>('')
 
@@ -1473,10 +1479,29 @@ export const AutoDialer = () => {
     }
   }, [getAuthHeaders])
 
-  // Fetch Salesforce statuses once when claim modal opens
+  // Fetch Salesforce Disposition__c picklist (for claim modal dropdown).
+  // Separate endpoint from Lead Status — different SF field, different
+  // picklist, same Redis-cached + rate-limited treatment on the backend.
+  const fetchSalesforceDispositions = useCallback(async () => {
+    try {
+      const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/salesforce-dispositions`, {
+        headers: getAuthHeaders()
+      })
+
+      if (res.ok) {
+        const data = await res.json()
+        setSalesforceDispositions(data.dispositions || [])
+      }
+    } catch (err) {
+      console.error('Error fetching Salesforce dispositions:', err)
+    }
+  }, [getAuthHeaders])
+
+  // Fetch Salesforce statuses + dispositions when claim modal opens
   useEffect(() => {
     if (claimModalData && !decisionSubmitted) {
       fetchSalesforceStatuses()
+      fetchSalesforceDispositions()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [claimModalData, decisionSubmitted])
@@ -1597,6 +1622,7 @@ export const AutoDialer = () => {
             lead_id: claimModalData.lead_id,
             decision: decision,
             salesforce_status: selectedSalesforceStatus || undefined,
+            salesforce_disposition: selectedSalesforceDisposition || undefined,
             call_notes: callNotes || undefined,
             call_log_notes: callLogNotes || undefined
           })
@@ -2083,6 +2109,7 @@ export const AutoDialer = () => {
           setDisconnectReason(null)
           // Reset Salesforce form fields
           setSelectedSalesforceStatus('')
+          setSelectedSalesforceDisposition('')
           setCallNotes('')
           setCallLogNotes('')
           // Play sound for connected call
@@ -4858,18 +4885,28 @@ export const AutoDialer = () => {
                                   <span className="text-sm text-white font-medium truncate">
                                     {call.lead_name || 'Unknown'}
                                   </span>
-                                  {linkedLead?.salesforce_lead_id && linkedLead?.salesforce_instance_url && (
-                                    <a
-                                      href={`${linkedLead.salesforce_instance_url}/lightning/r/Lead/${linkedLead.salesforce_lead_id}/view`}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="text-[#00A1E0] hover:text-[#00A1E0]/80 flex-shrink-0"
-                                      title="View in Salesforce"
-                                      onClick={(e) => e.stopPropagation()}
-                                    >
-                                      <SalesforceIcon className="w-3.5 h-3.5" />
-                                    </a>
-                                  )}
+                                  {(() => {
+                                    // Prefer the live queue lead (always freshest SF ID), but
+                                    // fall back to the SF fields embedded on the call record
+                                    // itself for Recent Calls after the lead drops out of the
+                                    // active queue. Same pattern the form-responses button
+                                    // below uses.
+                                    const sfId = linkedLead?.salesforce_lead_id || call.salesforce_lead_id
+                                    const sfUrl = linkedLead?.salesforce_instance_url || call.salesforce_instance_url
+                                    if (!sfId || !sfUrl) return null
+                                    return (
+                                      <a
+                                        href={`${sfUrl}/lightning/r/Lead/${sfId}/view`}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="text-[#00A1E0] hover:text-[#00A1E0]/80 flex-shrink-0"
+                                        title="View in Salesforce"
+                                        onClick={(e) => e.stopPropagation()}
+                                      >
+                                        <SalesforceIcon className="w-3.5 h-3.5" />
+                                      </a>
+                                    )
+                                  })()}
                                 </div>
                                 <div className="flex items-center gap-2 mt-0.5 text-xs text-gray-400">
                                   <CopyablePhone phone={call.to_number} className="text-xs" showIcon={false} />
@@ -4926,33 +4963,31 @@ export const AutoDialer = () => {
                                   <Phone className="w-3.5 h-3.5" />
                                 </button>
                                 {/*
-                                  Form-responses button: previously only rendered when
-                                  the lead was still in the active queue (linkedLead).
-                                  Once a lead drops out of the queue (e.g. after being
-                                  called), the button disappeared even though the call
-                                  record itself carries form_responses embedded at dial
-                                  time. Fall back to a minimal DialerLead built from
-                                  the call so the button shows for any call with form
-                                  data.
+                                  Form-responses button — always rendered so Recent
+                                  Calls matches the queue behavior. The modal handles
+                                  the empty-form-data case with its own "No form
+                                  responses available" banner, which is friendlier
+                                  than a disappearing button. Prefer the live queue
+                                  lead when available (freshest data), otherwise
+                                  synthesize a minimal DialerLead from the call record
+                                  so the modal still has identity + call context to
+                                  display. Only bail out if the call has no lead_id
+                                  at all (shouldn't happen in practice).
                                 */}
                                 {(() => {
-                                  const leadForModal: DialerLead | null = linkedLead
-                                    ? linkedLead
-                                    : (call.form_responses && Object.keys(call.form_responses).length > 0
-                                        ? {
-                                            id: call.lead_id,
-                                            phone_number: call.to_number,
-                                            name: call.lead_name,
-                                            facility_name: call.account_name,
-                                            status: call.status,
-                                            attempts: 0,
-                                            form_responses: call.form_responses,
-                                            campaign_name: call.campaign_name,
-                                            ad_name: call.ad_name,
-                                            form_name: call.form_name,
-                                          } as DialerLead
-                                        : null)
-                                  if (!leadForModal) return null
+                                  if (!linkedLead && !call.lead_id) return null
+                                  const leadForModal: DialerLead = linkedLead ?? ({
+                                    id: call.lead_id,
+                                    phone_number: call.to_number,
+                                    name: call.lead_name,
+                                    facility_name: call.account_name,
+                                    status: call.status,
+                                    attempts: 0,
+                                    form_responses: call.form_responses,
+                                    campaign_name: call.campaign_name,
+                                    ad_name: call.ad_name,
+                                    form_name: call.form_name,
+                                  } as DialerLead)
                                   return (
                                     <button
                                       onClick={() => { setFormResponsesLead(leadForModal); setShowFormResponsesModal(true) }}
@@ -7813,6 +7848,28 @@ export const AutoDialer = () => {
                       ))}
                     </select>
                   </div>
+
+                  {/* Disposition Dropdown — writes to Lead.Disposition__c on SF.
+                      Only renders if the org has dispositions configured, so
+                      tenants without this custom picklist don't see an empty
+                      control. */}
+                  {salesforceDispositions.length > 0 && (
+                    <div className="mb-4">
+                      <label className="block text-gray-400 text-sm mb-2">Disposition</label>
+                      <select
+                        value={selectedSalesforceDisposition}
+                        onChange={(e) => setSelectedSalesforceDisposition(e.target.value)}
+                        className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-cyan-500 transition-colors"
+                      >
+                        <option value="">-- No Change --</option>
+                        {salesforceDispositions.map((d) => (
+                          <option key={d.value} value={d.value}>
+                            {d.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
 
                   {/* Call Notes */}
                   <div className="mb-4">

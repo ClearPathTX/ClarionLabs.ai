@@ -58,7 +58,7 @@
         },
         {
           "name": "API_WORKERS",
-          "value": "2"
+          "value": "1"
         },
         {
           "name": "SERVICE_NAME",
@@ -501,6 +501,10 @@
         {
           "name": "MAC_MINI_ENABLED",
           "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_ENABLED::"
+        },
+        {
+          "name": "SMS_SENDING_PAUSED",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:SMS_SENDING_PAUSED::"
         },
         {
           "name": "MAC_MINI_POLL_INTERVAL",

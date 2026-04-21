@@ -404,6 +404,11 @@ class Settings(BaseSettings):
     # ==========================================================================
     MAC_MINI_ENABLED: bool = os.getenv("MAC_MINI_ENABLED", "false").lower() == "true"
 
+    # Kill switch for all outbound SMS/iMessage via Mac Mini fleet. When true:
+    # messenger send endpoints reject, welcome-message task no-ops, and the
+    # device outbound-queue returns empty (queued rows remain and resume on unpause).
+    SMS_SENDING_PAUSED: bool = os.getenv("SMS_SENDING_PAUSED", "false").lower() == "true"
+
     # SSH Configuration for Mac mini fleet
     MAC_MINI_SSH_USER: str = os.getenv("MAC_MINI_SSH_USER", "bencastro")
     MAC_MINI_SSH_KEY_PATH: str = os.getenv("MAC_MINI_SSH_KEY_PATH", "/home/ubuntu/.ssh/mac_mini_fleet")

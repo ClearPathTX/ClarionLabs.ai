@@ -122,7 +122,6 @@ const MediaGeneratorGuard = ({ children }: { children: React.ReactNode }) => {
 function App() {
   return (
     <ErrorBoundary>
-      <TwilioDeviceProvider>
       <ToastProvider>
         <BrowserRouter>
           <Routes>
@@ -176,8 +175,14 @@ function App() {
         {/* B.E.N. - accessible to reps (but still requires auth) */}
         <Route path="/ben" element={<ProtectedRoute><MediaGeneratorGuard><BEN /></MediaGeneratorGuard></ProtectedRoute>} />
 
-        {/* Auto-Dialer - accessible to reps (but still requires auth) */}
-        <Route path="/auto-dialer" element={<ProtectedRoute><MediaGeneratorGuard><AutoDialer /></MediaGeneratorGuard></ProtectedRoute>} />
+        {/* Auto-Dialer - accessible to reps (but still requires auth).
+            TwilioDeviceProvider is scoped here (not at App root) so only this
+            route registers a Twilio Voice Device. Registering globally meant
+            every tab of the app (BEN, CRM, etc.) registered a Device under
+            the same `rep_{id}` identity — incoming calls could be silently
+            auto-accepted by a non-dialer tab, bridging the rep's mic into a
+            voicemail with no UI to hang up. Scoping to this route fixes it. */}
+        <Route path="/auto-dialer" element={<ProtectedRoute><MediaGeneratorGuard><TwilioDeviceProvider><AutoDialer /></TwilioDeviceProvider></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* Live Call Coach - real-time AI coaching during CTM calls */}
         <Route path="/live-coach" element={<ProtectedRoute><MediaGeneratorGuard><LiveCallCoach /></MediaGeneratorGuard></ProtectedRoute>} />
@@ -252,7 +257,6 @@ function App() {
           <CookieConsentBanner />
         </BrowserRouter>
       </ToastProvider>
-      </TwilioDeviceProvider>
     </ErrorBoundary>
   )
 }
