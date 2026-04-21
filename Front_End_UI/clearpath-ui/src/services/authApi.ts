@@ -62,7 +62,8 @@ class AuthApiService {
 
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: 'Login failed' }))
-      throw new Error(error.detail || 'Invalid credentials')
+      const detail = typeof error.detail === 'string' ? error.detail : error.detail?.message || 'Invalid credentials'
+      throw new Error(detail)
     }
 
     const data: LoginResponse = await response.json()

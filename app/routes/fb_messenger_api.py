@@ -35,6 +35,13 @@ from app.models.messenger_schemas import (
     SendMessageResponse,
 )
 from app.core.tenant import TenantContext, get_tenant_context
+from app.services.rate_limit_service import rate_limit
+from app.services.webhook_security import (
+    webhook_payload_limit,
+    webhook_ip_allowlist,
+    validate_webhook_timestamps,
+    log_webhook_failure,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +55,14 @@ META_MESSENGER_VERIFY_TOKEN = (
 )
 
 MESSENGER_PROVIDER = "messenger"
+
+
+def _messenger_ip_key(request: Request) -> str:
+    """Rate-limit key: source IP."""
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return f"ip:{forwarded.split(',')[0].strip()}"
+    return f"ip:{request.client.host if request.client else 'unknown'}"
 
 
 # =============================================================================
@@ -80,7 +95,12 @@ async def verify_messenger_webhook(request: Request):
 
 
 @router.post("/webhook")
-async def receive_messenger_webhook(request: Request):
+async def receive_messenger_webhook(
+    request: Request,
+    _rate_limit: None = Depends(rate_limit(100, 60, key_func=_messenger_ip_key)),
+    _size: None = Depends(webhook_payload_limit(1_048_576)),
+    _ip: None = Depends(webhook_ip_allowlist("META_WEBHOOK_IP_ALLOWLIST")),
+):
     """Receive inbound Messenger messages from Facebook.
 
     Payload structure:
@@ -106,19 +126,26 @@ async def receive_messenger_webhook(request: Request):
     body = await request.body()
     signature = request.headers.get("X-Hub-Signature-256")
     if not signature:
-        logger.warning("Messenger webhook: missing signature header")
+        log_webhook_failure("messenger", "missing_signature", request)
         raise HTTPException(status_code=403, detail="Missing signature")
     expected = "sha256=" + hmac.new(
         META_APP_SECRET.encode(), body, hashlib.sha256
     ).hexdigest()
     if not hmac.compare_digest(signature, expected):
-        logger.warning("Messenger webhook: invalid signature")
+        log_webhook_failure("messenger", "invalid_signature", request)
         raise HTTPException(status_code=403, detail="Invalid signature")
 
     payload = await request.json()
 
     if payload.get("object") != "page":
         return {"status": "ignored"}
+
+    # Timestamp / replay validation (matches Meta Lead Ads pattern)
+    validate_webhook_timestamps(
+        payload.get("entry", []),
+        source_label="messenger",
+        request=request,
+    )
 
     db = get_unscoped_session()
     try:

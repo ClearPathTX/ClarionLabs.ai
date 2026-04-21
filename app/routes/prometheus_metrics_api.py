@@ -51,6 +51,7 @@ CELERY_RESERVED = Gauge("celery_reserved_tasks", "Celery tasks reserved (prefetc
 # ---------------------------------------------------------------------------
 # Celery inspect cache (same pattern as internal_metrics_api.py)
 # ---------------------------------------------------------------------------
+# worker-safe: 10s cache for slow Celery inspect RPC; fragmentation is fine.
 _celery_cache: dict[str, Any] = {"data": None, "ts": 0.0}
 _celery_lock = threading.Lock()
 _CELERY_CACHE_TTL = 10.0
@@ -92,6 +93,7 @@ def _fetch_celery_stats() -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Redis INFO cache (avoid 3x INFO calls on every scrape)
 # ---------------------------------------------------------------------------
+# worker-safe: 10s cache for Redis INFO; fragmentation is fine.
 _redis_cache: dict[str, Any] = {"data": None, "ts": 0.0}
 _redis_lock = threading.Lock()
 _REDIS_CACHE_TTL = 10.0

@@ -106,41 +106,43 @@ ok "Subscribed: $ALERT_EMAIL (check your inbox and CONFIRM the subscription)"
 # ---------------------------------------------------------------------------
 log "Creating ALB alarms..."
 
-# 2a. ALB 5xx errors (load balancer itself, e.g. no healthy targets)
+# 2a. ALB 5xx errors — require 2 of 3 periods to avoid transient-burst pages
 aws cloudwatch put-metric-alarm \
   --alarm-name "clearpath-alb-5xx-errors" \
-  --alarm-description "ALB is returning 5xx errors — likely no healthy backend targets" \
+  --alarm-description "ALB 5xx > 5 for 2 of 3 periods — sustained, not single bursts" \
   --namespace "AWS/ApplicationELB" \
   --metric-name "HTTPCode_ELB_5XX_Count" \
   --dimensions "Name=LoadBalancer,Value=$ALB_ARN_SUFFIX" \
   --statistic Sum \
   --period 300 \
-  --evaluation-periods 1 \
+  --evaluation-periods 3 \
+  --datapoints-to-alarm 2 \
   --threshold 5 \
   --comparison-operator GreaterThanThreshold \
   --treat-missing-data notBreaching \
   --alarm-actions "$TOPIC_ARN" \
   --ok-actions "$TOPIC_ARN" \
   --region "$REGION"
-ok "clearpath-alb-5xx-errors (>5 in 5min)"
+ok "clearpath-alb-5xx-errors (>5 for 2-of-3 periods)"
 
-# 2b. Backend 5xx errors (target returning 5xx)
+# 2b. Backend 5xx errors — 2 of 3 periods to match ALB alarm hysteresis
 aws cloudwatch put-metric-alarm \
   --alarm-name "clearpath-target-5xx-errors" \
-  --alarm-description "Backend is returning 5xx errors to ALB" \
+  --alarm-description "Backend 5xx > 10 for 2 of 3 periods" \
   --namespace "AWS/ApplicationELB" \
   --metric-name "HTTPCode_Target_5XX_Count" \
   --dimensions "Name=TargetGroup,Value=$TG_ARN_SUFFIX" "Name=LoadBalancer,Value=$ALB_ARN_SUFFIX" \
   --statistic Sum \
   --period 300 \
-  --evaluation-periods 2 \
+  --evaluation-periods 3 \
+  --datapoints-to-alarm 2 \
   --threshold 10 \
   --comparison-operator GreaterThanThreshold \
   --treat-missing-data notBreaching \
   --alarm-actions "$TOPIC_ARN" \
   --ok-actions "$TOPIC_ARN" \
   --region "$REGION"
-ok "clearpath-target-5xx-errors (>10 in 10min)"
+ok "clearpath-target-5xx-errors (>10 for 2-of-3 periods)"
 
 # 2c. Unhealthy targets — backend is down or failing health checks
 aws cloudwatch put-metric-alarm \
@@ -333,24 +335,24 @@ aws cloudwatch put-metric-alarm \
   --region "$REGION"
 ok "clearpath-rds-low-memory (<200MB for 10min)"
 
-# 4c. RDS Database Connections > 250
-# db.t3.medium max_connections ≈ 342, alert at ~73% usage
+# 4c. RDS Database Connections > 500
+# db.r6g.large max_connections ≈ 700; 7-day peak was 166 so 500 gives real headroom
 aws cloudwatch put-metric-alarm \
   --alarm-name "clearpath-rds-high-connections" \
-  --alarm-description "RDS connection count is high — approaching max_connections limit (342 for t3.medium)" \
+  --alarm-description "RDS connections > 500 for 2 min (of ~700 capacity on r6g.large)" \
   --namespace "AWS/RDS" \
   --metric-name "DatabaseConnections" \
   --dimensions "Name=DBInstanceIdentifier,Value=$RDS_INSTANCE" \
   --statistic Maximum \
-  --period 300 \
+  --period 60 \
   --evaluation-periods 2 \
-  --threshold 250 \
+  --threshold 500 \
   --comparison-operator GreaterThanThreshold \
   --treat-missing-data notBreaching \
   --alarm-actions "$TOPIC_ARN" \
   --ok-actions "$TOPIC_ARN" \
   --region "$REGION"
-ok "clearpath-rds-high-connections (>250 for 10min)"
+ok "clearpath-rds-high-connections (>500 for 2min — r6g.large capacity ~700)"
 
 # 4d. RDS Swap Usage > 100 MB (was a problem pre-migration)
 aws cloudwatch put-metric-alarm \
@@ -448,8 +450,157 @@ aws cloudwatch put-metric-alarm \
 ok "clearpath-redis-evictions (any evictions in 5min)"
 
 # ---------------------------------------------------------------------------
-# Step 6: CloudWatch Dashboard
+# Step 6: Phase 1 Scaling Alarms
+# New alarms that power the pre-scaling plan: DB pool saturation, CPTS
+# metric health, p95 latency, dialer lease failures, Celery queue depth.
 # ---------------------------------------------------------------------------
+log "Creating Phase 1 scaling alarms..."
+
+# 6a. DB pool exhaustion — today's outage would have fired this at 30%+
+aws cloudwatch put-metric-alarm \
+  --alarm-name "clearpath-db-pool-exhaustion" \
+  --alarm-description "Backend DB connection pool > 70% exhausted for 5 min" \
+  --namespace "ClarionLabs/Infrastructure" \
+  --metric-name "DBPoolExhaustionPct" \
+  --dimensions "Name=Cluster,Value=$CLUSTER" \
+  --statistic Maximum \
+  --period 60 \
+  --evaluation-periods 5 \
+  --threshold 70 \
+  --comparison-operator GreaterThanThreshold \
+  --treat-missing-data notBreaching \
+  --alarm-actions "$TOPIC_ARN" \
+  --ok-actions "$TOPIC_ARN" \
+  --region "$REGION"
+ok "clearpath-db-pool-exhaustion (>70% for 5min)"
+
+# 6b. Pool metric staleness — catch publisher breakage
+aws cloudwatch put-metric-alarm \
+  --alarm-name "clearpath-db-pool-metric-stale" \
+  --alarm-description "DBPoolExhaustionPct missing for 30 min — publisher broken" \
+  --namespace "ClarionLabs/Infrastructure" \
+  --metric-name "DBPoolExhaustionPct" \
+  --dimensions "Name=Cluster,Value=$CLUSTER" \
+  --statistic SampleCount \
+  --period 300 \
+  --evaluation-periods 6 \
+  --threshold 1 \
+  --comparison-operator LessThanThreshold \
+  --treat-missing-data breaching \
+  --alarm-actions "$TOPIC_ARN" \
+  --ok-actions "$TOPIC_ARN" \
+  --region "$REGION"
+ok "clearpath-db-pool-metric-stale (no samples for 30min)"
+
+# 6c. RDS CPU pre-emptive warning (complements existing 80% critical)
+aws cloudwatch put-metric-alarm \
+  --alarm-name "clearpath-rds-cpu-warn" \
+  --alarm-description "RDS CPU > 70% for 5 min — pre-emptive warning before 80% critical" \
+  --namespace "AWS/RDS" \
+  --metric-name "CPUUtilization" \
+  --dimensions "Name=DBInstanceIdentifier,Value=$RDS_INSTANCE" \
+  --statistic Average \
+  --period 60 \
+  --evaluation-periods 5 \
+  --threshold 70 \
+  --comparison-operator GreaterThanThreshold \
+  --treat-missing-data notBreaching \
+  --alarm-actions "$TOPIC_ARN" \
+  --ok-actions "$TOPIC_ARN" \
+  --region "$REGION"
+ok "clearpath-rds-cpu-warn (>70% for 5min)"
+
+# 6d. ALB p95 latency (complements existing Average alarm which hides spikes)
+aws cloudwatch put-metric-alarm \
+  --alarm-name "clearpath-alb-p95-latency" \
+  --alarm-description "ALB TargetResponseTime p95 > 2s for 5 min" \
+  --namespace "AWS/ApplicationELB" \
+  --metric-name "TargetResponseTime" \
+  --dimensions "Name=TargetGroup,Value=$TG_ARN_SUFFIX" "Name=LoadBalancer,Value=$ALB_ARN_SUFFIX" \
+  --extended-statistic "p95" \
+  --period 60 \
+  --evaluation-periods 5 \
+  --threshold 2.0 \
+  --comparison-operator GreaterThanThreshold \
+  --treat-missing-data notBreaching \
+  --alarm-actions "$TOPIC_ARN" \
+  --ok-actions "$TOPIC_ARN" \
+  --region "$REGION"
+ok "clearpath-alb-p95-latency (p95 > 2s for 5min)"
+
+# 6e. CPTS queue depth metric staleness — CURRENTLY BROKEN, 0 for 24h
+# Created with --alarm-actions suppressed initially so we don't page on a
+# known-broken upstream metric. Re-enable with:
+#   aws cloudwatch enable-alarm-actions --alarm-names clearpath-cpts-celery-queue-metric-stale
+# after the CPTS team fixes CPTS/CeleryQueue.CeleryQueueDepth emission.
+aws cloudwatch put-metric-alarm \
+  --alarm-name "clearpath-cpts-celery-queue-metric-stale" \
+  --alarm-description "CPTS CeleryQueueDepth metric missing for 30 min — autoscaling signal broken (actions disabled until CPTS fixes emission)" \
+  --namespace "CPTS/CeleryQueue" \
+  --metric-name "CeleryQueueDepth" \
+  --statistic SampleCount \
+  --period 300 \
+  --evaluation-periods 6 \
+  --threshold 1 \
+  --comparison-operator LessThanThreshold \
+  --treat-missing-data breaching \
+  --region "$REGION"
+aws cloudwatch disable-alarm-actions \
+  --alarm-names "clearpath-cpts-celery-queue-metric-stale" \
+  --region "$REGION"
+ok "clearpath-cpts-celery-queue-metric-stale (actions DISABLED — re-enable when CPTS emits metric)"
+
+# 6f. Celery queue depth (post-split we'll dimension this by queue name)
+aws cloudwatch put-metric-alarm \
+  --alarm-name "clearpath-celery-queue-depth" \
+  --alarm-description "Celery queue depth > 100 for 5 min" \
+  --namespace "ClarionLabs/Celery" \
+  --metric-name "CeleryQueueDepth" \
+  --statistic Maximum \
+  --period 60 \
+  --evaluation-periods 5 \
+  --threshold 100 \
+  --comparison-operator GreaterThanThreshold \
+  --treat-missing-data notBreaching \
+  --alarm-actions "$TOPIC_ARN" \
+  --ok-actions "$TOPIC_ARN" \
+  --region "$REGION"
+ok "clearpath-celery-queue-depth (>100 for 5min)"
+
+# 6g. Celery task failures
+aws cloudwatch put-metric-alarm \
+  --alarm-name "clearpath-celery-task-failures" \
+  --alarm-description "Celery task failures > 20 in 5 min" \
+  --namespace "ClarionLabs/Celery" \
+  --metric-name "TaskFailures" \
+  --statistic Sum \
+  --period 300 \
+  --evaluation-periods 1 \
+  --threshold 20 \
+  --comparison-operator GreaterThanThreshold \
+  --treat-missing-data notBreaching \
+  --alarm-actions "$TOPIC_ARN" \
+  --ok-actions "$TOPIC_ARN" \
+  --region "$REGION"
+ok "clearpath-celery-task-failures (>20 in 5min)"
+
+# 6h. Dialer session lease failures — canary for scale events + Redis health
+aws cloudwatch put-metric-alarm \
+  --alarm-name "clearpath-dialer-lease-failures" \
+  --alarm-description "Dialer session lease failures > 5/min — scale event or Redis issue" \
+  --namespace "ClarionLabs/Dialer" \
+  --metric-name "DialerSessionLeaseFailures" \
+  --statistic Sum \
+  --period 60 \
+  --evaluation-periods 2 \
+  --threshold 5 \
+  --comparison-operator GreaterThanThreshold \
+  --treat-missing-data notBreaching \
+  --alarm-actions "$TOPIC_ARN" \
+  --ok-actions "$TOPIC_ARN" \
+  --region "$REGION"
+ok "clearpath-dialer-lease-failures (>5 per min for 2min)"
+
 log "Creating CloudWatch dashboard..."
 
 DASHBOARD_BODY=$(cat <<'DASHBOARD_EOF'
@@ -638,8 +789,8 @@ DASHBOARD_BODY=$(cat <<'DASHBOARD_EOF'
         "yAxis": { "left": { "min": 0 } },
         "annotations": {
           "horizontal": [
-            { "value": 250, "color": "#ff7f0e", "label": "Alarm threshold" },
-            { "value": 342, "color": "#d62728", "label": "max_connections (t3.medium)" }
+            { "value": 500, "color": "#ff7f0e", "label": "Alarm threshold" },
+            { "value": 700, "color": "#d62728", "label": "max_connections (r6g.large)" }
           ]
         }
       }
@@ -729,12 +880,73 @@ DASHBOARD_BODY=$(cat <<'DASHBOARD_EOF'
       "type": "text",
       "x": 0, "y": 47, "width": 24, "height": 1,
       "properties": {
+        "markdown": "## Scaling Signals (Phase 1)"
+      }
+    },
+    {
+      "type": "metric",
+      "x": 0, "y": 48, "width": 8, "height": 6,
+      "properties": {
+        "title": "DB Pool Exhaustion % (by service)",
+        "metrics": [
+          ["ClarionLabs/Infrastructure", "DBPoolExhaustionPct", "Cluster", "clearpath-prod", { "stat": "Maximum", "period": 60, "label": "All (cluster)" }],
+          ["...", "ServiceName", "clearpath-backend", { "stat": "Maximum", "period": 60, "label": "backend" }],
+          ["...", "clearpath-celery", { "stat": "Maximum", "period": 60, "label": "celery" }]
+        ],
+        "view": "timeSeries",
+        "region": "us-east-2",
+        "period": 60,
+        "yAxis": { "left": { "min": 0, "max": 100 } },
+        "annotations": {
+          "horizontal": [{ "value": 70, "color": "#d62728", "label": "Alarm threshold" }]
+        }
+      }
+    },
+    {
+      "type": "metric",
+      "x": 8, "y": 48, "width": 8, "height": 6,
+      "properties": {
+        "title": "Celery Queue Depth",
+        "metrics": [
+          ["ClarionLabs/Celery", "CeleryQueueDepth", { "stat": "Maximum", "period": 60, "label": "ClarionLabs" }],
+          ["CPTS/CeleryQueue", "CeleryQueueDepth", { "stat": "Maximum", "period": 60, "label": "CPTS" }]
+        ],
+        "view": "timeSeries",
+        "region": "us-east-2",
+        "period": 60,
+        "yAxis": { "left": { "min": 0 } },
+        "annotations": {
+          "horizontal": [{ "value": 100, "color": "#d62728", "label": "Alarm threshold" }]
+        }
+      }
+    },
+    {
+      "type": "metric",
+      "x": 16, "y": 48, "width": 8, "height": 6,
+      "properties": {
+        "title": "Dialer Session Lease Failures",
+        "metrics": [
+          ["ClarionLabs/Dialer", "DialerSessionLeaseFailures", { "stat": "Sum", "period": 60 }]
+        ],
+        "view": "timeSeries",
+        "region": "us-east-2",
+        "period": 60,
+        "yAxis": { "left": { "min": 0 } },
+        "annotations": {
+          "horizontal": [{ "value": 5, "color": "#d62728", "label": "Alarm (5/min)" }]
+        }
+      }
+    },
+    {
+      "type": "text",
+      "x": 0, "y": 54, "width": 24, "height": 1,
+      "properties": {
         "markdown": "## Application Logs (Recent Errors)"
       }
     },
     {
       "type": "log",
-      "x": 0, "y": 48, "width": 24, "height": 6,
+      "x": 0, "y": 55, "width": 24, "height": 6,
       "properties": {
         "query": "SOURCE '/ecs/clearpath-backend' | filter @message like /(?i)(error|exception|traceback|critical)/ | fields @timestamp, @message | sort @timestamp desc | limit 50",
         "region": "us-east-2",
@@ -744,7 +956,7 @@ DASHBOARD_BODY=$(cat <<'DASHBOARD_EOF'
     },
     {
       "type": "log",
-      "x": 0, "y": 54, "width": 24, "height": 6,
+      "x": 0, "y": 61, "width": 24, "height": 6,
       "properties": {
         "query": "SOURCE '/ecs/clearpath-celery' | filter @message like /(?i)(error|exception|traceback|critical|task.*fail)/ | fields @timestamp, @message | sort @timestamp desc | limit 50",
         "region": "us-east-2",
@@ -774,13 +986,17 @@ ok "Dashboard: ClearPath-Production"
 log "Setup complete!"
 
 echo ""
-echo "  Alarms created (19 total):"
-echo "    ALB:    alb-5xx-errors, target-5xx-errors, unhealthy-targets, high-response-time"
-echo "    ECS:    backend-down, celery-beat-down, celery-workers-down,"
-echo "            backend-high-cpu, backend-high-memory, celery-high-cpu"
-echo "    RDS:    rds-high-cpu, rds-low-memory, rds-high-connections,"
-echo "            rds-swap-usage, rds-low-storage"
-echo "    Redis:  redis-high-cpu, redis-high-memory, redis-evictions"
+echo "  Alarms created (27 total):"
+echo "    ALB:     alb-5xx-errors, target-5xx-errors, unhealthy-targets,"
+echo "             high-response-time, alb-p95-latency"
+echo "    ECS:     backend-down, celery-beat-down, celery-workers-down,"
+echo "             backend-high-cpu, backend-high-memory, celery-high-cpu"
+echo "    RDS:     rds-high-cpu, rds-cpu-warn, rds-low-memory,"
+echo "             rds-high-connections, rds-swap-usage, rds-low-storage"
+echo "    Redis:   redis-high-cpu, redis-high-memory, redis-evictions"
+echo "    Scaling: db-pool-exhaustion, db-pool-metric-stale,"
+echo "             celery-queue-depth, celery-task-failures,"
+echo "             cpts-celery-queue-metric-stale, dialer-lease-failures"
 echo ""
 echo "  SNS Topic: $TOPIC_ARN"
 echo "  Dashboard: https://us-east-2.console.aws.amazon.com/cloudwatch/home?region=us-east-2#dashboards/dashboard/ClearPath-Production"

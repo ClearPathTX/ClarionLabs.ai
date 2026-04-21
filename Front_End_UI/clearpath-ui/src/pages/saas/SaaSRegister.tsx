@@ -8,6 +8,8 @@ import {
   Check, CreditCard
 } from 'lucide-react'
 import { saasApi } from '../../services/saasApi'
+import { PasswordStrengthMeter } from '../../components/ui/PasswordStrengthMeter'
+import { validatePassword } from '../../lib/passwordValidation'
 import { loadStripe } from '@stripe/stripe-js'
 import {
   Elements,
@@ -213,8 +215,8 @@ export const SaaSRegister = () => {
 
     if (!formData.password) {
       newErrors.password = 'Password is required'
-    } else if (formData.password.length < 8) {
-      newErrors.password = 'Password must be at least 8 characters'
+    } else if (!validatePassword(formData.password).allMet) {
+      newErrors.password = 'Password does not meet all requirements'
     }
 
     if (formData.password !== formData.confirmPassword) {
@@ -445,13 +447,14 @@ export const SaaSRegister = () => {
                     label="Password"
                     type="password"
                     name="password"
-                    placeholder="Minimum 8 characters"
+                    placeholder="Create a strong password"
                     value={formData.password}
                     onChange={handleChange}
                     error={errors.password}
                     autoComplete="new-password"
                     className="pl-9"
                   />
+                  <PasswordStrengthMeter password={formData.password} />
                 </div>
 
                 {/* Confirm Password */}

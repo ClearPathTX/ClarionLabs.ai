@@ -147,6 +147,7 @@ def _build_facility_response(
         id=facility.id,
         name=facility.name,
         transfer_number=facility.transfer_number,
+        external_transfer_number=facility.external_transfer_number,
         npi=facility.npi,
         is_active=facility.is_active,
         created_at=facility.created_at,
@@ -320,6 +321,7 @@ async def create_facility(
         id=str(uuid.uuid4()),
         name=request.name,
         transfer_number=request.transfer_number,
+        external_transfer_number=request.external_transfer_number,
         npi=request.npi,
         is_active=request.is_active,
         created_by=current_user.id,
@@ -372,6 +374,9 @@ async def update_facility(
     # Update other fields if provided
     if request.transfer_number is not None:
         facility.transfer_number = request.transfer_number
+
+    if request.external_transfer_number is not None:
+        facility.external_transfer_number = request.external_transfer_number
 
     if request.npi is not None:
         facility.npi = request.npi

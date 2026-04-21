@@ -92,6 +92,8 @@ class DialerLead(BaseModel):
     status: LeadStatus = LeadStatus.PENDING
     attempts: int = 0
     max_attempts: int = 5  # Max retry attempts (dynamic based on lead age, 5 is max for new leads)
+    attempts_today: int = 0  # Attempts made today (resets daily)
+    daily_target: int = 1  # Per-day call target based on age group
     last_attempt: Optional[datetime] = None
     last_outcome: Optional[CallOutcome] = None
     next_retry_at: Optional[datetime] = None  # Scheduled retry time
@@ -143,6 +145,13 @@ class DialerCall(BaseModel):
     campaign_name: Optional[str] = None       # Meta Ads campaign name
     ad_name: Optional[str] = None             # Meta Ads ad name
     form_name: Optional[str] = None           # Meta Ads form name
+
+    # Salesforce link — embedded so Recent Calls in the UI can show the SF
+    # icon/link after the lead drops out of the active queue. Without this,
+    # the frontend depends on linkedLead (queue lookup) which goes null
+    # once the call completes, and the icon disappears.
+    salesforce_lead_id: Optional[str] = None
+    salesforce_instance_url: Optional[str] = None
 
     # Agent tracking (added for UI visibility)
     agent_id: Optional[int] = None  # Which agent (1-8) made this call
@@ -529,7 +538,8 @@ class FacilityRepInfo(BaseModel):
 class FacilityCreateRequest(BaseModel):
     """Request to create a new facility."""
     name: str = Field(..., min_length=1, max_length=255, description="Facility name (must be unique)")
-    transfer_number: Optional[str] = Field(None, max_length=20, description="Phone number to transfer calls to")
+    transfer_number: Optional[str] = Field(None, max_length=20, description="CTM queue number (legacy)")
+    external_transfer_number: Optional[str] = Field(None, max_length=20, description="Phone number for rep-initiated call transfers")
     npi: Optional[str] = Field(None, max_length=10, description="10-digit National Provider Identifier")
     is_active: bool = Field(True, description="Whether facility is active for dialing")
 
@@ -537,7 +547,8 @@ class FacilityCreateRequest(BaseModel):
 class FacilityUpdateRequest(BaseModel):
     """Request to update a facility."""
     name: Optional[str] = Field(None, min_length=1, max_length=255, description="New facility name")
-    transfer_number: Optional[str] = Field(None, max_length=20, description="Phone number to transfer calls to")
+    transfer_number: Optional[str] = Field(None, max_length=20, description="CTM queue number (legacy)")
+    external_transfer_number: Optional[str] = Field(None, max_length=20, description="Phone number for rep-initiated call transfers")
     npi: Optional[str] = Field(None, max_length=10, description="10-digit National Provider Identifier")
     is_active: Optional[bool] = Field(None, description="Whether facility is active for dialing")
 
@@ -547,6 +558,7 @@ class FacilityResponse(BaseModel):
     id: str
     name: str
     transfer_number: Optional[str] = None
+    external_transfer_number: Optional[str] = None
     npi: Optional[str] = None
     is_active: bool = True
     created_at: Optional[datetime] = None

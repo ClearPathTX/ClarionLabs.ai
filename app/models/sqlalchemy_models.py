@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 
+import sqlalchemy as sa
 from sqlalchemy import Column, Integer, String, Float, DateTime, Date, ForeignKey, ForeignKeyConstraint, Text, Boolean, BigInteger, Double, \
     Index, UniqueConstraint, Numeric, func, JSON
 from sqlalchemy.dialects.postgresql import JSONB, ARRAY
@@ -45,8 +46,9 @@ class User(Base):
     deletion_scheduled_for = Column(DateTime, nullable=True, index=True)
     deletion_status = Column(String(20), nullable=True)  # pending, cancelled, completed, anonymized
 
-    # HMAC-SHA256 hash for email lookup (replaces plaintext email in WHERE clauses)
-    email_hash = Column(String(64), nullable=True, unique=True, index=True)
+    # DEPRECATED: email_hash no longer used — direct email lookup instead.
+    # Column retained for backward compatibility; will be removed in a future migration.
+    email_hash = Column(String(64), nullable=True, index=True)
 
     # SaaS user fields (added for unified auth)
     user_type = Column(String(20), default='internal', nullable=False, index=True)  # 'internal' or 'saas'
@@ -72,6 +74,11 @@ class User(Base):
     facility_tax_id = Column(String(255), nullable=True)  # Tax ID / EIN (optional)
     facility_service_codes = Column(JSONB, nullable=True)  # Service type codes offered (e.g., ["BJ", "AI", "MH"])
 
+    # SSO identity linking
+    sso_provider = Column(String(50), nullable=True, index=True)  # 'saml', 'oidc'
+    sso_subject_id = Column(String(255), nullable=True)  # IdP NameID or OIDC sub claim
+    sso_linked_at = Column(DateTime, nullable=True)
+
     # Relationship to conversations
     conversations = relationship("Conversation", back_populates="user", cascade="all, delete-orphan")
     facility_services = relationship("FacilityService", back_populates="user", cascade="all, delete-orphan")
@@ -81,6 +88,8 @@ class User(Base):
     __table_args__ = (
         Index('ix_user_email_active', 'email', 'is_active'),
         Index('ix_user_role', 'role'),
+        Index('ix_user_sso_identity', 'sso_provider', 'sso_subject_id', unique=True,
+              postgresql_where=sa.text('sso_provider IS NOT NULL AND sso_subject_id IS NOT NULL')),
     )
 
 
@@ -2124,8 +2133,10 @@ class PowerDialerLead(Base):
     # dialer_status values: new, queued, calling, contacted, qualified, not_interested, invalid, duplicate
 
     # Auto Dialer tracking (added 2026-01-08)
-    attempts = Column(Integer, default=0, nullable=True)  # Number of call attempts
+    attempts = Column(Integer, default=0, nullable=True)  # Total cumulative call attempts
     max_attempts = Column(Integer, default=5, nullable=True)  # Default 5 for new leads, adjusted dynamically based on lead age
+    attempts_today = Column(Integer, default=0, nullable=True)  # Attempts made today (resets daily)
+    last_attempt_date = Column(Date, nullable=True)  # Date of last attempt (for resetting attempts_today)
     last_call_at = Column(DateTime(timezone=True), nullable=True)  # Last call timestamp
     next_retry_at = Column(DateTime(timezone=True), nullable=True)  # When to retry (NULL = call now)
     last_outcome = Column(String(50), nullable=True)  # no-answer, busy, voicemail, answered, failed
@@ -2554,7 +2565,8 @@ class Facility(Base):
     id = Column(String(36), primary_key=True)  # UUID
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     name = Column(String(255), nullable=False, unique=True, index=True)
-    transfer_number = Column(String(20), nullable=True)
+    transfer_number = Column(String(20), nullable=True)  # CTM queue number (legacy)
+    external_transfer_number = Column(String(20), nullable=True)  # For rep-initiated call transfers to facility call centers
     npi = Column(String(10), nullable=True)  # 10-digit National Provider Identifier
     is_active = Column(Boolean, default=True, nullable=False, index=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
@@ -3526,6 +3538,9 @@ class Organization(Base):
 
     # Add-on modules (e.g. {"ben": True, "media_generator": True})
     add_ons = Column(JSONB, default=dict)
+
+    # SSO/SAML configuration (per-organization)
+    sso_config = Column(JSONB, nullable=True)
 
     # Stripe billing (for SaaS customers)
     stripe_customer_id = Column(String(255), nullable=True, unique=True, index=True)

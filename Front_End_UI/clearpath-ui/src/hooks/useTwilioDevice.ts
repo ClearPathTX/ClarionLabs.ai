@@ -117,6 +117,8 @@ export function useTwilioDevice(enabled: boolean): TwilioDeviceState {
   }, [activeCall, isMuted])
 
   const disconnectCall = useCallback(() => {
+    // Disconnect the browser audio leg only — does NOT end the parent Twilio call.
+    // The hangup button and transfer button handle parent call termination separately.
     if (activeCall) {
       activeCall.disconnect()
     }

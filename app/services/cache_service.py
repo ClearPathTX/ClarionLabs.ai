@@ -37,7 +37,14 @@ def get_redis_client() -> Optional[redis.Redis]:
             settings.REDIS_URL,
             decode_responses=True,
             socket_connect_timeout=5,
-            socket_timeout=5,
+            # 10s (was 5s) so clients ride through ElastiCache failover during
+            # the Phase 1 cluster upgrade without raising. Dialer state lives
+            # in Redis — shorter timeouts cause stop() / lease-check to fail.
+            socket_timeout=10,
+            # Auto-reconnect on dropped connection (prevents TimeoutError on
+            # the first request after a failover)
+            retry_on_timeout=True,
+            health_check_interval=30,
         )
         # Test connection
         _redis_client.ping()

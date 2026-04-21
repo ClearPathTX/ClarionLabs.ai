@@ -44,7 +44,7 @@ if settings.SECRET_KEY.startswith(_DEFAULT_INSECURE_KEY):
     )
 SECRET_KEY = settings.SECRET_KEY
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days
+ACCESS_TOKEN_EXPIRE_MINUTES = 120  # 2 hours (internal app)
 
 
 # Password utilities
@@ -106,10 +106,40 @@ def decode_access_token(token: str) -> dict:
         )
 
 
+def _revoke_token_redis(jti: str, ttl_seconds: int) -> None:
+    """Add a token JTI to the Redis blacklist with auto-expiry."""
+    try:
+        from app.services.cache_service import get_redis_client
+        client = get_redis_client()
+        if client and ttl_seconds > 0:
+            client.setex(f"revoked_token:{jti}", ttl_seconds, "1")
+    except Exception as e:
+        logger.warning(f"Redis token revocation failed (non-blocking): {e}")
+
+
+def _is_token_revoked_redis(jti: str) -> bool | None:
+    """Check Redis blacklist. Returns None if Redis is unavailable (fall back to DB)."""
+    try:
+        from app.services.cache_service import get_redis_client
+        client = get_redis_client()
+        if client:
+            return client.exists(f"revoked_token:{jti}") > 0
+    except Exception:
+        pass
+    return None  # Redis unavailable — caller should fall back to DB
+
+
 def is_token_revoked(db: Session, jti: str) -> bool:
-    """Check if a token has been revoked"""
+    """Check if a token has been revoked (Redis fast path, DB fallback)."""
     if not jti:
         return False  # Legacy tokens without jti are not revoked
+
+    # Fast path: Redis O(1) lookup
+    redis_result = _is_token_revoked_redis(jti)
+    if redis_result is not None:
+        return redis_result
+
+    # Fallback: DB lookup
     return db.query(RevokedToken).filter(RevokedToken.jti == jti).first() is not None
 
 
@@ -121,15 +151,15 @@ def revoke_token(
     reason: str = "logout"
 ) -> RevokedToken:
     """
-    Revoke a token by adding it to the revoked_tokens table.
+    Revoke a token by adding it to the revoked_tokens table and Redis blacklist.
 
-    Args:
-        db: Database session
-        jti: The JWT ID from the token
-        user_id: The user's ID
-        expires_at: When the token expires (for cleanup)
-        reason: Why the token was revoked (logout, password_change, admin_revoke)
+    Dual-write: Redis for fast O(1) lookups, DB for audit trail.
     """
+    # Redis blacklist with TTL matching token expiry (auto-cleanup)
+    ttl = max(0, int((expires_at - datetime.utcnow()).total_seconds()))
+    _revoke_token_redis(jti, ttl)
+
+    # DB for audit trail
     revoked = RevokedToken(
         jti=jti,
         user_id=user_id,
@@ -143,18 +173,19 @@ def revoke_token(
 
 def revoke_all_user_tokens(db: Session, user_id: int, reason: str = "admin_revoke") -> int:
     """
-    Revoke all active tokens for a user (e.g., on password change or forced logout).
+    Invalidate all tokens for a user by setting tokens_invalidated_at.
 
-    Note: This only affects future authentication attempts. Existing sessions
-    will fail on their next request when their token is checked.
-
-    Returns the number of tokens that were pending (for logging purposes).
+    The iat check in get_current_user() rejects any token issued before this timestamp.
+    This is immediate and covers all tokens without needing to track them individually.
     """
-    from loguru import logger
-    # We can't revoke tokens we don't know about, but we can log this action
-    # The real enforcement happens when tokens are checked against revoked_tokens
-    logger.info(f"All tokens for user {user_id} should be considered revoked. Reason: {reason}")
-    return 0  # We don't track active tokens, only revoked ones
+    user = db.query(User).filter(User.id == user_id).first()
+    if user:
+        user.tokens_invalidated_at = datetime.utcnow()
+        db.commit()
+        logger.info(f"All tokens invalidated for user {user_id}. Reason: {reason}")
+        return 1
+    logger.warning(f"Cannot invalidate tokens — user {user_id} not found")
+    return 0
 
 
 # Password reset token utilities
@@ -283,10 +314,12 @@ async def get_current_user(
         raise HTTPException(status_code=400, detail="Inactive user")
 
     # Check if token was issued before password change/invalidation
+    # JWT iat is integer seconds (sub-second truncated), but tokens_invalidated_at
+    # has fractional seconds — add 2s grace so tokens issued in the same second pass.
     iat = payload.get("iat")
     if iat and user.tokens_invalidated_at:
         token_issued_at = datetime.utcfromtimestamp(iat) if isinstance(iat, (int, float)) else iat
-        if token_issued_at < user.tokens_invalidated_at:
+        if token_issued_at < user.tokens_invalidated_at - timedelta(seconds=2):
             logger.warning(f"Token issued before invalidation for user: {user.id}")
             raise HTTPException(
                 status_code=401,
@@ -298,8 +331,64 @@ async def get_current_user(
     user.last_login = datetime.utcnow()
     db.commit()
 
+    # Sliding-window renewal for SaaS tokens. Only flagged AFTER all auth
+    # checks pass (revocation, tokens_invalidated_at, is_active), so a
+    # compromised or logged-out token cannot be swapped for a fresh one.
+    # Enforces an absolute session cap via the auth_time claim.
+    if payload.get("type") == "saas_access":
+        _maybe_flag_saas_renewal(request, payload, user)
+
     logger.debug(f"Authentication successful for user ID: {user.id} (type: {user.user_type})")
     return user
+
+
+# Absolute session cap — sliding-window renewal cannot extend a session
+# beyond this horizon from the original login.
+_SAAS_ABSOLUTE_SESSION_SECONDS = 24 * 60 * 60  # 24 hours
+
+
+def _maybe_flag_saas_renewal(request: Request, payload: dict, user: User) -> None:
+    """Flag the request for sliding-window renewal if the SaaS token is past
+    50% of its lifetime and still within the absolute session cap.
+
+    The AuthStateMiddleware reads request.state.renew_saas_token after the
+    response is built and attaches X-New-Access-Token accordingly.
+    """
+    try:
+        iat = payload.get("iat")
+        exp = payload.get("exp")
+        if not iat or not exp:
+            return
+
+        now_ts = datetime.utcnow().timestamp()
+        total_lifetime = exp - iat
+        elapsed = now_ts - iat
+        if total_lifetime <= 0 or elapsed <= (total_lifetime * 0.5):
+            return
+
+        # Absolute session cap — auth_time is set at login and carried
+        # through every renewal. Tokens minted before auth_time support was
+        # added fall back to iat, so legacy tokens get a single 24h window
+        # from first renewal.
+        auth_time = payload.get("auth_time") or iat
+        if (now_ts - auth_time) >= _SAAS_ABSOLUTE_SESSION_SECONDS:
+            logger.info(
+                f"SaaS session cap reached for user {user.id} — no renewal"
+            )
+            return
+
+        from app.core.saas_security import create_saas_access_token
+        new_token = create_saas_access_token(
+            user_id=payload.get("sub"),
+            email=payload.get("email", ""),
+            extra_claims={"auth_time": int(auth_time)},
+        )
+        request.state.renew_saas_token = True
+        request.state.renew_saas_new_token = new_token
+        request.state.renew_saas_expires_in = int(exp - now_ts)
+    except Exception as e:
+        # Never block requests because of a renewal failure.
+        logger.debug(f"SaaS renewal skipped: {e}")
 
 
 async def get_current_active_user(

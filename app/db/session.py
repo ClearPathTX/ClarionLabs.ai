@@ -21,9 +21,14 @@ from app.core.config import settings
 # ============================================================================
 POOL_SETTINGS = {
     "poolclass": QueuePool,
-    "pool_size": int(os.environ.get("DB_POOL_SIZE", "40")),
-    "max_overflow": int(os.environ.get("DB_MAX_OVERFLOW", "60")),
-    "pool_timeout": 10,        # Fail fast (10s) instead of blocking 30s — prevents cascading
+    # Defaults tuned for backend API tasks (1 uvicorn worker per task, 4-12 tasks).
+    # Celery workers override via task-def env vars to smaller pools (3/5 for
+    # ClarionLabs celery, 2/3 for CPTS celery) because Celery multiplies by
+    # --concurrency per worker. RDS r6g.large has ~700 max_connections;
+    # see scripts/setup-ecs-autoscaling.sh for the full budget math.
+    "pool_size": int(os.environ.get("DB_POOL_SIZE", "15")),
+    "max_overflow": int(os.environ.get("DB_MAX_OVERFLOW", "15")),
+    "pool_timeout": int(os.environ.get("DB_POOL_TIMEOUT", "5")),
     "pool_recycle": 1800,      # Recycle connections every 30 minutes
     "pool_pre_ping": os.environ.get("DB_POOL_PRE_PING", "1") not in ("0", "false", "False"),
 }

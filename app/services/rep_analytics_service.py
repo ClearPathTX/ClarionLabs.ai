@@ -15,6 +15,7 @@ from typing import Optional
 from sqlalchemy import func, insert
 from sqlalchemy.orm import Session
 
+from app.constants.dialer_outcomes import ANSWERED_OUTCOMES, TRANSFERRED_OUTCOMES
 from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 from app.models.sqlalchemy_models import (
     DialerCallAttemptDB,
@@ -141,6 +142,16 @@ class RepAnalyticsService:
                 logger.warning(f"Call attempt not found: {call_sid}")
                 return False
 
+            # Normalize to timezone-aware UTC so arithmetic with DB columns doesn't throw.
+            from datetime import timezone as _tz
+            if timestamp.tzinfo is None:
+                timestamp = timestamp.replace(tzinfo=_tz.utc)
+
+            def _to_utc_aware(dt):
+                if dt is None:
+                    return None
+                return dt if dt.tzinfo is not None else dt.replace(tzinfo=_tz.utc)
+
             attempt.status = status
 
             # Update specific timestamps based on status
@@ -150,12 +161,12 @@ class RepAnalyticsService:
                 attempt.answered_at = timestamp
                 # Calculate ring time
                 if attempt.ringing_at:
-                    attempt.ring_time = int((timestamp - attempt.ringing_at).total_seconds())
+                    attempt.ring_time = int((timestamp - _to_utc_aware(attempt.ringing_at)).total_seconds())
             elif status == 'transferred':
                 attempt.transferred_at = timestamp
                 # Calculate wait time
                 if attempt.answered_at:
-                    attempt.wait_time = int((timestamp - attempt.answered_at).total_seconds())
+                    attempt.wait_time = int((timestamp - _to_utc_aware(attempt.answered_at)).total_seconds())
 
             db.commit()
 
@@ -213,21 +224,36 @@ class RepAnalyticsService:
                 logger.warning(f"Call attempt not found: {call_sid}")
                 return False
 
+            # Normalize ended_at to timezone-aware UTC so arithmetic with DB
+            # columns (which come back as tz-aware) doesn't blow up with
+            # "can't subtract offset-naive and offset-aware datetimes".
+            from datetime import timezone as _tz
+            if ended_at.tzinfo is None:
+                ended_at = ended_at.replace(tzinfo=_tz.utc)
+
             attempt.status = 'completed'
             attempt.outcome = outcome
             attempt.ended_at = ended_at
             attempt.total_duration = total_duration
             attempt.transfer_success = transfer_success
 
+            def _to_utc_aware(dt):
+                if dt is None:
+                    return None
+                return dt if dt.tzinfo is not None else dt.replace(tzinfo=_tz.utc)
+
             # ⏱️ Calculate talk time (from transfer/rep answer to call end)
             # This is the actual conversation time with the rep
             if attempt.transferred_at and not attempt.talk_time:
-                attempt.talk_time = int((ended_at - attempt.transferred_at).total_seconds())
+                transferred_aware = _to_utc_aware(attempt.transferred_at)
+                attempt.talk_time = int((ended_at - transferred_aware).total_seconds())
                 logger.info(f"[TIMING] Call {attempt.call_sid} talk_time: {attempt.talk_time}s (from transfer to end)")
 
             # Calculate wait time if not already set (time from call start to transfer)
             if attempt.started_at and attempt.transferred_at and not attempt.wait_time:
-                attempt.wait_time = int((attempt.transferred_at - attempt.started_at).total_seconds())
+                started_aware = _to_utc_aware(attempt.started_at)
+                transferred_aware = _to_utc_aware(attempt.transferred_at)
+                attempt.wait_time = int((transferred_aware - started_aware).total_seconds())
                 logger.info(f"[TIMING] Call {attempt.call_sid} wait_time: {attempt.wait_time}s (from start to transfer)")
 
             db.commit()
@@ -365,8 +391,9 @@ class RepAnalyticsService:
             stat_date = call_attempt.started_at.date() if call_attempt.started_at else date.today()
 
             # Determine call outcome counters
-            calls_answered = 1 if call_attempt.outcome in ['transferred', 'completed', 'answered'] else 0
-            calls_transferred = 1 if call_attempt.outcome == 'transferred' else 0
+            calls_answered = 1 if call_attempt.outcome in ANSWERED_OUTCOMES else 0
+            calls_transferred = 1 if call_attempt.outcome in TRANSFERRED_OUTCOMES else 0
+            calls_completed = 1 if call_attempt.outcome == 'completed' else 0
             no_answers = 1 if call_attempt.outcome == 'no_answer' else 0
             busy_signals = 1 if call_attempt.outcome == 'busy' else 0
             voicemails = 1 if call_attempt.outcome == 'voicemail' else 0
@@ -378,6 +405,7 @@ class RepAnalyticsService:
                 'total_calls': RepDailyStatsDB.total_calls + 1,
                 'calls_answered': RepDailyStatsDB.calls_answered + calls_answered,
                 'calls_transferred': RepDailyStatsDB.calls_transferred + calls_transferred,
+                'calls_completed': RepDailyStatsDB.calls_completed + calls_completed,
                 'no_answers': RepDailyStatsDB.no_answers + no_answers,
                 'busy_signals': RepDailyStatsDB.busy_signals + busy_signals,
                 'voicemails': RepDailyStatsDB.voicemails + voicemails,
@@ -407,7 +435,7 @@ class RepAnalyticsService:
                     total_calls=1,
                     calls_answered=calls_answered,
                     calls_transferred=calls_transferred,
-                    calls_completed=1 if call_attempt.outcome == 'transferred' else 0,
+                    calls_completed=calls_completed,
                     no_answers=no_answers,
                     busy_signals=busy_signals,
                     voicemails=voicemails,

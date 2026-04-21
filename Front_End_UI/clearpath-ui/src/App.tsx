@@ -48,7 +48,6 @@ import { CTMDashboard } from './pages/CTMDashboard'
 import { CTMAgentProfile } from './pages/CTMAgentProfile'
 import { SynthReport } from './pages/SynthReport'
 import { CtmPhoneWidget } from './components/CtmPhoneWidget'
-import { TwilioDeviceWidget } from './components/TwilioDeviceWidget'
 import { TwilioDeviceProvider } from './contexts/TwilioDeviceContext'
 import { HelpWidget } from './components/saas/HelpWidget'
 import { MLVersioning } from './pages/MLVersioning'
@@ -72,6 +71,7 @@ import { SaaSUsageDashboard } from './pages/saas/SaaSUsageDashboard'
 import { SaaSUnifiedSettings } from './pages/saas/SaaSUnifiedSettings'
 import { SaaSHelpCenter } from './pages/saas/SaaSHelpCenter'
 import { SaaSVerifyEmail } from './pages/saas/SaaSVerifyEmail'
+import { SSOCallback } from './pages/saas/SSOCallback'
 import { PrivacyPolicy } from './pages/PrivacyPolicy'
 import { CookiePolicy } from './pages/CookiePolicy'
 import { CookieConsentBanner } from './components/CookieConsentBanner'
@@ -86,7 +86,8 @@ const PhoneWidgetGlobal = () => {
   if (!authApi.isRep() && !authApi.isRepAdmin() && !authApi.isAdmin()) return null
 
   if (DIALER_MODE === 'standalone') {
-    return <TwilioDeviceWidget />
+    // Standalone mode uses the in-page call panel in AutoDialer.tsx instead
+    return null
   }
   return <CtmPhoneWidget />
 }
@@ -128,7 +129,6 @@ const MediaGeneratorGuard = ({ children }: { children: React.ReactNode }) => {
 function App() {
   return (
     <ErrorBoundary>
-      <TwilioDeviceProvider>
       <ToastProvider>
         <BrowserRouter>
           <Routes>
@@ -194,8 +194,14 @@ function App() {
         {/* B.E.N. - accessible to reps (but still requires auth) */}
         <Route path="/ben" element={<ProtectedRoute><MediaGeneratorGuard><BEN /></MediaGeneratorGuard></ProtectedRoute>} />
 
-        {/* Auto-Dialer - accessible to reps (but still requires auth) */}
-        <Route path="/auto-dialer" element={<ProtectedRoute><MediaGeneratorGuard><AutoDialer /></MediaGeneratorGuard></ProtectedRoute>} />
+        {/* Auto-Dialer - accessible to reps (but still requires auth).
+            TwilioDeviceProvider is scoped here (not at App root) so only this
+            route registers a Twilio Voice Device. Registering globally meant
+            every tab of the app (BEN, CRM, etc.) registered a Device under
+            the same `rep_{id}` identity — incoming calls could be silently
+            auto-accepted by a non-dialer tab, bridging the rep's mic into a
+            voicemail with no UI to hang up. Scoping to this route fixes it. */}
+        <Route path="/auto-dialer" element={<ProtectedRoute><MediaGeneratorGuard><TwilioDeviceProvider><AutoDialer /></TwilioDeviceProvider></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* Live Call Coach - real-time AI coaching during CTM calls */}
         <Route path="/live-coach" element={<ProtectedRoute><MediaGeneratorGuard><LiveCallCoach /></MediaGeneratorGuard></ProtectedRoute>} />
@@ -223,6 +229,8 @@ function App() {
 
         {/* SaaS Platform routes */}
         <Route path="/saas/register" element={<SaaSRegister />} />
+        {/* SSO callback — receives tokens from IdP redirect */}
+        <Route path="/sso/callback" element={<SSOCallback />} />
         {/* Redirect /saas/login to unified login - all users login the same way */}
         <Route path="/saas/login" element={<Navigate to="/login" replace />} />
         <Route path="/saas/dashboard" element={<SaaSProtectedRoute><SaaSDashboard /></SaaSProtectedRoute>} />
@@ -280,7 +288,6 @@ function App() {
           <CookieConsentBanner />
         </BrowserRouter>
       </ToastProvider>
-      </TwilioDeviceProvider>
     </ErrorBoundary>
   )
 }
