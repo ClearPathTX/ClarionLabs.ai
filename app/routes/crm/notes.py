@@ -19,9 +19,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc
 from sqlalchemy.orm import Session, joinedload
 
-from .helpers import get_user_or_api_key, get_org_id_for_user
+from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, get_contact_or_403
 from app.db.session import get_db
-from app.models.sqlalchemy_models import User, CRMEnhancement, CRMLeadNote, OrganizationMember
+from app.db.crm_session import get_crm_db
+from app.models.crm_models import CRMLead, CRMContact, CRMNote
+from app.models.sqlalchemy_models import User, OrganizationMember
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE, ACTION_VIEW
 
 
@@ -47,7 +49,8 @@ class NoteUpdate(BaseModel):
 
 class NoteResponse(BaseModel):
     id: str
-    lead_id: int
+    lead_id: Optional[int] = None
+    contact_id: Optional[str] = None
     user_id: Optional[int]
     user_name: Optional[str] = None
     user_email: Optional[str] = None
@@ -82,40 +85,35 @@ async def get_lead_notes(
     pinned_only: bool = Query(False, description="Show only pinned notes"),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
-    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Get notes for a lead, ordered newest first. Includes threaded replies."""
-    org_id = get_org_id_for_user(user, db)
-
-    # Verify lead exists and belongs to org
-    lead = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id).first()
-    if not lead:
-        raise HTTPException(status_code=404, detail="Lead not found")
-    if org_id and lead.organization_id != org_id:
-        raise HTTPException(status_code=403, detail="Access denied")
+    org_id = get_org_id_for_user(user, app_db)
+    lead = get_lead_or_403(lead_id, org_id, db)
 
     # Query top-level notes (no parent)
-    query = db.query(CRMLeadNote).filter(
-        CRMLeadNote.lead_id == lead_id,
-        CRMLeadNote.parent_note_id.is_(None),
+    query = db.query(CRMNote).filter(
+        CRMNote.lead_id == lead_id,
+        CRMNote.parent_note_id.is_(None),
     )
 
     if org_id:
-        query = query.filter(CRMLeadNote.organization_id == org_id)
+        query = query.filter(CRMNote.organization_id == org_id)
 
     if note_type:
-        query = query.filter(CRMLeadNote.note_type == note_type)
+        query = query.filter(CRMNote.note_type == note_type)
 
     if pinned_only:
-        query = query.filter(CRMLeadNote.is_pinned == True)
+        query = query.filter(CRMNote.is_pinned == True)
 
     total = query.count()
 
     # Pinned first, then newest
     notes = (
         query
-        .order_by(CRMLeadNote.is_pinned.desc(), CRMLeadNote.created_at.desc())
+        .order_by(CRMNote.is_pinned.desc(), CRMNote.created_at.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)
         .all()
@@ -126,9 +124,9 @@ async def get_lead_notes(
     replies = []
     if note_ids:
         replies = (
-            db.query(CRMLeadNote)
-            .filter(CRMLeadNote.parent_note_id.in_(note_ids))
-            .order_by(CRMLeadNote.created_at.asc())
+            db.query(CRMNote)
+            .filter(CRMNote.parent_note_id.in_(note_ids))
+            .order_by(CRMNote.created_at.asc())
             .all()
         )
 
@@ -136,7 +134,7 @@ async def get_lead_notes(
     for r in replies:
         replies_by_parent.setdefault(r.parent_note_id, []).append(r)
 
-    def _to_response(note: CRMLeadNote, note_replies: list = None) -> NoteResponse:
+    def _to_response(note: CRMNote, note_replies: list = None) -> NoteResponse:
         user_obj = note.user
         return NoteResponse(
             id=note.id,
@@ -171,22 +169,17 @@ async def create_lead_note(
     request: Request,
     lead_id: int = Path(..., description="Lead ID"),
     note_data: NoteCreate = ...,
-    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Add a note to a lead."""
-    org_id = get_org_id_for_user(user, db)
-
-    # Verify lead
-    lead = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id).first()
-    if not lead:
-        raise HTTPException(status_code=404, detail="Lead not found")
-    if org_id and lead.organization_id != org_id:
-        raise HTTPException(status_code=403, detail="Access denied")
+    org_id = get_org_id_for_user(user, app_db)
+    lead = get_lead_or_403(lead_id, org_id, db)
 
     # Validate parent note if replying
     if note_data.parent_note_id:
-        parent = db.query(CRMLeadNote).filter(CRMLeadNote.id == note_data.parent_note_id).first()
+        parent = db.query(CRMNote).filter(CRMNote.id == note_data.parent_note_id).first()
         if not parent or parent.lead_id != lead_id:
             raise HTTPException(status_code=400, detail="Invalid parent note")
 
@@ -195,7 +188,7 @@ async def create_lead_note(
     if note_data.note_type not in allowed_types:
         note_data.note_type = "comment"
 
-    note = CRMLeadNote(
+    note = CRMNote(
         id=str(uuid.uuid4()),
         organization_id=lead.organization_id,
         lead_id=lead_id,
@@ -247,15 +240,16 @@ async def update_lead_note(
     lead_id: int = Path(...),
     note_id: str = Path(...),
     note_data: NoteUpdate = ...,
-    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Edit a note. Users can only edit their own notes (unless admin)."""
-    org_id = get_org_id_for_user(user, db)
+    org_id = get_org_id_for_user(user, app_db)
 
-    note = db.query(CRMLeadNote).filter(
-        CRMLeadNote.id == note_id,
-        CRMLeadNote.lead_id == lead_id,
+    note = db.query(CRMNote).filter(
+        CRMNote.id == note_id,
+        CRMNote.lead_id == lead_id,
     ).first()
 
     if not note:
@@ -299,15 +293,16 @@ async def delete_lead_note(
     request: Request,
     lead_id: int = Path(...),
     note_id: str = Path(...),
-    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Delete a note. Users can only delete their own notes (unless admin)."""
-    org_id = get_org_id_for_user(user, db)
+    org_id = get_org_id_for_user(user, app_db)
 
-    note = db.query(CRMLeadNote).filter(
-        CRMLeadNote.id == note_id,
-        CRMLeadNote.lead_id == lead_id,
+    note = db.query(CRMNote).filter(
+        CRMNote.id == note_id,
+        CRMNote.lead_id == lead_id,
     ).first()
 
     if not note:
@@ -323,6 +318,140 @@ async def delete_lead_note(
 
     db.delete(note)
     db.commit()
+
+
+# =============================================================================
+# CONTACT-SCOPED NOTE ENDPOINTS
+# =============================================================================
+
+def _note_to_response(note: CRMNote, note_replies: list = None) -> NoteResponse:
+    """Convert a CRMNote to a NoteResponse."""
+    user_obj = note.user
+    return NoteResponse(
+        id=note.id,
+        lead_id=note.lead_id,
+        contact_id=note.contact_id,
+        user_id=note.user_id,
+        user_name=f"{getattr(user_obj, 'first_name', '') or ''} {getattr(user_obj, 'last_name', '') or ''}".strip() or getattr(user_obj, 'email', None) if user_obj else None,
+        user_email=getattr(user_obj, 'email', None) if user_obj else None,
+        content=note.content,
+        note_type=note.note_type,
+        is_pinned=note.is_pinned or False,
+        parent_note_id=note.parent_note_id,
+        metadata_json=note.metadata_json,
+        created_at=note.created_at,
+        updated_at=note.updated_at,
+        replies=[_note_to_response(r) for r in (note_replies or [])],
+    )
+
+
+@router.get("/contacts/{contact_id}/notes", response_model=NotesListResponse)
+async def get_contact_notes(
+    request: Request,
+    contact_id: str = Path(..., description="Contact ID"),
+    note_type: Optional[str] = Query(None),
+    pinned_only: bool = Query(False),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Get notes for a nurture contact."""
+    org_id = get_org_id_for_user(user, app_db)
+    get_contact_or_403(contact_id, org_id, db)
+
+    query = db.query(CRMNote).filter(
+        CRMNote.contact_id == contact_id,
+        CRMNote.parent_note_id.is_(None),
+    )
+
+    if org_id:
+        query = query.filter(CRMNote.organization_id == org_id)
+    if note_type:
+        query = query.filter(CRMNote.note_type == note_type)
+    if pinned_only:
+        query = query.filter(CRMNote.is_pinned == True)
+
+    total = query.count()
+
+    notes = (
+        query
+        .order_by(CRMNote.is_pinned.desc(), CRMNote.created_at.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+        .all()
+    )
+
+    # Load replies
+    note_ids = [n.id for n in notes]
+    replies = []
+    if note_ids:
+        replies = (
+            db.query(CRMNote)
+            .filter(CRMNote.parent_note_id.in_(note_ids))
+            .order_by(CRMNote.created_at.asc())
+            .all()
+        )
+    replies_by_parent = {}
+    for r in replies:
+        replies_by_parent.setdefault(r.parent_note_id, []).append(r)
+
+    result = [_note_to_response(n, replies_by_parent.get(n.id, [])) for n in notes]
+
+    return NotesListResponse(notes=result, total=total, has_more=(page * page_size) < total)
+
+
+@router.post("/contacts/{contact_id}/notes", response_model=NoteResponse, status_code=201)
+async def create_contact_note(
+    request: Request,
+    contact_id: str = Path(...),
+    note_data: NoteCreate = ...,
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Add a note to a nurture contact."""
+    org_id = get_org_id_for_user(user, app_db)
+    contact = get_contact_or_403(contact_id, org_id, db)
+
+    # Validate parent note if replying
+    if note_data.parent_note_id:
+        parent = db.query(CRMNote).filter(CRMNote.id == note_data.parent_note_id).first()
+        if not parent or parent.contact_id != contact_id:
+            raise HTTPException(status_code=400, detail="Invalid parent note")
+
+    allowed_types = {"comment", "call_note", "follow_up"}
+    if note_data.note_type not in allowed_types:
+        note_data.note_type = "comment"
+
+    note = CRMNote(
+        id=str(uuid.uuid4()),
+        organization_id=contact.organization_id,
+        contact_id=contact_id,
+        user_id=user.id if user else None,
+        content=note_data.content,
+        note_type=note_data.note_type,
+        is_pinned=note_data.is_pinned,
+        parent_note_id=note_data.parent_note_id,
+        metadata_json=note_data.metadata_json,
+    )
+
+    db.add(note)
+
+    # Update contact activity
+    contact.last_activity_at = datetime.utcnow()
+    contact.activity_count = (contact.activity_count or 0) + 1
+
+    db.commit()
+    db.refresh(note)
+
+    log_audit(db, org_id, user.id if user else None,
+              ACTION_CREATE, "contact_note", resource_id=note.id,
+              ip_address=get_client_ip(request),
+              changes={"contact_id": contact_id, "note_type": note_data.note_type})
+
+    return _note_to_response(note)
 
 
 # =============================================================================
@@ -343,23 +472,24 @@ class TeamMemberResponse(BaseModel):
 @router.get("/team", response_model=List[TeamMemberResponse])
 async def get_team_members(
     request: Request,
-    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Get organization team members for lead assignment dropdown."""
-    org_id = get_org_id_for_user(user, db)
+    org_id = get_org_id_for_user(user, app_db)
     if not org_id:
         return []
 
     members = (
-        db.query(OrganizationMember)
+        app_db.query(OrganizationMember)
         .filter(OrganizationMember.organization_id == org_id)
         .all()
     )
 
     result = []
     for m in members:
-        u = db.query(User).filter(User.id == m.user_id).first()
+        u = app_db.query(User).filter(User.id == m.user_id).first()
         if u and u.is_active:
             result.append(TeamMemberResponse(
                 user_id=u.id,

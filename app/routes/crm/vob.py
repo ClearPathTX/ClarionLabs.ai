@@ -15,10 +15,11 @@ from sqlalchemy.orm import Session
 
 from .helpers import get_user_or_api_key, get_org_id_for_user
 from .schemas import BenEligibilityData, RunVobCheckRequest, RunVobCheckResponse
-from app.db.session import get_db
+from app.db.session import get_db  # BenPatient etc. stay in clarion_postgres
+from app.db.crm_session import get_crm_db
+from app.models.crm_models import CRMLead
 from app.models.sqlalchemy_models import (
     User,
-    CRMEnhancement,
     BenPatient,
     BenInsurancePolicy,
     BenEligibilityCheck,
@@ -34,7 +35,8 @@ router = APIRouter(tags=["CRM - VOB Integration"])
 @router.get("/leads/{lead_id}/ben-eligibility", response_model=BenEligibilityData)
 async def get_lead_ben_eligibility(
     lead_id: int = Path(..., description="Lead database ID"),
-    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -55,12 +57,12 @@ async def get_lead_ben_eligibility(
         HTTPException 500: If there's an error fetching eligibility data
     """
     try:
-        org_id = get_org_id_for_user(user, db)
+        org_id = get_org_id_for_user(user, app_db)
 
         # Get the lead
-        query = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id)
+        query = db.query(CRMLead).filter(CRMLead.id == lead_id)
         if org_id:
-            query = query.filter(CRMEnhancement.organization_id == org_id)
+            query = query.filter(CRMLead.organization_id == org_id)
         lead = query.first()
 
         if not lead:
@@ -157,7 +159,8 @@ async def get_lead_ben_eligibility(
 async def run_vob_check_from_lead(
     lead_id: int = Path(..., description="Lead database ID"),
     request: RunVobCheckRequest = ...,
-    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -186,12 +189,12 @@ async def run_vob_check_from_lead(
     from app.services.stedi_service import stedi_service
 
     try:
-        org_id = get_org_id_for_user(user, db)
+        org_id = get_org_id_for_user(user, app_db)
 
         # Get the lead
-        query = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id)
+        query = db.query(CRMLead).filter(CRMLead.id == lead_id)
         if org_id:
-            query = query.filter(CRMEnhancement.organization_id == org_id)
+            query = query.filter(CRMLead.organization_id == org_id)
         lead = query.first()
         if not lead:
             raise HTTPException(status_code=404, detail="Lead not found")

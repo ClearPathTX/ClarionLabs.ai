@@ -334,7 +334,7 @@ export const MetaLeadDetail = () => {
           <AlertCircle className="w-12 h-12 text-red-400 mx-auto mb-4" />
           <p className="text-red-400 mb-4">{error || 'Lead not found'}</p>
           <button
-            onClick={() => navigate(crmBase)}
+            onClick={() => navigate(`${crmBase}/leads`)}
             className="px-4 py-2 bg-purple-500/20 text-purple-400 rounded-xl border border-purple-500/30 hover:bg-purple-500/30 transition-colors"
           >
             Back to CRM
@@ -410,7 +410,7 @@ export const MetaLeadDetail = () => {
 
           <div className="flex items-center gap-2">
             <button
-              onClick={() => navigate(crmBase)}
+              onClick={() => navigate(`${crmBase}/leads`)}
               className="flex items-center gap-2 px-3 py-2 bg-navy-700/50 hover:bg-navy-600/50 text-gray-300 rounded-lg transition-colors border border-navy-600/50"
             >
               <span className="text-sm font-medium">Back to Leads</span>

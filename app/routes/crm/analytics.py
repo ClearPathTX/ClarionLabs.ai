@@ -27,9 +27,22 @@ from .schemas import (
     GeographicAnalytics,
     StateAnalytics,
     CityAnalytics,
+    ConversionTimeseries,
+    ConversionTimeseriesPoint,
+    LeadGeographicAnalytics,
+    LeadGeographicState,
+    ActivitySummary,
+    ActivityTimeseries,
+    ActivityTimeseriesPoint,
+    TeamPerformance,
+    TeamMemberPerformance,
+    StageTransitions,
+    StageTransitionSummary,
 )
-from app.db.session import get_db
-from app.models.sqlalchemy_models import User, CRMEnhancement, CallLevelData, CampaignPerformance
+from app.db.session import get_db  # CallLevelData, CampaignPerformance stay in clarion_postgres
+from app.db.crm_session import get_crm_db
+from app.models.crm_models import CRMLead, CRMNote, CRMTask, CRMLeadStageTransition
+from app.models.sqlalchemy_models import User, CallLevelData, CampaignPerformance
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 
@@ -44,46 +57,41 @@ async def get_crm_analytics(
     request: Request,
     date_from: Optional[datetime] = Query(None, description="Filter from date"),
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
-    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
     Get CRM overview analytics.
 
-    Performance note: this endpoint previously ran 6 separate COUNT / GROUP BY
-    queries against crm_enhancement. For large orgs (1.8M+ rows) that hammered
-    the DB — the 2026-04-20 load test measured p50 8.6s and RDS CPU 88%.
-    Collapsed to 3 round trips (1 aggregate + 2 GROUP BYs). The aggregate uses
-    FILTER clauses so each metric is a single scan-with-predicate instead of
-    a separate scan per metric. Expected 5-10× speedup at the same row volume.
+    Performance note: this endpoint previously ran 6+ separate COUNT / GROUP BY
+    queries. For large orgs (1.8M+ rows) that hammered the DB — the 2026-04-20
+    load test measured p50 8.6s and RDS CPU 88%. Collapsed to 4 round trips
+    (1 scalar aggregate + 3 GROUP BYs). The aggregate uses COUNT(CASE WHEN ...)
+    so each metric is a single scan-with-predicate instead of a separate scan
+    per metric. Expected 5-10× speedup at the same row volume.
     """
     try:
-        org_id = get_org_id_for_user(user, db)
+        org_id = get_org_id_for_user(user, app_db)
 
-        # Build the org + date filter once; reused across all three queries so
-        # each one is a single predicate-pushdown pass over ix_crm_org_lead_created.
+        # Build the org + date filter once; reused across all queries so
+        # each one is a single predicate-pushdown pass over the created-at index.
         seven_days_ago = datetime.now() - timedelta(days=7)
         base_filters = []
         if org_id:
-            base_filters.append(CRMEnhancement.organization_id == org_id)
+            base_filters.append(CRMLead.organization_id == org_id)
         if date_from:
-            base_filters.append(CRMEnhancement.lead_created_at >= date_from)
+            base_filters.append(CRMLead.lead_created_at >= date_from)
         if date_to:
-            base_filters.append(CRMEnhancement.lead_created_at <= date_to)
+            base_filters.append(CRMLead.lead_created_at <= date_to)
 
         # Query 1 — aggregate all scalar counts in a single row.
-        # Each COUNT(CASE WHEN ...) shares the same scan of crm_enhancement.
+        # Each COUNT(CASE WHEN ...) shares the same scan of crm_leads.
         agg = db.query(
-            func.count(CRMEnhancement.id).label("total"),
-            func.count(
-                case((CRMEnhancement.vob_verified == True, 1))
-            ).label("vob_verified"),
-            func.count(
-                case((CRMEnhancement.admitted == True, 1))
-            ).label("admitted"),
-            func.count(
-                case((CRMEnhancement.lead_created_at >= seven_days_ago, 1))
-            ).label("recent"),
+            func.count(CRMLead.id).label("total"),
+            func.count(case((CRMLead.vob_verified == True, 1))).label("vob_verified"),
+            func.count(case((CRMLead.admitted == True, 1))).label("admitted"),
+            func.count(case((CRMLead.lead_created_at >= seven_days_ago, 1))).label("recent"),
         )
         if base_filters:
             agg = agg.filter(and_(*base_filters))
@@ -95,28 +103,44 @@ async def get_crm_analytics(
 
         # Query 2 — status histogram (can't collapse; GROUP BY produces N rows)
         status_query = db.query(
-            CRMEnhancement.status,
-            func.count(CRMEnhancement.id)
+            CRMLead.status,
+            func.count(CRMLead.id)
         )
         if base_filters:
             status_query = status_query.filter(and_(*base_filters))
         leads_by_status = {
             status: count
-            for status, count in status_query.group_by(CRMEnhancement.status).all()
+            for status, count in status_query.group_by(CRMLead.status).all()
             if status
         }
 
         # Query 3 — source histogram
         source_query = db.query(
-            CRMEnhancement.lead_source,
-            func.count(CRMEnhancement.id)
+            CRMLead.lead_source,
+            func.count(CRMLead.id)
         )
         if base_filters:
             source_query = source_query.filter(and_(*base_filters))
         leads_by_source = {
             source: count
-            for source, count in source_query.group_by(CRMEnhancement.lead_source).all()
+            for source, count in source_query.group_by(CRMLead.lead_source).all()
             if source
+        }
+
+        # Query 4 — VOB status histogram
+        vob_status_query = db.query(
+            CRMLead.vob_status,
+            func.count(CRMLead.id)
+        ).filter(
+            CRMLead.vob_status.isnot(None),
+            CRMLead.vob_status != '',
+        )
+        if base_filters:
+            vob_status_query = vob_status_query.filter(and_(*base_filters))
+        vob_by_status = {
+            status: count
+            for status, count in vob_status_query.group_by(CRMLead.vob_status).all()
+            if status
         }
 
         # Calculate rates (as decimals 0.0-1.0, not percentages)
@@ -133,7 +157,8 @@ async def get_crm_analytics(
             conversion_rate=round(conversion_rate, 2),
             leads_by_status=leads_by_status,
             leads_by_source=leads_by_source,
-            recent_activity_count=recent_activity_count
+            recent_activity_count=recent_activity_count,
+            vob_by_status=vob_by_status,
         )
 
     except Exception as e:
@@ -145,31 +170,32 @@ async def get_crm_analytics(
 async def get_conversion_funnel(
     date_from: Optional[datetime] = Query(None, description="Filter from date"),
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
-    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
     Get conversion funnel data
     """
     try:
-        org_id = get_org_id_for_user(user, db)
+        org_id = get_org_id_for_user(user, app_db)
 
-        query = db.query(CRMEnhancement)
+        query = db.query(CRMLead)
 
         if org_id:
-            query = query.filter(CRMEnhancement.organization_id == org_id)
+            query = query.filter(CRMLead.organization_id == org_id)
 
         if date_from:
-            query = query.filter(CRMEnhancement.lead_created_at >= date_from)
+            query = query.filter(CRMLead.lead_created_at >= date_from)
         if date_to:
-            query = query.filter(CRMEnhancement.lead_created_at <= date_to)
+            query = query.filter(CRMLead.lead_created_at <= date_to)
 
         total_leads = query.count()
 
         # For now, use status to determine contacted
-        contacted = query.filter(CRMEnhancement.status != "New Lead").count()
-        vob_verified = query.filter(CRMEnhancement.vob_verified == True).count()
-        admitted = query.filter(CRMEnhancement.admitted == True).count()
+        contacted = query.filter(CRMLead.status != "New Lead").count()
+        vob_verified = query.filter(CRMLead.vob_verified == True).count()
+        admitted = query.filter(CRMLead.admitted == True).count()
 
         # Calculate conversion rates
         conversion_rates = {
@@ -198,14 +224,15 @@ async def get_campaign_performance(
     date_from: Optional[datetime] = Query(None, description="Filter from date"),
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
     campaign_ids: Optional[str] = Query(None, description="Comma-separated campaign IDs"),
-    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
     Get all campaign performance metrics from campaign_performance table
     """
     try:
-        org_id = get_org_id_for_user(user, db)
+        org_id = get_org_id_for_user(user, app_db)
 
         # Calculate date range
         if days:
@@ -290,20 +317,21 @@ async def get_campaign_performance(
 
 @router.get("/filters/statuses", response_model=List[str])
 async def get_lead_statuses(
-    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
     Get list of unique lead statuses for filtering
     """
     try:
-        org_id = get_org_id_for_user(user, db)
+        org_id = get_org_id_for_user(user, app_db)
 
-        query = db.query(distinct(CRMEnhancement.status)).filter(
-            CRMEnhancement.status.isnot(None)
+        query = db.query(distinct(CRMLead.status)).filter(
+            CRMLead.status.isnot(None)
         )
         if org_id:
-            query = query.filter(CRMEnhancement.organization_id == org_id)
+            query = query.filter(CRMLead.organization_id == org_id)
         statuses = query.all()
 
         return [status[0] for status in statuses if status[0]]
@@ -315,20 +343,21 @@ async def get_lead_statuses(
 
 @router.get("/filters/sources", response_model=List[str])
 async def get_lead_sources(
-    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
     Get list of unique lead sources for filtering
     """
     try:
-        org_id = get_org_id_for_user(user, db)
+        org_id = get_org_id_for_user(user, app_db)
 
-        query = db.query(distinct(CRMEnhancement.lead_source)).filter(
-            CRMEnhancement.lead_source.isnot(None)
+        query = db.query(distinct(CRMLead.lead_source)).filter(
+            CRMLead.lead_source.isnot(None)
         )
         if org_id:
-            query = query.filter(CRMEnhancement.organization_id == org_id)
+            query = query.filter(CRMLead.organization_id == org_id)
         sources = query.all()
 
         return [source[0] for source in sources if source[0]]
@@ -340,16 +369,17 @@ async def get_lead_sources(
 
 @router.get("/filters/call-outcomes", response_model=List[str])
 async def get_call_outcomes(
-    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
     Get list of unique call outcomes for filtering
     """
     try:
-        org_id = get_org_id_for_user(user, db)
+        org_id = get_org_id_for_user(user, app_db)
 
-        query = db.query(distinct(CallLevelData.call_outcome)).filter(
+        query = app_db.query(distinct(CallLevelData.call_outcome)).filter(
             CallLevelData.call_outcome.isnot(None)
         )
         if org_id:
@@ -367,7 +397,8 @@ async def get_call_outcomes(
 async def get_call_analytics(
     date_from: Optional[datetime] = Query(None, description="Filter from date"),
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
-    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -377,10 +408,10 @@ async def get_call_analytics(
     - Correlation between call duration and admission rate
     """
     try:
-        org_id = get_org_id_for_user(user, db)
+        org_id = get_org_id_for_user(user, app_db)
 
         # Base query with date filters
-        base_query = db.query(CallLevelData)
+        base_query = app_db.query(CallLevelData)
         if org_id:
             base_query = base_query.filter(CallLevelData.organization_id == org_id)
         if date_from:
@@ -445,7 +476,7 @@ async def get_call_analytics(
         ]
 
         # 3. Correlation between call duration and admission rate
-        # Need to join with CRMEnhancement to get admission data
+        # Need to join with CRMLead to get admission data
         # Create duration buckets
         correlation_query = db.query(
             case(
@@ -458,12 +489,12 @@ async def get_call_analytics(
             func.avg(CallLevelData.call_duration_seconds).label('avg_duration'),
             func.sum(
                 case(
-                    (CRMEnhancement.admitted == True, 1),
+                    (CRMLead.admitted == True, 1),
                     else_=0
                 )
             ).label('admitted_count')
         ).join(
-            CRMEnhancement, CallLevelData.gclid == CRMEnhancement.gclid, isouter=True
+            CRMLead, CallLevelData.gclid == CRMLead.gclid, isouter=True
         ).filter(
             CallLevelData.call_duration_seconds.isnot(None),
             CallLevelData.call_duration_seconds > 0
@@ -504,7 +535,8 @@ async def get_call_analytics(
 async def get_geographic_analytics(
     date_from: Optional[datetime] = Query(None, description="Filter from date"),
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
-    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -527,10 +559,10 @@ async def get_geographic_analytics(
             'DC': 'District of Columbia', 'PR': 'Puerto Rico'
         }
 
-        org_id = get_org_id_for_user(user, db)
+        org_id = get_org_id_for_user(user, app_db)
 
         # Base query with date filters
-        base_query = db.query(CallLevelData)
+        base_query = app_db.query(CallLevelData)
         if org_id:
             base_query = base_query.filter(CallLevelData.organization_id == org_id)
         if date_from:
@@ -566,15 +598,15 @@ async def get_geographic_analytics(
         state_lead_data_query = (
             db.query(
                 CallLevelData.state,
-                func.count(distinct(CRMEnhancement.id)).label('total_leads'),
+                func.count(distinct(CRMLead.id)).label('total_leads'),
                 func.sum(
                     case(
-                        (CRMEnhancement.admitted == True, 1),
+                        (CRMLead.admitted == True, 1),
                         else_=0
                     )
                 ).label('admitted_count')
             )
-            .join(CRMEnhancement, CallLevelData.gclid == CRMEnhancement.gclid)
+            .join(CRMLead, CallLevelData.gclid == CRMLead.gclid)
             .filter(CallLevelData.state.isnot(None))
         )
 
@@ -651,8 +683,8 @@ async def get_geographic_analytics(
         ]
 
         # Get total counts
-        total_states_query = db.query(func.count(distinct(CallLevelData.state))).filter(CallLevelData.state.isnot(None))
-        total_cities_query = db.query(func.count(distinct(CallLevelData.city))).filter(CallLevelData.city.isnot(None))
+        total_states_query = app_db.query(func.count(distinct(CallLevelData.state))).filter(CallLevelData.state.isnot(None))
+        total_cities_query = app_db.query(func.count(distinct(CallLevelData.city))).filter(CallLevelData.city.isnot(None))
         if org_id:
             total_states_query = total_states_query.filter(CallLevelData.organization_id == org_id)
             total_cities_query = total_cities_query.filter(CallLevelData.organization_id == org_id)
@@ -669,3 +701,411 @@ async def get_geographic_analytics(
     except Exception as e:
         logger.error(f"Error fetching geographic analytics: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error fetching geographic analytics: {str(e)}")
+
+
+# =============================================================================
+# CRM-NATIVE ANALYTICS (Dashboard & Activity Insights)
+# All queries target clarion_crm DB only — no CallLevelData / crm_enhancement.
+# =============================================================================
+
+STATE_NAMES = {
+    'AL': 'Alabama', 'AK': 'Alaska', 'AZ': 'Arizona', 'AR': 'Arkansas', 'CA': 'California',
+    'CO': 'Colorado', 'CT': 'Connecticut', 'DE': 'Delaware', 'FL': 'Florida', 'GA': 'Georgia',
+    'HI': 'Hawaii', 'ID': 'Idaho', 'IL': 'Illinois', 'IN': 'Indiana', 'IA': 'Iowa',
+    'KS': 'Kansas', 'KY': 'Kentucky', 'LA': 'Louisiana', 'ME': 'Maine', 'MD': 'Maryland',
+    'MA': 'Massachusetts', 'MI': 'Michigan', 'MN': 'Minnesota', 'MS': 'Mississippi', 'MO': 'Missouri',
+    'MT': 'Montana', 'NE': 'Nebraska', 'NV': 'Nevada', 'NH': 'New Hampshire', 'NJ': 'New Jersey',
+    'NM': 'New Mexico', 'NY': 'New York', 'NC': 'North Carolina', 'ND': 'North Dakota', 'OH': 'Ohio',
+    'OK': 'Oklahoma', 'OR': 'Oregon', 'PA': 'Pennsylvania', 'RI': 'Rhode Island', 'SC': 'South Carolina',
+    'SD': 'South Dakota', 'TN': 'Tennessee', 'TX': 'Texas', 'UT': 'Utah', 'VT': 'Vermont',
+    'VA': 'Virginia', 'WA': 'Washington', 'WV': 'West Virginia', 'WI': 'Wisconsin', 'WY': 'Wyoming',
+    'DC': 'District of Columbia', 'PR': 'Puerto Rico',
+}
+
+
+@router.get("/analytics/conversion-timeseries", response_model=ConversionTimeseries)
+async def get_conversion_timeseries(
+    date_from: Optional[datetime] = Query(None),
+    date_to: Optional[datetime] = Query(None),
+    interval: str = Query("week", regex="^(week|month)$"),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Conversion funnel metrics (total → contacted → VOB → admitted) bucketed over time."""
+    try:
+        org_id = get_org_id_for_user(user, app_db)
+
+        period_col = func.date_trunc(interval, CRMLead.lead_created_at).label("period")
+
+        query = db.query(
+            period_col,
+            func.count(CRMLead.id).label("total"),
+            func.sum(case((CRMLead.status != "new", 1), else_=0)).label("contacted"),
+            func.sum(case((CRMLead.vob_verified == True, 1), else_=0)).label("vob"),
+            func.sum(case((CRMLead.admitted == True, 1), else_=0)).label("admitted"),
+        ).filter(CRMLead.is_deleted == False)
+
+        if org_id:
+            query = query.filter(CRMLead.organization_id == org_id)
+        if date_from:
+            query = query.filter(CRMLead.lead_created_at >= date_from)
+        if date_to:
+            query = query.filter(CRMLead.lead_created_at <= date_to)
+
+        rows = query.group_by(period_col).order_by(period_col).all()
+
+        series = []
+        for row in rows:
+            total = int(row.total or 0)
+            contacted = int(row.contacted or 0)
+            vob = int(row.vob or 0)
+            admitted = int(row.admitted or 0)
+            series.append(ConversionTimeseriesPoint(
+                period=row.period.strftime("%Y-%m-%d") if row.period else "",
+                total_leads=total,
+                contacted=contacted,
+                vob_verified=vob,
+                admitted=admitted,
+                contact_rate=round(contacted / total, 3) if total else 0,
+                vob_rate=round(vob / total, 3) if total else 0,
+                admit_rate=round(admitted / total, 3) if total else 0,
+            ))
+
+        return ConversionTimeseries(interval=interval, series=series)
+
+    except Exception as e:
+        logger.error(f"Error fetching conversion timeseries: {e}")
+        raise HTTPException(status_code=500, detail="Error fetching conversion timeseries")
+
+
+@router.get("/analytics/lead-geographic", response_model=LeadGeographicAnalytics)
+async def get_lead_geographic(
+    date_from: Optional[datetime] = Query(None),
+    date_to: Optional[datetime] = Query(None),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Lead volume, VOB and admission metrics grouped by state (CRM-native)."""
+    try:
+        org_id = get_org_id_for_user(user, app_db)
+
+        query = db.query(
+            CRMLead.contact_state,
+            func.count(CRMLead.id).label("total"),
+            func.sum(case((CRMLead.vob_verified == True, 1), else_=0)).label("vob"),
+            func.sum(case((CRMLead.admitted == True, 1), else_=0)).label("admitted"),
+        ).filter(
+            CRMLead.is_deleted == False,
+            CRMLead.contact_state.isnot(None),
+            CRMLead.contact_state != "",
+        )
+
+        if org_id:
+            query = query.filter(CRMLead.organization_id == org_id)
+        if date_from:
+            query = query.filter(CRMLead.lead_created_at >= date_from)
+        if date_to:
+            query = query.filter(CRMLead.lead_created_at <= date_to)
+
+        rows = query.group_by(CRMLead.contact_state).all()
+
+        states = []
+        total_with_state = 0
+        for row in rows:
+            total = int(row.total or 0)
+            vob = int(row.vob or 0)
+            admitted = int(row.admitted or 0)
+            total_with_state += total
+            abbr = (row.contact_state or "").upper().strip()
+            states.append(LeadGeographicState(
+                state=abbr,
+                state_name=STATE_NAMES.get(abbr, abbr),
+                total_leads=total,
+                vob_count=vob,
+                admitted_count=admitted,
+                vob_rate=round(vob / total, 3) if total else 0,
+                admission_rate=round(admitted / total, 3) if total else 0,
+            ))
+
+        states.sort(key=lambda s: s.total_leads, reverse=True)
+
+        return LeadGeographicAnalytics(
+            states=states,
+            total_states=len(states),
+            total_leads_with_state=total_with_state,
+        )
+
+    except Exception as e:
+        logger.error(f"Error fetching lead geographic analytics: {e}")
+        raise HTTPException(status_code=500, detail="Error fetching lead geographic analytics")
+
+
+@router.get("/analytics/activity-summary", response_model=ActivitySummary)
+async def get_activity_summary(
+    date_from: Optional[datetime] = Query(None),
+    date_to: Optional[datetime] = Query(None),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Summary of CRM note and task activity for a date range."""
+    try:
+        org_id = get_org_id_for_user(user, app_db)
+
+        # Notes by type
+        note_query = db.query(
+            CRMNote.note_type,
+            func.count(CRMNote.id).label("cnt"),
+        ).filter(CRMNote.note_type.isnot(None))
+        if org_id:
+            note_query = note_query.filter(CRMNote.organization_id == org_id)
+        if date_from:
+            note_query = note_query.filter(CRMNote.created_at >= date_from)
+        if date_to:
+            note_query = note_query.filter(CRMNote.created_at <= date_to)
+        note_rows = note_query.group_by(CRMNote.note_type).all()
+
+        notes_by_type = {row.note_type: row.cnt for row in note_rows}
+        total_notes = sum(notes_by_type.values())
+
+        # Tasks by status
+        task_query = db.query(
+            CRMTask.status,
+            func.count(CRMTask.id).label("cnt"),
+        ).filter(CRMTask.is_deleted == False)
+        if org_id:
+            task_query = task_query.filter(CRMTask.organization_id == org_id)
+        if date_from:
+            task_query = task_query.filter(CRMTask.created_at >= date_from)
+        if date_to:
+            task_query = task_query.filter(CRMTask.created_at <= date_to)
+        task_rows = task_query.group_by(CRMTask.status).all()
+
+        tasks_by_status = {row.status: row.cnt for row in task_rows}
+        total_tasks = sum(tasks_by_status.values())
+        completed = tasks_by_status.get("done", 0)
+
+        return ActivitySummary(
+            total_notes=total_notes,
+            notes_by_type=notes_by_type,
+            total_tasks_created=total_tasks,
+            tasks_by_status=tasks_by_status,
+            tasks_completed=completed,
+        )
+
+    except Exception as e:
+        logger.error(f"Error fetching activity summary: {e}")
+        raise HTTPException(status_code=500, detail="Error fetching activity summary")
+
+
+@router.get("/analytics/activity-timeseries", response_model=ActivityTimeseries)
+async def get_activity_timeseries(
+    date_from: Optional[datetime] = Query(None),
+    date_to: Optional[datetime] = Query(None),
+    interval: str = Query("week", regex="^(week|month)$"),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Activity volume (notes + completed tasks) bucketed over time."""
+    try:
+        org_id = get_org_id_for_user(user, app_db)
+
+        period_col = func.date_trunc(interval, CRMNote.created_at).label("period")
+
+        # Notes grouped by period and type
+        note_query = db.query(
+            period_col,
+            CRMNote.note_type,
+            func.count(CRMNote.id).label("cnt"),
+        )
+        if org_id:
+            note_query = note_query.filter(CRMNote.organization_id == org_id)
+        if date_from:
+            note_query = note_query.filter(CRMNote.created_at >= date_from)
+        if date_to:
+            note_query = note_query.filter(CRMNote.created_at <= date_to)
+        note_rows = note_query.group_by(period_col, CRMNote.note_type).all()
+
+        # Tasks completed grouped by period
+        task_period_col = func.date_trunc(interval, CRMTask.completed_at).label("period")
+        task_query = db.query(
+            task_period_col,
+            func.count(CRMTask.id).label("cnt"),
+        ).filter(
+            CRMTask.status == "done",
+            CRMTask.completed_at.isnot(None),
+            CRMTask.is_deleted == False,
+        )
+        if org_id:
+            task_query = task_query.filter(CRMTask.organization_id == org_id)
+        if date_from:
+            task_query = task_query.filter(CRMTask.completed_at >= date_from)
+        if date_to:
+            task_query = task_query.filter(CRMTask.completed_at <= date_to)
+        task_rows = task_query.group_by(task_period_col).all()
+
+        # Merge into timeline
+        from collections import defaultdict
+        buckets: Dict[str, dict] = defaultdict(lambda: {
+            "notes": 0, "call_notes": 0, "status_changes": 0, "comments": 0, "tasks_completed": 0,
+        })
+
+        for row in note_rows:
+            key = row.period.strftime("%Y-%m-%d") if row.period else ""
+            buckets[key]["notes"] += row.cnt
+            if row.note_type == "call_note":
+                buckets[key]["call_notes"] += row.cnt
+            elif row.note_type == "status_change":
+                buckets[key]["status_changes"] += row.cnt
+            elif row.note_type == "comment":
+                buckets[key]["comments"] += row.cnt
+
+        for row in task_rows:
+            key = row.period.strftime("%Y-%m-%d") if row.period else ""
+            buckets[key]["tasks_completed"] += row.cnt
+
+        series = [
+            ActivityTimeseriesPoint(
+                period=period,
+                notes_count=vals["notes"],
+                call_notes_count=vals["call_notes"],
+                status_changes_count=vals["status_changes"],
+                comments_count=vals["comments"],
+                tasks_completed=vals["tasks_completed"],
+            )
+            for period, vals in sorted(buckets.items())
+        ]
+
+        return ActivityTimeseries(interval=interval, series=series)
+
+    except Exception as e:
+        logger.error(f"Error fetching activity timeseries: {e}")
+        raise HTTPException(status_code=500, detail="Error fetching activity timeseries")
+
+
+@router.get("/analytics/team-performance", response_model=TeamPerformance)
+async def get_team_performance(
+    date_from: Optional[datetime] = Query(None),
+    date_to: Optional[datetime] = Query(None),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Per-user activity metrics: notes created, tasks completed, leads touched."""
+    try:
+        org_id = get_org_id_for_user(user, app_db)
+
+        # Notes per user + distinct leads touched
+        note_query = db.query(
+            CRMNote.user_id,
+            func.count(CRMNote.id).label("note_count"),
+            func.count(distinct(CRMNote.lead_id)).label("leads_touched"),
+        ).filter(CRMNote.user_id.isnot(None))
+        if org_id:
+            note_query = note_query.filter(CRMNote.organization_id == org_id)
+        if date_from:
+            note_query = note_query.filter(CRMNote.created_at >= date_from)
+        if date_to:
+            note_query = note_query.filter(CRMNote.created_at <= date_to)
+        note_rows = {
+            row.user_id: (row.note_count, row.leads_touched)
+            for row in note_query.group_by(CRMNote.user_id).all()
+        }
+
+        # Tasks completed per assignee
+        task_query = db.query(
+            CRMTask.assignee_id,
+            func.count(CRMTask.id).label("completed"),
+        ).filter(
+            CRMTask.status == "done",
+            CRMTask.assignee_id.isnot(None),
+            CRMTask.is_deleted == False,
+        )
+        if org_id:
+            task_query = task_query.filter(CRMTask.organization_id == org_id)
+        if date_from:
+            task_query = task_query.filter(CRMTask.completed_at >= date_from)
+        if date_to:
+            task_query = task_query.filter(CRMTask.completed_at <= date_to)
+        task_rows = {
+            row.assignee_id: row.completed
+            for row in task_query.group_by(CRMTask.assignee_id).all()
+        }
+
+        # Collect all user IDs
+        all_user_ids = set(note_rows.keys()) | set(task_rows.keys())
+
+        # Resolve names from main DB
+        user_names: Dict[int, str] = {}
+        if all_user_ids:
+            users = app_db.query(User.id, User.name).filter(User.id.in_(list(all_user_ids))).all()
+            user_names = {u.id: u.name for u in users}
+
+        members = []
+        for uid in all_user_ids:
+            notes, leads = note_rows.get(uid, (0, 0))
+            tasks = task_rows.get(uid, 0)
+            members.append(TeamMemberPerformance(
+                user_id=uid,
+                user_name=user_names.get(uid),
+                notes_created=notes,
+                tasks_completed=tasks,
+                leads_touched=leads,
+            ))
+
+        members.sort(key=lambda m: m.notes_created + m.tasks_completed, reverse=True)
+
+        return TeamPerformance(members=members)
+
+    except Exception as e:
+        logger.error(f"Error fetching team performance: {e}")
+        raise HTTPException(status_code=500, detail="Error fetching team performance")
+
+
+@router.get("/analytics/stage-transitions", response_model=StageTransitions)
+async def get_stage_transitions(
+    date_from: Optional[datetime] = Query(None),
+    date_to: Optional[datetime] = Query(None),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Pipeline stage transition counts for the given date range."""
+    try:
+        org_id = get_org_id_for_user(user, app_db)
+
+        query = db.query(
+            CRMLeadStageTransition.from_stage_status,
+            CRMLeadStageTransition.to_stage_status,
+            func.count(CRMLeadStageTransition.id).label("cnt"),
+        )
+        if org_id:
+            query = query.filter(CRMLeadStageTransition.organization_id == org_id)
+        if date_from:
+            query = query.filter(CRMLeadStageTransition.transitioned_at >= date_from)
+        if date_to:
+            query = query.filter(CRMLeadStageTransition.transitioned_at <= date_to)
+
+        rows = query.group_by(
+            CRMLeadStageTransition.from_stage_status,
+            CRMLeadStageTransition.to_stage_status,
+        ).order_by(func.count(CRMLeadStageTransition.id).desc()).all()
+
+        transitions = [
+            StageTransitionSummary(
+                from_stage=row.from_stage_status,
+                to_stage=row.to_stage_status,
+                count=row.cnt,
+            )
+            for row in rows
+        ]
+        total = sum(t.count for t in transitions)
+
+        return StageTransitions(transitions=transitions, total_transitions=total)
+
+    except Exception as e:
+        logger.error(f"Error fetching stage transitions: {e}")
+        raise HTTPException(status_code=500, detail="Error fetching stage transitions")

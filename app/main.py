@@ -205,10 +205,14 @@ app.include_router(admin_meta_transfer_api.router)  # Admin SF Lead Transfer - C
 
 # Request body size limit — 10 MB for API endpoints (defense-in-depth alongside nginx)
 MAX_BODY_SIZE = 10 * 1024 * 1024  # 10 MB
+# Paths exempt from the body size limit (file upload endpoints)
+_LARGE_UPLOAD_PATHS = {"/crm/import-wizard/analyze"}
 
 
 @app.middleware("http")
 async def limit_request_body(request: Request, call_next):
+    if request.url.path in _LARGE_UPLOAD_PATHS:
+        return await call_next(request)
     content_length = request.headers.get("content-length")
     if content_length and int(content_length) > MAX_BODY_SIZE:
         return JSONResponse(status_code=413, content={"detail": "Request body too large"})
