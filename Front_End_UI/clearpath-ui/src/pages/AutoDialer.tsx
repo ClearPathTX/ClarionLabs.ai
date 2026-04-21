@@ -315,7 +315,13 @@ interface DialerCall {
   // Agent info
   agent_id?: number
   agent_name?: string
+  // Lead context embedded at dial time (backend DialerCall schema)
   lead_name?: string
+  lead_state?: string
+  form_responses?: Record<string, any>
+  campaign_name?: string
+  ad_name?: string
+  form_name?: string
 }
 
 interface DialerConfig {
@@ -2195,25 +2201,19 @@ export const AutoDialer = () => {
     }
   }
 
-  // Connect/disconnect rep WebSocket based on dialer status
-  // Both 'running' and 'paused' need WS (claim modal auto-pauses but still
-  // needs call_transferred events). Only disconnect when fully stopped.
-  // IMPORTANT: Don't include dialerState?.status as the sole dependency —
-  // pause↔resume transitions would tear down and recreate the WS, causing
-  // "closed before connection established" errors on rapid toggling.
-  const wsNeeded = dialerState?.status === 'running' || dialerState?.status === 'paused'
+  // Connect the rep WebSocket for the entire lifetime of the dialer page.
+  // Was previously gated on dialer status ('running' || 'paused'), which
+  // meant redialing from Recent Calls with the dialer stopped would never
+  // receive the call_transferred event and the claim modal would not fire.
+  // The WS is cheap to keep open; scoping it to page mount is simpler and
+  // covers redial, test calls, and any future ad-hoc dial paths.
   useEffect(() => {
-    if (wsNeeded) {
-      connectRepWebSocket()
-    } else {
-      disconnectRepWebSocket()
-    }
-
-    // Cleanup on unmount only
+    connectRepWebSocket()
     return () => {
       disconnectRepWebSocket()
     }
-  }, [wsNeeded])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // Fetch current user on mount to determine role
   useEffect(() => {
@@ -4925,15 +4925,44 @@ export const AutoDialer = () => {
                                 >
                                   <Phone className="w-3.5 h-3.5" />
                                 </button>
-                                {linkedLead && (
-                                  <button
-                                    onClick={() => { setFormResponsesLead(linkedLead); setShowFormResponsesModal(true) }}
-                                    className="p-1.5 rounded bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-400 transition-colors"
-                                    title="View lead form responses"
-                                  >
-                                    <FileText className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
+                                {/*
+                                  Form-responses button: previously only rendered when
+                                  the lead was still in the active queue (linkedLead).
+                                  Once a lead drops out of the queue (e.g. after being
+                                  called), the button disappeared even though the call
+                                  record itself carries form_responses embedded at dial
+                                  time. Fall back to a minimal DialerLead built from
+                                  the call so the button shows for any call with form
+                                  data.
+                                */}
+                                {(() => {
+                                  const leadForModal: DialerLead | null = linkedLead
+                                    ? linkedLead
+                                    : (call.form_responses && Object.keys(call.form_responses).length > 0
+                                        ? {
+                                            id: call.lead_id,
+                                            phone_number: call.to_number,
+                                            name: call.lead_name,
+                                            facility_name: call.account_name,
+                                            status: call.status,
+                                            attempts: 0,
+                                            form_responses: call.form_responses,
+                                            campaign_name: call.campaign_name,
+                                            ad_name: call.ad_name,
+                                            form_name: call.form_name,
+                                          } as DialerLead
+                                        : null)
+                                  if (!leadForModal) return null
+                                  return (
+                                    <button
+                                      onClick={() => { setFormResponsesLead(leadForModal); setShowFormResponsesModal(true) }}
+                                      className="p-1.5 rounded bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-400 transition-colors"
+                                      title="View lead form responses"
+                                    >
+                                      <FileText className="w-3.5 h-3.5" />
+                                    </button>
+                                  )
+                                })()}
                                 <button
                                   onClick={() => {
                                     navigator.clipboard.writeText(call.to_number)
