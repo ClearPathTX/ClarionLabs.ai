@@ -29,6 +29,7 @@ import { WebsiteBuilder } from './pages/WebsiteBuilder'
 import { WebsitePreview } from './pages/WebsitePreview'
 import { MediaGenerator } from './pages/MediaGenerator'
 import { MetaDashboard } from './pages/MetaDashboard'
+import { GoogleAdsDashboard } from './pages/GoogleAdsDashboard'
 import { BEN } from './pages/BEN'
 import { AutoDialer } from './pages/AutoDialer'
 import { ActivityDashboard } from './pages/ActivityDashboard'
@@ -56,6 +57,7 @@ import SaaSCheckoutSuccess from './pages/saas/SaaSCheckoutSuccess'
 import { MetaAccountPicker } from './pages/saas/MetaAccountPicker'
 import { MetaPagePicker } from './pages/saas/MetaPagePicker'
 import { SaaSMetaDashboard } from './pages/saas/SaaSMetaDashboard'
+import { SaaSGoogleAdsDashboard } from './pages/saas/SaaSGoogleAdsDashboard'
 import { SaaSSyncDashboard } from './pages/saas/SaaSSyncDashboard'
 // SaaSTeamManagement route now redirects to /saas/settings?tab=team
 import { SaaSAcceptInvitation } from './pages/saas/SaaSAcceptInvitation'
@@ -170,6 +172,7 @@ function App() {
         {/* Media Generator & Meta Dashboard - accessible to media_generator role (no MediaGeneratorGuard here) */}
         <Route path="/media-generator" element={<ProtectedRoute><RepGuard><ErrorBoundary><MediaGenerator /></ErrorBoundary></RepGuard></ProtectedRoute>} />
         <Route path="/meta-dashboard" element={<ProtectedRoute><RepGuard><MetaDashboard /></RepGuard></ProtectedRoute>} />
+        <Route path="/google-ads-dashboard" element={<ProtectedRoute><RepGuard><GoogleAdsDashboard /></RepGuard></ProtectedRoute>} />
         <Route path="/ctm-dashboard" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><CTMDashboard /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/ctm-dashboard/agent/:agentName" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><CTMAgentProfile /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
 
@@ -221,7 +224,7 @@ function App() {
 
         {/* SaaS App routes - same components but with SaaS auth */}
         <Route path="/saas/analyst" element={<SaaSProtectedRoute><Analyst /></SaaSProtectedRoute>} />
-        <Route path="/saas/analytics" element={<SaaSProtectedRoute><Dashboard /></SaaSProtectedRoute>} />
+        <Route path="/saas/analytics" element={<SaaSProtectedRoute><SaaSGoogleAdsDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/recommendations" element={<SaaSProtectedRoute><Recommendations /></SaaSProtectedRoute>} />
         <Route path="/saas/outcomes" element={<SaaSProtectedRoute><OutcomesDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/campaign/:campaignId" element={<SaaSProtectedRoute><CampaignDetail /></SaaSProtectedRoute>} />

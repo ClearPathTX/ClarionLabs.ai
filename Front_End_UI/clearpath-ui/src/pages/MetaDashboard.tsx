@@ -62,8 +62,11 @@ import type {
 } from '../services/metaAdsApi'
 import type { VideoPerformance } from '../services/saasMetaAdsApi'
 import { USMapChart } from '../components/USMapChart'
+import { MetaCreativeExtensions } from '../components/meta/MetaCreativeExtensions'
+import { MetaLeadFormsTab } from '../components/meta/MetaLeadFormsTab'
+import { FileText } from 'lucide-react'
 
-type TabType = 'summary' | 'campaigns' | 'audience' | 'creative' | 'leads'
+type TabType = 'summary' | 'campaigns' | 'audience' | 'creative' | 'leads' | 'lead-forms'
 
 // API Service interface for dependency injection
 export interface MetaAdsApiService {
@@ -346,6 +349,7 @@ export const MetaDashboard = ({
     { id: 'campaigns' as TabType, label: 'Campaigns & Ads', icon: Target },
     { id: 'audience' as TabType, label: 'Audience Analysis', icon: Users },
     { id: 'creative' as TabType, label: 'Creative Analysis', icon: Palette },
+    { id: 'lead-forms' as TabType, label: 'Lead Forms', icon: FileText },
   ]
   const tabs = [...baseTabs, ...extraTabs]
 
@@ -667,14 +671,32 @@ export const MetaDashboard = ({
             )}
 
             {activeTab === 'creative' && (
-              <CreativeTab
-                ctaPerformance={ctaPerformance}
-                qualityRankings={qualityRankings}
-                dowHeatmap={dowHeatmap}
-                selectedAccountId={selectedAccountId}
-                accounts={accounts}
-                apiService={api}
-                hiddenSections={hiddenSections}
+              <>
+                <CreativeTab
+                  ctaPerformance={ctaPerformance}
+                  qualityRankings={qualityRankings}
+                  dowHeatmap={dowHeatmap}
+                  selectedAccountId={selectedAccountId}
+                  accounts={accounts}
+                  apiService={api}
+                  hiddenSections={hiddenSections}
+                />
+                <MetaCreativeExtensions
+                  accountId={selectedAccountId || undefined}
+                  campaignId={selectedCampaignId || undefined}
+                  days={isCustomDateRange ? undefined : dateRange}
+                  startDate={isCustomDateRange ? customStartDate : undefined}
+                  endDate={isCustomDateRange ? customEndDate : undefined}
+                />
+              </>
+            )}
+
+            {activeTab === 'lead-forms' && (
+              <MetaLeadFormsTab
+                accountId={selectedAccountId || undefined}
+                days={isCustomDateRange ? undefined : dateRange}
+                startDate={isCustomDateRange ? customStartDate : undefined}
+                endDate={isCustomDateRange ? customEndDate : undefined}
               />
             )}
 
