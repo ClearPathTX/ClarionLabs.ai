@@ -21,6 +21,11 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy import Date, cast, extract, func, case
 from sqlalchemy.orm import Session
 
+from app.constants.dialer_outcomes import (
+    ANSWERED_OUTCOMES,
+    MIN_TALK_SECONDS,
+    TRANSFERRED_OUTCOMES,
+)
 from app.models.sqlalchemy_models import (
     DialerCallAttemptDB,
     PowerDialerLead,
@@ -30,9 +35,6 @@ from app.models.sqlalchemy_models import (
 
 
 DCA = DialerCallAttemptDB
-
-ANSWERED_OUTCOMES = ('transferred', 'completed', 'answered', 'external_transfer')
-MIN_TALK_SECONDS = 5
 
 
 # ---------------------------------------------------------------------------
@@ -98,7 +100,7 @@ def get_summary(
     row = db.query(
         func.count(DCA.id).label('total_calls'),
         func.sum(case((DCA.outcome.in_(ANSWERED_OUTCOMES), 1), else_=0)).label('calls_answered'),
-        func.sum(case((DCA.outcome.in_(('transferred', 'external_transfer')), 1), else_=0)).label('calls_transferred'),
+        func.sum(case((DCA.outcome.in_(TRANSFERRED_OUTCOMES), 1), else_=0)).label('calls_transferred'),
         func.sum(case((DCA.outcome == 'completed', 1), else_=0)).label('calls_completed'),
         func.sum(_is_connected_case()).label('truly_connected'),
         func.sum(_is_dead_air_case()).label('dead_air'),
@@ -200,7 +202,7 @@ def get_daily_trends(
         func.sum(case((DCA.outcome == 'voicemail', 1), else_=0)).label('voicemails'),
         func.sum(case((DCA.outcome == 'screening_detected', 1), else_=0)).label('screening'),
         func.sum(case((DCA.outcome == 'busy', 1), else_=0)).label('busy'),
-        func.sum(case((DCA.outcome.in_(('transferred', 'external_transfer')), 1), else_=0)).label('transfers'),
+        func.sum(case((DCA.outcome.in_(TRANSFERRED_OUTCOMES), 1), else_=0)).label('transfers'),
         func.avg(case((DCA.talk_time > 0, DCA.talk_time), else_=None)).label('avg_talk'),
         func.count(func.distinct(DCA.rep_id)).label('active_reps'),
     ).filter(*filters).group_by(day_col).order_by(day_col).all()
@@ -243,7 +245,7 @@ def get_rep_leaderboard(
         func.sum(case((DCA.outcome.in_(ANSWERED_OUTCOMES), 1), else_=0)).label('answered'),
         func.sum(_is_connected_case()).label('connected'),
         func.sum(_is_dead_air_case()).label('dead_air'),
-        func.sum(case((DCA.outcome.in_(('transferred', 'external_transfer')), 1), else_=0)).label('transfers'),
+        func.sum(case((DCA.outcome.in_(TRANSFERRED_OUTCOMES), 1), else_=0)).label('transfers'),
         func.sum(case((DCA.outcome == 'no_answer', 1), else_=0)).label('no_answers'),
         func.sum(case((DCA.outcome == 'voicemail', 1), else_=0)).label('voicemails'),
         func.sum(case((DCA.outcome == 'screening_detected', 1), else_=0)).label('screening'),
@@ -334,7 +336,7 @@ def get_facility_breakdown(
     call_rows = db.query(
         DCA.facility_name,
         func.count(DCA.id).label('total_calls'),
-        func.sum(case((DCA.outcome.in_(('transferred', 'external_transfer')), 1), else_=0)).label('transfers'),
+        func.sum(case((DCA.outcome.in_(TRANSFERRED_OUTCOMES), 1), else_=0)).label('transfers'),
     ).filter(
         *filters,
         DCA.facility_name != None,
