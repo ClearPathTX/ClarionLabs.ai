@@ -9,6 +9,9 @@ export interface GenerateMediaRequest {
   cta_text?: string
   has_logo?: boolean
   logo_base64?: string
+  /** AI model override. Images: 'gpt-image','mystic','flux-2-pro','flux-2-turbo','hyperflux'. Videos: 'veo','wan-t2v','wan-i2v'. */
+  model?: string
+  [key: string]: unknown
 }
 
 export interface GeneratedMedia {
@@ -19,6 +22,7 @@ export interface GeneratedMedia {
   status: 'pending' | 'processing' | 'complete' | 'error'
   error?: string
   created_at: string
+  job_id?: string
 }
 
 export interface ChatMessage {
@@ -42,6 +46,69 @@ export interface MediaChatResponse {
   }
 }
 
+// --- Editing tool types ---
+
+export interface UpscaleRequest {
+  image_url: string
+  scale_factor: '2x' | '4x' | '8x' | '16x'
+}
+
+export interface RelightRequest {
+  image_url: string
+  prompt: string
+}
+
+export interface StyleTransferRequest {
+  image_url: string
+  reference_image_url: string
+}
+
+// --- Audio types ---
+
+export interface MusicRequest {
+  prompt: string
+  duration_seconds: number
+}
+
+export interface SoundEffectRequest {
+  text: string
+  duration_seconds: number
+}
+
+export interface AudioResult {
+  url: string
+  status: string
+  tool: string
+  job_id: string
+}
+
+// --- Capabilities (model picker data) ---
+
+export interface ModelInfo {
+  label: string
+  description: string
+  speed?: string
+  quality?: string
+  available: boolean
+  default?: boolean
+}
+
+export interface Capabilities {
+  available: boolean
+  image_models: Record<string, ModelInfo>
+  video_models: Record<string, ModelInfo>
+  edit_tools: Record<string, ModelInfo>
+  audio_tools: Record<string, ModelInfo>
+}
+
+export interface EditResult {
+  id: string
+  url: string
+  status: string
+  tool: string
+  job_id: string
+}
+
 const getAuthHeaders = () => {
   const token = localStorage.getItem('auth_token')
   return {
@@ -50,86 +117,123 @@ const getAuthHeaders = () => {
   }
 }
 
+async function jsonOrThrow<T>(response: Response, fallbackMsg: string): Promise<T> {
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({ detail: fallbackMsg }))
+    throw new Error(error.detail || fallbackMsg)
+  }
+  return response.json()
+}
+
 export const mediaApi = {
-  /**
-   * Generate media (image or video) using Sora
-   */
+  // ---------------------------------------------------------------
+  // Generation
+  // ---------------------------------------------------------------
+
   async generateMedia(request: GenerateMediaRequest): Promise<GeneratedMedia> {
     const response = await apiFetch(`${API_URL}/media/generate`, {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify(request)
     })
-
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({ detail: 'Generation failed' }))
-      throw new Error(error.detail || 'Failed to generate media')
-    }
-
-    return response.json()
+    return jsonOrThrow(response, 'Failed to generate media')
   },
 
-  /**
-   * Chat with the creative assistant
-   */
   async chat(request: MediaChatRequest): Promise<MediaChatResponse> {
     const response = await apiFetch(`${API_URL}/media/chat`, {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify(request)
     })
-
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({ detail: 'Chat failed' }))
-      throw new Error(error.detail || 'Failed to get response')
-    }
-
-    return response.json()
+    return jsonOrThrow(response, 'Failed to get response')
   },
 
-  /**
-   * Get generation status for async operations
-   */
   async getGenerationStatus(generationId: string): Promise<GeneratedMedia> {
     const response = await apiFetch(`${API_URL}/media/status/${generationId}`, {
       method: 'GET',
       headers: getAuthHeaders()
     })
-
-    if (!response.ok) {
-      throw new Error('Failed to get generation status')
-    }
-
-    return response.json()
+    return jsonOrThrow(response, 'Failed to get generation status')
   },
 
-  /**
-   * Get user's media generation history
-   */
   async getHistory(limit: number = 20, offset: number = 0): Promise<GeneratedMedia[]> {
     const response = await apiFetch(`${API_URL}/media/history?limit=${limit}&offset=${offset}`, {
       method: 'GET',
       headers: getAuthHeaders()
     })
-
-    if (!response.ok) {
-      throw new Error('Failed to get media history')
-    }
-
-    return response.json()
+    return jsonOrThrow(response, 'Failed to get media history')
   },
 
-  /**
-   * Delete generated media
-   */
   async deleteMedia(mediaId: string): Promise<void> {
     const response = await apiFetch(`${API_URL}/media/${mediaId}`, {
       method: 'DELETE',
       headers: getAuthHeaders()
     })
+    if (!response.ok) throw new Error('Failed to delete media')
+  },
 
-    if (!response.ok) {
-      throw new Error('Failed to delete media')
-    }
-  }
+  // ---------------------------------------------------------------
+  // Capabilities (model picker)
+  // ---------------------------------------------------------------
+
+  async getCapabilities(): Promise<Capabilities> {
+    const response = await apiFetch(`${API_URL}/media/capabilities`, {
+      method: 'GET',
+      headers: getAuthHeaders()
+    })
+    return jsonOrThrow(response, 'Failed to load capabilities')
+  },
+
+  // ---------------------------------------------------------------
+  // Image editing tools (Freepik)
+  // ---------------------------------------------------------------
+
+  async upscaleImage(request: UpscaleRequest): Promise<EditResult> {
+    const response = await apiFetch(`${API_URL}/media/edit/upscale`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(request)
+    })
+    return jsonOrThrow(response, 'Upscale failed')
+  },
+
+  async relightImage(request: RelightRequest): Promise<EditResult> {
+    const response = await apiFetch(`${API_URL}/media/edit/relight`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(request)
+    })
+    return jsonOrThrow(response, 'Relight failed')
+  },
+
+  async styleTransfer(request: StyleTransferRequest): Promise<EditResult> {
+    const response = await apiFetch(`${API_URL}/media/edit/style-transfer`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(request)
+    })
+    return jsonOrThrow(response, 'Style transfer failed')
+  },
+
+  // ---------------------------------------------------------------
+  // Audio generation (Freepik)
+  // ---------------------------------------------------------------
+
+  async generateMusic(request: MusicRequest): Promise<AudioResult> {
+    const response = await apiFetch(`${API_URL}/media/audio/music`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(request)
+    })
+    return jsonOrThrow(response, 'Music generation failed')
+  },
+
+  async generateSoundEffect(request: SoundEffectRequest): Promise<AudioResult> {
+    const response = await apiFetch(`${API_URL}/media/audio/sound-effect`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(request)
+    })
+    return jsonOrThrow(response, 'Sound effect generation failed')
+  },
 }

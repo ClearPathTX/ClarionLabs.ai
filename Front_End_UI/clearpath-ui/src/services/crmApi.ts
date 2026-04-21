@@ -35,6 +35,24 @@ export interface LeadListItem {
   facility_name: string | null
   is_hotlist: boolean
   last_activity_at: string | null
+  // Patient-Inquiry fields (migration 115)
+  qualifying_factors?: string[] | null
+  labels?: string[] | null
+  activity_bucket?: string | null  // My Leads dashboard derived field
+}
+
+export interface CRMListView {
+  id: number
+  name: string
+  filter_json: Record<string, any>
+  column_config?: string[] | null
+  sort_by?: string | null
+  sort_order?: string | null
+  is_default: boolean
+  is_shared: boolean
+  user_id: number
+  created_at?: string | null
+  updated_at?: string | null
 }
 
 export interface LeadsListResponse {
@@ -127,6 +145,11 @@ export interface LeadDetail {
   form_name: string | null
   email_opt_in: boolean
 
+  // Patient-Inquiry fields (migration 115)
+  qualifying_factors?: string[] | null
+  how_did_you_hear?: string | null
+  labels?: string[] | null
+
   // =========================================================================
   // PHASE 2: Full Salesforce Parity Fields
   // =========================================================================
@@ -158,6 +181,16 @@ export interface LeadDetail {
   primary_subscriber: string | null
   subscriber_dob: string | null
   subscriber_employer: string | null
+
+  // Secondary Insurance
+  sec_insurance_provider: string | null
+  sec_subscriber_name: string | null
+  sec_member_id: string | null
+  sec_group_number: string | null
+  sec_subscriber_employer: string | null
+  sec_subscriber_dob: string | null
+  sec_plan_type: string | null
+  sec_provider_phone: string | null
 
   // VOB Per Facility
   live_vob_maple_moon: boolean
@@ -350,6 +383,7 @@ export interface CRMAnalytics {
   recent_activity_count: number
   leads_by_status: Record<string, number>
   leads_by_source: Record<string, number>
+  vob_by_status?: Record<string, number>
 }
 
 export interface ConversionFunnel {
@@ -421,6 +455,79 @@ export interface GeographicAnalytics {
   top_cities: CityAnalytics[]
   total_states: number
   total_cities: number
+}
+
+// Dashboard & Activity Insights (CRM-native analytics)
+export interface ConversionTimeseriesPoint {
+  period: string
+  total_leads: number
+  contacted: number
+  vob_verified: number
+  admitted: number
+  contact_rate: number
+  vob_rate: number
+  admit_rate: number
+}
+export interface ConversionTimeseries {
+  interval: string
+  series: ConversionTimeseriesPoint[]
+}
+
+export interface LeadGeographicState {
+  state: string
+  state_name: string
+  total_leads: number
+  vob_count: number
+  admitted_count: number
+  vob_rate: number
+  admission_rate: number
+}
+export interface LeadGeographicAnalytics {
+  states: LeadGeographicState[]
+  total_states: number
+  total_leads_with_state: number
+}
+
+export interface ActivitySummary {
+  total_notes: number
+  notes_by_type: Record<string, number>
+  total_tasks_created: number
+  tasks_by_status: Record<string, number>
+  tasks_completed: number
+}
+
+export interface ActivityTimeseriesPoint {
+  period: string
+  notes_count: number
+  call_notes_count: number
+  status_changes_count: number
+  comments_count: number
+  tasks_completed: number
+}
+export interface ActivityTimeseries {
+  interval: string
+  series: ActivityTimeseriesPoint[]
+}
+
+export interface TeamMemberPerformance {
+  user_id: number
+  user_name: string | null
+  notes_created: number
+  tasks_completed: number
+  leads_touched: number
+}
+export interface TeamPerformance {
+  members: TeamMemberPerformance[]
+}
+
+export interface StageTransitionSummary {
+  from_stage: string | null
+  to_stage: string
+  count: number
+}
+export interface StageTransitions {
+  transitions: StageTransitionSummary[]
+  total_transitions: number
 }
 
 // B.E.N. Eligibility Integration
@@ -570,6 +677,16 @@ export interface LeadUpdateRequest {
   primary_subscriber?: string
   subscriber_dob?: string
   subscriber_employer?: string
+
+  // Secondary Insurance
+  sec_insurance_provider?: string
+  sec_subscriber_name?: string
+  sec_member_id?: string
+  sec_group_number?: string
+  sec_subscriber_employer?: string
+  sec_subscriber_dob?: string
+  sec_plan_type?: string
+  sec_provider_phone?: string
 
   // VOB Per Facility
   live_vob_maple_moon?: boolean
@@ -721,6 +838,10 @@ export interface LeadCreateRequest {
   is_form?: boolean
   form_name?: string
   email_opt_in?: boolean
+  // Patient-Inquiry fields (migration 115)
+  qualifying_factors?: string[]
+  how_did_you_hear?: string
+  labels?: string[]
 }
 
 // Bulk update request (Feature 1.2)
@@ -788,6 +909,173 @@ class CRMApiService {
       throw new Error('Failed to fetch leads')
     }
 
+    return response.json()
+  }
+
+  /**
+   * Get "My Leads" dashboard: leads owned/assigned to current user with activity-bucket counts.
+   * Matches the Salesforce My Leads page.
+   */
+  async getMyLeads(params: {
+    bucket?: string
+    created?: 'week' | 'month' | 'quarter' | 'year' | 'all'
+    owner?: 'me' | 'all'
+    page?: number
+    page_size?: number
+  } = {}): Promise<{
+    leads: LeadListItem[]
+    buckets: {
+      total: number
+      no_activity: number
+      idle: number
+      no_upcoming: number
+      overdue: number
+      due_today: number
+      upcoming: number
+    }
+    total: number
+    page: number
+    page_size: number
+    total_pages: number
+  }> {
+    const qs = new URLSearchParams()
+    if (params.bucket) qs.set('bucket', params.bucket)
+    if (params.created) qs.set('created', params.created)
+    if (params.owner) qs.set('owner', params.owner)
+    if (params.page) qs.set('page', String(params.page))
+    if (params.page_size) qs.set('page_size', String(params.page_size))
+
+    const response = await apiFetch(`${this.baseUrl}/leads/my?${qs.toString()}`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to load My Leads' }))
+      throw new Error(error.detail || 'Failed to load My Leads')
+    }
+    return response.json()
+  }
+
+  /** Bulk "Assign Label" — add a tag to many leads at once. */
+  async bulkAssignLeadLabel(lead_ids: number[], tag: string): Promise<{ updated_count: number }> {
+    const response = await apiFetch(`${this.baseUrl}/leads/bulk/assign-label`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ lead_ids, tag }),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to assign label' }))
+      throw new Error(error.detail || 'Failed to assign label')
+    }
+    return response.json()
+  }
+
+  /** Bulk "Send Email" — stub queues outbound email (SES dispatch deferred). */
+  async bulkSendLeadEmail(
+    lead_ids: number[],
+    subject: string,
+    body: string,
+  ): Promise<{ queued_count: number; skipped_no_email: number }> {
+    const response = await apiFetch(`${this.baseUrl}/leads/bulk/send-email`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ lead_ids, subject, body }),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to queue email' }))
+      throw new Error(error.detail || 'Failed to queue email')
+    }
+    return response.json()
+  }
+
+  // ===========================================================================
+  // SAVED LIST VIEWS (Salesforce "Recently Viewed" dropdown)
+  // ===========================================================================
+
+  async getListViews(): Promise<CRMListView[]> {
+    const response = await apiFetch(`${this.baseUrl}/list-views`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to load list views')
+    return response.json()
+  }
+
+  async createListView(data: {
+    name: string
+    filter_json: Record<string, any>
+    column_config?: string[]
+    sort_by?: string
+    sort_order?: string
+    is_default?: boolean
+    is_shared?: boolean
+  }): Promise<CRMListView> {
+    const response = await apiFetch(`${this.baseUrl}/list-views`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    })
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Failed to create view' }))
+      throw new Error(err.detail || 'Failed to create view')
+    }
+    return response.json()
+  }
+
+  async updateListView(
+    viewId: number,
+    data: Partial<{
+      name: string
+      filter_json: Record<string, any>
+      column_config: string[]
+      sort_by: string
+      sort_order: string
+      is_default: boolean
+      is_shared: boolean
+    }>,
+  ): Promise<CRMListView> {
+    const response = await apiFetch(`${this.baseUrl}/list-views/${viewId}`, {
+      method: 'PATCH',
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    })
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Failed to update view' }))
+      throw new Error(err.detail || 'Failed to update view')
+    }
+    return response.json()
+  }
+
+  async deleteListView(viewId: number): Promise<void> {
+    const response = await apiFetch(`${this.baseUrl}/list-views/${viewId}`, {
+      method: 'DELETE',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Failed to delete view' }))
+      throw new Error(err.detail || 'Failed to delete view')
+    }
+  }
+
+  // ===========================================================================
+  // LEAD CSV IMPORT
+  // ===========================================================================
+
+  async importLeadsCSV(file: File): Promise<{ created: number; errors: string[] }> {
+    const formData = new FormData()
+    formData.append('file', file)
+
+    const headers: Record<string, string> = {}
+    const token = localStorage.getItem('saas_token') || localStorage.getItem('token')
+    if (token) headers['Authorization'] = `Bearer ${token}`
+
+    const response = await apiFetch(`${this.baseUrl}/leads/import`, {
+      method: 'POST',
+      headers,
+      body: formData,
+    })
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ detail: 'Import failed' }))
+      throw new Error(err.detail || 'Import failed')
+    }
     return response.json()
   }
 
@@ -1100,6 +1388,50 @@ class CRMApiService {
     return response.json()
   }
 
+  // ── CRM-native dashboard & activity analytics ──────────────────
+
+  async getConversionTimeseries(dateFrom: string, dateTo: string, interval: string = 'week'): Promise<ConversionTimeseries> {
+    const params = new URLSearchParams({ date_from: dateFrom, date_to: dateTo, interval })
+    const response = await apiFetch(`${this.baseUrl}/analytics/conversion-timeseries?${params}`, { headers: this.getHeaders() })
+    if (!response.ok) throw new Error('Failed to fetch conversion timeseries')
+    return response.json()
+  }
+
+  async getLeadGeographic(dateFrom: string, dateTo: string): Promise<LeadGeographicAnalytics> {
+    const params = new URLSearchParams({ date_from: dateFrom, date_to: dateTo })
+    const response = await apiFetch(`${this.baseUrl}/analytics/lead-geographic?${params}`, { headers: this.getHeaders() })
+    if (!response.ok) throw new Error('Failed to fetch lead geographic analytics')
+    return response.json()
+  }
+
+  async getActivitySummary(dateFrom: string, dateTo: string): Promise<ActivitySummary> {
+    const params = new URLSearchParams({ date_from: dateFrom, date_to: dateTo })
+    const response = await apiFetch(`${this.baseUrl}/analytics/activity-summary?${params}`, { headers: this.getHeaders() })
+    if (!response.ok) throw new Error('Failed to fetch activity summary')
+    return response.json()
+  }
+
+  async getActivityTimeseries(dateFrom: string, dateTo: string, interval: string = 'week'): Promise<ActivityTimeseries> {
+    const params = new URLSearchParams({ date_from: dateFrom, date_to: dateTo, interval })
+    const response = await apiFetch(`${this.baseUrl}/analytics/activity-timeseries?${params}`, { headers: this.getHeaders() })
+    if (!response.ok) throw new Error('Failed to fetch activity timeseries')
+    return response.json()
+  }
+
+  async getTeamPerformance(dateFrom: string, dateTo: string): Promise<TeamPerformance> {
+    const params = new URLSearchParams({ date_from: dateFrom, date_to: dateTo })
+    const response = await apiFetch(`${this.baseUrl}/analytics/team-performance?${params}`, { headers: this.getHeaders() })
+    if (!response.ok) throw new Error('Failed to fetch team performance')
+    return response.json()
+  }
+
+  async getStageTransitions(dateFrom: string, dateTo: string): Promise<StageTransitions> {
+    const params = new URLSearchParams({ date_from: dateFrom, date_to: dateTo })
+    const response = await apiFetch(`${this.baseUrl}/analytics/stage-transitions?${params}`, { headers: this.getHeaders() })
+    if (!response.ok) throw new Error('Failed to fetch stage transitions')
+    return response.json()
+  }
+
   /**
    * Get B.E.N. eligibility data for a lead
    */
@@ -1229,6 +1561,56 @@ class CRMApiService {
   }
 
   // =========================================================================
+  // VOB RECORDS (child records per lead, Salesforce-parity VOBs related list)
+  // =========================================================================
+
+  async getLeadVOBs(leadId: number): Promise<VOBListResponse> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/vobs`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to fetch VOB records')
+    return response.json()
+  }
+
+  async createLeadVOB(leadId: number, data: VOBCreateRequest): Promise<VOBRecord> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/vobs`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error.detail || 'Failed to create VOB')
+    }
+    return response.json()
+  }
+
+  async updateLeadVOB(
+    leadId: number,
+    vobId: string,
+    data: VOBUpdateRequest,
+  ): Promise<VOBRecord> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/vobs/${vobId}`, {
+      method: 'PATCH',
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error.detail || 'Failed to update VOB')
+    }
+    return response.json()
+  }
+
+  async deleteLeadVOB(leadId: number, vobId: string): Promise<void> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/vobs/${vobId}`, {
+      method: 'DELETE',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to delete VOB')
+  }
+
+  // =========================================================================
   // TASKS
   // =========================================================================
 
@@ -1332,6 +1714,74 @@ class CRMApiService {
     if (!response.ok) throw new Error('Failed to fetch task stats')
     return response.json()
   }
+
+  // =========================================================================
+  // CSV EXPORT
+  // =========================================================================
+
+  async exportLeadsCsv(filters: {
+    status?: string
+    vob_verified?: boolean
+    admitted?: boolean
+    lead_source?: string
+    campaign_id?: number
+    assigned_to?: number
+    search?: string
+    date_from?: string
+    date_to?: string
+  } = {}): Promise<void> {
+    const params = new URLSearchParams()
+    if (filters.status) params.append('status', filters.status)
+    if (filters.vob_verified != null) params.append('vob_verified', String(filters.vob_verified))
+    if (filters.admitted != null) params.append('admitted', String(filters.admitted))
+    if (filters.lead_source) params.append('lead_source', filters.lead_source)
+    if (filters.campaign_id) params.append('campaign_id', String(filters.campaign_id))
+    if (filters.assigned_to) params.append('assigned_to', String(filters.assigned_to))
+    if (filters.search) params.append('search', filters.search)
+    if (filters.date_from) params.append('date_from', filters.date_from)
+    if (filters.date_to) params.append('date_to', filters.date_to)
+
+    const response = await apiFetch(`${this.baseUrl}/leads/export/csv?${params.toString()}`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to export leads')
+
+    const blob = await response.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `leads_export_${new Date().toISOString().slice(0, 10)}.csv`
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    URL.revokeObjectURL(url)
+  }
+
+  // =========================================================================
+  // CALL NOTES ANALYTICS
+  // =========================================================================
+
+  async getCallNotesAnalytics(days: number = 180, includeTrends: boolean = true): Promise<CallNotesAnalyticsData> {
+    const params = new URLSearchParams()
+    params.append('days', String(days))
+    if (includeTrends) params.append('include_trends', 'true')
+    const response = await apiFetch(`${this.baseUrl}/call-notes/analytics?${params.toString()}`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to fetch call notes analytics')
+    return response.json()
+  }
+
+  async getCallNotesTimeseries(days: number = 180, interval: 'week' | 'month' = 'week'): Promise<CallNotesTimeseriesData> {
+    const params = new URLSearchParams()
+    params.append('days', String(days))
+    params.append('interval', interval)
+    const response = await apiFetch(`${this.baseUrl}/call-notes/timeseries?${params.toString()}`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to fetch call notes timeseries')
+    return response.json()
+  }
 }
 
 // Types for Team
@@ -1375,6 +1825,61 @@ export interface SMSSendResponse {
 }
 
 // Types for Tasks
+export interface VOBRecord {
+  id: string
+  lead_id: number
+  pulled_by_user_id: number | null
+  pulled_at: string | null
+  insurance_provider: string | null
+  member_id: string | null
+  plan_type: string | null
+  status: 'working' | 'complete' | 'denied' | 'pending_approval' | 'expired'
+  priority: string | null
+  deductible: number | null
+  deductible_met: number | null
+  out_of_pocket_max: number | null
+  oop_met: number | null
+  coinsurance_percent: number | null
+  copay: number | null
+  approved_by_user_id: number | null
+  approved_at: string | null
+  denial_reason: string | null
+  approval_notes: string | null
+  notes: string | null
+  submit_to_google: boolean
+  facility_name: string | null
+  created_at: string
+  updated_at: string | null
+}
+
+export interface VOBListResponse {
+  vobs: VOBRecord[]
+  total: number
+}
+
+export interface VOBCreateRequest {
+  insurance_provider?: string
+  member_id?: string
+  plan_type?: string
+  status?: 'working' | 'complete' | 'denied' | 'pending_approval' | 'expired'
+  priority?: string
+  deductible?: number
+  deductible_met?: number
+  out_of_pocket_max?: number
+  oop_met?: number
+  coinsurance_percent?: number
+  copay?: number
+  notes?: string
+  facility_name?: string
+}
+
+export interface VOBUpdateRequest extends Partial<VOBCreateRequest> {
+  denial_reason?: string
+  approval_notes?: string
+  submit_to_google?: boolean
+  approved?: boolean  // convenience flag — backend sets approved_by + approved_at
+}
+
 export interface CRMTask {
   id: number
   lead_id: number | null
@@ -1426,6 +1931,569 @@ export interface TaskStats {
   due_today: number
   due_this_week: number
   by_priority: Record<string, number>
+  completed_this_week?: number
+}
+
+// =============================================================================
+// CALL NOTES ANALYTICS TYPES
+// =============================================================================
+
+export interface CallNotesBarrier {
+  pattern: string
+  count: number
+  admitted: number
+  admission_rate: number
+  severity: 'CRITICAL' | 'HIGH' | 'MEDIUM'
+}
+
+export interface CallNotesTrendData {
+  pattern: string
+  current_rate: number
+  previous_rate: number
+  delta: number
+  delta_pct: number
+}
+
+export interface CallNotesTrends {
+  improving: CallNotesTrendData[]
+  worsening: CallNotesTrendData[]
+  new: Array<{ pattern: string; current_rate: number; count?: number }>
+  resolved: Array<{ pattern: string; previous_rate: number }>
+}
+
+export interface CallNotesAnalyticsData {
+  total_notes: number
+  total_admitted: number
+  overall_admission_rate: number
+  barriers: CallNotesBarrier[]
+  patterns: Record<string, number>
+  trends?: CallNotesTrends
+}
+
+export interface CallNotesTimeseriesPoint {
+  date: string
+  total_notes: number
+  total_admitted: number
+  admission_rate: number
+  barriers: CallNotesBarrier[]
+}
+
+export interface CallNotesTimeseriesData {
+  interval: 'week' | 'month'
+  timeseries: CallNotesTimeseriesPoint[]
+  summary: {
+    total_periods: number
+    date_range: { start: string | null; end: string | null }
+  }
+}
+
+// =============================================================================
+// NURTURE PROSPECTS — Contacts + Accounts
+// =============================================================================
+
+export type NurtureStage = 'cold' | 'warm' | 'engaged' | 're_engagement' | 'do_not_contact'
+
+export type ContactActivityFilter =
+  | 'no_activity'
+  | 'idle'
+  | 'no_upcoming'
+  | 'overdue'
+  | 'due_today'
+  | 'upcoming'
+
+export interface ContactListItem {
+  id: string
+  full_name: string
+  email: string | null
+  phone: string | null
+  mobile: string | null
+  title: string | null
+  account_id: string | null
+  account_name: string | null
+  nurture_stage: NurtureStage
+  source: string | null
+  tags: string[] | null
+  last_activity_at: string | null
+  next_activity_at: string | null
+  activity_count: number
+  owner_user_id: number | null
+  converted_to_lead_id: number | null
+  created_at: string
+}
+
+export interface ContactsListResponse {
+  contacts: ContactListItem[]
+  total: number
+  page: number
+  page_size: number
+  total_pages: number
+}
+
+export interface ContactDetail {
+  id: string
+  organization_id: string
+  account_id: string | null
+  account_name: string | null
+  salutation: string | null
+  first_name: string | null
+  middle_name: string | null
+  last_name: string
+  suffix: string | null
+  full_name: string
+  title: string | null
+  department: string | null
+  email: string | null
+  phone: string | null
+  mobile: string | null
+  fax: string | null
+  gclid: string | null
+  reports_to_contact_id: string | null
+  mailing_street: string | null
+  mailing_city: string | null
+  mailing_state: string | null
+  mailing_zip: string | null
+  mailing_country: string | null
+  nurture_stage: NurtureStage
+  source: string | null
+  tags: string[]
+  description: string | null
+  last_activity_at: string | null
+  next_activity_at: string | null
+  activity_count: number
+  converted_to_lead_id: number | null
+  converted_at: string | null
+  owner_user_id: number | null
+  is_deleted: boolean
+  created_at: string
+  updated_at: string | null
+}
+
+export interface ContactsFilters {
+  page?: number
+  page_size?: number
+  search?: string
+  nurture_stage?: NurtureStage
+  source?: string
+  activity_filter?: ContactActivityFilter
+  owner_user_id?: number
+  account_id?: string
+  tag?: string
+  date_from?: string
+  date_to?: string
+  include_deleted?: boolean
+  sort_by?: 'created_at' | 'last_name' | 'last_activity_at' | 'next_activity_at'
+  sort_order?: 'asc' | 'desc'
+}
+
+export type ImportMode = 'insert' | 'update' | 'upsert'
+
+export interface ContactCreateRequest {
+  salutation?: string
+  first_name?: string
+  middle_name?: string
+  last_name: string
+  suffix?: string
+  title?: string
+  department?: string
+  email?: string
+  phone?: string
+  mobile?: string
+  fax?: string
+  gclid?: string
+  account_id?: string
+  reports_to_contact_id?: string
+  mailing_street?: string
+  mailing_city?: string
+  mailing_state?: string
+  mailing_zip?: string
+  mailing_country?: string
+  nurture_stage?: NurtureStage
+  source?: string
+  tags?: string[]
+  description?: string
+  next_activity_at?: string
+  owner_user_id?: number
+}
+
+export type ContactUpdateRequest = Partial<ContactCreateRequest>
+
+export interface ContactStats {
+  total: number
+  no_activity: number
+  idle: number
+  no_upcoming: number
+  overdue: number
+  due_today: number
+  upcoming: number
+}
+
+export interface ConvertToLeadResponse {
+  lead_id: number
+  contact_id: string
+  converted_at: string
+}
+
+export interface ImportSummary {
+  created: number
+  updated: number
+  skipped_duplicates: number
+  errors: string[]
+}
+
+export interface CRMAccount {
+  id: string
+  name: string
+  account_type: string | null
+  industry: string | null
+  website: string | null
+  phone: string | null
+  billing_address: string | null
+  billing_city: string | null
+  billing_state: string | null
+  billing_zip: string | null
+  description: string | null
+  contact_count: number
+  created_at: string
+}
+
+export interface AccountCreateRequest {
+  name: string
+  account_type?: string
+  industry?: string
+  website?: string
+  phone?: string
+  billing_address?: string
+  billing_city?: string
+  billing_state?: string
+  billing_zip?: string
+  description?: string
+}
+
+// contactApi — a stand-alone service object for nurture contacts + accounts.
+// Mirrors the auth/header pattern from CRMApiService without subclassing it.
+const _contactBase = `${API_BASE_URL}/crm`
+
+const _authHeaders = (): HeadersInit => {
+  const token = authApi.getToken()
+  return {
+    'Content-Type': 'application/json',
+    Authorization: token ? `Bearer ${token}` : '',
+    'X-Requested-With': 'XMLHttpRequest',
+  }
+}
+
+export const contactApi = {
+  async list(filters: ContactsFilters = {}): Promise<ContactsListResponse> {
+    const params = new URLSearchParams()
+    if (filters.page) params.append('page', String(filters.page))
+    if (filters.page_size) params.append('page_size', String(filters.page_size))
+    if (filters.search) params.append('search', filters.search)
+    if (filters.nurture_stage) params.append('nurture_stage', filters.nurture_stage)
+    if (filters.source) params.append('source', filters.source)
+    if (filters.activity_filter) params.append('activity_filter', filters.activity_filter)
+    if (filters.owner_user_id != null) params.append('owner_user_id', String(filters.owner_user_id))
+    if (filters.account_id) params.append('account_id', filters.account_id)
+    if (filters.tag) params.append('tag', filters.tag)
+    if (filters.date_from) params.append('date_from', filters.date_from)
+    if (filters.date_to) params.append('date_to', filters.date_to)
+    if (filters.include_deleted) params.append('include_deleted', 'true')
+    if (filters.sort_by) params.append('sort_by', filters.sort_by)
+    if (filters.sort_order) params.append('sort_order', filters.sort_order)
+
+    const r = await apiFetch(`${_contactBase}/contacts?${params.toString()}`, { headers: _authHeaders() })
+    if (!r.ok) throw new Error('Failed to fetch contacts')
+    return r.json()
+  },
+
+  async get(id: string): Promise<ContactDetail> {
+    const r = await apiFetch(`${_contactBase}/contacts/${id}`, { headers: _authHeaders() })
+    if (!r.ok) throw new Error('Failed to fetch contact')
+    return r.json()
+  },
+
+  async create(data: ContactCreateRequest): Promise<ContactDetail> {
+    const r = await apiFetch(`${_contactBase}/contacts`, {
+      method: 'POST',
+      headers: _authHeaders(),
+      body: JSON.stringify(data),
+    })
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}))
+      throw new Error(err.detail || 'Failed to create contact')
+    }
+    return r.json()
+  },
+
+  async update(id: string, data: ContactUpdateRequest): Promise<ContactDetail> {
+    const r = await apiFetch(`${_contactBase}/contacts/${id}`, {
+      method: 'PATCH',
+      headers: _authHeaders(),
+      body: JSON.stringify(data),
+    })
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}))
+      throw new Error(err.detail || 'Failed to update contact')
+    }
+    return r.json()
+  },
+
+  async delete(id: string): Promise<void> {
+    const r = await apiFetch(`${_contactBase}/contacts/${id}`, {
+      method: 'DELETE',
+      headers: _authHeaders(),
+    })
+    if (!r.ok && r.status !== 204) throw new Error('Failed to delete contact')
+  },
+
+  async restore(id: string): Promise<ContactDetail> {
+    const r = await apiFetch(`${_contactBase}/contacts/${id}/restore`, {
+      method: 'POST',
+      headers: _authHeaders(),
+    })
+    if (!r.ok) throw new Error('Failed to restore contact')
+    return r.json()
+  },
+
+  async convertToLead(id: string, lead_source?: string, notes?: string): Promise<ConvertToLeadResponse> {
+    const r = await apiFetch(`${_contactBase}/contacts/${id}/convert-to-lead`, {
+      method: 'POST',
+      headers: _authHeaders(),
+      body: JSON.stringify({ lead_source, notes }),
+    })
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}))
+      throw new Error(err.detail || 'Failed to convert contact')
+    }
+    return r.json()
+  },
+
+  async getStats(): Promise<ContactStats> {
+    const r = await apiFetch(`${_contactBase}/contacts/stats`, { headers: _authHeaders() })
+    if (!r.ok) throw new Error('Failed to fetch contact stats')
+    return r.json()
+  },
+
+  async bulkAssignLabel(contact_ids: string[], tag: string): Promise<{ updated_count: number }> {
+    const r = await apiFetch(`${_contactBase}/contacts/bulk/assign-label`, {
+      method: 'POST',
+      headers: _authHeaders(),
+      body: JSON.stringify({ contact_ids, tag }),
+    })
+    if (!r.ok) throw new Error('Failed to assign label')
+    return r.json()
+  },
+
+  async bulkSendEmail(
+    contact_ids: string[],
+    subject: string,
+    body: string,
+  ): Promise<{ queued_count: number; skipped_no_email: number }> {
+    const r = await apiFetch(`${_contactBase}/contacts/bulk/send-email`, {
+      method: 'POST',
+      headers: _authHeaders(),
+      body: JSON.stringify({ contact_ids, subject, body }),
+    })
+    if (!r.ok) throw new Error('Failed to queue email')
+    return r.json()
+  },
+
+  async import(
+    file: File,
+    source: string = 'import',
+    nurture_stage: NurtureStage = 'cold',
+    mode: ImportMode = 'insert',
+  ): Promise<ImportSummary> {
+    const form = new FormData()
+    form.append('file', file)
+    const token = authApi.getToken()
+    const params = new URLSearchParams({
+      source,
+      nurture_stage,
+      mode,
+    })
+    const r = await apiFetch(`${_contactBase}/contacts/import?${params.toString()}`, {
+      method: 'POST',
+      headers: { Authorization: token ? `Bearer ${token}` : '' },
+      body: form,
+    })
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}))
+      throw new Error(err.detail || 'Import failed')
+    }
+    return r.json()
+  },
+
+  async listAccounts(search?: string): Promise<CRMAccount[]> {
+    const params = new URLSearchParams()
+    if (search) params.append('search', search)
+    const r = await apiFetch(`${_contactBase}/accounts?${params.toString()}`, { headers: _authHeaders() })
+    if (!r.ok) throw new Error('Failed to fetch accounts')
+    return r.json()
+  },
+
+  async createAccount(data: AccountCreateRequest): Promise<CRMAccount> {
+    const r = await apiFetch(`${_contactBase}/accounts`, {
+      method: 'POST',
+      headers: _authHeaders(),
+      body: JSON.stringify(data),
+    })
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}))
+      throw new Error(err.detail || 'Failed to create account')
+    }
+    return r.json()
+  },
+}
+
+// =============================================================================
+// IMPORT WIZARD API
+// =============================================================================
+
+export interface ImportFieldMapping {
+  source_column: string
+  sample_values: string[]
+  suggested_target: string | null
+  confidence: number
+  action: 'map' | 'custom' | 'skip'
+  inferred_type: string
+  inferred_options: string[] | null
+}
+
+export interface ImportTargetField {
+  field_name: string
+  field_label: string
+  field_type: string
+  is_custom: boolean
+}
+
+export interface ImportDetectedObject {
+  filename: string
+  object_type: 'lead' | 'contact' | 'account'
+  row_count: number
+  columns: string[]
+  mappings: ImportFieldMapping[]
+  available_targets: ImportTargetField[]
+}
+
+export interface ImportAnalysisResponse {
+  session_id: string
+  source_crm: string
+  detected_objects: ImportDetectedObject[]
+  warnings: string[]
+}
+
+export interface ConfirmedFieldMapping {
+  source_column: string
+  action: 'map' | 'custom' | 'skip'
+  target_field?: string
+  custom_field_label?: string
+  custom_field_type?: string
+}
+
+export interface ObjectImportConfig {
+  object_type: 'lead' | 'contact' | 'account'
+  filename: string
+  mode: 'insert' | 'upsert'
+  mappings: ConfirmedFieldMapping[]
+}
+
+export interface ImportExecuteRequest {
+  session_id: string
+  objects: ObjectImportConfig[]
+}
+
+export interface ObjectImportResult {
+  object_type: string
+  created: number
+  updated: number
+  skipped: number
+  errors: string[]
+  custom_fields_created: string[]
+}
+
+export interface ImportExecuteResponse {
+  results: ObjectImportResult[]
+  total_created: number
+  total_errors: number
+}
+
+export const importWizardApi = {
+  /**
+   * Upload and analyze a ZIP/CSV file.
+   * Uses XMLHttpRequest for upload progress tracking.
+   */
+  analyze(
+    file: File,
+    onProgress?: (phase: 'uploading' | 'analyzing', pct: number) => void,
+  ): Promise<ImportAnalysisResponse> {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest()
+      const token = authApi.getToken()
+      const formData = new FormData()
+      formData.append('file', file)
+
+      // Upload progress (0-90%)
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && onProgress) {
+          const pct = Math.round((e.loaded / e.total) * 90)
+          onProgress('uploading', pct)
+        }
+      }
+
+      // Upload complete — server is now analyzing
+      xhr.upload.onload = () => {
+        if (onProgress) onProgress('analyzing', 95)
+      }
+
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          if (onProgress) onProgress('analyzing', 100)
+          try {
+            resolve(JSON.parse(xhr.responseText))
+          } catch {
+            reject(new Error('Invalid response from server'))
+          }
+        } else {
+          try {
+            const err = JSON.parse(xhr.responseText)
+            reject(new Error(err.detail || `Analysis failed (${xhr.status})`))
+          } catch {
+            reject(new Error(`Analysis failed (${xhr.status})`))
+          }
+        }
+      }
+
+      xhr.onerror = () => reject(new Error('Network error during upload'))
+      xhr.ontimeout = () => reject(new Error('Upload timed out'))
+
+      xhr.open('POST', `${API_BASE_URL}/crm/import-wizard/analyze`)
+      xhr.timeout = 600000 // 10 minutes
+      xhr.setRequestHeader('Authorization', token ? `Bearer ${token}` : '')
+      xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest')
+      xhr.send(formData)
+    })
+  },
+
+  async execute(data: ImportExecuteRequest): Promise<ImportExecuteResponse> {
+    const r = await fetch(`${API_BASE_URL}/crm/import-wizard/execute`, {
+      method: 'POST',
+      headers: _authHeaders(),
+      body: JSON.stringify(data),
+    })
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}))
+      throw new Error(err.detail || 'Import failed')
+    }
+    return r.json()
+  },
+
+  async getTargetFields(objectType: string): Promise<ImportTargetField[]> {
+    const r = await fetch(`${API_BASE_URL}/crm/import-wizard/target-fields/${objectType}`, {
+      headers: _authHeaders(),
+    })
+    if (!r.ok) return []
+    return r.json()
+  },
 }
 
 // Export singleton instance

@@ -448,7 +448,7 @@ export const LeadDetailSalesforce = () => {
       <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950 flex items-center justify-center">
         <div className="text-center">
           <p className="text-red-400 mb-4">{error || 'Lead not found'}</p>
-          <Button onClick={() => navigate(crmBase)}>Back to Leads</Button>
+          <Button onClick={() => navigate(`${crmBase}/leads`)}>Back to Leads</Button>
         </div>
       </div>
     )
@@ -574,7 +574,7 @@ export const LeadDetailSalesforce = () => {
               </button>
             )}
             <button
-              onClick={() => navigate(crmBase)}
+              onClick={() => navigate(`${crmBase}/leads`)}
               className="flex items-center gap-2 px-3 py-2 bg-navy-700/50 hover:bg-navy-600/50 text-gray-300 rounded-lg transition-colors border border-navy-600/50"
             >
               <span className="text-sm font-medium">Back to Leads</span>
@@ -786,6 +786,31 @@ export const LeadDetailSalesforce = () => {
                 <EditableField label="Hotlist Note" value={lead.hotlist_note} fieldKey="hotlist_note" onSave={handleFieldSave} type="textarea" />
                 <EditableField label="Email Opt-in" value={lead.email_opt_in} fieldKey="email_opt_in" onSave={handleFieldSave} type="checkbox" />
                 <EditableField label="Alumni F/U Stage" value={lead.alumni_followup_stage} fieldKey="alumni_followup_stage" onSave={handleFieldSave} />
+                <EditableField label="How did you hear?" value={lead.how_did_you_hear} fieldKey="how_did_you_hear" onSave={handleFieldSave} />
+
+                {/* Qualifying Factors — read-only pill display */}
+                <div className="md:col-span-2">
+                  <label className="block text-xs font-medium text-gray-400 mb-1">Qualifying Factors</label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(lead.qualifying_factors && lead.qualifying_factors.length > 0) ? lead.qualifying_factors.map((f: string) => (
+                      <span key={f} className="px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 text-xs border border-cyan-500/30">
+                        {f.replace(/_/g, ' ')}
+                      </span>
+                    )) : <span className="text-xs text-gray-500">None</span>}
+                  </div>
+                </div>
+
+                {/* Labels */}
+                <div className="md:col-span-2">
+                  <label className="block text-xs font-medium text-gray-400 mb-1">Labels</label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(lead.labels && lead.labels.length > 0) ? lead.labels.map((l: string) => (
+                      <span key={l} className="px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-300 text-xs border border-purple-500/30">
+                        {l}
+                      </span>
+                    )) : <span className="text-xs text-gray-500">None</span>}
+                  </div>
+                </div>
               </div>
             </CollapsibleSection>
 

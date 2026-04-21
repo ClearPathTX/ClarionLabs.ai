@@ -494,6 +494,10 @@ async def register(
     db.commit()
     db.refresh(user)
 
+    # Seed default CRM picklist values for the new org
+    from app.routes.crm.picklists import seed_org_picklists
+    seed_org_picklists(db, org_id)
+
     # HIPAA audit: log registration
     log_audit(db, org_id, user.id, ACTION_CREATE, "user",
               resource_id=str(user.id), ip_address=get_client_ip(http_request),

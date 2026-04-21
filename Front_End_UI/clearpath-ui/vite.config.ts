@@ -51,7 +51,7 @@ export default defineConfig({
       '/visual-patterns': proxyConfig,
       '/outbound-calling': proxyConfig,
       '/power-dialer-leads': proxyConfig,
-      '/media': proxyConfig,
+      '/media': spaProxyConfig,
       '/health': proxyConfig,
       '/legal': proxyConfig,
       '/message-templates': proxyConfig,

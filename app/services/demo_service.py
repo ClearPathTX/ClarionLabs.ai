@@ -1015,6 +1015,10 @@ def seed_all_demo_data(db: Session) -> None:
     org, user = seed_demo_organization(db)
 
     # Each seed function is isolated so a failure in one doesn't prevent the rest
+    # Seed CRM picklist defaults for the demo org
+    from app.routes.crm.picklists import seed_org_picklists
+    seed_org_picklists(db, org.id)
+
     seed_steps = [
         ("connections", lambda: seed_demo_connections(db, user_id=user.id)),
         ("accounts", lambda: seed_demo_accounts(db)),

@@ -740,6 +740,272 @@ class VideoCompositor:
 
         return None
 
+    # ---- Text Slide Generation (Pillow) ----
+
+    @staticmethod
+    def generate_text_slide(
+        text: str,
+        width: int = 1080,
+        height: int = 1920,
+        bg_colors: tuple[str, str] = ("#0f172a", "#1e293b"),
+        text_color: str = "#ffffff",
+        font_size: int = 64,
+        subtitle: str | None = None,
+    ) -> str:
+        """
+        Generate an image with centered text on a gradient background.
+
+        Returns path to a temporary PNG file.
+        """
+        from PIL import Image, ImageDraw, ImageFont
+        import math
+
+        img = Image.new("RGB", (width, height))
+        draw = ImageDraw.Draw(img)
+
+        # Simple vertical gradient
+        c1 = tuple(int(bg_colors[0].lstrip("#")[i:i+2], 16) for i in (0, 2, 4))
+        c2 = tuple(int(bg_colors[1].lstrip("#")[i:i+2], 16) for i in (0, 2, 4))
+        for y in range(height):
+            r = int(c1[0] + (c2[0] - c1[0]) * y / height)
+            g = int(c1[1] + (c2[1] - c1[1]) * y / height)
+            b = int(c1[2] + (c2[2] - c1[2]) * y / height)
+            draw.line([(0, y), (width, y)], fill=(r, g, b))
+
+        # Find a usable font
+        font = None
+        for path in [
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "fonts", "Inter-Bold.ttf"),
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        ]:
+            p = os.path.normpath(path)
+            if os.path.exists(p):
+                font = ImageFont.truetype(p, font_size)
+                break
+        if font is None:
+            font = ImageFont.load_default()
+
+        # Word-wrap text
+        max_w = int(width * 0.8)
+        words = text.split()
+        lines: list[str] = []
+        current = ""
+        for w in words:
+            test = f"{current} {w}".strip()
+            bbox = draw.textbbox((0, 0), test, font=font)
+            if bbox[2] - bbox[0] > max_w and current:
+                lines.append(current)
+                current = w
+            else:
+                current = test
+        if current:
+            lines.append(current)
+
+        # Draw centered text
+        line_height = font_size * 1.3
+        total_h = line_height * len(lines)
+        start_y = (height - total_h) / 2
+
+        for i, line in enumerate(lines):
+            bbox = draw.textbbox((0, 0), line, font=font)
+            tw = bbox[2] - bbox[0]
+            x = (width - tw) / 2
+            y = start_y + i * line_height
+            # Shadow
+            draw.text((x + 2, y + 2), line, fill="#00000080", font=font)
+            draw.text((x, y), line, fill=text_color, font=font)
+
+        # Optional subtitle
+        if subtitle:
+            sub_font_size = max(24, font_size // 2)
+            sub_font = None
+            for path in [
+                os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "fonts", "Inter-Bold.ttf"),
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            ]:
+                p = os.path.normpath(path)
+                if os.path.exists(p):
+                    sub_font = ImageFont.truetype(p, sub_font_size)
+                    break
+            if sub_font is None:
+                sub_font = ImageFont.load_default()
+            bbox = draw.textbbox((0, 0), subtitle, font=sub_font)
+            sw = bbox[2] - bbox[0]
+            draw.text(((width - sw) / 2, start_y + total_h + 30), subtitle, fill="#94a3b8", font=sub_font)
+
+        out_path = tempfile.mktemp(suffix=".png", prefix="text_slide_")
+        img.save(out_path, "PNG")
+        logger.info(f"Generated text slide: {out_path} ({width}x{height})")
+        return out_path
+
+    # ---- Audio merge onto video ----
+
+    async def merge_audio(self, video_path: str, audio_path: str) -> Optional[str]:
+        """Merge an audio file onto a video, truncating audio to video length."""
+        if not self.ffmpeg_path:
+            return None
+
+        output = tempfile.mktemp(suffix=".mp4", prefix="montage_audio_")
+        cmd = [
+            self.ffmpeg_path, "-y",
+            "-i", video_path,
+            "-i", audio_path,
+            "-c:v", "copy",
+            "-c:a", "aac", "-b:a", "128k",
+            "-shortest",
+            "-movflags", "+faststart",
+            output,
+        ]
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+            )
+            _, stderr = await process.communicate()
+            if process.returncode != 0:
+                logger.error(f"Audio merge failed: {stderr.decode()[-500:]}")
+                return None
+            logger.info(f"Merged audio into montage: {output}")
+            return output
+        except Exception as e:
+            logger.error(f"Audio merge error: {e}")
+            return None
+
+    # ---- Image Montage → Video ----
+
+    MONTAGE_TRANSITIONS = [
+        "fade", "fadeblack", "fadewhite", "dissolve",
+        "wipeleft", "wiperight", "slideright", "slideleft",
+        "circlecrop", "circleopen", "radial", "smoothleft",
+        "smoothright", "zoomin",
+    ]
+
+    async def create_montage(
+        self,
+        image_paths: list[str],
+        duration_per_image: float = 3.0,
+        transition: str = "fade",
+        transition_duration: float = 0.5,
+        width: int = 1080,
+        height: int = 1920,
+        fps: int = 30,
+        ken_burns: bool = True,
+    ) -> Optional[str]:
+        """
+        Create a video montage from a list of local image files.
+
+        Uses FFmpeg zoompan for Ken Burns effect and xfade for transitions.
+
+        Args:
+            image_paths: List of local image file paths (min 2).
+            duration_per_image: Seconds each image is shown.
+            transition: xfade transition name (see MONTAGE_TRANSITIONS).
+            transition_duration: Seconds for each transition.
+            width/height: Output resolution.
+            fps: Frames per second.
+            ken_burns: Apply subtle zoom/pan effect per image.
+
+        Returns:
+            Path to the output .mp4 file, or None on failure.
+        """
+        if not self.ffmpeg_path:
+            logger.error("FFmpeg not available — cannot create montage")
+            return None
+
+        n = len(image_paths)
+        if n < 2:
+            logger.error("Montage requires at least 2 images")
+            return None
+
+        if transition not in self.MONTAGE_TRANSITIONS:
+            transition = "fade"
+
+        transition_duration = min(transition_duration, duration_per_image - 0.1)
+        frames_per_image = int(fps * duration_per_image)
+        output_path = tempfile.mktemp(suffix=".mp4", prefix="montage_")
+
+        try:
+            # --- Build FFmpeg command ---
+            # Use -loop 1 -t <dur> per image so each becomes a clean static clip.
+            # This avoids zoompan entirely — the xfade transitions provide the motion.
+            inputs: list[str] = []
+            for img in image_paths:
+                inputs += ["-loop", "1", "-t", str(duration_per_image), "-i", img]
+
+            # Build filter_complex
+            filter_parts: list[str] = []
+
+            for i in range(n):
+                # Scale to fit, pad to exact resolution, ensure yuv420p
+                base = (
+                    f"[{i}:v]scale={width}:{height}:"
+                    f"force_original_aspect_ratio=decrease,"
+                    f"pad={width}:{height}:-1:-1:color=black,"
+                    f"setsar=1,format=yuv420p[v{i}]"
+                )
+
+                filter_parts.append(base)
+
+            # Chain xfade transitions
+            if n == 1:
+                final_label = "v0"
+            else:
+                cumulative = duration_per_image
+                prev_label = "v0"
+                for i in range(1, n):
+                    offset = round(cumulative - transition_duration, 4)
+                    out_label = f"x{i}" if i < n - 1 else "final"
+                    filter_parts.append(
+                        f"[{prev_label}][v{i}]xfade=transition={transition}:"
+                        f"duration={transition_duration}:offset={offset}[{out_label}]"
+                    )
+                    cumulative += duration_per_image - transition_duration
+                    prev_label = out_label
+                final_label = "final"
+
+            filter_complex = ";\n".join(filter_parts)
+
+            cmd = [
+                self.ffmpeg_path, "-y",
+                *inputs,
+                "-filter_complex", filter_complex,
+                "-map", f"[{final_label}]",
+                "-c:v", "libx264", "-preset", "fast", "-crf", "23",
+                "-pix_fmt", "yuv420p",
+                "-movflags", "+faststart",
+                output_path,
+            ]
+
+            logger.info(f"Running montage FFmpeg with {n} images, {transition} transitions, {duration_per_image}s/img")
+            logger.debug(f"FFmpeg filter_complex:\n{filter_complex}")
+
+            process = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, stderr = await process.communicate()
+
+            if process.returncode != 0:
+                logger.error(f"Montage FFmpeg failed (rc={process.returncode}):\n{stderr.decode()[-2000:]}")
+                return None
+
+            if os.path.exists(output_path):
+                size = os.path.getsize(output_path)
+                logger.info(f"Montage created: {output_path} ({size} bytes)")
+                return output_path
+
+            logger.error("Montage output file not found after FFmpeg")
+            return None
+
+        except Exception as e:
+            logger.error(f"Montage creation failed: {e}")
+            if os.path.exists(output_path):
+                try:
+                    os.remove(output_path)
+                except Exception:
+                    pass
+            return None
+
     def is_available(self) -> bool:
         """Check if video compositing is available (FFmpeg installed)."""
         return self.ffmpeg_path is not None
