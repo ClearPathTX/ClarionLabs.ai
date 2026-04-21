@@ -50,7 +50,9 @@ register_with_pool_env() {
     --output json > "$TMP/$family-current.json"
 
   # Strip response-only fields and inject/replace pool env vars
-  python3 - "$TMP/$family-current.json" "$pool_size" "$overflow" "$output_file" <<'PY'
+  # Prefer python3 but fall back to python for Git Bash on Windows
+  PY_BIN="$(command -v python3 || command -v python)"
+  "$PY_BIN" - "$TMP/$family-current.json" "$pool_size" "$overflow" "$output_file" <<'PY'
 import json, sys
 src, pool_size, overflow, dst = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 with open(src) as f:
@@ -80,10 +82,17 @@ PY
     return
   fi
 
+  # On Git Bash for Windows, AWS CLI doesn't understand /tmp paths —
+  # resolve to a Windows-style path when we detect MSYS.
+  local file_uri="file://$output_file"
+  if [[ -n "${MSYSTEM:-}" ]] && command -v cygpath >/dev/null 2>&1; then
+    file_uri="file://$(cygpath -w "$output_file" | tr '\\' '/')"
+  fi
+
   local new_arn
   new_arn=$(aws ecs register-task-definition \
     --region "$REGION" \
-    --cli-input-json "file://$output_file" \
+    --cli-input-json "$file_uri" \
     --query "taskDefinition.taskDefinitionArn" \
     --output text)
   echo "  ✓ registered $new_arn"

@@ -46,11 +46,23 @@
         },
         {
           "name": "DB_POOL_SIZE",
-          "value": "10"
+          "value": "15"
         },
         {
           "name": "DB_MAX_OVERFLOW",
-          "value": "20"
+          "value": "15"
+        },
+        {
+          "name": "DB_POOL_TIMEOUT",
+          "value": "5"
+        },
+        {
+          "name": "API_WORKERS",
+          "value": "2"
+        },
+        {
+          "name": "SERVICE_NAME",
+          "value": "clearpath-backend"
         },
         {
           "name": "REDIS_URL",

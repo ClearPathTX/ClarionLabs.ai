@@ -48,6 +48,10 @@
           "value": "5"
         },
         {
+          "name": "SERVICE_NAME",
+          "value": "clearpath-celery"
+        },
+        {
           "name": "REDIS_URL",
           "value": "rediss://master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/0"
         },
