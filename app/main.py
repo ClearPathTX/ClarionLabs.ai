@@ -28,8 +28,6 @@ from app.routes.analyst_api import router as analyst_router
 from app.routes import live_coach_api
 from app.routes import synth_report_api
 from app.routes import ctm_dashboard_api
-from app.routes import google_ads_dashboard_api
-from app.routes import meta_dashboard_extensions_api
 from app.routes.website_intake import router as website_intake_router
 from app.middleware.activity_tracking import ActivityTrackingMiddleware
 from app.middleware.auth_state import AuthStateMiddleware
@@ -182,8 +180,6 @@ app.include_router(admin_ws_api.router)  # Admin WebSocket - Real-time dialer da
 app.include_router(live_coach_api.router)  # Live Call Coach - Real-time AI coaching for intake reps
 app.include_router(synth_report_api.router)  # SynthReport - Unified Performance Dashboard + Attribution
 app.include_router(ctm_dashboard_api.router)  # CTM Dashboard - Call tracking analytics from call_level_data
-app.include_router(google_ads_dashboard_api.router)  # Google Ads Performance Dashboard (Exec/Campaigns/Keywords/Conversions/GA4)
-app.include_router(meta_dashboard_extensions_api.router)  # Meta Ads Dashboard Extensions (video retention, copy A/B, lead forms)
 app.include_router(website_intake_router)  # Website Intake - Public form submission endpoints for external facility websites
 app.include_router(activity_api.router)  # Activity Monitoring - Real-time presence, usage analytics, security events
 app.include_router(token_usage_api.router)  # Token Usage Analytics - LLM token usage tracking and cost analytics
