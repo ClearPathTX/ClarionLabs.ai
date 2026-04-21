@@ -23,6 +23,7 @@ Key schema:
 
 import json
 import logging
+import os
 from datetime import datetime
 from typing import Optional, Set, List, Tuple, Any, Dict
 
@@ -38,6 +39,35 @@ from app.models.auto_dialer_schemas import (
 )
 
 logger = logging.getLogger(__name__)
+
+_ENVIRONMENT = os.getenv("ENVIRONMENT", "development")
+_AWS_REGION = os.getenv("AWS_REGION", "us-east-2")
+_cw_client = None
+
+
+def _publish_lease_failure_metric() -> None:
+    """Fire-and-forget CloudWatch metric for DialerSessionLeaseFailures.
+
+    Emits only in production; silently no-ops locally or on any error so
+    dialer hot paths are never affected by CloudWatch hiccups.
+    """
+    if _ENVIRONMENT != "production":
+        return
+    global _cw_client
+    try:
+        if _cw_client is None:
+            import boto3
+            _cw_client = boto3.client("cloudwatch", region_name=_AWS_REGION)
+        _cw_client.put_metric_data(
+            Namespace="ClarionLabs/Dialer",
+            MetricData=[{
+                "MetricName": "DialerSessionLeaseFailures",
+                "Value": 1.0,
+                "Unit": "Count",
+            }],
+        )
+    except Exception:
+        pass
 
 # Key prefixes
 _PREFIX = "dialer"
@@ -160,6 +190,7 @@ class DialerRedisStore:
         if current == instance_id:
             self.client.expire(key, ttl)
             return True
+        _publish_lease_failure_metric()
         return False
 
     def refresh_lease(self, rep_id: int, instance_id: str, ttl: int = _OWNER_TTL) -> bool:
@@ -176,6 +207,7 @@ class DialerRedisStore:
             return self.try_claim_session(rep_id, instance_id, ttl)
         # Another instance owns it
         logger.warning(f"[REDIS] Lost lease for rep {rep_id}: owned by {current[:8]}")
+        _publish_lease_failure_metric()
         return False
 
     def release_session(self, rep_id: int, instance_id: str) -> None:

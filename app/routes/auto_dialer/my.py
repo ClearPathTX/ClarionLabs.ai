@@ -1323,28 +1323,40 @@ async def get_age_group_stats(
 # Salesforce Integration Endpoints
 # =============================================================================
 
-# In-memory cache for Salesforce lead statuses (rarely changes, expensive to fetch)
-_sf_statuses_cache: dict = {"statuses": None, "connected": None, "expires": 0}
+# Redis-backed cache (5 min TTL). Shared across ECS tasks so a single
+# misbehaving frontend can't hammer Salesforce or the DB pool. Replaced the
+# original in-memory cache in Phase 1 — in-memory fragmented across tasks
+# and each task's first request still hit SF + the pool.
+_SF_STATUSES_CACHE_KEY = "sf:lead_statuses"
+_SF_STATUSES_TTL = 300
+
+from app.middleware.rate_limiting import limiter as _limiter
 
 @router.get("/my/salesforce-lead-statuses")
+@_limiter.limit("30/minute")
 async def get_salesforce_lead_statuses(
-    current_user: User = Depends(get_current_user)
+    request: Request,
+    current_user: User = Depends(get_current_user),
 ):
     """
     Fetch available Lead Status picklist values from Salesforce.
 
     Returns empty list if Salesforce is not configured or if fetch fails.
-    Cached in-memory for 5 minutes to prevent request storms from exhausting
-    the DB connection pool (the auth dependency uses a DB session).
+    Cached in Redis for 5 minutes so request storms (e.g., a frontend
+    infinite-loop bug) don't exhaust the DB pool or hit Salesforce rate
+    limits. Falls through to the live call on cache miss.
     """
-    import time
-    now = time.time()
-    if _sf_statuses_cache["statuses"] is not None and now < _sf_statuses_cache["expires"]:
-        return {"statuses": _sf_statuses_cache["statuses"], "connected": _sf_statuses_cache["connected"]}
+    from app.services.cache_service import cache_get, cache_set
+
+    cached = cache_get(_SF_STATUSES_CACHE_KEY)
+    if cached is not None:
+        return cached
 
     try:
         if not salesforce_service.is_salesforce_configured():
-            return {"statuses": [], "connected": False}
+            response = {"statuses": [], "connected": False}
+            cache_set(_SF_STATUSES_CACHE_KEY, response, _SF_STATUSES_TTL)
+            return response
 
         try:
             access_token, instance_url = await salesforce_service.get_salesforce_access_token()
@@ -1356,11 +1368,9 @@ async def get_salesforce_lead_statuses(
             access_token, instance_url
         )
 
-        _sf_statuses_cache["statuses"] = statuses
-        _sf_statuses_cache["connected"] = True
-        _sf_statuses_cache["expires"] = now + 300  # 5 minutes
-
-        return {"statuses": statuses, "connected": True}
+        response = {"statuses": statuses, "connected": True}
+        cache_set(_SF_STATUSES_CACHE_KEY, response, _SF_STATUSES_TTL)
+        return response
 
     except Exception as e:
         logger.error(f"Error fetching Salesforce lead statuses: {e}")

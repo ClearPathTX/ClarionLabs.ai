@@ -9,9 +9,11 @@ import logging
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import and_, case, distinct, func
 from sqlalchemy.orm import Session
+
+from app.middleware.rate_limiting import limiter as _limiter
 
 from .helpers import get_user_or_api_key, get_org_id_for_user
 from .schemas import (
@@ -37,7 +39,9 @@ router = APIRouter(tags=["CRM - Analytics"])
 
 
 @router.get("/analytics/overview", response_model=CRMAnalytics)
+@_limiter.limit("10/minute")
 async def get_crm_analytics(
+    request: Request,
     date_from: Optional[datetime] = Query(None, description="Filter from date"),
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
     db: Session = Depends(get_db),

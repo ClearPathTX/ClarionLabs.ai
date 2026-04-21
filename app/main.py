@@ -28,6 +28,8 @@ from app.routes.analyst_api import router as analyst_router
 from app.routes import live_coach_api
 from app.routes import synth_report_api
 from app.routes import ctm_dashboard_api
+from app.routes import google_ads_dashboard_api
+from app.routes import meta_dashboard_extensions_api
 from app.routes.website_intake import router as website_intake_router
 from app.middleware.activity_tracking import ActivityTrackingMiddleware
 from app.middleware.auth_state import AuthStateMiddleware
@@ -35,6 +37,7 @@ from app.middleware.csrf_protection import CSRFProtectionMiddleware
 from app.middleware.sticky_session import StickySessionMiddleware
 from app.middleware.https_redirect import HTTPSRedirectMiddleware
 from app.middleware.security_headers import SecurityHeadersMiddleware
+from app.middleware.rate_limiting import install_rate_limiting
 
 # Create tables
 # TEMPORARILY DISABLED - Enable when database connection is fixed
@@ -74,6 +77,11 @@ app.add_middleware(AuthStateMiddleware)
 # Add Sticky Session Middleware (sets CLEARPATH_STICKY cookie so ALB routes
 # subsequent requests to the same ECS task)
 app.add_middleware(StickySessionMiddleware)
+
+# Rate limiting (Phase 1 scaling plan). Installed AFTER auth_state so the
+# limiter can key off request.state.user, and BEFORE cors so 429 responses
+# get CORS headers. Exempts Twilio webhooks + live coach WS paths.
+install_rate_limiting(app)
 
 # CORS must be outermost — added last so it wraps everything else.
 # This ensures CORS headers are present even when inner middleware returns early (403, 301, etc.)
@@ -174,6 +182,8 @@ app.include_router(admin_ws_api.router)  # Admin WebSocket - Real-time dialer da
 app.include_router(live_coach_api.router)  # Live Call Coach - Real-time AI coaching for intake reps
 app.include_router(synth_report_api.router)  # SynthReport - Unified Performance Dashboard + Attribution
 app.include_router(ctm_dashboard_api.router)  # CTM Dashboard - Call tracking analytics from call_level_data
+app.include_router(google_ads_dashboard_api.router)  # Google Ads Performance Dashboard (Exec/Campaigns/Keywords/Conversions/GA4)
+app.include_router(meta_dashboard_extensions_api.router)  # Meta Ads Dashboard Extensions (video retention, copy A/B, lead forms)
 app.include_router(website_intake_router)  # Website Intake - Public form submission endpoints for external facility websites
 app.include_router(activity_api.router)  # Activity Monitoring - Real-time presence, usage analytics, security events
 app.include_router(token_usage_api.router)  # Token Usage Analytics - LLM token usage tracking and cost analytics
@@ -326,6 +336,46 @@ async def shutdown_integrations():
         logger.info("[SHUTDOWN] ClickUp HTTP client closed")
     except Exception as e:
         logger.warning(f"[SHUTDOWN] ClickUp client close failed (non-fatal): {e}")
+
+
+@app.on_event("shutdown")
+async def shutdown_dialer_sessions():
+    """
+    Release dialer session leases owned by this instance on SIGTERM.
+
+    Without this, when ECS rolls or scales in, the 60s Redis lease expires
+    passively — leaving the session orphaned for up to 60s before a new
+    task can claim it. By explicitly releasing on shutdown we hand off
+    within seconds, so scale events don't drop calls.
+    """
+    try:
+        from app.services.auto_dialer_service import (
+            INSTANCE_ID,
+            RepDialerSessionManager,
+        )
+        from app.services.dialer_redis_store import get_dialer_store
+
+        manager = RepDialerSessionManager.get_instance_sync()
+        local_sessions = manager.get_all_sessions()
+        if not local_sessions:
+            logger.info(f"[SHUTDOWN] Instance {INSTANCE_ID[:8]} had no local dialer sessions")
+            return
+
+        store = get_dialer_store()
+        released = 0
+        for rep_id in list(local_sessions.keys()):
+            try:
+                store.release_session(rep_id, INSTANCE_ID)
+                released += 1
+            except Exception as e:
+                logger.warning(f"[SHUTDOWN] Failed to release lease for rep {rep_id}: {e}")
+
+        logger.info(
+            f"[SHUTDOWN] Instance {INSTANCE_ID[:8]} released {released}/{len(local_sessions)} "
+            f"dialer session leases; new instances can claim within seconds"
+        )
+    except Exception as e:
+        logger.warning(f"[SHUTDOWN] Dialer session release failed (non-fatal): {e}")
 
 
 @app.get("/")

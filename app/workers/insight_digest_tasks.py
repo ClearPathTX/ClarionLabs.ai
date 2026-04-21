@@ -6,6 +6,8 @@ generates a concise digest via Claude, stores as Notification, and emails.
 """
 
 import json
+import os
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from loguru import logger
 from sqlalchemy import text
@@ -13,6 +15,11 @@ from sqlalchemy import text
 from app.workers.celery_app import celery_app
 from app.db.session import get_unscoped_session, get_org_scoped_session
 from app.core.config import settings
+
+# Max parallel Claude calls during weekly digest. 5 is a safe default —
+# Anthropic's rate limits on Sonnet 4.5 easily handle this, and at 30s per
+# digest we drain 10 orgs in ~60s instead of 300s serially.
+_DIGEST_PARALLELISM = int(os.getenv("DIGEST_PARALLELISM", "5"))
 
 
 DIGEST_PROMPT = """You are generating a weekly performance digest for a behavioral health marketing team.
@@ -77,18 +84,28 @@ def generate_weekly_digests(self):
         start_date = end_date - timedelta(days=7)
         results = {"generated": 0, "failed": 0, "skipped": 0}
 
-        for org_id, org_name in orgs:
-            try:
-                _generate_digest_for_org(
+        # Parallelize across orgs. Each worker uses its own DB session +
+        # Anthropic client, so there's no shared mutable state. ThreadPool
+        # is safe for I/O-bound work (Anthropic HTTP + DB queries).
+        with ThreadPoolExecutor(max_workers=_DIGEST_PARALLELISM, thread_name_prefix="digest") as pool:
+            futures = {
+                pool.submit(
+                    _generate_digest_for_org,
                     org_id=org_id,
                     org_name=org_name,
                     start_date=start_date,
                     end_date=end_date,
-                )
-                results["generated"] += 1
-            except Exception as e:
-                logger.error(f"Failed to generate digest for org {org_name} ({org_id}): {e}")
-                results["failed"] += 1
+                ): (org_id, org_name)
+                for org_id, org_name in orgs
+            }
+            for future in as_completed(futures):
+                org_id, org_name = futures[future]
+                try:
+                    future.result()
+                    results["generated"] += 1
+                except Exception as e:
+                    logger.error(f"Failed to generate digest for org {org_name} ({org_id}): {e}")
+                    results["failed"] += 1
 
         logger.info(
             f"Weekly digest complete: {results['generated']} generated, "

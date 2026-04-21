@@ -1,12 +1,21 @@
 """
 Celery application configuration
 """
+import random
 import ssl
 
 from celery import Celery
 from celery.schedules import crontab
 from app.core.config import settings
 from app.core.sentry_config import init_sentry
+
+
+def _jitter(base_seconds: float, pct: float = 0.1) -> float:
+    """Return base_seconds ± (pct * base) so 60s-aligned beat tasks don't all
+    fire at :00 and stampede the DB + Redis. Each beat-scheduler restart
+    re-randomizes. Use for fixed-interval beat tasks only."""
+    delta = base_seconds * pct
+    return base_seconds + random.uniform(-delta, delta)
 
 # Initialize Sentry for worker processes
 init_sentry()
@@ -61,6 +70,50 @@ celery_config = {
     'task_track_started': True,
     'task_time_limit': 30 * 60,  # 30 minutes max
     'task_soft_time_limit': 25 * 60,  # 25 minutes soft limit
+
+    # --- Reliability (Phase 1 scaling plan) ---
+    # If a worker crashes mid-task, re-deliver the task to another worker
+    # instead of losing it (default is eager ACK → silent loss).
+    'task_acks_late': True,
+    'task_reject_on_worker_lost': True,
+    # Fair dispatch: each worker takes exactly one task at a time. Prevents
+    # long-running batch tasks from monopolizing a worker's prefetch slots
+    # while short critical tasks queue up.
+    'worker_prefetch_multiplier': 1,
+    # Don't fail startup if Redis is briefly unreachable at boot
+    'broker_connection_retry_on_startup': True,
+    # Results expire after 1h (down from default 1 day) to keep Redis lean
+    'result_expires': 3600,
+}
+
+# --- Queue routing (Phase 1 scaling plan) ---
+# Three queues with separate worker pools so long-running batch tasks
+# (digests, ML training, embeddings) can't starve real-time dialer/webhook
+# work. Tasks without a matching route default to 'celery' (legacy).
+#
+# IMPORTANT: dialer-adjacent tasks (retries, webhook follow-ups) MUST NOT
+# land in 'batch'. The default_queue fallback catches anything unrouted.
+celery_config['task_default_queue'] = 'celery'
+celery_config['task_routes'] = {
+    # --- critical: low-latency dialer + webhook paths ---
+    'app.workers.meta_leads_webhook_tasks.*':       {'queue': 'critical'},
+    'app.workers.meta_lead_transfer_tasks.*':       {'queue': 'critical'},
+    'app.workers.mac_mini_polling_tasks.*':         {'queue': 'critical'},
+    # --- batch: long-running background work ---
+    'app.workers.ml_training_tasks.*':              {'queue': 'batch'},
+    'app.workers.meta_ml_tasks.*':                  {'queue': 'batch'},
+    'app.workers.visual_grading_tasks.*':           {'queue': 'batch'},
+    'app.workers.insight_digest_tasks.*':           {'queue': 'batch'},
+    'app.workers.call_notes_embedding_tasks.*':     {'queue': 'batch'},
+    'app.workers.learning_quality_tasks.*':         {'queue': 'batch'},
+    'app.workers.search_term_learning_tasks.*':     {'queue': 'batch'},
+    'app.workers.change_learning_tasks.*':          {'queue': 'batch'},
+    'app.workers.copy_learning_tasks.*':            {'queue': 'batch'},
+    'app.workers.fireflies_tasks.*':                {'queue': 'batch'},
+    'app.workers.synth_takeaway_tasks.*':           {'queue': 'batch'},
+    'app.workers.org_data_backfill_tasks.*':        {'queue': 'batch'},
+    # Everything else (activity batch, metrics, health checks, meta leads
+    # sync, ben eligibility, notifications, etc.) stays on the default queue.
 }
 
 # Enable SSL for Redis TLS (ElastiCache) — activates when broker URL uses rediss://
@@ -171,7 +224,7 @@ celery_app.conf.beat_schedule = {
     # Batch insert queued activities every 30 seconds
     'activity-batch-insert': {
         'task': 'app.workers.activity_tasks.batch_insert_activities',
-        'schedule': 30.0,  # Every 30 seconds
+        'schedule': _jitter(30.0),  # ~30s with jitter to avoid :00 stampede
         'options': {'expires': 30}
     },
     # Generate daily activity report at 1 AM
@@ -232,13 +285,13 @@ celery_app.conf.beat_schedule = {
     # Poll Mac mini devices for incoming messages every 30 seconds
     'mac-mini-poll-messages': {
         'task': 'app.workers.mac_mini_polling_tasks.poll_incoming_messages',
-        'schedule': 30.0,  # Every 30 seconds
+        'schedule': _jitter(30.0),  # ~30s with jitter
         'options': {'expires': 30}
     },
     # Health check Mac mini fleet every 60 seconds
     'mac-mini-health-check': {
         'task': 'app.workers.mac_mini_polling_tasks.health_check_fleet',
-        'schedule': 60.0,  # Every 60 seconds
+        'schedule': _jitter(60.0),
         'options': {'expires': 60}
     },
     # Cleanup old health logs daily at 2 AM
@@ -312,7 +365,7 @@ celery_app.conf.beat_schedule = {
     # =========================================================================
     'publish-queue-depth': {
         'task': 'app.workers.queue_depth_tasks.publish_queue_depth',
-        'schedule': 60.0,  # Every 60 seconds
+        'schedule': _jitter(60.0),
         'options': {'expires': 55}
     },
     # =========================================================================
@@ -368,7 +421,7 @@ celery_app.conf.beat_schedule = {
     # =========================================================================
     'publish-http-metrics': {
         'task': 'app.workers.http_metrics_tasks.publish_http_metrics',
-        'schedule': 60.0,
+        'schedule': _jitter(60.0),
         'options': {'expires': 55}
     },
     # =========================================================================
@@ -376,7 +429,7 @@ celery_app.conf.beat_schedule = {
     # =========================================================================
     'publish-task-failure-metrics': {
         'task': 'app.workers.task_failure_tasks.publish_task_failure_metrics',
-        'schedule': 60.0,
+        'schedule': _jitter(60.0),
         'options': {'expires': 55}
     },
     # =========================================================================
@@ -384,7 +437,7 @@ celery_app.conf.beat_schedule = {
     # =========================================================================
     'publish-db-pool-metrics': {
         'task': 'app.workers.db_pool_metrics_tasks.publish_db_pool_metrics',
-        'schedule': 60.0,
+        'schedule': _jitter(60.0),
         'options': {'expires': 55}
     },
     # =========================================================================
