@@ -5,6 +5,9 @@ import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 import { ProfileButton } from '../components/ProfileButton'
+import { BackButton } from '../components/navigation/BackButton'
+import { HomeLogo } from '../components/navigation/HomeLogo'
+import { ModuleHeader } from '../components/navigation/ModuleHeader'
 import { databaseApi } from '../services/databaseApi'
 import { authApi } from '../services/authApi'
 import type { TableInfo, TableDataResponse } from '../services/databaseApi'
@@ -235,22 +238,13 @@ export const Database = () => {
           <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/30 to-transparent"></div>
 
           <div className="max-w-full flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <div
-                className="relative group cursor-pointer"
-                onClick={() => navigate('/home')}
-              >
-                <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300"></div>
-                <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-11 w-11 object-contain" />
-              </div>
-              <div className="flex flex-col">
-                <h1 className="text-2xl font-bold bg-gradient-to-r from-white via-cyan-100 to-blue-100 bg-clip-text text-transparent">
-                  Database Explorer
-                </h1>
-                <p className="text-xs text-cyan-500/70 font-medium">
-                  AWS RDS PostgreSQL • {selectedTable && tableData ? `${tableData.total_rows.toLocaleString()} rows` : 'Select a table'}
-                </p>
-              </div>
+            <div className="flex items-center gap-3 min-w-0">
+              <BackButton />
+              <HomeLogo />
+              <ModuleHeader
+                title="Database Explorer"
+                subtitle={`AWS RDS PostgreSQL \u00b7 ${selectedTable && tableData ? `${tableData.total_rows.toLocaleString()} rows` : 'Select a table'}`}
+              />
             </div>
             <ProfileButton />
           </div>

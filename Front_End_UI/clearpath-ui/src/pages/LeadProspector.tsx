@@ -1,5 +1,4 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
-import { useNavigate } from 'react-router-dom'
 import {
   Search,
   MapPin,
@@ -36,6 +35,9 @@ import {
 import { Button } from '../components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
 import { ProfileButton } from '../components/ProfileButton'
+import { BackButton } from '../components/navigation/BackButton'
+import { HomeLogo } from '../components/navigation/HomeLogo'
+import { ModuleHeader } from '../components/navigation/ModuleHeader'
 import { useToast } from '../components/ui/Toast'
 import { TableSkeleton, StatsSkeleton } from '../components/ui/Skeleton'
 import { NoLeadsEmptyState, FolderEmptyState } from '../components/ui/EmptyState'
@@ -205,7 +207,6 @@ interface SearchTemplate {
 }
 
 export const LeadProspector = () => {
-  const navigate = useNavigate()
   const toast = useToast()
 
   // View state
@@ -1315,22 +1316,10 @@ export const LeadProspector = () => {
       {/* Header */}
       <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-50">
         <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <button
-              onClick={() => navigate('/home')}
-              className="flex items-center gap-3 hover:opacity-80 transition-opacity"
-            >
-              <img src="/clearpath-logo.png" alt="ClarionLabs.AI" className="h-10 w-auto" />
-            </button>
-            <div className="flex items-center gap-3">
-              <div className="p-2 bg-gradient-to-br from-emerald-500 to-teal-600 rounded-xl">
-                <Search className="w-6 h-6 text-white" />
-              </div>
-              <div>
-                <h1 className="text-xl font-bold text-white">Lead Prospector</h1>
-                <p className="text-xs text-gray-400">Find businesses without websites</p>
-              </div>
-            </div>
+          <div className="flex items-center gap-3 min-w-0">
+            <BackButton />
+            <HomeLogo size="sm" />
+            <ModuleHeader title="Lead Prospector" subtitle="Find businesses without websites" size="sm" />
           </div>
           <ProfileButton />
         </div>

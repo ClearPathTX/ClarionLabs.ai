@@ -6,7 +6,6 @@
  */
 
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { useNavigate } from 'react-router-dom'
 import {
   MessageSquare,
   Users,
@@ -22,6 +21,9 @@ import {
   X,
 } from 'lucide-react'
 import { ProfileButton } from '../components/ProfileButton'
+import { BackButton } from '../components/navigation/BackButton'
+import { HomeLogo } from '../components/navigation/HomeLogo'
+import { ModuleHeader } from '../components/navigation/ModuleHeader'
 import { messagingApi } from '../services/messagingApi'
 import type {
   DMConversation,
@@ -60,7 +62,6 @@ function formatMessageTime(dateString: string): string {
 }
 
 export default function Messages() {
-  const navigate = useNavigate()
 
   // State
   const [activeTab, setActiveTab] = useState<TabType>('dms')
@@ -305,23 +306,10 @@ export default function Messages() {
       <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 flex-shrink-0 relative shadow-lg shadow-cyan-500/5">
         <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/30 to-transparent"></div>
         <div className="max-w-full flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <div
-              className="relative group cursor-pointer"
-              onClick={() => navigate('/home')}
-            >
-              <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300"></div>
-              <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-11 w-11 object-contain" />
-            </div>
-            <div className="flex items-center gap-2">
-              <MessageSquare className="w-5 h-5 text-violet-400" />
-              <div className="flex flex-col">
-                <h1 className="text-xl font-bold bg-gradient-to-r from-white via-violet-100 to-purple-100 bg-clip-text text-transparent">
-                  Team Messages
-                </h1>
-                <p className="text-xs text-violet-400/70 font-medium">Chat & Share Conversations</p>
-              </div>
-            </div>
+          <div className="flex items-center gap-3 min-w-0">
+            <BackButton />
+            <HomeLogo />
+            <ModuleHeader title="Messages" subtitle="Chat & Share Conversations" size="sm" />
           </div>
 
           <div className="flex items-center gap-3">

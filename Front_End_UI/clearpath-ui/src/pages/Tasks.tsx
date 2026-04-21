@@ -11,7 +11,6 @@
  * - Clear affordances, subtle colors
  */
 import React, { useState, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
 import {
   Plus,
   Check,
@@ -45,6 +44,9 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { ProfileButton } from '../components/ProfileButton';
+import { BackButton } from '../components/navigation/BackButton';
+import { HomeLogo } from '../components/navigation/HomeLogo';
+import { ModuleHeader } from '../components/navigation/ModuleHeader';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select';
 import { tasksApi } from '../services/tasksApi';
 import type { Task, TasksOverview, TeamMember, TaskCreate } from '../services/tasksApi';
@@ -54,7 +56,6 @@ type ViewType = 'my-tasks' | 'assigned-to-me';
 type BucketType = 'today' | 'upcoming' | 'someday' | 'done' | 'inbox';
 
 const Tasks: React.FC = () => {
-  const navigate = useNavigate();
 
   // State
   const [overview, setOverview] = useState<TasksOverview | null>(null);
@@ -918,22 +919,13 @@ const Tasks: React.FC = () => {
       {/* Header */}
       <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-50">
         <div className="max-w-6xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            {/* Logo - click to go back to Command Center */}
-            <button
-              onClick={() => navigate('/home')}
-              className="relative group"
-              title="Back to Command Center"
-            >
-              <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300"></div>
-              <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-10 w-10 object-contain" />
-            </button>
-            <div>
-              <h1 className="text-2xl font-bold text-white">Tasks</h1>
-              <p className="text-sm text-gray-400">
-                {stats?.my_completed_today || 0} completed today
-              </p>
-            </div>
+          <div className="flex items-center gap-3 min-w-0">
+            <BackButton />
+            <HomeLogo />
+            <ModuleHeader
+              title="Tasks"
+              subtitle={`${stats?.my_completed_today || 0} completed today`}
+            />
           </div>
           <div className="flex items-center gap-3">
             <button

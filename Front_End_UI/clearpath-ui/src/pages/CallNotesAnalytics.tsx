@@ -1,5 +1,4 @@
 import { useState, useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
 import {
   AlertCircle,
   TrendingDown,
@@ -20,9 +19,11 @@ import {
   LineChart,
   Line,
 } from 'recharts'
-import { Button } from '../components/ui/Button'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 import { ProfileButton } from '../components/ProfileButton'
+import { BackButton } from '../components/navigation/BackButton'
+import { HomeLogo } from '../components/navigation/HomeLogo'
+import { ModuleHeader } from '../components/navigation/ModuleHeader'
 import { formatPercent, formatNumber } from '../lib/utils'
 
 // Types
@@ -82,7 +83,6 @@ interface BarrierChartData {
 }
 
 export const CallNotesAnalytics = () => {
-  const navigate = useNavigate()
   const crmBase = localStorage.getItem('is_saas_user') === 'true' ? '/saas/crm' : '/crm'
   const [analytics, setAnalytics] = useState<CallNotesAnalytics | null>(null)
   const [timeseries, setTimeseries] = useState<TimeSeriesData | null>(null)
@@ -195,29 +195,12 @@ export const CallNotesAnalytics = () => {
 
         <div className="max-w-7xl mx-auto">
           <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-4">
-              <div
-                className="relative group cursor-pointer"
-                onClick={() => navigate('/home')}
-              >
-                <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300"></div>
-                <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-11 w-11 object-contain" />
-              </div>
-              <div className="flex flex-col">
-                <h1 className="text-2xl font-bold bg-gradient-to-r from-white via-cyan-100 to-blue-100 bg-clip-text text-transparent">
-                  Call Notes Analytics
-                </h1>
-                <p className="text-xs text-cyan-500/70 font-medium">Admission barriers & success factors from Salesforce</p>
-              </div>
+            <div className="flex items-center gap-3 min-w-0">
+              <BackButton fallback={crmBase} />
+              <HomeLogo />
+              <ModuleHeader title="Call Notes Analytics" subtitle="Admission barriers & success factors from Salesforce" />
             </div>
             <div className="flex items-center gap-2">
-              <Button
-                variant="tertiary"
-                size="sm"
-                onClick={() => navigate(crmBase)}
-              >
-                ← Back to CRM
-              </Button>
               <ProfileButton />
             </div>
           </div>
