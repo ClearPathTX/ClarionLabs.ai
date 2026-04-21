@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import func, and_
 
 from app.workers.celery_app import celery_app
+from app.constants.dialer_outcomes import ANSWERED_OUTCOMES, TRANSFERRED_OUTCOMES
 from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 from app.models.sqlalchemy_models import (
     DialerCallAttemptDB,
@@ -76,8 +77,8 @@ def recalculate_daily_stats_for_date(self, stat_date_str: str = None):
 
                     # Calculate aggregates
                     total_calls = len(calls)
-                    calls_answered = len([c for c in calls if c.outcome in ['transferred', 'completed', 'answered']])
-                    calls_transferred = len([c for c in calls if c.outcome == 'transferred'])
+                    calls_answered = len([c for c in calls if c.outcome in ANSWERED_OUTCOMES])
+                    calls_transferred = len([c for c in calls if c.outcome in TRANSFERRED_OUTCOMES])
                     calls_completed = len([c for c in calls if c.outcome == 'completed'])
 
                     no_answers = len([c for c in calls if c.outcome == 'no_answer'])
