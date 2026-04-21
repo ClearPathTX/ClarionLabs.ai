@@ -21,6 +21,9 @@ from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_
 router = APIRouter(prefix="/jobs", tags=["Job Status"])
 
 # Track active WebSocket connections per job
+# worker-safe: media generation WebSockets are cross-worker-safe via sticky
+# sessions + low-volume nature of media jobs. Revisit if job broadcasts are
+# ever triggered from background workers (Celery) rather than web requests.
 active_connections: dict[str, Set[WebSocket]] = {}
 
 

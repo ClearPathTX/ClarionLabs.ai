@@ -13,6 +13,7 @@ import asyncio
 import logging
 import hashlib
 import base64
+import os
 import threading
 from datetime import datetime, timedelta
 from typing import Optional, List, Dict, Any, Callable
@@ -54,9 +55,15 @@ from app.config.agent_cadences import (
 from app.services import salesforce_service
 from app.services.dialer_redis_store import get_dialer_store, DialerRedisStore
 
-# Unique instance ID for this backend process (for session ownership leasing)
-INSTANCE_ID = str(uuid.uuid4())
-print(f"[REDIS] Backend instance ID: {INSTANCE_ID[:8]}", flush=True)
+# Unique instance ID for this backend *process* (not task).
+# Uses PID so uvicorn worker forks get distinct IDs even under Linux fork
+# mode where the module-level UUID would be inherited. Without this, two
+# workers on the same ECS task both claim the same dialer session lease
+# and the owner-check in release_session becomes ambiguous.
+#
+# worker-safe: this is a single immutable string, not a mutable collection.
+INSTANCE_ID = f"{os.getpid()}-{uuid.uuid4()}"
+print(f"[REDIS] Backend instance ID: {INSTANCE_ID[:12]}", flush=True)
 
 # WebSocket manager for admin dashboard (set by admin_ws_api.py)
 _admin_websocket_manager = None
@@ -302,8 +309,64 @@ ELEVENLABS_VOICES = {
     "bella": "EXAVITQu4vr4xnSDxMaL",  # Bella - warm American
 }
 
-# Cache for generated audio URLs
-_audio_cache: Dict[str, str] = {}
+# ElevenLabs audio cache. Previously a module-level dict (per-process,
+# causing 4× redundant TTS calls when running multi-worker). Phase 2 moves
+# it to Redis so the cache is shared across all uvicorn workers + ECS
+# tasks. Write-once; 7-day TTL (voices rarely change).
+#
+# Reads/writes go through _audio_cache_get / _audio_cache_set below.
+# A thread-local raw-bytes Redis client is lazy-initialized on first use —
+# we can't reuse cache_service.get_redis_client() because that one is
+# configured with decode_responses=True for JSON payloads.
+_AUDIO_CACHE_PREFIX = "elevenlabs:audio:"
+_AUDIO_CACHE_TTL = 7 * 24 * 3600  # 7 days
+_audio_redis_client = None
+
+
+def _get_audio_redis_client():
+    """Lazy raw-bytes Redis client for audio cache. None on failure."""
+    global _audio_redis_client
+    if _audio_redis_client is not None:
+        return _audio_redis_client
+    try:
+        import redis as _redis
+        from app.core.config import settings as _settings
+        _audio_redis_client = _redis.from_url(
+            _settings.REDIS_URL,
+            decode_responses=False,  # binary audio bytes
+            socket_connect_timeout=5,
+            socket_timeout=10,
+            retry_on_timeout=True,
+            health_check_interval=30,
+        )
+        _audio_redis_client.ping()
+    except Exception as e:
+        logger.warning(f"Audio-cache Redis init failed (fall back to regeneration): {e}")
+        _audio_redis_client = None
+    return _audio_redis_client
+
+
+def _audio_cache_get(cache_key: str) -> Optional[bytes]:
+    """Fetch cached audio bytes. Returns None on miss or any error."""
+    client = _get_audio_redis_client()
+    if client is None:
+        return None
+    try:
+        return client.get(f"{_AUDIO_CACHE_PREFIX}{cache_key}")
+    except Exception as e:
+        logger.debug(f"Audio cache GET error (ignored): {e}")
+        return None
+
+
+def _audio_cache_set(cache_key: str, audio_bytes: bytes) -> None:
+    """Store audio bytes with TTL. Silently fails so TTS still works."""
+    client = _get_audio_redis_client()
+    if client is None:
+        return
+    try:
+        client.setex(f"{_AUDIO_CACHE_PREFIX}{cache_key}", _AUDIO_CACHE_TTL, audio_bytes)
+    except Exception as e:
+        logger.debug(f"Audio cache SET error (ignored): {e}")
 
 # Maximum call history size to prevent memory leaks
 MAX_CALL_HISTORY_SIZE = 10000
@@ -641,17 +704,17 @@ class AutoDialerService:
         """
         Generate audio using ElevenLabs and return audio bytes.
         Uses the configured ELEVENLABS_VOICE_ID by default.
-        """
-        global _audio_cache
 
+        Caches in Redis (7-day TTL) shared across all workers + ECS tasks.
+        """
         # Use configured voice ID or the one passed in
         voice_id = voice_id or settings.ELEVENLABS_VOICE_ID
 
-        # Create cache key
         cache_key = hashlib.md5(f"{voice_id}:{text}".encode()).hexdigest()
-        if cache_key in _audio_cache:
+        cached = _audio_cache_get(cache_key)
+        if cached is not None:
             logger.info(f"Using cached audio for: {text[:30]}...")
-            return _audio_cache[cache_key]
+            return cached
 
         try:
             from elevenlabs import ElevenLabs
@@ -669,8 +732,8 @@ class AutoDialerService:
             # Collect audio bytes
             audio_bytes = b"".join(audio_generator)
 
-            # Cache the result
-            _audio_cache[cache_key] = audio_bytes
+            # Cache the result (fails open — TTS still works if Redis is down)
+            _audio_cache_set(cache_key, audio_bytes)
             logger.info(f"Generated ElevenLabs audio ({voice_id}): {text[:30]}... ({len(audio_bytes)} bytes)")
 
             return audio_bytes
@@ -683,8 +746,9 @@ class AutoDialerService:
         """Get or generate cached audio for a message."""
         voice_id = voice_id or settings.ELEVENLABS_VOICE_ID
         cache_key = hashlib.md5(f"{voice_id}:{text}".encode()).hexdigest()
-        if cache_key in _audio_cache:
-            return _audio_cache[cache_key]
+        cached = _audio_cache_get(cache_key)
+        if cached is not None:
+            return cached
         return self._generate_elevenlabs_audio(text, voice_id)
 
     # =========================================================================

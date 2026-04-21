@@ -36,6 +36,10 @@ class SalesforceAPIError(Exception):
 
 
 # Cache for the access token
+# worker-safe: per-worker fragmentation = N× JWT-bearer token fetches per
+# expiry cycle. SF allows plenty. Move to Redis in Phase 3 when we add
+# higher worker counts (4+) — at that point the token-refresh rate
+# starts to matter.
 _token_cache: Dict[str, any] = {
     "access_token": None,
     "instance_url": None,

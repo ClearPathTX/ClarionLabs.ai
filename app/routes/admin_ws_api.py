@@ -580,9 +580,29 @@ async def broadcast_to_admins(message: Dict[str, Any]):
     Broadcast a message to all connected admin dashboards.
 
     Called from auto_dialer_service when rep status changes.
+
+    Multi-worker / multi-task safe: first delivers to admins connected to
+    THIS process, then publishes to Redis pub/sub so other uvicorn workers
+    and other ECS tasks can deliver to their own local admin connections.
+    Without the Redis hop, admins connected to a different worker than the
+    one handling the event would miss it.
     """
     manager = AdminWebSocketManager.get_instance()
     await manager.broadcast(message)
+
+    # Publish for cross-process delivery. event_type is taken from message['type']
+    # so the pub/sub listener knows how to dispatch (admin-only vs rep-targeted).
+    try:
+        from app.services.dialer_redis_store import get_dialer_store
+        from app.services.auto_dialer_service import INSTANCE_ID
+        store = get_dialer_store()
+        store.publish_event(
+            message.get('type', 'admin_broadcast'),
+            message,
+            source_instance=INSTANCE_ID,
+        )
+    except Exception as e:
+        logger.debug(f"[PUBSUB] broadcast_to_admins publish skipped: {e}")
 
 
 # Specific event broadcasters
