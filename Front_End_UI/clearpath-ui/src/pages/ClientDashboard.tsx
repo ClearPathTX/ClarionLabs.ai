@@ -7,6 +7,9 @@ import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '.
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
 import { ProfileButton } from '../components/ProfileButton'
+import { BackButton } from '../components/navigation/BackButton'
+import { HomeLogo } from '../components/navigation/HomeLogo'
+import { ModuleHeader } from '../components/navigation/ModuleHeader'
 import { formatCurrency, formatNumber, formatPercent } from '../lib/utils'
 import { analyticsApi } from '../services/analyticsApi'
 import { authApi } from '../services/authApi'
@@ -78,17 +81,10 @@ export const ClientDashboard = () => {
 
         <div className="max-w-7xl mx-auto">
           <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-4">
-              <div className="relative group">
-                <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300"></div>
-                <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-11 w-11 object-contain" />
-              </div>
-              <div className="flex flex-col">
-                <h1 className="text-2xl font-bold bg-gradient-to-r from-white via-cyan-100 to-blue-100 bg-clip-text text-transparent">
-                  Performance Dashboard
-                </h1>
-                <p className="text-xs text-cyan-500/70 font-medium">Real-time Campaign Analytics</p>
-              </div>
+            <div className="flex items-center gap-3 min-w-0">
+              <BackButton />
+              <HomeLogo />
+              <ModuleHeader title="Performance Dashboard" subtitle="Real-time Campaign Analytics" />
             </div>
             <ProfileButton />
           </div>

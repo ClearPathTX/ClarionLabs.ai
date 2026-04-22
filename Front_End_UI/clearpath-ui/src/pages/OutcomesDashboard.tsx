@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { API_URL } from '../config';
 import { authApi } from '../services/authApi';
 import { ProfileButton } from '../components/ProfileButton';
+import { BackButton } from '../components/navigation/BackButton';
+import { HomeLogo } from '../components/navigation/HomeLogo';
+import { ModuleHeader } from '../components/navigation/ModuleHeader';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select';
 import { TrendingUp, TrendingDown, Award, History, Filter, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Calendar, User, Settings, ArrowUpRight, ArrowDownRight, Minus, BarChart3, X, Loader2, DollarSign, Pause, Key, Lightbulb, Target, FolderOpen, FileText, CheckCircle, AlertTriangle, Star } from 'lucide-react';
 
@@ -113,7 +115,6 @@ interface MeasureImpactData {
 type TabType = 'recommendations' | 'changes';
 
 const OutcomesDashboard: React.FC = () => {
-  const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<TabType>('recommendations');
 
   // Recommendations state
@@ -914,30 +915,12 @@ const OutcomesDashboard: React.FC = () => {
         <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/30 to-transparent"></div>
 
         <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <div
-              className="relative group cursor-pointer"
-              onClick={() => navigate('/home')}
-            >
-              <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300"></div>
-              <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-11 w-11 object-contain" />
-            </div>
-            <div>
-              <h1 className="text-2xl font-bold bg-gradient-to-r from-white via-cyan-100 to-blue-100 bg-clip-text text-transparent">
-                Outcomes Dashboard
-              </h1>
-              <p className="text-sm text-cyan-500/70 font-medium mt-1">
-                Track changes and their impact over time
-              </p>
-            </div>
+          <div className="flex items-center gap-3 min-w-0">
+            <BackButton />
+            <HomeLogo />
+            <ModuleHeader title="Outcomes Dashboard" subtitle="Track changes and their impact over time" />
           </div>
           <div className="flex items-center gap-3">
-            <button
-              onClick={() => navigate('/home')}
-              className="px-4 py-2 text-sm font-medium text-cyan-100 bg-navy-800/50 hover:bg-navy-700/50 border border-cyan-500/20 hover:border-cyan-500/40 rounded-lg transition-all duration-300 hover:shadow-lg hover:shadow-cyan-400/20"
-            >
-              ← Back to Home
-            </button>
             <ProfileButton />
           </div>
         </div>

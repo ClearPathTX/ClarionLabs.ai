@@ -956,3 +956,59 @@ RULES:
 - Flag any stages with 0 output despite spend as CRITICAL
 - Identify the best and worst performing source groups
 """
+
+
+# ==============================================================================
+# MODULE CONTEXT ADDENDA — appended to AGENTIC_ANALYST_SYSTEM_PROMPT when the
+# user is chatting from a specific UI module via the contextual widget.
+# ==============================================================================
+
+MODULE_CONTEXT_ADDENDA = {
+    "crm": (
+        "The user is currently on the CRM Kanban board managing their lead pipeline. "
+        "Prioritize fetch_salesforce_data for pipeline, lead conversion, and funnel questions. "
+        "If they ask about 'these leads' or 'my pipeline', they mean their Salesforce CRM data."
+    ),
+    "crm_dashboard": (
+        "The user is on the CRM Dashboard viewing call analytics and geographic lead data. "
+        "Prioritize fetch_salesforce_data and search_call_notes for call outcome and geographic questions."
+    ),
+    "meta_dashboard": (
+        "The user is viewing their Meta Ads (Facebook/Instagram) performance dashboard. "
+        "Prioritize fetch_meta_ads_data for campaign, creative, demographic, and lead quality questions."
+    ),
+    "google_dashboard": (
+        "The user is viewing their Google Ads KPI dashboard. "
+        "Prioritize fetch_google_ads_data for campaign performance, keyword, spend, and conversion questions."
+    ),
+    "synth_report": (
+        "The user is on the SynthReport unified performance dashboard which shows cross-platform data. "
+        "They likely want cross-platform or full-funnel analysis. Consider using multiple tools for a comprehensive view."
+    ),
+    "ctm_dashboard": (
+        "The user is viewing the Call Tracking Metrics (CTM) dashboard for call volume and agent performance. "
+        "Prioritize fetch_google_ads_data with call-related metrics or search_call_notes for call pattern analysis."
+    ),
+    "auto_dialer": (
+        "The user is on the Auto Dialer page used for outbound calling. "
+        "Questions likely relate to call outcomes, rep performance, and dialer efficiency. "
+        "Prioritize fetch_salesforce_data and search_call_notes."
+    ),
+    "sms_inbox": (
+        "The user is in the SMS Inbox for Meta lead follow-up via text messages. "
+        "Questions likely relate to lead follow-up and Meta lead quality. Prioritize fetch_meta_ads_data."
+    ),
+    "ben": (
+        "The user is on the B.E.N. (Benefits Eligibility Network) insurance verification page. "
+        "Questions likely relate to insurance coverage rates and VOB (Verification of Benefits) data. "
+        "Prioritize fetch_salesforce_data for VOB and insurance-related funnel data."
+    ),
+    "call_notes_analytics": (
+        "The user is viewing Call Notes Analytics which shows patterns from call transcripts. "
+        "Prioritize search_call_notes for call pattern, admission barrier, and substance mention analysis."
+    ),
+    "outcomes": (
+        "The user is on the Outcomes Dashboard tracking admissions and conversion funnel performance. "
+        "Prioritize fetch_salesforce_data for admission rates, funnel conversion, and stage drop-off analysis."
+    ),
+}

@@ -1,11 +1,12 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { useNavigate } from 'react-router-dom'
 import {
-  ArrowLeft,
   RefreshCw,
   AlertTriangle,
   Loader2,
 } from 'lucide-react'
+import { BackButton } from '../components/navigation/BackButton'
+import { HomeLogo } from '../components/navigation/HomeLogo'
+import { ModuleHeader } from '../components/navigation/ModuleHeader'
 import { Button } from '../components/ui/Button'
 import { analyticsApi } from '../services/analyticsApi'
 import type {
@@ -28,8 +29,6 @@ import { OrgTable } from '../components/admin-sync/OrgTable'
 import { JobFeed } from '../components/admin-sync/JobFeed'
 
 export const AdminSyncDashboard = () => {
-  const navigate = useNavigate()
-
   // Data state
   const [overview, setOverview] = useState<SyncMonitorOverviewResponse | null>(null)
   const [metrics, setMetrics] = useState<AdminSyncMetrics | null>(null)
@@ -215,21 +214,14 @@ export const AdminSyncDashboard = () => {
 
   return (
     <div className="min-h-screen bg-navy-900 text-white">
-      {/* Header */}
-      <div className="border-b border-navy-700 bg-surface/50 backdrop-blur-sm sticky top-0 z-20">
+      {/* Page header */}
+      <div className="border-b border-navy-700 bg-surface/30">
         <div className="max-w-7xl mx-auto px-6 py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <button
-                onClick={() => navigate('/home')}
-                className="p-2 rounded-lg hover:bg-navy-700 transition-colors"
-              >
-                <ArrowLeft className="w-5 h-5 text-gray-400" />
-              </button>
-              <div>
-                <h1 className="text-2xl font-bold text-white">Sync Monitor</h1>
-                <p className="text-sm text-gray-400">Cross-organization sync health</p>
-              </div>
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <BackButton />
+              <HomeLogo />
+              <ModuleHeader title="Sync Monitor" subtitle="Cross-organization sync health" />
             </div>
             <div className="flex items-center gap-4">
               <label className="flex items-center gap-2 text-xs text-gray-500 cursor-pointer select-none">

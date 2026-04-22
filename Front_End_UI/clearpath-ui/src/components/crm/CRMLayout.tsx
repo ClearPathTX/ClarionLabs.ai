@@ -7,10 +7,12 @@ import {
   CalendarDays,
   BarChart3,
   Upload,
-  ArrowLeft,
   RefreshCw,
 } from 'lucide-react'
 import { ProfileButton } from '../ProfileButton'
+import { BackButton } from '../navigation/BackButton'
+import { HomeLogo } from '../navigation/HomeLogo'
+import { ModuleHeader } from '../navigation/ModuleHeader'
 
 /* ── helpers ─────────────────────────────────────────────────────── */
 
@@ -120,58 +122,36 @@ export const CRMLayout = ({
           <div className="px-6 py-3">
             <div className="flex items-center justify-between">
               {/* Left side */}
-              <div className="flex items-center gap-4">
-                {/* Logo — always visible, navigates to app home */}
-                <div
-                  className="relative group cursor-pointer shrink-0"
-                  onClick={() => navigate('/home')}
-                >
-                  <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-lg opacity-20 group-hover:opacity-40 blur transition duration-300" />
-                  <img src="/clearpath-logo.png" alt="ClarionLabs" className="relative h-8 w-8 object-contain" />
-                </div>
+              <div className="flex items-center gap-3">
+                <BackButton fallback={crmBase} />
+                <HomeLogo />
 
                 {isDetailPage ? (
                   /* ── Breadcrumb mode (detail pages) ──────────── */
-                  <>
-                    <button
-                      onClick={() => {
-                        // Navigate to the second-to-last breadcrumb, or crmBase
-                        const backPath =
-                          breadcrumbs && breadcrumbs.length >= 2
-                            ? breadcrumbs[breadcrumbs.length - 2].path
-                            : crmBase
-                        navigate(backPath || crmBase)
-                      }}
-                      className="p-1.5 rounded-lg text-gray-400 hover:text-cyan-400 hover:bg-navy-700/50 transition-colors"
-                      aria-label="Go back"
-                    >
-                      <ArrowLeft className="w-5 h-5" />
-                    </button>
-                    <nav className="flex items-center gap-1.5 text-sm">
-                      {breadcrumbs!.map((crumb, i) => {
-                        const isLast = i === breadcrumbs!.length - 1
-                        return (
-                          <span key={i} className="flex items-center gap-1.5">
-                            {i > 0 && <span className="text-gray-600">/</span>}
-                            {isLast ? (
-                              <span className="text-white font-medium">{crumb.label}</span>
-                            ) : (
-                              <button
-                                onClick={() => crumb.path && navigate(crumb.path)}
-                                className="text-gray-400 hover:text-cyan-400 transition-colors"
-                              >
-                                {crumb.label}
-                              </button>
-                            )}
-                          </span>
-                        )
-                      })}
-                    </nav>
-                  </>
+                  <nav className="flex items-center gap-1.5 text-sm">
+                    {breadcrumbs!.map((crumb, i) => {
+                      const isLast = i === breadcrumbs!.length - 1
+                      return (
+                        <span key={i} className="flex items-center gap-1.5">
+                          {i > 0 && <span className="text-gray-600">/</span>}
+                          {isLast ? (
+                            <span className="text-white font-medium">{crumb.label}</span>
+                          ) : (
+                            <button
+                              onClick={() => crumb.path && navigate(crumb.path)}
+                              className="text-gray-400 hover:text-cyan-400 transition-colors"
+                            >
+                              {crumb.label}
+                            </button>
+                          )}
+                        </span>
+                      )
+                    })}
+                  </nav>
                 ) : (
                   /* ── Nav bar mode (list/dashboard pages) ─────── */
                   <>
-                    <h1 className="text-lg font-bold text-white tracking-tight">Sales Hub</h1>
+                    <ModuleHeader title="Sales Hub" size="sm" showIcon={false} />
                     <nav className="flex items-center gap-1 text-sm">
                       {NAV_ITEMS.map((item) => {
                         const active = isActive(item.path)
