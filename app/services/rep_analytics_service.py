@@ -15,6 +15,7 @@ from typing import Optional
 from sqlalchemy import func, insert
 from sqlalchemy.orm import Session
 
+from app.constants.dialer_outcomes import ANSWERED_OUTCOMES, TRANSFERRED_OUTCOMES
 from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 from app.models.sqlalchemy_models import (
     DialerCallAttemptDB,
@@ -390,8 +391,9 @@ class RepAnalyticsService:
             stat_date = call_attempt.started_at.date() if call_attempt.started_at else date.today()
 
             # Determine call outcome counters
-            calls_answered = 1 if call_attempt.outcome in ['transferred', 'completed', 'answered'] else 0
-            calls_transferred = 1 if call_attempt.outcome == 'transferred' else 0
+            calls_answered = 1 if call_attempt.outcome in ANSWERED_OUTCOMES else 0
+            calls_transferred = 1 if call_attempt.outcome in TRANSFERRED_OUTCOMES else 0
+            calls_completed = 1 if call_attempt.outcome == 'completed' else 0
             no_answers = 1 if call_attempt.outcome == 'no_answer' else 0
             busy_signals = 1 if call_attempt.outcome == 'busy' else 0
             voicemails = 1 if call_attempt.outcome == 'voicemail' else 0
@@ -403,6 +405,7 @@ class RepAnalyticsService:
                 'total_calls': RepDailyStatsDB.total_calls + 1,
                 'calls_answered': RepDailyStatsDB.calls_answered + calls_answered,
                 'calls_transferred': RepDailyStatsDB.calls_transferred + calls_transferred,
+                'calls_completed': RepDailyStatsDB.calls_completed + calls_completed,
                 'no_answers': RepDailyStatsDB.no_answers + no_answers,
                 'busy_signals': RepDailyStatsDB.busy_signals + busy_signals,
                 'voicemails': RepDailyStatsDB.voicemails + voicemails,
@@ -432,7 +435,7 @@ class RepAnalyticsService:
                     total_calls=1,
                     calls_answered=calls_answered,
                     calls_transferred=calls_transferred,
-                    calls_completed=1 if call_attempt.outcome == 'transferred' else 0,
+                    calls_completed=calls_completed,
                     no_answers=no_answers,
                     busy_signals=busy_signals,
                     voicemails=voicemails,

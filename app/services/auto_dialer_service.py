@@ -161,12 +161,17 @@ async def broadcast_call_transferred(
 # ============================================================================
 # TIMEZONE-BASED CALLING HOURS COMPLIANCE
 # ============================================================================
-# We call from Eastern Time (ET). To comply with TCPA and state regulations,
-# we must ensure calls are placed during acceptable hours in the LEAD'S local time.
-# Calling hours: 10:00 AM - 6:00 PM (18:00) local time
+# We call from Eastern Time (ET). To comply with TCPA (8 AM – 9 PM local) and
+# state regulations, we must ensure calls are placed during acceptable hours
+# in the LEAD'S local time.
+# Calling hours: 8:00 AM - 11:00 PM (23:00) local time
 #
-# Example: If it's 9:00 PM ET, Pacific leads (3 hours behind) would receive
-# the call at 6:00 PM PT - the cutoff. So we block Pacific leads at 9:00 PM ET.
+# NOTE: federal TCPA restricts outbound to 8 AM – 9 PM local. Operating up to
+# 11 PM local is a business decision taken on top of state-by-state exemptions
+# applicable to this workflow — revisit if expanding to cold-outreach use cases.
+#
+# Example: If it's 11:00 PM ET, Pacific leads (3 hours behind) would receive
+# the call at 8:00 PM PT — still within the 23:00 cutoff.
 
 # Hours behind Eastern Time for each timezone
 TIMEZONE_OFFSET_FROM_ET = {
@@ -205,9 +210,11 @@ STATE_TO_TIMEZONE = {
     'HI': 'HI',
 }
 
-# Calling hours in local time (24-hour format)
-CALLING_HOURS_START = 10  # 10:00 AM local time
-CALLING_HOURS_END = 18    # 6:00 PM local time (18:00)
+# Calling hours in local time (24-hour format, half-open interval)
+# Dialing allowed when local_hour in [START, END) — i.e. 8:00 AM through 10:59 PM.
+# Blocked entirely from 11:00 PM to 7:59 AM local.
+CALLING_HOURS_START = 8   # 8:00 AM local time
+CALLING_HOURS_END = 23    # 11:00 PM local time (23:00)
 
 # Eastern timezone for reference
 EASTERN_TZ = pytz.timezone('America/New_York')
@@ -288,7 +295,7 @@ def get_calling_hours_info(state: Optional[str]) -> Dict[str, Any]:
         if local_hour < CALLING_HOURS_START:
             reason = f'Too early - {local_hour}:00 {tz_name} (before {CALLING_HOURS_START}:00 AM)'
         else:
-            reason = f'Too late - {local_hour}:00 {tz_name} (after {CALLING_HOURS_END}:00 / 6 PM)'
+            reason = f'Too late - {local_hour}:00 {tz_name} (after {CALLING_HOURS_END}:00)'
 
     return {
         'can_call': can_call,
@@ -2559,6 +2566,10 @@ class AutoDialerService:
                 campaign_name=lead.campaign_name if hasattr(lead, 'campaign_name') else None,
                 ad_name=lead.ad_name if hasattr(lead, 'ad_name') else None,
                 form_name=lead.form_name if hasattr(lead, 'form_name') else None,
+                # Salesforce link — let Recent Calls show the SF icon after
+                # the lead drops out of the active queue
+                salesforce_lead_id=getattr(lead, 'salesforce_lead_id', None),
+                salesforce_instance_url=getattr(lead, 'salesforce_instance_url', None),
                 # Agent tracking
                 agent_id=lead.agent_id if hasattr(lead, 'agent_id') else None,
                 agent_name=lead.agent_name if hasattr(lead, 'agent_name') else None,

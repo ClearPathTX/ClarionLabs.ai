@@ -1,0 +1,28 @@
+import { useLocation } from 'react-router-dom'
+import { authApi } from '../services/authApi'
+import { AnalystWidget } from './AnalystWidget'
+
+/** Routes where the widget should NOT render (full analyst page, public pages) */
+const EXCLUDED_PATHS = [
+  '/',
+  '/login',
+  '/client-login',
+  '/reset-password',
+  '/privacy',
+  '/cookie-policy',
+  '/analyst',
+  '/saas/analyst',
+  '/saas/register',
+  '/verify-email',
+]
+
+export function AnalystWidgetGlobal() {
+  const location = useLocation()
+
+  if (EXCLUDED_PATHS.includes(location.pathname)) return null
+  if (!authApi.isAuthenticated()) return null
+  // Client users only see a limited dashboard — no analyst widget
+  if (authApi.isClient()) return null
+
+  return <AnalystWidget />
+}

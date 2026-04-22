@@ -1,5 +1,12 @@
 """
-Celery application configuration
+Celery application configuration.
+
+NOTE: This file is a secondary Celery app that is NOT used by the live
+prod worker/beat. ECS tasks run `celery -A app.worker ...` which resolves
+to `app.core.task_manager.celery_app`. The Phase 1 scaling config
+(task_acks_late, task_routes, beat jitter, publish-*-metrics beat entries)
+lives in both files — this one is kept in sync so local dev + future
+consolidation have the same intended config.
 """
 import random
 import ssl
@@ -57,6 +64,7 @@ celery_app = Celery(
         'app.workers.db_pool_metrics_tasks',
         'app.workers.gdpr_tasks',
         'app.workers.meta_lead_transfer_tasks',
+        'app.workers.crm_notification_tasks',
     ]
 )
 
@@ -456,6 +464,19 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.meta_lead_transfer_tasks.sync_all_sf_lead_transfers',
         'schedule': crontab(minute='*/15'),
         'options': {'expires': 900},
+    },
+    # =========================================================================
+    # CRM NOTIFICATION TASKS
+    # =========================================================================
+    'check-crm-overdue-tasks': {
+        'task': 'check_crm_overdue_tasks',
+        'schedule': crontab(minute=0),  # Every hour on the hour
+        'options': {'expires': 3600},
+    },
+    'check-crm-stale-leads': {
+        'task': 'check_crm_stale_leads',
+        'schedule': crontab(hour=7, minute=0),  # Daily at 7 AM UTC
+        'options': {'expires': 3600},
     },
 }
 

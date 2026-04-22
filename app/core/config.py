@@ -22,6 +22,13 @@ class Settings(BaseSettings):
     POSTGRES_DB: str = os.getenv("POSTGRES_DB", "clarion_postgres")
     POSTGRES_PORT: str = os.getenv("POSTGRES_PORT", "5432")
 
+    # Standalone CRM Database (clarion_crm) - Normalized CRM tables only
+    CRM_POSTGRES_SERVER: str = os.getenv("CRM_POSTGRES_SERVER", "clarion-crm-postgres-local")
+    CRM_POSTGRES_USER: str = os.getenv("CRM_POSTGRES_USER", "postgres")
+    CRM_POSTGRES_PASSWORD: str = os.getenv("CRM_POSTGRES_PASSWORD", "")
+    CRM_POSTGRES_DB: str = os.getenv("CRM_POSTGRES_DB", "clarion_crm")
+    CRM_POSTGRES_PORT: str = os.getenv("CRM_POSTGRES_PORT", "5432")
+
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         env = os.getenv("ENVIRONMENT", "development")
@@ -58,17 +65,30 @@ class Settings(BaseSettings):
                     "Generate one with: openssl rand -hex 32"
                 )
 
-    @property
-    def _sslmode(self) -> str:
-        """SSL mode: disable for localhost, require for remote (RDS) connections."""
-        if "localhost" in self.POSTGRES_SERVER or "127.0.0.1" in self.POSTGRES_SERVER:
+    @staticmethod
+    def _resolve_sslmode(host: str) -> str:
+        """SSL mode: disable for localhost / local Docker, require for remote (RDS) connections."""
+        if "localhost" in host or "127.0.0.1" in host or "postgres-local" in host:
             return "disable"
         return "require"
+
+    @property
+    def _sslmode(self) -> str:
+        return self._resolve_sslmode(self.POSTGRES_SERVER)
+
+    @property
+    def _crm_sslmode(self) -> str:
+        return self._resolve_sslmode(self.CRM_POSTGRES_SERVER)
 
     @property
     def DATABASE_URI(self) -> str:
         """Primary database URI (clarion_postgres — consolidated single database)"""
         return f"postgresql://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_SERVER}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}?sslmode={self._sslmode}"
+
+    @property
+    def CRM_DATABASE_URI(self) -> str:
+        """CRM database URI (clarion_crm — standalone normalized CRM database)"""
+        return f"postgresql://{self.CRM_POSTGRES_USER}:{self.CRM_POSTGRES_PASSWORD}@{self.CRM_POSTGRES_SERVER}:{self.CRM_POSTGRES_PORT}/{self.CRM_POSTGRES_DB}?sslmode={self._crm_sslmode}"
 
     # API settings
     API_KEY: Optional[str] = os.getenv("API_KEY")
@@ -403,6 +423,11 @@ class Settings(BaseSettings):
     # MAC MINI IMESSAGE FLEET - iMessage/SMS Messaging for Lead Auto-Response
     # ==========================================================================
     MAC_MINI_ENABLED: bool = os.getenv("MAC_MINI_ENABLED", "false").lower() == "true"
+
+    # Kill switch for all outbound SMS/iMessage via Mac Mini fleet. When true:
+    # messenger send endpoints reject, welcome-message task no-ops, and the
+    # device outbound-queue returns empty (queued rows remain and resume on unpause).
+    SMS_SENDING_PAUSED: bool = os.getenv("SMS_SENDING_PAUSED", "false").lower() == "true"
 
     # SSH Configuration for Mac mini fleet
     MAC_MINI_SSH_USER: str = os.getenv("MAC_MINI_SSH_USER", "bencastro")

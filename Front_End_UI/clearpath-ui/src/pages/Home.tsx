@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Database, BarChart3, MessageSquare, Zap, Calendar, Clock, FileText, Megaphone, Users, MessagesSquare, Search, CheckSquare, Globe, Video, Facebook, Shield, Phone, Activity, Send, RefreshCw, Brain, TrendingUp } from 'lucide-react'
+import { Zap, Calendar, Clock } from 'lucide-react'
 import { ProfileButton } from '../components/ProfileButton'
 import NotificationBell from '../components/NotificationBell'
 import { authApi } from '../services/authApi'
+import { getVisibleCategories, type Module } from '../config/modules'
 
 export const Home = () => {
   const navigate = useNavigate()
@@ -32,275 +33,7 @@ export const Home = () => {
     refreshUser()
   }, [])
 
-  // Check if user is a rep (they see limited modules)
-  const isRep = authApi.isRep()
-
-  // Check if user is media_generator (only sees Media Generator and Meta Dashboard)
-  const isMediaGenerator = authApi.isMediaGenerator()
-
-  // Define all available modules organized by category
-  const moduleCategories = {
-    ai: {
-      label: 'AI Intelligence',
-      color: 'cyan',
-      modules: [
-        {
-          id: 'analyst',
-          title: 'Clarion',
-          description: 'Conversational AI for instant insights',
-          icon: MessageSquare,
-          path: '/analyst',
-          gradient: 'from-cyan-500 to-blue-600',
-          requiresAdmin: true,
-        },
-      ]
-    },
-    analytics: {
-      label: 'Analytics & Data',
-      color: 'green',
-      modules: [
-        {
-          id: 'dashboard',
-          title: 'Google Analytics',
-          description: 'Real-time KPIs & metrics',
-          icon: BarChart3,
-          path: '/dashboard',
-          gradient: 'from-emerald-500 to-teal-600',
-          requiresAdmin: false,
-        },
-        {
-          id: 'crm',
-          title: 'CRM',
-          description: 'Leads & call tracking',
-          icon: Users,
-          path: '/crm',
-          gradient: 'from-pink-500 to-rose-600',
-          requiresAdmin: false,
-          repAccessible: true,
-        },
-        {
-          id: 'database',
-          title: 'Database',
-          description: 'Explore & query data',
-          icon: Database,
-          path: '/database',
-          gradient: 'from-blue-500 to-indigo-600',
-          requiresAdmin: true,
-        },
-        {
-          id: 'meta-dashboard',
-          title: 'Meta Ads',
-          description: 'Facebook & Instagram analytics',
-          icon: Facebook,
-          path: '/meta-dashboard',
-          gradient: 'from-blue-600 to-indigo-700',
-          requiresAdmin: true,
-        },
-        {
-          id: 'ctm-dashboard',
-          title: 'CTM Dashboard',
-          description: 'Call tracking metrics & analytics',
-          icon: Phone,
-          path: '/ctm-dashboard',
-          gradient: 'from-cyan-500 to-teal-600',
-          requiresAdmin: false,
-        },
-        {
-          id: 'synth-report',
-          title: 'SynthReport',
-          description: 'Unified performance dashboard',
-          icon: TrendingUp,
-          path: '/synth-report',
-          gradient: 'from-violet-500 to-purple-700',
-          requiresAdmin: false,
-        },
-        {
-          id: 'ben',
-          title: 'B.E.N.',
-          description: 'Benefits Eligibility Navigator',
-          icon: Shield,
-          path: '/ben',
-          gradient: 'from-green-500 to-emerald-600',
-          requiresAdmin: false,
-          repAccessible: true,
-        },
-        {
-          id: 'activity',
-          title: 'Activity',
-          description: 'User activity & security',
-          icon: Activity,
-          path: '/activity',
-          gradient: 'from-indigo-500 to-purple-600',
-          requiresAdmin: true,
-        },
-        {
-          id: 'rep-monitor',
-          title: 'Rep Monitor',
-          description: 'Real-time dialer statistics',
-          icon: Phone,
-          path: '/rep-monitor',
-          gradient: 'from-yellow-500 to-orange-600',
-          requiresAdmin: true,
-        },
-        {
-          id: 'sync-monitor',
-          title: 'Sync Monitor',
-          description: 'Cross-org sync health',
-          icon: RefreshCw,
-          path: '/sync-monitor',
-          gradient: 'from-purple-500 to-pink-600',
-          requiresAdmin: true,
-        },
-      ]
-    },
-    content: {
-      label: 'Content & Marketing',
-      color: 'purple',
-      modules: [
-        {
-          id: 'blogpost',
-          title: 'Blog Writer',
-          description: 'AI content generation',
-          icon: FileText,
-          path: '/blogpost',
-          gradient: 'from-purple-500 to-fuchsia-600',
-          requiresAdmin: true,
-        },
-        {
-          id: 'googleads',
-          title: 'Google Ads',
-          description: 'Sitelinks generator',
-          icon: Megaphone,
-          path: '/googleads',
-          gradient: 'from-orange-500 to-amber-500',
-          requiresAdmin: true,
-        },
-        {
-          id: 'prospector',
-          title: 'Prospector',
-          description: 'Find business leads',
-          icon: Search,
-          path: '/prospector',
-          gradient: 'from-teal-500 to-cyan-600',
-          requiresAdmin: true,
-        },
-        {
-          id: 'media-generator',
-          title: 'Media Generator',
-          description: 'AI-powered ad creatives',
-          icon: Video,
-          path: '/media-generator',
-          gradient: 'from-rose-500 to-pink-600',
-          requiresAdmin: true,
-        },
-      ]
-    },
-    productivity: {
-      label: 'Productivity',
-      color: 'amber',
-      modules: [
-        {
-          id: 'tasks',
-          title: 'Tasks',
-          description: 'Team task management',
-          icon: CheckSquare,
-          path: '/tasks',
-          gradient: 'from-amber-500 to-orange-600',
-          requiresAdmin: false,
-          repAccessible: true,
-        },
-        {
-          id: 'messages',
-          title: 'Messages',
-          description: 'Team chat & DMs',
-          icon: MessagesSquare,
-          path: '/messages',
-          gradient: 'from-violet-500 to-purple-600',
-          requiresAdmin: false,
-          repAccessible: true,
-        },
-        {
-          id: 'website-builder',
-          title: 'Sites',
-          description: 'Build & deploy websites',
-          icon: Globe,
-          path: '/website-builder',
-          gradient: 'from-lime-500 to-green-600',
-          requiresAdmin: true,
-        },
-        {
-          id: 'auto-dialer',
-          title: 'Power Dialer',
-          description: 'Continuous auto-dial system',
-          icon: Phone,
-          path: '/auto-dialer',
-          gradient: 'from-orange-500 to-red-600',
-          requiresAdmin: false,
-          repAccessible: true, // Reps can only see this module
-        },
-        {
-          id: 'live-coach',
-          title: 'Live Call Coach',
-          description: 'Real-time AI coaching during calls',
-          icon: Brain,
-          path: '/live-coach',
-          gradient: 'from-cyan-500 to-blue-600',
-          requiresAdmin: false,
-          repAccessible: true,
-        },
-        {
-          id: 'sms-inbox',
-          title: 'SMS Inbox',
-          description: 'Two-way lead messaging',
-          icon: Send,
-          path: '/sms-inbox',
-          gradient: 'from-green-500 to-emerald-600',
-          requiresAdmin: false,
-          repAccessible: true,
-        },
-        {
-          id: 'messenger-inbox',
-          title: 'Messenger Inbox',
-          description: 'Facebook Messenger leads',
-          icon: Facebook,
-          path: '/messenger-inbox',
-          gradient: 'from-blue-600 to-indigo-700',
-          requiresAdmin: false,
-          repAccessible: true,
-        },
-      ]
-    }
-  }
-
-  // Filter modules based on user role
-  const isClient = authApi.isClient()
-  const isRepAdmin = authApi.isRepAdmin()
-  const filteredCategories = Object.entries(moduleCategories).reduce<Record<string, typeof moduleCategories.ai>>((acc, [key, category]) => {
-    const filteredModules = category.modules.filter(m => {
-      // Media Generator users can only see Media Generator, Meta Dashboard, and AI Analyst (Meta-only)
-      if (isMediaGenerator) {
-        return m.id === 'media-generator' || m.id === 'meta-dashboard' || m.id === 'analyst'
-      }
-      // Rep admins can see repAccessible modules + repAdminAccessible modules (e.g. SMS Inbox)
-      if (isRepAdmin) {
-        return ('repAccessible' in m && m.repAccessible === true) || ('repAdminAccessible' in m && m.repAdminAccessible === true)
-      }
-      // Regular reps can only see repAccessible modules
-      if (isRep) {
-        return 'repAccessible' in m && m.repAccessible === true
-      }
-      // Clients can't see admin-only modules
-      if (isClient) {
-        return !m.requiresAdmin
-      }
-      // Admins see everything
-      return true
-    })
-    if (filteredModules.length > 0) {
-      acc[key] = { ...category, modules: filteredModules }
-    }
-    return acc
-  }, {})
+  const filteredCategories = getVisibleCategories()
 
   const formatDate = (date: Date) => {
     return date.toLocaleDateString('en-US', {
@@ -332,7 +65,7 @@ export const Home = () => {
 
   // Hexagon Card Component
   const HexCard = ({ module }: {
-    module: typeof moduleCategories.ai.modules[0],
+    module: Module,
   }) => {
     const Icon = module.icon
     const theme = getThemeColors(module.gradient)
@@ -398,7 +131,7 @@ export const Home = () => {
   }
 
   // Hero Hexagon for AI Analyst (larger)
-  const HeroHexCard = ({ module }: { module: typeof moduleCategories.ai.modules[0] }) => {
+  const HeroHexCard = ({ module }: { module: Module }) => {
     const Icon = module.icon
 
     return (

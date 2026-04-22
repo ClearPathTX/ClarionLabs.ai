@@ -1,5 +1,4 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
-import { useNavigate } from 'react-router-dom'
 import {
   BarChart,
   Bar,
@@ -43,6 +42,9 @@ import {
   BellRing
 } from 'lucide-react'
 import { ProfileButton } from '../components/ProfileButton'
+import { BackButton } from '../components/navigation/BackButton'
+import { HomeLogo } from '../components/navigation/HomeLogo'
+import { ModuleHeader } from '../components/navigation/ModuleHeader'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
@@ -70,7 +72,6 @@ import type {
 type TabType = 'online' | 'analytics' | 'security' | 'users'
 
 export const ActivityDashboard = () => {
-  const navigate = useNavigate()
   const [activeTab, setActiveTab] = useState<TabType>('online')
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -378,28 +379,12 @@ export const ActivityDashboard = () => {
 
         <div className="max-w-7xl mx-auto">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <div
-                className="relative group cursor-pointer"
-                onClick={() => navigate('/home')}
-              >
-                <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300"></div>
-                <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-11 w-11 object-contain" />
-              </div>
-              <div className="flex flex-col">
-                <h1 className="text-2xl font-bold bg-gradient-to-r from-white via-cyan-100 to-blue-100 bg-clip-text text-transparent">
-                  Activity Monitor
-                </h1>
-                <p className="text-xs text-cyan-500/70 font-medium">Real-time User Presence & Security</p>
-              </div>
+            <div className="flex items-center gap-3 min-w-0">
+              <BackButton />
+              <HomeLogo />
+              <ModuleHeader title="Activity Monitor" subtitle="Real-time User Presence & Security" />
             </div>
             <div className="flex items-center gap-2">
-              <button
-                onClick={() => navigate('/home')}
-                className="px-4 py-2 text-sm font-medium text-cyan-100 bg-navy-800/50 hover:bg-navy-700/50 border border-cyan-500/20 hover:border-cyan-500/40 rounded-xl transition-all duration-300 hover:shadow-lg hover:shadow-cyan-400/20"
-              >
-                ← Back to Home
-              </button>
               <Button
                 variant="secondary"
                 size="sm"

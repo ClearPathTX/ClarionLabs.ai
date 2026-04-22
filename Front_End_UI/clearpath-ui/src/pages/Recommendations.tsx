@@ -7,6 +7,9 @@ import RecommendationCard from '../components/RecommendationCard';
 import ManualActionCard from '../components/ManualActionCard';
 import AddManualActionModal from '../components/AddManualActionModal';
 import { ProfileButton } from '../components/ProfileButton';
+import { BackButton } from '../components/navigation/BackButton';
+import { HomeLogo } from '../components/navigation/HomeLogo';
+import { ModuleHeader } from '../components/navigation/ModuleHeader';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select';
 import { Lightbulb, Settings, BarChart3 } from 'lucide-react';
 
@@ -232,30 +235,15 @@ const Recommendations: React.FC = () => {
         <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/30 to-transparent"></div>
 
         <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <div
-              className="relative group cursor-pointer"
-              onClick={() => navigate('/analyst')}
-            >
-              <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300"></div>
-              <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-11 w-11 object-contain" />
-            </div>
-            <div>
-              <h1 className="text-2xl font-bold bg-gradient-to-r from-white via-cyan-100 to-blue-100 bg-clip-text text-transparent">
-                AI Recommendations
-              </h1>
-              <p className="text-sm text-cyan-500/70 font-medium mt-1">
-                Track and measure the impact of AI-powered marketing recommendations
-              </p>
-            </div>
+          <div className="flex items-center gap-3 min-w-0">
+            <BackButton fallback="/analyst" />
+            <HomeLogo />
+            <ModuleHeader
+              title="AI Recommendations"
+              subtitle="Track and measure the impact of AI-powered marketing recommendations"
+            />
           </div>
           <div className="flex items-center gap-3">
-            <button
-              onClick={() => navigate('/analyst')}
-              className="px-4 py-2 text-sm font-medium text-cyan-100 bg-navy-800/50 hover:bg-navy-700/50 border border-cyan-500/20 hover:border-cyan-500/40 rounded-lg transition-all duration-300 hover:shadow-lg hover:shadow-cyan-400/20"
-            >
-              ← Back to Chat
-            </button>
             <button
               onClick={() => navigate('/outcomes')}
               className="px-4 py-2 text-sm font-medium text-white bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 rounded-lg transition-all duration-300 hover:shadow-lg hover:shadow-cyan-400/40"
