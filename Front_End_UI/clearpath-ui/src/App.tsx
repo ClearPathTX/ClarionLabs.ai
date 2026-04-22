@@ -35,7 +35,8 @@ import Tasks from './pages/Tasks'
 import { WebsiteBuilder } from './pages/WebsiteBuilder'
 import { WebsitePreview } from './pages/WebsitePreview'
 import { MediaGenerator } from './pages/MediaGenerator'
-import { MetaDashboard } from './pages/MetaDashboard'
+import { MetaDashboard as MetaDashboardLegacy } from './pages/MetaDashboard'
+import { MetaDashboardV2 } from './pages/MetaDashboardV2'
 import { GoogleAdsDashboard } from './pages/GoogleAdsDashboard'
 import { GoogleAdsCampaignDetail } from './pages/GoogleAdsCampaignDetail'
 import { GoogleAdsAdGroupDetail } from './pages/GoogleAdsAdGroupDetail'
@@ -197,7 +198,8 @@ function App() {
         <Route path="/website-preview/:websiteId" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><WebsitePreview /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
         {/* Media Generator & Meta Dashboard - accessible to media_generator role (no MediaGeneratorGuard here) */}
         <Route path="/media-generator" element={<ProtectedRoute><RepGuard><ErrorBoundary><MediaGenerator /></ErrorBoundary></RepGuard></ProtectedRoute>} />
-        <Route path="/meta-dashboard" element={<ProtectedRoute><RepGuard><MetaDashboard /></RepGuard></ProtectedRoute>} />
+        <Route path="/meta-dashboard" element={<ProtectedRoute><RepGuard><MetaDashboardV2 /></RepGuard></ProtectedRoute>} />
+        <Route path="/meta-dashboard-legacy" element={<ProtectedRoute><RepGuard><MetaDashboardLegacy /></RepGuard></ProtectedRoute>} />
         <Route path="/google-ads-dashboard" element={<ProtectedRoute><RepGuard><GoogleAdsDashboard /></RepGuard></ProtectedRoute>} />
         <Route path="/google-ads-dashboard/campaign/:campaignId" element={<ProtectedRoute><RepGuard><GoogleAdsCampaignDetail /></RepGuard></ProtectedRoute>} />
         <Route path="/google-ads-dashboard/campaign/:campaignId/ad-group/:adGroupId" element={<ProtectedRoute><RepGuard><GoogleAdsAdGroupDetail /></RepGuard></ProtectedRoute>} />

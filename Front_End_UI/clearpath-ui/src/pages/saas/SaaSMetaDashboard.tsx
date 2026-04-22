@@ -6,8 +6,7 @@
  */
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { MetaDashboard } from '../MetaDashboard'
-import { saasMetaAdsApi } from '../../services/saasMetaAdsApi'
+import { MetaDashboardV2 } from '../MetaDashboardV2'
 import { saasApi } from '../../services/saasApi'
 import { Card } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
@@ -18,9 +17,7 @@ import {
   Facebook,
   Link2,
   ArrowLeft,
-  Users
 } from 'lucide-react'
-import { MetaLeadsTab } from '../../components/meta/MetaLeadsTab'
 
 // Minimal sticky header for fallback states
 const FallbackHeader = () => {
@@ -158,22 +155,9 @@ export const SaaSMetaDashboard = () => {
     )
   }
 
-  // Connected and account selected - render the full dashboard
-  return (
-    <MetaDashboard
-      apiService={saasMetaAdsApi}
-      title="Meta Ads Dashboard"
-      subtitle="Your Ad Performance"
-      showHomeNav={true}
-      homeUrl="/saas/dashboard"
-      headerRight={<SaaSProfileButton />}
-      hiddenSections={['interest', 'location', 'cta', 'quality']}
-      extraTabs={[{
-        id: 'leads',
-        label: 'Leads',
-        icon: Users,
-      }]}
-      renderExtraTab={(tabId) => tabId === 'leads' ? <MetaLeadsTab /> : null}
-    />
-  )
+  // Connected and account selected — render the V2 redesigned dashboard.
+  // V2 uses the internal metaAdsApi (DB-backed) rather than the live-from-Meta
+  // saasMetaAdsApi. Data lags behind Meta by up to 24h (pipeline sync cadence)
+  // but is uniform for internal + SaaS users.
+  return <MetaDashboardV2 />
 }
