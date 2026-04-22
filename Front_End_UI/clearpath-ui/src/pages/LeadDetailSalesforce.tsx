@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
-  ArrowLeft, User, Phone, Mail, MapPin, Building2, Heart,
+  User, Phone, Mail, MapPin, Building2, Heart,
   DollarSign, Plane, AlertCircle, Briefcase, BarChart3, Settings,
   CheckCircle, Star, XCircle, TrendingUp, Activity, FileText,
   Shield, ExternalLink, RefreshCw, Send, Pin, MessageSquare, Trash2, Edit3, Reply, PhoneCall, CalendarClock,
@@ -9,6 +9,9 @@ import {
 } from 'lucide-react'
 import { Button } from '../components/ui/Button'
 import { ProfileButton } from '../components/ProfileButton'
+import { BackButton } from '../components/navigation/BackButton'
+import { HomeLogo } from '../components/navigation/HomeLogo'
+import { ModuleHeader } from '../components/navigation/ModuleHeader'
 import { CollapsibleSection, EditableField, FacilityCheckboxGrid, RunVobCheckModal } from '../components/crm'
 import { crmApi } from '../services/crmApi'
 import type { LeadDetail, LeadUpdateRequest, BenEligibilityData, LeadNote, TeamMember, CRMTask, TaskCreateRequest } from '../services/crmApi'
@@ -497,36 +500,18 @@ export const LeadDetailSalesforce = () => {
       {/* Header */}
       <header className="bg-navy-900/80 border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-40 backdrop-blur-xl">
         <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            {/* Logo */}
-            <button
-              onClick={() => navigate('/home')}
-              className="flex items-center gap-3 p-2 -ml-2 hover:bg-navy-700/50 rounded-xl transition-colors group"
-              title="Back to Command Center"
-            >
-              <div className="relative">
-                <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-20 group-hover:opacity-40 blur transition duration-300" />
-                <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-9 w-9 object-contain" />
-              </div>
-              <ArrowLeft className="w-4 h-4 text-gray-400 group-hover:text-cyan-400 transition-colors" />
-            </button>
-
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/25">
-                <User className="w-5 h-5 text-white" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-gray-400 uppercase font-medium">Lead</span>
-                  {lead.is_hotlist && (
-                    <Star className="w-4 h-4 text-yellow-500 fill-yellow-500" />
-                  )}
-                </div>
-                <h1 className="text-xl font-bold text-white">
-                  {cleanPII(lead.contact_name) || cleanPII(lead.patient_name) || lead.lead_id}
-                </h1>
-              </div>
-            </div>
+          <div className="flex items-center gap-3">
+            <BackButton fallback={crmBase} />
+            <HomeLogo />
+            <ModuleHeader
+              title={cleanPII(lead.contact_name) || cleanPII(lead.patient_name) || lead.lead_id}
+              subtitle="Lead"
+              size="sm"
+              showIcon={false}
+            />
+            {lead.is_hotlist && (
+              <Star className="w-4 h-4 text-yellow-500 fill-yellow-500" />
+            )}
 
             {/* Status Badge */}
             <span className={`ml-4 px-3 py-1 text-xs font-bold rounded-full border ${
