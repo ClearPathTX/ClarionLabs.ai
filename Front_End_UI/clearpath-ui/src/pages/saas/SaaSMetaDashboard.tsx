@@ -1,12 +1,14 @@
 /**
  * SaaS Meta Ads Dashboard
  *
- * Uses the same MetaDashboard UI as the internal dashboard,
- * but with the SaaS API service that uses the user's OAuth token.
+ * Wraps the shared MetaDashboard UI with the SaaS-specific connection /
+ * account-selection flow. Once the tenant is connected and an account is
+ * picked, the dashboard renders the same V2 component the internal
+ * /meta-dashboard route uses.
  */
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { MetaDashboardV2 } from '../MetaDashboardV2'
+import { MetaDashboard } from '../MetaDashboard'
 import { saasApi } from '../../services/saasApi'
 import { Card } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
@@ -155,9 +157,9 @@ export const SaaSMetaDashboard = () => {
     )
   }
 
-  // Connected and account selected — render the V2 redesigned dashboard.
-  // V2 uses the internal metaAdsApi (DB-backed) rather than the live-from-Meta
-  // saasMetaAdsApi. Data lags behind Meta by up to 24h (pipeline sync cadence)
-  // but is uniform for internal + SaaS users.
-  return <MetaDashboardV2 />
+  // Connected and account selected — render the shared dashboard. It uses
+  // the internal DB-backed /meta/* endpoints rather than live Meta queries;
+  // data lags by up to 24h (Meta Ads Pipeline sync cadence) but the UX is
+  // uniform across internal and SaaS tenants.
+  return <MetaDashboard />
 }

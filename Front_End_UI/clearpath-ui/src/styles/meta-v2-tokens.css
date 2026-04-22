@@ -19,29 +19,21 @@
 .meta-v2 .ma-mono { font-family: 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums; }
 .meta-v2 .ma-grad-text { background: linear-gradient(90deg,#0080ff,#00e6e6); -webkit-background-clip: text; background-clip: text; color: transparent; }
 
-/* ===== Topbar ===== */
-.meta-v2 .ma-top { position: sticky; top: 0; z-index: 20; background: rgba(10,14,20,0.85); backdrop-filter: blur(14px); border-bottom: 1px solid rgba(0,230,230,0.18); }
-.meta-v2 .ma-top-row { padding: 16px 28px; display: flex; align-items: center; gap: 20px; }
-.meta-v2 .ma-top-brand { display: flex; align-items: center; gap: 12px; }
-.meta-v2 .ma-top-mark { width: 40px; height: 40px; border-radius: 11px; background: linear-gradient(135deg,#0080ff,#00e6e6); padding: 2px; }
-.meta-v2 .ma-top-mark img { width: 100%; height: 100%; border-radius: 9px; background: #0a0e14; padding: 3px; object-fit: contain; }
-.meta-v2 .ma-top-title { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; color: #fff; }
-.meta-v2 .ma-top-sub { margin: 0; font-size: 11px; color: #8b95a5; letter-spacing: 0.04em; }
-.meta-v2 .ma-top-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
-.meta-v2 .ma-top-profile { display: flex; align-items: center; gap: 10px; padding: 5px 12px 5px 5px; background: rgba(21,27,35,0.8); border: 1px solid rgba(30,58,95,0.5); border-radius: 12px; color: #e6edf3; font-size: 12px; font-family: inherit; cursor: pointer; }
-.meta-v2 .ma-top-av { width: 30px; height: 30px; border-radius: 8px; background: linear-gradient(135deg,#0080ff,#00e6e6); color: #061019; font-weight: 700; font-size: 11px; display: grid; place-items: center; }
-.meta-v2 .ma-top-meta { line-height: 1.2; display: flex; flex-direction: column; text-align: left; }
-.meta-v2 .ma-top-meta b { color: #fff; font-weight: 600; }
-.meta-v2 .ma-top-meta span { font-size: 10px; color: #8b95a5; }
+/* Subnav (title + pill tabs) below the global AppTopBar. Not sticky — global
+   nav already handles that. */
+.meta-v2 .ma-subnav { padding: 18px 28px 0; display: flex; flex-direction: column; gap: 14px; border-bottom: 1px solid rgba(0,230,230,0.12); }
+.meta-v2 .ma-subnav-title { display: flex; flex-direction: column; gap: 2px; }
+.meta-v2 .ma-subnav-title-text { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.015em; color: #fff; background: linear-gradient(90deg, #fff, #b8c1cc); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.meta-v2 .ma-subnav-sub { margin: 0; font-size: 10.5px; color: #8b95a5; letter-spacing: 0.14em; text-transform: uppercase; font-weight: 500; }
 
 /* Tabs */
-.meta-v2 .ma-tabs { padding: 0 28px 14px; display: flex; gap: 6px; overflow-x: auto; }
+.meta-v2 .ma-tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 14px; }
 .meta-v2 .ma-tab { padding: 8px 16px; border: 1px solid rgba(30,58,95,0.5); background: rgba(21,27,35,0.5); color: #b8c1cc; border-radius: 10px; font-family: inherit; font-size: 13px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; transition: all .2s; white-space: nowrap; }
 .meta-v2 .ma-tab:hover { color: #fff; border-color: rgba(0,128,255,0.4); }
 .meta-v2 .ma-tab-active { background: linear-gradient(135deg, rgba(0,128,255,0.25), rgba(0,230,230,0.2)); color: #fff; border-color: rgba(0,230,230,0.55); box-shadow: 0 0 16px rgba(0,230,230,0.2); }
 
 /* Filter row */
-.meta-v2 .ma-filters { display: flex; gap: 10px; align-items: center; padding: 0 28px 16px; flex-wrap: wrap; }
+.meta-v2 .ma-filters { display: flex; gap: 10px; align-items: center; padding: 14px 28px 16px; flex-wrap: wrap; }
 .meta-v2 .ma-pill-select { appearance: none; padding: 8px 34px 8px 14px; background: rgba(21,27,35,0.7) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' stroke='%238b95a5' stroke-width='1.5' fill='none' stroke-linecap='round'/></svg>") no-repeat right 12px center; border: 1px solid rgba(30,58,95,0.5); color: #e6edf3; border-radius: 10px; font-family: inherit; font-size: 13px; cursor: pointer; }
 .meta-v2 .ma-pill-select:focus { outline: none; border-color: #0080ff; }
 
