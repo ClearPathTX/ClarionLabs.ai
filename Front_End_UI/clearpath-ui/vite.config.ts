@@ -69,6 +69,7 @@ export default defineConfig({
       '/database': spaProxyConfig,
       '/blogpost': spaProxyConfig,
       '/googleads': spaProxyConfig,
+      '/google-ads-dashboard': spaProxyConfig,
       '/tasks': spaProxyConfig,
       '/prospector': spaProxyConfig,
       '/recommendations': spaProxyConfig,

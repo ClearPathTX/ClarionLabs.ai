@@ -11,7 +11,7 @@ tables). Every GA4 endpoint degrades gracefully when GA4 is not connected.
 from datetime import datetime, timedelta
 from typing import List, Optional, Dict, Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from loguru import logger
 from pydantic import BaseModel
 from sqlalchemy import func, and_, desc, text
@@ -49,31 +49,59 @@ def resolve_date_range(
     start_date: Optional[str],
     end_date: Optional[str],
 ) -> tuple[datetime, datetime]:
-    """Resolve the (start, end) date range. Defaults to last 30 days."""
+    """Resolve the (start, end) date range. Defaults to last 30 days.
+
+    Returns naive datetimes interpreted as UTC — matches how the source tables
+    store their `date` column (created_at uses datetime.utcnow). Passing a local
+    tz here would drift by hours near day boundaries.
+    """
     if start_date and end_date:
         return (
             datetime.strptime(start_date, "%Y-%m-%d"),
             datetime.strptime(end_date, "%Y-%m-%d"),
         )
-    end = datetime.now()
+    end = datetime.utcnow()
     start = end - timedelta(days=days or 30)
     return start, end
 
 
-def _apply_scope(
+def _apply_optional_filters(
     query,
     model,
-    tenant: TenantContext,
-    customer_id: Optional[int],
-    campaign_id: Optional[int],
+    *,
+    customer_id: Optional[int] = None,
+    campaign_id: Optional[int] = None,
+    ad_group_id: Optional[int] = None,
+    ad_id: Optional[int] = None,
 ):
-    """Apply tenant / customer / campaign filters to a query."""
-    query = query.filter(model.organization_id == tenant.org_id)
-    if customer_id is not None:
+    """Apply customer/campaign/ad_group/ad filters to a query.
+
+    Only filters on columns the model actually has, so callers can pass the
+    full drill scope uniformly without worrying about which table they're on.
+    """
+    if customer_id is not None and hasattr(model, "customer_id"):
         query = query.filter(model.customer_id == customer_id)
     if campaign_id is not None and hasattr(model, "campaign_id"):
         query = query.filter(model.campaign_id == campaign_id)
+    if ad_group_id is not None and hasattr(model, "ad_group_id"):
+        query = query.filter(model.ad_group_id == ad_group_id)
+    if ad_id is not None and hasattr(model, "ad_id"):
+        query = query.filter(model.ad_id == ad_id)
     return query
+
+
+def _resolve_kpi_source(ad_id: Optional[int], ad_group_id: Optional[int]):
+    """Pick the lowest-grain performance table that matches the drill scope.
+
+    /kpis and /time-series aggregate spend/clicks/conversions. When the user
+    drills into an ad or ad group, we switch to the corresponding performance
+    table so the aggregates actually scope.
+    """
+    if ad_id is not None:
+        return AdsPerformance
+    if ad_group_id is not None:
+        return AdGroupPerformance
+    return CampaignPerformance
 
 
 def _pct_delta(curr: float, prev: float) -> float:
@@ -199,7 +227,9 @@ class AdRow(BaseModel):
     ad_type: Optional[str]
     ad_status: Optional[str]
     ad_strength: Optional[str]
+    campaign_id: Optional[str] = None
     campaign_name: Optional[str]
+    ad_group_id: Optional[str] = None
     ad_group_name: Optional[str]
     headline: Optional[str]
     description_1: Optional[str]
@@ -211,6 +241,40 @@ class AdRow(BaseModel):
     cost_per_conversion: float
     ctr: float
     device: Optional[str]
+
+
+class AdDeviceRow(BaseModel):
+    device: Optional[str]
+    spend: float
+    clicks: int
+    impressions: int
+    conversions: float
+
+
+class AdDetailResponse(BaseModel):
+    ad_id: str
+    ad_type: Optional[str]
+    ad_status: Optional[str]
+    ad_strength: Optional[str]
+    campaign_id: str
+    campaign_name: Optional[str]
+    ad_group_id: str
+    ad_group_name: Optional[str]
+    headline: Optional[str]
+    description_1: Optional[str]
+    description_2: Optional[str]
+    # Windowed metrics for the requested date range
+    spend: float
+    clicks: int
+    impressions: int
+    conversions: float
+    conversion_value: float
+    ctr: float
+    cpc: float
+    cost_per_conversion: float
+    roas: float
+    # Breakdown by device (ads_performance stores per-device rows)
+    devices: List[AdDeviceRow] = []
 
 
 class KeywordRow(BaseModel):
@@ -391,6 +455,8 @@ async def get_kpis(
     end_date: Optional[str] = Query(None),
     customer_id: Optional[int] = Query(None),
     campaign_id: Optional[int] = Query(None),
+    ad_group_id: Optional[int] = Query(None),
+    ad_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
 ):
@@ -399,23 +465,27 @@ async def get_kpis(
     range_days = max(1, (curr_end - curr_start).days)
     prev_end = curr_start
     prev_start = prev_end - timedelta(days=range_days)
+    Source = _resolve_kpi_source(ad_id, ad_group_id)
 
     def _aggregate(start: datetime, end: datetime) -> Dict[str, float]:
         q = db.query(
-            func.coalesce(func.sum(CampaignPerformance.cost_micros), 0).label("cost_micros"),
-            func.coalesce(func.sum(CampaignPerformance.clicks), 0).label("clicks"),
-            func.coalesce(func.sum(CampaignPerformance.impressions), 0).label("impressions"),
-            func.coalesce(func.sum(CampaignPerformance.conversions), 0).label("conversions"),
-            func.coalesce(func.sum(CampaignPerformance.conversion_value), 0).label("conversion_value"),
+            func.coalesce(func.sum(Source.cost_micros), 0).label("cost_micros"),
+            func.coalesce(func.sum(Source.clicks), 0).label("clicks"),
+            func.coalesce(func.sum(Source.impressions), 0).label("impressions"),
+            func.coalesce(func.sum(Source.conversions), 0).label("conversions"),
+            func.coalesce(func.sum(Source.conversion_value), 0).label("conversion_value"),
         ).filter(
-            CampaignPerformance.organization_id == tenant.org_id,
-            CampaignPerformance.date >= start,
-            CampaignPerformance.date <= end,
+            Source.organization_id == tenant.org_id,
+            Source.date >= start,
+            Source.date <= end,
         )
-        if customer_id is not None:
-            q = q.filter(CampaignPerformance.customer_id == customer_id)
-        if campaign_id is not None:
-            q = q.filter(CampaignPerformance.campaign_id == campaign_id)
+        q = _apply_optional_filters(
+            q, Source,
+            customer_id=customer_id,
+            campaign_id=campaign_id,
+            ad_group_id=ad_group_id,
+            ad_id=ad_id,
+        )
         r = q.one()
         spend = micros_to_dollars(r.cost_micros)
         clicks = float(r.clicks or 0)
@@ -460,31 +530,37 @@ async def get_time_series(
     end_date: Optional[str] = Query(None),
     customer_id: Optional[int] = Query(None),
     campaign_id: Optional[int] = Query(None),
+    ad_group_id: Optional[int] = Query(None),
+    ad_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
 ):
     start, end = resolve_date_range(days, start_date, end_date)
+    Source = _resolve_kpi_source(ad_id, ad_group_id)
     q = (
         db.query(
-            func.date(CampaignPerformance.date).label("d"),
-            func.coalesce(func.sum(CampaignPerformance.cost_micros), 0).label("cost_micros"),
-            func.coalesce(func.sum(CampaignPerformance.clicks), 0).label("clicks"),
-            func.coalesce(func.sum(CampaignPerformance.impressions), 0).label("impressions"),
-            func.coalesce(func.sum(CampaignPerformance.conversions), 0).label("conversions"),
-            func.coalesce(func.sum(CampaignPerformance.conversion_value), 0).label("conversion_value"),
+            func.date(Source.date).label("d"),
+            func.coalesce(func.sum(Source.cost_micros), 0).label("cost_micros"),
+            func.coalesce(func.sum(Source.clicks), 0).label("clicks"),
+            func.coalesce(func.sum(Source.impressions), 0).label("impressions"),
+            func.coalesce(func.sum(Source.conversions), 0).label("conversions"),
+            func.coalesce(func.sum(Source.conversion_value), 0).label("conversion_value"),
         )
         .filter(
-            CampaignPerformance.organization_id == tenant.org_id,
-            CampaignPerformance.date >= start,
-            CampaignPerformance.date <= end,
+            Source.organization_id == tenant.org_id,
+            Source.date >= start,
+            Source.date <= end,
         )
-        .group_by(func.date(CampaignPerformance.date))
-        .order_by(func.date(CampaignPerformance.date))
+        .group_by(func.date(Source.date))
+        .order_by(func.date(Source.date))
     )
-    if customer_id is not None:
-        q = q.filter(CampaignPerformance.customer_id == customer_id)
-    if campaign_id is not None:
-        q = q.filter(CampaignPerformance.campaign_id == campaign_id)
+    q = _apply_optional_filters(
+        q, Source,
+        customer_id=customer_id,
+        campaign_id=campaign_id,
+        ad_group_id=ad_group_id,
+        ad_id=ad_id,
+    )
 
     return [
         TimeSeriesPoint(
@@ -850,6 +926,7 @@ async def get_ads(
     end_date: Optional[str] = Query(None),
     customer_id: Optional[int] = Query(None),
     campaign_id: Optional[int] = Query(None),
+    ad_group_id: Optional[int] = Query(None),
     limit: int = Query(100),
     problem_only: bool = Query(False, description="Only return ads with >$X spend and 0 conversions"),
     db: Session = Depends(get_db),
@@ -862,7 +939,9 @@ async def get_ads(
             AdsPerformance.ad_type,
             AdsPerformance.ad_status,
             AdsPerformance.ad_strength,
+            AdsPerformance.campaign_id,
             AdsPerformance.campaign_name,
+            AdsPerformance.ad_group_id,
             AdsPerformance.ad_group_name,
             AdsPerformance.text_ad_headline,
             AdsPerformance.text_ad_description_1,
@@ -883,7 +962,9 @@ async def get_ads(
             AdsPerformance.ad_type,
             AdsPerformance.ad_status,
             AdsPerformance.ad_strength,
+            AdsPerformance.campaign_id,
             AdsPerformance.campaign_name,
+            AdsPerformance.ad_group_id,
             AdsPerformance.ad_group_name,
             AdsPerformance.text_ad_headline,
             AdsPerformance.text_ad_description_1,
@@ -893,10 +974,12 @@ async def get_ads(
         .order_by(desc("cost_micros"))
         .limit(limit)
     )
-    if customer_id is not None:
-        q = q.filter(AdsPerformance.customer_id == customer_id)
-    if campaign_id is not None:
-        q = q.filter(AdsPerformance.campaign_id == campaign_id)
+    q = _apply_optional_filters(
+        q, AdsPerformance,
+        customer_id=customer_id,
+        campaign_id=campaign_id,
+        ad_group_id=ad_group_id,
+    )
 
     result = []
     for r in q.all():
@@ -912,7 +995,9 @@ async def get_ads(
                 ad_type=r.ad_type,
                 ad_status=r.ad_status,
                 ad_strength=r.ad_strength,
+                campaign_id=str(r.campaign_id) if r.campaign_id is not None else None,
                 campaign_name=r.campaign_name,
+                ad_group_id=str(r.ad_group_id) if r.ad_group_id is not None else None,
                 ad_group_name=r.ad_group_name,
                 headline=r.text_ad_headline,
                 description_1=r.text_ad_description_1,
@@ -927,6 +1012,112 @@ async def get_ads(
             )
         )
     return result
+
+
+@router.get("/ads/{ad_id}/detail", response_model=AdDetailResponse)
+async def get_ad_detail(
+    ad_id: int,
+    days: Optional[int] = Query(30),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    customer_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """Single ad: creative metadata + windowed aggregates + per-device breakdown."""
+    start, end = resolve_date_range(days, start_date, end_date)
+
+    # Identity (latest known creative + hierarchy for this ad_id). Ads rarely
+    # change creative; we take the most recent row as source-of-truth.
+    identity = (
+        db.query(AdsPerformance)
+        .filter(
+            AdsPerformance.organization_id == tenant.org_id,
+            AdsPerformance.ad_id == ad_id,
+        )
+        .order_by(desc(AdsPerformance.date))
+        .first()
+    )
+    if identity is None:
+        raise HTTPException(status_code=404, detail="Ad not found")
+    if customer_id is not None and identity.customer_id != customer_id:
+        raise HTTPException(status_code=404, detail="Ad not found")
+
+    # Windowed aggregate metrics
+    agg_q = db.query(
+        func.coalesce(func.sum(AdsPerformance.cost_micros), 0).label("cost_micros"),
+        func.coalesce(func.sum(AdsPerformance.clicks), 0).label("clicks"),
+        func.coalesce(func.sum(AdsPerformance.impressions), 0).label("impressions"),
+        func.coalesce(func.sum(AdsPerformance.conversions), 0).label("conversions"),
+        func.coalesce(func.sum(AdsPerformance.conversion_value), 0).label("conversion_value"),
+    ).filter(
+        AdsPerformance.organization_id == tenant.org_id,
+        AdsPerformance.ad_id == ad_id,
+        AdsPerformance.date >= start,
+        AdsPerformance.date <= end,
+    )
+    agg_q = _apply_optional_filters(agg_q, AdsPerformance, customer_id=customer_id)
+    agg = agg_q.one()
+
+    spend = micros_to_dollars(agg.cost_micros)
+    clicks = int(agg.clicks or 0)
+    impressions = int(agg.impressions or 0)
+    conv = float(agg.conversions or 0)
+    conv_val = float(agg.conversion_value or 0)
+
+    # Per-device breakdown
+    dev_q = (
+        db.query(
+            AdsPerformance.device,
+            func.coalesce(func.sum(AdsPerformance.cost_micros), 0).label("cost_micros"),
+            func.coalesce(func.sum(AdsPerformance.clicks), 0).label("clicks"),
+            func.coalesce(func.sum(AdsPerformance.impressions), 0).label("impressions"),
+            func.coalesce(func.sum(AdsPerformance.conversions), 0).label("conversions"),
+        )
+        .filter(
+            AdsPerformance.organization_id == tenant.org_id,
+            AdsPerformance.ad_id == ad_id,
+            AdsPerformance.date >= start,
+            AdsPerformance.date <= end,
+        )
+        .group_by(AdsPerformance.device)
+        .order_by(desc("cost_micros"))
+    )
+    dev_q = _apply_optional_filters(dev_q, AdsPerformance, customer_id=customer_id)
+    devices = [
+        AdDeviceRow(
+            device=r.device,
+            spend=micros_to_dollars(r.cost_micros),
+            clicks=int(r.clicks or 0),
+            impressions=int(r.impressions or 0),
+            conversions=float(r.conversions or 0),
+        )
+        for r in dev_q.all()
+    ]
+
+    return AdDetailResponse(
+        ad_id=str(identity.ad_id),
+        ad_type=identity.ad_type,
+        ad_status=identity.ad_status,
+        ad_strength=identity.ad_strength,
+        campaign_id=str(identity.campaign_id),
+        campaign_name=identity.campaign_name,
+        ad_group_id=str(identity.ad_group_id),
+        ad_group_name=identity.ad_group_name,
+        headline=identity.text_ad_headline,
+        description_1=identity.text_ad_description_1,
+        description_2=identity.text_ad_description_2,
+        spend=spend,
+        clicks=clicks,
+        impressions=impressions,
+        conversions=conv,
+        conversion_value=conv_val,
+        ctr=(clicks / impressions * 100.0) if impressions else 0.0,
+        cpc=(spend / clicks) if clicks else 0.0,
+        cost_per_conversion=(spend / conv) if conv else 0.0,
+        roas=(conv_val / spend) if spend else 0.0,
+        devices=devices,
+    )
 
 
 @router.get("/ad-strength-distribution", response_model=List[AdStrengthBucket])
@@ -968,6 +1159,7 @@ async def get_keywords(
     end_date: Optional[str] = Query(None),
     customer_id: Optional[int] = Query(None),
     campaign_id: Optional[int] = Query(None),
+    ad_group_id: Optional[int] = Query(None),
     limit: int = Query(200),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
@@ -1001,8 +1193,11 @@ async def get_keywords(
     )
     if customer_id is not None:
         q = q.filter(KeywordPerformance.customer_id == str(customer_id))
-    if campaign_id is not None:
-        q = q.filter(KeywordPerformance.campaign_id == campaign_id)
+    q = _apply_optional_filters(
+        q, KeywordPerformance,
+        campaign_id=campaign_id,
+        ad_group_id=ad_group_id,
+    )
 
     out: List[KeywordRow] = []
     for r in q.all():
@@ -1065,12 +1260,27 @@ async def get_search_terms(
     end_date: Optional[str] = Query(None),
     customer_id: Optional[int] = Query(None),
     campaign_id: Optional[int] = Query(None),
+    ad_group_id: Optional[int] = Query(None),
+    ad_id: Optional[int] = Query(
+        None,
+        description=(
+            "Accepted for uniform drill-scope passthrough but IGNORED — "
+            "Google Ads does not attribute search terms to specific ads; "
+            "pass ad_group_id to scope search terms to an ad's owning group."
+        ),
+    ),
     wasted_threshold: float = Query(20.0, description="Min spend in $ to flag 'wasted' (0-conv)"),
     network: str = Query("SEARCH", description="SEARCH | SEARCH_PARTNERS | ALL"),
     limit: int = Query(200),
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
 ):
+    if ad_id is not None:
+        logger.debug(
+            "/search-terms called with ad_id={} — ignored; search terms are "
+            "reported at ad_group grain.",
+            ad_id,
+        )
     start, end = resolve_date_range(days, start_date, end_date)
     q = (
         db.query(
@@ -1097,10 +1307,12 @@ async def get_search_terms(
         .order_by(desc("cost_micros"))
         .limit(limit)
     )
-    if customer_id is not None:
-        q = q.filter(SearchTermPerformance.customer_id == customer_id)
-    if campaign_id is not None:
-        q = q.filter(SearchTermPerformance.campaign_id == campaign_id)
+    q = _apply_optional_filters(
+        q, SearchTermPerformance,
+        customer_id=customer_id,
+        campaign_id=campaign_id,
+        ad_group_id=ad_group_id,
+    )
     if network.upper() != "ALL":
         q = q.filter(SearchTermPerformance.ad_network_type == network.upper())
 
@@ -1531,12 +1743,13 @@ async def ga4_scroll_depth(
                        SUM(event_count) AS events
                 FROM ga4_scroll_depth_daily
                 WHERE date >= :start AND date <= :end
+                  AND organization_id = :org_id
                 GROUP BY page_path, percent_scrolled
                 ORDER BY SUM(event_count) DESC
                 LIMIT 200
                 """
             ),
-            {"start": start, "end": end},
+            {"start": start, "end": end, "org_id": tenant.org_id},
         ).fetchall()
         return {
             "ga4_connected": True,
@@ -1575,11 +1788,12 @@ async def ga4_hourly(
                        SUM(conversions) AS conversions
                 FROM ga4_hourly_patterns_daily
                 WHERE date >= :start AND date <= :end
+                  AND organization_id = :org_id
                 GROUP BY hour, day_of_week_name
                 ORDER BY hour
                 """
             ),
-            {"start": start, "end": end},
+            {"start": start, "end": end, "org_id": tenant.org_id},
         ).fetchall()
         return {
             "ga4_connected": True,

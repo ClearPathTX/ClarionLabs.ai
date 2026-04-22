@@ -144,6 +144,24 @@ export const GoogleAdsDashboard = () => {
     return base
   }, [dateRange, isCustomDateRange, customStartDate, customEndDate, selectedCustomerId, selectedCampaignId])
 
+  // Query string carried over when drilling into a campaign / ad group / ad.
+  const drillQuery = useMemo(() => {
+    const p = new URLSearchParams()
+    if (selectedCustomerId) p.set('customer_id', selectedCustomerId)
+    if (isCustomDateRange && customStartDate && customEndDate) {
+      p.set('start_date', customStartDate)
+      p.set('end_date', customEndDate)
+    } else {
+      p.set('days', String(dateRange))
+    }
+    return p.toString()
+  }, [selectedCustomerId, dateRange, isCustomDateRange, customStartDate, customEndDate])
+
+  const drillToCampaign = (campaignId: string) =>
+    navigate(`/google-ads-dashboard/campaign/${campaignId}?${drillQuery}`)
+  const drillToAdGroup = (campaignId: string, adGroupId: string) =>
+    navigate(`/google-ads-dashboard/campaign/${campaignId}/ad-group/${adGroupId}?${drillQuery}`)
+
   // ---- Mount effects ----
   useEffect(() => {
     googleAdsDashboardApi
@@ -516,6 +534,8 @@ export const GoogleAdsDashboard = () => {
             problemAds={problemAds}
             adStrength={adStrength}
             pacingColor={pacingColor}
+            onDrillCampaign={drillToCampaign}
+            onDrillAdGroup={drillToAdGroup}
           />
         )}
         {activeTab === 'keywords' && (
@@ -737,7 +757,7 @@ const ExecutiveSummary = ({
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-sm font-semibold text-slate-200">Top 5 Campaigns</h3>
           <Button
-            variant="outline"
+            variant="secondary"
             size="sm"
             onClick={() => googleAdsDashboardApi.exportCampaignsToCSV(topCampaigns, 'top_campaigns')}
           >
@@ -773,6 +793,8 @@ const CampaignsTab = ({
   problemAds,
   adStrength,
   pacingColor,
+  onDrillCampaign,
+  onDrillAdGroup,
 }: {
   campaigns: CampaignRow[]
   adGroups: AdGroupRow[]
@@ -780,6 +802,8 @@ const CampaignsTab = ({
   problemAds: AdRow[]
   adStrength: AdStrengthBucket[]
   pacingColor: (pct: number) => string
+  onDrillCampaign: (campaignId: string) => void
+  onDrillAdGroup: (campaignId: string, adGroupId: string) => void
 }) => {
   const [expanded, setExpanded] = useState<string | null>(null)
 
@@ -789,7 +813,7 @@ const CampaignsTab = ({
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-sm font-semibold text-slate-200">Campaigns</h3>
           <Button
-            variant="outline"
+            variant="secondary"
             size="sm"
             onClick={() => googleAdsDashboardApi.exportCampaignsToCSV(campaigns)}
           >
@@ -824,6 +848,8 @@ const CampaignsTab = ({
                     isExpanded={isExpanded}
                     adGroupRows={rows}
                     onToggle={() => setExpanded(isExpanded ? null : c.campaign_id)}
+                    onDrillCampaign={onDrillCampaign}
+                    onDrillAdGroup={onDrillAdGroup}
                     pacingColor={pacingColor}
                   />
                 )
@@ -895,12 +921,16 @@ const CampaignRowGroup = ({
   isExpanded,
   adGroupRows,
   onToggle,
+  onDrillCampaign,
+  onDrillAdGroup,
   pacingColor,
 }: {
   campaign: CampaignRow
   isExpanded: boolean
   adGroupRows: AdGroupRow[]
   onToggle: () => void
+  onDrillCampaign: (campaignId: string) => void
+  onDrillAdGroup: (campaignId: string, adGroupId: string) => void
   pacingColor: (pct: number) => string
 }) => {
   return (
@@ -910,7 +940,16 @@ const CampaignRowGroup = ({
         className="border-b border-slate-800/50 hover:bg-slate-800/30 cursor-pointer"
       >
         <td className="py-2 px-2">
-          <div className="text-slate-200 text-xs">{c.campaign_name}</div>
+          <button
+            type="button"
+            onClick={e => {
+              e.stopPropagation()
+              onDrillCampaign(c.campaign_id)
+            }}
+            className="text-left text-cyan-300 hover:text-cyan-200 hover:underline text-xs"
+          >
+            {c.campaign_name}
+          </button>
           <div className="text-slate-500 text-[10px]">{c.status}</div>
         </td>
         <td className="py-2 px-2 text-slate-400 text-xs">{c.channel_type || '—'}</td>
@@ -950,8 +989,12 @@ const CampaignRowGroup = ({
       </tr>
       {isExpanded &&
         adGroupRows.map(ag => (
-          <tr key={ag.ad_group_id} className="bg-slate-950/40 border-b border-slate-800/30 text-xs">
-            <td className="py-1.5 px-2 pl-6 text-slate-400">↳ {ag.ad_group_name}</td>
+          <tr
+            key={ag.ad_group_id}
+            onClick={() => onDrillAdGroup(c.campaign_id, ag.ad_group_id)}
+            className="bg-slate-950/40 border-b border-slate-800/30 text-xs hover:bg-slate-900/60 cursor-pointer transition-colors"
+          >
+            <td className="py-1.5 px-2 pl-6 text-cyan-300/80 hover:text-cyan-200">↳ {ag.ad_group_name}</td>
             <td className="py-1.5 px-2" colSpan={3}>
               <span className="text-slate-500">ad group</span>
             </td>
@@ -1036,7 +1079,7 @@ const KeywordsTab = ({
             <p className="text-xs text-slate-400">User queries that drove actual Google Ads conversions</p>
           </div>
           <Button
-            variant="outline"
+            variant="secondary"
             size="sm"
             onClick={() => googleAdsDashboardApi.exportSearchTermsToCSV(convertingTerms, 'converting_search_terms')}
           >
@@ -1142,7 +1185,7 @@ const KeywordsTab = ({
           <div className="flex items-center justify-between mb-3">
             <h3 className="text-sm font-semibold text-slate-200">Keywords</h3>
             <Button
-              variant="outline"
+              variant="secondary"
               size="sm"
               onClick={() => googleAdsDashboardApi.exportKeywordsToCSV(keywords)}
             >

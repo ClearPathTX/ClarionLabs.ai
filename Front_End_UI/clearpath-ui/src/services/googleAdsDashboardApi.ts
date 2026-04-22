@@ -134,7 +134,9 @@ export interface AdRow {
   ad_type: string | null
   ad_status: string | null
   ad_strength: string | null
+  campaign_id: string | null
   campaign_name: string | null
+  ad_group_id: string | null
   ad_group_name: string | null
   headline: string | null
   description_1: string | null
@@ -273,7 +275,41 @@ export interface GoogleAdsApiOptions {
   end_date?: string
   customer_id?: string | number
   campaign_id?: string | number
+  ad_group_id?: string | number
+  ad_id?: string | number
   limit?: number
+}
+
+export interface AdDeviceRow {
+  device: string | null
+  spend: number
+  clicks: number
+  impressions: number
+  conversions: number
+}
+
+export interface AdDetail {
+  ad_id: string
+  ad_type: string | null
+  ad_status: string | null
+  ad_strength: string | null
+  campaign_id: string
+  campaign_name: string | null
+  ad_group_id: string
+  ad_group_name: string | null
+  headline: string | null
+  description_1: string | null
+  description_2: string | null
+  spend: number
+  clicks: number
+  impressions: number
+  conversions: number
+  conversion_value: number
+  ctr: number
+  cpc: number
+  cost_per_conversion: number
+  roas: number
+  devices: AdDeviceRow[]
 }
 
 // ============================================================================
@@ -305,6 +341,10 @@ class GoogleAdsDashboardApiService {
       p.append('customer_id', String(options.customer_id))
     if (options.campaign_id !== undefined && options.campaign_id !== null && options.campaign_id !== '')
       p.append('campaign_id', String(options.campaign_id))
+    if (options.ad_group_id !== undefined && options.ad_group_id !== null && options.ad_group_id !== '')
+      p.append('ad_group_id', String(options.ad_group_id))
+    if (options.ad_id !== undefined && options.ad_id !== null && options.ad_id !== '')
+      p.append('ad_id', String(options.ad_id))
     if (options.limit !== undefined) p.append('limit', String(options.limit))
     return p
   }
@@ -379,6 +419,23 @@ class GoogleAdsDashboardApiService {
   }
   getAdStrengthDistribution(options: GoogleAdsApiOptions = {}): Promise<AdStrengthBucket[]> {
     return this.fetch('/ad-strength-distribution', options)
+  }
+  getAdDetail(adId: string | number, options: GoogleAdsApiOptions = {}): Promise<AdDetail> {
+    const params = this.buildParams(options)
+    const url = `${this.baseUrl}/google-ads-dashboard/ads/${adId}/detail${params.toString() ? '?' + params.toString() : ''}`
+    const key = cacheKey(`/ads/${adId}/detail`, options as Record<string, unknown>)
+    const cached = getFromCache<AdDetail>(key)
+    if (cached) return Promise.resolve(cached)
+    return apiFetch(url, {
+      method: 'GET',
+      headers: { Authorization: this.authHeader(), 'Content-Type': 'application/json' },
+    }).then(res => {
+      if (!res.ok) throw new Error(`Failed to fetch ad detail: ${res.statusText}`)
+      return res.json()
+    }).then((data: AdDetail) => {
+      setInCache(key, data)
+      return data
+    })
   }
 
   // ---- Keywords / Search Terms ----

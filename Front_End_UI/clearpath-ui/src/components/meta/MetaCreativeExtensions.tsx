@@ -7,9 +7,6 @@ import {
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
-  BarChart,
-  Bar,
-  Cell,
 } from 'recharts'
 import { Download, Video, MessageSquare, Link as LinkIcon, Gauge } from 'lucide-react'
 import { Button } from '../ui/Button'
@@ -201,7 +198,7 @@ export const MetaCreativeExtensions = ({
                 </button>
               ))}
             </div>
-            <Button variant="outline" size="sm" onClick={exportCopyCSV}>
+            <Button variant="secondary" size="sm" onClick={exportCopyCSV}>
               <Download className="w-3 h-3 mr-1" /> CSV
             </Button>
           </div>

@@ -30,6 +30,9 @@ import { WebsitePreview } from './pages/WebsitePreview'
 import { MediaGenerator } from './pages/MediaGenerator'
 import { MetaDashboard } from './pages/MetaDashboard'
 import { GoogleAdsDashboard } from './pages/GoogleAdsDashboard'
+import { GoogleAdsCampaignDetail } from './pages/GoogleAdsCampaignDetail'
+import { GoogleAdsAdGroupDetail } from './pages/GoogleAdsAdGroupDetail'
+import { GoogleAdsAdDetail } from './pages/GoogleAdsAdDetail'
 import { BEN } from './pages/BEN'
 import { AutoDialer } from './pages/AutoDialer'
 import { ActivityDashboard } from './pages/ActivityDashboard'
@@ -173,6 +176,9 @@ function App() {
         <Route path="/media-generator" element={<ProtectedRoute><RepGuard><ErrorBoundary><MediaGenerator /></ErrorBoundary></RepGuard></ProtectedRoute>} />
         <Route path="/meta-dashboard" element={<ProtectedRoute><RepGuard><MetaDashboard /></RepGuard></ProtectedRoute>} />
         <Route path="/google-ads-dashboard" element={<ProtectedRoute><RepGuard><GoogleAdsDashboard /></RepGuard></ProtectedRoute>} />
+        <Route path="/google-ads-dashboard/campaign/:campaignId" element={<ProtectedRoute><RepGuard><GoogleAdsCampaignDetail /></RepGuard></ProtectedRoute>} />
+        <Route path="/google-ads-dashboard/campaign/:campaignId/ad-group/:adGroupId" element={<ProtectedRoute><RepGuard><GoogleAdsAdGroupDetail /></RepGuard></ProtectedRoute>} />
+        <Route path="/google-ads-dashboard/campaign/:campaignId/ad-group/:adGroupId/ad/:adId" element={<ProtectedRoute><RepGuard><GoogleAdsAdDetail /></RepGuard></ProtectedRoute>} />
         <Route path="/ctm-dashboard" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><CTMDashboard /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/ctm-dashboard/agent/:agentName" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><CTMAgentProfile /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
 

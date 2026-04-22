@@ -13,7 +13,7 @@ from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Depends, Query
 from loguru import logger
 from pydantic import BaseModel
-from sqlalchemy import func, and_, desc
+from sqlalchemy import func, desc
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
@@ -39,12 +39,16 @@ def _date_range(
     start_date: Optional[str],
     end_date: Optional[str],
 ) -> tuple[datetime, datetime]:
+    """Returns naive datetimes interpreted as UTC — matches how the source
+    tables store their `date` column. Local tz would drift by hours near
+    day boundaries.
+    """
     if start_date and end_date:
         return (
             datetime.strptime(start_date, "%Y-%m-%d"),
             datetime.strptime(end_date, "%Y-%m-%d"),
         )
-    end = datetime.now()
+    end = datetime.utcnow()
     start = end - timedelta(days=days or 30)
     return start, end
 
