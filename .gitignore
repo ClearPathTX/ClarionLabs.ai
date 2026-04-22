@@ -85,7 +85,7 @@ models/**/*.h5
 models/**/*.pt
 models/**/*.pth
 models/**/ACTIVE_VERSION
-models/
+/models/
 data/raw/
 data/processed/
 mlruns/

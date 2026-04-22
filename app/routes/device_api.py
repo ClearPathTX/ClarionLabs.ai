@@ -104,6 +104,10 @@ def _normalize_phone(phone: str) -> str:
 
 def _send_inbound_notifications(db: Session, messages_info: list):
     """Send email + in-app notifications for new inbound messages."""
+    if settings.SMS_SENDING_PAUSED:
+        logger.info(f"SMS sending paused — skipping inbound notifications for {len(messages_info)} message(s)")
+        return
+
     domain = getattr(settings, "INBOUND_MESSAGE_NOTIFY_DOMAIN", "clearpathtx.com")
     excluded_emails = {"kyleg@clearpathtx.com", "kevin@clearpathtx.com"}
     # Email is encrypted — fetch active users and filter by domain in Python
