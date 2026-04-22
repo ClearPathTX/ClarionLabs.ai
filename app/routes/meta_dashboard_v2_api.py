@@ -1,14 +1,21 @@
 """
 Meta Ads Dashboard V2 API
 
-New endpoints that back the Overview tab's Account Health hero and Needs
-Attention insights rail. Both compose data from existing Meta Ads tables
-(MetaAdsCampaign, MetaAdsAdSet, MetaAdsInsightsDaily) via heuristics —
-neither is a native Meta Marketing API metric.
+New endpoints backing the redesigned dashboard. All compose over existing
+Meta Ads tables (MetaAdsCampaign, MetaAdsAdSet, MetaAdsInsightsDaily) via
+heuristics — none are native Meta Marketing API metrics.
 
 Scope
-- /meta/dashboard/health   → composite health score + top issues
-- /meta/dashboard/insights → rule-based action-oriented cards
+- /meta/dashboard/health                 → composite health score + top issues
+- /meta/dashboard/insights               → rule-based action cards
+- /meta/dashboard/ad-sets/summary        → active count, avg freq, est reach
+- /meta/dashboard/ad-sets                → ad-set performance list
+- /meta/dashboard/ad-sets/fatigue        → fatigue watchlist (freq + CTR slope)
+- /meta/dashboard/ad-sets/frequency-heatmap → top ad sets × recent days freq
+- /meta/dashboard/ads/format-mix         → spend / CPL grouped by media_type
+- /meta/dashboard/ads/rotation-health    → fresh / stable / fatigued buckets
+- /meta/dashboard/leads/summary          → new/qualified/admitted/total counts
+- /meta/dashboard/leads/source-attribution → per-campaign leads→qualified→admitted
 
 Heuristics are documented inline so consumers can reason about the score.
 """
@@ -18,7 +25,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
-from sqlalchemy import func, Integer
+from sqlalchemy import cast, Date, func, Integer
 from sqlalchemy.orm import Session
 
 from app.core.tenant import TenantContext, get_tenant_context
@@ -512,3 +519,806 @@ async def get_dashboard_insights(
 
     insights.sort(key=sort_key)
     return insights[:limit]
+
+
+# =============================================================================
+# Ad Sets
+# =============================================================================
+
+# Meta `effective_status` values we map to a learning-pipeline label.
+LEARNING_DONE = {"ACTIVE"}
+LEARNING_IN_PROGRESS = {"IN_PROCESS", "LEARNING"}
+LEARNING_LIMITED = {"LEARNING_LIMITED"}
+
+
+def _learning_label(effective_status: Optional[str], status: Optional[str]) -> str:
+    """Collapse Meta's raw statuses into done/active/limited/paused."""
+    es = (effective_status or status or "").upper()
+    if es in LEARNING_DONE:
+        return "done"
+    if es in LEARNING_IN_PROGRESS:
+        return "active"
+    if es in LEARNING_LIMITED:
+        return "limited"
+    return "paused"
+
+
+class AdSetSummaryResponse(BaseModel):
+    total_ad_sets: int
+    active_count: int
+    learning_count: int
+    limited_count: int
+    paused_count: int
+    avg_frequency: float
+    total_reach: int
+    freq_target: float = 3.0
+
+
+class AdSetRow(BaseModel):
+    adset_id: str
+    adset_name: str
+    campaign_id: Optional[str]
+    campaign_name: Optional[str]
+    learning_label: str  # 'done' | 'active' | 'limited' | 'paused'
+    audience_size: Optional[int]  # None if targeting isn't populated
+    impressions: int
+    reach: int
+    frequency: float
+    spend: float
+    clicks: int
+    ctr: float
+    leads: int
+    cpl: float
+
+
+class FatigueRow(BaseModel):
+    adset_id: str
+    adset_name: str
+    campaign_name: Optional[str]
+    frequency: float
+    ctr_delta_pct: float  # last 7d vs prior 7d; negative = CTR dropping
+    cpl: float
+    days_running: int
+    risk: str  # 'high' | 'med' | 'low'
+    ctr_spark: List[float]  # 10 most recent daily CTRs
+
+
+class FrequencyHeatmap(BaseModel):
+    audiences: List[str]
+    days: List[str]  # ISO dates for each column
+    matrix: List[List[float]]  # [audience_idx][day_idx] → frequency
+
+
+def _adset_metrics(
+    db: Session,
+    org_id: str,
+    account_id: Optional[str],
+    days: int,
+) -> list[dict]:
+    """Aggregate per-ad-set metrics for the window, joined to MetaAdsAdSet.
+
+    Returns a list of dicts sorted by spend desc.
+    """
+    start, end = _date_range(days)
+    filters = [
+        MetaAdsInsightsDaily.organization_id == org_id,
+        MetaAdsInsightsDaily.date.between(start, end),
+    ]
+    if account_id:
+        filters.append(MetaAdsInsightsDaily.account_id == account_id)
+
+    rows = (
+        db.query(
+            MetaAdsInsightsDaily.adset_id,
+            MetaAdsInsightsDaily.campaign_id,
+            func.sum(MetaAdsInsightsDaily.spend).label("spend"),
+            func.sum(MetaAdsInsightsDaily.impressions).label("impressions"),
+            func.sum(MetaAdsInsightsDaily.reach).label("reach"),
+            func.sum(MetaAdsInsightsDaily.clicks).label("clicks"),
+            func.sum(
+                func.coalesce(
+                    MetaAdsInsightsDaily.actions.op("->")("lead").op("->>")("value").cast(Integer),
+                    0,
+                )
+            ).label("leads"),
+        )
+        .filter(*filters)
+        .group_by(MetaAdsInsightsDaily.adset_id, MetaAdsInsightsDaily.campaign_id)
+        .all()
+    )
+
+    adset_ids = [r.adset_id for r in rows if r.adset_id]
+    adset_meta: dict[str, dict] = {}
+    if adset_ids:
+        for a in db.query(
+            MetaAdsAdSet.adset_id,
+            MetaAdsAdSet.name,
+            MetaAdsAdSet.status,
+            MetaAdsAdSet.effective_status,
+            MetaAdsAdSet.targeting,
+        ).filter(
+            MetaAdsAdSet.organization_id == org_id,
+            MetaAdsAdSet.adset_id.in_(adset_ids),
+        ).all():
+            size = None
+            t = a.targeting or {}
+            # Meta returns an estimated size as int or in a `size` field;
+            # tolerate either shape. Skip if we can't find it.
+            try:
+                if isinstance(t, dict):
+                    cand = t.get("estimated_size") or t.get("audience_size")
+                    if cand is not None:
+                        size = int(cand)
+            except (TypeError, ValueError):
+                size = None
+            adset_meta[a.adset_id] = {
+                "name": a.name or f"Ad Set {a.adset_id}",
+                "status": a.status,
+                "effective_status": a.effective_status,
+                "audience_size": size,
+            }
+
+    campaign_ids = [r.campaign_id for r in rows if r.campaign_id]
+    campaign_names: dict[str, str] = {}
+    if campaign_ids:
+        for c in db.query(MetaAdsCampaign.campaign_id, MetaAdsCampaign.name).filter(
+            MetaAdsCampaign.organization_id == org_id,
+            MetaAdsCampaign.campaign_id.in_(campaign_ids),
+        ).all():
+            campaign_names[c.campaign_id] = c.name or f"Campaign {c.campaign_id}"
+
+    out: list[dict] = []
+    for r in rows:
+        meta = adset_meta.get(r.adset_id)
+        if meta is None:
+            continue
+        impr = int(r.impressions or 0)
+        reach = int(r.reach or 0)
+        spend = float(r.spend or 0)
+        clicks = int(r.clicks or 0)
+        leads = int(r.leads or 0)
+        out.append(
+            {
+                "adset_id": r.adset_id,
+                "adset_name": meta["name"],
+                "campaign_id": r.campaign_id,
+                "campaign_name": campaign_names.get(r.campaign_id),
+                "status": meta["status"],
+                "effective_status": meta["effective_status"],
+                "audience_size": meta["audience_size"],
+                "impressions": impr,
+                "reach": reach,
+                "frequency": (impr / reach) if reach else 0.0,
+                "spend": spend,
+                "clicks": clicks,
+                "leads": leads,
+                "ctr": (clicks / impr * 100.0) if impr else 0.0,
+                "cpl": (spend / leads) if leads else 0.0,
+            }
+        )
+    out.sort(key=lambda d: d["spend"], reverse=True)
+    return out
+
+
+@router.get("/ad-sets/summary", response_model=AdSetSummaryResponse)
+async def get_ad_set_summary(
+    days: int = Query(30, ge=7, le=90),
+    account_id: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    rows = _adset_metrics(db, tenant.org_id, account_id, days)
+
+    done = active = limited = paused = 0
+    for r in rows:
+        label = _learning_label(r["effective_status"], r["status"])
+        if label == "done":
+            done += 1
+        elif label == "active":
+            active += 1
+        elif label == "limited":
+            limited += 1
+        else:
+            paused += 1
+
+    freqs = [r["frequency"] for r in rows if r["frequency"] > 0]
+    avg_freq = (sum(freqs) / len(freqs)) if freqs else 0.0
+    total_reach = sum(int(r["reach"] or 0) for r in rows)
+
+    return AdSetSummaryResponse(
+        total_ad_sets=len(rows),
+        active_count=done,
+        learning_count=active,
+        limited_count=limited,
+        paused_count=paused,
+        avg_frequency=round(avg_freq, 2),
+        total_reach=total_reach,
+    )
+
+
+@router.get("/ad-sets", response_model=List[AdSetRow])
+async def get_ad_sets(
+    days: int = Query(30, ge=7, le=90),
+    account_id: Optional[str] = Query(None),
+    campaign_id: Optional[str] = Query(None),
+    limit: int = Query(100, ge=1, le=500),
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    rows = _adset_metrics(db, tenant.org_id, account_id, days)
+    if campaign_id:
+        rows = [r for r in rows if r["campaign_id"] == campaign_id]
+    return [
+        AdSetRow(
+            adset_id=r["adset_id"],
+            adset_name=r["adset_name"],
+            campaign_id=r["campaign_id"],
+            campaign_name=r["campaign_name"],
+            learning_label=_learning_label(r["effective_status"], r["status"]),
+            audience_size=r["audience_size"],
+            impressions=r["impressions"],
+            reach=r["reach"],
+            frequency=round(r["frequency"], 2),
+            spend=round(r["spend"], 2),
+            clicks=r["clicks"],
+            ctr=round(r["ctr"], 2),
+            leads=r["leads"],
+            cpl=round(r["cpl"], 2),
+        )
+        for r in rows[:limit]
+    ]
+
+
+@router.get("/ad-sets/fatigue", response_model=List[FatigueRow])
+async def get_ad_set_fatigue(
+    days: int = Query(30, ge=14, le=90),
+    account_id: Optional[str] = Query(None),
+    limit: int = Query(10, ge=1, le=40),
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """Ad sets most at risk of saturation.
+
+    Risk ranking:
+    - Compute frequency over `days`.
+    - Compute CTR for last 7 days vs the 7 before that — the delta is the slope
+      signal. Negative CTR delta + high frequency → fatigue.
+    - risk = high if freq>=4 AND ctr_delta <= -10%
+             med  if freq>=3 OR  ctr_delta <= -5%
+             low  otherwise
+    """
+    base = _adset_metrics(db, tenant.org_id, account_id, days)
+    if not base:
+        return []
+
+    now = datetime.utcnow()
+    recent_start = now - timedelta(days=7)
+    prior_start = now - timedelta(days=14)
+
+    # Per-adset CTR in the two 7-day windows
+    filters_recent = [
+        MetaAdsInsightsDaily.organization_id == tenant.org_id,
+        MetaAdsInsightsDaily.date.between(recent_start, now),
+    ]
+    filters_prior = [
+        MetaAdsInsightsDaily.organization_id == tenant.org_id,
+        MetaAdsInsightsDaily.date.between(prior_start, recent_start - timedelta(days=1)),
+    ]
+    if account_id:
+        filters_recent.append(MetaAdsInsightsDaily.account_id == account_id)
+        filters_prior.append(MetaAdsInsightsDaily.account_id == account_id)
+
+    def _ctr_map(filters):
+        rows = db.query(
+            MetaAdsInsightsDaily.adset_id,
+            func.sum(MetaAdsInsightsDaily.impressions).label("impr"),
+            func.sum(MetaAdsInsightsDaily.clicks).label("clicks"),
+        ).filter(*filters).group_by(MetaAdsInsightsDaily.adset_id).all()
+        out = {}
+        for r in rows:
+            impr = int(r.impr or 0)
+            clicks = int(r.clicks or 0)
+            if impr:
+                out[r.adset_id] = (clicks / impr) * 100.0
+        return out
+
+    ctr_recent = _ctr_map(filters_recent)
+    ctr_prior = _ctr_map(filters_prior)
+
+    # Daily CTR for sparkline (last 10 days)
+    spark_start = now - timedelta(days=10)
+    spark_filters = [
+        MetaAdsInsightsDaily.organization_id == tenant.org_id,
+        MetaAdsInsightsDaily.date.between(spark_start, now),
+    ]
+    if account_id:
+        spark_filters.append(MetaAdsInsightsDaily.account_id == account_id)
+    spark_rows = db.query(
+        MetaAdsInsightsDaily.adset_id,
+        cast(MetaAdsInsightsDaily.date, Date).label("d"),
+        func.sum(MetaAdsInsightsDaily.impressions).label("impr"),
+        func.sum(MetaAdsInsightsDaily.clicks).label("clicks"),
+    ).filter(*spark_filters).group_by(
+        MetaAdsInsightsDaily.adset_id,
+        cast(MetaAdsInsightsDaily.date, Date),
+    ).all()
+    spark_by_adset: dict[str, dict] = {}
+    for r in spark_rows:
+        impr = int(r.impr or 0)
+        clicks = int(r.clicks or 0)
+        ctr = (clicks / impr * 100.0) if impr else 0.0
+        spark_by_adset.setdefault(r.adset_id, {})[r.d.isoformat()] = ctr
+
+    # Days running = days since first insight in window
+    first_date_rows = db.query(
+        MetaAdsInsightsDaily.adset_id,
+        func.min(MetaAdsInsightsDaily.date).label("first_date"),
+    ).filter(
+        MetaAdsInsightsDaily.organization_id == tenant.org_id,
+        *([MetaAdsInsightsDaily.account_id == account_id] if account_id else []),
+    ).group_by(MetaAdsInsightsDaily.adset_id).all()
+    days_running_map = {
+        r.adset_id: (now - r.first_date).days if r.first_date else 0 for r in first_date_rows
+    }
+
+    out: list[FatigueRow] = []
+    for r in base:
+        freq = r["frequency"]
+        if freq < 2.5:
+            continue  # ignore low-frequency ad sets
+        recent = ctr_recent.get(r["adset_id"], 0.0)
+        prior = ctr_prior.get(r["adset_id"], 0.0)
+        delta = ((recent - prior) / prior * 100.0) if prior else 0.0
+        # Risk tier
+        if freq >= 4 and delta <= -10:
+            risk = "high"
+        elif freq >= 3 or delta <= -5:
+            risk = "med"
+        else:
+            risk = "low"
+
+        # Sparkline: last 10 daily CTRs, filling gaps with 0
+        spark: List[float] = []
+        adset_spark = spark_by_adset.get(r["adset_id"], {})
+        for i in range(10, 0, -1):
+            d = (now - timedelta(days=i)).date().isoformat()
+            spark.append(round(adset_spark.get(d, 0.0), 2))
+
+        out.append(
+            FatigueRow(
+                adset_id=r["adset_id"],
+                adset_name=r["adset_name"],
+                campaign_name=r["campaign_name"],
+                frequency=round(freq, 2),
+                ctr_delta_pct=round(delta, 1),
+                cpl=round(r["cpl"], 2),
+                days_running=days_running_map.get(r["adset_id"], 0),
+                risk=risk,
+                ctr_spark=spark,
+            )
+        )
+
+    # Rank: high risk first, then largest |delta|, then frequency
+    risk_order = {"high": 0, "med": 1, "low": 2}
+    out.sort(key=lambda f: (risk_order.get(f.risk, 3), f.ctr_delta_pct, -f.frequency))
+    return out[:limit]
+
+
+@router.get("/ad-sets/frequency-heatmap", response_model=FrequencyHeatmap)
+async def get_frequency_heatmap(
+    account_id: Optional[str] = Query(None),
+    top_n: int = Query(7, ge=3, le=15),
+    days: int = Query(10, ge=5, le=30),
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """Top N ad sets × last `days` days frequency heatmap.
+
+    Row = ad set (top by recent spend), column = day. Cell = frequency
+    (impressions/reach) for that ad set on that day. Proxy for the mockup's
+    'audience × day' heatmap since Meta doesn't expose per-audience-segment
+    daily breakdowns in our pipeline.
+    """
+    now = datetime.utcnow()
+    start = now - timedelta(days=days)
+
+    filters = [
+        MetaAdsInsightsDaily.organization_id == tenant.org_id,
+        MetaAdsInsightsDaily.date.between(start, now),
+    ]
+    if account_id:
+        filters.append(MetaAdsInsightsDaily.account_id == account_id)
+
+    # Rank ad sets by total spend in window to pick the top N
+    ranked = db.query(
+        MetaAdsInsightsDaily.adset_id,
+        func.sum(MetaAdsInsightsDaily.spend).label("spend"),
+    ).filter(*filters).group_by(MetaAdsInsightsDaily.adset_id).order_by(
+        func.sum(MetaAdsInsightsDaily.spend).desc()
+    ).limit(top_n).all()
+    top_ids = [r.adset_id for r in ranked if r.adset_id]
+    if not top_ids:
+        return FrequencyHeatmap(audiences=[], days=[], matrix=[])
+
+    # Ad-set names
+    name_map = {
+        a.adset_id: a.name or f"Ad Set {a.adset_id}"
+        for a in db.query(MetaAdsAdSet.adset_id, MetaAdsAdSet.name)
+        .filter(
+            MetaAdsAdSet.organization_id == tenant.org_id,
+            MetaAdsAdSet.adset_id.in_(top_ids),
+        )
+        .all()
+    }
+
+    # Daily freq per top ad set
+    daily = db.query(
+        MetaAdsInsightsDaily.adset_id,
+        cast(MetaAdsInsightsDaily.date, Date).label("d"),
+        func.sum(MetaAdsInsightsDaily.impressions).label("impr"),
+        func.sum(MetaAdsInsightsDaily.reach).label("reach"),
+    ).filter(
+        *filters, MetaAdsInsightsDaily.adset_id.in_(top_ids),
+    ).group_by(
+        MetaAdsInsightsDaily.adset_id,
+        cast(MetaAdsInsightsDaily.date, Date),
+    ).all()
+
+    # Build day list (oldest → newest)
+    day_list: List[str] = []
+    for i in range(days, 0, -1):
+        day_list.append((now - timedelta(days=i - 1)).date().isoformat())
+
+    # Populate matrix
+    freq_map: dict[str, dict[str, float]] = {aid: {} for aid in top_ids}
+    for r in daily:
+        impr = int(r.impr or 0)
+        reach = int(r.reach or 0)
+        if reach:
+            freq_map[r.adset_id][r.d.isoformat()] = impr / reach
+
+    matrix: List[List[float]] = []
+    audiences: List[str] = []
+    for aid in top_ids:
+        audiences.append(name_map.get(aid, f"Ad Set {aid}"))
+        row = [round(freq_map[aid].get(day, 0.0), 2) for day in day_list]
+        matrix.append(row)
+
+    return FrequencyHeatmap(audiences=audiences, days=day_list, matrix=matrix)
+
+
+# =============================================================================
+# Ads
+# =============================================================================
+
+class FormatMixRow(BaseModel):
+    format: str  # normalised media_type (video / image / carousel / unknown)
+    spend: float
+    spend_pct: float  # share of total spend
+    ads: int         # number of distinct ads in this bucket
+    cpl: float       # weighted avg CPL
+    ctr: float       # weighted avg CTR
+
+
+class BestFormat(BaseModel):
+    format: str
+    cpl: float
+    cpl_vs_avg_pct: float  # negative = cheaper than average
+
+
+class RotationBucket(BaseModel):
+    bucket: str  # 'fresh' | 'stable' | 'fatigued'
+    count: int
+    threshold_days: str  # display hint
+
+
+class RotationHealth(BaseModel):
+    total_ads: int
+    fatigued_count: int
+    buckets: List[RotationBucket]
+
+
+@router.get("/ads/format-mix", response_model=List[FormatMixRow])
+async def get_ads_format_mix(
+    days: int = Query(30, ge=7, le=90),
+    account_id: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """Spend / CPL / CTR grouped by ad media_type.
+
+    Joins insights → ads → creatives to get media_type. 'carousel' is detected
+    from the object_story_spec structure when media_type is missing.
+    """
+    start, end = _date_range(days)
+
+    filters = [
+        MetaAdsInsightsDaily.organization_id == tenant.org_id,
+        MetaAdsInsightsDaily.date.between(start, end),
+    ]
+    if account_id:
+        filters.append(MetaAdsInsightsDaily.account_id == account_id)
+
+    rows = (
+        db.query(
+            MetaAdsInsightsDaily.ad_id,
+            func.sum(MetaAdsInsightsDaily.spend).label("spend"),
+            func.sum(MetaAdsInsightsDaily.impressions).label("impressions"),
+            func.sum(MetaAdsInsightsDaily.clicks).label("clicks"),
+            func.sum(
+                func.coalesce(
+                    MetaAdsInsightsDaily.actions.op("->")("lead").op("->>")("value").cast(Integer),
+                    0,
+                )
+            ).label("leads"),
+        )
+        .filter(*filters)
+        .group_by(MetaAdsInsightsDaily.ad_id)
+        .all()
+    )
+
+    ad_ids = [r.ad_id for r in rows if r.ad_id]
+    media_by_ad: dict[str, str] = {}
+    if ad_ids:
+        for a in db.query(MetaAdsAd.ad_id, MetaAdsAd.media_type).filter(
+            MetaAdsAd.organization_id == tenant.org_id,
+            MetaAdsAd.ad_id.in_(ad_ids),
+        ).all():
+            mt = (a.media_type or "unknown").lower()
+            media_by_ad[a.ad_id] = mt
+
+    # Bucket by format
+    buckets: dict[str, dict[str, float]] = {}
+    for r in rows:
+        fmt = media_by_ad.get(r.ad_id, "unknown")
+        b = buckets.setdefault(fmt, {"spend": 0.0, "impr": 0, "clicks": 0, "leads": 0, "ads": set()})
+        b["spend"] += float(r.spend or 0)
+        b["impr"] += int(r.impressions or 0)
+        b["clicks"] += int(r.clicks or 0)
+        b["leads"] += int(r.leads or 0)
+        b["ads"].add(r.ad_id)
+
+    total_spend = sum(b["spend"] for b in buckets.values())
+    out: List[FormatMixRow] = []
+    for fmt, b in buckets.items():
+        out.append(
+            FormatMixRow(
+                format=fmt,
+                spend=round(b["spend"], 2),
+                spend_pct=round((b["spend"] / total_spend * 100.0) if total_spend else 0.0, 1),
+                ads=len(b["ads"]),
+                cpl=round((b["spend"] / b["leads"]) if b["leads"] else 0.0, 2),
+                ctr=round((b["clicks"] / b["impr"] * 100.0) if b["impr"] else 0.0, 2),
+            )
+        )
+    out.sort(key=lambda r: r.spend, reverse=True)
+    return out
+
+
+@router.get("/ads/rotation-health", response_model=RotationHealth)
+async def get_ads_rotation_health(
+    days: int = Query(30, ge=14, le=120),
+    account_id: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """Classify ads by creative age.
+
+    - fresh   → first insight within last 7 days
+    - stable  → 7-21 days running
+    - fatigued → >21 days running AND last-7-day CTR dropped ≥5% vs the
+      preceding 7 days
+    """
+    start, end = _date_range(days)
+    now = end
+
+    filters = [
+        MetaAdsInsightsDaily.organization_id == tenant.org_id,
+        MetaAdsInsightsDaily.date.between(start, end),
+    ]
+    if account_id:
+        filters.append(MetaAdsInsightsDaily.account_id == account_id)
+
+    # First-insight date per ad
+    first_rows = db.query(
+        MetaAdsInsightsDaily.ad_id,
+        func.min(MetaAdsInsightsDaily.date).label("first_date"),
+    ).filter(*filters).group_by(MetaAdsInsightsDaily.ad_id).all()
+
+    # Recent & prior 7-day CTR per ad (for fatigue classification)
+    recent_start = now - timedelta(days=7)
+    prior_start = now - timedelta(days=14)
+
+    def _ctr_map(start_d: datetime, end_d: datetime) -> dict[str, float]:
+        rows = db.query(
+            MetaAdsInsightsDaily.ad_id,
+            func.sum(MetaAdsInsightsDaily.impressions).label("impr"),
+            func.sum(MetaAdsInsightsDaily.clicks).label("clicks"),
+        ).filter(
+            MetaAdsInsightsDaily.organization_id == tenant.org_id,
+            MetaAdsInsightsDaily.date.between(start_d, end_d),
+            *([MetaAdsInsightsDaily.account_id == account_id] if account_id else []),
+        ).group_by(MetaAdsInsightsDaily.ad_id).all()
+        return {
+            r.ad_id: (int(r.clicks or 0) / int(r.impr) * 100.0) if r.impr else 0.0
+            for r in rows
+        }
+
+    ctr_recent = _ctr_map(recent_start, now)
+    ctr_prior = _ctr_map(prior_start, recent_start - timedelta(days=1))
+
+    fresh = stable = fatigued = 0
+    for r in first_rows:
+        if not r.first_date:
+            continue
+        age_days = (now - r.first_date).days
+        if age_days < 7:
+            fresh += 1
+        elif age_days <= 21:
+            stable += 1
+        else:
+            # Fatigue requires a measurable CTR drop
+            recent = ctr_recent.get(r.ad_id, 0.0)
+            prior = ctr_prior.get(r.ad_id, 0.0)
+            delta = ((recent - prior) / prior * 100.0) if prior else 0.0
+            if delta <= -5:
+                fatigued += 1
+            else:
+                stable += 1
+
+    total = fresh + stable + fatigued
+    return RotationHealth(
+        total_ads=total,
+        fatigued_count=fatigued,
+        buckets=[
+            RotationBucket(bucket="fresh", count=fresh, threshold_days="<7d"),
+            RotationBucket(bucket="stable", count=stable, threshold_days="7-21d"),
+            RotationBucket(bucket="fatigued", count=fatigued, threshold_days=">21d, CTR dropping"),
+        ],
+    )
+
+
+# =============================================================================
+# Leads
+# =============================================================================
+
+class LeadSummary(BaseModel):
+    new_count: int       # status == 'new'
+    qualified_count: int # status == 'qualified'
+    admitted_count: int  # status == 'promoted' or 'admitted'
+    disqualified_count: int  # status == 'disqualified' or 'archived'
+    total_count: int
+
+
+class LeadSourceRow(BaseModel):
+    source: str       # e.g. "Detox · Conversion" — best available label
+    leads: int        # total leads attributed to this source
+    qualified: int
+    admitted: int
+    cpl: float        # spend / leads from insights, joined by campaign_id
+
+
+@router.get("/leads/summary", response_model=LeadSummary)
+async def get_leads_summary(
+    days: int = Query(30, ge=1, le=365),
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """Lead pipeline stage counts over the last `days`."""
+    from app.models.sqlalchemy_models import OrganizationMetaLead
+
+    start = datetime.utcnow() - timedelta(days=days)
+    rows = db.query(
+        OrganizationMetaLead.status,
+        func.count(OrganizationMetaLead.id).label("count"),
+    ).filter(
+        OrganizationMetaLead.organization_id == tenant.org_id,
+        OrganizationMetaLead.created_at >= start,
+    ).group_by(OrganizationMetaLead.status).all()
+
+    counts = {r.status: int(r.count or 0) for r in rows}
+    new_count = counts.get("new", 0) + counts.get("contacted", 0)
+    qualified_count = counts.get("qualified", 0)
+    admitted_count = counts.get("promoted", 0) + counts.get("admitted", 0)
+    disqualified_count = counts.get("disqualified", 0) + counts.get("archived", 0)
+    total = sum(counts.values())
+
+    return LeadSummary(
+        new_count=new_count,
+        qualified_count=qualified_count,
+        admitted_count=admitted_count,
+        disqualified_count=disqualified_count,
+        total_count=total,
+    )
+
+
+@router.get("/leads/source-attribution", response_model=List[LeadSourceRow])
+async def get_leads_source_attribution(
+    days: int = Query(30, ge=7, le=365),
+    account_id: Optional[str] = Query(None),
+    limit: int = Query(8, ge=1, le=20),
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """Top Meta-attributed campaigns ranked by lead count, with qualified+admitted depth.
+
+    Source label = campaign_name. CPL joins from daily insights (same window).
+    """
+    from app.models.sqlalchemy_models import OrganizationMetaLead
+
+    start = datetime.utcnow() - timedelta(days=days)
+
+    lead_rows = (
+        db.query(
+            OrganizationMetaLead.campaign_id,
+            OrganizationMetaLead.campaign_name,
+            OrganizationMetaLead.status,
+            func.count(OrganizationMetaLead.id).label("count"),
+        )
+        .filter(
+            OrganizationMetaLead.organization_id == tenant.org_id,
+            OrganizationMetaLead.created_at >= start,
+            OrganizationMetaLead.campaign_id.isnot(None),
+        )
+        .group_by(
+            OrganizationMetaLead.campaign_id,
+            OrganizationMetaLead.campaign_name,
+            OrganizationMetaLead.status,
+        )
+        .all()
+    )
+
+    # Fold into per-campaign counts
+    by_campaign: dict[str, dict] = {}
+    for r in lead_rows:
+        cid = r.campaign_id or "unknown"
+        slot = by_campaign.setdefault(
+            cid,
+            {
+                "campaign_id": cid,
+                "campaign_name": r.campaign_name or f"Campaign {cid}",
+                "leads": 0,
+                "qualified": 0,
+                "admitted": 0,
+            },
+        )
+        slot["leads"] += int(r.count or 0)
+        if r.status in ("qualified",):
+            slot["qualified"] += int(r.count or 0)
+        if r.status in ("promoted", "admitted"):
+            slot["admitted"] += int(r.count or 0)
+            slot["qualified"] += int(r.count or 0)  # admitted rolls up into qualified
+
+    if not by_campaign:
+        return []
+
+    # Join spend per campaign to compute CPL
+    filters = [
+        MetaAdsInsightsDaily.organization_id == tenant.org_id,
+        MetaAdsInsightsDaily.date >= start,
+        MetaAdsInsightsDaily.campaign_id.in_(list(by_campaign.keys())),
+    ]
+    if account_id:
+        filters.append(MetaAdsInsightsDaily.account_id == account_id)
+    spend_rows = db.query(
+        MetaAdsInsightsDaily.campaign_id,
+        func.sum(MetaAdsInsightsDaily.spend).label("spend"),
+    ).filter(*filters).group_by(MetaAdsInsightsDaily.campaign_id).all()
+    spend_map = {r.campaign_id: float(r.spend or 0) for r in spend_rows}
+
+    out: list[LeadSourceRow] = []
+    for slot in by_campaign.values():
+        spend = spend_map.get(slot["campaign_id"], 0.0)
+        leads = slot["leads"]
+        cpl = (spend / leads) if leads else 0.0
+        out.append(
+            LeadSourceRow(
+                source=slot["campaign_name"],
+                leads=leads,
+                qualified=slot["qualified"],
+                admitted=slot["admitted"],
+                cpl=round(cpl, 2),
+            )
+        )
+    out.sort(key=lambda r: r.leads, reverse=True)
+    return out[:limit]

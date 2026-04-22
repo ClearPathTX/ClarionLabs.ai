@@ -14,7 +14,11 @@ import {
 import '../styles/meta-v2-tokens.css'
 import { MATopbar, MAFilters, MASelect, type MATabDef } from '../components/meta/v2/primitives'
 import { OverviewTab } from '../components/meta/v2/tabs/OverviewTab'
-import { PlaceholderTab } from '../components/meta/v2/tabs/PlaceholderTab'
+import { CampaignsTab } from '../components/meta/v2/tabs/CampaignsTab'
+import { AdSetsTab } from '../components/meta/v2/tabs/AdSetsTab'
+import { AdsTab } from '../components/meta/v2/tabs/AdsTab'
+import { AudiencesTab } from '../components/meta/v2/tabs/AudiencesTab'
+import { LeadsTab } from '../components/meta/v2/tabs/LeadsTab'
 import { metaAdsApi, type MetaAccount } from '../services/metaAdsApi'
 
 type TabId = 'overview' | 'campaigns' | 'ad-sets' | 'ads' | 'audiences' | 'leads'
@@ -188,38 +192,34 @@ export const MetaDashboardV2 = () => {
             />
           )}
           {activeTab === 'campaigns' && (
-            <PlaceholderTab
-              icon={Megaphone}
-              title="Campaigns"
-              description="Campaign manager with selection, row actions, inline sparklines, and a deep-dive timeline. Ships in Phase 3."
+            <CampaignsTab
+              accountId={accountId}
+              days={days}
+              refreshNonce={refreshNonce}
             />
           )}
           {activeTab === 'ad-sets' && (
-            <PlaceholderTab
-              icon={Target}
-              title="Ad Sets"
-              description="Ad-set performance, fatigue watchlist, frequency heatmap, and learning-pipeline snapshot. Ships in Phase 4."
+            <AdSetsTab
+              accountId={accountId}
+              days={days}
+              refreshNonce={refreshNonce}
             />
           )}
           {activeTab === 'ads' && (
-            <PlaceholderTab
-              icon={ImageIcon}
-              title="Ads"
-              description="Creative library grid with real thumbnails, format mix, and creative rotation health. Ships in Phase 5."
-            />
+            <AdsTab accountId={accountId} days={days} refreshNonce={refreshNonce} />
           )}
           {activeTab === 'audiences' && (
-            <PlaceholderTab
-              icon={Users}
-              title="Audiences"
-              description="Age × gender pyramid and top geographies. Ships in Phase 6."
+            <AudiencesTab
+              accountId={accountId}
+              days={days}
+              refreshNonce={refreshNonce}
             />
           )}
           {activeTab === 'leads' && (
-            <PlaceholderTab
-              icon={Inbox}
-              title="Leads"
-              description="Lead list, source attribution, and a kanban board wired to CRM stage updates. Ships in Phase 7."
+            <LeadsTab
+              accountId={accountId}
+              days={days}
+              refreshNonce={refreshNonce}
             />
           )}
         </div>
