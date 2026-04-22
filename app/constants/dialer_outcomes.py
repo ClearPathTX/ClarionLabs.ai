@@ -20,4 +20,8 @@ ANSWERED_OUTCOMES = TRANSFERRED_OUTCOMES + ('completed', 'answered')
 
 # Minimum talk_time (seconds) for a call to count as a real, connected
 # conversation. Answered-but-below-threshold calls are treated as "dead air".
-MIN_TALK_SECONDS = 5
+# Threshold chosen to filter out voicemail greetings: when a call goes to
+# voicemail, reps typically hang up within ~10 seconds of hearing the
+# greeting start. 12s captures the common voicemail-detection pattern
+# while still counting brief legitimate calls (e.g. "not interested, bye").
+MIN_TALK_SECONDS = 12
