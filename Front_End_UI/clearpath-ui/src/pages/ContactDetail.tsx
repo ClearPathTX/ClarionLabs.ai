@@ -25,14 +25,6 @@ const STAGE_LABEL: Record<NurtureStage, string> = {
   do_not_contact: 'Do Not Contact',
 }
 
-const STAGE_PILL: Record<NurtureStage, string> = {
-  cold: 'bg-slate-500/15 text-slate-300 border-slate-500/30',
-  warm: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40',
-  engaged: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-  re_engagement: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30',
-  do_not_contact: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
-}
-
 const formatDateTime = (v: string | null) => {
   if (!v) return '—'
   const d = new Date(v)

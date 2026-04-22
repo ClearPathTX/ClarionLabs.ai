@@ -39,6 +39,7 @@ export interface LeadListItem {
   qualifying_factors?: string[] | null
   labels?: string[] | null
   activity_bucket?: string | null  // My Leads dashboard derived field
+  lead_owner_user_id?: number | null
 }
 
 export interface CRMListView {
@@ -614,6 +615,8 @@ export interface LeadUpdateRequest {
   vob_status?: string
   rate?: number
   notes?: string
+  lead_source?: string
+  how_did_you_hear?: string
   // Contact Information (Feature 1.7)
   contact_name?: string
   contact_phone?: string
@@ -862,6 +865,24 @@ export interface BulkUpdateResponse {
   updated_count: number
   failed_ids: number[]
   errors: string[]
+}
+
+// Org-configurable picklist value (migration 125_crm_picklist_values)
+export interface PicklistValue {
+  id: string
+  picklist_name: string
+  value: string
+  label: string
+  display_order: number
+  color: string | null
+  is_default: boolean
+  is_active: boolean
+  is_system: boolean
+  metadata_json: Record<string, any> | null
+}
+
+export interface PicklistBulkResponse {
+  picklists: Record<string, PicklistValue[]>
 }
 
 class CRMApiService {
@@ -1345,6 +1366,22 @@ class CRMApiService {
 
     if (!response.ok) {
       throw new Error('Failed to fetch call outcomes')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Fetch all org-configurable picklists in one call.
+   * Response keyed by picklist_name (e.g. 'lead_status', 'pipeline_stage').
+   */
+  async getPicklists(): Promise<PicklistBulkResponse> {
+    const response = await apiFetch(`${this.baseUrl}/picklists`, {
+      headers: this.getHeaders(),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch picklists')
     }
 
     return response.json()

@@ -1241,10 +1241,10 @@ export const OpportunityDetail = () => {
             <Field label="Meta Chat URL" value={lead.meta_chat_url} fieldKey="meta_chat_url" onSave={handleFieldSave} />
             <Field label="Missed Call" value={lead.missed_call ? 'Yes' : 'No'} fieldKey="missed_call" fieldType="boolean" onSave={handleFieldSave} />
             <Field label="Last Missed Call" value={lead.last_missed_call_datetime} fieldKey="last_missed_call_datetime" fieldType="date" onSave={handleFieldSave} />
-            <Field label="GCLID" value={lead.gclid} fieldKey="gclid" onSave={handleFieldSave} />
+            <Field label="GCLID" value={lead.gclid} editable={false} />
             <Field label="Ad Campaign" value={lead.campaign_name} fieldKey="ad_campaign_name" onSave={handleFieldSave} />
             <Field label="Conversion Time" value={lead.conversion_time} fieldKey="conversion_time" fieldType="date" onSave={handleFieldSave} />
-            <Field label="Upload Date/Time" value={lead.lead_created_at ? new Date(lead.lead_created_at).toLocaleString() : null} fieldKey="lead_created_at" fieldType="date" onSave={handleFieldSave} />
+            <Field label="Upload Date/Time" value={lead.lead_created_at ? new Date(lead.lead_created_at).toLocaleString() : null} editable={false} />
           </Section>
 
           {/* Custom Fields */}
@@ -1252,10 +1252,10 @@ export const OpportunityDetail = () => {
 
           {/* System Info */}
           <Section icon={Info} title="System Information" defaultOpen={false}>
-            <Field label="Created By" value={resolveUserName(lead.created_by_user_id)} fieldKey="created_by_user_id" fieldType="select" options={teamMemberOptions} onSave={handleFieldSave} />
-            <Field label="Last Modified By" value={resolveUserName(lead.last_modified_by_user_id)} fieldKey="last_modified_by_user_id" fieldType="select" options={teamMemberOptions} onSave={handleFieldSave} />
-            <Field label="Created At" value={lead.created_at ? new Date(lead.created_at).toLocaleString() : null} fieldKey="created_at" fieldType="date" onSave={handleFieldSave} />
-            <Field label="Updated At" value={lead.updated_at ? new Date(lead.updated_at).toLocaleString() : null} fieldKey="updated_at" fieldType="date" onSave={handleFieldSave} />
+            <Field label="Created By" value={resolveUserName(lead.created_by_user_id)} editable={false} />
+            <Field label="Last Modified By" value={resolveUserName(lead.last_modified_by_user_id)} editable={false} />
+            <Field label="Created At" value={lead.created_at ? new Date(lead.created_at).toLocaleString() : null} editable={false} />
+            <Field label="Updated At" value={lead.updated_at ? new Date(lead.updated_at).toLocaleString() : null} editable={false} />
             <Field label="Probability (%)" value={`${probability}%`} editable={false} />
             <Field label="Lead ID" value={lead.lead_id} editable={false} />
             <Field label="CTM Call ID" value={lead.ctm_call_id} fieldKey="ctm_call_id" onSave={handleFieldSave} />

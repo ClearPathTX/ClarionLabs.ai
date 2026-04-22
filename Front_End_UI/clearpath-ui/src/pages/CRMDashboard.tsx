@@ -9,7 +9,7 @@ import {
   Legend, LineChart, Line,
 } from 'recharts'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
-import { CRMLayout, getCrmBase, GlassCard, GlassCardFooterLink, StatCard } from '../components/crm'
+import { CRMLayout, getCrmBase, GlassCard, StatCard } from '../components/crm'
 import { crmApi } from '../services/crmApi'
 import { formatNumber, formatPercent } from '../lib/utils'
 import type {

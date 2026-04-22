@@ -1,5 +1,4 @@
 import { useState, useEffect, useMemo } from 'react'
-import { useNavigate } from 'react-router-dom'
 import {
   Calendar, Activity, GitBranch, Users, MessageSquare,
   PhoneCall, ArrowRightLeft, CheckCircle2, Bell, Target,
@@ -10,7 +9,7 @@ import {
   Legend,
 } from 'recharts'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
-import { CRMLayout, getCrmBase, GlassCard, GlassCardFooterLink, StatCard } from '../components/crm'
+import { CRMLayout, GlassCard, StatCard } from '../components/crm'
 import { crmApi } from '../services/crmApi'
 import { formatNumber } from '../lib/utils'
 import type {
@@ -35,9 +34,6 @@ const NOTE_TYPE_META: Record<string, { label: string; color: string; icon: typeo
 }
 
 export const ActivityInsights = () => {
-  const navigate = useNavigate()
-  const crmBase = getCrmBase()
-
   const [dateRange, setDateRange] = useState(30)
   const [activeTab, setActiveTab] = useState<'activity' | 'pipeline' | 'team'>('activity')
   const [isLoading, setIsLoading] = useState(true)

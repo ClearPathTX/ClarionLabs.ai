@@ -4,9 +4,7 @@ import {
   Search,
   Plus,
   Tag,
-  Settings,
   RefreshCw,
-  Pencil,
   Trophy,
   ChevronDown,
   Filter,
@@ -62,10 +60,8 @@ function buildStageMaps(pipelineValues: PicklistValue[]) {
 
 // --- Kanban Components ---
 
-const KanbanColumn = ({ stage, children, count }: { stage: string; children: React.ReactNode; count: number }) => {
+const KanbanColumn = ({ stage, color, border, children, count }: { stage: string; color: string; border: string; children: React.ReactNode; count: number }) => {
   const { setNodeRef, isOver } = useDroppable({ id: stage })
-  const color = STAGE_COLORS[stage] || 'bg-gray-500/15 text-gray-300 border-gray-500/30'
-  const border = STAGE_BG[stage] || 'border-navy-700/50'
   return (
     <div
       ref={setNodeRef}
@@ -487,7 +483,13 @@ export const Opportunities = () => {
               <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
                 <div className="flex gap-3 overflow-x-auto pb-4">
                   {STAGES.map((stage) => (
-                    <KanbanColumn key={stage} stage={stage} count={leadsByStage[stage]?.length || 0}>
+                    <KanbanColumn
+                      key={stage}
+                      stage={stage}
+                      count={leadsByStage[stage]?.length || 0}
+                      color={STAGE_COLORS[stage] || 'bg-gray-500/15 text-gray-300 border-gray-500/30'}
+                      border={STAGE_BG[stage] || 'border-navy-700/50'}
+                    >
                       {(leadsByStage[stage] || []).slice(0, 50).map((lead) => (
                         <KanbanCard
                           key={lead.id}
