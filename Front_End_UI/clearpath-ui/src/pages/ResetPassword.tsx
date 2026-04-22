@@ -5,6 +5,8 @@ import { Input } from '../components/ui/Input'
 import { Card } from '../components/ui/Card'
 import { Lock, CheckCircle, AlertCircle, Eye, EyeOff } from 'lucide-react'
 import { authApi } from '../services/authApi'
+import { PasswordStrengthMeter } from '../components/ui/PasswordStrengthMeter'
+import { validatePassword } from '../lib/passwordValidation'
 
 type PageState = 'loading' | 'valid' | 'invalid' | 'success'
 
@@ -55,8 +57,8 @@ export const ResetPassword = () => {
 
     if (!password) {
       newErrors.password = 'Password is required'
-    } else if (password.length < 8) {
-      newErrors.password = 'Password must be at least 8 characters'
+    } else if (!validatePassword(password).allMet) {
+      newErrors.password = 'Password does not meet all requirements'
     }
 
     if (!confirmPassword) {
@@ -202,11 +204,7 @@ export const ResetPassword = () => {
             </div>
 
             {/* Password requirements */}
-            <div className="text-xs text-gray-400 space-y-1">
-              <p className={password.length >= 8 ? 'text-green-400' : ''}>
-                {password.length >= 8 ? '✓' : '○'} At least 8 characters
-              </p>
-            </div>
+            <PasswordStrengthMeter password={password} />
 
             <Button type="submit" variant="glow" className="w-full !mt-6" isLoading={isLoading}>
               {isLoading ? 'Resetting...' : 'Reset Password'}

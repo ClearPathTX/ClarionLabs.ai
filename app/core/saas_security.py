@@ -31,7 +31,7 @@ saas_security_optional = HTTPBearer(auto_error=False)
 # JWT Configuration (SaaS-specific)
 SECRET_KEY = settings.SECRET_KEY
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days (refresh token handles rotation)
+ACCESS_TOKEN_EXPIRE_MINUTES = 30            # 30 minutes (sliding window extends active sessions)
 REFRESH_TOKEN_EXPIRE_DAYS = 30    # 30 days
 
 
@@ -118,14 +118,18 @@ def create_saas_access_token(
     if expires_delta is None:
         expires_delta = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
 
-    expire = datetime.utcnow() + expires_delta
+    now = datetime.utcnow()
+    expire = now + expires_delta
 
     to_encode = {
         "sub": user_id,
         "email": email,
         "type": "saas_access",
         "exp": expire,
-        "iat": datetime.utcnow()
+        "iat": now,
+        # auth_time anchors the absolute session cap. Renewals pass the
+        # original value via extra_claims; fresh logins default to iat.
+        "auth_time": int(now.timestamp()),
     }
 
     if extra_claims:

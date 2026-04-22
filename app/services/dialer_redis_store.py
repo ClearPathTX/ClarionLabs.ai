@@ -23,6 +23,7 @@ Key schema:
 
 import json
 import logging
+import os
 from datetime import datetime
 from typing import Optional, Set, List, Tuple, Any, Dict
 
@@ -38,6 +39,35 @@ from app.models.auto_dialer_schemas import (
 )
 
 logger = logging.getLogger(__name__)
+
+_ENVIRONMENT = os.getenv("ENVIRONMENT", "development")
+_AWS_REGION = os.getenv("AWS_REGION", "us-east-2")
+_cw_client = None
+
+
+def _publish_lease_failure_metric() -> None:
+    """Fire-and-forget CloudWatch metric for DialerSessionLeaseFailures.
+
+    Emits only in production; silently no-ops locally or on any error so
+    dialer hot paths are never affected by CloudWatch hiccups.
+    """
+    if _ENVIRONMENT != "production":
+        return
+    global _cw_client
+    try:
+        if _cw_client is None:
+            import boto3
+            _cw_client = boto3.client("cloudwatch", region_name=_AWS_REGION)
+        _cw_client.put_metric_data(
+            Namespace="ClarionLabs/Dialer",
+            MetricData=[{
+                "MetricName": "DialerSessionLeaseFailures",
+                "Value": 1.0,
+                "Unit": "Count",
+            }],
+        )
+    except Exception:
+        pass
 
 # Key prefixes
 _PREFIX = "dialer"
@@ -160,6 +190,7 @@ class DialerRedisStore:
         if current == instance_id:
             self.client.expire(key, ttl)
             return True
+        _publish_lease_failure_metric()
         return False
 
     def refresh_lease(self, rep_id: int, instance_id: str, ttl: int = _OWNER_TTL) -> bool:
@@ -176,6 +207,7 @@ class DialerRedisStore:
             return self.try_claim_session(rep_id, instance_id, ttl)
         # Another instance owns it
         logger.warning(f"[REDIS] Lost lease for rep {rep_id}: owned by {current[:8]}")
+        _publish_lease_failure_metric()
         return False
 
     def release_session(self, rep_id: int, instance_id: str) -> None:
@@ -515,6 +547,37 @@ class DialerRedisStore:
         return DialerLead.model_validate_json(raw)
 
     # =========================================================================
+    # Warm Transfer State
+    # =========================================================================
+
+    def set_warm_transfer(self, call_sid: str, data: Dict[str, Any], ttl: int = 1800) -> None:
+        """Store warm transfer state (conference_name, rep_call_sid, dest_call_sid, etc)."""
+        if not self.client:
+            return self._safe("set_warm_transfer")
+        key = f"{_PREFIX}:warm_transfer:{call_sid}"
+        self.client.set(key, json.dumps(data), ex=ttl)
+
+    def get_warm_transfer(self, call_sid: str) -> Optional[Dict[str, Any]]:
+        """Get warm transfer state for a call."""
+        if not self.client:
+            return self._safe("get_warm_transfer")
+        key = f"{_PREFIX}:warm_transfer:{call_sid}"
+        raw = self.client.get(key)
+        if not raw:
+            return None
+        try:
+            return json.loads(raw)
+        except Exception:
+            return None
+
+    def delete_warm_transfer(self, call_sid: str) -> None:
+        """Clear warm transfer state."""
+        if not self.client:
+            return self._safe("delete_warm_transfer")
+        key = f"{_PREFIX}:warm_transfer:{call_sid}"
+        self.client.delete(key)
+
+    # =========================================================================
     # Timeout Tracking (Race Condition Prevention)
     # =========================================================================
 
@@ -655,6 +718,7 @@ class DialerRedisStore:
         }, default=str)
         try:
             self.client.publish(_EVENTS, message)
+            _increment_publish_stat(event_type)
         except Exception as e:
             logger.warning(f"[REDIS] Failed to publish event: {e}")
 
@@ -729,6 +793,25 @@ class DialerRedisStore:
         if cleaned:
             logger.info(f"[REDIS] Cleaned {cleaned} stale calls for rep {rep_id}")
         return cleaned
+
+
+def _increment_publish_stat(event_type: str) -> None:
+    """Update per-process publish counters for /health/pubsub.
+
+    Lives here (not in admin_ws_api) to avoid a circular import — the
+    stats dict lives in admin_ws_api but every pub/sub publish goes
+    through publish_event, so this is the only chokepoint that sees
+    them all. Lazy-imports the stats dict so missing-import scenarios
+    degrade to a no-op instead of breaking publishes.
+    """
+    try:
+        from app.routes.admin_ws_api import _pubsub_stats
+        _pubsub_stats["events_published"] = _pubsub_stats.get("events_published", 0) + 1
+        _pubsub_stats["last_publish_at"] = datetime.utcnow().isoformat()
+        by_type = _pubsub_stats.setdefault("events_published_by_type", {})
+        by_type[event_type] = by_type.get(event_type, 0) + 1
+    except Exception:
+        pass
 
 
 # Module-level singleton

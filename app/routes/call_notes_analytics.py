@@ -22,57 +22,51 @@ from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_
 router = APIRouter(prefix="/crm/call-notes", tags=["call-notes-analytics"])
 
 # ============================================================================
-# CACHING UTILITIES - Avoid expensive re-queries for repeated calls
+# CACHING UTILITIES - Redis-backed (Phase 2 scaling migration)
+# Previously two module-level dicts, which fragmented the cache across
+# uvicorn workers and ECS tasks (hit ratio dropped by N× at scale).
+# Now shared via Redis so every worker sees the same 10-minute cache.
+# Falls through silently if Redis is unavailable.
 # ============================================================================
-_analytics_cache = {}
-_timeseries_cache = {}
-_cache_ttl = 600  # 10 minutes
+from app.services.cache_service import cache_get, cache_set
+
+_CACHE_TTL = 600  # 10 minutes
 
 
 def _get_analytics_cache_key(days: int, include_trends: bool) -> str:
-    """Generate cache key for analytics data."""
-    return f"analytics_{days}_{include_trends}"
+    return f"call_notes:analytics:{days}:{include_trends}"
 
 
 def _get_timeseries_cache_key(days: int, interval: str) -> str:
-    """Generate cache key for timeseries data."""
-    return f"timeseries_{days}_{interval}"
+    return f"call_notes:timeseries:{days}:{interval}"
 
 
 def _get_cached_analytics(days: int, include_trends: bool) -> Optional[Dict]:
-    """Get cached analytics data if still valid."""
     key = _get_analytics_cache_key(days, include_trends)
-    if key in _analytics_cache:
-        cached_data, timestamp = _analytics_cache[key]
-        if time.time() - timestamp < _cache_ttl:
-            logger.info(f"✓ Cache hit: analytics data for {days} days")
-            return cached_data
-    return None
+    cached = cache_get(key)
+    if cached is not None:
+        logger.info(f"✓ Cache hit: analytics data for {days} days")
+    return cached
 
 
 def _set_cached_analytics(days: int, include_trends: bool, data: Dict):
-    """Cache analytics data with timestamp."""
     key = _get_analytics_cache_key(days, include_trends)
-    _analytics_cache[key] = (data, time.time())
-    logger.info(f"✓ Cached: analytics data for {days} days (TTL: {_cache_ttl}s)")
+    cache_set(key, data, _CACHE_TTL)
+    logger.info(f"✓ Cached: analytics data for {days} days (TTL: {_CACHE_TTL}s)")
 
 
 def _get_cached_timeseries(days: int, interval: str) -> Optional[Dict]:
-    """Get cached timeseries data if still valid."""
     key = _get_timeseries_cache_key(days, interval)
-    if key in _timeseries_cache:
-        cached_data, timestamp = _timeseries_cache[key]
-        if time.time() - timestamp < _cache_ttl:
-            logger.info(f"✓ Cache hit: timeseries data for {days} days ({interval})")
-            return cached_data
-    return None
+    cached = cache_get(key)
+    if cached is not None:
+        logger.info(f"✓ Cache hit: timeseries data for {days} days ({interval})")
+    return cached
 
 
 def _set_cached_timeseries(days: int, interval: str, data: Dict):
-    """Cache timeseries data with timestamp."""
     key = _get_timeseries_cache_key(days, interval)
-    _timeseries_cache[key] = (data, time.time())
-    logger.info(f"✓ Cached: timeseries data for {days} days ({interval}) (TTL: {_cache_ttl}s)")
+    cache_set(key, data, _CACHE_TTL)
+    logger.info(f"✓ Cached: timeseries data for {days} days ({interval}) (TTL: {_CACHE_TTL}s)")
 
 
 def _get_patterns() -> Dict[str, str]:

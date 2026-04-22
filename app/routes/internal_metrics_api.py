@@ -23,6 +23,8 @@ router = APIRouter(prefix="/internal", tags=["internal"])
 # ---------------------------------------------------------------------------
 # Celery inspect cache (avoid slow RPC on every poll)
 # ---------------------------------------------------------------------------
+# worker-safe: 10s cache for a slow RPC; per-worker fragmentation at most
+# doubles the Celery inspect call rate, still well within budget.
 _celery_cache: dict[str, Any] = {"data": None, "ts": 0.0}
 _celery_lock = threading.Lock()
 _CELERY_CACHE_TTL = 10.0  # seconds

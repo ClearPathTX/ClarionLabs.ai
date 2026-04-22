@@ -17,7 +17,7 @@ from app.db.session import Base, engine, get_db, SessionLocal
 
 # Initialize Sentry before FastAPI app creation
 init_sentry()
-from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, auth_api, notification_api, data_validation, blogpost_api, googleads_api, call_analysis_api, crm_lead_response_metrics, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, change_history_api, tasks_api, media_api, job_status_api, meta_api, meta_analyst_api, meta_ml_api, ai_analytics_api, visual_patterns_api, power_dialer_leads_api, admin_ws_api, activity_api, saas_api, saas_billing_api, saas_meta_api, saas_sync_api, sync_monitor_api, meta_leads_api, meta_leads_webhook_api, message_templates_api, messenger_api, salesforce_webhook_api, salesforce_mapping_api, legal_api, token_usage_api, call_notes_analytics, fb_messenger_api, saas_invitation_api, saas_usage_api, saas_admin_api, saas_support_api, audit_api, admin_meta_transfer_api
+from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, auth_api, notification_api, data_validation, blogpost_api, googleads_api, call_analysis_api, crm_lead_response_metrics, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, change_history_api, tasks_api, media_api, job_status_api, meta_api, meta_analyst_api, meta_ml_api, ai_analytics_api, visual_patterns_api, power_dialer_leads_api, admin_ws_api, activity_api, saas_api, saas_billing_api, saas_meta_api, saas_sync_api, sync_monitor_api, meta_leads_api, meta_leads_webhook_api, message_templates_api, messenger_api, salesforce_webhook_api, salesforce_mapping_api, legal_api, token_usage_api, call_notes_analytics, fb_messenger_api, saas_invitation_api, saas_usage_api, saas_admin_api, saas_support_api, audit_api, admin_meta_transfer_api, sso_api
 from app.routes.website_builder import router as website_builder_router
 from app.routes.ben import router as ben_router
 from app.routes.prospector import router as prospector_router
@@ -35,6 +35,7 @@ from app.middleware.csrf_protection import CSRFProtectionMiddleware
 from app.middleware.sticky_session import StickySessionMiddleware
 from app.middleware.https_redirect import HTTPSRedirectMiddleware
 from app.middleware.security_headers import SecurityHeadersMiddleware
+from app.middleware.rate_limiting import install_rate_limiting
 
 # Create tables
 # TEMPORARILY DISABLED - Enable when database connection is fixed
@@ -46,6 +47,10 @@ app = FastAPI(
     version="0.1.0",
     redirect_slashes=False  # Avoid redirect loops with nginx proxy
 )
+
+# Log validated CORS origins at startup
+_cors_origins = settings.get_allowed_origins
+logger.info(f"CORS allowed origins ({len(_cors_origins)}): {_cors_origins}")
 
 # Middleware is applied LIFO: last added = outermost = first to handle requests.
 # CORS must be outermost so it adds Access-Control-Allow-Origin to ALL responses,
@@ -71,11 +76,16 @@ app.add_middleware(AuthStateMiddleware)
 # subsequent requests to the same ECS task)
 app.add_middleware(StickySessionMiddleware)
 
+# Rate limiting (Phase 1 scaling plan). Installed AFTER auth_state so the
+# limiter can key off request.state.user, and BEFORE cors so 429 responses
+# get CORS headers. Exempts Twilio webhooks + live coach WS paths.
+install_rate_limiting(app)
+
 # CORS must be outermost — added last so it wraps everything else.
 # This ensures CORS headers are present even when inner middleware returns early (403, 301, etc.)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.get_allowed_origins,
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=[
@@ -83,7 +93,26 @@ app.add_middleware(
         "X-Webhook-Secret", "X-API-Key", "X-Request-ID",
         "sentry-trace", "baggage",
     ],
+    expose_headers=[
+        "X-New-Access-Token", "X-Token-Expires-In",
+    ],
 )
+
+# CORS rejection logging — registered last so it runs outermost and can observe
+# whether CORSMiddleware added Access-Control-Allow-Origin to the response.
+@app.middleware("http")
+async def log_cors_rejections(request: Request, call_next):
+    response = await call_next(request)
+    origin = request.headers.get("origin")
+    if origin and "access-control-allow-origin" not in response.headers:
+        forwarded = request.headers.get("x-forwarded-for")
+        client_ip = forwarded.split(",")[0].strip() if forwarded else (
+            request.client.host if request.client else "unknown"
+        )
+        logger.warning(
+            f"CORS rejected: origin={origin}, path={request.url.path}, ip={client_ip}"
+        )
+    return response
 
 logger.info(f"CORS configured with allowed origins: {settings.get_allowed_origins}")
 logger.info("Activity tracking middleware enabled with auth state extraction")
@@ -168,6 +197,7 @@ app.include_router(call_notes_analytics.router)  # Call Notes Analytics - Barrie
 app.include_router(saas_invitation_api.router)  # SaaS Team - Invitations and member management
 app.include_router(saas_usage_api.router)  # SaaS Usage - Usage metering dashboard
 app.include_router(saas_admin_api.router)  # SaaS Admin - Org admin console endpoints
+app.include_router(sso_api.router)  # SSO/SAML - Enterprise Single Sign-On authentication
 app.include_router(saas_support_api.router)  # SaaS Support - Contact form and feature requests
 app.include_router(audit_api.router, prefix="/saas/admin")  # Audit Trail - HIPAA-compliant audit log access
 app.include_router(admin_meta_transfer_api.router)  # Admin SF Lead Transfer - Cross-org Meta lead transfer config
@@ -175,10 +205,14 @@ app.include_router(admin_meta_transfer_api.router)  # Admin SF Lead Transfer - C
 
 # Request body size limit — 10 MB for API endpoints (defense-in-depth alongside nginx)
 MAX_BODY_SIZE = 10 * 1024 * 1024  # 10 MB
+# Paths exempt from the body size limit (file upload endpoints)
+_LARGE_UPLOAD_PATHS = {"/crm/import-wizard/analyze"}
 
 
 @app.middleware("http")
 async def limit_request_body(request: Request, call_next):
+    if request.url.path in _LARGE_UPLOAD_PATHS:
+        return await call_next(request)
     content_length = request.headers.get("content-length")
     if content_length and int(content_length) > MAX_BODY_SIZE:
         return JSONResponse(status_code=413, content={"detail": "Request body too large"})
@@ -293,60 +327,6 @@ async def startup_dialer_recovery():
         logger.warning(f"[STARTUP] Redis pub/sub listener failed to start (non-fatal): {e}")
 
 
-@app.on_event("startup")
-async def startup_backfill_email_hashes():
-    """
-    Backfill email_hash for users whose email was encrypted with a different key than
-    the current production key (so EncryptedString auto-decrypt fails, and a hash of
-    the ciphertext would be stored instead of the plaintext).
-
-    Uses known plaintext emails directly — no decryption needed — so the stored hash
-    always matches what the login handler computes from the submitted email string.
-    """
-    try:
-        from app.core.pii_encryption import compute_pii_hash
-        from app.models.sqlalchemy_models import User
-        from app.db.session import SessionLocal
-        from app.core.config import settings
-
-        if not getattr(settings, "PII_HASH_KEY", None):
-            logger.info("[STARTUP] PII_HASH_KEY not set — skipping email_hash backfill")
-            return
-
-        # Users whose emails can't be decrypted by the current production key.
-        # Hash is computed directly from known plaintext so it matches login lookups.
-        KNOWN_EMAIL_FIXES = {
-            87: "eric@clearpathtx.com",
-            88: "alexander@clearpathtx.com",
-        }
-
-        db = SessionLocal()
-        try:
-            updated = 0
-            for uid, plaintext_email in KNOWN_EMAIL_FIXES.items():
-                user = db.query(User).filter(User.id == uid).first()
-                if not user:
-                    continue
-                new_hash = compute_pii_hash(plaintext_email.strip().lower(), "email")
-                if new_hash and user.email_hash != new_hash:
-                    user.email_hash = new_hash
-                    updated += 1
-                    logger.info(f"[STARTUP] Fixed email_hash for user_id={uid}")
-
-            if updated:
-                db.commit()
-                logger.info(f"[STARTUP] email_hash fix complete: {updated} user(s) updated")
-            else:
-                logger.info("[STARTUP] email_hash fix: all target users already correct")
-        except Exception as e:
-            db.rollback()
-            logger.warning(f"[STARTUP] email_hash fix failed (non-fatal): {e}")
-        finally:
-            db.close()
-    except Exception as e:
-        logger.warning(f"[STARTUP] email_hash fix startup hook failed (non-fatal): {e}")
-
-
 @app.on_event("shutdown")
 async def shutdown_integrations():
     """Close shared HTTP clients gracefully on app shutdown."""
@@ -356,6 +336,46 @@ async def shutdown_integrations():
         logger.info("[SHUTDOWN] ClickUp HTTP client closed")
     except Exception as e:
         logger.warning(f"[SHUTDOWN] ClickUp client close failed (non-fatal): {e}")
+
+
+@app.on_event("shutdown")
+async def shutdown_dialer_sessions():
+    """
+    Release dialer session leases owned by this instance on SIGTERM.
+
+    Without this, when ECS rolls or scales in, the 60s Redis lease expires
+    passively — leaving the session orphaned for up to 60s before a new
+    task can claim it. By explicitly releasing on shutdown we hand off
+    within seconds, so scale events don't drop calls.
+    """
+    try:
+        from app.services.auto_dialer_service import (
+            INSTANCE_ID,
+            RepDialerSessionManager,
+        )
+        from app.services.dialer_redis_store import get_dialer_store
+
+        manager = RepDialerSessionManager.get_instance_sync()
+        local_sessions = manager.get_all_sessions()
+        if not local_sessions:
+            logger.info(f"[SHUTDOWN] Instance {INSTANCE_ID[:8]} had no local dialer sessions")
+            return
+
+        store = get_dialer_store()
+        released = 0
+        for rep_id in list(local_sessions.keys()):
+            try:
+                store.release_session(rep_id, INSTANCE_ID)
+                released += 1
+            except Exception as e:
+                logger.warning(f"[SHUTDOWN] Failed to release lease for rep {rep_id}: {e}")
+
+        logger.info(
+            f"[SHUTDOWN] Instance {INSTANCE_ID[:8]} released {released}/{len(local_sessions)} "
+            f"dialer session leases; new instances can claim within seconds"
+        )
+    except Exception as e:
+        logger.warning(f"[SHUTDOWN] Dialer session release failed (non-fatal): {e}")
 
 
 @app.get("/")

@@ -219,6 +219,56 @@ async def get_pattern_weights():
     }
 
 
+@router.get("/learned-weights/{account_id}")
+async def get_learned_weights(account_id: str):
+    """
+    Get ML-learned pattern weights for a specific account.
+
+    These are derived from actual ad performance data (A/B vs D/F grade
+    comparison) and show which visual patterns correlate with success.
+    """
+    from app.db.session import get_unscoped_session
+    from sqlalchemy import text
+
+    db = get_unscoped_session()
+    try:
+        rows = db.execute(text("""
+            SELECT pattern_type, pattern_name, lift_percentage,
+                   confidence_score, insight_text, recommendation,
+                   sample_size, top_performer_percentage, bottom_performer_percentage,
+                   avg_cpl_with_pattern, avg_cpl_without_pattern
+            FROM ml_visual_patterns
+            WHERE account_id = :aid
+            ORDER BY ABS(lift_percentage) DESC
+        """), {"aid": account_id}).fetchall()
+
+        patterns = []
+        for r in rows:
+            patterns.append({
+                "type": r[0], "name": r[1],
+                "lift": round(r[2], 1) if r[2] else 0,
+                "confidence": round(r[3], 2) if r[3] else 0,
+                "insight": r[4], "recommendation": r[5],
+                "sample_size": r[6],
+                "top_pct": round(r[7], 1) if r[7] else 0,
+                "bottom_pct": round(r[8], 1) if r[8] else 0,
+                "cpl_with": round(r[9], 2) if r[9] else None,
+                "cpl_without": round(r[10], 2) if r[10] else None,
+            })
+
+        return {
+            "account_id": account_id,
+            "patterns": patterns,
+            "count": len(patterns),
+            "has_sufficient_data": any(p["confidence"] >= 0.5 for p in patterns),
+        }
+    except Exception as e:
+        logger.error(f"Failed to fetch learned weights for {account_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        db.close()
+
+
 @router.get("/summary")
 async def get_global_summary():
     """

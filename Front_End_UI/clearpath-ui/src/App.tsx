@@ -14,12 +14,19 @@ import { Analyst } from './pages/Analyst'
 import { Settings } from './pages/Settings'
 import { BlogpostJournalist } from './pages/BlogpostJournalist'
 import { GoogleAdsGenerator } from './pages/GoogleAdsGenerator'
-import { CRM } from './pages/CRM'
+import { CRMHome } from './pages/CRMHome'
+import MyLeads from './pages/MyLeads'
+import { Opportunities } from './pages/Opportunities'
+import { OpportunityDetail } from './pages/OpportunityDetail'
+import { Contacts } from './pages/Contacts'
+import { ContactDetail } from './pages/ContactDetail'
+import { ContactImport } from './pages/ContactImport'
 import { CRMDashboard } from './pages/CRMDashboard'
 import { LeadDetail } from './pages/LeadDetail'
-import { LeadDetailSalesforce } from './pages/LeadDetailSalesforce'
 import { MetaLeadDetail } from './pages/MetaLeadDetail'
-import { CallNotesAnalytics } from './pages/CallNotesAnalytics'
+import { ActivityInsights } from './pages/ActivityInsights'
+import { CRMCalendar } from './pages/CRMCalendar'
+import DataImportWizard from './pages/DataImportWizard'
 import Recommendations from './pages/Recommendations'
 import OutcomesDashboard from './pages/OutcomesDashboard'
 import Messages from './pages/Messages'
@@ -67,6 +74,7 @@ import { SaaSUsageDashboard } from './pages/saas/SaaSUsageDashboard'
 import { SaaSUnifiedSettings } from './pages/saas/SaaSUnifiedSettings'
 import { SaaSHelpCenter } from './pages/saas/SaaSHelpCenter'
 import { SaaSVerifyEmail } from './pages/saas/SaaSVerifyEmail'
+import { SSOCallback } from './pages/saas/SSOCallback'
 import { PrivacyPolicy } from './pages/PrivacyPolicy'
 import { CookiePolicy } from './pages/CookiePolicy'
 import { CookieConsentBanner } from './components/CookieConsentBanner'
@@ -124,7 +132,6 @@ const MediaGeneratorGuard = ({ children }: { children: React.ReactNode }) => {
 function App() {
   return (
     <ErrorBoundary>
-      <TwilioDeviceProvider>
       <ToastProvider>
         <BrowserRouter>
           <NavHistoryProvider>
@@ -150,12 +157,24 @@ function App() {
         <Route path="/googleads" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><GoogleAdsGenerator /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* CRM - accessible to reps (but still requires auth) */}
-        <Route path="/crm" element={<ProtectedRoute><MediaGeneratorGuard><CRM /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm" element={<ProtectedRoute><MediaGeneratorGuard><CRMHome /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/opportunities" element={<ProtectedRoute><MediaGeneratorGuard><Opportunities /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/opportunities/:leadId" element={<ProtectedRoute><MediaGeneratorGuard><OpportunityDetail /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/my-opportunities" element={<ProtectedRoute><MediaGeneratorGuard><MyLeads /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/contacts" element={<ProtectedRoute><MediaGeneratorGuard><Contacts /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/contacts/import" element={<ProtectedRoute><MediaGeneratorGuard><ContactImport /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/contacts/:contactId" element={<ProtectedRoute><MediaGeneratorGuard><ContactDetail /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/calendar" element={<ProtectedRoute><MediaGeneratorGuard><CRMCalendar /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/import" element={<ProtectedRoute><MediaGeneratorGuard><DataImportWizard /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/dashboard" element={<ProtectedRoute><MediaGeneratorGuard><CRMDashboard /></MediaGeneratorGuard></ProtectedRoute>} />
-        <Route path="/crm/call-notes-analytics" element={<ProtectedRoute><MediaGeneratorGuard><CallNotesAnalytics /></MediaGeneratorGuard></ProtectedRoute>} />
-        <Route path="/crm/leads/:leadId" element={<ProtectedRoute><MediaGeneratorGuard><LeadDetailSalesforce /></MediaGeneratorGuard></ProtectedRoute>} />
-        <Route path="/crm/leads/:leadId/classic" element={<ProtectedRoute><MediaGeneratorGuard><LeadDetail /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/activity-insights" element={<ProtectedRoute><MediaGeneratorGuard><ActivityInsights /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/call-notes-analytics" element={<Navigate to="/crm/activity-insights" replace />} />
         <Route path="/crm/meta-leads/:leadId" element={<ProtectedRoute><MediaGeneratorGuard><MetaLeadDetail /></MediaGeneratorGuard></ProtectedRoute>} />
+        {/* Redirects: old lead routes → opportunities */}
+        <Route path="/crm/leads" element={<Navigate to="/crm/opportunities" replace />} />
+        <Route path="/crm/leads/:leadId" element={<ProtectedRoute><MediaGeneratorGuard><OpportunityDetail /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/leads/:leadId/classic" element={<ProtectedRoute><MediaGeneratorGuard><LeadDetail /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/my-leads" element={<Navigate to="/crm/my-opportunities" replace />} />
 
         <Route path="/recommendations" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><Recommendations /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/outcomes" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><OutcomesDashboard /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
@@ -180,8 +199,14 @@ function App() {
         {/* B.E.N. - accessible to reps (but still requires auth) */}
         <Route path="/ben" element={<ProtectedRoute><MediaGeneratorGuard><BEN /></MediaGeneratorGuard></ProtectedRoute>} />
 
-        {/* Auto-Dialer - accessible to reps (but still requires auth) */}
-        <Route path="/auto-dialer" element={<ProtectedRoute><MediaGeneratorGuard><AutoDialer /></MediaGeneratorGuard></ProtectedRoute>} />
+        {/* Auto-Dialer - accessible to reps (but still requires auth).
+            TwilioDeviceProvider is scoped here (not at App root) so only this
+            route registers a Twilio Voice Device. Registering globally meant
+            every tab of the app (BEN, CRM, etc.) registered a Device under
+            the same `rep_{id}` identity — incoming calls could be silently
+            auto-accepted by a non-dialer tab, bridging the rep's mic into a
+            voicemail with no UI to hang up. Scoping to this route fixes it. */}
+        <Route path="/auto-dialer" element={<ProtectedRoute><MediaGeneratorGuard><TwilioDeviceProvider><AutoDialer /></TwilioDeviceProvider></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* Live Call Coach - real-time AI coaching during CTM calls */}
         <Route path="/live-coach" element={<ProtectedRoute><MediaGeneratorGuard><LiveCallCoach /></MediaGeneratorGuard></ProtectedRoute>} />
@@ -209,6 +234,8 @@ function App() {
 
         {/* SaaS Platform routes */}
         <Route path="/saas/register" element={<SaaSRegister />} />
+        {/* SSO callback — receives tokens from IdP redirect */}
+        <Route path="/sso/callback" element={<SSOCallback />} />
         {/* Redirect /saas/login to unified login - all users login the same way */}
         <Route path="/saas/login" element={<Navigate to="/login" replace />} />
         <Route path="/saas/dashboard" element={<SaaSProtectedRoute><SaaSDashboard /></SaaSProtectedRoute>} />
@@ -232,12 +259,24 @@ function App() {
         <Route path="/saas/ctm-dashboard" element={<SaaSProtectedRoute><CTMDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/ctm-dashboard/agent/:agentName" element={<SaaSProtectedRoute><CTMAgentProfile /></SaaSProtectedRoute>} />
         <Route path="/saas/synth-report" element={<SaaSProtectedRoute><SynthReport /></SaaSProtectedRoute>} />
-        <Route path="/saas/crm" element={<SaaSProtectedRoute><CRM /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm" element={<SaaSProtectedRoute><CRMHome /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/opportunities" element={<SaaSProtectedRoute><Opportunities /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/opportunities/:leadId" element={<SaaSProtectedRoute><OpportunityDetail /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/my-opportunities" element={<SaaSProtectedRoute><MyLeads /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/contacts" element={<SaaSProtectedRoute><Contacts /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/contacts/import" element={<SaaSProtectedRoute><ContactImport /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/contacts/:contactId" element={<SaaSProtectedRoute><ContactDetail /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/calendar" element={<SaaSProtectedRoute><CRMCalendar /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/import" element={<SaaSProtectedRoute><DataImportWizard /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/dashboard" element={<SaaSProtectedRoute><CRMDashboard /></SaaSProtectedRoute>} />
-        <Route path="/saas/crm/call-notes-analytics" element={<SaaSProtectedRoute><CallNotesAnalytics /></SaaSProtectedRoute>} />
-        <Route path="/saas/crm/leads/:leadId" element={<SaaSProtectedRoute><LeadDetailSalesforce /></SaaSProtectedRoute>} />
-        <Route path="/saas/crm/leads/:leadId/classic" element={<SaaSProtectedRoute><LeadDetail /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/activity-insights" element={<SaaSProtectedRoute><ActivityInsights /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/call-notes-analytics" element={<Navigate to="/saas/crm/activity-insights" replace />} />
         <Route path="/saas/crm/meta-leads/:leadId" element={<SaaSProtectedRoute><MetaLeadDetail /></SaaSProtectedRoute>} />
+        {/* Redirects: old lead routes → opportunities */}
+        <Route path="/saas/crm/leads" element={<Navigate to="/saas/crm/opportunities" replace />} />
+        <Route path="/saas/crm/leads/:leadId" element={<SaaSProtectedRoute><OpportunityDetail /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/leads/:leadId/classic" element={<SaaSProtectedRoute><LeadDetail /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/my-leads" element={<Navigate to="/saas/crm/my-opportunities" replace />} />
         <Route path="/saas/team" element={<Navigate to="/saas/settings?tab=team" replace />} />
         <Route path="/saas/usage" element={<SaaSProtectedRoute><SaaSUsageDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/admin" element={<Navigate to="/saas/settings?tab=organization" replace />} />
@@ -257,7 +296,6 @@ function App() {
           </NavHistoryProvider>
         </BrowserRouter>
       </ToastProvider>
-      </TwilioDeviceProvider>
     </ErrorBoundary>
   )
 }

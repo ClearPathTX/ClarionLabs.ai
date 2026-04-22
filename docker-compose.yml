@@ -35,6 +35,14 @@ services:
       - "POSTGRES_PASSWORD=${POSTGRES_PASSWORD}"
       - POSTGRES_DB=${POSTGRES_DB}
       - POSTGRES_PORT=${POSTGRES_PORT}
+      - DB_POOL_PRE_PING=${DB_POOL_PRE_PING:-1}
+
+      # CRM Database (standalone)
+      - CRM_POSTGRES_SERVER=${CRM_POSTGRES_SERVER:-clarion-crm-postgres-local}
+      - CRM_POSTGRES_USER=${CRM_POSTGRES_USER:-postgres}
+      - CRM_POSTGRES_PASSWORD=${CRM_POSTGRES_PASSWORD:-clarionontop2026}
+      - CRM_POSTGRES_DB=${CRM_POSTGRES_DB:-clarion_crm}
+      - CRM_POSTGRES_PORT=${CRM_POSTGRES_PORT:-5432}
 
       # Security
       - SECRET_KEY=${SECRET_KEY:-please-change-this-secret-key-in-production}
@@ -205,6 +213,7 @@ services:
       - "POSTGRES_PASSWORD=${POSTGRES_PASSWORD}"
       - POSTGRES_DB=${POSTGRES_DB}
       - POSTGRES_PORT=${POSTGRES_PORT}
+      - DB_POOL_PRE_PING=${DB_POOL_PRE_PING:-1}
 
       # Security
       - SECRET_KEY=${SECRET_KEY:-please-change-this-secret-key-in-production}
@@ -321,6 +330,7 @@ services:
       - "POSTGRES_PASSWORD=${POSTGRES_PASSWORD}"
       - POSTGRES_DB=${POSTGRES_DB}
       - POSTGRES_PORT=${POSTGRES_PORT}
+      - DB_POOL_PRE_PING=${DB_POOL_PRE_PING:-1}
 
       # Security
       - SECRET_KEY=${SECRET_KEY:-please-change-this-secret-key-in-production}
@@ -381,6 +391,27 @@ services:
     networks:
       - clearpath-network
 
+  # Standalone CRM Database (clarion_crm)
+  crm-postgres-local:
+    image: pgvector/pgvector:pg15
+    container_name: clarion-crm-postgres-local
+    ports:
+      - "5434:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${CRM_POSTGRES_PASSWORD:-clarionontop2026}
+      POSTGRES_DB: ${CRM_POSTGRES_DB:-clarion_crm}
+    volumes:
+      - crm_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - clearpath-network
+
   # MLflow (Optional - for ML experiment tracking)
   mlflow:
     image: ghcr.io/mlflow/mlflow:v2.10.0
@@ -401,6 +432,8 @@ services:
 
 volumes:
   redis_data:
+    driver: local
+  crm_postgres_data:
     driver: local
   mlflow_data:
     driver: local

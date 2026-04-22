@@ -20,6 +20,8 @@ from loguru import logger
 from sqlalchemy import or_, func
 from sqlalchemy.orm import Session
 
+from pydantic import BaseModel, Field
+
 from .schemas import (
     LeadsListResponse,
     LeadListItem,
@@ -32,15 +34,43 @@ from .schemas import (
     CallDetail,
     DataCompleteness,
 )
-from .helpers import get_user_or_api_key, get_org_id_for_user
+from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403
 from app.core.security import get_api_key, get_current_user
 from app.db.session import get_db
-from app.models.sqlalchemy_models import User, CRMEnhancement, CallLevelData, PowerDialerLead, CRMLeadNote
+from app.db.crm_session import get_crm_db
+from app.models.crm_models import CRMLead, CRMNote
+from app.models.sqlalchemy_models import User, CallLevelData, PowerDialerLead
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from app.services.audit_service import log_audit, compute_changes, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE, ACTION_VIEW, ACTION_EXPORT
 
 
 router = APIRouter(tags=["CRM - Leads"])
+
+
+# =============================================================================
+# ACTIVITY BUCKET — "My Leads" dashboard
+# =============================================================================
+# Kept in Python (not a pushed-down SQL function) so SQLite test path works
+# identically to Postgres. The Postgres SQL function from migration 115 is
+# available for future optimization if bucket derivation becomes hot.
+_IDLE_DAYS = 14
+
+
+def _compute_activity_bucket(last_activity_at, next_follow_up_at, now=None) -> str:
+    """Derive one of: no_activity, idle, no_upcoming, overdue, due_today, upcoming."""
+    from datetime import datetime as _dt, timedelta as _td
+    now = now or _dt.now()
+    if not last_activity_at and not next_follow_up_at:
+        return "no_activity"
+    if next_follow_up_at:
+        if next_follow_up_at < now:
+            return "overdue"
+        if next_follow_up_at.date() == now.date():
+            return "due_today"
+        return "upcoming"
+    if last_activity_at and last_activity_at < now - _td(days=_IDLE_DAYS):
+        return "idle"
+    return "no_upcoming"
 
 
 # =============================================================================
@@ -65,7 +95,8 @@ async def get_leads(
     page_size: int = Query(50, ge=1, le=500, description="Items per page"),
     sort_by: str = Query("lead_created_at", description="Sort field"),
     sort_order: str = Query("desc", description="Sort order (asc/desc)"),
-    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -73,72 +104,71 @@ async def get_leads(
     By default, soft-deleted leads are excluded.
     """
     try:
-        org_id = get_org_id_for_user(user, db)
+        org_id = get_org_id_for_user(user, app_db)
 
         # Build query — load_only list-view columns to avoid temp_file_limit on large orgs (Flagler = 1.8M rows)
         from sqlalchemy.orm import load_only
-        query = db.query(CRMEnhancement).options(load_only(
-            CRMEnhancement.id,
-            CRMEnhancement.lead_id,
-            CRMEnhancement.status,
-            CRMEnhancement.campaign_name,
-            CRMEnhancement.campaign_id,
-            CRMEnhancement.ad_group_name,
-            CRMEnhancement.lead_source,
-            CRMEnhancement.lead_created_at,
-            CRMEnhancement.vob_verified,
-            CRMEnhancement.admitted,
-            CRMEnhancement.vob_status,
-            CRMEnhancement.rate,
-            CRMEnhancement.gclid,
-            CRMEnhancement.notes,
-            CRMEnhancement.contact_name,
-            CRMEnhancement.contact_phone,
-            CRMEnhancement.contact_email,
-            CRMEnhancement.lead_score,
-            CRMEnhancement.assigned_to_user_id,
-            CRMEnhancement.next_follow_up_at,
-            CRMEnhancement.is_manual_entry,
-            CRMEnhancement.is_deleted,
-            CRMEnhancement.lead_status_flag,
-            CRMEnhancement.disposition,
-            CRMEnhancement.facility_name,
-            CRMEnhancement.is_hotlist,
-            CRMEnhancement.last_activity_at,
-            CRMEnhancement.organization_id,
-            CRMEnhancement.contact_phone_hash,
-            CRMEnhancement.contact_email_hash,
-            CRMEnhancement.ben_patient_id,
+        query = db.query(CRMLead).options(load_only(
+            CRMLead.id,
+            CRMLead.lead_id,
+            CRMLead.status,
+            CRMLead.campaign_name,
+            CRMLead.campaign_id,
+            CRMLead.ad_group_name,
+            CRMLead.lead_source,
+            CRMLead.lead_created_at,
+            CRMLead.vob_verified,
+            CRMLead.admitted,
+            CRMLead.vob_status,
+            CRMLead.rate,
+            CRMLead.gclid,
+            CRMLead.notes,
+            CRMLead.contact_name,
+            CRMLead.contact_phone,
+            CRMLead.contact_email,
+            CRMLead.lead_score,
+            CRMLead.assigned_to_user_id,
+            CRMLead.next_follow_up_at,
+            CRMLead.is_manual_entry,
+            CRMLead.is_deleted,
+            CRMLead.lead_status_flag,
+            CRMLead.disposition,
+            CRMLead.facility_name,
+            CRMLead.is_hotlist,
+            CRMLead.last_activity_at,
+            CRMLead.organization_id,
+            CRMLead.contact_phone_hash,
+            CRMLead.contact_email_hash,
         ))
 
         if org_id:
-            query = query.filter(CRMEnhancement.organization_id == org_id)
+            query = query.filter(CRMLead.organization_id == org_id)
 
         # Filter out soft-deleted leads by default (Feature 1.3)
         if not include_deleted:
             query = query.filter(
-                or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None))
+                or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None))
             )
 
         # Apply filters
         if status:
-            query = query.filter(CRMEnhancement.status == status)
+            query = query.filter(CRMLead.status == status)
 
         if vob_verified is not None:
-            query = query.filter(CRMEnhancement.vob_verified == vob_verified)
+            query = query.filter(CRMLead.vob_verified == vob_verified)
 
         if admitted is not None:
-            query = query.filter(CRMEnhancement.admitted == admitted)
+            query = query.filter(CRMLead.admitted == admitted)
 
         if lead_source:
-            query = query.filter(CRMEnhancement.lead_source == lead_source)
+            query = query.filter(CRMLead.lead_source == lead_source)
 
         if campaign_id:
-            query = query.filter(CRMEnhancement.campaign_id == campaign_id)
+            query = query.filter(CRMLead.campaign_id == campaign_id)
 
         # Filter by assigned user (Feature 1.7)
         if assigned_to:
-            query = query.filter(CRMEnhancement.assigned_to_user_id == assigned_to)
+            query = query.filter(CRMLead.assigned_to_user_id == assigned_to)
 
         if search:
             from app.core.pii_encryption import compute_pii_hash
@@ -146,8 +176,8 @@ async def get_leads(
 
             # Non-PII fields: lead_id and gclid (not encrypted, use prefix match)
             search_conditions = [
-                CRMEnhancement.lead_id.ilike(f"{search_term}%"),
-                CRMEnhancement.gclid.ilike(f"{search_term}%"),
+                CRMLead.lead_id.ilike(f"{search_term}%"),
+                CRMLead.gclid.ilike(f"{search_term}%"),
             ]
 
             # PII fields: try exact match via hash
@@ -155,11 +185,11 @@ async def get_leads(
             if len(digits_only) >= 7:
                 phone_hash = compute_pii_hash(digits_only, "phone")
                 if phone_hash:
-                    search_conditions.append(CRMEnhancement.contact_phone_hash == phone_hash)
+                    search_conditions.append(CRMLead.contact_phone_hash == phone_hash)
             if "@" in search_term:
                 email_hash = compute_pii_hash(search_term, "email")
                 if email_hash:
-                    search_conditions.append(CRMEnhancement.contact_email_hash == email_hash)
+                    search_conditions.append(CRMLead.contact_email_hash == email_hash)
 
             # Name search: app-level decrypt-and-filter (org-scoped via RLS)
             if not digits_only and "@" not in search_term:
@@ -170,15 +200,15 @@ async def get_leads(
                     if l.contact_name and search_lower in l.contact_name.lower()
                 ]
                 if name_matched_ids:
-                    search_conditions.append(CRMEnhancement.id.in_(name_matched_ids))
+                    search_conditions.append(CRMLead.id.in_(name_matched_ids))
 
             query = query.filter(or_(*search_conditions))
 
         if date_from:
-            query = query.filter(CRMEnhancement.lead_created_at >= date_from)
+            query = query.filter(CRMLead.lead_created_at >= date_from)
 
         if date_to:
-            query = query.filter(CRMEnhancement.lead_created_at <= date_to)
+            query = query.filter(CRMLead.lead_created_at <= date_to)
 
         # Validate sort column against whitelist
         SORTABLE_COLUMNS = {
@@ -190,7 +220,7 @@ async def get_leads(
             sort_by = "lead_created_at"
 
         # Apply sorting
-        sort_col = getattr(CRMEnhancement, sort_by, CRMEnhancement.lead_created_at)
+        sort_col = getattr(CRMLead, sort_by, CRMLead.lead_created_at)
         if sort_order.lower() == "desc":
             query = query.order_by(sort_col.desc())
         else:
@@ -239,7 +269,6 @@ async def get_leads(
             item.completeness_score = sum([
                 bool(lead.gclid),
                 bool(lead.campaign_id),
-                bool(lead.ben_patient_id),
                 bool(lead.contact_name or lead.contact_phone or lead.contact_email),
             ])
             lead_items.append(item)
@@ -262,7 +291,8 @@ async def get_deleted_leads(
     request: Request,
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(50, ge=1, le=100, description="Items per page"),
-    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -270,14 +300,14 @@ async def get_deleted_leads(
     Admin endpoint to view deleted leads for potential restoration.
     """
     try:
-        org_id = get_org_id_for_user(user, db)
+        org_id = get_org_id_for_user(user, app_db)
 
-        query = db.query(CRMEnhancement).filter(CRMEnhancement.is_deleted == True)
+        query = db.query(CRMLead).filter(CRMLead.is_deleted == True)
 
         if org_id:
-            query = query.filter(CRMEnhancement.organization_id == org_id)
+            query = query.filter(CRMLead.organization_id == org_id)
 
-        query = query.order_by(CRMEnhancement.deleted_at.desc())
+        query = query.order_by(CRMLead.deleted_at.desc())
 
         # Single query with window function for total count (avoids separate COUNT query)
         count_col = func.count().over().label("total_count")
@@ -312,11 +342,420 @@ async def get_deleted_leads(
         raise HTTPException(status_code=500, detail=f"Error fetching deleted leads: {str(e)}")
 
 
+# =============================================================================
+# MY LEADS (activity-bucketed dashboard) — Salesforce "My Leads" parity
+# =============================================================================
+
+
+class MyLeadsBucketCounts(BaseModel):
+    total: int = 0
+    no_activity: int = 0
+    idle: int = 0
+    no_upcoming: int = 0
+    overdue: int = 0
+    due_today: int = 0
+    upcoming: int = 0
+
+
+class MyLeadsResponse(BaseModel):
+    leads: List[LeadListItem]
+    buckets: MyLeadsBucketCounts
+    total: int
+    page: int
+    page_size: int
+    total_pages: int
+
+
+_VALID_BUCKETS = {"no_activity", "idle", "no_upcoming", "overdue", "due_today", "upcoming"}
+_CREATED_RANGES = {"week": 7, "month": 30, "quarter": 90, "year": 365, "all": None}
+
+
+@router.get("/leads/my", response_model=MyLeadsResponse)
+async def get_my_leads(
+    request: Request,
+    bucket: Optional[str] = Query(None, description="Filter by activity bucket"),
+    created: str = Query("quarter", description="week|month|quarter|year|all"),
+    owner: str = Query("me", description="me|all"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Salesforce-parity "My Leads" dashboard endpoint.
+
+    Returns counts per activity bucket + a paginated list of leads matching
+    the selected bucket / created-date range / owner filter. Buckets are derived
+    in Python from last_activity_at + next_follow_up_at (see _compute_activity_bucket).
+    """
+    try:
+        org_id = get_org_id_for_user(user, app_db)
+
+        if bucket and bucket not in _VALID_BUCKETS:
+            raise HTTPException(status_code=400, detail=f"Invalid bucket: {bucket}")
+
+        # Base query — owner scoping + org scoping + exclude deleted
+        query = db.query(CRMLead).filter(
+            or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None))
+        )
+        if org_id:
+            query = query.filter(CRMLead.organization_id == org_id)
+        if owner == "me" and user:
+            query = query.filter(
+                or_(
+                    CRMLead.lead_owner_user_id == user.id,
+                    CRMLead.assigned_to_user_id == user.id,
+                    CRMLead.created_by_user_id == user.id,
+                )
+            )
+
+        # Created-date filter
+        days = _CREATED_RANGES.get(created, 90)
+        if days is not None:
+            from datetime import timedelta
+            cutoff = datetime.now() - timedelta(days=days)
+            query = query.filter(CRMLead.created_at >= cutoff)
+
+        # Materialize owner-scoped leads, derive buckets, then paginate.
+        # Bounded by date range + owner filter, so safe to materialize.
+        all_leads = query.all()
+
+        buckets_count = MyLeadsBucketCounts(total=len(all_leads))
+        bucketed = []
+        for lead in all_leads:
+            b = _compute_activity_bucket(lead.last_activity_at, lead.next_follow_up_at)
+            setattr(buckets_count, b, getattr(buckets_count, b) + 1)
+            bucketed.append((lead, b))
+
+        if bucket:
+            bucketed = [pair for pair in bucketed if pair[1] == bucket]
+
+        bucketed.sort(
+            key=lambda pair: pair[0].next_follow_up_at or pair[0].last_activity_at or pair[0].created_at or datetime.min,
+            reverse=False,
+        )
+
+        total = len(bucketed)
+        offset = (page - 1) * page_size
+        page_items = bucketed[offset:offset + page_size]
+
+        lead_items = []
+        for lead, b in page_items:
+            item = LeadListItem.model_validate(lead)
+            item.activity_bucket = b
+            lead_items.append(item)
+
+        log_audit(
+            db, org_id, user.id if user else None, ACTION_VIEW, "my_leads",
+            ip_address=get_client_ip(request),
+            changes={"bucket": bucket, "created": created, "owner": owner, "total": total},
+        )
+
+        total_pages = (total + page_size - 1) // page_size if page_size else 1
+        return MyLeadsResponse(
+            leads=lead_items,
+            buckets=buckets_count,
+            total=total,
+            page=page,
+            page_size=page_size,
+            total_pages=total_pages,
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error in /leads/my: {e}")
+        raise HTTPException(status_code=500, detail=f"Error loading My Leads: {e}")
+
+
+# =============================================================================
+# BULK LABEL + EMAIL — mirror contacts pattern
+# =============================================================================
+
+
+class BulkLeadLabelRequest(BaseModel):
+    lead_ids: List[int] = Field(..., max_length=500)
+    tag: str = Field(..., min_length=1, max_length=64)
+
+
+class BulkLeadLabelResponse(BaseModel):
+    updated_count: int
+
+
+class BulkLeadEmailRequest(BaseModel):
+    lead_ids: List[int] = Field(..., max_length=500)
+    subject: str = Field(..., min_length=1, max_length=255)
+    body: str = Field(..., min_length=1)
+
+
+class BulkLeadEmailResponse(BaseModel):
+    queued_count: int
+    skipped_no_email: int
+
+
+@router.post("/leads/bulk/assign-label", response_model=BulkLeadLabelResponse)
+async def bulk_assign_lead_label(
+    request: Request,
+    data: BulkLeadLabelRequest,
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Add a label/tag to many leads at once (matches Salesforce "Assign Label")."""
+    org_id = get_org_id_for_user(user, app_db)
+    if not data.lead_ids:
+        return BulkLeadLabelResponse(updated_count=0)
+
+    query = db.query(CRMLead).filter(CRMLead.id.in_(data.lead_ids))
+    if org_id:
+        query = query.filter(CRMLead.organization_id == org_id)
+
+    leads = query.all()
+    updated = 0
+    for lead in leads:
+        existing = list(lead.labels) if lead.labels else []
+        if data.tag not in existing:
+            existing.append(data.tag)
+            lead.labels = existing
+            lead.updated_at = datetime.now()
+            updated += 1
+    db.commit()
+    log_audit(
+        db, org_id, user.id if user else None, ACTION_UPDATE, "CRMLead_bulk_label",
+        resource_id=f"bulk:{len(leads)}", ip_address=get_client_ip(request),
+        changes={"tag": data.tag, "updated_count": updated},
+    )
+    return BulkLeadLabelResponse(updated_count=updated)
+
+
+@router.post("/leads/bulk/send-email", response_model=BulkLeadEmailResponse)
+async def bulk_send_lead_email(
+    request: Request,
+    data: BulkLeadEmailRequest,
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Send an email blast to selected leads via SMTP.
+
+    Matches the "Send Email" bulk action on the Salesforce list view.
+    Skips leads without email or with email_opt_in=False.
+    """
+    from app.services.email_service import email_service
+
+    org_id = get_org_id_for_user(user, app_db)
+    if not data.lead_ids:
+        return BulkLeadEmailResponse(queued_count=0, skipped_no_email=0)
+
+    query = db.query(CRMLead).filter(CRMLead.id.in_(data.lead_ids))
+    if org_id:
+        query = query.filter(CRMLead.organization_id == org_id)
+    leads = query.all()
+
+    now = datetime.now()
+    queued = 0
+    skipped = 0
+    send_list = []
+
+    for lead in leads:
+        if not lead.contact_email:
+            skipped += 1
+            continue
+        # Respect opt-out
+        if lead.email_opt_in is False:
+            skipped += 1
+            continue
+        send_list.append(lead)
+
+    # Build HTML with unsubscribe footer
+    body_html = f"""<div style="font-family: sans-serif; max-width: 600px; margin: 0 auto;">
+{data.body.replace(chr(10), '<br>')}
+<hr style="margin-top: 32px; border: none; border-top: 1px solid #ddd;">
+<p style="font-size: 11px; color: #888; text-align: center;">
+You received this email from ClarionLabs. If you no longer wish to receive emails,
+please reply with "unsubscribe" in the subject line.
+</p>
+</div>"""
+
+    # Send emails
+    emails = [lead.contact_email for lead in send_list]
+    if emails:
+        result = email_service.send_bulk_email(
+            to_emails=emails,
+            subject=data.subject,
+            body_html=body_html,
+            body_text=data.body,
+        )
+        queued = result.get("success", 0)
+        failed = result.get("failed", 0)
+        if failed > 0:
+            logger.warning(f"[bulk_send_lead_email] {failed} emails failed: {result.get('failed_emails', [])}")
+    else:
+        queued = 0
+
+    # Update activity timestamps
+    for lead in send_list:
+        lead.last_activity_at = now
+        lead.updated_at = now
+    db.commit()
+
+    logger.info(
+        f"[bulk_send_lead_email] sent={queued} skipped={skipped} "
+        f"subject={data.subject!r}"
+    )
+    log_audit(
+        db, org_id, user.id if user else None, ACTION_UPDATE, "CRMLead_bulk_email",
+        resource_id=f"bulk_email:{queued}", ip_address=get_client_ip(request),
+    )
+    return BulkLeadEmailResponse(queued_count=queued, skipped_no_email=skipped)
+
+
+# =============================================================================
+# LEAD CSV IMPORT — mirrors contact import pattern
+# =============================================================================
+
+
+class LeadImportResponse(BaseModel):
+    created: int = 0
+    errors: List[str] = []
+
+
+@router.post("/leads/import", response_model=LeadImportResponse)
+async def import_leads_csv(
+    request: Request,
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Import leads from a CSV file.
+
+    Expected columns (case-insensitive, flexible naming):
+    Name, Phone, Email, Status, Lead Source, City, State, Zip, Notes,
+    Disposition, Facility, Referred By, How Did You Hear
+    """
+    import csv
+    import io
+
+    org_id = get_org_id_for_user(user, app_db)
+    if not org_id:
+        raise HTTPException(status_code=400, detail="No organization")
+
+    form = await request.form()
+    file = form.get("file")
+    if not file:
+        raise HTTPException(status_code=400, detail="No file provided")
+
+    contents = await file.read()
+    text = contents.decode("utf-8-sig")
+    reader = csv.DictReader(io.StringIO(text))
+
+    # Normalize column headers
+    def _norm(s: str) -> str:
+        return s.strip().lower().replace(" ", "_").replace("-", "_")
+
+    COL_MAP = {
+        "name": "contact_name",
+        "full_name": "contact_name",
+        "contact_name": "contact_name",
+        "phone": "contact_phone",
+        "phone_number": "contact_phone",
+        "contact_phone": "contact_phone",
+        "email": "contact_email",
+        "email_address": "contact_email",
+        "contact_email": "contact_email",
+        "status": "status",
+        "lead_status": "status",
+        "lead_source": "lead_source",
+        "source": "lead_source",
+        "city": "contact_city",
+        "contact_city": "contact_city",
+        "state": "contact_state",
+        "contact_state": "contact_state",
+        "zip": "contact_zip",
+        "zip_code": "contact_zip",
+        "contact_zip": "contact_zip",
+        "address": "contact_address",
+        "contact_address": "contact_address",
+        "notes": "notes",
+        "disposition": "disposition",
+        "facility": "facility_name",
+        "facility_name": "facility_name",
+        "referred_by": "referred_by",
+        "referral_source": "referral_source",
+        "how_did_you_hear": "how_did_you_hear",
+        "how_heard": "how_did_you_hear",
+    }
+
+    from app.core.pii_encryption import compute_pii_hash
+
+    created = 0
+    errors = []
+    for i, raw_row in enumerate(reader, start=2):
+        try:
+            row = {COL_MAP.get(_norm(k), _norm(k)): (v.strip() if v else None) for k, v in raw_row.items() if k}
+
+            if not any(row.get(f) for f in ("contact_name", "contact_phone", "contact_email")):
+                errors.append(f"Row {i}: missing name, phone, or email — skipped")
+                continue
+
+            lead = CRMLead(
+                organization_id=org_id,
+                lead_id=f"IMPORT-{uuid.uuid4().hex[:12].upper()}",
+                lead_source=row.get("lead_source") or "csv_import",
+                status=row.get("status") or "new",
+                contact_name=row.get("contact_name"),
+                contact_phone=row.get("contact_phone"),
+                contact_email=row.get("contact_email"),
+                contact_address=row.get("contact_address"),
+                contact_city=row.get("contact_city"),
+                contact_state=row.get("contact_state"),
+                contact_zip=row.get("contact_zip"),
+                contact_phone_hash=compute_pii_hash(row.get("contact_phone"), "phone") if row.get("contact_phone") else None,
+                contact_email_hash=compute_pii_hash(row.get("contact_email"), "email") if row.get("contact_email") else None,
+                contact_name_hash=compute_pii_hash(row.get("contact_name"), "name") if row.get("contact_name") else None,
+                notes=row.get("notes"),
+                disposition=row.get("disposition"),
+                facility_name=row.get("facility_name"),
+                referred_by=row.get("referred_by"),
+                referral_source=row.get("referral_source"),
+                how_did_you_hear=row.get("how_did_you_hear"),
+                is_manual_entry=True,
+                created_by_user_id=user.id if user else None,
+                lead_created_at=datetime.now(),
+                created_at=datetime.now(),
+                updated_at=datetime.now(),
+                is_deleted=False,
+                lead_score=0,
+                lead_status_flag="none",
+                last_activity_at=datetime.now(),
+            )
+            db.add(lead)
+            created += 1
+        except Exception as e:
+            errors.append(f"Row {i}: {str(e)}")
+
+    if created:
+        log_audit(
+            db, org_id, user.id if user else None, ACTION_CREATE, "CRMLead_import",
+            ip_address=get_client_ip(request),
+            changes={"created": created, "errors_count": len(errors)},
+        )
+        db.commit()
+
+    logger.info(f"CSV lead import: created={created}, errors={len(errors)}")
+    return LeadImportResponse(created=created, errors=errors[:50])
+
+
+# =============================================================================
+# LEAD CSV EXPORT
+# =============================================================================
+
+
 @router.get("/leads/{lead_id}", response_model=LeadDetail)
 async def get_lead_by_id(
     request: Request,
     lead_id: int = Path(..., description="Lead database ID"),
-    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -326,15 +765,8 @@ async def get_lead_by_id(
     and enriches from power_dialer_leads if needed.
     """
     try:
-        org_id = get_org_id_for_user(user, db)
-
-        query = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id)
-        if org_id:
-            query = query.filter(CRMEnhancement.organization_id == org_id)
-        lead = query.first()
-
-        if not lead:
-            raise HTTPException(status_code=404, detail="Lead not found")
+        org_id = get_org_id_for_user(user, app_db)
+        lead = get_lead_or_403(lead_id, org_id, db)
 
         # HIPAA audit: log PHI access
         log_audit(db, org_id, user.id if hasattr(user, 'id') else None,
@@ -361,7 +793,7 @@ async def get_lead_by_id(
 
             # Try to find matching power_dialer_lead by facebook_lead_id -> meta_lead_id
             if lead.facebook_lead_id:
-                power_dialer_lead = db.query(PowerDialerLead).filter(
+                power_dialer_lead = app_db.query(PowerDialerLead).filter(
                     PowerDialerLead.meta_lead_id == lead.facebook_lead_id
                 ).first()
 
@@ -370,7 +802,7 @@ async def get_lead_by_id(
             if not power_dialer_lead and phone_to_check:
                 clean_phone = ''.join(filter(str.isdigit, phone_to_check or ''))
                 if len(clean_phone) >= 10:
-                    power_dialer_lead = db.query(PowerDialerLead).filter(
+                    power_dialer_lead = app_db.query(PowerDialerLead).filter(
                         PowerDialerLead.phone_number.contains(clean_phone[-10:])
                     ).first()
 
@@ -394,7 +826,7 @@ async def get_lead_by_id(
         # Compute data completeness indicators
         has_gclid = bool(lead.gclid)
         has_campaign_match = bool(lead.campaign_id)
-        has_sf_lead_match = bool(lead.ben_patient_id)
+        has_sf_lead_match = bool(getattr(lead, 'ben_integration', None) and lead.ben_integration.ben_patient_id)
         has_contact_info = bool(
             lead.contact_name or lead.contact_phone or lead.contact_email
             or (hasattr(lead, 'name') and lead.name)
@@ -403,7 +835,7 @@ async def get_lead_by_id(
         has_call_data = False
         if lead.gclid:
             has_call_data = db.query(
-                db.query(CallLevelData).filter(
+                app_db.query(CallLevelData).filter(
                     CallLevelData.gclid == lead.gclid,
                     CallLevelData.organization_id == org_id
                 ).exists()
@@ -434,8 +866,8 @@ async def get_lead_by_id(
 async def create_lead(
     lead_data: LeadCreateRequest,
     request: Request,
-    db: Session = Depends(get_db),
     app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -443,14 +875,14 @@ async def create_lead(
     This allows users to add leads that weren't captured through Google Ads.
     """
     try:
-        org_id = get_org_id_for_user(user, db)
+        org_id = get_org_id_for_user(user, app_db)
 
         # Generate a unique lead_id for manual entries
         lead_id = f"MANUAL-{uuid.uuid4().hex[:12].upper()}"
 
         # Create the new lead
         from app.core.pii_encryption import compute_pii_hash
-        new_lead = CRMEnhancement(
+        new_lead = CRMLead(
             organization_id=org_id,
             lead_id=lead_id,
             lead_source=lead_data.lead_source,
@@ -494,10 +926,14 @@ async def create_lead(
             form_name=lead_data.form_name,
             email_opt_in=lead_data.email_opt_in or False,
             last_activity_at=datetime.now(),
+            # Patient-Inquiry fields (migration 115)
+            qualifying_factors=lead_data.qualifying_factors or [],
+            how_did_you_hear=lead_data.how_did_you_hear,
+            labels=lead_data.labels or [],
         )
 
         db.add(new_lead)
-        log_audit(db, org_id, user.id if user else None, ACTION_CREATE, "CRMEnhancement",
+        log_audit(db, org_id, user.id if user else None, ACTION_CREATE, "CRMLead",
                   resource_id=lead_id, ip_address=get_client_ip(request))
         db.commit()
         db.refresh(new_lead)
@@ -516,7 +952,8 @@ async def create_lead(
 async def bulk_update_leads(
     bulk_data: BulkUpdateRequest,
     request: Request,
-    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -524,7 +961,7 @@ async def bulk_update_leads(
     Maximum 100 leads per request.
     """
     try:
-        org_id = get_org_id_for_user(user, db)
+        org_id = get_org_id_for_user(user, app_db)
 
         if len(bulk_data.lead_ids) > 100:
             raise HTTPException(status_code=400, detail="Maximum 100 leads per bulk update")
@@ -539,12 +976,12 @@ async def bulk_update_leads(
         # Process each lead
         for lead_id in bulk_data.lead_ids:
             try:
-                lead_query = db.query(CRMEnhancement).filter(
-                    CRMEnhancement.id == lead_id,
-                    or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None))
+                lead_query = db.query(CRMLead).filter(
+                    CRMLead.id == lead_id,
+                    or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None))
                 )
                 if org_id:
-                    lead_query = lead_query.filter(CRMEnhancement.organization_id == org_id)
+                    lead_query = lead_query.filter(CRMLead.organization_id == org_id)
                 lead = lead_query.first()
 
                 if not lead:
@@ -556,7 +993,7 @@ async def bulk_update_leads(
                 updates = bulk_data.updates
                 import uuid as _uuid
                 if "status" in updates and updates["status"] is not None and updates["status"] != lead.status:
-                    db.add(CRMLeadNote(
+                    db.add(CRMNote(
                         id=str(_uuid.uuid4()), organization_id=lead.organization_id,
                         lead_id=lead.id, user_id=user.id if user else None,
                         content=f"Status changed from **{lead.status or 'none'}** to **{updates['status']}** (bulk update)",
@@ -585,7 +1022,7 @@ async def bulk_update_leads(
                 failed_ids.append(lead_id)
                 errors.append(f"Error updating lead {lead_id}: {str(e)}")
 
-        log_audit(db, org_id, user.id if user else None, ACTION_UPDATE, "CRMEnhancement_bulk",
+        log_audit(db, org_id, user.id if user else None, ACTION_UPDATE, "CRMLead_bulk",
                   ip_address=get_client_ip(request),
                   changes={"lead_ids": bulk_data.lead_ids, "updates": bulk_data.updates,
                            "updated_count": updated_count, "failed_count": len(failed_ids)})
@@ -611,7 +1048,8 @@ async def bulk_update_leads(
 async def bulk_delete_leads(
     bulk_data: BulkDeleteRequest,
     request: Request,
-    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -620,7 +1058,7 @@ async def bulk_delete_leads(
     Must be defined before /leads/{lead_id} to avoid route conflict.
     """
     try:
-        org_id = get_org_id_for_user(user, db)
+        org_id = get_org_id_for_user(user, app_db)
 
         if len(bulk_data.lead_ids) > 100:
             raise HTTPException(status_code=400, detail="Maximum 100 leads per bulk delete")
@@ -631,12 +1069,12 @@ async def bulk_delete_leads(
 
         for lead_id in bulk_data.lead_ids:
             try:
-                lead_query = db.query(CRMEnhancement).filter(
-                    CRMEnhancement.id == lead_id,
-                    or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None))
+                lead_query = db.query(CRMLead).filter(
+                    CRMLead.id == lead_id,
+                    or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None))
                 )
                 if org_id:
-                    lead_query = lead_query.filter(CRMEnhancement.organization_id == org_id)
+                    lead_query = lead_query.filter(CRMLead.organization_id == org_id)
                 lead = lead_query.first()
 
                 if not lead:
@@ -654,7 +1092,7 @@ async def bulk_delete_leads(
                 failed_ids.append(lead_id)
                 errors.append(f"Error deleting lead {lead_id}: {str(e)}")
 
-        log_audit(db, org_id, user.id if user else None, ACTION_DELETE, "CRMEnhancement_bulk",
+        log_audit(db, org_id, user.id if user else None, ACTION_DELETE, "CRMLead_bulk",
                   ip_address=get_client_ip(request),
                   changes={"lead_ids": bulk_data.lead_ids, "deleted_count": updated_count,
                            "failed_count": len(failed_ids)})
@@ -680,7 +1118,8 @@ async def bulk_delete_leads(
 async def delete_lead(
     request: Request,
     lead_id: int = Path(..., description="Lead database ID"),
-    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -688,15 +1127,8 @@ async def delete_lead(
     The lead is marked as deleted but not permanently removed.
     """
     try:
-        org_id = get_org_id_for_user(user, db)
-
-        query = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id)
-        if org_id:
-            query = query.filter(CRMEnhancement.organization_id == org_id)
-        lead = query.first()
-
-        if not lead:
-            raise HTTPException(status_code=404, detail="Lead not found")
+        org_id = get_org_id_for_user(user, app_db)
+        lead = get_lead_or_403(lead_id, org_id, db)
 
         if lead.is_deleted:
             raise HTTPException(status_code=400, detail="Lead is already deleted")
@@ -706,7 +1138,7 @@ async def delete_lead(
         lead.deleted_by_user_id = user.id if user else None
         lead.updated_at = datetime.now()
 
-        log_audit(db, org_id, user.id if user else None, ACTION_DELETE, "CRMEnhancement",
+        log_audit(db, org_id, user.id if user else None, ACTION_DELETE, "CRMLead",
                   resource_id=str(lead_id), ip_address=get_client_ip(request))
         db.commit()
 
@@ -726,22 +1158,16 @@ async def delete_lead(
 async def restore_lead(
     request: Request,
     lead_id: int = Path(..., description="Lead database ID"),
-    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
     Restore a soft-deleted lead (Feature 1.3).
     """
     try:
-        org_id = get_org_id_for_user(user, db)
-
-        query = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id)
-        if org_id:
-            query = query.filter(CRMEnhancement.organization_id == org_id)
-        lead = query.first()
-
-        if not lead:
-            raise HTTPException(status_code=404, detail="Lead not found")
+        org_id = get_org_id_for_user(user, app_db)
+        lead = get_lead_or_403(lead_id, org_id, db)
 
         if not lead.is_deleted:
             raise HTTPException(status_code=400, detail="Lead is not deleted")
@@ -751,7 +1177,7 @@ async def restore_lead(
         lead.deleted_by_user_id = None
         lead.updated_at = datetime.now()
 
-        log_audit(db, org_id, user.id if user else None, ACTION_UPDATE, "CRMEnhancement",
+        log_audit(db, org_id, user.id if user else None, ACTION_UPDATE, "CRMLead",
                   resource_id=str(lead_id), ip_address=get_client_ip(request),
                   changes={"action": "restore", "is_deleted": {"old": True, "new": False}})
         db.commit()
@@ -777,7 +1203,7 @@ def _create_system_notes(db: Session, lead, update_data, user):
 
     # Status change
     if update_data.status is not None and update_data.status != lead.status:
-        notes_to_add.append(CRMLeadNote(
+        notes_to_add.append(CRMNote(
             id=str(_uuid.uuid4()),
             organization_id=lead.organization_id,
             lead_id=lead.id,
@@ -792,7 +1218,7 @@ def _create_system_notes(db: Session, lead, update_data, user):
         assignee = db.query(User).filter(User.id == update_data.assigned_to_user_id).first() if update_data.assigned_to_user_id else None
         assignee_name = f"{getattr(assignee, 'first_name', '') or ''} {getattr(assignee, 'last_name', '') or ''}".strip() if assignee else "Unassigned"
         assignee_name = assignee_name or (assignee.email if assignee else "Unassigned")
-        notes_to_add.append(CRMLeadNote(
+        notes_to_add.append(CRMNote(
             id=str(_uuid.uuid4()),
             organization_id=lead.organization_id,
             lead_id=lead.id,
@@ -807,7 +1233,7 @@ def _create_system_notes(db: Session, lead, update_data, user):
         owner = db.query(User).filter(User.id == update_data.lead_owner_user_id).first() if update_data.lead_owner_user_id else None
         owner_name = f"{getattr(owner, 'first_name', '') or ''} {getattr(owner, 'last_name', '') or ''}".strip() if owner else "Unassigned"
         owner_name = owner_name or (owner.email if owner else "Unassigned")
-        notes_to_add.append(CRMLeadNote(
+        notes_to_add.append(CRMNote(
             id=str(_uuid.uuid4()),
             organization_id=lead.organization_id,
             lead_id=lead.id,
@@ -820,7 +1246,7 @@ def _create_system_notes(db: Session, lead, update_data, user):
     # VOB verified
     if update_data.vob_verified is not None and update_data.vob_verified != lead.vob_verified:
         action = "verified" if update_data.vob_verified else "unverified"
-        notes_to_add.append(CRMLeadNote(
+        notes_to_add.append(CRMNote(
             id=str(_uuid.uuid4()),
             organization_id=lead.organization_id,
             lead_id=lead.id,
@@ -833,7 +1259,7 @@ def _create_system_notes(db: Session, lead, update_data, user):
     # Admitted
     if update_data.admitted is not None and update_data.admitted != lead.admitted:
         action = "admitted" if update_data.admitted else "un-admitted"
-        notes_to_add.append(CRMLeadNote(
+        notes_to_add.append(CRMNote(
             id=str(_uuid.uuid4()),
             organization_id=lead.organization_id,
             lead_id=lead.id,
@@ -845,7 +1271,7 @@ def _create_system_notes(db: Session, lead, update_data, user):
 
     # Disposition change
     if hasattr(update_data, 'disposition') and update_data.disposition is not None and update_data.disposition != getattr(lead, 'disposition', None):
-        notes_to_add.append(CRMLeadNote(
+        notes_to_add.append(CRMNote(
             id=str(_uuid.uuid4()),
             organization_id=lead.organization_id,
             lead_id=lead.id,
@@ -864,7 +1290,8 @@ async def update_lead_status(
     request: Request,
     lead_id: int = Path(..., description="Lead database ID"),
     update_data: LeadUpdateRequest = None,
-    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -872,15 +1299,8 @@ async def update_lead_status(
     Supports all editable fields including contact info, assignment, and custom fields.
     """
     try:
-        org_id = get_org_id_for_user(user, db)
-
-        query = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id)
-        if org_id:
-            query = query.filter(CRMEnhancement.organization_id == org_id)
-        lead = query.first()
-
-        if not lead:
-            raise HTTPException(status_code=404, detail="Lead not found")
+        org_id = get_org_id_for_user(user, app_db)
+        lead = get_lead_or_403(lead_id, org_id, db)
 
         # Check if lead is soft-deleted
         if lead.is_deleted:
@@ -934,9 +1354,10 @@ async def update_lead_status(
         # Update custom fields (Feature 1.7)
         if update_data.custom_fields is not None:
             # Merge with existing custom fields instead of replacing
-            existing_custom = lead.custom_fields or {}
+            # Keys sent with None value are removed (supports delete from UI)
+            existing_custom = dict(lead.custom_fields or {})
             existing_custom.update(update_data.custom_fields)
-            lead.custom_fields = existing_custom
+            lead.custom_fields = {k: v for k, v in existing_custom.items() if v is not None}
 
         # Update facility JSONB flags (merge, not replace)
         # Use dict copy to ensure SQLAlchemy detects the change (especially on SQLite TEXT backend)
@@ -973,10 +1394,37 @@ async def update_lead_status(
         # Update timestamp
         lead.updated_at = datetime.now()
 
-        log_audit(db, org_id, user.id if user else None, ACTION_UPDATE, "CRMEnhancement",
+        log_audit(db, org_id, user.id if user else None, ACTION_UPDATE, "CRMLead",
                   resource_id=str(lead_id), ip_address=get_client_ip(request))
         db.commit()
         db.refresh(lead)
+
+        # --- CRM Notification triggers ---
+        try:
+            from app.services.crm_notification_service import notify_crm_event
+            lead_name = lead.contact_name or lead.patient_name or f"Lead #{lead.id}"
+
+            # Status change notification
+            if update_data.status is not None and lead.assigned_to_user_id:
+                notify_crm_event(
+                    db, org_id, "status_changed", lead.assigned_to_user_id,
+                    title=f"Lead Status Changed",
+                    message=f"{lead_name} status changed to {update_data.status}",
+                    extra_data={"lead_id": lead.id, "new_status": update_data.status},
+                )
+
+            # Assignment change notification
+            if update_data.assigned_to_user_id is not None and update_data.assigned_to_user_id != (user.id if user else None):
+                notify_crm_event(
+                    db, org_id, "lead_assigned", update_data.assigned_to_user_id,
+                    title="Lead Assigned to You",
+                    message=f"You were assigned {lead_name}",
+                    extra_data={"lead_id": lead.id},
+                )
+
+            db.commit()
+        except Exception as notif_err:
+            logger.warning(f"CRM notification trigger failed (non-blocking): {notif_err}")
 
         return LeadDetail.model_validate(lead)
 
@@ -992,7 +1440,8 @@ async def update_lead_status(
 async def get_lead_calls(
     request: Request,
     lead_id: int = Path(..., description="Lead database ID"),
-    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -1000,16 +1449,8 @@ async def get_lead_calls(
     Returns full call details including transcript, keyword, and landing page
     """
     try:
-        org_id = get_org_id_for_user(user, db)
-
-        # First get the lead to find its GCLID
-        query = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id)
-        if org_id:
-            query = query.filter(CRMEnhancement.organization_id == org_id)
-        lead = query.first()
-
-        if not lead:
-            raise HTTPException(status_code=404, detail="Lead not found")
+        org_id = get_org_id_for_user(user, app_db)
+        lead = get_lead_or_403(lead_id, org_id, db)
 
         # HIPAA audit: log call record access
         log_audit(db, org_id, user.id if hasattr(user, 'id') else None,
@@ -1020,7 +1461,7 @@ async def get_lead_calls(
             return []
 
         # Find all calls with matching GCLID
-        calls = db.query(CallLevelData).filter(
+        calls = app_db.query(CallLevelData).filter(
             CallLevelData.gclid == lead.gclid
         ).order_by(CallLevelData.call_datetime.desc()).all()
 

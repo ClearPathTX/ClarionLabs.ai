@@ -13,7 +13,7 @@
 | `ads_management` | **Approved** | Approved April 6, 2026 |
 | `ads_read` | **Rejected** | "Screencast Not Aligned with Use Case Details" — resubmission needed |
 
-### `ads_read` Rejection Feedback (April 6, 2026)
+### `ads_read` Rejection Feedback (April 6, 2026 — first rejection, and April 2026 second rejection with identical text)
 
 > Developer Policy 1.6 - Build a Trustworthy Product
 > We have determined that your apps' use case is allowed, however, the submitted screencast fails to demonstrate the end-to-end experience of the use case described in the submission notes, hence the requested permission/feature is rejected.
@@ -24,6 +24,14 @@ Meta requires the resubmission screencast to show:
 3. The end-to-end experience of the use case for the requested permission/feature
 4. Best practices from the Screen Recording Guide: English UI, captions/tooltips, explain buttons and UI elements
 5. If server-to-server or system user token: state that explicitly in the screencast
+
+### Post-Mortem: Why the Second Submission Was Also Rejected
+
+The second screencast failed for the same reason as the first — Meta never saw the consent screen granting `ads_read`. Root cause: the test Facebook account had previously authorized ClarionLabs.AI, and disconnecting inside ClarionLabs only deletes the locally-stored token. **Meta's side still remembered the prior authorization**, so on the re-connect during recording, the OAuth flow short-circuited (either skipped the consent screen entirely or showed a stripped-down "you've already approved this" screen that did not list `ads_read`).
+
+From the reviewer's perspective: they saw data appear in a dashboard with no proof the user ever consented to `ads_read`. That fails Meta's requirements #1 and #2 regardless of how good the rest of the screencast was.
+
+**The third submission MUST force a fresh consent screen — see the CRITICAL section below.**
 
 ---
 
@@ -49,9 +57,39 @@ This is a focused screencast **only for `ads_read`**. The other 7 permissions ar
 | Length | **3-5 minutes** (single permission, but must show full end-to-end flow) |
 | Captions | Add text captions throughout explaining every step. Label the permission being demonstrated |
 
+## CRITICAL: Force a Fresh Consent Screen BEFORE Recording
+
+This is the #1 reason both previous submissions were rejected. Disconnecting inside ClarionLabs is **not enough** — Meta remembers prior authorizations against your Facebook account, and will skip or shorten the consent screen on re-connect. You MUST force Meta to re-show the full consent screen with `ads_read` listed. Pick one of these three approaches (option 1 is the minimum, option 3 is belt-and-suspenders):
+
+### Option 1 — Revoke the app on Meta's side (REQUIRED minimum)
+
+1. Go to https://www.facebook.com/settings?tab=applications
+2. Find **ClarionLabs.AI** under "Active" apps
+3. Click **Remove** / **View and edit → Remove app**
+4. Confirm removal — this wipes Meta's memory of all prior authorizations for your account
+5. Also disconnect the Meta connection inside ClarionLabs (`/saas/settings?tab=connections` → Disconnect)
+6. **Verify**: before hitting record, do a dry run of the OAuth flow and confirm the full permission consent screen appears listing all scopes including `ads_read`. If it does not, repeat step 1-4.
+
+### Option 2 — Use a fresh Meta Test User (cleanest for reviewers)
+
+1. In Meta App Dashboard (App ID `939439972419910`) → **Roles** → **Test Users** → **Add**
+2. Create a new test user with no prior authorization history
+3. Use this test user's credentials in the screencast
+4. Bonus: reviewers prefer seeing test users because it proves the flow works for non-admins
+
+### Option 3 — Add `auth_type=reauthorize` to the OAuth URL (code-level fix, belt-and-suspenders)
+
+Append `&auth_type=reauthorize` to the Meta OAuth authorization URL in the codebase. This forces Meta to re-show the consent screen even when the user has previously authorized. This is worth adding to the OAuth flow **permanently** — it guarantees reviewers always see the consent screen on any future screencast and costs nothing for real users (they just see the consent screen again, which is the normal behavior anyway after a disconnect).
+
+Search for the Meta OAuth URL construction in the codebase (likely in `app/services/meta_oauth*` or `app/routes/meta*`) and append the parameter to the authorization redirect.
+
+---
+
 ## Pre-Recording Checklist
 
 Before recording, verify:
+- [ ] **App revoked on Meta side** (see CRITICAL section above — this is non-negotiable)
+- [ ] **Dry run confirms the full consent screen appears** listing `ads_read` along with other scopes
 - [ ] App is set to **Live** mode
 - [ ] Privacy Policy URL is set in Settings → Basic
 - [ ] App icon (1024x1024) is uploaded in Settings → Basic
@@ -60,7 +98,8 @@ Before recording, verify:
 - [ ] Use the Flagler Test org or a demo org with **real Meta ad campaigns running and real spend/performance data visible**
 - [ ] Meta Ads dashboard (`/saas/meta`) loads correctly with data across all tabs (summary, campaigns, audience, creative)
 - [ ] AI Analyst (`/saas/analyst`) is working and can answer Meta Ads questions
-- [ ] **Disconnect the test org's Meta connection before recording** so you can show the full OAuth flow from scratch
+- [ ] Meta connection is disconnected inside ClarionLabs (in addition to being revoked on Meta's side)
+- [ ] Persistent on-screen overlay prepared reading **"Demonstrating: ads_read"** for the entire recording (addresses Meta requirement #4)
 
 ## Screencast Flow (Scene by Scene)
 
@@ -74,19 +113,23 @@ Before recording, verify:
 5. Show the Meta Ads card in a **disconnected** state
 6. **Caption**: "The user starts on the Connections page, where they can connect external advertising platforms. The Meta Ads integration is currently disconnected."
 
-### Scene 2: Complete Meta Login Flow & Grant Permission (45 sec)
-**Goal**: Show the full OAuth flow — Meta's requirement #1 and #2
+### Scene 2: Complete Meta Login Flow & Grant Permission (45 sec) — MOST IMPORTANT SCENE
+**Goal**: Show the full OAuth flow — Meta's requirement #1 and #2. **Both previous rejections were caused by failures in this scene.**
+
+**Before hitting record**: Confirm the app has been revoked on Meta's side per the CRITICAL section above. If the consent screen does not appear in full during your dry run, STOP and fix it before recording.
 
 1. Click **"Connect"** on the Meta Ads card
 2. **Caption**: "The user clicks Connect to begin the Meta OAuth authorization flow."
 3. Click **"Sign in with Meta"** in the connection modal
 4. The browser redirects to Facebook's login page
-5. **If prompted to log in**: Enter credentials (or show already logged-in state)
-6. **Pause on the permission consent screen** — make sure it's fully visible for several seconds
-7. **Caption**: "The Meta OAuth consent screen displays all requested permissions. The ads_read permission (highlighted here) allows the app to read the user's ad account data, including campaigns, ad sets, ads, and performance metrics."
-8. Point out or annotate `ads_read` in the permission list if visible
+5. **Enter credentials** — show the full login screen (do not use an already-logged-in browser session; reviewers want to see the login happen)
+6. **PAUSE ON THE PERMISSION CONSENT SCREEN for at least 7-10 seconds** — this is the single most important moment of the entire screencast
+7. **Annotate `ads_read` with a visible arrow, circle, or highlight** pointing directly at it in the permission list
+8. **Caption (on screen during the pause)**: "The Meta OAuth consent screen displays all requested permissions. The ads_read permission (highlighted here) allows the app to read the user's ad account data, including campaigns, ad sets, ads, and performance metrics."
 9. Click **Authorize** / **Continue**
 10. **Caption**: "The user grants the app access. The app receives an access token that is stored securely server-side."
+
+**If the consent screen does not list `ads_read` or is shown in a truncated/shortened form, STOP RECORDING.** Meta's prior authorization is still cached — go back to the CRITICAL section and fully revoke the app before re-attempting.
 
 ### Scene 3: Select Ad Account (30 sec)
 **Goal**: Show the account selection step that precedes data access
@@ -167,15 +210,17 @@ Before recording, verify:
 
 ---
 
-## Key Mistakes to Avoid (Based on First Rejection)
+## Key Mistakes to Avoid (Based on First AND Second Rejections)
 
-1. **Don't rush through the OAuth flow** — Pause on the consent screen for at least 5 seconds. The reviewer needs to see the permission being granted.
-2. **Don't skip to the dashboard** — Show every step: login → consent → account selection → data appears. The "end-to-end experience" means the full journey.
-3. **Don't show multiple permissions** — This screencast is ONLY about `ads_read`. Don't spend time on leads, page subscriptions, or other features.
-4. **Caption every screen** — Every time the screen changes, add a caption explaining what the user is seeing and why `ads_read` enables it.
-5. **Show real data** — Empty dashboards or mock data will get rejected. Use an org with active campaigns and real spend.
-6. **Disclose server-side usage** — Meta specifically asked about this (requirement #5). Add the server-side sync caption.
-7. **Don't show code or API calls** — Meta wants to see the user-facing product, not the backend.
+1. **Consent screen MUST be fully visible with `ads_read` listed** — This killed both previous submissions. Disconnecting inside ClarionLabs is NOT enough. Revoke the app on Meta's side first (see CRITICAL section). If the consent screen doesn't appear or is truncated, the reviewer will reject again regardless of how good the rest of the video is.
+2. **Don't rush through the OAuth flow** — Pause on the consent screen for at least 7-10 seconds with `ads_read` visibly annotated.
+3. **Don't skip to the dashboard** — Show every step: login → consent → account selection → data appears. The "end-to-end experience" means the full journey.
+4. **Don't show multiple permissions** — This screencast is ONLY about `ads_read`. Don't spend time on leads, page subscriptions, or other features.
+5. **Caption every screen with the literal text "Permission: ads_read"** — Every scene caption should include this string. Consider a persistent corner overlay reading "Demonstrating: ads_read" for the entire video.
+6. **Show real data** — Empty dashboards or mock data will get rejected. Use an org with active campaigns and real spend.
+7. **Disclose server-side usage** — Meta specifically asked about this (requirement #5). Add the server-side sync caption in Scene 8.
+8. **Don't show code or API calls** — Meta wants to see the user-facing product, not the backend.
+9. **Don't cut scenes to save time** — `ads_read` feeds multiple dashboard views (Summary, Campaigns, Audience, Creative, AI Analyst). Showing only one weakens the "end-to-end" demonstration that Meta requires.
 
 ---
 

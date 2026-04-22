@@ -10,6 +10,8 @@ import { BackButton } from '../components/navigation/BackButton'
 import { HomeLogo } from '../components/navigation/HomeLogo'
 import { ModuleHeader } from '../components/navigation/ModuleHeader'
 import { authApi } from '../services/authApi'
+import { PasswordStrengthMeter } from '../components/ui/PasswordStrengthMeter'
+import { validatePassword } from '../lib/passwordValidation'
 import notificationApi, { type EmailPreference, type CampaignAlert, type CampaignOption } from '../services/notificationApi'
 import * as tokenUsageApi from '../services/tokenUsageApi'
 import type { TokenUsageSummary, EndpointUsage, DailyUsage } from '../services/tokenUsageApi'
@@ -505,8 +507,8 @@ export const Settings = () => {
       return
     }
 
-    if (newPassword.length < 8) {
-      setErrorMessage('New password must be at least 8 characters')
+    if (!validatePassword(newPassword).allMet) {
+      setErrorMessage('New password does not meet all complexity requirements')
       return
     }
 
@@ -837,8 +839,9 @@ export const Settings = () => {
                       type="password"
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="Enter new password (min 8 characters)"
+                      placeholder="Create a strong password"
                     />
+                    <PasswordStrengthMeter password={newPassword} />
                     <Input
                       label="Confirm New Password"
                       type="password"

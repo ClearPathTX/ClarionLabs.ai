@@ -176,17 +176,13 @@ class SaaSRegisterRequest(BaseModel):
     first_name: str = Field(..., min_length=1, max_length=100)
     last_name: str = Field(..., min_length=1, max_length=100)
     baa_accepted: bool = Field(default=False, description="Whether the user accepted the BAA")
-    invitation_token: Optional[str] = Field(default=None, description="Token from team invitation email")
+    invitation_token: Optional[str] = Field(default=None, max_length=512, description="Token from team invitation email")
 
     @field_validator('password')
     @classmethod
     def validate_password(cls, v: str) -> str:
-        if '\x00' in v:
-            raise ValueError('Password must not contain null bytes')
-        from app.core.common_passwords import COMMON_PASSWORDS
-        if v.lower() in COMMON_PASSWORDS:
-            raise ValueError('This password is too common. Please choose a stronger password.')
-        return v
+        from app.core.password_validation import validate_password_complexity
+        return validate_password_complexity(v)
 
     @field_validator('company_name', 'first_name', 'last_name')
     @classmethod
@@ -309,6 +305,12 @@ class GoogleAdsAccountSelectionRequest(BaseModel):
     connection_id: Optional[str] = None
 
 
+class GA4PropertySelectionRequest(BaseModel):
+    """Request to activate selected GA4 properties for syncing."""
+    property_ids: List[str]  # GA4 property_id values to activate
+    connection_id: Optional[str] = None
+
+
 # =============================================================================
 # Background Email Helpers
 # =============================================================================
@@ -385,7 +387,9 @@ async def register(
     logger.info(f"SaaS registration attempt: {_me(request.email)}")
 
     # Check if email already exists in unified users table
-    existing_user = db.query(User).filter(sa_func.lower(User.email) == request.email.strip().lower()).first()
+    existing_user = db.query(User).filter(
+        sa_func.lower(User.email) == request.email.strip().lower()
+    ).first()
     if existing_user:
         logger.warning(f"SaaS registration failed - email exists: {_me(request.email)}")
         raise HTTPException(
@@ -494,6 +498,10 @@ async def register(
     db.commit()
     db.refresh(user)
 
+    # Seed default CRM picklist values for the new org
+    from app.routes.crm.picklists import seed_org_picklists
+    seed_org_picklists(db, org_id)
+
     # HIPAA audit: log registration
     log_audit(db, org_id, user.id, ACTION_CREATE, "user",
               resource_id=str(user.id), ip_address=get_client_ip(http_request),
@@ -571,6 +579,24 @@ async def login(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password"
         )
+
+    # Check if user's organization enforces SSO-only login
+    from app.models.sqlalchemy_models import OrganizationMember, Organization as OrgModel
+    _member = db.query(OrganizationMember).filter(
+        OrganizationMember.user_id == user.id,
+        OrganizationMember.status == 'active'
+    ).first()
+    if _member:
+        _org = db.query(OrgModel).filter(OrgModel.id == _member.organization_id).first()
+        _sso_cfg = _org.sso_config if _org else None
+        if _sso_cfg and _sso_cfg.get('enabled') and _sso_cfg.get('enforce_sso'):
+            # Superusers can bypass SSO enforcement
+            if not user.is_superuser:
+                logger.warning(f"SaaS login blocked - SSO enforced for org: {_me(request.email)}")
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="This organization requires SSO login. Please use the 'Sign in with SSO' button."
+                )
 
     # Verify password
     if not verify_password(request.password, user.hashed_password):
@@ -844,8 +870,14 @@ async def get_profile(
 
 
 class ChangePasswordRequest(BaseModel):
-    current_password: str
-    new_password: str = Field(..., min_length=8, max_length=100)
+    current_password: str = Field(..., max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+    @field_validator('new_password')
+    @classmethod
+    def validate_new_password(cls, v: str) -> str:
+        from app.core.password_validation import validate_password_complexity
+        return validate_password_complexity(v)
 
 
 @router.put("/profile/password")
@@ -864,6 +896,9 @@ async def change_password(
     try:
         current_user.hashed_password = get_password_hash(request.new_password)
         current_user.updated_at = datetime.utcnow()
+
+        # Invalidate all existing access tokens (iat check in get_current_user)
+        current_user.tokens_invalidated_at = datetime.utcnow()
 
         # Revoke all existing refresh tokens
         revoke_all_user_tokens(db, current_user.id)
@@ -1049,18 +1084,18 @@ async def google_ads_callback(
         logger.warning(f"Google Ads OAuth error: {error} - {error_description}")
         error_msg = urllib.parse.quote(error_description or error)
         return RedirectResponse(
-            url=f"{settings.FRONTEND_URL}/saas/connections?error=google_ads_oauth_failed&message={error_msg}"
+            url=f"{settings.FRONTEND_URL}/saas/settings?tab=connections&error=google_ads_oauth_failed&message={error_msg}"
         )
 
     if not code or not state:
         return RedirectResponse(
-            url=f"{settings.FRONTEND_URL}/saas/connections?error=google_ads_oauth_failed&message=Missing+authorization+code"
+            url=f"{settings.FRONTEND_URL}/saas/settings?tab=connections&error=google_ads_oauth_failed&message=Missing+authorization+code"
         )
 
     state_data = consume_oauth_state(state, expected_service="google_ads")
     if not state_data:
         return RedirectResponse(
-            url=f"{settings.FRONTEND_URL}/saas/connections?error=google_ads_oauth_failed&message=Invalid+or+expired+session"
+            url=f"{settings.FRONTEND_URL}/saas/settings?tab=connections&error=google_ads_oauth_failed&message=Invalid+or+expired+session"
         )
 
     user_id = int(state_data["user_id"])
@@ -1085,7 +1120,7 @@ async def google_ads_callback(
             if token_response.status_code != 200:
                 logger.error(f"Google Ads token exchange failed: status={token_response.status_code}")
                 return RedirectResponse(
-                    url=f"{settings.FRONTEND_URL}/saas/connections?error=google_ads_oauth_failed&message=Token+exchange+failed"
+                    url=f"{settings.FRONTEND_URL}/saas/settings?tab=connections&error=google_ads_oauth_failed&message=Token+exchange+failed"
                 )
 
             token_data = token_response.json()
@@ -1095,12 +1130,12 @@ async def google_ads_callback(
             if not access_token:
                 logger.error("No access token in Google Ads response")
                 return RedirectResponse(
-                    url=f"{settings.FRONTEND_URL}/saas/connections?error=google_ads_oauth_failed&message=No+access+token+received"
+                    url=f"{settings.FRONTEND_URL}/saas/settings?tab=connections&error=google_ads_oauth_failed&message=No+access+token+received"
                 )
     except Exception as e:
         logger.error(f"Google Ads token exchange error: {e}")
         return RedirectResponse(
-            url=f"{settings.FRONTEND_URL}/saas/connections?error=google_ads_oauth_failed&message=Connection+error"
+            url=f"{settings.FRONTEND_URL}/saas/settings?tab=connections&error=google_ads_oauth_failed&message=Connection+error"
         )
 
     # Store tokens — reconnect existing or create new connection
@@ -1160,7 +1195,7 @@ async def google_ads_callback(
     if redirect_after:
         return RedirectResponse(url=f"{redirect_after}?google_ads=connected")
     return RedirectResponse(
-        url=f"{settings.FRONTEND_URL}/saas/connections?google_ads=connected"
+        url=f"{settings.FRONTEND_URL}/saas/settings?tab=connections&google_ads=connected"
     )
 
 
@@ -1425,6 +1460,201 @@ async def activate_google_ads_accounts(
     }
 
 
+@router.get("/ga4/accounts/discovered")
+async def get_discovered_ga4_properties(
+    connection_id: Optional[str] = None,
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Return discovered GA4 properties for the property picker.
+    Reads from Redis cache (populated by discovery background task).
+    Already-active properties from DB are merged in for reconnect scenarios.
+    """
+    org_id = _get_user_org_id(current_user.id, db)
+
+    cached = _get_cached_discovered_accounts(org_id, "ga4")
+
+    result = []
+
+    if cached:
+        if connection_id and cached.get("connection_id") != connection_id:
+            cached = None
+
+    if cached:
+        for prop in cached.get("regular_accounts", []):
+            result.append({
+                "id": None,
+                "property_id": prop["property_id"],
+                "property_name": prop.get("property_name"),
+                "account_id": prop.get("account_id"),
+                "account_name": prop.get("account_name"),
+                "is_active": False,
+                "sync_enabled": False,
+            })
+
+    # Merge in already-active properties from DB (reconnect scenario)
+    active_query = db.query(OrganizationGA4Account).filter(
+        OrganizationGA4Account.organization_id == org_id,
+        OrganizationGA4Account.is_active == True,
+    )
+    if connection_id:
+        active_query = active_query.filter(
+            OrganizationGA4Account.oauth_connection_id == connection_id,
+        )
+    active_properties = {a.property_id: a for a in active_query.all()}
+
+    for item in result:
+        db_prop = active_properties.pop(item["property_id"], None)
+        if db_prop:
+            item["id"] = str(db_prop.id)
+            item["is_active"] = True
+            item["sync_enabled"] = bool(db_prop.sync_enabled)
+
+    # Any remaining active properties weren't in the cache — add them so
+    # the picker shows their state (e.g., if cache expired)
+    for prop_id, db_prop in active_properties.items():
+        result.append({
+            "id": str(db_prop.id),
+            "property_id": db_prop.property_id,
+            "property_name": db_prop.property_name,
+            "account_id": db_prop.account_id,
+            "account_name": db_prop.account_name,
+            "is_active": True,
+            "sync_enabled": bool(db_prop.sync_enabled),
+        })
+
+    return result
+
+
+@router.post("/ga4/accounts/activate")
+async def activate_ga4_properties(
+    request: GA4PropertySelectionRequest,
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Activate selected GA4 properties for data syncing.
+    Creates DB rows ONLY for selected properties (discovery stores in Redis, not DB).
+    Sets historical_sync_status=NULL so the CPTS backend creates chunked backfill jobs.
+    """
+    org_id = _get_user_org_id(current_user.id, db)
+
+    if not request.property_ids:
+        raise HTTPException(status_code=400, detail="No properties selected")
+
+    cached = _get_cached_discovered_accounts(org_id, "ga4")
+    cached_props_by_id = {}
+    if cached:
+        for prop in cached.get("regular_accounts", []):
+            cached_props_by_id[prop["property_id"]] = prop
+
+    conn_id = request.connection_id
+    if not conn_id and cached:
+        conn_id = cached.get("connection_id")
+    if not conn_id:
+        conn = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.organization_id == org_id,
+            OrganizationOAuthConnection.service == "ga4",
+            OrganizationOAuthConnection.is_connected == True,
+        ).first()
+        conn_id = conn.id if conn else None
+
+    activated = []
+    for prop_id in request.property_ids:
+        existing = db.query(OrganizationGA4Account).filter(
+            OrganizationGA4Account.organization_id == org_id,
+            OrganizationGA4Account.property_id == prop_id,
+        ).first()
+
+        cached_meta = cached_props_by_id.get(prop_id, {})
+
+        if existing:
+            existing.is_active = True
+            existing.sync_enabled = True
+            existing.oauth_connection_id = conn_id or existing.oauth_connection_id
+            if cached_meta:
+                existing.property_name = cached_meta.get("property_name", existing.property_name)
+                existing.account_name = cached_meta.get("account_name", existing.account_name)
+                existing.account_id = cached_meta.get("account_id", existing.account_id)
+            existing.historical_sync_status = None  # CPTS detects NULL → creates chunked backfill
+            activated.append({
+                "property_id": existing.property_id,
+                "property_name": existing.property_name,
+            })
+        elif cached_meta:
+            new_prop = OrganizationGA4Account(
+                organization_id=org_id,
+                property_id=prop_id,
+                property_name=cached_meta.get("property_name", f"Property {prop_id}"),
+                account_id=cached_meta.get("account_id"),
+                account_name=cached_meta.get("account_name"),
+                is_active=True,
+                sync_enabled=True,
+                historical_sync_status=None,  # CPTS detects NULL → creates chunked backfill
+                oauth_connection_id=conn_id,
+            )
+            db.add(new_prop)
+            db.flush()
+            activated.append({
+                "property_id": prop_id,
+                "property_name": cached_meta.get("property_name", f"Property {prop_id}"),
+            })
+        else:
+            logger.warning(f"GA4 activate: property {prop_id} not found in cache or DB for org {org_id}")
+
+    # Deactivate any previously-active properties that were NOT re-selected
+    if conn_id:
+        previously_active = db.query(OrganizationGA4Account).filter(
+            OrganizationGA4Account.organization_id == org_id,
+            OrganizationGA4Account.oauth_connection_id == conn_id,
+            OrganizationGA4Account.is_active == True,
+            OrganizationGA4Account.property_id.notin_(request.property_ids),
+        ).all()
+        for old_prop in previously_active:
+            db.query(DataSyncJob).filter(
+                DataSyncJob.organization_id == org_id,
+                DataSyncJob.platform == "ga4",
+                DataSyncJob.account_id == str(old_prop.property_id),
+                DataSyncJob.status.in_(["pending", "running", "dispatched"]),
+            ).update({"status": "cancelled", "error_message": "Property deselected"}, synchronize_session=False)
+            old_prop.is_active = False
+            old_prop.sync_enabled = False
+
+    # Update the connection display info
+    if conn_id:
+        conn = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.id == conn_id,
+            OrganizationOAuthConnection.organization_id == org_id,
+        ).first()
+    else:
+        conn = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.organization_id == org_id,
+            OrganizationOAuthConnection.service == "ga4",
+            OrganizationOAuthConnection.is_connected == True,
+        ).first()
+
+    if conn:
+        if len(activated) == 1:
+            conn.account_id = str(activated[0]["property_id"])
+            conn.account_name = activated[0]["property_name"]
+            conn.label = activated[0]["property_name"]
+        elif len(activated) > 1:
+            conn.account_name = f"{len(activated)} properties selected"
+            conn.label = conn.account_name
+
+    db.commit()
+
+    _set_discovery_status(org_id, "ga4", "completed", accounts_found=len(activated))
+
+    logger.info(f"GA4 properties activated for org {org_id}: {len(activated)} properties")
+    return {
+        "message": f"{len(activated)} property(ies) activated for syncing",
+        "activated": len(activated),
+        "properties": activated,
+    }
+
+
 class AccountActionRequest(BaseModel):
     """Request to deactivate or reactivate a single account"""
     service: str  # "google_ads", "meta_ads", "ga4"
@@ -1649,18 +1879,18 @@ async def ga4_callback(
         logger.warning(f"GA4 OAuth error: {error} - {error_description}")
         error_msg = urllib.parse.quote(error_description or error)
         return RedirectResponse(
-            url=f"{settings.FRONTEND_URL}/saas/connections?error=ga4_oauth_failed&message={error_msg}"
+            url=f"{settings.FRONTEND_URL}/saas/settings?tab=connections&error=ga4_oauth_failed&message={error_msg}"
         )
 
     if not code or not state:
         return RedirectResponse(
-            url=f"{settings.FRONTEND_URL}/saas/connections?error=ga4_oauth_failed&message=Missing+authorization+code"
+            url=f"{settings.FRONTEND_URL}/saas/settings?tab=connections&error=ga4_oauth_failed&message=Missing+authorization+code"
         )
 
     state_data = consume_oauth_state(state, expected_service="ga4")
     if not state_data:
         return RedirectResponse(
-            url=f"{settings.FRONTEND_URL}/saas/connections?error=ga4_oauth_failed&message=Invalid+or+expired+session"
+            url=f"{settings.FRONTEND_URL}/saas/settings?tab=connections&error=ga4_oauth_failed&message=Invalid+or+expired+session"
         )
 
     user_id = int(state_data["user_id"])
@@ -1685,7 +1915,7 @@ async def ga4_callback(
             if token_response.status_code != 200:
                 logger.error(f"GA4 token exchange failed: status={token_response.status_code}")
                 return RedirectResponse(
-                    url=f"{settings.FRONTEND_URL}/saas/connections?error=ga4_oauth_failed&message=Token+exchange+failed"
+                    url=f"{settings.FRONTEND_URL}/saas/settings?tab=connections&error=ga4_oauth_failed&message=Token+exchange+failed"
                 )
 
             token_data = token_response.json()
@@ -1695,12 +1925,12 @@ async def ga4_callback(
             if not access_token:
                 logger.error("No access token in GA4 response")
                 return RedirectResponse(
-                    url=f"{settings.FRONTEND_URL}/saas/connections?error=ga4_oauth_failed&message=No+access+token+received"
+                    url=f"{settings.FRONTEND_URL}/saas/settings?tab=connections&error=ga4_oauth_failed&message=No+access+token+received"
                 )
     except Exception as e:
         logger.error(f"GA4 token exchange error: {e}")
         return RedirectResponse(
-            url=f"{settings.FRONTEND_URL}/saas/connections?error=ga4_oauth_failed&message=Connection+error"
+            url=f"{settings.FRONTEND_URL}/saas/settings?tab=connections&error=ga4_oauth_failed&message=Connection+error"
         )
 
     # Store tokens — reconnect existing or create new connection
@@ -1759,7 +1989,7 @@ async def ga4_callback(
     if redirect_after:
         return RedirectResponse(url=f"{redirect_after}?ga4=connected")
     return RedirectResponse(
-        url=f"{settings.FRONTEND_URL}/saas/connections?ga4=connected"
+        url=f"{settings.FRONTEND_URL}/saas/settings?tab=connections&ga4=connected"
     )
 
 
@@ -1843,13 +2073,13 @@ async def salesforce_callback(
         logger.warning(f"Salesforce OAuth error: {error} - {error_description}")
         error_msg = urllib.parse.quote(error_description or error)
         return RedirectResponse(
-            url=f"{settings.FRONTEND_URL}/saas/connections?error=salesforce_oauth_failed&message={error_msg}"
+            url=f"{settings.FRONTEND_URL}/saas/settings?tab=connections&error=salesforce_oauth_failed&message={error_msg}"
         )
 
     if not code or not state:
         logger.warning("Salesforce OAuth callback missing code or state")
         return RedirectResponse(
-            url=f"{settings.FRONTEND_URL}/saas/connections?error=salesforce_oauth_failed&message=Missing+authorization+code"
+            url=f"{settings.FRONTEND_URL}/saas/settings?tab=connections&error=salesforce_oauth_failed&message=Missing+authorization+code"
         )
 
     # Validate state (CSRF protection) via Redis
@@ -1857,7 +2087,7 @@ async def salesforce_callback(
     if not state_data:
         logger.warning(f"Salesforce OAuth invalid or expired state: {state[:20]}...")
         return RedirectResponse(
-            url=f"{settings.FRONTEND_URL}/saas/connections?error=salesforce_oauth_failed&message=Invalid+or+expired+session"
+            url=f"{settings.FRONTEND_URL}/saas/settings?tab=connections&error=salesforce_oauth_failed&message=Invalid+or+expired+session"
         )
 
     user_id = int(state_data["user_id"])
@@ -1882,7 +2112,7 @@ async def salesforce_callback(
                 # SECURITY: Don't log response body as it may contain tokens
                 logger.error(f"Salesforce token exchange failed: status={token_response.status_code}")
                 return RedirectResponse(
-                    url=f"{settings.FRONTEND_URL}/saas/connections?error=salesforce_oauth_failed&message=Token+exchange+failed"
+                    url=f"{settings.FRONTEND_URL}/saas/settings?tab=connections&error=salesforce_oauth_failed&message=Token+exchange+failed"
                 )
 
             token_data = token_response.json()
@@ -1894,13 +2124,13 @@ async def salesforce_callback(
                 # SECURITY: Don't log token_data as it may contain partial credentials
                 logger.error("No access token in Salesforce response")
                 return RedirectResponse(
-                    url=f"{settings.FRONTEND_URL}/saas/connections?error=salesforce_oauth_failed&message=No+access+token+received"
+                    url=f"{settings.FRONTEND_URL}/saas/settings?tab=connections&error=salesforce_oauth_failed&message=No+access+token+received"
                 )
 
             if not refresh_token:
                 logger.error("No refresh token in Salesforce response - CPTS sync will fail without it")
                 return RedirectResponse(
-                    url=f"{settings.FRONTEND_URL}/saas/connections?error=salesforce_oauth_failed&message=No+refresh+token+received.+Please+try+again."
+                    url=f"{settings.FRONTEND_URL}/saas/settings?tab=connections&error=salesforce_oauth_failed&message=No+refresh+token+received.+Please+try+again."
                 )
 
             logger.info(f"Salesforce token exchange successful, instance: {instance_url}")
@@ -1928,7 +2158,7 @@ async def salesforce_callback(
     except Exception as e:
         logger.error(f"Salesforce OAuth token exchange error: {e}")
         return RedirectResponse(
-            url=f"{settings.FRONTEND_URL}/saas/connections?error=salesforce_oauth_failed&message=Connection+error"
+            url=f"{settings.FRONTEND_URL}/saas/settings?tab=connections&error=salesforce_oauth_failed&message=Connection+error"
         )
 
     # Get org_id from state
@@ -3782,38 +4012,51 @@ def _discover_ga4_properties(organization_id: str, connection_id: str = None) ->
             if not oauth_conn.label:
                 oauth_conn.label = oauth_conn.account_name
 
-        # Step 2: Upsert properties and create backfill jobs
+        # Do NOT auto-write properties to the DB. Cache in Redis and let the
+        # user explicitly pick which properties to sync via the picker modal.
+        # Only accounts the user selects in the picker get written to
+        # organization_ga4_accounts (via the /activate endpoint).
 
-        for prop in discovered_properties:
-            existing = db.query(OrganizationGA4Account).filter(
-                OrganizationGA4Account.organization_id == organization_id,
-                OrganizationGA4Account.property_id == prop["property_id"],
-            ).first()
+        # For reconnected active properties, reset historical_sync_status so
+        # CPTS backend re-detects and creates properly chunked backfill jobs
+        active_property_ids = {p.property_id for p in db.query(OrganizationGA4Account).filter(
+            OrganizationGA4Account.organization_id == organization_id,
+            OrganizationGA4Account.is_active == True,
+        ).all()}
+        for acct_row in db.query(OrganizationGA4Account).filter(
+            OrganizationGA4Account.organization_id == organization_id,
+            OrganizationGA4Account.is_active == True,
+        ).all():
+            # Update name/account info from fresh discovery data
+            for discovered in discovered_properties:
+                if discovered["property_id"] == acct_row.property_id:
+                    acct_row.property_name = discovered["property_name"]
+                    acct_row.account_name = discovered["account_name"]
+                    if not acct_row.is_active or acct_row.oauth_connection_id == connection_id:
+                        acct_row.oauth_connection_id = connection_id
+                    acct_row.historical_sync_status = None
+                    break
 
-            if not existing:
-                existing = OrganizationGA4Account(
-                    organization_id=organization_id,
-                    property_id=prop["property_id"],
-                    property_name=prop["property_name"],
-                    account_id=prop["account_id"],
-                    account_name=prop["account_name"],
-                    is_active=True,
-                    sync_enabled=True,
-                    historical_sync_status=None,  # CPTS backend detects NULL and creates chunked backfill
-                    oauth_connection_id=connection_id,
-                )
-                db.add(existing)
-            else:
-                existing.property_name = prop["property_name"]
-                existing.account_name = prop["account_name"]
-                existing.is_active = True
-                existing.oauth_connection_id = connection_id
-
-            db.flush()
+        has_previously_activated = len(active_property_ids) > 0
 
         db.commit()
-        logger.info(f"GA4 discovery complete for org {organization_id}: {len(discovered_properties)} properties stored")
-        _set_discovery_status(organization_id, "ga4", "completed", accounts_found=len(discovered_properties))
+        logger.info(f"GA4 discovery complete for org {organization_id}: {len(discovered_properties)} properties found")
+
+        # Cache discovered properties in Redis so the picker endpoint can serve them
+        # without needing DB rows. TTL = 1 hour (plenty of time to pick).
+        _cache_discovered_accounts(
+            organization_id, "ga4", connection_id,
+            mcc_accounts=[],
+            regular_accounts=discovered_properties,
+        )
+
+        # Always show the account picker when multiple properties are discovered
+        # (even on reconnect, so users can change their selection).
+        # For single property with prior activation, auto-complete.
+        if len(discovered_properties) == 1 and has_previously_activated:
+            _set_discovery_status(organization_id, "ga4", "completed", accounts_found=len(discovered_properties), connection_id=connection_id)
+        else:
+            _set_discovery_status(organization_id, "ga4", "pending_selection", accounts_found=len(discovered_properties), connection_id=connection_id)
 
     except Exception as e:
         logger.error(f"GA4 discovery failed for org {organization_id}: {e}", exc_info=True)

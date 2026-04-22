@@ -22,6 +22,13 @@ class Settings(BaseSettings):
     POSTGRES_DB: str = os.getenv("POSTGRES_DB", "clarion_postgres")
     POSTGRES_PORT: str = os.getenv("POSTGRES_PORT", "5432")
 
+    # Standalone CRM Database (clarion_crm) - Normalized CRM tables only
+    CRM_POSTGRES_SERVER: str = os.getenv("CRM_POSTGRES_SERVER", "clarion-crm-postgres-local")
+    CRM_POSTGRES_USER: str = os.getenv("CRM_POSTGRES_USER", "postgres")
+    CRM_POSTGRES_PASSWORD: str = os.getenv("CRM_POSTGRES_PASSWORD", "")
+    CRM_POSTGRES_DB: str = os.getenv("CRM_POSTGRES_DB", "clarion_crm")
+    CRM_POSTGRES_PORT: str = os.getenv("CRM_POSTGRES_PORT", "5432")
+
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         env = os.getenv("ENVIRONMENT", "development")
@@ -58,17 +65,30 @@ class Settings(BaseSettings):
                     "Generate one with: openssl rand -hex 32"
                 )
 
-    @property
-    def _sslmode(self) -> str:
-        """SSL mode: disable for localhost, require for remote (RDS) connections."""
-        if "localhost" in self.POSTGRES_SERVER or "127.0.0.1" in self.POSTGRES_SERVER:
+    @staticmethod
+    def _resolve_sslmode(host: str) -> str:
+        """SSL mode: disable for localhost / local Docker, require for remote (RDS) connections."""
+        if "localhost" in host or "127.0.0.1" in host or "postgres-local" in host:
             return "disable"
         return "require"
+
+    @property
+    def _sslmode(self) -> str:
+        return self._resolve_sslmode(self.POSTGRES_SERVER)
+
+    @property
+    def _crm_sslmode(self) -> str:
+        return self._resolve_sslmode(self.CRM_POSTGRES_SERVER)
 
     @property
     def DATABASE_URI(self) -> str:
         """Primary database URI (clarion_postgres — consolidated single database)"""
         return f"postgresql://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_SERVER}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}?sslmode={self._sslmode}"
+
+    @property
+    def CRM_DATABASE_URI(self) -> str:
+        """CRM database URI (clarion_crm — standalone normalized CRM database)"""
+        return f"postgresql://{self.CRM_POSTGRES_USER}:{self.CRM_POSTGRES_PASSWORD}@{self.CRM_POSTGRES_SERVER}:{self.CRM_POSTGRES_PORT}/{self.CRM_POSTGRES_DB}?sslmode={self._crm_sslmode}"
 
     # API settings
     API_KEY: Optional[str] = os.getenv("API_KEY")
@@ -242,6 +262,11 @@ class Settings(BaseSettings):
     # API Base URL (for internal service-to-service calls, e.g. Celery tasks)
     API_BASE_URL: str = os.getenv("API_BASE_URL", "https://api.clarionlabs.ai")
 
+    # SSO/SAML configuration
+    SSO_SP_ENTITY_ID: str = os.getenv("SSO_SP_ENTITY_ID", "https://app.clarionlabs.ai")
+    SSO_ACS_URL_BASE: str = os.getenv("SSO_ACS_URL_BASE", "https://api.clarionlabs.ai/sso/saml/acs")
+    SSO_OIDC_CALLBACK_BASE: str = os.getenv("SSO_OIDC_CALLBACK_BASE", "https://api.clarionlabs.ai/sso/oidc/callback")
+
     # Inbound message notification - email domain to notify
     INBOUND_MESSAGE_NOTIFY_DOMAIN: str = os.getenv("INBOUND_MESSAGE_NOTIFY_DOMAIN", "clearpathtx.com")
 
@@ -398,6 +423,11 @@ class Settings(BaseSettings):
     # MAC MINI IMESSAGE FLEET - iMessage/SMS Messaging for Lead Auto-Response
     # ==========================================================================
     MAC_MINI_ENABLED: bool = os.getenv("MAC_MINI_ENABLED", "false").lower() == "true"
+
+    # Kill switch for all outbound SMS/iMessage via Mac Mini fleet. When true:
+    # messenger send endpoints reject, welcome-message task no-ops, and the
+    # device outbound-queue returns empty (queued rows remain and resume on unpause).
+    SMS_SENDING_PAUSED: bool = os.getenv("SMS_SENDING_PAUSED", "false").lower() == "true"
 
     # SSH Configuration for Mac mini fleet
     MAC_MINI_SSH_USER: str = os.getenv("MAC_MINI_SSH_USER", "bencastro")
@@ -612,10 +642,68 @@ class Settings(BaseSettings):
 
     @property
     def get_allowed_origins(self) -> list[str]:
-        """Parse ALLOWED_ORIGINS into a list"""
-        if self.ALLOWED_ORIGINS == "*":
+        """Parse ALLOWED_ORIGINS into a validated list of origins.
+
+        Safeguards for every non-development environment (production AND
+        staging — anything other than ``ENVIRONMENT=development``):
+        - Rejects wildcard ``*``
+        - Strips localhost / 127.0.0.1 origins
+        - Rejects non-HTTPS origins
+        - Logs a startup warning if ALLOWED_ORIGINS env var is not set
+
+        This property is invoked at import time by main.py so that an
+        invalid configuration fails startup rather than every request.
+        """
+        from loguru import logger
+        env = (self.ENVIRONMENT or "").lower()
+        is_hardened = env != "development"
+
+        raw = self.ALLOWED_ORIGINS
+        if not raw or raw == "":
+            if is_hardened:
+                logger.warning(
+                    f"SECURITY: ALLOWED_ORIGINS is not set in {env or 'unknown'}. "
+                    "CORS will reject all cross-origin requests."
+                )
+            return []
+
+        if raw.strip() == "*":
+            if is_hardened:
+                raise ValueError(
+                    f"CRITICAL: ALLOWED_ORIGINS=* is not allowed in {env}. "
+                    "Wildcard CORS would let any website make authenticated requests. "
+                    "Set explicit origins in ALLOWED_ORIGINS."
+                )
             return ["*"]
-        return [origin.strip() for origin in self.ALLOWED_ORIGINS.split(",") if origin.strip()]
+
+        origins = [o.strip() for o in raw.split(",") if o.strip()]
+        validated = []
+        for origin in origins:
+            if is_hardened and ("localhost" in origin or "127.0.0.1" in origin):
+                logger.warning(f"CORS: Stripping localhost origin in {env}: {origin}")
+                continue
+            if is_hardened and not origin.startswith("https://"):
+                logger.warning(f"CORS: Rejecting non-HTTPS origin in {env}: {origin}")
+                continue
+            validated.append(origin)
+
+        if is_hardened and not validated:
+            logger.warning(
+                f"SECURITY: No valid CORS origins after {env} filtering. "
+                "All cross-origin requests will be rejected."
+            )
+
+        return validated
 
 
 settings = Settings()
+
+# Fail fast at import time if CORS is misconfigured. Running this here
+# means an invalid ALLOWED_ORIGINS surfaces during container startup
+# instead of as 500s on the first request that reads the property.
+try:
+    settings.get_allowed_origins
+except ValueError:
+    # Re-raise so uvicorn fails to start. Logging happens before the raise
+    # in get_allowed_origins.
+    raise

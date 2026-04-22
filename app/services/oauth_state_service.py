@@ -107,4 +107,8 @@ def consume_oauth_state(
 
 
 # In-memory fallback for when Redis is unavailable (dev / startup race)
+# worker-safe: only used when Redis is down; Redis is the primary store.
+# Fragmentation during a Redis outage means OAuth flows may fail if the
+# callback lands on a different worker than the initiate call, but this
+# is already the graceful-degradation path (OAuth-during-Redis-outage).
 _fallback_store: dict[str, dict] = {}

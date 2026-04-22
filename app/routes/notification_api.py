@@ -726,3 +726,100 @@ def delete_notification(
     db.commit()
 
     return None
+
+
+# =============================================================================
+# CRM NOTIFICATION PREFERENCES
+# =============================================================================
+
+class CRMNotifPrefResponse(BaseModel):
+    event_type: str
+    in_app_enabled: bool
+    email_enabled: bool
+
+    class Config:
+        from_attributes = True
+
+
+class CRMNotifPrefUpdate(BaseModel):
+    event_type: str
+    in_app_enabled: Optional[bool] = None
+    email_enabled: Optional[bool] = None
+
+
+@router.get("/crm-preferences", response_model=List[CRMNotifPrefResponse])
+def get_crm_notification_prefs(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Get CRM notification preferences for the current user."""
+    from app.models.sqlalchemy_models import CRMNotificationPref
+    from app.services.crm_notification_service import CRM_EVENT_TYPES, DEFAULT_PREFS
+
+    prefs = (
+        db.query(CRMNotificationPref)
+        .filter(CRMNotificationPref.user_id == current_user.id)
+        .all()
+    )
+    pref_map = {p.event_type: p for p in prefs}
+
+    result = []
+    for event_type in CRM_EVENT_TYPES:
+        if event_type in pref_map:
+            p = pref_map[event_type]
+            result.append(CRMNotifPrefResponse(
+                event_type=event_type,
+                in_app_enabled=p.in_app_enabled,
+                email_enabled=p.email_enabled,
+            ))
+        else:
+            defaults = DEFAULT_PREFS.get(event_type, {"in_app": True, "email": False})
+            result.append(CRMNotifPrefResponse(
+                event_type=event_type,
+                in_app_enabled=defaults["in_app"],
+                email_enabled=defaults["email"],
+            ))
+
+    return result
+
+
+@router.patch("/crm-preferences", response_model=CRMNotifPrefResponse)
+def update_crm_notification_pref(
+    data: CRMNotifPrefUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """Update a CRM notification preference."""
+    from app.models.sqlalchemy_models import CRMNotificationPref
+
+    pref = (
+        db.query(CRMNotificationPref)
+        .filter(
+            CRMNotificationPref.user_id == current_user.id,
+            CRMNotificationPref.event_type == data.event_type,
+        )
+        .first()
+    )
+
+    if not pref:
+        pref = CRMNotificationPref(
+            organization_id=ctx.org_id,
+            user_id=current_user.id,
+            event_type=data.event_type,
+        )
+        db.add(pref)
+
+    if data.in_app_enabled is not None:
+        pref.in_app_enabled = data.in_app_enabled
+    if data.email_enabled is not None:
+        pref.email_enabled = data.email_enabled
+
+    db.commit()
+    db.refresh(pref)
+
+    return CRMNotifPrefResponse(
+        event_type=pref.event_type,
+        in_app_enabled=pref.in_app_enabled,
+        email_enabled=pref.email_enabled,
+    )

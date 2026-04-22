@@ -515,7 +515,7 @@ export const LeadDetail = () => {
       <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950 flex items-center justify-center">
         <div className="text-center">
           <p className="text-red-400 mb-4">{error || 'Lead not found'}</p>
-          <Button onClick={() => navigate(crmBase)}>Back to Leads</Button>
+          <Button onClick={() => navigate(`${crmBase}/leads`)}>Back to Leads</Button>
         </div>
       </div>
     )
@@ -564,7 +564,7 @@ export const LeadDetail = () => {
 
           <div className="flex items-center gap-2">
             <button
-              onClick={() => navigate(crmBase)}
+              onClick={() => navigate(`${crmBase}/leads`)}
               className="flex items-center gap-2 px-3 py-2 bg-navy-700/50 hover:bg-navy-600/50 text-gray-300 rounded-lg transition-colors border border-navy-600/50"
             >
               <List className="w-4 h-4" />

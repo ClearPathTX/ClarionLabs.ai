@@ -51,7 +51,7 @@ export default defineConfig({
       '/visual-patterns': proxyConfig,
       '/outbound-calling': proxyConfig,
       '/power-dialer-leads': proxyConfig,
-      '/media': proxyConfig,
+      '/media': spaProxyConfig,
       '/health': proxyConfig,
       '/legal': proxyConfig,
       '/message-templates': proxyConfig,
@@ -85,12 +85,26 @@ export default defineConfig({
     },
   },
   build: {
+    // Main app chunk was 4.6 MB on 2026-04-15 — caused slow first-paint and
+    // pushed us over CloudFront's small-object cache tier. Split out the
+    // heavy libs so the main chunk drops to ~1.5 MB and the rest lazy-loads.
+    chunkSizeWarningLimit: 1500,
     rollupOptions: {
       output: {
         // Force new filenames on every build by adding timestamp
         entryFileNames: `assets/[name]-[hash]-${Date.now()}.js`,
         chunkFileNames: `assets/[name]-[hash]-${Date.now()}.js`,
-        assetFileNames: `assets/[name]-[hash]-${Date.now()}.[ext]`
+        assetFileNames: `assets/[name]-[hash]-${Date.now()}.[ext]`,
+        manualChunks: {
+          // Core React runtime — shared across all routes
+          'react-vendor': ['react', 'react-dom', 'react-router-dom'],
+          // Charting libs — only loaded on pages that use charts
+          'charts': ['recharts'],
+          // PDF / image export libs — used only on report-export flows
+          'pdf-export': ['jspdf', 'html2canvas'],
+          // Rich text / markdown — only on note-taking flows
+          'markdown': ['react-markdown', 'rehype-raw', 'remark-gfm'],
+        },
       }
     }
   },

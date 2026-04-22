@@ -49,6 +49,13 @@ class ErrorBoundary extends Component<Props, State> {
             <p className="text-gray-400 mb-6">
               The page encountered an error. This might be due to a temporary issue.
             </p>
+            {this.state.error && (
+              <pre className="text-left text-xs text-rose-300 bg-navy-800 p-3 rounded-lg mb-4 max-h-40 overflow-auto whitespace-pre-wrap">
+                {this.state.error.message}
+                {'\n'}
+                {this.state.error.stack?.split('\n').slice(0, 5).join('\n')}
+              </pre>
+            )}
             <button
               onClick={this.handleRefresh}
               className="inline-flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-rose-500 to-pink-600 text-white rounded-lg font-medium hover:opacity-90 transition-opacity"

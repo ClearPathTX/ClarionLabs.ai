@@ -106,6 +106,7 @@ async def analyst_chat_stream(
     _user_id = current_user.id
     _org_id = ctx.org_id
     _user_type = current_user.user_type
+    _is_rep_admin = current_user.role in ("admin", "rep_admin")
 
     # Get accessible Meta accounts for org-scoping
     accessible_meta = _get_accessible_meta_accounts(current_user, db)
@@ -125,6 +126,7 @@ async def analyst_chat_stream(
         user_id=_user_id,
         accessible_meta_accounts=accessible_meta,
         user_type=_user_type,
+        is_rep_admin=_is_rep_admin,
     )
     tools = get_analyst_tool_definitions()
     claude_service = ClaudeService()

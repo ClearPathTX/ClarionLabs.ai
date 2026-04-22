@@ -31,7 +31,7 @@ from app.models.power_dialer_schemas import (
     PowerDialerLeadUpdate,
     KeepInDialerToggle,
 )
-from app.config.agent_cadences import get_age_group_for_lead, get_max_attempts_for_age_group
+from app.config.agent_cadences import get_age_group_for_lead, get_max_attempts_for_age_group, get_daily_target_for_age_group
 from app.services.mac_mini_fleet_service import get_mac_mini_fleet_manager
 from app.services.org_resolver import resolve_organization_id
 from app.models.sqlalchemy_models import LeadMessage
@@ -79,6 +79,28 @@ def _compute_dynamic_max_attempts(lead) -> int:
 
     age_group = get_age_group_for_lead(age_hours)
     return get_max_attempts_for_age_group(age_group)
+
+
+def _compute_daily_target(lead) -> int:
+    """Compute per-day call target based on lead age group."""
+    now = datetime.utcnow()
+    effective_created = lead.created_time or lead.created_at
+    if effective_created is None:
+        age_hours = 9999.0
+    else:
+        if hasattr(effective_created, 'tzinfo') and effective_created.tzinfo is not None:
+            effective_created = effective_created.replace(tzinfo=None)
+        age_hours = (now - effective_created).total_seconds() / 3600
+    age_group = get_age_group_for_lead(age_hours)
+    return get_daily_target_for_age_group(age_group)
+
+
+def _compute_attempts_today(lead) -> int:
+    """Return attempts_today, auto-reset to 0 if last_attempt_date != today."""
+    today = datetime.utcnow().date()
+    if lead.last_attempt_date != today:
+        return 0
+    return lead.attempts_today or 0
 
 
 def ensure_facility_exists(facility_name: str, transfer_number: Optional[str] = None, organization_id: Optional[str] = None) -> None:
@@ -237,6 +259,8 @@ async def list_leads(
     for lead in leads:
         response = PowerDialerLeadResponse.model_validate(lead)
         response.max_attempts = _compute_dynamic_max_attempts(lead)
+        response.daily_target = _compute_daily_target(lead)
+        response.attempts_today = _compute_attempts_today(lead)
         results.append(response)
     return results
 
@@ -308,6 +332,8 @@ async def search_leads(
     for lead in leads:
         response = PowerDialerLeadResponse.model_validate(lead)
         response.max_attempts = _compute_dynamic_max_attempts(lead)
+        response.daily_target = _compute_daily_target(lead)
+        response.attempts_today = _compute_attempts_today(lead)
         results.append(response)
 
     return {
@@ -388,6 +414,8 @@ async def get_lead(
 
     response = PowerDialerLeadResponse.model_validate(lead)
     response.max_attempts = _compute_dynamic_max_attempts(lead)
+    response.daily_target = _compute_daily_target(lead)
+    response.attempts_today = _compute_attempts_today(lead)
     return response
 
 
