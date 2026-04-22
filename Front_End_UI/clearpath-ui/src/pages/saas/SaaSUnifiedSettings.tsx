@@ -7,6 +7,7 @@ import {
   CreditCard, Loader2, ExternalLink, Globe, BellRing, Palette, CheckCircle2,
   AlertTriangle,
   ArrowRightLeft,
+  UserCog,
 } from 'lucide-react'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts'
 import { Button } from '../../components/ui/Button'
@@ -15,6 +16,7 @@ import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '.
 import { SaaSProfileButton } from '../../components/saas/SaaSProfileButton'
 import { ContactSupportModal } from '../../components/saas/ContactSupportModal'
 import { TeamPanel } from './SaaSTeamManagement'
+import { UserGroupsPanel, MyGroupsPanel } from './SaaSUserGroups'
 import { ConnectionsPanel } from './SaaSConnections'
 import { SalesforceMappingPanel } from './SalesforceMappingWizard'
 import { saasApi } from '../../services/saasApi'
@@ -28,7 +30,7 @@ import { API_URL } from '../../config'
 // Types
 // ---------------------------------------------------------------------------
 
-type TabType = 'account' | 'facility' | 'connections' | 'mappings' | 'preferences' | 'usage' | 'team' | 'billing' | 'organization'
+type TabType = 'account' | 'facility' | 'connections' | 'mappings' | 'preferences' | 'usage' | 'team' | 'user-groups' | 'billing' | 'organization'
 
 interface FacilitySettings {
   facility_name: string | null
@@ -119,12 +121,12 @@ export const SaaSUnifiedSettings = () => {
 
   const ALL_TABS: { id: TabType; label: string; icon: React.ComponentType<{ className?: string }>; adminOnly?: boolean; hideForViewer?: boolean }[] = [
     { id: 'account', label: 'Account', icon: User },
-    { id: 'facility', label: 'Facility / B.E.N.', icon: Building2, hideForViewer: true },
     { id: 'connections', label: 'Connections', icon: Link2, hideForViewer: true },
     { id: 'mappings', label: 'Salesforce Mapping', icon: ArrowRightLeft, hideForViewer: true },
     { id: 'preferences', label: 'Preferences', icon: Database, hideForViewer: true },
     { id: 'usage', label: 'Usage', icon: Coins, hideForViewer: true },
     { id: 'team', label: 'Team', icon: Users, adminOnly: true },
+    { id: 'user-groups', label: 'User Groups', icon: UserCog },
     { id: 'billing', label: 'Billing', icon: CreditCard, adminOnly: true },
     { id: 'organization', label: 'Organization', icon: SettingsIcon, adminOnly: true },
   ]
@@ -1237,6 +1239,10 @@ export const SaaSUnifiedSettings = () => {
 
             {/* ═══════════════ Team (Admin Only) ═══════════════ */}
             {activeTab === 'team' && isAdmin && <TeamPanel />}
+
+            {/* ═══════════════ User Groups ═══════════════ */}
+            {/* Admins get the management panel; everyone else gets a read-only view */}
+            {activeTab === 'user-groups' && (isAdmin ? <UserGroupsPanel /> : <MyGroupsPanel />)}
 
             {/* ═══════════════ Billing (Admin Only) ═══════════════ */}
             {activeTab === 'billing' && isAdmin && overview && (

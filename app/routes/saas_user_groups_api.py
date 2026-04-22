@@ -347,7 +347,7 @@ async def list_my_groups(
     ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ):
-    """List groups the current user belongs to within the active organization."""
+    """List groups the current user belongs to, with each group's members."""
     rows = (
         db.query(OrganizationUserGroup, OrganizationUserGroupMember.added_at)
         .join(
@@ -361,6 +361,20 @@ async def list_my_groups(
         .order_by(OrganizationUserGroup.name.asc())
         .all()
     )
+
+    group_ids = [group.id for group, _ in rows]
+    members_by_group: dict[str, list[dict]] = {}
+    if group_ids:
+        all_members = (
+            db.query(OrganizationUserGroupMember)
+            .options(joinedload(OrganizationUserGroupMember.user))
+            .filter(OrganizationUserGroupMember.group_id.in_(group_ids))
+            .order_by(OrganizationUserGroupMember.added_at.asc())
+            .all()
+        )
+        for m in all_members:
+            members_by_group.setdefault(m.group_id, []).append(_serialize_member(m))
+
     return {
         "groups": [
             {
@@ -368,6 +382,7 @@ async def list_my_groups(
                 "name": group.name,
                 "description": group.description,
                 "added_at": added_at.isoformat() if added_at else None,
+                "members": members_by_group.get(group.id, []),
             }
             for group, added_at in rows
         ]

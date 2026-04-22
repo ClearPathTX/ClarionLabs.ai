@@ -414,6 +414,7 @@ export interface MyUserGroup {
   name: string
   description: string | null
   added_at: string | null
+  members: UserGroupMember[]
 }
 
 // =============================================================================

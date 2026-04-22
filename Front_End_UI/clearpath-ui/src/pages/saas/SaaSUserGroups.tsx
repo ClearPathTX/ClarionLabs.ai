@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { UserCog, Plus, Trash2, UserPlus, X, Edit2, Check } from 'lucide-react'
 import { saasApi } from '../../services/saasApi'
-import type { UserGroup, UserGroupMember } from '../../services/saasApi'
+import type { UserGroup, UserGroupMember, MyUserGroup } from '../../services/saasApi'
 
 interface OrgMember {
   id: string
@@ -420,6 +420,101 @@ export const UserGroupsPanel = () => {
           )}
         </div>
       </div>
+    </div>
+  )
+}
+
+/**
+ * Read-only view of the current user's groups and their members.
+ * Visible to any authenticated org member (non-admins included).
+ */
+export const MyGroupsPanel = () => {
+  const [groups, setGroups] = useState<MyUserGroup[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      try {
+        const data = await saasApi.getMyUserGroups()
+        if (!cancelled) setGroups(data.groups)
+      } catch (err: any) {
+        if (!cancelled) setError(err.message || 'Failed to load your groups')
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    })()
+    return () => { cancelled = true }
+  }, [])
+
+  return (
+    <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+      <div className="flex items-center gap-3 mb-5">
+        <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20">
+          <UserCog className="w-5 h-5 text-white" />
+        </div>
+        <div>
+          <h3 className="text-lg font-semibold text-white">My Groups</h3>
+          <p className="text-xs text-gray-400">
+            User groups you belong to in this organization. Admins manage groups in the Admin Console.
+          </p>
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="flex items-center justify-center py-12">
+          <div className="w-8 h-8 border-4 border-cyan-500 border-t-transparent rounded-full animate-spin" />
+        </div>
+      ) : error ? (
+        <div className="text-sm text-red-400 py-8 text-center">{error}</div>
+      ) : groups.length === 0 ? (
+        <div className="text-sm text-gray-400 py-8 text-center">
+          You're not a member of any user groups yet.
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {groups.map((g) => (
+            <div key={g.id} className="rounded-xl bg-navy-900/40 border border-navy-700/30 overflow-hidden">
+              <div className="flex items-center gap-4 px-4 py-3">
+                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500/20 to-blue-600/20 flex items-center justify-center">
+                  <UserCog className="w-5 h-5 text-cyan-400" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm font-semibold text-white truncate">{g.name}</div>
+                  {g.description && (
+                    <div className="text-xs text-gray-400 truncate">{g.description}</div>
+                  )}
+                </div>
+                <div className="text-xs text-gray-500 shrink-0 text-right">
+                  {g.added_at && <div>Added {new Date(g.added_at).toLocaleDateString()}</div>}
+                  <div>{g.members.length} {g.members.length === 1 ? 'member' : 'members'}</div>
+                </div>
+              </div>
+              {g.members.length > 0 && (
+                <div className="border-t border-navy-700/30 bg-navy-950/30 px-4 py-3">
+                  <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-2">Members</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2">
+                    {g.members.map((m) => (
+                      <div key={m.id} className="flex items-center gap-2 min-w-0">
+                        <div className="w-7 h-7 rounded-full bg-gradient-to-br from-cyan-500/30 to-blue-600/30 flex items-center justify-center text-xs font-semibold text-cyan-300 shrink-0">
+                          {(m.full_name || m.email || '?').trim().charAt(0).toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-sm text-white truncate">{m.full_name || m.email || 'Unknown user'}</div>
+                          {m.full_name && m.email && (
+                            <div className="text-xs text-gray-500 truncate">{m.email}</div>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
