@@ -26,7 +26,7 @@ from app.models.sqlalchemy_models import (
     User,
 )
 from app.services.org_resolver import CLEARPATH_ORG_ID
-from app.workers.ctm_forward_tasks import build_ctm_formreactor_payload
+from app.workers.ctm_forward_tasks import build_ctm_formreactor_payload, _ctm_response_ok
 from app.workers.ctm_form_reactors_sync_tasks import sync_ctm_form_reactors
 from app.workers.meta_forms_discovery_tasks import (
     META_GRAPH_API_URL,
@@ -436,13 +436,13 @@ async def test_meta_form_forwarding(
             error=str(e),
         )
 
-    ok = 200 <= response.status_code < 300
+    ok, error_msg = _ctm_response_ok(response.status_code, response.text or "")
     return TestResponse(
         ok=ok,
         status_code=response.status_code,
         request_payload=payload,
         response_body=response.text[:2000],
-        error=None if ok else f"HTTP {response.status_code}",
+        error=None if ok else (error_msg or f"HTTP {response.status_code}"),
     )
 
 

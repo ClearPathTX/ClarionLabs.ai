@@ -27,6 +27,19 @@ def _split_name(full_name: Optional[str]) -> Dict[str, str]:
     return {"first_name": parts[0], "last_name": " ".join(parts[1:])}
 
 
+def _format_phone_for_ctm(phone: Optional[str]) -> str:
+    """
+    Normalize a phone to the 10-digit local format CTM expects alongside
+    country_code. Drops the leading "1" if present and strips non-digits.
+    """
+    if not phone:
+        return ""
+    digits = "".join(c for c in phone if c.isdigit())
+    if len(digits) == 11 and digits.startswith("1"):
+        digits = digits[1:]
+    return digits
+
+
 def build_ctm_formreactor_payload(lead: PowerDialerLead) -> Dict[str, Any]:
     """
     Build the JSON body for a CTM FormReactor POST.
@@ -46,8 +59,11 @@ def build_ctm_formreactor_payload(lead: PowerDialerLead) -> Dict[str, Any]:
             break
 
     payload: Dict[str, Any] = {
-        "phone_number": lead.phone_number or "",
-        "country_code": "US",
+        # CTM expects digits-only 10-digit phone alongside a "+1"-style country
+        # code. "US" was rejected with "phone number is invalid" even for real
+        # numbers.
+        "phone_number": _format_phone_for_ctm(lead.phone_number),
+        "country_code": "+1",
         "caller_name": lead.full_name or "",
         "first_name": name_parts["first_name"],
         "last_name": name_parts["last_name"],
@@ -72,6 +88,33 @@ def build_ctm_formreactor_payload(lead: PowerDialerLead) -> Dict[str, Any]:
             payload[k] = v
 
     return payload
+
+
+def _ctm_response_ok(status_code: int, body_text: str) -> tuple[bool, Optional[str]]:
+    """
+    Interpret a CTM FormReactor response.
+
+    CTM returns HTTP 200 even when it rejects the submission — the real signal
+    is in the JSON body's `status` field (e.g. {"status":"error","text":"..."}).
+    Returns (ok, error_msg). error_msg is None on success.
+    """
+    if status_code < 200 or status_code >= 300:
+        return False, f"HTTP {status_code}: {body_text[:500]}"
+    try:
+        import json as _json
+        parsed = _json.loads(body_text) if body_text else {}
+    except Exception:
+        # If CTM returns a non-JSON 2xx, accept it rather than failing loudly.
+        return True, None
+    if isinstance(parsed, dict):
+        status = str(parsed.get("status", "")).lower()
+        if status in ("success", "ok", "accepted"):
+            return True, None
+        if status and status != "success":
+            reason = parsed.get("text") or parsed.get("message") or parsed.get("error") or body_text[:500]
+            return False, f"CTM rejected: {reason}"
+    # No recognizable status field — treat 2xx as success.
+    return True, None
 
 
 def _record_forward_result(
@@ -147,7 +190,7 @@ def forward_lead_to_ctm(self, lead_id: int) -> dict:
                     headers={"Content-Type": "application/json"},
                 )
             status_code = response.status_code
-            ok = 200 <= response.status_code < 300
+            ok, error_msg = _ctm_response_ok(status_code, response.text or "")
             if ok:
                 _record_forward_result(form_row, True, status_code, None)
                 db.commit()
@@ -156,16 +199,16 @@ def forward_lead_to_ctm(self, lead_id: int) -> dict:
                 )
                 return {"status": "forwarded", "status_code": status_code}
 
-            error_text = f"HTTP {status_code}: {response.text[:500]}"
-            _record_forward_result(form_row, False, status_code, error_text)
+            # Failure — either non-2xx OR CTM returned {"status":"error"} in body.
+            _record_forward_result(form_row, False, status_code, error_msg or response.text[:500])
             db.commit()
             logger.warning(
-                f"[ctm-forward] non-2xx lead={lead_id} form={lead.form_id} "
+                f"[ctm-forward] rejected lead={lead_id} form={lead.form_id} "
                 f"status={status_code} body={response.text[:300]}"
             )
             # Raise so Celery autoretry triggers — transient 5xx will recover,
-            # persistent 4xx will exhaust retries and stop.
-            raise RuntimeError(error_text)
+            # persistent validation errors will exhaust retries and stop.
+            raise RuntimeError(error_msg or f"HTTP {status_code}: {response.text[:500]}")
 
         except httpx.HTTPError as http_err:
             _record_forward_result(form_row, False, status_code, f"network: {http_err}")
