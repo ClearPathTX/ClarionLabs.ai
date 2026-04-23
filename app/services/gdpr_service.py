@@ -17,7 +17,7 @@ from app.models.sqlalchemy_models import (
     User, OrganizationMember, Organization, Conversation, Message,
     Notification, CampaignAlert, UserEmailPreference, Task,
     FacilityService, ProspectorFolder, ProspectorCustomColumn,
-    ProspectorSearch, DirectMessage, AuditLog,
+    ProspectorSearch, DirectMessage, AuditLog, UserPreferences,
 )
 
 
@@ -178,6 +178,29 @@ def export_user_data(db: Session, user: User) -> dict:
                    .filter(AuditLog.user_id == user.id).all()
     ]
 
+    # User preferences (one row per user, may not exist yet for users who never
+    # touched the Preferences tab)
+    user_preferences = None
+    pref_row = db.query(
+        UserPreferences.locale, UserPreferences.reduced_motion,
+        UserPreferences.default_date_range, UserPreferences.auto_refresh,
+        UserPreferences.export_format, UserPreferences.digest_frequency,
+        UserPreferences.quiet_hours, UserPreferences.muted_notification_types,
+        UserPreferences.updated_at,
+    ).filter(UserPreferences.user_id == user.id).first()
+    if pref_row is not None:
+        user_preferences = {
+            "locale": pref_row.locale,
+            "reduced_motion": pref_row.reduced_motion,
+            "default_date_range": pref_row.default_date_range,
+            "auto_refresh": pref_row.auto_refresh,
+            "export_format": pref_row.export_format,
+            "digest_frequency": pref_row.digest_frequency,
+            "quiet_hours": pref_row.quiet_hours,
+            "muted_notification_types": pref_row.muted_notification_types,
+            "updated_at": _dt(pref_row.updated_at),
+        }
+
     return {
         "export_generated_at": datetime.utcnow().isoformat(),
         "profile": profile,
@@ -186,6 +209,7 @@ def export_user_data(db: Session, user: User) -> dict:
         "notifications": notifications,
         "campaign_alerts": alerts,
         "email_preferences": prefs,
+        "user_preferences": user_preferences,
         "tasks": tasks,
         "facility_services": services,
         "prospector_folders": folders,

@@ -20,6 +20,7 @@ import { DataExportButton } from '../components/settings/DataExportButton'
 import { TimezoneSelect } from '../components/settings/TimezoneSelect'
 import { EmailVerificationBanner } from '../components/EmailVerificationBanner'
 import { DEFAULT_TIMEZONE } from '../constants/timezones'
+import { usePreferences } from '../hooks/usePreferences'
 
 type TabType = 'account' | 'facility' | 'preferences' | 'notifications' | 'emails' | 'alerts' | 'usage' | 'lead-transfer'
 
@@ -89,16 +90,10 @@ export const Settings = () => {
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
 
-  // Preferences State
-  const [defaultDateRange, setDefaultDateRange] = useState(
-    localStorage.getItem('defaultDateRange') || '30'
-  )
-  const [autoRefresh, setAutoRefresh] = useState(
-    localStorage.getItem('autoRefresh') === 'true'
-  )
-  const [exportFormat, setExportFormat] = useState(
-    localStorage.getItem('exportFormat') || 'csv'
-  )
+  // Preferences are now server-synced via usePreferences (Phase 2).
+  // localStorage is no longer the source of truth — opening this page from a
+  // different browser will load the user's saved values.
+  const { prefs: userPrefs, update: updatePrefs } = usePreferences()
 
   // Email Management State
   const [emailPreferences, setEmailPreferences] = useState<EmailPreference[]>([])
@@ -556,16 +551,7 @@ export const Settings = () => {
     }
   }
 
-  const handleSavePreferences = () => {
-    clearMessages()
-
-    localStorage.setItem('defaultDateRange', defaultDateRange)
-    localStorage.setItem('autoRefresh', String(autoRefresh))
-    localStorage.setItem('exportFormat', exportFormat)
-
-    setSuccessMessage('Preferences saved successfully!')
-    setTimeout(() => setSuccessMessage(null), 3000)
-  }
+  // Preferences auto-save via usePreferences.update() — no separate handler needed.
 
   const handleAddEmail = async () => {
     clearMessages()
@@ -1292,7 +1278,10 @@ export const Settings = () => {
                     <label className="block text-sm font-medium text-gray-300 mb-2">
                       Default Date Range
                     </label>
-                    <Select value={defaultDateRange} onValueChange={setDefaultDateRange}>
+                    <Select
+                      value={userPrefs?.default_date_range ?? '30'}
+                      onValueChange={(v) => updatePrefs({ default_date_range: v })}
+                    >
                       <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
                         <SelectValue placeholder="Select date range" />
                       </SelectTrigger>
@@ -1309,7 +1298,10 @@ export const Settings = () => {
                     <label className="block text-sm font-medium text-gray-300 mb-2">
                       Export Format
                     </label>
-                    <Select value={exportFormat} onValueChange={setExportFormat}>
+                    <Select
+                      value={userPrefs?.export_format ?? 'csv'}
+                      onValueChange={(v) => updatePrefs({ export_format: v })}
+                    >
                       <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
                         <SelectValue placeholder="Select format" />
                       </SelectTrigger>
@@ -1321,6 +1313,21 @@ export const Settings = () => {
                     </Select>
                   </div>
 
+                  <div>
+                    <label className="block text-sm font-medium text-gray-300 mb-2">
+                      Language
+                    </label>
+                    <Select value={userPrefs?.locale ?? 'en-US'} disabled>
+                      <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="en-US">English (United States)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <p className="text-xs text-gray-500 mt-2">More languages coming soon.</p>
+                  </div>
+
                   <div className="flex items-center justify-between p-4 bg-white/5 rounded-2xl">
                     <div>
                       <div className="text-sm font-medium text-white">Auto-refresh Data</div>
@@ -1329,21 +1336,31 @@ export const Settings = () => {
                     <label className="relative inline-flex items-center cursor-pointer">
                       <input
                         type="checkbox"
-                        checked={autoRefresh}
-                        onChange={(e) => setAutoRefresh(e.target.checked)}
-                        className="sr-only peer"
+                        checked={userPrefs?.auto_refresh ?? false}
+                        onChange={(e) => updatePrefs({ auto_refresh: e.target.checked })}
+                          className="sr-only peer"
                       />
                       <div className="w-11 h-6 bg-gray-700 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-primary-500 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-500"></div>
                     </label>
                   </div>
 
-                  <Button
-                    onClick={handleSavePreferences}
-                    className="w-full sm:w-auto"
-                  >
-                    <Save className="w-4 h-4 mr-2" />
-                    Save Preferences
-                  </Button>
+                  <div className="flex items-center justify-between p-4 bg-white/5 rounded-2xl">
+                    <div>
+                      <div className="text-sm font-medium text-white">Reduce motion</div>
+                      <div className="text-xs text-gray-400">Minimize animations and transitions app-wide</div>
+                    </div>
+                    <label className="relative inline-flex items-center cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={userPrefs?.reduced_motion ?? false}
+                        onChange={(e) => updatePrefs({ reduced_motion: e.target.checked })}
+                          className="sr-only peer"
+                      />
+                      <div className="w-11 h-6 bg-gray-700 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-primary-500 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-500"></div>
+                    </label>
+                  </div>
+
+                  <p className="text-xs text-gray-500">Preferences save automatically and follow you to other devices.</p>
                 </div>
                 </div>
               </div>
