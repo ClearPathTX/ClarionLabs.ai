@@ -333,13 +333,13 @@ async def list_ctm_form_reactors() -> List[Dict[str, Any]]:
                     break
 
                 data = response.json() if response.text else {}
-                # CTM often returns the list under a keyed container;
-                # accept several shapes defensively.
+                # CTM returns the list under "forms" on form_reactors.json;
+                # accept several shapes defensively for forward compat.
                 batch: List[Dict[str, Any]] = []
                 if isinstance(data, list):
                     batch = data
                 elif isinstance(data, dict):
-                    for key in ("form_reactors", "formreactors", "data", "results"):
+                    for key in ("forms", "form_reactors", "formreactors", "data", "results"):
                         value = data.get(key)
                         if isinstance(value, list):
                             batch = value
@@ -347,18 +347,25 @@ async def list_ctm_form_reactors() -> List[Dict[str, Any]]:
 
                 results.extend(batch)
 
-                # Pagination — several CTM endpoints expose different shapes
-                next_url: Optional[str] = None
+                # Pagination — CTM returns next_page as an absolute path like
+                # "/api/v1/accounts/{id}/form_reactors?page=2&...".  Some other
+                # CTM endpoints expose full URLs or a nested paging object.
+                next_raw: Optional[str] = None
                 if isinstance(data, dict):
                     paging = data.get("paging") or {}
-                    next_url = (
+                    next_raw = (
                         paging.get("next_page")
                         or data.get("next_page_url")
                         or data.get("next_page")
                     )
 
-                if next_url and isinstance(next_url, str) and next_url.startswith("http"):
-                    url = next_url
+                if isinstance(next_raw, str) and next_raw:
+                    if next_raw.startswith("http"):
+                        url = next_raw
+                    elif next_raw.startswith("/"):
+                        url = f"{settings.CTM_API_BASE_URL}{next_raw}"
+                    else:
+                        url = None
                     params = None
                 else:
                     url = None
