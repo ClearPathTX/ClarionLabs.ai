@@ -275,7 +275,14 @@ async def get_form_ads(
     current_user: User = Depends(get_current_clearpath_admin),
     db: Session = Depends(get_db),
 ):
-    """Live Meta Graph lookup of ads currently attached to this form."""
+    """
+    Return the list of ads observed for this form.
+
+    Meta's LeadgenForm node doesn't expose an `ads` edge, so there's no
+    cheap live lookup. Instead we surface `linked_ads` — the rolling list
+    of ads accumulated from inbound leads as they arrive — ordered by
+    most recently seen.
+    """
     form = (
         db.query(MetaLeadForm)
         .filter(
@@ -287,45 +294,16 @@ async def get_form_ads(
     if not form:
         raise HTTPException(status_code=404, detail="Meta form not found")
 
-    token = _page_token_for_form(db, form)
-    if not token:
-        raise HTTPException(
-            status_code=400,
-            detail="No Meta page token available for this form",
-        )
-
-    url = f"{META_GRAPH_API_URL}/{form_id}"
-    params = {
-        "fields": "ads{id,name,adset{id,name},campaign{id,name}}",
-        "access_token": token,
-    }
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            response = await client.get(url, params=params)
-    except httpx.HTTPError as e:
-        raise HTTPException(status_code=502, detail=f"Meta API error: {e}")
-
-    if response.status_code != 200:
-        raise HTTPException(
-            status_code=502,
-            detail=f"Meta API {response.status_code}: {response.text[:300]}",
-        )
-
-    data = response.json()
-    ads_raw = (data.get("ads") or {}).get("data") or []
-
     ads: List[Dict[str, Any]] = []
-    for ad in ads_raw:
-        adset = ad.get("adset") or {}
-        campaign = ad.get("campaign") or {}
+    for entry in form.linked_ads or []:
         ads.append(
             {
-                "ad_id": ad.get("id"),
-                "ad_name": ad.get("name"),
-                "adset_id": adset.get("id"),
-                "adset_name": adset.get("name"),
-                "campaign_id": campaign.get("id"),
-                "campaign_name": campaign.get("name"),
+                "ad_id": entry.get("ad_id"),
+                "ad_name": entry.get("ad_name"),
+                "adset_id": None,
+                "adset_name": None,
+                "campaign_id": None,
+                "campaign_name": entry.get("campaign_name"),
             }
         )
 

@@ -12,7 +12,7 @@ import {
 } from 'lucide-react'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
-import { metaFormsApi, type MetaForm, type LinkedAd } from '../services/metaFormsApi'
+import { metaFormsApi, type MetaForm } from '../services/metaFormsApi'
 
 interface TestState {
   formId: string
@@ -455,46 +455,28 @@ export const MetaFormsSettings = ({
                   {isExpanded && (
                     <div className="mt-2 rounded-xl bg-navy-800/40 p-3 text-xs">
                       {adsState?.loading ? (
-                        <p className="text-gray-400">Loading ads from Meta…</p>
+                        <p className="text-gray-400">Loading ads…</p>
                       ) : adsState?.error ? (
                         <p className="text-red-400">{adsState.error}</p>
+                      ) : (adsState?.ads.length ?? 0) === 0 ? (
+                        <p className="text-gray-500">
+                          No ads observed yet. Ads are recorded as leads arrive for this form.
+                        </p>
                       ) : (
                         <>
                           <p className="text-gray-400 mb-2">
-                            Live from Meta ({adsState?.ads.length ?? 0})
+                            Observed from incoming leads ({adsState!.ads.length})
                           </p>
-                          {(adsState?.ads.length ?? 0) === 0 ? (
-                            <p className="text-gray-500">No ads currently attached in Meta.</p>
-                          ) : (
-                            <ul className="space-y-1">
-                              {adsState!.ads.map((ad) => (
-                                <li key={ad.ad_id || Math.random()} className="text-gray-300">
-                                  <span className="text-white">{ad.ad_name || '(unnamed)'}</span>
-                                  {ad.campaign_name && (
-                                    <span className="text-gray-500"> · {ad.campaign_name}</span>
-                                  )}
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                          {form.linked_ads && form.linked_ads.length > 0 && (
-                            <>
-                              <p className="text-gray-400 mt-3 mb-1">Observed from incoming leads</p>
-                              <ul className="space-y-1">
-                                {form.linked_ads.map((ad: LinkedAd, i) => (
-                                  <li key={`${ad.ad_id}-${i}`} className="text-gray-300">
-                                    <span className="text-white">{ad.ad_name || ad.ad_id || '(unnamed)'}</span>
-                                    {ad.campaign_name && (
-                                      <span className="text-gray-500"> · {ad.campaign_name}</span>
-                                    )}
-                                    {ad.last_seen_at && (
-                                      <span className="text-gray-500"> · last {formatTimestamp(ad.last_seen_at)}</span>
-                                    )}
-                                  </li>
-                                ))}
-                              </ul>
-                            </>
-                          )}
+                          <ul className="space-y-1">
+                            {adsState!.ads.map((ad, i) => (
+                              <li key={`${ad.ad_id}-${i}`} className="text-gray-300">
+                                <span className="text-white">{ad.ad_name || ad.ad_id || '(unnamed)'}</span>
+                                {ad.campaign_name && (
+                                  <span className="text-gray-500"> · {ad.campaign_name}</span>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
                         </>
                       )}
                     </div>
