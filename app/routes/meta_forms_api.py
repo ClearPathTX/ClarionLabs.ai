@@ -5,6 +5,7 @@ Drives the internal settings page where admins attach a CallTrackingMetrics
 FormReactor URL to each Meta lead form — replacing the legacy Zapier
 email-to-CTM automation. Every endpoint is gated by get_current_clearpath_admin.
 """
+import os
 import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -29,6 +30,11 @@ from app.workers.meta_forms_discovery_tasks import (
     META_GRAPH_API_URL,
     discover_meta_lead_forms,
 )
+
+
+def _system_meta_token() -> Optional[str]:
+    token = os.getenv("META_ACCESS_TOKEN", "")
+    return token or None
 
 
 router = APIRouter(prefix="/meta-forms", tags=["Meta Forms Settings"])
@@ -137,7 +143,9 @@ def _page_token_for_form(db: Session, form: MetaLeadForm) -> Optional[str]:
     if form.page_id_ref:
         page = db.query(OrganizationMetaPage).filter(OrganizationMetaPage.id == form.page_id_ref).first()
         if page:
-            return page.get_page_access_token()
+            tok = page.get_page_access_token()
+            if tok:
+                return tok
     if form.page_id:
         page = (
             db.query(OrganizationMetaPage)
@@ -148,7 +156,12 @@ def _page_token_for_form(db: Session, form: MetaLeadForm) -> Optional[str]:
             .first()
         )
         if page:
-            return page.get_page_access_token()
+            tok = page.get_page_access_token()
+            if tok:
+                return tok
+    # Fallback to system user token (ClearPath org uses META_ACCESS_TOKEN directly).
+    if form.organization_id == CLEARPATH_ORG_ID:
+        return _system_meta_token()
     return None
 
 
