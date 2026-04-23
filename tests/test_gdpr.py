@@ -442,3 +442,98 @@ def test_cancel_deletion_when_not_pending(mock_audit, db_session, seed_data):
     assert resp.status_code == 400
     assert "no pending" in resp.json()["detail"].lower()
     app.dependency_overrides.clear()
+
+
+# =========================================================================
+# Test 11: GET /auth/me exposes timezone, is_email_verified, deletion fields
+# =========================================================================
+def test_get_me_includes_extended_fields(db_session, seed_data):
+    """UserResponse should expose timezone, is_email_verified, and deletion fields."""
+    user = seed_data["user"]
+    user.timezone = "America/Chicago"
+    user.is_email_verified = False
+    user.deletion_status = "pending"
+    user.deletion_scheduled_for = datetime.utcnow() + timedelta(days=15)
+    db_session.commit()
+
+    client = _make_client(db_session, user)
+    resp = client.get("/auth/me")
+    assert resp.status_code == 200
+
+    body = resp.json()
+    assert body["timezone"] == "America/Chicago"
+    assert body["is_email_verified"] is False
+    assert body["deletion_status"] == "pending"
+    assert body["deletion_scheduled_for"] is not None
+    app.dependency_overrides.clear()
+
+
+# =========================================================================
+# Test 12: PATCH /auth/me persists timezone for valid IANA value
+# =========================================================================
+@patch("app.services.audit_service.log_audit")
+def test_patch_me_updates_timezone(mock_audit, db_session, seed_data):
+    user = seed_data["user"]
+    assert user.timezone == "America/New_York"  # default
+
+    client = _make_client(db_session, user)
+    resp = client.patch("/auth/me", json={"timezone": "America/Los_Angeles"})
+    assert resp.status_code == 200
+    assert resp.json()["timezone"] == "America/Los_Angeles"
+
+    db_session.refresh(user)
+    assert user.timezone == "America/Los_Angeles"
+    app.dependency_overrides.clear()
+
+
+# =========================================================================
+# Test 13: PATCH /auth/me rejects unknown timezone with 422
+# =========================================================================
+def test_patch_me_rejects_invalid_timezone(db_session, seed_data):
+    user = seed_data["user"]
+    client = _make_client(db_session, user)
+    resp = client.patch("/auth/me", json={"timezone": "Mars/Olympus_Mons"})
+    assert resp.status_code == 422
+
+    db_session.refresh(user)
+    # Value should not have changed
+    assert user.timezone == "America/New_York"
+    app.dependency_overrides.clear()
+
+
+# =========================================================================
+# Test 14: PATCH /auth/me still accepts full_name (regression)
+# =========================================================================
+@patch("app.services.audit_service.log_audit")
+def test_patch_me_updates_full_name(mock_audit, db_session, seed_data):
+    user = seed_data["user"]
+    client = _make_client(db_session, user)
+    resp = client.patch("/auth/me", json={"full_name": "Renamed User"})
+    assert resp.status_code == 200
+    assert resp.json()["full_name"] == "Renamed User"
+
+    db_session.refresh(user)
+    assert user.full_name == "Renamed User"
+    app.dependency_overrides.clear()
+
+
+# =========================================================================
+# Test 15: PATCH /auth/me accepts both fields together
+# =========================================================================
+@patch("app.services.audit_service.log_audit")
+def test_patch_me_updates_both_fields(mock_audit, db_session, seed_data):
+    user = seed_data["user"]
+    client = _make_client(db_session, user)
+    resp = client.patch("/auth/me", json={
+        "full_name": "Combined Update",
+        "timezone": "Pacific/Honolulu",
+    })
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["full_name"] == "Combined Update"
+    assert body["timezone"] == "Pacific/Honolulu"
+
+    db_session.refresh(user)
+    assert user.full_name == "Combined Update"
+    assert user.timezone == "Pacific/Honolulu"
+    app.dependency_overrides.clear()

@@ -36,6 +36,10 @@ export interface User {
   company_name?: string
   subscription_tier?: string
   subscription_status?: string
+  is_email_verified?: boolean
+  timezone?: string
+  deletion_status?: 'pending' | 'cancelled' | 'completed' | 'anonymized' | null
+  deletion_scheduled_for?: string | null
 }
 
 class AuthApiService {
@@ -277,9 +281,9 @@ class AuthApiService {
   }
 
   /**
-   * Update user profile
+   * Update user profile (partial: full_name and/or timezone)
    */
-  async updateProfile(fullName: string): Promise<User> {
+  async updateProfile(updates: { full_name?: string; timezone?: string }): Promise<User> {
     const token = this.getToken()
     if (!token) {
       throw new Error('Not authenticated')
@@ -291,9 +295,7 @@ class AuthApiService {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${token}`,
       },
-      body: JSON.stringify({
-        full_name: fullName,
-      }),
+      body: JSON.stringify(updates),
     })
 
     if (!response.ok) {

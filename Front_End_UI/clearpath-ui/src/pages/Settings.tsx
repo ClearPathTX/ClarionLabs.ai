@@ -16,6 +16,10 @@ import notificationApi, { type EmailPreference, type CampaignAlert, type Campaig
 import * as tokenUsageApi from '../services/tokenUsageApi'
 import type { TokenUsageSummary, EndpointUsage, DailyUsage } from '../services/tokenUsageApi'
 import { API_URL } from '../config'
+import { DataExportButton } from '../components/settings/DataExportButton'
+import { TimezoneSelect } from '../components/settings/TimezoneSelect'
+import { EmailVerificationBanner } from '../components/EmailVerificationBanner'
+import { DEFAULT_TIMEZONE } from '../constants/timezones'
 
 type TabType = 'account' | 'facility' | 'preferences' | 'notifications' | 'emails' | 'alerts' | 'usage' | 'lead-transfer'
 
@@ -79,6 +83,8 @@ export const Settings = () => {
   const user = authApi.getUser()
   const [fullName, setFullName] = useState(user?.full_name || '')
   const [email, setEmail] = useState(user?.email || '')
+  const [isEmailVerified, setIsEmailVerified] = useState<boolean | undefined>(user?.is_email_verified)
+  const [userTimezone, setUserTimezone] = useState<string>(user?.timezone || DEFAULT_TIMEZONE)
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -151,6 +157,23 @@ export const Settings = () => {
   const [editingTransferOrgId, setEditingTransferOrgId] = useState<string | null>(null)
   const [editingTransferSources, setEditingTransferSources] = useState<string[]>([])
   const [triggeringOrgId, setTriggeringOrgId] = useState<string | null>(null)
+
+  // Refresh user fields that aren't in the cached login payload
+  // (is_email_verified, timezone, deletion_status). This is best-effort —
+  // failures keep the cached values from authApi.getUser().
+  useEffect(() => {
+    let cancelled = false
+    authApi.getCurrentUser().then((fresh) => {
+      if (cancelled) return
+      if (fresh.full_name !== undefined && fullName === '') setFullName(fresh.full_name || '')
+      if (fresh.email && email === '') setEmail(fresh.email)
+      setIsEmailVerified(fresh.is_email_verified)
+      if (fresh.timezone) setUserTimezone(fresh.timezone)
+    }).catch(() => { /* keep cached values */ })
+    return () => { cancelled = true }
+    // Run once on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // Fetch email preferences, campaign alerts, facility settings, and token usage
   useEffect(() => {
@@ -489,7 +512,7 @@ export const Settings = () => {
 
     setIsLoading(true)
     try {
-      await authApi.updateProfile(fullName)
+      await authApi.updateProfile({ full_name: fullName })
       setSuccessMessage('Profile updated successfully!')
       setTimeout(() => setSuccessMessage(null), 3000)
     } catch (error: any) {
@@ -783,6 +806,9 @@ export const Settings = () => {
             {/* Account Settings */}
             {activeTab === 'account' && (
               <>
+                {isEmailVerified === false && (
+                  <EmailVerificationBanner email={email} isVerified={isEmailVerified} />
+                )}
                 <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
                   <div className="flex items-center gap-3 mb-5">
                     <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20">
@@ -808,6 +834,11 @@ export const Settings = () => {
                     <p className="text-xs text-gray-500">
                       Email changes require contacting support
                     </p>
+                    <TimezoneSelect
+                      authMode="internal"
+                      initialTimezone={userTimezone}
+                      onChange={setUserTimezone}
+                    />
                     <Button
                       onClick={handleUpdateProfile}
                       isLoading={isLoading}
@@ -818,6 +849,8 @@ export const Settings = () => {
                     </Button>
                   </div>
                 </div>
+
+                <DataExportButton authMode="internal" />
 
                 <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
                   <div className="flex items-center gap-3 mb-5">
@@ -1243,7 +1276,8 @@ export const Settings = () => {
 
             {/* Preferences */}
             {activeTab === 'preferences' && (
-              <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+              <div className="space-y-4">
+                <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
                 <div className="flex items-center gap-3 mb-6">
                   <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-blue-500/20">
                     <Database className="w-6 h-6 text-white" />
@@ -1310,6 +1344,7 @@ export const Settings = () => {
                     <Save className="w-4 h-4 mr-2" />
                     Save Preferences
                   </Button>
+                </div>
                 </div>
               </div>
             )}

@@ -23,6 +23,10 @@ import notificationApi, { type EmailPreference, type CampaignAlert, type Campaig
 import * as tokenUsageApi from '../../services/tokenUsageApi'
 import type { TokenUsageSummary, EndpointUsage, DailyUsage } from '../../services/tokenUsageApi'
 import { API_URL } from '../../config'
+import { DataExportButton } from '../../components/settings/DataExportButton'
+import { TimezoneSelect } from '../../components/settings/TimezoneSelect'
+import { EmailVerificationBanner } from '../../components/EmailVerificationBanner'
+import { TIMEZONES, DEFAULT_TIMEZONE } from '../../constants/timezones'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -88,16 +92,6 @@ const SERVICE_OPTIONS = [
   { code: '84', label: 'Rehabilitation', category: 'General' },
 ]
 
-const TIMEZONES = [
-  { value: 'America/New_York', label: 'Eastern (ET)' },
-  { value: 'America/Chicago', label: 'Central (CT)' },
-  { value: 'America/Denver', label: 'Mountain (MT)' },
-  { value: 'America/Los_Angeles', label: 'Pacific (PT)' },
-  { value: 'America/Anchorage', label: 'Alaska (AKT)' },
-  { value: 'Pacific/Honolulu', label: 'Hawaii (HST)' },
-  { value: 'UTC', label: 'UTC' },
-]
-
 const PLAN_FEATURES = [
   'Unlimited ad accounts', 'Unlimited facilities', 'Unlimited team members',
   'All platform connections', 'Clarion AI Analyst', 'CRM & Auto Dialer',
@@ -149,6 +143,8 @@ export const SaaSUnifiedSettings = () => {
   const [firstName, setFirstName] = useState('')
   const [lastName, setLastName] = useState('')
   const [email, setEmail] = useState('')
+  const [isEmailVerified, setIsEmailVerified] = useState<boolean | undefined>(undefined)
+  const [userTimezone, setUserTimezone] = useState<string>(DEFAULT_TIMEZONE)
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -220,6 +216,8 @@ export const SaaSUnifiedSettings = () => {
       setLastName(profile.last_name || '')
       setEmail(profile.email || '')
       setUserRole(profile.role || null)
+      setIsEmailVerified(profile.is_email_verified)
+      setUserTimezone(profile.timezone || DEFAULT_TIMEZONE)
     })
   }, [])
 
@@ -640,6 +638,9 @@ export const SaaSUnifiedSettings = () => {
             {/* ═══════════════ Account ═══════════════ */}
             {activeTab === 'account' && (
               <>
+                {isEmailVerified === false && (
+                  <EmailVerificationBanner email={email} isVerified={isEmailVerified} />
+                )}
                 <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
                   <div className="flex items-center gap-3 mb-5">
                     <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20">
@@ -654,8 +655,15 @@ export const SaaSUnifiedSettings = () => {
                     </div>
                     <Input label="Email" type="email" value={email} disabled placeholder="your@email.com" />
                     <p className="text-xs text-gray-500">Email changes require contacting support</p>
+                    <TimezoneSelect
+                      authMode="saas"
+                      initialTimezone={userTimezone}
+                      onChange={setUserTimezone}
+                    />
                   </div>
                 </div>
+
+                <DataExportButton authMode="saas" />
 
                 <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
                   <div className="flex items-center gap-3 mb-5">

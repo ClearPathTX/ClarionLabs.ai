@@ -11,18 +11,15 @@ const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [theme, setTheme] = useState<Theme>(() => {
-    // Check localStorage first
-    const savedTheme = localStorage.getItem('theme') as Theme;
-    if (savedTheme) {
-      return savedTheme;
+    // Light mode is intentionally disabled until the rest of the app is
+    // themed for it (only ~2 of 266 files use Tailwind `dark:` pairing — the
+    // other ~127 hardcode navy-* colors). Force dark and overwrite any
+    // 'light' value that earlier builds may have persisted, so users who
+    // toggled light mode aren't stranded after the rollback.
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('theme', 'dark');
     }
-
-    // Check system preference
-    if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
-      return 'dark';
-    }
-
-    return 'dark'; // Default to dark
+    return 'dark';
   });
 
   useEffect(() => {
