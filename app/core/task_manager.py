@@ -38,6 +38,8 @@ celery_app = Celery(
         'app.workers.call_notes_embedding_tasks',
         'app.workers.mac_mini_polling_tasks',
         'app.workers.meta_leads_sync_tasks',
+        'app.workers.meta_forms_discovery_tasks',
+        'app.workers.ctm_forward_tasks',
         'app.workers.queue_depth_tasks',
         'app.workers.connection_health_tasks',
         'app.workers.meta_sync_health_tasks',
@@ -650,6 +652,12 @@ celery_app.conf.beat_schedule = {
         'schedule': _jitter(180.0),
         'kwargs': {'days_back': 3},
         'options': {'expires': 160}  # Expire before next run
+    },
+    # Discover Meta lead forms hourly (populates meta_lead_forms for settings UI)
+    'meta-forms-discovery': {
+        'task': 'app.workers.meta_forms_discovery_tasks.discover_meta_lead_forms',
+        'schedule': crontab(minute=17),  # Hourly at :17
+        'options': {'expires': 3000}
     },
     # =========================================================================
     # QUEUE DEPTH MONITORING (CloudWatch custom metric for auto-scaling)
