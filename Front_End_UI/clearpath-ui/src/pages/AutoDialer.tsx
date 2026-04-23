@@ -760,6 +760,14 @@ export const AutoDialer = () => {
   const wsReconnectAttempts = useRef(0)
   const wsIntentionalClose = useRef(false)
   const wsReconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Watchdog: last time we received ANY message (including server heartbeats).
+  // If this goes stale, the socket is zombied and we force a reconnect — the
+  // browser's onclose does not fire reliably when a connection dies silently
+  // (corporate firewall, ALB idle timeout, NAT timeout), which is what caused
+  // reps on long sessions to stop receiving call_transferred events and miss
+  // the claim modal. Server heartbeats every 30s, so 45s without any message
+  // is the zombie threshold.
+  const lastWsMessageAtRef = useRef<number>(Date.now())
   const isTabVisibleRef = useRef(!document.hidden)
 
   // Admin Tab State (rep_admin only)
@@ -821,6 +829,14 @@ export const AutoDialer = () => {
   const [decisionSubmitted, setDecisionSubmitted] = useState(false)
   const [lastDecisionType, setLastDecisionType] = useState<'claim' | 'keep_in_dialer' | null>(null)
   const [disconnectReason, setDisconnectReason] = useState<string | null>(null)
+  // Ref mirror of claimModalData so long-lived WebSocket handlers can read
+  // the current value without being subject to stale-closure bugs (the
+  // ws.onmessage handler is set up once at mount and would otherwise read
+  // whatever claimModalData was at that time — always null).
+  const claimModalDataRef = useRef<ClaimModalData | null>(null)
+  useEffect(() => {
+    claimModalDataRef.current = claimModalData
+  }, [claimModalData])
 
   // Stall detection — tracks if dialer stopped unexpectedly
   const [dialerStalled, setDialerStalled] = useState(false)
@@ -2075,9 +2091,13 @@ export const AutoDialer = () => {
       ws.onopen = () => {
         console.log('Rep WebSocket connected for call notifications')
         wsReconnectAttempts.current = 0
+        lastWsMessageAtRef.current = Date.now()
       }
 
       ws.onmessage = (event) => {
+        // Reset the watchdog on EVERY message (including heartbeats) so a
+        // healthy socket never trips the zombie check.
+        lastWsMessageAtRef.current = Date.now()
         const data = JSON.parse(event.data)
 
         if (data.type === 'call_transferred') {
@@ -2148,8 +2168,11 @@ export const AutoDialer = () => {
           console.log('Call ended notification:', data)
           // Remove from activeCalls immediately
           setActiveCalls(prev => prev.filter(c => c.call_sid !== data.call_sid))
-          // If this is the call in the claim modal, mark it as ended
-          if (claimModalData && claimModalData.call_sid === data.call_sid) {
+          // If this is the call in the claim modal, mark it as ended.
+          // Read from ref (not closure) — this handler is set up once at mount
+          // so closure-captured state is stale after the first call.
+          const currentModal = claimModalDataRef.current
+          if (currentModal && currentModal.call_sid === data.call_sid) {
             setIsCallActive(false)
             // Show disconnect reason banner if provided
             if (data.reason) {
@@ -2236,7 +2259,31 @@ export const AutoDialer = () => {
   // covers redial, test calls, and any future ad-hoc dial paths.
   useEffect(() => {
     connectRepWebSocket()
+
+    // Zombie-socket watchdog. Server sends a heartbeat every 30s, so any
+    // gap longer than ~45s means the connection is silently dead (onclose
+    // does not always fire on zombie TCP connections). Force-close the
+    // socket to trigger our reconnect path — the onclose handler handles
+    // the backoff from there.
+    const WATCHDOG_INTERVAL_MS = 15_000
+    const ZOMBIE_THRESHOLD_MS = 45_000
+    const watchdog = setInterval(() => {
+      const ws = repWsRef.current
+      if (!ws || ws.readyState !== WebSocket.OPEN) return
+      const gapMs = Date.now() - lastWsMessageAtRef.current
+      if (gapMs > ZOMBIE_THRESHOLD_MS) {
+        console.warn(
+          `[RepWS] Watchdog: no message in ${gapMs}ms — forcing reconnect`
+        )
+        // Close the zombie — our onclose handler will reconnect with backoff.
+        // Do NOT null repWsRef here; the onclose stale-socket guard uses
+        // identity comparison to tell the new and old sockets apart.
+        try { ws.close() } catch (_) { /* already closed */ }
+      }
+    }, WATCHDOG_INTERVAL_MS)
+
     return () => {
+      clearInterval(watchdog)
       disconnectRepWebSocket()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
