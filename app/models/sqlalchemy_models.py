@@ -5233,6 +5233,15 @@ class MetaLeadForm(Base):
 
     # CTM forwarding config
     ctm_receiver_url = Column(Text, nullable=True)
+    # Optional FK to a cached CTM FormReactor. When set, ctm_receiver_url is
+    # mirrored from the reactor's receiver_url (and kept in sync on cascade).
+    # Nulled out when an admin overrides the URL manually per-form.
+    ctm_form_reactor_id = Column(
+        String(36),
+        ForeignKey("ctm_form_reactors.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     forwarding_enabled = Column(Boolean, default=False, nullable=False)
 
     # Forwarding health
@@ -5255,6 +5264,56 @@ class MetaLeadForm(Base):
 
     def __repr__(self):
         return f"<MetaLeadForm(org={self.organization_id}, form_id={self.form_id}, enabled={self.forwarding_enabled})>"
+
+
+# =============================================================================
+# CTM FORM REACTORS (cache of CallTrackingMetrics FormReactor endpoints)
+# =============================================================================
+
+class CtmFormReactor(Base):
+    """
+    One row per (organization, CTM FormReactor). Synced daily from CTM's
+    /api/v1/accounts/{account_id}/form_reactors.json endpoint. Holds the full
+    receiver URL (with the per-reactor ?key=... query param) so many Meta forms
+    can be mapped to one reactor and share the same destination.
+
+    A CTM key rotation is handled by re-syncing + cascading the new URL to every
+    MetaLeadForm linked via ctm_form_reactor_id.
+    """
+    __tablename__ = "ctm_form_reactors"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(
+        String(36),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    # CTM identifiers
+    ctm_reactor_id = Column(String(255), nullable=False)  # e.g. FRT472ABB...
+    name = Column(String(500), nullable=True)
+    tracking_source = Column(String(255), nullable=True)
+
+    # Full POST URL including ?key=...  — the source of truth for forwarding
+    receiver_url = Column(Text, nullable=True)
+
+    # False once CTM stops returning it; we keep the row so linked meta forms
+    # don't lose their FK.
+    is_active = Column(Boolean, default=True, nullable=False)
+
+    first_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_synced_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'ctm_reactor_id', name='uq_ctm_form_reactor_org_id'),
+        Index('ix_ctm_form_reactors_org_active', 'organization_id', 'is_active'),
+    )
+
+    def __repr__(self):
+        return f"<CtmFormReactor(org={self.organization_id}, ctm_reactor_id={self.ctm_reactor_id}, active={self.is_active})>"
 
 
 class GoodCallChunk(Base):

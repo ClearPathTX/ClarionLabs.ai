@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from app.core.security import get_current_clearpath_admin
 from app.db.session import SessionLocal, get_db
 from app.models.sqlalchemy_models import (
+    CtmFormReactor,
     MetaLeadForm,
     OrganizationMetaPage,
     PowerDialerLead,
@@ -26,6 +27,7 @@ from app.models.sqlalchemy_models import (
 )
 from app.services.org_resolver import CLEARPATH_ORG_ID
 from app.workers.ctm_forward_tasks import build_ctm_formreactor_payload
+from app.workers.ctm_form_reactors_sync_tasks import sync_ctm_form_reactors
 from app.workers.meta_forms_discovery_tasks import (
     META_GRAPH_API_URL,
     discover_meta_lead_forms,
@@ -41,7 +43,8 @@ router = APIRouter(prefix="/meta-forms", tags=["Meta Forms Settings"])
 
 
 _CTM_URL_PATTERN = re.compile(
-    r"^https://api\.calltrackingmetrics\.com/api/v1/formreactor/[A-Za-z0-9_-]+(?:\.json)?/?$"
+    r"^https://api\.calltrackingmetrics\.com/api/v1/formreactor/"
+    r"[A-Za-z0-9_\-]+(?:\.json)?(?:\?[A-Za-z0-9_=&.%~+\-]+)?/?$"
 )
 
 
@@ -65,6 +68,7 @@ class MetaFormOut(BaseModel):
     form_id: str
     form_name: Optional[str] = None
     ctm_receiver_url: Optional[str] = None
+    ctm_form_reactor_id: Optional[str] = None
     forwarding_enabled: bool
     first_seen_at: Optional[datetime] = None
     last_seen_at: Optional[datetime] = None
@@ -76,11 +80,38 @@ class MetaFormOut(BaseModel):
 
 
 class MetaFormUpdate(BaseModel):
+    # Sentinel for "no change": treat an explicit None as unlink.
     ctm_receiver_url: Optional[str] = Field(
+        default=None,
+        description="Custom CTM FormReactor URL override. Pass empty string to clear.",
+    )
+    ctm_form_reactor_id: Optional[str] = Field(
+        default=None,
+        description=(
+            "FK to ctm_form_reactors. Set to link the form to a reactor (mirrors "
+            "the reactor's receiver_url into ctm_receiver_url). Pass empty string "
+            "to unlink without changing the URL."
+        ),
+    )
+    forwarding_enabled: Optional[bool] = None
+
+
+class CtmReactorOut(BaseModel):
+    id: str
+    ctm_reactor_id: str
+    name: Optional[str] = None
+    tracking_source: Optional[str] = None
+    receiver_url: Optional[str] = None
+    is_active: bool
+    linked_forms_count: int = 0
+    last_synced_at: Optional[datetime] = None
+
+
+class CtmReactorUpdate(BaseModel):
+    receiver_url: Optional[str] = Field(
         default=None,
         description="CTM FormReactor URL. Pass empty string to clear.",
     )
-    forwarding_enabled: Optional[bool] = None
 
 
 class RefreshResponse(BaseModel):
@@ -115,6 +146,7 @@ def _serialize_form(form: MetaLeadForm, page_name: Optional[str]) -> MetaFormOut
         form_id=form.form_id,
         form_name=form.form_name,
         ctm_receiver_url=form.ctm_receiver_url,
+        ctm_form_reactor_id=form.ctm_form_reactor_id,
         forwarding_enabled=bool(form.forwarding_enabled),
         first_seen_at=form.first_seen_at,
         last_seen_at=form.last_seen_at,
@@ -220,13 +252,50 @@ async def update_meta_form(
     if not form:
         raise HTTPException(status_code=404, detail="Meta form not found")
 
-    if payload.ctm_receiver_url is not None:
+    # Pydantic v2: fields_set tells us what the client actually sent,
+    # so we can treat "not provided" differently from "explicit null/empty".
+    fields_set = payload.model_fields_set
+
+    # 1) Reactor linking — done first so a subsequent explicit ctm_receiver_url
+    # override (rare) still wins.
+    if "ctm_form_reactor_id" in fields_set:
+        reactor_id_value = (payload.ctm_form_reactor_id or "").strip()
+        if reactor_id_value == "":
+            # unlink without changing the URL
+            form.ctm_form_reactor_id = None
+        else:
+            reactor = (
+                db.query(CtmFormReactor)
+                .filter(
+                    CtmFormReactor.organization_id == CLEARPATH_ORG_ID,
+                    CtmFormReactor.id == reactor_id_value,
+                )
+                .first()
+            )
+            if not reactor:
+                raise HTTPException(status_code=404, detail="CTM FormReactor not found")
+            if not reactor.receiver_url:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "Selected FormReactor has no receiver_url yet. "
+                        "Paste its URL on the FormReactors panel first."
+                    ),
+                )
+            form.ctm_form_reactor_id = reactor.id
+            form.ctm_receiver_url = reactor.receiver_url
+
+    # 2) Manual URL override — clears the reactor FK (admin is going off-picker).
+    if "ctm_receiver_url" in fields_set:
         url = (payload.ctm_receiver_url or "").strip()
         if url == "":
             form.ctm_receiver_url = None
+            form.ctm_form_reactor_id = None
             form.forwarding_enabled = False
         else:
-            form.ctm_receiver_url = _validate_ctm_url(url)
+            validated = _validate_ctm_url(url)
+            form.ctm_receiver_url = validated
+            form.ctm_form_reactor_id = None
 
     if payload.forwarding_enabled is not None:
         if payload.forwarding_enabled and not form.ctm_receiver_url:
@@ -375,3 +444,131 @@ async def test_meta_form_forwarding(
         response_body=response.text[:2000],
         error=None if ok else f"HTTP {response.status_code}",
     )
+
+
+# =============================================================================
+# CTM FormReactor endpoints
+# =============================================================================
+
+
+def _serialize_reactor(reactor: CtmFormReactor, linked_count: int) -> CtmReactorOut:
+    return CtmReactorOut(
+        id=reactor.id,
+        ctm_reactor_id=reactor.ctm_reactor_id,
+        name=reactor.name,
+        tracking_source=reactor.tracking_source,
+        receiver_url=reactor.receiver_url,
+        is_active=bool(reactor.is_active),
+        linked_forms_count=linked_count,
+        last_synced_at=reactor.last_synced_at,
+    )
+
+
+@router.get("/ctm-reactors", response_model=List[CtmReactorOut])
+async def list_ctm_reactors(
+    current_user: User = Depends(get_current_clearpath_admin),
+    db: Session = Depends(get_db),
+):
+    """List every cached CTM FormReactor for the ClearPath org."""
+    reactors = (
+        db.query(CtmFormReactor)
+        .filter(CtmFormReactor.organization_id == CLEARPATH_ORG_ID)
+        .order_by(CtmFormReactor.is_active.desc(), CtmFormReactor.name)
+        .all()
+    )
+
+    # One query for all linked form counts, grouped by reactor id
+    from sqlalchemy import func
+    counts = dict(
+        db.query(MetaLeadForm.ctm_form_reactor_id, func.count(MetaLeadForm.id))
+        .filter(
+            MetaLeadForm.organization_id == CLEARPATH_ORG_ID,
+            MetaLeadForm.ctm_form_reactor_id.isnot(None),
+        )
+        .group_by(MetaLeadForm.ctm_form_reactor_id)
+        .all()
+    )
+
+    return [_serialize_reactor(r, int(counts.get(r.id, 0))) for r in reactors]
+
+
+@router.patch("/ctm-reactors/{reactor_id}", response_model=CtmReactorOut)
+async def update_ctm_reactor(
+    reactor_id: str,
+    payload: CtmReactorUpdate,
+    current_user: User = Depends(get_current_clearpath_admin),
+    db: Session = Depends(get_db),
+):
+    """
+    Update a reactor's receiver_url. Cascades the new URL to every Meta form
+    linked via ctm_form_reactor_id in the same transaction.
+    """
+    reactor = (
+        db.query(CtmFormReactor)
+        .filter(
+            CtmFormReactor.organization_id == CLEARPATH_ORG_ID,
+            CtmFormReactor.id == reactor_id,
+        )
+        .first()
+    )
+    if not reactor:
+        raise HTTPException(status_code=404, detail="CTM FormReactor not found")
+
+    cascade_count = 0
+    fields_set = payload.model_fields_set
+    if "receiver_url" in fields_set:
+        url = (payload.receiver_url or "").strip()
+        if url == "":
+            reactor.receiver_url = None
+        else:
+            reactor.receiver_url = _validate_ctm_url(url)
+
+        # Cascade to linked Meta forms
+        linked_forms = (
+            db.query(MetaLeadForm)
+            .filter(
+                MetaLeadForm.organization_id == CLEARPATH_ORG_ID,
+                MetaLeadForm.ctm_form_reactor_id == reactor.id,
+            )
+            .all()
+        )
+        now = datetime.utcnow()
+        for form in linked_forms:
+            if form.ctm_receiver_url != reactor.receiver_url:
+                form.ctm_receiver_url = reactor.receiver_url
+                form.updated_at = now
+                # If clearing the URL, also disable forwarding on linked forms
+                if not reactor.receiver_url:
+                    form.forwarding_enabled = False
+                cascade_count += 1
+
+    reactor.updated_at = datetime.utcnow()
+    db.commit()
+    db.refresh(reactor)
+
+    # Recompute linked count for the response
+    from sqlalchemy import func
+    linked_count = int(
+        db.query(func.count(MetaLeadForm.id))
+        .filter(
+            MetaLeadForm.organization_id == CLEARPATH_ORG_ID,
+            MetaLeadForm.ctm_form_reactor_id == reactor.id,
+        )
+        .scalar()
+        or 0
+    )
+
+    logger.info(
+        f"[meta-forms] user={current_user.id} updated ctm_reactor={reactor_id} "
+        f"url_set={bool(reactor.receiver_url)} cascade_updates={cascade_count}"
+    )
+    return _serialize_reactor(reactor, linked_count)
+
+
+@router.post("/ctm-reactors/refresh", response_model=RefreshResponse)
+async def refresh_ctm_reactors(
+    current_user: User = Depends(get_current_clearpath_admin),
+):
+    """Enqueue a CTM FormReactor sync for the ClearPath org."""
+    async_result = sync_ctm_form_reactors.delay(organization_id=CLEARPATH_ORG_ID)
+    return RefreshResponse(queued=True, task_id=getattr(async_result, "id", None))

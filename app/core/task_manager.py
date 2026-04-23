@@ -40,6 +40,7 @@ celery_app = Celery(
         'app.workers.meta_leads_sync_tasks',
         'app.workers.meta_forms_discovery_tasks',
         'app.workers.ctm_forward_tasks',
+        'app.workers.ctm_form_reactors_sync_tasks',
         'app.workers.queue_depth_tasks',
         'app.workers.connection_health_tasks',
         'app.workers.meta_sync_health_tasks',
@@ -658,6 +659,12 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.meta_forms_discovery_tasks.discover_meta_lead_forms',
         'schedule': crontab(minute=17),  # Hourly at :17
         'options': {'expires': 3000}
+    },
+    # Sync CTM FormReactor list daily (populates ctm_form_reactors picker)
+    'ctm-form-reactors-sync': {
+        'task': 'app.workers.ctm_form_reactors_sync_tasks.sync_ctm_form_reactors',
+        'schedule': crontab(hour=3, minute=23),  # Daily ~3:23 AM UTC
+        'options': {'expires': 3600}
     },
     # =========================================================================
     # QUEUE DEPTH MONITORING (CloudWatch custom metric for auto-scaling)

@@ -22,6 +22,7 @@ export interface MetaForm {
   form_id: string
   form_name: string | null
   ctm_receiver_url: string | null
+  ctm_form_reactor_id: string | null
   forwarding_enabled: boolean
   first_seen_at: string | null
   last_seen_at: string | null
@@ -34,7 +35,23 @@ export interface MetaForm {
 
 export interface MetaFormUpdate {
   ctm_receiver_url?: string | null
+  ctm_form_reactor_id?: string | null
   forwarding_enabled?: boolean
+}
+
+export interface CtmReactor {
+  id: string
+  ctm_reactor_id: string
+  name: string | null
+  tracking_source: string | null
+  receiver_url: string | null
+  is_active: boolean
+  linked_forms_count: number
+  last_synced_at: string | null
+}
+
+export interface CtmReactorUpdate {
+  receiver_url?: string | null
 }
 
 export interface MetaFormTestResult {
@@ -119,6 +136,24 @@ class MetaFormsApiService {
       `/${encodeURIComponent(formId)}/test`,
       { method: 'POST' }
     )
+  }
+
+  async listCtmReactors(): Promise<CtmReactor[]> {
+    return this.request<CtmReactor[]>('/ctm-reactors')
+  }
+
+  async updateCtmReactor(
+    reactorId: string,
+    update: CtmReactorUpdate,
+  ): Promise<CtmReactor> {
+    return this.request<CtmReactor>(
+      `/ctm-reactors/${encodeURIComponent(reactorId)}`,
+      { method: 'PATCH', body: JSON.stringify(update) },
+    )
+  }
+
+  async refreshCtmReactors(): Promise<{ queued: boolean; task_id: string | null }> {
+    return this.request('/ctm-reactors/refresh', { method: 'POST' })
   }
 }
 

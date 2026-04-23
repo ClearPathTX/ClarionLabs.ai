@@ -9,10 +9,11 @@ import {
   ChevronDown,
   ChevronRight,
   PlayCircle,
+  Link2,
 } from 'lucide-react'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
-import { metaFormsApi, type MetaForm } from '../services/metaFormsApi'
+import { metaFormsApi, type MetaForm, type CtmReactor } from '../services/metaFormsApi'
 
 interface TestState {
   formId: string
@@ -58,6 +59,14 @@ export const MetaFormsSettings = ({
   const [expandedAdsFor, setExpandedAdsFor] = useState<string | null>(null)
   const [adsByForm, setAdsByForm] = useState<Record<string, AdsState>>({})
 
+  const [reactors, setReactors] = useState<CtmReactor[]>([])
+  const [reactorsLoading, setReactorsLoading] = useState(true)
+  const [reactorsOpen, setReactorsOpen] = useState(false)
+  const [reactorsSyncing, setReactorsSyncing] = useState(false)
+  const [editingReactorId, setEditingReactorId] = useState<string | null>(null)
+  const [reactorUrlDraft, setReactorUrlDraft] = useState('')
+  const [savingReactorId, setSavingReactorId] = useState<string | null>(null)
+
   const flash = (kind: 'success' | 'error', text: string) => {
     if (onFlash) onFlash(kind, text)
   }
@@ -74,9 +83,96 @@ export const MetaFormsSettings = ({
     }
   }
 
+  const loadReactors = async () => {
+    setReactorsLoading(true)
+    try {
+      const list = await metaFormsApi.listCtmReactors()
+      setReactors(list)
+    } catch (e) {
+      flash('error', e instanceof Error ? e.message : 'Failed to load CTM reactors')
+    } finally {
+      setReactorsLoading(false)
+    }
+  }
+
   useEffect(() => {
     loadForms()
+    loadReactors()
   }, [])
+
+  const handleReactorsSync = async () => {
+    setReactorsSyncing(true)
+    try {
+      await metaFormsApi.refreshCtmReactors()
+      flash('success', 'CTM sync queued — reactors will refresh shortly')
+      setTimeout(() => {
+        loadReactors()
+        loadForms() // URLs may cascade if sync found new ones
+      }, 2500)
+    } catch (e) {
+      flash('error', e instanceof Error ? e.message : 'CTM sync failed')
+    } finally {
+      setReactorsSyncing(false)
+    }
+  }
+
+  const startEditReactor = (reactor: CtmReactor) => {
+    setEditingReactorId(reactor.id)
+    setReactorUrlDraft(reactor.receiver_url || '')
+  }
+
+  const cancelEditReactor = () => {
+    setEditingReactorId(null)
+    setReactorUrlDraft('')
+  }
+
+  const saveReactorUrl = async (reactor: CtmReactor) => {
+    setSavingReactorId(reactor.id)
+    try {
+      const updated = await metaFormsApi.updateCtmReactor(reactor.id, {
+        receiver_url: reactorUrlDraft.trim(),
+      })
+      setReactors((prev) => prev.map((r) => (r.id === reactor.id ? updated : r)))
+      setEditingReactorId(null)
+      setReactorUrlDraft('')
+      // Cascade may have changed forms' receiver_url — refresh them too.
+      loadForms()
+      const linked = updated.linked_forms_count
+      flash(
+        'success',
+        linked > 0
+          ? `Updated URL — ${linked} Meta form${linked === 1 ? '' : 's'} now point to this reactor`
+          : 'Updated URL',
+      )
+    } catch (e) {
+      flash('error', e instanceof Error ? e.message : 'Save failed')
+    } finally {
+      setSavingReactorId(null)
+    }
+  }
+
+  const clearReactorUrl = async (reactor: CtmReactor) => {
+    if (
+      !confirm(
+        `Remove URL from "${reactor.name || reactor.ctm_reactor_id}"? ` +
+          `${reactor.linked_forms_count} linked Meta form(s) will have forwarding disabled.`,
+      )
+    )
+      return
+    setSavingReactorId(reactor.id)
+    try {
+      const updated = await metaFormsApi.updateCtmReactor(reactor.id, {
+        receiver_url: '',
+      })
+      setReactors((prev) => prev.map((r) => (r.id === reactor.id ? updated : r)))
+      loadForms()
+      flash('success', 'URL cleared')
+    } catch (e) {
+      flash('error', e instanceof Error ? e.message : 'Clear failed')
+    } finally {
+      setSavingReactorId(null)
+    }
+  }
 
   const handleRefresh = async () => {
     setRefreshing(true)
@@ -129,6 +225,26 @@ export const MetaFormsSettings = ({
       flash('success', 'URL cleared')
     } catch (e) {
       flash('error', e instanceof Error ? e.message : 'Clear failed')
+    } finally {
+      setSavingId(null)
+    }
+  }
+
+  const selectReactor = async (form: MetaForm, reactorId: string | null) => {
+    setSavingId(form.form_id)
+    try {
+      const updated = await metaFormsApi.updateForm(form.form_id, {
+        ctm_form_reactor_id: reactorId || '',
+      })
+      setForms((prev) => prev.map((f) => (f.form_id === form.form_id ? updated : f)))
+      // Reactor counts may have shifted — refresh the panel.
+      loadReactors()
+      flash(
+        'success',
+        reactorId ? 'Linked to CTM FormReactor' : 'Unlinked from CTM FormReactor',
+      )
+    } catch (e) {
+      flash('error', e instanceof Error ? e.message : 'Link failed')
     } finally {
       setSavingId(null)
     }
@@ -217,6 +333,18 @@ export const MetaFormsSettings = ({
     return { total, enabled, errored }
   }, [forms])
 
+  const reactorStats = useMemo(() => {
+    const total = reactors.length
+    const withUrl = reactors.filter((r) => !!r.receiver_url).length
+    const active = reactors.filter((r) => r.is_active).length
+    return { total, withUrl, active }
+  }, [reactors])
+
+  const reactorsWithUrl = useMemo(
+    () => reactors.filter((r) => r.is_active && !!r.receiver_url),
+    [reactors],
+  )
+
   return (
     <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
       <div className="flex items-center justify-between mb-6">
@@ -255,6 +383,147 @@ export const MetaFormsSettings = ({
           <p className="text-xs uppercase tracking-wider text-gray-400">With errors</p>
           <p className="mt-1 text-2xl font-semibold text-red-400">{stats.errored}</p>
         </div>
+      </div>
+
+      {/* CTM FormReactors panel */}
+      <div className="mb-6 rounded-2xl border border-navy-700/40 bg-navy-800/40">
+        <div className="flex items-center justify-between px-4 py-3">
+          <button
+            onClick={() => setReactorsOpen((v) => !v)}
+            className="flex items-center gap-2 text-sm text-gray-200 hover:text-white"
+          >
+            {reactorsOpen ? (
+              <ChevronDown className="w-4 h-4" />
+            ) : (
+              <ChevronRight className="w-4 h-4" />
+            )}
+            <Link2 className="w-4 h-4 text-cyan-400" />
+            <span className="font-medium">CTM FormReactors</span>
+            <span className="text-xs text-gray-500">
+              {reactorStats.withUrl}/{reactorStats.total} with URL
+              {reactorStats.total !== reactorStats.active && (
+                <span className="text-gray-600"> · {reactorStats.active} active</span>
+              )}
+            </span>
+          </button>
+          <button
+            onClick={handleReactorsSync}
+            disabled={reactorsSyncing}
+            className="px-3 py-1.5 rounded-xl text-xs text-gray-300 hover:text-white hover:bg-white/5 transition-all flex items-center gap-2 disabled:opacity-50"
+            title="Pull the latest FormReactor list from CTM"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${reactorsSyncing ? 'animate-spin' : ''}`} />
+            Sync from CTM
+          </button>
+        </div>
+
+        {reactorsOpen && (
+          <div className="border-t border-navy-700/40 px-4 py-3">
+            {reactorsLoading ? (
+              <p className="text-xs text-gray-400">Loading reactors…</p>
+            ) : reactors.length === 0 ? (
+              <p className="text-xs text-gray-400">
+                No reactors synced yet. Click "Sync from CTM" to pull the list.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {reactors.map((r) => {
+                  const isEditing = editingReactorId === r.id
+                  const isSaving = savingReactorId === r.id
+                  return (
+                    <div
+                      key={r.id}
+                      className={`rounded-xl px-3 py-2.5 border ${
+                        r.is_active
+                          ? 'bg-navy-900/40 border-navy-700/40'
+                          : 'bg-navy-900/20 border-navy-700/20 opacity-60'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm text-white truncate">
+                              {r.name || r.ctm_reactor_id}
+                            </span>
+                            {!r.is_active && (
+                              <span className="text-[10px] uppercase tracking-wider text-gray-500">
+                                inactive
+                              </span>
+                            )}
+                            {r.linked_forms_count > 0 && (
+                              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-cyan-500/10 text-cyan-300 border border-cyan-500/20">
+                                {r.linked_forms_count} form{r.linked_forms_count === 1 ? '' : 's'} linked
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-gray-500 font-mono truncate">
+                            {r.ctm_reactor_id}
+                            {r.tracking_source && (
+                              <span className="text-gray-600"> · {r.tracking_source}</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="mt-2">
+                        {isEditing ? (
+                          <div className="flex items-center gap-2">
+                            <Input
+                              value={reactorUrlDraft}
+                              onChange={(e) => setReactorUrlDraft(e.target.value)}
+                              placeholder="https://api.calltrackingmetrics.com/api/v1/formreactor/FRT...?key=..."
+                              className="flex-1 text-xs"
+                            />
+                            <Button
+                              onClick={() => saveReactorUrl(r)}
+                              disabled={isSaving}
+                              size="sm"
+                            >
+                              {isSaving ? 'Saving…' : 'Save'}
+                            </Button>
+                            <Button
+                              onClick={cancelEditReactor}
+                              disabled={isSaving}
+                              size="sm"
+                              variant="secondary"
+                            >
+                              Cancel
+                            </Button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2">
+                            <code className="flex-1 text-[11px] text-gray-400 bg-navy-900/60 rounded-lg px-2 py-1.5 truncate">
+                              {r.receiver_url || (
+                                <span className="text-gray-500">Not set — paste URL to activate</span>
+                              )}
+                            </code>
+                            <Button
+                              onClick={() => startEditReactor(r)}
+                              size="sm"
+                              variant="secondary"
+                            >
+                              {r.receiver_url ? 'Edit' : 'Set URL'}
+                            </Button>
+                            {r.receiver_url && (
+                              <button
+                                onClick={() => clearReactorUrl(r)}
+                                disabled={isSaving}
+                                className="p-1.5 rounded-lg text-gray-400 hover:text-red-400 hover:bg-red-500/10 transition-all disabled:opacity-50"
+                                title="Remove URL"
+                              >
+                                <X className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {loading ? (
@@ -352,15 +621,24 @@ export const MetaFormsSettings = ({
                 </div>
 
                 <div className="mt-3">
-                  <label className="text-xs text-gray-400 mb-1 block">
-                    CTM FormReactor URL
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs text-gray-400">CTM FormReactor</label>
+                    {!isEditingUrl && (
+                      <button
+                        onClick={() => startEditUrl(form)}
+                        className="text-[11px] text-gray-500 hover:text-cyan-300 transition-all"
+                      >
+                        Use custom URL instead →
+                      </button>
+                    )}
+                  </div>
+
                   {isEditingUrl ? (
                     <div className="flex items-center gap-2">
                       <Input
                         value={urlDraft}
                         onChange={(e) => setUrlDraft(e.target.value)}
-                        placeholder="https://api.calltrackingmetrics.com/api/v1/formreactor/FRA..."
+                        placeholder="https://api.calltrackingmetrics.com/api/v1/formreactor/FRT...?key=..."
                         className="flex-1"
                       />
                       <Button
@@ -375,24 +653,54 @@ export const MetaFormsSettings = ({
                       </Button>
                     </div>
                   ) : (
-                    <div className="flex items-center gap-2">
-                      <code className="flex-1 text-xs text-gray-300 bg-navy-800/60 rounded-lg px-3 py-2 truncate">
-                        {form.ctm_receiver_url || <span className="text-gray-500">Not set</span>}
-                      </code>
-                      <Button onClick={() => startEditUrl(form)} size="sm" variant="secondary">
-                        {form.ctm_receiver_url ? 'Edit' : 'Set URL'}
-                      </Button>
-                      {form.ctm_receiver_url && (
-                        <button
-                          onClick={() => clearUrl(form)}
+                    <>
+                      <div className="flex items-center gap-2">
+                        <select
+                          value={form.ctm_form_reactor_id || ''}
+                          onChange={(e) => selectReactor(form, e.target.value || null)}
                           disabled={isSaving}
-                          className="p-1.5 rounded-lg text-gray-400 hover:text-red-400 hover:bg-red-500/10 transition-all disabled:opacity-50"
-                          title="Remove URL"
+                          className="flex-1 text-xs bg-navy-800/60 border border-navy-600/40 rounded-lg px-3 py-2 text-gray-200 focus:outline-none focus:border-cyan-500/50 disabled:opacity-50"
                         >
-                          <X className="w-4 h-4" />
-                        </button>
-                      )}
-                    </div>
+                          <option value="">— Not linked —</option>
+                          {reactorsWithUrl.map((r) => (
+                            <option key={r.id} value={r.id}>
+                              {r.name || r.ctm_reactor_id}
+                              {r.linked_forms_count > 0 ? ` · ${r.linked_forms_count} linked` : ''}
+                            </option>
+                          ))}
+                          {/* Reactors missing URLs show disabled so admins see what needs attention */}
+                          {reactors
+                            .filter((r) => r.is_active && !r.receiver_url)
+                            .map((r) => (
+                              <option key={`disabled-${r.id}`} value={`__disabled_${r.id}`} disabled>
+                                {r.name || r.ctm_reactor_id} (URL not set)
+                              </option>
+                            ))}
+                        </select>
+                        {(form.ctm_receiver_url || form.ctm_form_reactor_id) && (
+                          <button
+                            onClick={() => clearUrl(form)}
+                            disabled={isSaving}
+                            className="p-1.5 rounded-lg text-gray-400 hover:text-red-400 hover:bg-red-500/10 transition-all disabled:opacity-50"
+                            title="Remove URL / unlink"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                      <code className="block mt-1.5 text-[11px] text-gray-500 bg-navy-900/40 rounded-lg px-2 py-1 truncate">
+                        {form.ctm_receiver_url ? (
+                          <>
+                            <span className="text-gray-600">URL:</span> {form.ctm_receiver_url}
+                            {!form.ctm_form_reactor_id && (
+                              <span className="text-amber-400"> · custom override</span>
+                            )}
+                          </>
+                        ) : (
+                          <span className="text-gray-600">No URL yet — pick a reactor above</span>
+                        )}
+                      </code>
+                    </>
                   )}
                 </div>
 
