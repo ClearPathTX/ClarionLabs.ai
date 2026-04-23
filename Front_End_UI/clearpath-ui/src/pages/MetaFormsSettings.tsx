@@ -181,27 +181,28 @@ export const MetaFormsSettings = ({
       return
     }
     setExpandedAdsFor(form.form_id)
-    if (!adsByForm[form.form_id]) {
+    const existing = adsByForm[form.form_id]
+    const hasFreshData = existing && !existing.loading && !existing.error
+    if (hasFreshData) return
+    setAdsByForm((prev) => ({
+      ...prev,
+      [form.form_id]: { loading: true, ads: [], error: null },
+    }))
+    try {
+      const resp = await metaFormsApi.getAds(form.form_id)
       setAdsByForm((prev) => ({
         ...prev,
-        [form.form_id]: { loading: true, ads: [], error: null },
+        [form.form_id]: { loading: false, ads: resp.ads, error: null },
       }))
-      try {
-        const resp = await metaFormsApi.getAds(form.form_id)
-        setAdsByForm((prev) => ({
-          ...prev,
-          [form.form_id]: { loading: false, ads: resp.ads, error: null },
-        }))
-      } catch (e) {
-        setAdsByForm((prev) => ({
-          ...prev,
-          [form.form_id]: {
-            loading: false,
-            ads: [],
-            error: e instanceof Error ? e.message : 'Failed to load ads',
-          },
-        }))
-      }
+    } catch (e) {
+      setAdsByForm((prev) => ({
+        ...prev,
+        [form.form_id]: {
+          loading: false,
+          ads: [],
+          error: e instanceof Error ? e.message : 'Failed to load ads',
+        },
+      }))
     }
   }
 
