@@ -6,7 +6,7 @@ Replaces the old Zapier email-forwarding path. Configured per-form via the
 form points at its own CTM FormReactor endpoint.
 """
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 from loguru import logger
@@ -29,65 +29,94 @@ def _split_name(full_name: Optional[str]) -> Dict[str, str]:
 
 def _format_phone_for_ctm(phone: Optional[str]) -> str:
     """
-    Normalize a phone to the 10-digit local format CTM expects alongside
-    country_code. Drops the leading "1" if present and strips non-digits.
+    Normalize a phone to CTM's expected E.164-with-plus format for US numbers,
+    e.g. "+17029606350". CTM's docs show `phone_number=+18005555555`, so we
+    prepend `+1` to 10-digit numbers and keep 11-digit numbers prefixed with `+`.
     """
     if not phone:
         return ""
     digits = "".join(c for c in phone if c.isdigit())
+    if not digits:
+        return ""
+    if len(digits) == 10:
+        return f"+1{digits}"
     if len(digits) == 11 and digits.startswith("1"):
-        digits = digits[1:]
-    return digits
+        return f"+{digits}"
+    return digits  # non-US / unknown format — pass through
 
 
-def build_ctm_formreactor_payload(lead: PowerDialerLead) -> Dict[str, Any]:
+def _stringify(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, (list, tuple)):
+        return ", ".join(str(x) for x in value)
+    return str(value)
+
+
+def build_ctm_formreactor_payload(lead: PowerDialerLead) -> List[Tuple[str, str]]:
     """
-    Build the JSON body for a CTM FormReactor POST.
+    Build the application/x-www-form-urlencoded body for a CTM FormReactor POST.
 
-    Standard fields go to CTM's documented keys (phone_number, country_code,
-    caller_name, email). Everything else from the Meta form payload is passed
-    through as custom fields so tracking-source / insurance rules on the CTM
-    side still see the data they expect.
+    CTM's docs require form-encoded input with bracketed keys:
+      phone_number=+1XXXXXXXXXX
+      custom_fields[key1]=value1
+      custom_fields[key2]=value2
+      paid_attribution[campaign_id]=...
+
+    Returned as a list of (key, value) tuples (httpx accepts this shape for
+    form-encoded bodies), preserving order and allowing repeated keys if ever
+    needed.
     """
     name_parts = _split_name(lead.full_name)
-    email = None
     responses = dict(lead.form_responses or {})
 
+    email = ""
     for key in ("email", "email_address", "work_email", "e_mail"):
         if responses.get(key):
-            email = responses.pop(key)
+            email = str(responses.pop(key))
             break
 
-    payload: Dict[str, Any] = {
-        # CTM expects digits-only 10-digit phone alongside a "+1"-style country
-        # code. "US" was rejected with "phone number is invalid" even for real
-        # numbers.
-        "phone_number": _format_phone_for_ctm(lead.phone_number),
-        "country_code": "+1",
-        "caller_name": lead.full_name or "",
-        "first_name": name_parts["first_name"],
-        "last_name": name_parts["last_name"],
-        "email": email or "",
-        "state": lead.state or "",
-        "meta_lead_id": lead.meta_lead_id or "",
-        "form_id": lead.form_id or "",
-        "form_name": lead.form_name or "",
-        "ad_id": lead.ad_id or "",
-        "ad_name": lead.ad_name or "",
-        "campaign_id": lead.campaign_id or "",
-        "campaign_name": lead.campaign_name or "",
-        "facility": lead.facility_name or "",
+    fields: List[Tuple[str, str]] = []
+
+    # --- Standard top-level fields CTM recognizes directly ---
+    fields.append(("phone_number", _format_phone_for_ctm(lead.phone_number)))
+    fields.append(("caller_name", lead.full_name or ""))
+    if name_parts["first_name"]:
+        fields.append(("first_name", name_parts["first_name"]))
+    if name_parts["last_name"]:
+        fields.append(("last_name", name_parts["last_name"]))
+    if email:
+        fields.append(("email", email))
+
+    # --- Attribution (shown to CTM's tracking pipeline, mirrors Google Ads shape) ---
+    if lead.campaign_id:
+        fields.append(("paid_attribution[campaign_id]", _stringify(lead.campaign_id)))
+    if lead.ad_id:
+        fields.append(("paid_attribution[creative_id]", _stringify(lead.ad_id)))
+    if lead.form_id:
+        fields.append(("paid_attribution[form_id]", _stringify(lead.form_id)))
+
+    # --- Custom fields (each reactor defines its own schema; we send whatever
+    # the Meta form captured so any matching names on the reactor get populated) ---
+    standard_custom = {
+        "state": lead.state,
+        "meta_id": lead.meta_lead_id,
+        "meta_lead_id": lead.meta_lead_id,
+        "form_name": lead.form_name,
+        "ad_name": lead.ad_name,
+        "campaign_name": lead.campaign_name,
+        "facility": lead.facility_name,
     }
+    for k, v in standard_custom.items():
+        if v:
+            fields.append((f"custom_fields[{k}]", _stringify(v)))
 
     for k, v in responses.items():
-        if k in payload:
+        if v is None or v == "":
             continue
-        if isinstance(v, (list, tuple)):
-            payload[k] = ", ".join(str(x) for x in v)
-        else:
-            payload[k] = v
+        fields.append((f"custom_fields[{k}]", _stringify(v)))
 
-    return payload
+    return fields
 
 
 def _ctm_response_ok(status_code: int, body_text: str) -> tuple[bool, Optional[str]]:
@@ -179,6 +208,9 @@ def forward_lead_to_ctm(self, lead_id: int) -> dict:
         if not form_row.forwarding_enabled or not form_row.ctm_receiver_url:
             return {"status": "skipped", "reason": "forwarding_disabled"}
 
+        # CTM FormReactor expects application/x-www-form-urlencoded with
+        # bracketed keys: custom_fields[k]=v, paid_attribution[k]=v. httpx
+        # encodes a list-of-tuples correctly for repeated/bracketed keys.
         payload = build_ctm_formreactor_payload(lead)
 
         status_code: Optional[int] = None
@@ -186,8 +218,7 @@ def forward_lead_to_ctm(self, lead_id: int) -> dict:
             with httpx.Client(timeout=10.0) as client:
                 response = client.post(
                     form_row.ctm_receiver_url,
-                    json=payload,
-                    headers={"Content-Type": "application/json"},
+                    data=payload,
                 )
             status_code = response.status_code
             ok, error_msg = _ctm_response_ok(status_code, response.text or "")

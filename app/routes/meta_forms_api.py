@@ -418,20 +418,19 @@ async def test_meta_form_forwarding(
             detail="No leads on this form yet — cannot build a test payload",
         )
 
-    payload = build_ctm_formreactor_payload(recent_lead)
+    payload_fields = build_ctm_formreactor_payload(recent_lead)
+    # Convert tuples → dict for display in the UI response. Keys like
+    # "custom_fields[foo]" stay intact so operators can see the exact wire shape.
+    payload_display: Dict[str, Any] = {k: v for k, v in payload_fields}
 
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.post(
-                form.ctm_receiver_url,
-                json=payload,
-                headers={"Content-Type": "application/json"},
-            )
+            response = await client.post(form.ctm_receiver_url, data=payload_fields)
     except httpx.HTTPError as e:
         return TestResponse(
             ok=False,
             status_code=None,
-            request_payload=payload,
+            request_payload=payload_display,
             response_body=None,
             error=str(e),
         )
@@ -440,7 +439,7 @@ async def test_meta_form_forwarding(
     return TestResponse(
         ok=ok,
         status_code=response.status_code,
-        request_payload=payload,
+        request_payload=payload_display,
         response_body=response.text[:2000],
         error=None if ok else (error_msg or f"HTTP {response.status_code}"),
     )
