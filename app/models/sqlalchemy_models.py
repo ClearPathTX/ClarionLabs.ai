@@ -5205,6 +5205,58 @@ class OrganizationMetaLead(Base):
         return f"<OrganizationMetaLead(id={self.id}, org={self.organization_id}, meta_lead_id={self.meta_lead_id}, status={self.status})>"
 
 
+# =============================================================================
+# META LEAD FORMS (per-form config: CTM forwarding URL + enable toggle)
+# =============================================================================
+
+class MetaLeadForm(Base):
+    """
+    One row per (organization, Meta lead form). Populated by a periodic
+    discovery task that calls /{page_id}/leadgen_forms on Meta Graph and
+    upserts here. Hosts per-form config used to forward each new Meta lead
+    to a CallTrackingMetrics FormReactor URL (replacing the old Zapier path).
+    """
+    __tablename__ = "meta_lead_forms"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    page_id_ref = Column(String(36), ForeignKey("organization_meta_pages.id", ondelete="SET NULL"), nullable=True, index=True)
+
+    # Meta identifiers
+    page_id = Column(String(50), nullable=True, index=True)
+    form_id = Column(String(50), nullable=False, index=True)
+    form_name = Column(String(500), nullable=True)
+
+    # Discovery bookkeeping
+    first_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    # CTM forwarding config
+    ctm_receiver_url = Column(Text, nullable=True)
+    forwarding_enabled = Column(Boolean, default=False, nullable=False)
+
+    # Forwarding health
+    last_forwarded_at = Column(DateTime, nullable=True)
+    last_forward_error = Column(Text, nullable=True)
+    last_forward_status_code = Column(Integer, nullable=True)
+    forward_error_count = Column(Integer, default=0, nullable=False)
+
+    # Ads observed for this form (accumulated from lead insert path).
+    # Shape: [{"ad_id": str, "ad_name": str, "campaign_name": str, "last_seen_at": ISO8601}]
+    linked_ads = Column(JSONB, nullable=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'form_id', name='uq_meta_lead_form_org_form'),
+        Index('ix_meta_lead_forms_org_enabled', 'organization_id', 'forwarding_enabled'),
+    )
+
+    def __repr__(self):
+        return f"<MetaLeadForm(org={self.organization_id}, form_id={self.form_id}, enabled={self.forwarding_enabled})>"
+
+
 class GoodCallChunk(Base):
     """
     Chunked windows of high-quality CTM call transcripts for RAG-based live coaching.

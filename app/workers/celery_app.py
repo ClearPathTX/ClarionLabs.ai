@@ -49,6 +49,8 @@ celery_app = Celery(
         'app.workers.mac_mini_polling_tasks',
         'app.workers.meta_leads_sync_tasks',
         'app.workers.meta_leads_webhook_tasks',
+        'app.workers.meta_forms_discovery_tasks',
+        'app.workers.ctm_forward_tasks',
         'app.workers.connection_health_tasks',
         'app.workers.meta_sync_health_tasks',
         'app.workers.learning_quality_tasks',
@@ -318,6 +320,12 @@ celery_app.conf.beat_schedule = {
         'schedule': 180.0,  # Every 3 minutes
         'kwargs': {'days_back': 3},
         'options': {'expires': 160}  # Expire before next run
+    },
+    # Discover lead-forms per connected Meta page every hour (populates meta_lead_forms)
+    'meta-forms-discovery': {
+        'task': 'app.workers.meta_forms_discovery_tasks.discover_meta_lead_forms',
+        'schedule': crontab(minute=17),  # Hourly at :17 to avoid clustering on the hour
+        'options': {'expires': 3000}  # Expire before next run
     },
     # =========================================================================
     # AI ANALYST INSIGHT DIGESTS

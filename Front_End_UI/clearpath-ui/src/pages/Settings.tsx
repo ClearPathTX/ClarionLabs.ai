@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
-import { User, Lock, Bell, Database, Save, AlertCircle, Mail, Plus, Trash2, Check, X, TrendingUp, Building2, Shield, DollarSign, Calendar, Edit2, Coins, Zap, BarChart3, Clock, Settings as SettingsIcon, ArrowRightLeft, Play, Power, RefreshCw } from 'lucide-react'
+import { User, Lock, Bell, Database, Save, AlertCircle, Mail, Plus, Trash2, Check, X, TrendingUp, Building2, Shield, DollarSign, Calendar, Edit2, Coins, Zap, BarChart3, Clock, Settings as SettingsIcon, ArrowRightLeft, Play, Power, RefreshCw, Webhook } from 'lucide-react'
+import { MetaFormsSettings } from './MetaFormsSettings'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
@@ -17,7 +18,7 @@ import * as tokenUsageApi from '../services/tokenUsageApi'
 import type { TokenUsageSummary, EndpointUsage, DailyUsage } from '../services/tokenUsageApi'
 import { API_URL } from '../config'
 
-type TabType = 'account' | 'facility' | 'preferences' | 'notifications' | 'emails' | 'alerts' | 'usage' | 'lead-transfer'
+type TabType = 'account' | 'facility' | 'preferences' | 'notifications' | 'emails' | 'alerts' | 'usage' | 'lead-transfer' | 'meta-forms'
 
 interface FacilitySettings {
   facility_name: string | null
@@ -710,6 +711,7 @@ export const Settings = () => {
     { id: 'alerts' as TabType, label: 'Campaign Alerts', icon: Bell },
     { id: 'usage' as TabType, label: 'Token Usage', icon: Coins },
     ...(authApi.isAdmin() ? [{ id: 'lead-transfer' as TabType, label: 'Lead Transfer', icon: ArrowRightLeft }] : []),
+    ...(authApi.isAdmin() ? [{ id: 'meta-forms' as TabType, label: 'Meta Forms → CTM', icon: Webhook }] : []),
   ]
 
   return (
@@ -2077,6 +2079,23 @@ export const Settings = () => {
                   </div>
                 )}
               </>
+            )}
+
+            {/* Meta Forms → CTM Tab (Admin Only) */}
+            {activeTab === 'meta-forms' && (
+              <MetaFormsSettings
+                onFlash={(kind, text) => {
+                  if (kind === 'success') {
+                    setSuccessMessage(text)
+                    setErrorMessage(null)
+                    setTimeout(() => setSuccessMessage(null), 4000)
+                  } else {
+                    setErrorMessage(text)
+                    setSuccessMessage(null)
+                    setTimeout(() => setErrorMessage(null), 6000)
+                  }
+                }}
+              />
             )}
           </div>
         </div>

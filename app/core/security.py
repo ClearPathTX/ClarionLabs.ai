@@ -469,6 +469,25 @@ async def get_current_clearpath_employee(
     return current_user
 
 
+async def get_current_clearpath_admin(
+    current_user: User = Depends(get_current_active_user)
+) -> User:
+    """
+    Gate for ClearPath-internal admin-only tools (e.g., Meta form → CTM routing).
+
+    Requires an internal (non-SaaS) user with admin role. SaaS tenants and
+    non-admin ClearPath employees get 403.
+    """
+    user_type = getattr(current_user, 'user_type', 'internal') or 'internal'
+    role = getattr(current_user, 'role', None)
+    if user_type != 'internal' or role != 'admin':
+        raise HTTPException(
+            status_code=403,
+            detail="ClearPath admin access required"
+        )
+    return current_user
+
+
 # Legacy API Key authentication (kept for backward compatibility)
 async def get_api_key(api_key: str = Security(api_key_header)):
     """
