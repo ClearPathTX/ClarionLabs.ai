@@ -9,6 +9,7 @@ import os
 import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlencode
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
@@ -422,10 +423,15 @@ async def test_meta_form_forwarding(
     # Convert tuples → dict for display in the UI response. Keys like
     # "custom_fields[foo]" stay intact so operators can see the exact wire shape.
     payload_display: Dict[str, Any] = {k: v for k, v in payload_fields}
+    body = urlencode(payload_fields)
 
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.post(form.ctm_receiver_url, data=payload_fields)
+            response = await client.post(
+                form.ctm_receiver_url,
+                content=body,
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            )
     except httpx.HTTPError as e:
         return TestResponse(
             ok=False,

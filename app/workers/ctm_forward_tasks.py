@@ -7,6 +7,7 @@ form points at its own CTM FormReactor endpoint.
 """
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlencode
 
 import httpx
 from loguru import logger
@@ -209,16 +210,18 @@ def forward_lead_to_ctm(self, lead_id: int) -> dict:
             return {"status": "skipped", "reason": "forwarding_disabled"}
 
         # CTM FormReactor expects application/x-www-form-urlencoded with
-        # bracketed keys: custom_fields[k]=v, paid_attribution[k]=v. httpx
-        # encodes a list-of-tuples correctly for repeated/bracketed keys.
+        # bracketed keys: custom_fields[k]=v, paid_attribution[k]=v. We build
+        # the body ourselves via urlencode so httpx can't re-interpret it.
         payload = build_ctm_formreactor_payload(lead)
+        body = urlencode(payload)
 
         status_code: Optional[int] = None
         try:
             with httpx.Client(timeout=10.0) as client:
                 response = client.post(
                     form_row.ctm_receiver_url,
-                    data=payload,
+                    content=body,
+                    headers={"Content-Type": "application/x-www-form-urlencoded"},
                 )
             status_code = response.status_code
             ok, error_msg = _ctm_response_ok(status_code, response.text or "")
