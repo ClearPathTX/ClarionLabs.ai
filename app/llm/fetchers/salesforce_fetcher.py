@@ -76,12 +76,16 @@ class SalesforceFetcherMixin:
 
                 for lead in leads:
                     fs = sf_context.lead_value_to_funnel.get(lead.status) or sf_context.lead_value_to_funnel.get(lead.stage_status)
-                    if fs and fs != "new":
+                    if fs:
                         funnel[fs] += 1
                     group = sf_context.source_value_to_group.get(lead.lead_source, "other") if lead.lead_source else "other"
                     source_groups[group] += 1
 
-                funnel["new"] = total
+                # NOTE: funnel["new"] now reflects the raw count of leads whose
+                # status maps to the "new" funnel stage — NOT total leads created.
+                # apply_cumulative_funnel rolls up pending_vob/viable_vob/pitched
+                # but leaves "new" untouched, so the raw new-stage count is
+                # preserved.
                 apply_cumulative_funnel(funnel)
 
                 # Conversion rates
@@ -563,15 +567,19 @@ class SalesforceFetcherMixin:
                 group = sf_context.source_value_to_group.get(lead.lead_source, "other") if lead.lead_source else "other"
                 group_totals[group] += 1
                 fs = sf_context.lead_value_to_funnel.get(lead.status) or sf_context.lead_value_to_funnel.get(lead.stage_status)
-                if fs and fs != "new":
+                if fs:
                     groups[group][fs] += 1
 
-            # Apply cumulative funnel per group
+            # Apply cumulative funnel per group.
+            # NOTE: funnel["new"] now reflects leads whose status maps to the
+            # "new" funnel stage (not total leads in the group). The cumulative
+            # rollup does not touch "new", so the raw new-stage count is
+            # preserved. Conversion-rate denominators still use group_totals[gn]
+            # (= total leads in the group) for admit_rate etc.
             _div = lambda n, d: round(n / d * 100, 2) if d else 0.0
             breakdown = []
             for gn in sorted(group_totals, key=lambda g: group_totals[g], reverse=True):
                 funnel = groups[gn]
-                funnel["new"] = group_totals[gn]
                 apply_cumulative_funnel(funnel)
                 breakdown.append({
                     "group_name": gn,
