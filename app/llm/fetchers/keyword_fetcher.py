@@ -61,6 +61,12 @@ class KeywordFetcherMixin:
             if campaign_ids:
                 query = query.filter(KeywordPerformance.campaign_id.in_(campaign_ids))
 
+            # Order by date ASC so the aggregation loop sees the earliest row
+            # first and the latest row last. This makes the QS trend
+            # (first_quality_score → quality_score) a true first→last delta
+            # instead of an arbitrary-order-dependent value. PR #183, bug 7.
+            query = query.order_by(KeywordPerformance.date.asc())
+
             all_keywords = query.all()
 
             logger.info(f"  Retrieved {len(all_keywords)} keyword rows")
