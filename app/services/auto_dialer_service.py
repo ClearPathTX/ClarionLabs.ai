@@ -3037,10 +3037,23 @@ class AutoDialerService:
 
     async def _wait_for_call_completion(self, call_sid: str, lead: DialerLead, max_wait_seconds: int = 60):
         """
-        Wait for a call that's in-progress on Twilio to complete.
+        Fallback poller for calls where webhooks appeared to go missing.
 
-        This handles the case where webhooks can't reach our server (local testing without ngrok).
-        Polls Twilio API every 5 seconds to check if call has completed, then cleans up state.
+        Triggered from the 20s TIMEOUT-HANDLER when it finds a call that
+        Twilio reports in-progress but whose Redis `call_record.status` is
+        still DIALING (meaning async-amd hadn't fired yet at the 20s mark).
+        There's a narrow race where async-amd fires 1-3s after the timeout
+        handler, so we must treat ANY evidence that the normal webhook flow
+        is alive as a signal to exit and stop touching this call.
+
+        Specifically: once Redis shows `call_record.status != DIALING` or
+        `rep_connected=True`, the transfer-complete / async-amd path has
+        taken over and this poller must NOT interfere. And if Twilio
+        continues to report `in-progress` past the max_wait, we LOG AND
+        RETURN — we do NOT force-cleanup a live call, since that rips the
+        claim modal out from under a rep mid-conversation (see bug report
+        where calls up to 15+ minutes had their modals turn red at the
+        60s force-cleanup mark).
         """
         import sys
         sys.stderr.write(f"[WAIT-COMPLETION] Starting poll for call {call_sid} (max {max_wait_seconds}s)\n")
@@ -3053,10 +3066,27 @@ class AutoDialerService:
             await asyncio.sleep(poll_interval)
             elapsed += poll_interval
 
-            # Check if call was already handled by webhook (check Redis)
+            # Check if call was already handled by webhook (check Redis).
+            # Two exit conditions — either is enough to prove the normal
+            # webhook flow is alive and this poller should step back:
+            #   (a) the call_record is gone (terminal webhook finalized)
+            #   (b) the call_record was promoted out of DIALING or the rep
+            #       is bridged — async-amd / transfer-complete fired.
             try:
-                if not self._store.get_active_call(call_sid):
+                redis_result = self._store.get_active_call(call_sid)
+                if not redis_result:
                     sys.stderr.write(f"[WAIT-COMPLETION] Call {call_sid} already handled by webhook\n")
+                    sys.stderr.flush()
+                    return
+                _rep_id, call_record = redis_result
+                rec_status = getattr(call_record, 'status', None)
+                rec_status_val = rec_status.value if hasattr(rec_status, 'value') else str(rec_status)
+                rep_connected = getattr(call_record, 'rep_connected', False)
+                if rep_connected or (rec_status_val and rec_status_val != CallOutcome.DIALING.value):
+                    sys.stderr.write(
+                        f"[WAIT-COMPLETION] Call {call_sid} promoted via webhook "
+                        f"(status={rec_status_val}, rep_connected={rep_connected}) — exiting poll\n"
+                    )
                     sys.stderr.flush()
                     return
             except Exception:
@@ -3151,30 +3181,23 @@ class AutoDialerService:
                 sys.stderr.flush()
                 logger.error(f"Error polling call {call_sid}: {e}")
 
-        # Max wait exceeded - force cleanup
-        sys.stderr.write(f"[WAIT-COMPLETION] Max wait exceeded for {call_sid} - forcing cleanup\n")
+        # Max wait exceeded. Do NOT force-cleanup — if Twilio still says
+        # in-progress, the call IS still in-progress and the rep is likely
+        # still on it. Ripping the call out of Redis here is exactly what
+        # caused the "claim modal turns red mid-conversation" bug: the
+        # frontend polled /my/calls, saw the call gone, and set
+        # isCallActive=false. The real terminal webhook (transfer-complete
+        # / status=completed) will clean up normally when the call ends,
+        # whenever that is. Giving up the poll is harmless.
+        sys.stderr.write(
+            f"[WAIT-COMPLETION] {max_wait_seconds}s elapsed for {call_sid} "
+            f"(Twilio still in-progress) — stopping poll, leaving call alive\n"
+        )
         sys.stderr.flush()
-
-        try:
-            redis_result = self._store.get_active_call(call_sid)
-            if redis_result:
-                _rep_id, call_record = redis_result
-                call_record.status = 'timeout'
-                call_record.ended_at = datetime.utcnow()
-                self._append_to_call_history(call_record)
-                if self._rep_id:
-                    self._store.remove_active_call(self._rep_id, call_sid)
-        except Exception as e:
-            logger.warning(f"[REDIS] Force cleanup failed for {call_sid}: {e}")
-        self._clear_current_call_tracking(call_sid)
-
-        lead.last_outcome = CallOutcome.NO_ANSWER
-        self._schedule_retry(lead)
-
-        if self._rep_id:
-            self._store.update_state_fields(self._rep_id, rep_available=True)
-        self.clear_pending_decision()
-        logger.warning(f"Call {call_sid} forced cleanup after {max_wait_seconds}s - scheduled retry")
+        logger.info(
+            f"[WAIT-COMPLETION] Stopped polling {call_sid} after {max_wait_seconds}s; "
+            f"normal webhook flow will clean up when call ends"
+        )
 
     async def _delayed_retry_call(self, lead: DialerLead, delay_minutes: int):
         """
