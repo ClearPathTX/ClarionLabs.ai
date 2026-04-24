@@ -127,12 +127,14 @@ class TestKeywordFetcherTuple:
     def _run(self, kw_rows, limit=10000):
         db = _db_returning(kw_rows)
         fetcher = _make_keyword_fetcher(db)
+        # Legacy tests use the 2-tuple shape; opt out of rankings.
         return asyncio.run(
             fetcher.fetch_keyword_performance(
                 campaign_ids=None,
                 start_date=date(2026, 2, 1),
                 end_date=date(2026, 2, 28),
                 limit=limit,
+                include_rankings=False,
             )
         )
 
@@ -225,6 +227,7 @@ class TestSearchTermFetcherTuple:
                 start_date=date(2026, 2, 1),
                 end_date=date(2026, 2, 28),
                 limit=limit,
+                include_rankings=False,
             )
         )
 

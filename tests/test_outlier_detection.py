@@ -358,11 +358,13 @@ class TestFetchKeywordPerformance:
         db.query.return_value = query_mock
 
         fetcher = _make_fetcher(db)
+        # include_rankings=False keeps the legacy 2-tuple shape for this test.
         results, _ = asyncio.run(
             fetcher.fetch_keyword_performance(
                 campaign_ids=None,
                 start_date=date(2026, 2, 1),
                 end_date=date(2026, 2, 28),
+                include_rankings=False,
             )
         )
         return results
