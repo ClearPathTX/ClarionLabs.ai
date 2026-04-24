@@ -3751,12 +3751,29 @@ class AutoDialerService:
                 logger.info(f"[TIMING] Call {call_sid} talk_time: {call.talk_time}s")
                 logger.info(f"[TIMING] Call {call_sid} SUMMARY - ring:{call.ring_time}s, wait:{call.wait_time}s, talk:{call.talk_time}s, total:{call.duration_seconds}s")
 
-            # Track call completion (Phase 1 Integration Point 3: Call Completion)
+            # Outcome classification:
+            # - rep bridged + talk_time < MIN_TALK_SECONDS → 'voicemail' (rep
+            #   heard a greeting and bailed)
+            # - rep bridged + talk_time >= MIN_TALK_SECONDS → 'completed'
+            #   (real conversation)
+            # - rep not bridged → 'completed' for compatibility; the row will
+            #   also be processed by the dial-status / transfer-complete
+            #   webhook path which writes the more specific outcome.
+            from app.constants.dialer_outcomes import MIN_TALK_SECONDS as _MTS
+            if (
+                call.was_transferred
+                and call.talk_time is not None
+                and call.talk_time < _MTS
+            ):
+                completed_outcome = 'voicemail'
+            else:
+                completed_outcome = 'completed'
+
             try:
                 with SessionLocal() as analytics_db:
                     RepAnalyticsService.complete_call_attempt(
                         call_sid=call_sid,
-                        outcome='completed',
+                        outcome=completed_outcome,
                         ended_at=call.ended_at,
                         total_duration=duration,
                         transfer_success=call.was_transferred,
@@ -3765,7 +3782,9 @@ class AutoDialerService:
                     )
             except Exception as e:
                 logger.error(f"Analytics completion tracking failed for call {call_sid}: {e}")
-                # Don't let analytics failures break dialer
+                # Don't let analytics failures break dialer — the finalizer
+                # task (finalize_pending_call_attempts) will recover any row
+                # that stays NULL within 15 minutes.
 
             # LAYER 2: Check if this was a successful human contact
             # Only mark as contacted if:
@@ -3944,27 +3963,32 @@ class AutoDialerService:
             logger.info(f"Call {call_sid} busy - scheduled for retry")
 
         elif status == "voicemail":
-            # AMD detected voicemail/machine - we've already hung up both calls
+            # AMD detected a machine before any rep bridge — we've already hung
+            # up both legs. Per the new outcome taxonomy this is 'no_answer'
+            # (lead didn't pick up; their machine did). The in-memory
+            # CallOutcome.VOICEMAIL stays for retry-cadence logic — it's a
+            # separate signal from the DB outcome column.
             call.status = CallOutcome.VOICEMAIL
             if self._rep_id:
                 self._store.increment_counter(self._rep_id, "no_answers_today")
 
-            # Track voicemail outcome
             try:
                 with SessionLocal() as analytics_db:
                     RepAnalyticsService.complete_call_attempt(
                         call_sid=call_sid,
-                        outcome='voicemail',
+                        outcome='no_answer',
                         ended_at=datetime.utcnow(),
                         transfer_success=False,
                         organization_id=self._organization_id,
                         db=analytics_db
                     )
             except Exception as e:
-                logger.error(f"Analytics voicemail tracking failed for call {call_sid}: {e}")
-                # Don't let analytics failures break dialer
+                logger.error(f"Analytics AMD-machine tracking failed for call {call_sid}: {e}")
+                # Don't let analytics failures break dialer — finalizer task
+                # (rep_analytics_tasks.finalize_pending_call_attempts) will
+                # pick this up within 15min if the row stays NULL.
 
-            sys.stderr.write(f"[STATUS] Call {call_sid} detected as VOICEMAIL by AMD\n")
+            sys.stderr.write(f"[STATUS] Call {call_sid} AMD-machine detected (outcome=no_answer)\n")
             sys.stderr.flush()
 
             # RETRY CADENCE: Schedule retry for voicemail

@@ -6201,7 +6201,7 @@ export const AutoDialer = () => {
                   {[
                     { label: 'Total Calls', value: reportSummary.total_calls.toLocaleString(), icon: <Phone className="w-3.5 h-3.5" />, gradient: 'from-blue-500 to-cyan-600', sub: `${reportSummary.active_reps} reps active` },
                     { label: 'Truly Connected', value: reportSummary.truly_connected_calls.toLocaleString(), icon: <PhoneCall className="w-3.5 h-3.5" />, gradient: 'from-emerald-500 to-teal-600', sub: `${reportSummary.true_connection_rate}% rate` },
-                    { label: 'Dead Air', value: reportSummary.dead_air_calls.toLocaleString(), icon: <VolumeX className="w-3.5 h-3.5" />, gradient: 'from-red-500 to-rose-600', sub: `${reportSummary.screening_detected} screening` },
+                    { label: 'No Answer', value: reportSummary.no_answers.toLocaleString(), icon: <VolumeX className="w-3.5 h-3.5" />, gradient: 'from-slate-500 to-gray-600', sub: `${reportSummary.screening_detected} screening` },
                     { label: 'Transfer Rate', value: `${reportSummary.transfer_rate}%`, icon: <PhoneForwarded className="w-3.5 h-3.5" />, gradient: 'from-violet-500 to-purple-600', sub: `${reportSummary.calls_transferred.toLocaleString()} transfers` },
                   ].map(card => (
                     <div key={card.label} className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 hover:border-cyan-500/30 transition-all p-4">
@@ -6249,9 +6249,9 @@ export const AutoDialer = () => {
                             <stop offset="0%" stopColor="#22d3ee" stopOpacity={0.3} />
                             <stop offset="100%" stopColor="#22d3ee" stopOpacity={0.02} />
                           </linearGradient>
-                          <linearGradient id="gradDeadAir" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor="#f43f5e" stopOpacity={0.3} />
-                            <stop offset="100%" stopColor="#f43f5e" stopOpacity={0.02} />
+                          <linearGradient id="gradVoicemail" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="#f59e0b" stopOpacity={0.3} />
+                            <stop offset="100%" stopColor="#f59e0b" stopOpacity={0.02} />
                           </linearGradient>
                           <linearGradient id="gradNoAnswer" x1="0" y1="0" x2="0" y2="1">
                             <stop offset="0%" stopColor="#6b7280" stopOpacity={0.3} />
@@ -6267,7 +6267,7 @@ export const AutoDialer = () => {
                         />
                         <Legend wrapperStyle={{ fontSize: '11px' }} />
                         <Area type="monotone" dataKey="connected" name="Connected" stackId="1" stroke="#22d3ee" strokeWidth={2} fill="url(#gradConnected)" />
-                        <Area type="monotone" dataKey="dead_air" name="Dead Air" stackId="1" stroke="#f43f5e" strokeWidth={1.5} fill="url(#gradDeadAir)" />
+                        <Area type="monotone" dataKey="voicemails" name="Voicemail" stackId="1" stroke="#f59e0b" strokeWidth={1.5} fill="url(#gradVoicemail)" />
                         <Area type="monotone" dataKey="no_answers" name="No Answer" stackId="1" stroke="#6b7280" strokeWidth={1} fill="url(#gradNoAnswer)" />
                       </AreaChart>
                     </ResponsiveContainer>
@@ -6297,7 +6297,7 @@ export const AutoDialer = () => {
                             >
                               {outcomeDistribution.outcomes.map((entry, i) => {
                                 const colors: Record<string, string> = {
-                                  Connected: '#22d3ee', 'Dead Air': '#f43f5e', 'No Answer': '#6b7280',
+                                  Connected: '#22d3ee', 'No Answer': '#6b7280',
                                   Voicemail: '#f59e0b', Busy: '#a78bfa', Screening: '#fb923c', Failed: '#ef4444', Pending: '#475569',
                                 }
                                 return <Cell key={i} fill={colors[entry.outcome] || '#475569'} />
@@ -6309,7 +6309,7 @@ export const AutoDialer = () => {
                         <div className="flex-1 space-y-2">
                           {outcomeDistribution.outcomes.map(o => {
                             const colors: Record<string, string> = {
-                              Connected: '#22d3ee', 'Dead Air': '#f43f5e', 'No Answer': '#6b7280',
+                              Connected: '#22d3ee', 'No Answer': '#6b7280',
                               Voicemail: '#f59e0b', Busy: '#a78bfa', Screening: '#fb923c', Failed: '#ef4444',
                             }
                             return (
@@ -6349,8 +6349,7 @@ export const AutoDialer = () => {
                             contentStyle={{ background: '#0f172a', border: '1px solid #164e63', borderRadius: '8px', fontSize: '12px' }}
                             formatter={(val: number, name: string) => [val, name]}
                           />
-                          <Bar dataKey="connected_calls" name="Connected" fill="#22d3ee" radius={[4, 4, 0, 0]} stackId="a" />
-                          <Bar dataKey="dead_air_calls" name="Dead Air" fill="#f43f5e" radius={[4, 4, 0, 0]} stackId="a" />
+                          <Bar dataKey="connected_calls" name="Connected" fill="#22d3ee" radius={[4, 4, 0, 0]} />
                         </BarChart>
                       </ResponsiveContainer>
                     ) : (
@@ -6379,14 +6378,6 @@ export const AutoDialer = () => {
                                 >
                                   {s.connected > 0 && <span className="text-[10px] font-medium text-white whitespace-nowrap">{s.connected}</span>}
                                 </div>
-                                {s.dead_air > 0 && (
-                                  <div
-                                    className="h-full bg-rose-500/30 border-l border-rose-400 flex items-center px-1"
-                                    style={{ width: `${(s.dead_air / maxCalls) * 100}%` }}
-                                  >
-                                    <span className="text-[10px] text-rose-300 whitespace-nowrap">{s.dead_air}</span>
-                                  </div>
-                                )}
                               </div>
                             </div>
                             <div className="w-20 text-right flex items-center justify-end gap-2">
@@ -6415,7 +6406,7 @@ export const AutoDialer = () => {
                             { key: 'rep_name', label: 'Rep' },
                             { key: 'total_calls', label: 'Calls' },
                             { key: 'connected_calls', label: 'Connected' },
-                            { key: 'dead_air_calls', label: 'Dead Air' },
+                            { key: 'voicemails', label: 'Voicemail' },
                             { key: 'transfers', label: 'Transfers' },
                             { key: 'true_connection_rate', label: 'Conn %' },
                             { key: 'transfer_rate', label: 'Transfer %' },
@@ -6452,7 +6443,7 @@ export const AutoDialer = () => {
                               <span className="text-emerald-400 font-medium">{rep.connected_calls}</span>
                             </td>
                             <td className="py-2.5 pr-3">
-                              <span className={rep.dead_air_calls > 0 ? 'text-rose-400' : 'text-gray-500'}>{rep.dead_air_calls}</span>
+                              <span className={rep.voicemails > 0 ? 'text-amber-400' : 'text-gray-500'}>{rep.voicemails}</span>
                             </td>
                             <td className="py-2.5 pr-3 text-cyan-300">{rep.transfers}</td>
                             <td className="py-2.5 pr-3">

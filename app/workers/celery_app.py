@@ -67,6 +67,7 @@ celery_app = Celery(
         'app.workers.gdpr_tasks',
         'app.workers.meta_lead_transfer_tasks',
         'app.workers.crm_notification_tasks',
+        'app.workers.rep_analytics_tasks',
     ]
 )
 
@@ -484,6 +485,23 @@ celery_app.conf.beat_schedule = {
     'check-crm-stale-leads': {
         'task': 'check_crm_stale_leads',
         'schedule': crontab(hour=7, minute=0),  # Daily at 7 AM UTC
+        'options': {'expires': 3600},
+    },
+    # =========================================================================
+    # DIALER CALL-ATTEMPT FINALIZER
+    # Recovers rows stuck at outcome=NULL (dropped webhook, cross-instance race,
+    # silent analytics exception). Queries Twilio REST to get the real state.
+    # =========================================================================
+    'finalize-pending-call-attempts': {
+        'task': 'app.workers.rep_analytics_tasks.finalize_pending_call_attempts',
+        'schedule': crontab(minute='*/15'),
+        'options': {'expires': 600},
+    },
+    # Nightly rebuild of rep_daily_stats from dialer_call_attempts — absorbs
+    # whatever the finalizer recovered during the day.
+    'recalculate-daily-stats': {
+        'task': 'recalculate_daily_stats',
+        'schedule': crontab(hour=2, minute=15),
         'options': {'expires': 3600},
     },
 }

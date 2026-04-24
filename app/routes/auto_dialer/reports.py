@@ -33,7 +33,6 @@ class ReportSummaryResponse(BaseModel):
     calls_transferred: int = 0
     calls_completed: int = 0
     truly_connected_calls: int = 0
-    dead_air_calls: int = 0
     no_answers: int = 0
     busy_signals: int = 0
     voicemails: int = 0
@@ -67,7 +66,6 @@ class DailyTrendEntry(BaseModel):
     date: str
     total_calls: int = 0
     connected: int = 0
-    dead_air: int = 0
     no_answers: int = 0
     voicemails: int = 0
     screening: int = 0
@@ -82,7 +80,6 @@ class RepLeaderboardEntry(BaseModel):
     rep_name: str
     total_calls: int = 0
     connected_calls: int = 0
-    dead_air_calls: int = 0
     transfers: int = 0
     no_answers: int = 0
     voicemails: int = 0
@@ -118,7 +115,6 @@ class HourlyHeatmapEntry(BaseModel):
     hour: int
     total_calls: int = 0
     connected_calls: int = 0
-    dead_air_calls: int = 0
     connection_rate: float = 0.0
 
 
@@ -142,7 +138,6 @@ class OutcomeDistributionEntry(BaseModel):
 class OutcomeDistributionResponse(BaseModel):
     total_calls: int = 0
     truly_connected: int = 0
-    dead_air: int = 0
     outcomes: List[OutcomeDistributionEntry] = []
 
 
@@ -150,7 +145,6 @@ class StateBreakdownEntry(BaseModel):
     state: str
     total_calls: int = 0
     connected: int = 0
-    dead_air: int = 0
     connection_rate: float = 0.0
 
 
