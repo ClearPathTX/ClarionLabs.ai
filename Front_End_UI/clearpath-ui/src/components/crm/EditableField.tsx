@@ -113,7 +113,7 @@ export const EditableField: React.FC<EditableFieldProps> = ({
   }
 
   const renderInput = () => {
-    const baseInputClass = "w-full px-4 py-2.5 bg-navy-900/80 border-2 border-cyan-500/50 text-white rounded-xl focus:ring-2 focus:ring-cyan-500/30 focus:border-cyan-500 focus:outline-none text-sm transition-all shadow-inner"
+    const baseInputClass = "w-full px-3 py-2 bg-navy-900/60 border border-cyan-500/40 text-white rounded-lg focus:ring-2 focus:ring-cyan-500/20 focus:border-cyan-500 focus:outline-none text-sm transition-all"
 
     if (type === 'select') {
       return (
@@ -200,7 +200,7 @@ export const EditableField: React.FC<EditableFieldProps> = ({
             <button
               onClick={handleSave}
               disabled={isSaving}
-              className="p-2.5 bg-gradient-to-r from-green-500 to-emerald-500 hover:from-green-400 hover:to-emerald-400 text-white rounded-xl transition-all shadow-lg shadow-green-500/25 disabled:opacity-50"
+              className="p-2 bg-emerald-500 hover:bg-emerald-400 text-white rounded-lg transition-all disabled:opacity-50"
               title="Save"
             >
               <Check className="w-4 h-4" />
@@ -208,7 +208,7 @@ export const EditableField: React.FC<EditableFieldProps> = ({
             <button
               onClick={handleCancel}
               disabled={isSaving}
-              className="p-2.5 bg-navy-700/80 hover:bg-navy-600 text-gray-300 rounded-xl transition-all border border-navy-600/50 disabled:opacity-50"
+              className="p-2 bg-navy-700/60 hover:bg-navy-600 text-gray-300 rounded-lg transition-all border border-navy-600/40 disabled:opacity-50"
               title="Cancel"
             >
               <X className="w-4 h-4" />
@@ -219,10 +219,10 @@ export const EditableField: React.FC<EditableFieldProps> = ({
         <div
           onClick={handleEdit}
           className={`
-            flex items-center justify-between px-4 py-2.5 rounded-xl transition-all
+            flex items-center justify-between px-3 py-2 rounded-lg transition-all
             ${disabled
-              ? 'bg-navy-900/30 text-gray-500 cursor-not-allowed border border-navy-700/30'
-              : 'bg-navy-800/60 hover:bg-navy-700/60 cursor-pointer border-2 border-transparent hover:border-cyan-500/30 group-hover:shadow-lg group-hover:shadow-cyan-500/5'
+              ? 'bg-navy-900/30 text-gray-500 cursor-not-allowed border border-navy-700/20'
+              : 'bg-navy-800/40 hover:bg-navy-700/40 cursor-pointer border border-transparent hover:border-cyan-500/25'
             }
           `}
         >

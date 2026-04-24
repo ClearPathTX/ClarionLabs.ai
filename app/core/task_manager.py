@@ -38,6 +38,9 @@ celery_app = Celery(
         'app.workers.call_notes_embedding_tasks',
         'app.workers.mac_mini_polling_tasks',
         'app.workers.meta_leads_sync_tasks',
+        'app.workers.meta_forms_discovery_tasks',
+        'app.workers.ctm_forward_tasks',
+        'app.workers.ctm_form_reactors_sync_tasks',
         'app.workers.queue_depth_tasks',
         'app.workers.connection_health_tasks',
         'app.workers.meta_sync_health_tasks',
@@ -49,6 +52,11 @@ celery_app = Celery(
         'app.workers.demo_tasks',
         'app.workers.meta_leads_webhook_tasks',
         'app.workers.meta_lead_transfer_tasks',
+        # Phase 1 scaling plan — CloudWatch custom metric publishers
+        'app.workers.db_pool_metrics_tasks',
+        'app.workers.http_metrics_tasks',
+        'app.workers.task_failure_tasks',
+        'app.workers.rep_analytics_tasks',
     ]
 )
 
@@ -64,7 +72,46 @@ celery_config = dict(
     task_soft_time_limit=25 * 60,  # 25 minutes soft limit
     worker_prefetch_multiplier=1,
     worker_max_tasks_per_child=1000,
+    # --- Reliability (Phase 1 scaling plan) ---
+    # If a worker crashes mid-task, re-deliver the task to another worker
+    # instead of losing it (default is eager ACK → silent loss).
+    task_acks_late=True,
+    task_reject_on_worker_lost=True,
+    # Don't fail startup if Redis is briefly unreachable at boot
+    broker_connection_retry_on_startup=True,
+    # Results expire after 1h (down from default 1 day) to keep Redis lean
+    result_expires=3600,
 )
+
+# --- Queue routing (Phase 1 scaling plan) ---
+# Three logical queues so long-running batch tasks (digests, ML training,
+# embeddings) can't starve real-time dialer/webhook work. Tasks without
+# a matching route default to 'celery' (legacy behavior).
+#
+# IMPORTANT: dialer-adjacent tasks (retries, webhook follow-ups) MUST NOT
+# land in 'batch'. The default_queue fallback catches anything unrouted.
+celery_config['task_default_queue'] = 'celery'
+celery_config['task_routes'] = {
+    # --- critical: low-latency dialer + webhook paths ---
+    'app.workers.meta_leads_webhook_tasks.*':       {'queue': 'critical'},
+    'app.workers.meta_lead_transfer_tasks.*':       {'queue': 'critical'},
+    'app.workers.mac_mini_polling_tasks.*':         {'queue': 'critical'},
+    # --- batch: long-running background work ---
+    'app.workers.ml_training_tasks.*':              {'queue': 'batch'},
+    'app.workers.meta_ml_tasks.*':                  {'queue': 'batch'},
+    'app.workers.visual_grading_tasks.*':           {'queue': 'batch'},
+    'app.workers.insight_digest_tasks.*':           {'queue': 'batch'},
+    'app.workers.call_notes_embedding_tasks.*':     {'queue': 'batch'},
+    'app.workers.learning_quality_tasks.*':         {'queue': 'batch'},
+    'app.workers.search_term_learning_tasks.*':     {'queue': 'batch'},
+    'app.workers.change_learning_tasks.*':          {'queue': 'batch'},
+    'app.workers.copy_learning_tasks.*':            {'queue': 'batch'},
+    'app.workers.fireflies_tasks.*':                {'queue': 'batch'},
+    'app.workers.synth_takeaway_tasks.*':           {'queue': 'batch'},
+    'app.workers.org_data_backfill_tasks.*':        {'queue': 'batch'},
+    # Everything else (activity batch, metrics, health checks, meta leads
+    # sync, ben eligibility, notifications, etc.) stays on the default queue.
+}
 
 # Enable SSL for Redis TLS (ElastiCache) — activates when broker URL uses rediss://
 if settings.CELERY_BROKER_URL.startswith("rediss://"):
@@ -72,6 +119,15 @@ if settings.CELERY_BROKER_URL.startswith("rediss://"):
     celery_config["redis_backend_use_ssl"] = {"ssl_cert_reqs": ssl.CERT_REQUIRED}
 
 celery_app.conf.update(**celery_config)
+
+
+def _jitter(base_seconds: float, pct: float = 0.1) -> float:
+    """Return base_seconds ± (pct * base) so fixed-interval beat tasks don't
+    all fire at :00 and stampede the DB + Redis. Each beat-scheduler restart
+    re-randomizes. Use for fixed-interval beat tasks only."""
+    import random as _random
+    delta = base_seconds * pct
+    return base_seconds + _random.uniform(-delta, delta)
 
 
 @celery_app.task(bind=True, name='ml_analytics.example_task')
@@ -515,10 +571,11 @@ celery_app.conf.beat_schedule = {
     # =========================================================================
     # ACTIVITY MONITORING TASKS
     # =========================================================================
-    # Batch insert queued activities every 30 seconds
+    # Batch insert queued activities every ~30 seconds (with jitter so
+    # high-frequency tasks don't all fire at :00 and stampede DB + Redis)
     'activity-batch-insert': {
         'task': 'app.workers.activity_tasks.batch_insert_activities',
-        'schedule': 30.0,  # Every 30 seconds
+        'schedule': _jitter(30.0),
         'options': {'expires': 30}
     },
     # Generate daily activity report at 1 AM
@@ -544,16 +601,16 @@ celery_app.conf.beat_schedule = {
     # =========================================================================
     # MAC MINI IMESSAGE FLEET TASKS
     # =========================================================================
-    # Poll Mac mini devices for incoming messages every 30 seconds
+    # Poll Mac mini devices for incoming messages every ~30 seconds
     'mac-mini-poll-messages': {
         'task': 'app.workers.mac_mini_polling_tasks.poll_incoming_messages',
-        'schedule': 30.0,  # Every 30 seconds
+        'schedule': _jitter(30.0),
         'options': {'expires': 30}
     },
-    # Health check Mac mini fleet every 60 seconds
+    # Health check Mac mini fleet every ~60 seconds
     'mac-mini-health-check': {
         'task': 'app.workers.mac_mini_polling_tasks.health_check_fleet',
-        'schedule': 60.0,  # Every 60 seconds
+        'schedule': _jitter(60.0),
         'options': {'expires': 60}
     },
     # Cleanup old health logs daily at 2 AM
@@ -591,19 +648,57 @@ celery_app.conf.beat_schedule = {
     # =========================================================================
     # META LEAD ADS SYNC (replaces EC2 cron job)
     # =========================================================================
-    # Sync leads from Meta Lead Ads every 3 minutes (page/form discovery cached 30 min)
+    # Sync leads from Meta Lead Ads every ~3 minutes (page/form discovery cached 30 min)
     'meta-leads-sync': {
         'task': 'app.workers.meta_leads_sync_tasks.sync_meta_leads',
-        'schedule': 180.0,  # Every 3 minutes
+        'schedule': _jitter(180.0),
         'kwargs': {'days_back': 3},
         'options': {'expires': 160}  # Expire before next run
+    },
+    # Discover Meta lead forms hourly (populates meta_lead_forms for settings UI)
+    'meta-forms-discovery': {
+        'task': 'app.workers.meta_forms_discovery_tasks.discover_meta_lead_forms',
+        'schedule': crontab(minute=17),  # Hourly at :17
+        'options': {'expires': 3000}
+    },
+    # Sync CTM FormReactor list daily (populates ctm_form_reactors picker)
+    'ctm-form-reactors-sync': {
+        'task': 'app.workers.ctm_form_reactors_sync_tasks.sync_ctm_form_reactors',
+        'schedule': crontab(hour=3, minute=23),  # Daily ~3:23 AM UTC
+        'options': {'expires': 3600}
     },
     # =========================================================================
     # QUEUE DEPTH MONITORING (CloudWatch custom metric for auto-scaling)
     # =========================================================================
     'publish-queue-depth': {
         'task': 'app.workers.queue_depth_tasks.publish_queue_depth',
-        'schedule': 60.0,  # Every 60 seconds
+        'schedule': _jitter(60.0),
+        'options': {'expires': 55}
+    },
+    # =========================================================================
+    # DB POOL METRICS (CloudWatch custom metric — Phase 1 scaling plan)
+    # Feeds the clearpath-db-pool-exhaustion alarm and the backend step-
+    # scaling policy that scales out on DB pressure before the pool breaks.
+    # =========================================================================
+    'publish-db-pool-metrics': {
+        'task': 'app.workers.db_pool_metrics_tasks.publish_db_pool_metrics',
+        'schedule': _jitter(60.0),
+        'options': {'expires': 55}
+    },
+    # =========================================================================
+    # HTTP METRICS (CloudWatch custom metric — Phase 1 scaling plan)
+    # =========================================================================
+    'publish-http-metrics': {
+        'task': 'app.workers.http_metrics_tasks.publish_http_metrics',
+        'schedule': _jitter(60.0),
+        'options': {'expires': 55}
+    },
+    # =========================================================================
+    # CELERY TASK FAILURE METRICS (CloudWatch — Phase 1 scaling plan)
+    # =========================================================================
+    'publish-task-failure-metrics': {
+        'task': 'app.workers.task_failure_tasks.publish_task_failure_metrics',
+        'schedule': _jitter(60.0),
         'options': {'expires': 55}
     },
     # =========================================================================
@@ -687,5 +782,22 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.meta_lead_transfer_tasks.sync_all_sf_lead_transfers',
         'schedule': crontab(minute='*/15'),
         'options': {'expires': 600}
+    },
+    # =========================================================================
+    # DIALER CALL-ATTEMPT FINALIZER
+    # Recovers rows stuck at outcome=NULL (dropped webhook, cross-instance race,
+    # silent analytics exception). Queries Twilio REST to get the real state.
+    # =========================================================================
+    'finalize-pending-call-attempts': {
+        'task': 'app.workers.rep_analytics_tasks.finalize_pending_call_attempts',
+        'schedule': crontab(minute='*/15'),
+        'options': {'expires': 600}
+    },
+    # Nightly rebuild of rep_daily_stats from dialer_call_attempts — absorbs
+    # whatever the finalizer recovered during the day.
+    'recalculate-daily-stats': {
+        'task': 'recalculate_daily_stats',
+        'schedule': crontab(hour=2, minute=15),
+        'options': {'expires': 3600}
     },
 }

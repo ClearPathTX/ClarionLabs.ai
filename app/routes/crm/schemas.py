@@ -61,6 +61,11 @@ class LeadListItem(BaseModel):
     # Multi-org facility flags (JSONB)
     facility_vob_flags: Optional[Dict[str, bool]] = None
     facility_admit_alerts: Optional[Dict[str, bool]] = None
+    # Patient-inquiry fields (migration 115)
+    qualifying_factors: Optional[List[str]] = None
+    labels: Optional[List[str]] = None
+    # Derived activity bucket for My Leads dashboard
+    activity_bucket: Optional[str] = None  # no_activity|idle|no_upcoming|overdue|due_today|upcoming
     # Data completeness (lightweight — no call data check to avoid N+1)
     completeness_score: Optional[int] = None
 
@@ -128,6 +133,11 @@ class LeadDetail(BaseModel):
     is_form: Optional[bool] = False
     form_name: Optional[str] = None
     email_opt_in: Optional[bool] = False
+
+    # Patient-Inquiry Fields (migration 115)
+    qualifying_factors: Optional[List[str]] = None
+    how_did_you_hear: Optional[str] = None
+    labels: Optional[List[str]] = None
 
     # =========================================================================
     # PHASE 2: Full Salesforce Parity Fields
@@ -491,6 +501,11 @@ class LeadUpdateRequest(BaseModel):
     ad_campaign_name: Optional[str] = None
     ad_group_assignment: Optional[str] = None
 
+    # Patient-Inquiry Fields (migration 115)
+    qualifying_factors: Optional[List[str]] = None
+    how_did_you_hear: Optional[str] = None
+    labels: Optional[List[str]] = None
+
 
 class LeadCreateRequest(BaseModel):
     """Request to create a new lead manually (Feature 1.1)"""
@@ -524,6 +539,10 @@ class LeadCreateRequest(BaseModel):
     is_form: Optional[bool] = False  # From form submission
     form_name: Optional[str] = None  # Form name
     email_opt_in: Optional[bool] = False  # Email opt-in consent
+    # Patient-Inquiry fields (migration 115)
+    qualifying_factors: Optional[List[str]] = None  # ["calling_for_self","wants_inpatient",...]
+    how_did_you_hear: Optional[str] = None
+    labels: Optional[List[str]] = None
 
 
 # =============================================================================
@@ -621,6 +640,7 @@ class CRMAnalytics(BaseModel):
     leads_by_status: Dict[str, int]
     leads_by_source: Dict[str, int]
     recent_activity_count: int
+    vob_by_status: Optional[Dict[str, int]] = None
 
 
 class ConversionFunnel(BaseModel):
@@ -803,3 +823,95 @@ class RunVobCheckResponse(BaseModel):
     coinsurance_percent: Optional[float] = None
     prior_auth_required: Optional[bool] = None
     error_message: Optional[str] = None
+
+
+# =============================================================================
+# DASHBOARD & ACTIVITY INSIGHTS ANALYTICS
+# =============================================================================
+
+class ConversionTimeseriesPoint(BaseModel):
+    """Single time bucket in conversion timeseries."""
+    period: str
+    total_leads: int = 0
+    contacted: int = 0
+    vob_verified: int = 0
+    admitted: int = 0
+    contact_rate: float = 0.0
+    vob_rate: float = 0.0
+    admit_rate: float = 0.0
+
+
+class ConversionTimeseries(BaseModel):
+    """Conversion funnel metrics over time."""
+    interval: str
+    series: List[ConversionTimeseriesPoint] = []
+
+
+class LeadGeographicState(BaseModel):
+    """Lead metrics for a single state."""
+    state: str
+    state_name: str
+    total_leads: int = 0
+    vob_count: int = 0
+    admitted_count: int = 0
+    vob_rate: float = 0.0
+    admission_rate: float = 0.0
+
+
+class LeadGeographicAnalytics(BaseModel):
+    """Geographic analytics sourced from CRM leads."""
+    states: List[LeadGeographicState] = []
+    total_states: int = 0
+    total_leads_with_state: int = 0
+
+
+class ActivitySummary(BaseModel):
+    """Summary of CRM note and task activity."""
+    total_notes: int = 0
+    notes_by_type: Dict[str, int] = {}
+    total_tasks_created: int = 0
+    tasks_by_status: Dict[str, int] = {}
+    tasks_completed: int = 0
+
+
+class ActivityTimeseriesPoint(BaseModel):
+    """Single time bucket of activity volume."""
+    period: str
+    notes_count: int = 0
+    call_notes_count: int = 0
+    status_changes_count: int = 0
+    comments_count: int = 0
+    tasks_completed: int = 0
+
+
+class ActivityTimeseries(BaseModel):
+    """Activity volume over time."""
+    interval: str
+    series: List[ActivityTimeseriesPoint] = []
+
+
+class TeamMemberPerformance(BaseModel):
+    """Activity metrics for a single team member."""
+    user_id: int
+    user_name: Optional[str] = None
+    notes_created: int = 0
+    tasks_completed: int = 0
+    leads_touched: int = 0
+
+
+class TeamPerformance(BaseModel):
+    """Team-level activity metrics."""
+    members: List[TeamMemberPerformance] = []
+
+
+class StageTransitionSummary(BaseModel):
+    """Count of leads moving between two pipeline stages."""
+    from_stage: Optional[str] = None
+    to_stage: str
+    count: int = 0
+
+
+class StageTransitions(BaseModel):
+    """Pipeline stage movement summary."""
+    transitions: List[StageTransitionSummary] = []
+    total_transitions: int = 0

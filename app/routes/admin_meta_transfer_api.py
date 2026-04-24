@@ -323,3 +323,205 @@ async def get_available_orgs(
         }
     finally:
         db.close()
+
+
+# =============================================================================
+# Dedup Audit
+# =============================================================================
+
+@router.get("/dedup-audit/{org_id}")
+async def dedup_audit(
+    org_id: str,
+    ctx: TenantContext = Depends(require_platform_admin),
+):
+    """
+    Audit duplicate SF leads in a target org that may have arrived via both
+    Salesforce Flow (CPTS sync) and the Celery transfer task.
+
+    Returns duplicate groups found by phone_hash and email_hash matching.
+    Does NOT modify any data — read-only audit.
+    """
+    from sqlalchemy import func
+
+    db = get_unscoped_session()
+    try:
+        org = db.query(Organization).filter(Organization.id == org_id).first()
+        if not org:
+            raise HTTPException(status_code=404, detail="Organization not found")
+
+        # Find phone_hash duplicates
+        phone_dups_q = (
+            db.query(
+                OrganizationSalesforceLead.phone_hash,
+                func.count(OrganizationSalesforceLead.id).label("cnt"),
+                func.array_agg(OrganizationSalesforceLead.id).label("ids"),
+                func.array_agg(OrganizationSalesforceLead.salesforce_id).label("sf_ids"),
+                func.array_agg(OrganizationSalesforceLead.source_salesforce_id).label("source_sf_ids"),
+                func.array_agg(OrganizationSalesforceLead.lead_source).label("lead_sources"),
+            )
+            .filter(
+                OrganizationSalesforceLead.organization_id == org_id,
+                OrganizationSalesforceLead.phone_hash.isnot(None),
+                OrganizationSalesforceLead.is_deleted.is_(False),
+            )
+            .group_by(OrganizationSalesforceLead.phone_hash)
+            .having(func.count(OrganizationSalesforceLead.id) > 1)
+            .all()
+        )
+
+        phone_duplicates = []
+        for row in phone_dups_q:
+            phone_duplicates.append({
+                "phone_hash": row.phone_hash[:12] + "...",  # Truncate for display
+                "count": row.cnt,
+                "record_ids": row.ids,
+                "salesforce_ids": row.sf_ids,
+                "source_salesforce_ids": row.source_sf_ids,
+                "lead_sources": row.lead_sources,
+            })
+
+        # Find email_hash duplicates
+        email_dups_q = (
+            db.query(
+                OrganizationSalesforceLead.email_hash,
+                func.count(OrganizationSalesforceLead.id).label("cnt"),
+                func.array_agg(OrganizationSalesforceLead.id).label("ids"),
+                func.array_agg(OrganizationSalesforceLead.salesforce_id).label("sf_ids"),
+                func.array_agg(OrganizationSalesforceLead.source_salesforce_id).label("source_sf_ids"),
+                func.array_agg(OrganizationSalesforceLead.lead_source).label("lead_sources"),
+            )
+            .filter(
+                OrganizationSalesforceLead.organization_id == org_id,
+                OrganizationSalesforceLead.email_hash.isnot(None),
+                OrganizationSalesforceLead.is_deleted.is_(False),
+            )
+            .group_by(OrganizationSalesforceLead.email_hash)
+            .having(func.count(OrganizationSalesforceLead.id) > 1)
+            .all()
+        )
+
+        email_duplicates = []
+        for row in email_dups_q:
+            email_duplicates.append({
+                "email_hash": row.email_hash[:12] + "...",
+                "count": row.cnt,
+                "record_ids": row.ids,
+                "salesforce_ids": row.sf_ids,
+                "source_salesforce_ids": row.source_sf_ids,
+                "lead_sources": row.lead_sources,
+            })
+
+        # Count transferred leads (have source_salesforce_id set)
+        transferred_count = db.query(func.count(OrganizationSalesforceLead.id)).filter(
+            OrganizationSalesforceLead.organization_id == org_id,
+            OrganizationSalesforceLead.source_salesforce_id.isnot(None),
+            OrganizationSalesforceLead.is_deleted.is_(False),
+        ).scalar() or 0
+
+        total_count = db.query(func.count(OrganizationSalesforceLead.id)).filter(
+            OrganizationSalesforceLead.organization_id == org_id,
+            OrganizationSalesforceLead.is_deleted.is_(False),
+        ).scalar() or 0
+
+        return {
+            "org_id": str(org.id),
+            "org_name": org.name,
+            "total_leads": total_count,
+            "transferred_leads": transferred_count,
+            "phone_hash_duplicates": phone_duplicates,
+            "phone_hash_duplicate_count": len(phone_duplicates),
+            "email_hash_duplicates": email_duplicates,
+            "email_hash_duplicate_count": len(email_duplicates),
+        }
+    finally:
+        db.close()
+
+
+@router.post("/dedup-cleanup/{org_id}")
+async def dedup_cleanup(
+    org_id: str,
+    dry_run: bool = True,
+    ctx: TenantContext = Depends(require_platform_admin),
+):
+    """
+    Clean up duplicate SF leads in a target org by soft-deleting transferred copies.
+
+    For each duplicate group (by phone_hash), keeps the CPTS-synced record (no
+    source_salesforce_id) and marks transferred copies (has source_salesforce_id)
+    as is_deleted=True.
+
+    Use dry_run=True first to preview what would be cleaned up.
+    """
+    from sqlalchemy import func
+
+    db = get_unscoped_session()
+    try:
+        org = db.query(Organization).filter(Organization.id == org_id).first()
+        if not org:
+            raise HTTPException(status_code=404, detail="Organization not found")
+
+        # Find phone_hash duplicates
+        phone_dups_q = (
+            db.query(
+                OrganizationSalesforceLead.phone_hash,
+                func.array_agg(OrganizationSalesforceLead.id).label("ids"),
+            )
+            .filter(
+                OrganizationSalesforceLead.organization_id == org_id,
+                OrganizationSalesforceLead.phone_hash.isnot(None),
+                OrganizationSalesforceLead.is_deleted.is_(False),
+            )
+            .group_by(OrganizationSalesforceLead.phone_hash)
+            .having(func.count(OrganizationSalesforceLead.id) > 1)
+            .all()
+        )
+
+        cleaned = 0
+        skipped = 0
+
+        for dup_group in phone_dups_q:
+            # Load all leads in this dup group
+            leads = db.query(OrganizationSalesforceLead).filter(
+                OrganizationSalesforceLead.id.in_(dup_group.ids),
+            ).all()
+
+            # Separate: transferred (has source_salesforce_id) vs native (CPTS-synced)
+            transferred = [l for l in leads if l.source_salesforce_id is not None]
+            native = [l for l in leads if l.source_salesforce_id is None]
+
+            if not native:
+                # All are transferred — keep the oldest, soft-delete the rest
+                transferred.sort(key=lambda l: l.id)
+                to_delete = transferred[1:]
+            else:
+                # Has native records — soft-delete all transferred copies
+                to_delete = transferred
+
+            for lead in to_delete:
+                if not dry_run:
+                    lead.is_deleted = True
+                cleaned += 1
+
+            if not to_delete:
+                skipped += 1
+
+        if not dry_run:
+            db.commit()
+            logger.info(f"Dedup cleanup for org {org_id}: soft-deleted {cleaned} duplicate leads")
+
+        return {
+            "org_id": str(org.id),
+            "org_name": org.name,
+            "dry_run": dry_run,
+            "duplicate_groups_found": len(phone_dups_q),
+            "leads_soft_deleted": cleaned,
+            "groups_skipped": skipped,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Dedup cleanup failed for org {org_id}: {e}")
+        raise HTTPException(status_code=500, detail=f"Cleanup failed: {e}")
+    finally:
+        db.close()

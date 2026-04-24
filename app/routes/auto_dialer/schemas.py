@@ -26,5 +26,6 @@ class LeadDecisionRequest(BaseModel):
     decision: str  # 'claim' or 'keep_in_dialer'
     # Salesforce integration fields (all optional)
     salesforce_status: Optional[str] = None
+    salesforce_disposition: Optional[str] = None  # writes to custom Lead.Disposition__c
     call_notes: Optional[str] = Field(None, max_length=5000)
     call_log_notes: Optional[str] = Field(None, max_length=5000)

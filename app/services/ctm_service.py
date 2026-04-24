@@ -12,14 +12,18 @@ Flow:
 
 Since the caller ID is now the lead's actual phone number (via <Dial callerId>),
 updating the contact name is safe — it only affects that lead's contact record.
+
+IMPORTANT: Pending transfers are stored in Redis, not in-memory.  The dialer
+(which stores the transfer) and the CTM webhook (which matches it) can land on
+different ECS tasks behind the ALB, so a shared store is required.
 """
 
-import asyncio
 import base64
+import json
 import sys
 import time
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 import httpx
 from loguru import logger
@@ -42,11 +46,24 @@ class PendingTransfer:
     matched: bool = False
 
 
-_pending_transfers: Dict[str, List[PendingTransfer]] = {}
-_lock = asyncio.Lock()
-
 TRANSFER_TTL = 120
 MATCH_WINDOW = 60
+
+_REDIS_KEY_PREFIX = "ctm:pending_transfer:"
+
+
+def _redis_key(normalized_phone: str) -> str:
+    return f"{_REDIS_KEY_PREFIX}{normalized_phone}"
+
+
+def _get_redis_client():
+    """Return the shared Redis client used by the dialer, or None if unavailable."""
+    try:
+        from app.services.dialer_redis_store import get_dialer_store
+        return get_dialer_store().client
+    except Exception as e:
+        logger.warning(f"[CTM] Redis client unavailable: {e}")
+        return None
 
 
 def store_pending_transfer(
@@ -61,22 +78,34 @@ def store_pending_transfer(
 ):
     normalized = _normalize_phone(from_number)
 
-    transfer = PendingTransfer(
-        from_number=normalized,
-        lead_phone=lead_phone,
-        lead_name=lead_name,
-        lead_state=lead_state,
-        facility=facility,
-        call_sid=call_sid,
-        source=source,
-        rep_name=rep_name,
-    )
+    payload = {
+        "from_number": normalized,
+        "lead_phone": lead_phone,
+        "lead_name": lead_name,
+        "lead_state": lead_state,
+        "facility": facility,
+        "call_sid": call_sid,
+        "source": source,
+        "rep_name": rep_name,
+        "timestamp": time.time(),
+    }
 
-    if normalized not in _pending_transfers:
-        _pending_transfers[normalized] = []
-    _pending_transfers[normalized].append(transfer)
+    client = _get_redis_client()
+    if client is None:
+        logger.error(
+            f"[CTM] Cannot store pending transfer for {normalized}: Redis unavailable"
+        )
+        return
 
-    _cleanup_expired()
+    try:
+        key = _redis_key(normalized)
+        pipe = client.pipeline()
+        pipe.rpush(key, json.dumps(payload))
+        pipe.expire(key, TRANSFER_TTL)
+        pipe.execute()
+    except Exception as e:
+        logger.error(f"[CTM] Failed to store pending transfer in Redis: {e}")
+        return
 
     from app.core.pii_masking import mask_phone, mask_name
     sys.stderr.write(
@@ -94,33 +123,67 @@ def match_transfer(caller_number: str) -> Optional[PendingTransfer]:
     normalized = _normalize_phone(caller_number)
     now = time.time()
 
-    transfers = _pending_transfers.get(normalized, [])
-    for transfer in transfers:
-        if transfer.matched:
-            continue
-        age = now - transfer.timestamp
-        if age <= MATCH_WINDOW:
-            transfer.matched = True
-            from app.core.pii_masking import mask_phone, mask_name
+    client = _get_redis_client()
+    if client is None:
+        logger.warning(f"[CTM] Cannot match transfer for {normalized}: Redis unavailable")
+        return None
+
+    key = _redis_key(normalized)
+
+    # LPOP atomically claims the oldest pending transfer — only one webhook
+    # handler across all ECS tasks can match a given entry.
+    while True:
+        try:
+            raw = client.lpop(key)
+        except Exception as e:
+            logger.error(f"[CTM] Redis LPOP failed for {normalized}: {e}")
+            return None
+
+        if not raw:
             sys.stderr.write(
-                f"[CTM] Matched transfer: from={mask_phone(normalized)} -> "
-                f"lead={mask_name(transfer.lead_name)} ({mask_phone(transfer.lead_phone)}), "
-                f"age={age:.1f}s\n"
+                f"[CTM] No matching transfer found for caller={normalized} "
+                f"(pending count: 0)\n"
             )
             sys.stderr.flush()
-            logger.info(
-                f"[CTM] Matched transfer: from={mask_phone(normalized)} -> "
-                f"lead={mask_name(transfer.lead_name)} ({mask_phone(transfer.lead_phone)}), "
-                f"age={age:.1f}s"
-            )
-            return transfer
+            return None
 
-    sys.stderr.write(
-        f"[CTM] No matching transfer found for caller={normalized} "
-        f"(pending count: {len(transfers)})\n"
-    )
-    sys.stderr.flush()
-    return None
+        try:
+            data = json.loads(raw)
+        except Exception as e:
+            logger.warning(f"[CTM] Corrupt pending transfer payload for {normalized}: {e}")
+            continue
+
+        age = now - data.get("timestamp", 0)
+        if age > MATCH_WINDOW:
+            # Too old — discard and try the next entry.  Don't return expired.
+            continue
+
+        transfer = PendingTransfer(
+            from_number=normalized,
+            lead_phone=data.get("lead_phone", ""),
+            lead_name=data.get("lead_name"),
+            lead_state=data.get("lead_state"),
+            facility=data.get("facility"),
+            call_sid=data.get("call_sid", ""),
+            source=data.get("source"),
+            rep_name=data.get("rep_name"),
+            timestamp=data.get("timestamp", 0),
+            matched=True,
+        )
+
+        from app.core.pii_masking import mask_phone, mask_name
+        sys.stderr.write(
+            f"[CTM] Matched transfer: from={mask_phone(normalized)} -> "
+            f"lead={mask_name(transfer.lead_name)} ({mask_phone(transfer.lead_phone)}), "
+            f"age={age:.1f}s\n"
+        )
+        sys.stderr.flush()
+        logger.info(
+            f"[CTM] Matched transfer: from={mask_phone(normalized)} -> "
+            f"lead={mask_name(transfer.lead_name)} ({mask_phone(transfer.lead_phone)}), "
+            f"age={age:.1f}s"
+        )
+        return transfer
 
 
 async def update_ctm_call(
@@ -218,12 +281,96 @@ def _normalize_phone(number: str) -> str:
     return digits
 
 
-def _cleanup_expired():
-    now = time.time()
-    for key in list(_pending_transfers.keys()):
-        _pending_transfers[key] = [
-            t for t in _pending_transfers[key]
-            if (now - t.timestamp) < TRANSFER_TTL
-        ]
-        if not _pending_transfers[key]:
-            del _pending_transfers[key]
+def _ctm_basic_auth_header() -> Optional[str]:
+    """Build the `Authorization: Basic <token>` value from configured creds."""
+    if settings.CTM_ACCESS_KEY and settings.CTM_SECRET_KEY:
+        raw = f"{settings.CTM_ACCESS_KEY}:{settings.CTM_SECRET_KEY}"
+        return base64.b64encode(raw.encode()).decode()
+    if settings.CTM_BASIC_AUTH_TOKEN:
+        return settings.CTM_BASIC_AUTH_TOKEN
+    return None
+
+
+async def list_ctm_form_reactors() -> List[Dict[str, Any]]:
+    """
+    Fetch the list of FormReactors from CTM. Returns an empty list on error.
+
+    CTM endpoint: GET /api/v1/accounts/{account_id}/form_reactors.json
+    Handles CTM's cursor-style pagination if present (`next_page` or
+    `paging.next_page`). Caller is responsible for normalizing the returned
+    dicts (field names vary by CTM tier).
+    """
+    auth_token = _ctm_basic_auth_header()
+    if not auth_token:
+        logger.error("[CTM] No CTM API credentials configured")
+        return []
+    if not settings.CTM_ACCOUNT_ID:
+        logger.error("[CTM] CTM_ACCOUNT_ID not configured")
+        return []
+
+    base = (
+        f"{settings.CTM_API_BASE_URL}/api/v1/accounts/"
+        f"{settings.CTM_ACCOUNT_ID}/form_reactors.json"
+    )
+    headers = {"Authorization": f"Basic {auth_token}"}
+
+    results: List[Dict[str, Any]] = []
+    url: Optional[str] = base
+    params: Optional[Dict[str, Any]] = {"per_page": 100}
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            # Safety cap so a broken cursor can't infinite-loop
+            for _ in range(50):
+                if not url:
+                    break
+                response = await client.get(url, headers=headers, params=params)
+                if response.status_code != 200:
+                    logger.error(
+                        f"[CTM] list_ctm_form_reactors failed: "
+                        f"status={response.status_code} body={response.text[:500]}"
+                    )
+                    break
+
+                data = response.json() if response.text else {}
+                # CTM returns the list under "forms" on form_reactors.json;
+                # accept several shapes defensively for forward compat.
+                batch: List[Dict[str, Any]] = []
+                if isinstance(data, list):
+                    batch = data
+                elif isinstance(data, dict):
+                    for key in ("forms", "form_reactors", "formreactors", "data", "results"):
+                        value = data.get(key)
+                        if isinstance(value, list):
+                            batch = value
+                            break
+
+                results.extend(batch)
+
+                # Pagination — CTM returns next_page as an absolute path like
+                # "/api/v1/accounts/{id}/form_reactors?page=2&...".  Some other
+                # CTM endpoints expose full URLs or a nested paging object.
+                next_raw: Optional[str] = None
+                if isinstance(data, dict):
+                    paging = data.get("paging") or {}
+                    next_raw = (
+                        paging.get("next_page")
+                        or data.get("next_page_url")
+                        or data.get("next_page")
+                    )
+
+                if isinstance(next_raw, str) and next_raw:
+                    if next_raw.startswith("http"):
+                        url = next_raw
+                    elif next_raw.startswith("/"):
+                        url = f"{settings.CTM_API_BASE_URL}{next_raw}"
+                    else:
+                        url = None
+                    params = None
+                else:
+                    url = None
+    except Exception as e:
+        logger.error(f"[CTM] list_ctm_form_reactors request failed: {e}")
+        return []
+
+    return results

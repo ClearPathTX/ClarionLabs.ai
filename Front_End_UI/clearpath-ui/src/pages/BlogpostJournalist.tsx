@@ -1,9 +1,11 @@
 import { useState, useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { FileText, Sparkles, Download, Copy, Check, AlertCircle, Loader2, Upload, Save, FolderOpen, Globe } from 'lucide-react'
 import DOMPurify from 'dompurify'
 import { Button } from '../components/ui/Button'
 import { ProfileButton } from '../components/ProfileButton'
+import { BackButton } from '../components/navigation/BackButton'
+import { HomeLogo } from '../components/navigation/HomeLogo'
+import { ModuleHeader } from '../components/navigation/ModuleHeader'
 import { API_URL } from '../config'
 
 interface CSVAnalysis {
@@ -142,7 +144,6 @@ const markdownToWordPress = (markdown: string): string => {
 }
 
 export const BlogpostJournalist = () => {
-  const navigate = useNavigate()
 
   // State
   const [isGenerating, setIsGenerating] = useState(false)
@@ -472,20 +473,10 @@ ${generatedBlog}
 
         <div className="max-w-7xl mx-auto">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <div
-                className="relative group cursor-pointer"
-                onClick={() => navigate('/home')}
-              >
-                <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300"></div>
-                <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-11 w-11 object-contain" />
-              </div>
-              <div className="flex flex-col">
-                <h1 className="text-2xl font-bold bg-gradient-to-r from-white via-cyan-100 to-blue-100 bg-clip-text text-transparent">
-                  Blog Writer
-                </h1>
-                <p className="text-xs text-cyan-500/70 font-medium">AI-Powered Content Generation</p>
-              </div>
+            <div className="flex items-center gap-3 min-w-0">
+              <BackButton />
+              <HomeLogo />
+              <ModuleHeader title="Blog Writer" subtitle="AI-Powered Content Generation" />
             </div>
             <ProfileButton />
           </div>

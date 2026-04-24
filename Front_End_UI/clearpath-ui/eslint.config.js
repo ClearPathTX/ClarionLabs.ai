@@ -19,5 +19,12 @@ export default defineConfig([
       ecmaVersion: 2020,
       globals: globals.browser,
     },
+    rules: {
+      // Upgrade to error after the 2026-04-15 outage: an unmemoized
+      // getAuthHeaders was in a useCallback dep array, breaking identity
+      // stability and causing an infinite-fetch loop that saturated the
+      // DB pool. This rule would have caught it at PR time.
+      'react-hooks/exhaustive-deps': 'error',
+    },
   },
 ])

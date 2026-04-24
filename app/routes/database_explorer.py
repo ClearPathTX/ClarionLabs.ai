@@ -30,6 +30,8 @@ from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_
 router = APIRouter(prefix="/database", tags=["Database Explorer"])
 
 # Cache for row counts with 5-minute TTL
+# worker-safe: dev tool; per-worker fragmentation = a few extra COUNT(*)
+# queries, not user-impacting. Low-frequency endpoint.
 _row_count_cache: Dict[str, tuple[int, float]] = {}
 
 

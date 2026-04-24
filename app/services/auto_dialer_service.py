@@ -13,6 +13,7 @@ import asyncio
 import logging
 import hashlib
 import base64
+import os
 import threading
 from datetime import datetime, timedelta
 from typing import Optional, List, Dict, Any, Callable
@@ -48,14 +49,21 @@ from app.services.rep_analytics_service import RepAnalyticsService
 from app.config.agent_cadences import (
     get_retry_cadence_for_age_group,
     get_age_group_for_lead,
-    get_max_attempts_for_age_group
+    get_max_attempts_for_age_group,
+    get_daily_target_for_age_group,
 )
 from app.services import salesforce_service
 from app.services.dialer_redis_store import get_dialer_store, DialerRedisStore
 
-# Unique instance ID for this backend process (for session ownership leasing)
-INSTANCE_ID = str(uuid.uuid4())
-print(f"[REDIS] Backend instance ID: {INSTANCE_ID[:8]}", flush=True)
+# Unique instance ID for this backend *process* (not task).
+# Uses PID so uvicorn worker forks get distinct IDs even under Linux fork
+# mode where the module-level UUID would be inherited. Without this, two
+# workers on the same ECS task both claim the same dialer session lease
+# and the owner-check in release_session becomes ambiguous.
+#
+# worker-safe: this is a single immutable string, not a mutable collection.
+INSTANCE_ID = f"{os.getpid()}-{uuid.uuid4()}"
+print(f"[REDIS] Backend instance ID: {INSTANCE_ID[:12]}", flush=True)
 
 # WebSocket manager for admin dashboard (set by admin_ws_api.py)
 _admin_websocket_manager = None
@@ -112,6 +120,7 @@ async def broadcast_call_transferred(
     agent_name: Optional[str] = None,
     salesforce_lead_id: Optional[str] = None,
     salesforce_instance_url: Optional[str] = None,
+    from_number: Optional[str] = None,
 ):
     """
     Broadcast call_transferred event when a lead answers and is being transferred.
@@ -141,6 +150,7 @@ async def broadcast_call_transferred(
             agent_name=agent_name,
             salesforce_lead_id=salesforce_lead_id,
             salesforce_instance_url=salesforce_instance_url,
+            from_number=from_number,
         )
         from app.core.pii_masking import mask_phone
         logger.info(f"Broadcasted call_transferred for {mask_phone(lead_phone)} to rep {rep_id}")
@@ -151,12 +161,17 @@ async def broadcast_call_transferred(
 # ============================================================================
 # TIMEZONE-BASED CALLING HOURS COMPLIANCE
 # ============================================================================
-# We call from Eastern Time (ET). To comply with TCPA and state regulations,
-# we must ensure calls are placed during acceptable hours in the LEAD'S local time.
-# Calling hours: 10:00 AM - 6:00 PM (18:00) local time
+# We call from Eastern Time (ET). To comply with TCPA (8 AM – 9 PM local) and
+# state regulations, we must ensure calls are placed during acceptable hours
+# in the LEAD'S local time.
+# Calling hours: 8:00 AM - 11:00 PM (23:00) local time
 #
-# Example: If it's 9:00 PM ET, Pacific leads (3 hours behind) would receive
-# the call at 6:00 PM PT - the cutoff. So we block Pacific leads at 9:00 PM ET.
+# NOTE: federal TCPA restricts outbound to 8 AM – 9 PM local. Operating up to
+# 11 PM local is a business decision taken on top of state-by-state exemptions
+# applicable to this workflow — revisit if expanding to cold-outreach use cases.
+#
+# Example: If it's 11:00 PM ET, Pacific leads (3 hours behind) would receive
+# the call at 8:00 PM PT — still within the 23:00 cutoff.
 
 # Hours behind Eastern Time for each timezone
 TIMEZONE_OFFSET_FROM_ET = {
@@ -195,9 +210,11 @@ STATE_TO_TIMEZONE = {
     'HI': 'HI',
 }
 
-# Calling hours in local time (24-hour format)
-CALLING_HOURS_START = 10  # 10:00 AM local time
-CALLING_HOURS_END = 18    # 6:00 PM local time (18:00)
+# Calling hours in local time (24-hour format, half-open interval)
+# Dialing allowed when local_hour in [START, END) — i.e. 8:00 AM through 10:59 PM.
+# Blocked entirely from 11:00 PM to 7:59 AM local.
+CALLING_HOURS_START = 8   # 8:00 AM local time
+CALLING_HOURS_END = 23    # 11:00 PM local time (23:00)
 
 # Eastern timezone for reference
 EASTERN_TZ = pytz.timezone('America/New_York')
@@ -278,7 +295,7 @@ def get_calling_hours_info(state: Optional[str]) -> Dict[str, Any]:
         if local_hour < CALLING_HOURS_START:
             reason = f'Too early - {local_hour}:00 {tz_name} (before {CALLING_HOURS_START}:00 AM)'
         else:
-            reason = f'Too late - {local_hour}:00 {tz_name} (after {CALLING_HOURS_END}:00 / 6 PM)'
+            reason = f'Too late - {local_hour}:00 {tz_name} (after {CALLING_HOURS_END}:00)'
 
     return {
         'can_call': can_call,
@@ -299,8 +316,64 @@ ELEVENLABS_VOICES = {
     "bella": "EXAVITQu4vr4xnSDxMaL",  # Bella - warm American
 }
 
-# Cache for generated audio URLs
-_audio_cache: Dict[str, str] = {}
+# ElevenLabs audio cache. Previously a module-level dict (per-process,
+# causing 4× redundant TTS calls when running multi-worker). Phase 2 moves
+# it to Redis so the cache is shared across all uvicorn workers + ECS
+# tasks. Write-once; 7-day TTL (voices rarely change).
+#
+# Reads/writes go through _audio_cache_get / _audio_cache_set below.
+# A thread-local raw-bytes Redis client is lazy-initialized on first use —
+# we can't reuse cache_service.get_redis_client() because that one is
+# configured with decode_responses=True for JSON payloads.
+_AUDIO_CACHE_PREFIX = "elevenlabs:audio:"
+_AUDIO_CACHE_TTL = 7 * 24 * 3600  # 7 days
+_audio_redis_client = None
+
+
+def _get_audio_redis_client():
+    """Lazy raw-bytes Redis client for audio cache. None on failure."""
+    global _audio_redis_client
+    if _audio_redis_client is not None:
+        return _audio_redis_client
+    try:
+        import redis as _redis
+        from app.core.config import settings as _settings
+        _audio_redis_client = _redis.from_url(
+            _settings.REDIS_URL,
+            decode_responses=False,  # binary audio bytes
+            socket_connect_timeout=5,
+            socket_timeout=10,
+            retry_on_timeout=True,
+            health_check_interval=30,
+        )
+        _audio_redis_client.ping()
+    except Exception as e:
+        logger.warning(f"Audio-cache Redis init failed (fall back to regeneration): {e}")
+        _audio_redis_client = None
+    return _audio_redis_client
+
+
+def _audio_cache_get(cache_key: str) -> Optional[bytes]:
+    """Fetch cached audio bytes. Returns None on miss or any error."""
+    client = _get_audio_redis_client()
+    if client is None:
+        return None
+    try:
+        return client.get(f"{_AUDIO_CACHE_PREFIX}{cache_key}")
+    except Exception as e:
+        logger.debug(f"Audio cache GET error (ignored): {e}")
+        return None
+
+
+def _audio_cache_set(cache_key: str, audio_bytes: bytes) -> None:
+    """Store audio bytes with TTL. Silently fails so TTS still works."""
+    client = _get_audio_redis_client()
+    if client is None:
+        return
+    try:
+        client.setex(f"{_AUDIO_CACHE_PREFIX}{cache_key}", _AUDIO_CACHE_TTL, audio_bytes)
+    except Exception as e:
+        logger.debug(f"Audio cache SET error (ignored): {e}")
 
 # Maximum call history size to prevent memory leaks
 MAX_CALL_HISTORY_SIZE = 10000
@@ -638,17 +711,17 @@ class AutoDialerService:
         """
         Generate audio using ElevenLabs and return audio bytes.
         Uses the configured ELEVENLABS_VOICE_ID by default.
-        """
-        global _audio_cache
 
+        Caches in Redis (7-day TTL) shared across all workers + ECS tasks.
+        """
         # Use configured voice ID or the one passed in
         voice_id = voice_id or settings.ELEVENLABS_VOICE_ID
 
-        # Create cache key
         cache_key = hashlib.md5(f"{voice_id}:{text}".encode()).hexdigest()
-        if cache_key in _audio_cache:
+        cached = _audio_cache_get(cache_key)
+        if cached is not None:
             logger.info(f"Using cached audio for: {text[:30]}...")
-            return _audio_cache[cache_key]
+            return cached
 
         try:
             from elevenlabs import ElevenLabs
@@ -666,8 +739,8 @@ class AutoDialerService:
             # Collect audio bytes
             audio_bytes = b"".join(audio_generator)
 
-            # Cache the result
-            _audio_cache[cache_key] = audio_bytes
+            # Cache the result (fails open — TTS still works if Redis is down)
+            _audio_cache_set(cache_key, audio_bytes)
             logger.info(f"Generated ElevenLabs audio ({voice_id}): {text[:30]}... ({len(audio_bytes)} bytes)")
 
             return audio_bytes
@@ -680,8 +753,9 @@ class AutoDialerService:
         """Get or generate cached audio for a message."""
         voice_id = voice_id or settings.ELEVENLABS_VOICE_ID
         cache_key = hashlib.md5(f"{voice_id}:{text}".encode()).hexdigest()
-        if cache_key in _audio_cache:
-            return _audio_cache[cache_key]
+        cached = _audio_cache_get(cache_key)
+        if cached is not None:
+            return cached
         return self._generate_elevenlabs_audio(text, voice_id)
 
     # =========================================================================
@@ -862,6 +936,13 @@ class AutoDialerService:
 
         # Calculate dynamic max_attempts based on lead age group
         dynamic_max_attempts = get_max_attempts_for_age_group(age_group)
+        daily_target = get_daily_target_for_age_group(age_group)
+
+        # Determine attempts_today — reset to 0 if last attempt was not today
+        today = datetime.utcnow().date()
+        attempts_today = db_lead.attempts_today or 0
+        if db_lead.last_attempt_date != today:
+            attempts_today = 0
 
         return DialerLead(
             id=str(db_lead.id),
@@ -872,6 +953,8 @@ class AutoDialerService:
             status=status,
             attempts=db_lead.attempts or 0,
             max_attempts=dynamic_max_attempts,
+            attempts_today=attempts_today,
+            daily_target=daily_target,
             last_attempt=db_lead.last_call_at,
             next_retry_at=db_lead.next_retry_at,
             last_outcome=db_lead.last_outcome,
@@ -1023,10 +1106,18 @@ class AutoDialerService:
                 if outcome:
                     db_lead.last_outcome = outcome
 
-                # Increment attempts
+                # Increment attempts (cumulative + per-day)
                 if increment_attempts:
                     db_lead.attempts = (db_lead.attempts or 0) + 1
                     db_lead.last_call_at = datetime.utcnow()
+
+                    # Per-day attempts: reset to 1 if new day, else increment
+                    today = datetime.utcnow().date()
+                    if db_lead.last_attempt_date != today:
+                        db_lead.attempts_today = 1
+                        db_lead.last_attempt_date = today
+                    else:
+                        db_lead.attempts_today = (db_lead.attempts_today or 0) + 1
 
                 # Set retry schedule
                 if next_retry_at is not None:
@@ -1156,16 +1247,27 @@ class AutoDialerService:
                 lead_age_hours = func.extract('epoch', now - effective_created) / 3600
 
                 # Dynamic max_attempts based on lead age (CUMULATIVE caps):
-                # - New (0-24h): 5 cumulative attempts
-                # - Recent (24-72h): 8 cumulative attempts (5 + 3)
-                # - Older (72-168h): 11 cumulative attempts (8 + 3)
-                # - Stale (168h+): 13 cumulative attempts (11 + 2)
+                # - New (0-24h): 4 attempts (aggressive same-day)
+                # - Recent (1-7 days): 22 cumulative (4 + 3/day × 6 days)
+                # - Stale (7-30 days): 45 cumulative (22 + 1/day × 23 days)
                 dynamic_max_attempts = case(
-                    (lead_age_hours < 24, 5),       # New leads: 5 cumulative
-                    (lead_age_hours < 72, 8),       # Recent leads: 8 cumulative
-                    (lead_age_hours < 168, 11),     # Older leads: 11 cumulative
-                    else_=13                        # Stale leads: 13 cumulative
+                    (lead_age_hours < 24, 4),       # New leads: 4 attempts
+                    (lead_age_hours < 168, 22),     # Recent leads: 3 calls/day for 6 days
+                    (lead_age_hours < 720, 45),     # Stale leads: 1 call/day for 23 more days
+                    else_=45                        # Beyond 30 days: stop calling
                 )
+
+                # Per-day attempt target based on lead age:
+                # - New (0-24h): 4 attempts allowed (all in one day anyway)
+                # - Recent (1-7 days): 3 calls/day
+                # - Stale (7-30 days): 1 call/day
+                daily_target = case(
+                    (lead_age_hours < 24, 4),
+                    (lead_age_hours < 168, 3),
+                    else_=1,
+                )
+
+                today = now.date()
 
                 # Build base filters
                 base_filters = [
@@ -1194,6 +1296,15 @@ class AutoDialerService:
                     or_(
                         PowerDialerLead.attempts < dynamic_max_attempts,
                         PowerDialerLead.attempts.is_(None)
+                    ),
+
+                    # Must not have hit daily target:
+                    # - If last_attempt_date != today (fresh day), eligible regardless of attempts_today
+                    # - If same day, attempts_today must be < daily_target
+                    or_(
+                        PowerDialerLead.last_attempt_date.is_(None),
+                        PowerDialerLead.last_attempt_date != today,
+                        func.coalesce(PowerDialerLead.attempts_today, 0) < daily_target,
                     ),
 
                     # Filter for leads still in dialer (treat NULL as True - default for new leads)
@@ -1784,10 +1895,36 @@ class AutoDialerService:
         await self._broadcast_status_update("rep_dialer_started")
 
         logger.info(f"Auto-dialer started{f' for rep {self._rep_id}' if self._rep_id else ''}")
+
+        # Track session event for analytics
+        if self._rep_id and self._session_db_id:
+            try:
+                from app.services.rep_analytics_service import RepAnalyticsService
+                with SessionLocal() as analytics_db:
+                    RepAnalyticsService.log_session_event(
+                        session_id=self._session_db_id,
+                        rep_id=self._rep_id,
+                        event_type='start',
+                        previous_status=None,
+                        new_status='running',
+                        previous_availability=None,
+                        new_availability=True,
+                        triggered_by='user',
+                        organization_id=self._organization_id,
+                        db=analytics_db,
+                    )
+            except Exception as e:
+                logger.error(f"Failed to log session start event: {e}")
+
         return self._state
 
     async def stop(self) -> DialerState:
         """Stop the auto-dialer completely."""
+        # Capture previous status before changing state (for analytics)
+        previous_status = self._state.status.value if self._state.status else None
+        previous_availability = not self._state.is_paused
+        session_started_at = self._state.started_at
+
         self._state.status = DialerStatus.STOPPED
         self._state.is_paused = False
         self._state.rep_available = True
@@ -1815,6 +1952,86 @@ class AutoDialerService:
         await self._broadcast_status_update("rep_dialer_stopped")
 
         logger.info(f"Auto-dialer stopped{f' for rep {self._rep_id}' if self._rep_id else ''}")
+
+        # Track session stop event for analytics
+        if self._rep_id and self._session_db_id:
+            try:
+                from app.services.rep_analytics_service import RepAnalyticsService
+                with SessionLocal() as analytics_db:
+                    RepAnalyticsService.log_session_event(
+                        session_id=self._session_db_id,
+                        rep_id=self._rep_id,
+                        event_type='stop',
+                        previous_status=previous_status,
+                        new_status='stopped',
+                        previous_availability=previous_availability,
+                        new_availability=True,
+                        triggered_by='user',
+                        organization_id=self._organization_id,
+                        db=analytics_db,
+                    )
+            except Exception as e:
+                logger.error(f"Failed to log session stop event: {e}")
+
+        # Update session time in daily stats
+        if self._rep_id and session_started_at:
+            try:
+                from app.models.sqlalchemy_models import RepDailyStatsDB, RepSessionEventDB
+                from sqlalchemy.dialects.postgresql import insert
+
+                now = datetime.utcnow()
+                session_duration = int((now - session_started_at).total_seconds())
+                stat_date = session_started_at.date()
+
+                # Calculate paused time from session events for this session
+                with SessionLocal() as analytics_db:
+                    paused_time = 0
+                    pause_events = analytics_db.query(RepSessionEventDB).filter(
+                        RepSessionEventDB.session_id == self._session_db_id,
+                        RepSessionEventDB.event_type.in_(['pause', 'resume']),
+                    ).order_by(RepSessionEventDB.event_timestamp).all()
+
+                    last_pause_at = None
+                    for evt in pause_events:
+                        # Strip timezone info to match naive UTC used throughout
+                        evt_time = evt.event_timestamp.replace(tzinfo=None) if evt.event_timestamp and evt.event_timestamp.tzinfo else evt.event_timestamp
+                        if evt.event_type == 'pause':
+                            last_pause_at = evt_time
+                        elif evt.event_type == 'resume' and last_pause_at:
+                            paused_time += int((evt_time - last_pause_at).total_seconds())
+                            last_pause_at = None
+
+                    # If currently paused when stopping, count that too
+                    if last_pause_at:
+                        paused_time += int((now - last_pause_at).total_seconds())
+
+                    available_time = session_duration - paused_time
+
+                    # UPSERT into rep_daily_stats
+                    stmt = insert(RepDailyStatsDB).values(
+                        rep_id=self._rep_id,
+                        stat_date=stat_date,
+                        total_session_time_seconds=session_duration,
+                        total_available_time_seconds=available_time,
+                        total_paused_time_seconds=paused_time,
+                        login_count=1,
+                        organization_id=self._organization_id,
+                    ).on_conflict_do_update(
+                        index_elements=['rep_id', 'stat_date'],
+                        set_={
+                            'total_session_time_seconds': RepDailyStatsDB.total_session_time_seconds + session_duration,
+                            'total_available_time_seconds': RepDailyStatsDB.total_available_time_seconds + available_time,
+                            'total_paused_time_seconds': RepDailyStatsDB.total_paused_time_seconds + paused_time,
+                            'login_count': RepDailyStatsDB.login_count + 1,
+                            'updated_at': now,
+                        }
+                    )
+                    analytics_db.execute(stmt)
+                    analytics_db.commit()
+                    logger.info(f"[SESSION-TIME] Rep {self._rep_id} session: {session_duration}s total, {available_time}s available, {paused_time}s paused")
+            except Exception as e:
+                logger.error(f"Failed to update session time: {e}")
+
         return self._state
 
     async def pause(self) -> DialerState:
@@ -1849,6 +2066,27 @@ class AutoDialerService:
         await self._broadcast_status_update("rep_dialer_paused")
 
         logger.info(f"Auto-dialer paused{f' for rep {self._rep_id}' if self._rep_id else ''}")
+
+        # Track session event for analytics
+        if self._rep_id and self._session_db_id:
+            try:
+                from app.services.rep_analytics_service import RepAnalyticsService
+                with SessionLocal() as analytics_db:
+                    RepAnalyticsService.log_session_event(
+                        session_id=self._session_db_id,
+                        rep_id=self._rep_id,
+                        event_type='pause',
+                        previous_status='running',
+                        new_status='paused',
+                        previous_availability=True,
+                        new_availability=False,
+                        triggered_by='user',
+                        organization_id=self._organization_id,
+                        db=analytics_db,
+                    )
+            except Exception as e:
+                logger.error(f"Failed to log session pause event: {e}")
+
         return self.get_state()
 
     async def resume(self) -> DialerState:
@@ -1894,6 +2132,27 @@ class AutoDialerService:
         await self._broadcast_status_update("rep_dialer_resumed")
 
         logger.info(f"Auto-dialer resumed{f' for rep {self._rep_id}' if self._rep_id else ''}")
+
+        # Track session event for analytics
+        if self._rep_id and self._session_db_id:
+            try:
+                from app.services.rep_analytics_service import RepAnalyticsService
+                with SessionLocal() as analytics_db:
+                    RepAnalyticsService.log_session_event(
+                        session_id=self._session_db_id,
+                        rep_id=self._rep_id,
+                        event_type='resume',
+                        previous_status='paused',
+                        new_status='running',
+                        previous_availability=False,
+                        new_availability=True,
+                        triggered_by='user',
+                        organization_id=self._organization_id,
+                        db=analytics_db,
+                    )
+            except Exception as e:
+                logger.error(f"Failed to log session resume event: {e}")
+
         return self.get_state()
 
     async def set_rep_available(self, available: bool) -> DialerState:
@@ -1960,7 +2219,13 @@ class AutoDialerService:
 
         while self._state.status != DialerStatus.STOPPED:
             try:
-                # Refresh Redis session lease every ~5 iterations (~5s)
+                # Refresh Redis session lease every ~5 iterations (~5s).
+                # If the refresh fails because another instance definitively
+                # owns the lease, EXIT IMMEDIATELY rather than retrying 3 times
+                # over 15 seconds. The old retry logic caused a multi-instance
+                # thrash: two loops would run concurrently for the same rep
+                # while one slowly realized it was orphaned and gave up. The
+                # retries were only useful for transient Redis errors.
                 _lease_refresh_counter += 1
                 if _lease_refresh_counter >= 5:
                     _lease_refresh_counter = 0
@@ -1968,18 +2233,32 @@ class AutoDialerService:
                         if self._store.refresh_lease(self._rep_id, self._instance_id):
                             _lease_fail_count = 0  # Reset on success
                         else:
+                            # Decide: is this a definitive takeover (stop now) or
+                            # a transient Redis hiccup (retry)? Ask who owns it.
+                            owner = self._store.get_session_owner(self._rep_id)
+                            if owner and owner != self._instance_id:
+                                logger.warning(
+                                    f"[REDIS] Lease for rep {self._rep_id} owned by "
+                                    f"{owner[:8]} — stopping orphan loop immediately"
+                                )
+                                self._state.status = DialerStatus.STOPPED
+                                break
+                            # Transient path: no owner string returned (Redis down,
+                            # or race where lease expired between refresh and owner
+                            # check). Retry a few times before giving up.
                             _lease_fail_count += 1
-                            logger.warning(f"[REDIS] Lease refresh failed for rep {self._rep_id} (attempt {_lease_fail_count})")
+                            logger.warning(
+                                f"[REDIS] Lease refresh failed for rep {self._rep_id} "
+                                f"(attempt {_lease_fail_count}, owner unknown)"
+                            )
                             if _lease_fail_count >= 3:
-                                # Re-claim the session after 3 consecutive failures
-                                logger.warning(f"[REDIS] Re-claiming session after {_lease_fail_count} lease failures for rep {self._rep_id}")
                                 if self._store.try_claim_session(self._rep_id, self._instance_id):
                                     _lease_fail_count = 0
-                                    logger.info(f"[REDIS] Successfully re-claimed session for rep {self._rep_id}")
+                                    logger.info(f"[REDIS] Re-claimed session for rep {self._rep_id} after transient failures")
                                 else:
-                                    # Another instance owns this session — we are an orphan loop.
-                                    # Stop to avoid duplicate dialing and stale heartbeats.
-                                    logger.warning(f"[REDIS] Failed to re-claim session for rep {self._rep_id} — stopping orphan loop")
+                                    logger.warning(
+                                        f"[REDIS] Failed to re-claim session for rep {self._rep_id} — stopping orphan loop"
+                                    )
                                     self._state.status = DialerStatus.STOPPED
                                     break
                     except Exception as e:
@@ -2307,11 +2586,16 @@ class AutoDialerService:
                 campaign_name=lead.campaign_name if hasattr(lead, 'campaign_name') else None,
                 ad_name=lead.ad_name if hasattr(lead, 'ad_name') else None,
                 form_name=lead.form_name if hasattr(lead, 'form_name') else None,
+                # Salesforce link — let Recent Calls show the SF icon after
+                # the lead drops out of the active queue
+                salesforce_lead_id=getattr(lead, 'salesforce_lead_id', None),
+                salesforce_instance_url=getattr(lead, 'salesforce_instance_url', None),
                 # Agent tracking
                 agent_id=lead.agent_id if hasattr(lead, 'agent_id') else None,
                 agent_name=lead.agent_name if hasattr(lead, 'agent_name') else None,
                 attempt_number=lead.attempts + 1 if hasattr(lead, 'attempts') else 1,
                 retry_step=lead.retry_step if hasattr(lead, 'retry_step') else None,
+                organization_id=self._organization_id,
             )
             sys.stderr.write(f"[PLACE_CALL] Call record created with ID: {call_record.id}, transfer_to_number: {call_record.transfer_to_number}\n")
             sys.stderr.flush()
@@ -2319,13 +2603,10 @@ class AutoDialerService:
             # Use webhook base URL for callbacks
             webhook_base = settings.TWILIO_WEBHOOK_BASE_URL or "http://localhost:8000"
 
-            # Place the call with SYNC AMD with SHORT timeout for fast human detection
-            # SYNC AMD with 2.5s timeout: Quick detection, then immediate transfer
-            # Trade-off: May occasionally transfer voicemails, but much faster for humans
             call_params = {
                 "to": lead.phone_number,
                 "from_": from_number,
-                # answered webhook fires after AMD completes (with short 2.5s timeout)
+                # answered webhook fires when call is answered (immediately in standalone, after AMD in CTM)
                 "url": f"{webhook_base}/auto-dialer/webhook/answered",
                 "method": "POST",
                 # Timeout: Twilio fallback at 20 seconds (our app also cancels at 20s for retry logic)
@@ -2334,17 +2615,43 @@ class AutoDialerService:
                 "status_callback": f"{webhook_base}/auto-dialer/webhook/status",
                 "status_callback_event": ["initiated", "ringing", "answered", "completed", "no-answer", "busy", "failed"],
                 "status_callback_method": "POST",
-                # SYNC AMD - balanced timeout for accurate voicemail detection without losing humans
-                "machine_detection": "Enable",
-                "machine_detection_timeout": 3500,  # 3.5 seconds (was 2.5s - too aggressive, voicemails slipping through as 'unknown')
-                "machine_detection_speech_threshold": 2200,  # 2.2s of speech = voicemail greeting (was 1.5s)
-                "machine_detection_speech_end_threshold": 800,  # 0.8s silence after speech = determination done (was 0.5s)
-                "machine_detection_silence_timeout": 3500,  # 3.5s silence = machine/voicemail (was 2.5s)
             }
 
+            if settings.DIALER_MODE == "standalone":
+                # STANDALONE MODE: ASYNC AMD — call connects with a short TwiML
+                # pause so AMD has time to classify the pickup before the rep
+                # is bridged in. Tuned for:
+                #   - speech_threshold=1800ms: a human "hello, this is Jane"
+                #     is usually <1.8s, voicemail greetings run longer and
+                #     are flagged as machine.
+                #   - silence_timeout=5000ms: if the callee is silent (didn't
+                #     say hello), wait 5s before returning. If Twilio can't
+                #     classify, it returns AnsweredBy=unknown, which we now
+                #     treat as a (silent) human rather than auto-hanging up.
+                #   - timeout=5000ms: overall AMD budget.
+                call_params.update({
+                    "machine_detection": "Enable",
+                    "async_amd": True,
+                    "async_amd_status_callback": f"{webhook_base}/auto-dialer/webhook/async-amd-result",
+                    "async_amd_status_callback_method": "POST",
+                    "machine_detection_timeout": 5000,
+                    "machine_detection_speech_threshold": 1800,
+                    "machine_detection_speech_end_threshold": 1000,
+                    "machine_detection_silence_timeout": 5000,
+                })
+            else:
+                # CTM MODE: SYNC AMD to filter voicemails before transferring to CTM
+                call_params.update({
+                    "machine_detection": "Enable",
+                    "machine_detection_timeout": 3500,
+                    "machine_detection_speech_threshold": 2200,
+                    "machine_detection_speech_end_threshold": 800,
+                    "machine_detection_silence_timeout": 3500,
+                })
+
             import sys
-            sys.stderr.write(f"[PLACE_CALL] Webhook URLs configured (SYNC AMD 3.5s):\n")
-            sys.stderr.write(f"  - answered: {webhook_base}/auto-dialer/webhook/answered (after AMD)\n")
+            sys.stderr.write(f"[PLACE_CALL] Webhook URLs configured ({('ASYNC AMD' if settings.DIALER_MODE == 'standalone' else 'SYNC AMD 3.5s')}):\n")
+            sys.stderr.write(f"  - answered: {webhook_base}/auto-dialer/webhook/answered (immediate in standalone)\n")
             sys.stderr.write(f"  - status: {webhook_base}/auto-dialer/webhook/status\n")
             sys.stderr.flush()
             logger.info(f"[PLACE_CALL] Webhook URLs configured (SYNC AMD 3.5s):")
@@ -2398,6 +2705,7 @@ class AutoDialerService:
                         lead_state=lead.state if hasattr(lead, 'state') else None,
                         facility_name=lead.facility_name if hasattr(lead, 'facility_name') else None,
                         attempt_number=lead.attempts,
+                        organization_id=self._organization_id,
                         db=analytics_db
                     )
             except Exception as e:
@@ -2452,6 +2760,7 @@ class AutoDialerService:
             is_invalid_number = any(phrase in error_str for phrase in [
                 'not valid', 'invalid', 'is not a valid phone',
                 'unallocated number', 'not a mobile number',
+                'not authorized to call', 'geo-permissions',
             ])
 
             if is_invalid_number:
@@ -2808,9 +3117,9 @@ class AutoDialerService:
                     try:
                         poll_duration = int(twilio_call.duration) if twilio_call.duration else 0
                         if twilio_call.status == 'completed' and poll_duration >= 50:
-                            sf_outcome = "Connected - Transferred to Rep"
+                            sf_outcome = "Connected" if settings.DIALER_MODE == "standalone" else "Connected - Transferred to Rep"
                         elif twilio_call.status == 'completed':
-                            sf_outcome = "Answered - Short Call"
+                            sf_outcome = "Connected - Short Call" if settings.DIALER_MODE == "standalone" else "Answered - Short Call"
                         elif twilio_call.status == 'busy':
                             sf_outcome = "Busy"
                         elif twilio_call.status == 'failed':
@@ -3089,51 +3398,94 @@ class AutoDialerService:
                 digits = "1" + digits
             caller_id_for_dial = f"+{digits}"
 
-        sys.stderr.write(f"[ANSWERED] Dialing CTM {rep_number} with callerId={caller_id_for_dial} (lead phone: {lead_phone})\n")
-        sys.stderr.flush()
-
-        # Store pending transfer for CTM webhook handshake (to update lead name)
-        try:
-            from app.services.ctm_service import store_pending_transfer
-            lead_name_for_ctm = lead.name if lead and hasattr(lead, 'name') else None
-            lead_state_for_ctm = lead.state if lead and hasattr(lead, 'state') else None
-            if lead_phone:
-                rep_name_for_ctm = call_record.transfer_to_name if hasattr(call_record, 'transfer_to_name') and call_record.transfer_to_name else getattr(self, '_rep_name', None)
-                store_pending_transfer(
-                    from_number=lead_phone,
-                    lead_phone=lead_phone,
-                    lead_name=lead_name_for_ctm,
-                    lead_state=lead_state_for_ctm,
-                    facility=facility_name,
-                    call_sid=call_sid,
-                    source="dialer",
-                    rep_name=rep_name_for_ctm,
-                )
-        except Exception as e:
-            logger.error(f"[CTM] Failed to store pending transfer: {e}")
-
-        # Say transfer message to lead, then dial CTM directly
-        response.say("Behavioral Health program connecting you now.", voice="Polly.Joanna")
-
-        # Dial CTM with the lead's phone number as caller ID
         from twilio.twiml.voice_response import Dial
-        dial = Dial(
-            caller_id=caller_id_for_dial,
-            action=f"{webhook_base}/auto-dialer/webhook/transfer-complete?call_sid={call_sid}",
-            timeout=30,
-        )
-        dial.number(
-            rep_number,
-            status_callback=f"{webhook_base}/auto-dialer/webhook/rep-dial-status?original_sid={call_sid}",
-            status_callback_event="initiated ringing answered completed",
-        )
-        response.append(dial)
 
-        # Update call record - mark as transferred
-        call_record.status = CallOutcome.ANSWERED
+        if settings.DIALER_MODE == "standalone":
+            # STANDALONE MODE: Bridge call directly to rep's browser via Twilio Client.
+            # No CTM transfer — the rep's browser Device auto-accepts the call.
+            # 3-second pause covers fast voicemail detection (speech_threshold
+            # was tightened to 1800ms). Slower voicemails still get caught by
+            # the async-amd-result webhook which hangs up the call mid-bridge.
+            # Total time-to-audio: ~3s pause + ~2s Twilio Client ring ≈ 5s.
+            client_identity = f"rep_{self._rep_id}"
+            sys.stderr.write(f"[ANSWERED] STANDALONE: Bridging to Client {client_identity} with callerId={caller_id_for_dial} (3s AMD window)\n")
+            sys.stderr.flush()
+
+            response.pause(length=3)
+
+            dial = Dial(
+                caller_id=caller_id_for_dial,
+                action=f"{webhook_base}/auto-dialer/webhook/transfer-complete?call_sid={call_sid}",
+                timeout=30,
+            )
+            dial.client(
+                client_identity,
+                status_callback=f"{webhook_base}/auto-dialer/webhook/rep-dial-status?original_sid={call_sid}",
+                status_callback_event="initiated ringing answered completed",
+            )
+            response.append(dial)
+        else:
+            # CTM MODE: Transfer to CTM queue number or rep phone (original behavior)
+            sys.stderr.write(f"[ANSWERED] CTM: Dialing {rep_number} with callerId={caller_id_for_dial} (lead phone: {lead_phone})\n")
+            sys.stderr.flush()
+
+            # Store pending transfer for CTM webhook handshake (to update lead name)
+            try:
+                from app.services.ctm_service import store_pending_transfer
+                lead_name_for_ctm = lead.name if lead and hasattr(lead, 'name') else None
+                lead_state_for_ctm = lead.state if lead and hasattr(lead, 'state') else None
+                if lead_phone:
+                    rep_name_for_ctm = call_record.transfer_to_name if hasattr(call_record, 'transfer_to_name') and call_record.transfer_to_name else getattr(self, '_rep_name', None)
+                    store_pending_transfer(
+                        from_number=lead_phone,
+                        lead_phone=lead_phone,
+                        lead_name=lead_name_for_ctm,
+                        lead_state=lead_state_for_ctm,
+                        facility=facility_name,
+                        call_sid=call_sid,
+                        source="dialer",
+                        rep_name=rep_name_for_ctm,
+                    )
+            except Exception as e:
+                logger.error(f"[CTM] Failed to store pending transfer: {e}")
+
+            # Say transfer message to lead, then dial CTM directly
+            response.say("Behavioral Health program connecting you now.", voice="Polly.Joanna")
+
+            # Dial CTM with the lead's phone number as caller ID
+            dial = Dial(
+                caller_id=caller_id_for_dial,
+                action=f"{webhook_base}/auto-dialer/webhook/transfer-complete?call_sid={call_sid}",
+                timeout=30,
+            )
+            dial.number(
+                rep_number,
+                status_callback=f"{webhook_base}/auto-dialer/webhook/rep-dial-status?original_sid={call_sid}",
+                status_callback_event="initiated ringing answered completed",
+            )
+            response.append(dial)
+
+        # Update call record. In CTM mode the call is "connected" immediately
+        # because the enqueue/dial happens now. In standalone mode the rep leg
+        # is gated behind a 5s pause for AMD, so mark the call as ANSWERED but
+        # do NOT increment the connected counter until AMD says human — the
+        # async-amd handler bumps the counter on the human path. Otherwise
+        # voicemails inflate the connected count and light up "CONNECTED!" in
+        # the activity feed.
         call_record.was_transferred = True  # Track that transfer happened
-        if self._rep_id:
-            self._store.increment_counter(self._rep_id, "transferred_today")
+        if settings.DIALER_MODE == "standalone":
+            call_record.status = CallOutcome.DIALING  # stays dialing until AMD confirms
+            # Persist the downgrade: an earlier block in this method (line ~3251)
+            # pre-wrote ANSWERED to Redis; without re-writing DIALING now, the
+            # async-AMD handler sees ANSWERED and skips the counter bump.
+            try:
+                self._store.update_active_call(call_sid, call_record)
+            except Exception as e:
+                logger.warning(f"[ANSWERED] Failed to persist DIALING status: {e}")
+        else:
+            call_record.status = CallOutcome.ANSWERED
+            if self._rep_id:
+                self._store.increment_counter(self._rep_id, "transferred_today")
 
         # CRITICAL: Now that we've confirmed human answered, mark rep as unavailable
         # This prevents the dialer from placing new calls while rep is on this call
@@ -3150,40 +3502,50 @@ class AutoDialerService:
         sys.stderr.write(f"[ANSWERED] Awaiting decision for lead {call_record.lead_id} (will auto-clear if call drops)\n")
         sys.stderr.flush()
 
-        # Broadcast call_transferred event for real-time UI update
-        # This notifies the rep immediately when a lead answers
-        try:
-            import asyncio
+        # Broadcast call_transferred event for real-time UI update.
+        # In CTM mode: emit now — the rep has already been dialed and is about
+        # to join the queue. In STANDALONE mode: DEFER until async AMD confirms
+        # human. Otherwise the claim modal opens for voicemails before AMD can
+        # auto-hangup, and the rep sees/hears the voicemail greeting. The async
+        # AMD handler (webhook_async_amd_result) emits this broadcast on the
+        # human path.
+        if settings.DIALER_MODE != "standalone":
+            try:
+                import asyncio
 
-            # Get attempts and last_outcome from lead if available
-            lead_attempts = lead.attempts if lead and hasattr(lead, 'attempts') else 0
-            lead_last_outcome = None
-            if lead and hasattr(lead, 'last_outcome') and lead.last_outcome:
-                # Convert enum to string if needed
-                lead_last_outcome = lead.last_outcome.value if hasattr(lead.last_outcome, 'value') else str(lead.last_outcome)
+                # Get attempts and last_outcome from lead if available
+                lead_attempts = lead.attempts if lead and hasattr(lead, 'attempts') else 0
+                lead_last_outcome = None
+                if lead and hasattr(lead, 'last_outcome') and lead.last_outcome:
+                    # Convert enum to string if needed
+                    lead_last_outcome = lead.last_outcome.value if hasattr(lead.last_outcome, 'value') else str(lead.last_outcome)
 
-            asyncio.create_task(broadcast_call_transferred(
-                rep_id=self._rep_id,
-                call_sid=call_sid,
-                lead_name=call_record.lead_name,
-                lead_phone=call_record.to_number,
-                facility_name=facility_name or call_record.account_name,
-                lead_state=call_record.lead_state,
-                form_responses=call_record.form_responses,
-                transfer_to_number=rep_number,
-                lead_id=call_record.lead_id,
-                campaign_name=call_record.campaign_name,
-                ad_name=call_record.ad_name,
-                form_name=call_record.form_name,
-                attempts=lead_attempts,
-                last_outcome=lead_last_outcome,
-                agent_id=call_record.agent_id,
-                agent_name=call_record.agent_name,
-                salesforce_lead_id=getattr(lead, 'salesforce_lead_id', None),
-                salesforce_instance_url=getattr(lead, 'salesforce_instance_url', None),
-            ))
-        except Exception as e:
-            logger.warning(f"Failed to broadcast call_transferred: {e}")
+                asyncio.create_task(broadcast_call_transferred(
+                    rep_id=self._rep_id,
+                    call_sid=call_sid,
+                    lead_name=call_record.lead_name,
+                    lead_phone=call_record.to_number,
+                    facility_name=facility_name or call_record.account_name,
+                    lead_state=call_record.lead_state,
+                    form_responses=call_record.form_responses,
+                    transfer_to_number=rep_number,
+                    lead_id=call_record.lead_id,
+                    campaign_name=call_record.campaign_name,
+                    ad_name=call_record.ad_name,
+                    form_name=call_record.form_name,
+                    attempts=lead_attempts,
+                    last_outcome=lead_last_outcome,
+                    agent_id=call_record.agent_id,
+                    agent_name=call_record.agent_name,
+                    salesforce_lead_id=getattr(lead, 'salesforce_lead_id', None),
+                    salesforce_instance_url=getattr(lead, 'salesforce_instance_url', None),
+                    from_number=getattr(call_record, 'from_number', None),
+                ))
+            except Exception as e:
+                logger.warning(f"Failed to broadcast call_transferred: {e}")
+        else:
+            sys.stderr.write(f"[ANSWERED] STANDALONE: Deferring call_transferred broadcast until AMD confirms human\n")
+            sys.stderr.flush()
 
         logger.info(f"Call {call_sid} answered (human) - enqueued with parallel rep dial to {rep_number}")
         return response
@@ -3373,6 +3735,7 @@ class AutoDialerService:
                         call_sid=call_sid,
                         status='transferred',
                         timestamp=call.transferred_at,
+                        organization_id=self._organization_id,
                         db=analytics_db
                     )
             except Exception as e:
@@ -3408,20 +3771,40 @@ class AutoDialerService:
                 logger.info(f"[TIMING] Call {call_sid} talk_time: {call.talk_time}s")
                 logger.info(f"[TIMING] Call {call_sid} SUMMARY - ring:{call.ring_time}s, wait:{call.wait_time}s, talk:{call.talk_time}s, total:{call.duration_seconds}s")
 
-            # Track call completion (Phase 1 Integration Point 3: Call Completion)
+            # Outcome classification:
+            # - rep bridged + talk_time < MIN_TALK_SECONDS → 'voicemail' (rep
+            #   heard a greeting and bailed)
+            # - rep bridged + talk_time >= MIN_TALK_SECONDS → 'completed'
+            #   (real conversation)
+            # - rep not bridged → 'completed' for compatibility; the row will
+            #   also be processed by the dial-status / transfer-complete
+            #   webhook path which writes the more specific outcome.
+            from app.constants.dialer_outcomes import MIN_TALK_SECONDS as _MTS
+            if (
+                call.was_transferred
+                and call.talk_time is not None
+                and call.talk_time < _MTS
+            ):
+                completed_outcome = 'voicemail'
+            else:
+                completed_outcome = 'completed'
+
             try:
                 with SessionLocal() as analytics_db:
                     RepAnalyticsService.complete_call_attempt(
                         call_sid=call_sid,
-                        outcome='completed',
+                        outcome=completed_outcome,
                         ended_at=call.ended_at,
                         total_duration=duration,
                         transfer_success=call.was_transferred,
+                        organization_id=self._organization_id,
                         db=analytics_db
                     )
             except Exception as e:
                 logger.error(f"Analytics completion tracking failed for call {call_sid}: {e}")
-                # Don't let analytics failures break dialer
+                # Don't let analytics failures break dialer — the finalizer
+                # task (finalize_pending_call_attempts) will recover any row
+                # that stays NULL within 15 minutes.
 
             # LAYER 2: Check if this was a successful human contact
             # Only mark as contacted if:
@@ -3530,6 +3913,7 @@ class AutoDialerService:
                         ended_at=datetime.utcnow(),
                         total_duration=duration,
                         transfer_success=False,
+                        organization_id=self._organization_id,
                         db=analytics_db
                     )
             except Exception as e:
@@ -3569,6 +3953,7 @@ class AutoDialerService:
                         outcome='busy',
                         ended_at=datetime.utcnow(),
                         transfer_success=False,
+                        organization_id=self._organization_id,
                         db=analytics_db
                     )
             except Exception as e:
@@ -3598,26 +3983,32 @@ class AutoDialerService:
             logger.info(f"Call {call_sid} busy - scheduled for retry")
 
         elif status == "voicemail":
-            # AMD detected voicemail/machine - we've already hung up both calls
+            # AMD detected a machine before any rep bridge — we've already hung
+            # up both legs. Per the new outcome taxonomy this is 'no_answer'
+            # (lead didn't pick up; their machine did). The in-memory
+            # CallOutcome.VOICEMAIL stays for retry-cadence logic — it's a
+            # separate signal from the DB outcome column.
             call.status = CallOutcome.VOICEMAIL
             if self._rep_id:
                 self._store.increment_counter(self._rep_id, "no_answers_today")
 
-            # Track voicemail outcome
             try:
                 with SessionLocal() as analytics_db:
                     RepAnalyticsService.complete_call_attempt(
                         call_sid=call_sid,
-                        outcome='voicemail',
+                        outcome='no_answer',
                         ended_at=datetime.utcnow(),
                         transfer_success=False,
+                        organization_id=self._organization_id,
                         db=analytics_db
                     )
             except Exception as e:
-                logger.error(f"Analytics voicemail tracking failed for call {call_sid}: {e}")
-                # Don't let analytics failures break dialer
+                logger.error(f"Analytics AMD-machine tracking failed for call {call_sid}: {e}")
+                # Don't let analytics failures break dialer — finalizer task
+                # (rep_analytics_tasks.finalize_pending_call_attempts) will
+                # pick this up within 15min if the row stays NULL.
 
-            sys.stderr.write(f"[STATUS] Call {call_sid} detected as VOICEMAIL by AMD\n")
+            sys.stderr.write(f"[STATUS] Call {call_sid} AMD-machine detected (outcome=no_answer)\n")
             sys.stderr.flush()
 
             # RETRY CADENCE: Schedule retry for voicemail
@@ -3687,12 +4078,13 @@ class AutoDialerService:
         terminal_statuses = {"completed", "no-answer", "canceled", "busy", "voicemail", "failed"}
         if status in terminal_statuses and lead:
             if status == "completed":
+                is_standalone = settings.DIALER_MODE == "standalone"
                 if call.was_transferred and duration and duration >= 50:
-                    sf_outcome = "Connected - Transferred to Rep"
+                    sf_outcome = "Connected" if is_standalone else "Connected - Transferred to Rep"
                 elif call.was_transferred and duration and duration < 50:
-                    sf_outcome = "Answered - Short Call"
+                    sf_outcome = "Connected - Short Call" if is_standalone else "Answered - Short Call"
                 elif not call.was_transferred and duration and duration > 0:
-                    sf_outcome = "Answered - Not Transferred"
+                    sf_outcome = "Connected - Rep Unavailable" if is_standalone else "Answered - Not Transferred"
                 else:
                     sf_outcome = "Completed"
             elif status == "voicemail":
@@ -3798,6 +4190,43 @@ class AutoDialerService:
             # Only restore the message if we changed it
             if original_message is not None:
                 self._config.transfer_message = original_message
+
+    async def redial_lead(self, lead_id: int) -> Optional[DialerCall]:
+        """
+        Ad-hoc redial of a specific lead, bypassing the dialer queue + schedule.
+
+        Unlike `make_test_call`, this places a real dial against the actual lead
+        row, which means:
+          - Updates the DB and increments `attempts` / `attempts_today` /
+            `last_attempt_date` through the normal
+            `_update_lead_in_db(..., increment_attempts=True)` path.
+          - The claim modal shows the lead's real name + facility + form data.
+          - `next_retry_at` is untouched — the normal cadence resumes if the
+            dialer is running.
+
+        This path bypasses the atomic claim check, since the rep is explicitly
+        asking to call this lead from Recent Calls — the lead may already be
+        in a non-claimable state like `connected` or `contacted`. We also
+        reset `dialer_status` back to `calling` so `_place_call` sees a state
+        consistent with a fresh dial.
+        """
+        from app.db.session import SessionLocal
+        from app.models.sqlalchemy_models import PowerDialerLead
+
+        with SessionLocal() as db:
+            db_lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+            if not db_lead:
+                logger.warning(f"[REDIAL] Lead {lead_id} not found")
+                return None
+            # Reset to a claimable state so _place_call's atomic claim succeeds.
+            db_lead.dialer_status = 'new'
+            db_lead.last_connected_rep_id = self._rep_id
+            db_lead.updated_at = datetime.utcnow()
+            db.commit()
+            dialer_lead = self._convert_db_lead_to_dialer_lead(db_lead)
+
+        logger.info(f"[REDIAL] Rep {self._rep_id} redialing lead {lead_id} ({dialer_lead.phone_number})")
+        return await self._place_call(dialer_lead)
 
     # =========================================================================
     # Stats & History

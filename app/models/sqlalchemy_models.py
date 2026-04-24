@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 
+import sqlalchemy as sa
 from sqlalchemy import Column, Integer, String, Float, DateTime, Date, ForeignKey, ForeignKeyConstraint, Text, Boolean, BigInteger, Double, \
     Index, UniqueConstraint, Numeric, func, JSON
 from sqlalchemy.dialects.postgresql import JSONB, ARRAY
@@ -45,8 +46,9 @@ class User(Base):
     deletion_scheduled_for = Column(DateTime, nullable=True, index=True)
     deletion_status = Column(String(20), nullable=True)  # pending, cancelled, completed, anonymized
 
-    # HMAC-SHA256 hash for email lookup (replaces plaintext email in WHERE clauses)
-    email_hash = Column(String(64), nullable=True, unique=True, index=True)
+    # DEPRECATED: email_hash no longer used — direct email lookup instead.
+    # Column retained for backward compatibility; will be removed in a future migration.
+    email_hash = Column(String(64), nullable=True, index=True)
 
     # SaaS user fields (added for unified auth)
     user_type = Column(String(20), default='internal', nullable=False, index=True)  # 'internal' or 'saas'
@@ -72,6 +74,11 @@ class User(Base):
     facility_tax_id = Column(String(255), nullable=True)  # Tax ID / EIN (optional)
     facility_service_codes = Column(JSONB, nullable=True)  # Service type codes offered (e.g., ["BJ", "AI", "MH"])
 
+    # SSO identity linking
+    sso_provider = Column(String(50), nullable=True, index=True)  # 'saml', 'oidc'
+    sso_subject_id = Column(String(255), nullable=True)  # IdP NameID or OIDC sub claim
+    sso_linked_at = Column(DateTime, nullable=True)
+
     # Relationship to conversations
     conversations = relationship("Conversation", back_populates="user", cascade="all, delete-orphan")
     facility_services = relationship("FacilityService", back_populates="user", cascade="all, delete-orphan")
@@ -81,6 +88,8 @@ class User(Base):
     __table_args__ = (
         Index('ix_user_email_active', 'email', 'is_active'),
         Index('ix_user_role', 'role'),
+        Index('ix_user_sso_identity', 'sso_provider', 'sso_subject_id', unique=True,
+              postgresql_where=sa.text('sso_provider IS NOT NULL AND sso_subject_id IS NOT NULL')),
     )
 
 
@@ -207,9 +216,6 @@ class CRMEnhancement(Base):
     ben_prior_auth_required = Column(Boolean)  # Is prior auth required
     ben_last_sync_at = Column(DateTime, default=datetime.now)  # Last B.E.N. sync timestamp
 
-    # Custom fields (org-specific SF fields carried from organization_salesforce_leads)
-    custom_fields = Column(JSONB, default=dict)
-
     # Contact Information (Feature 1.7) — encrypted at rest
     contact_name = Column(EncryptedString)
     contact_phone = Column(EncryptedString)
@@ -264,6 +270,11 @@ class CRMEnhancement(Base):
     form_name = Column(String(255))  # Form name if applicable
     email_opt_in = Column(Boolean, default=False)  # Email opt-in consent
 
+    # Salesforce "Patient Inquiry" new-lead fields (migration 115)
+    qualifying_factors = Column(JSONB, default=list, server_default='[]')
+    how_did_you_hear = Column(Text)  # Free-text answer, distinct from referral_source
+    labels = Column(JSONB, default=list, server_default='[]')  # Bulk "Assign Label" tags
+
     # =========================================================================
     # PHASE 2: Full Salesforce Parity Fields
     # =========================================================================
@@ -296,6 +307,16 @@ class CRMEnhancement(Base):
     subscriber_dob = Column(Date)
     subscriber_employer = Column(String(255))
     subscriber_ssn_encrypted = Column(String(255))
+
+    # Secondary Insurance
+    sec_insurance_provider = Column(String(255))
+    sec_subscriber_name = Column(String(255))
+    sec_member_id = Column(String(100))
+    sec_group_number = Column(String(100))
+    sec_subscriber_employer = Column(String(255))
+    sec_subscriber_dob = Column(String(20))
+    sec_plan_type = Column(String(100))
+    sec_provider_phone = Column(String(50))
 
     # VOB (Verification of Benefits) - Per Facility Checkboxes
     live_vob_maple_moon = Column(Boolean, default=False)
@@ -496,6 +517,9 @@ class CallLevelData(Base):
     __table_args__ = (
         Index('ix_call_org_campaign_datetime', 'organization_id', 'campaign_id', 'call_datetime'),  # Call analytics
         Index('ix_call_org_state', 'organization_id', 'state'),  # Geographic aggregations
+        Index('ix_call_org_dir_datetime', 'organization_id', 'direction', 'call_datetime'),  # CTM dashboard base filter
+        Index('ix_call_org_agent_datetime', 'organization_id', 'agent_name', 'call_datetime'),  # Agent wait time + profile
+        Index('ix_call_org_source', 'organization_id', 'source'),  # Client scoping LIKE filter
     )
 
 
@@ -1527,6 +1551,12 @@ class Task(Base):
     # Assignee (for team tasks - nullable for personal tasks)
     assignee_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
 
+    # CRM lead link (optional - for tasks tied to a specific lead)
+    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=True, index=True)
+
+    # CRM contact link (optional - for tasks tied to a nurture contact)
+    contact_id = Column(String(36), ForeignKey('crm_contacts.id', ondelete='CASCADE'), nullable=True, index=True)
+
     # Recurring task support
     is_recurring = Column(Boolean, default=False)
     recurrence_rule = Column(String(100), nullable=True)  # e.g., 'daily', 'weekly', 'monthly'
@@ -1539,6 +1569,8 @@ class Task(Base):
     # Relationships
     user = relationship("User", foreign_keys=[user_id], backref="tasks")
     assignee = relationship("User", foreign_keys=[assignee_id], backref="assigned_tasks")
+    lead = relationship("CRMEnhancement", backref="tasks")
+    contact = relationship("CRMContact", backref="tasks")
     tags = relationship("TaskTag", back_populates="task", cascade="all, delete-orphan")
 
     __table_args__ = (
@@ -1546,6 +1578,7 @@ class Task(Base):
         Index('ix_task_user_bucket', 'user_id', 'bucket', 'is_deleted'),
         Index('ix_task_due_date', 'due_date', 'status'),
         Index('ix_task_source', 'source', 'created_at'),
+        Index('ix_task_lead_id', 'lead_id', 'status', 'is_deleted'),
     )
 
 
@@ -1756,6 +1789,7 @@ class GeneratedMedia(Base):
     mood_tone = Column(String(50), nullable=True)
     video_length = Column(Integer, nullable=True)  # Duration in seconds (for videos)
     file_size_bytes = Column(BigInteger, nullable=True)  # Size of downloaded file
+    source_ad_id = Column(String(50), nullable=True, index=True)  # Meta ad ID this was inspired by
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     downloaded_at = Column(DateTime, nullable=True)  # When file was downloaded
 
@@ -1763,6 +1797,38 @@ class GeneratedMedia(Base):
         Index('ix_generated_media_type', 'media_type'),
         Index('ix_generated_media_created', 'created_at'),
         Index('ix_generated_media_filename', 'filename'),
+    )
+
+
+# =============================================================================
+# ML VISUAL PATTERNS (learned pattern weights from ad grading)
+# Table created by migration 013. This model maps to the existing table.
+# =============================================================================
+
+class MLVisualPattern(Base):
+    """Learned visual pattern weights per account, populated by daily grading task."""
+    __tablename__ = "ml_visual_patterns"
+
+    id = Column(Integer, primary_key=True, index=True)
+    account_id = Column(String(50), nullable=False, index=True)
+    pattern_type = Column(String(50), nullable=False)   # 'face', 'mood', 'quality', 'text', 'composition', 'color'
+    pattern_name = Column(String(100), nullable=False)   # e.g., 'has_faces', 'hopeful', 'professional'
+    top_performer_percentage = Column(Float, nullable=True)
+    bottom_performer_percentage = Column(Float, nullable=True)
+    lift_percentage = Column(Float, nullable=True)       # top% - bottom%
+    avg_cpl_with_pattern = Column(Float, nullable=True)
+    avg_cpl_without_pattern = Column(Float, nullable=True)
+    avg_ctr_with_pattern = Column(Float, nullable=True)
+    avg_ctr_without_pattern = Column(Float, nullable=True)
+    sample_size = Column(Integer, nullable=True)
+    confidence_score = Column(Float, nullable=True)      # 0-1 sigmoid
+    insight_text = Column(Text, nullable=True)
+    recommendation = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint('account_id', 'pattern_type', 'pattern_name', name='uq_visual_pattern_account_type_name'),
     )
 
 
@@ -2067,8 +2133,10 @@ class PowerDialerLead(Base):
     # dialer_status values: new, queued, calling, contacted, qualified, not_interested, invalid, duplicate
 
     # Auto Dialer tracking (added 2026-01-08)
-    attempts = Column(Integer, default=0, nullable=True)  # Number of call attempts
+    attempts = Column(Integer, default=0, nullable=True)  # Total cumulative call attempts
     max_attempts = Column(Integer, default=5, nullable=True)  # Default 5 for new leads, adjusted dynamically based on lead age
+    attempts_today = Column(Integer, default=0, nullable=True)  # Attempts made today (resets daily)
+    last_attempt_date = Column(Date, nullable=True)  # Date of last attempt (for resetting attempts_today)
     last_call_at = Column(DateTime(timezone=True), nullable=True)  # Last call timestamp
     next_retry_at = Column(DateTime(timezone=True), nullable=True)  # When to retry (NULL = call now)
     last_outcome = Column(String(50), nullable=True)  # no-answer, busy, voicemail, answered, failed
@@ -2497,7 +2565,8 @@ class Facility(Base):
     id = Column(String(36), primary_key=True)  # UUID
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     name = Column(String(255), nullable=False, unique=True, index=True)
-    transfer_number = Column(String(20), nullable=True)
+    transfer_number = Column(String(20), nullable=True)  # CTM queue number (legacy)
+    external_transfer_number = Column(String(20), nullable=True)  # For rep-initiated call transfers to facility call centers
     npi = Column(String(10), nullable=True)  # 10-digit National Provider Identifier
     is_active = Column(Boolean, default=True, nullable=False, index=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
@@ -3470,6 +3539,9 @@ class Organization(Base):
     # Add-on modules (e.g. {"ben": True, "media_generator": True})
     add_ons = Column(JSONB, default=dict)
 
+    # SSO/SAML configuration (per-organization)
+    sso_config = Column(JSONB, nullable=True)
+
     # Stripe billing (for SaaS customers)
     stripe_customer_id = Column(String(255), nullable=True, unique=True, index=True)
     stripe_subscription_id = Column(String(255), nullable=True, unique=True, index=True)
@@ -3505,6 +3577,7 @@ class Organization(Base):
     salesforce_fields = relationship("OrganizationSalesforceField", back_populates="organization", cascade="all, delete-orphan")
     stage_mappings = relationship("OrganizationStageMapping", back_populates="organization", cascade="all, delete-orphan")
     lead_source_mappings = relationship("OrganizationLeadSourceMapping", back_populates="organization", cascade="all, delete-orphan")
+    lead_source_campaign_mappings = relationship("OrganizationLeadSourceCampaignMapping", back_populates="organization", cascade="all, delete-orphan")
     report_saved_views = relationship("ReportSavedView", back_populates="organization", cascade="all, delete-orphan")
 
     # Salesforce mapping completion
@@ -3951,6 +4024,7 @@ class OrganizationSalesforceLead(Base):
     id = Column(Integer, primary_key=True, index=True)
     organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
     salesforce_id = Column(String(18), nullable=False)
+    source_salesforce_id = Column(String(18), nullable=True)  # Original SF ID from source org (cross-org transfer)
     is_deleted = Column(Boolean, default=False)
 
     # Name fields — encrypted at rest
@@ -4615,6 +4689,62 @@ class OrganizationLeadSourceMapping(Base):
     )
 
 
+class OrganizationLeadSourceCampaignMapping(Base):
+    """Maps a Salesforce lead_source value to a specific ad platform campaign.
+
+    Enables per-source spend/performance attribution by linking SF lead sources
+    to Google Ads or Meta Ads campaign IDs. One campaign per source_value;
+    many source_values can point to the same campaign.
+    """
+    __tablename__ = "organization_lead_source_campaign_mappings"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+
+    # The raw SF lead_source picklist value (same value used in OrganizationLeadSourceMapping)
+    source_value = Column(String(255), nullable=False)
+
+    # Ad platform identification
+    platform = Column(String(50), nullable=False)           # "google_ads" or "meta_ads"
+    campaign_id = Column(String(100), nullable=False)       # String for both platforms
+    campaign_name = Column(String(500), nullable=True)      # Denormalized for display
+
+    # Timestamps
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc),
+                        onupdate=lambda: datetime.now(timezone.utc))
+
+    # Relationships
+    organization = relationship("Organization", back_populates="lead_source_campaign_mappings")
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'source_value', 'campaign_id', name='uq_org_lead_source_campaign_mapping'),
+        Index('ix_org_ls_campaign_mappings_org', 'organization_id'),
+    )
+
+
+class SynthReportTakeaway(Base):
+    """AI-generated key takeaways for synth report, produced weekly by Clarion."""
+    __tablename__ = "synth_report_takeaways"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    generated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    period_start = Column(DateTime(timezone=True), nullable=False)
+    period_end = Column(DateTime(timezone=True), nullable=False)
+    report_type = Column(String(50), nullable=False, default="combined")  # "sf_leads", "sf_opps", "combined"
+    insights = Column(JSONB, nullable=True)            # [{category, title, body, severity}]
+    recommended_actions = Column(JSONB, nullable=True)  # [{priority, action, impact, timeline}]
+    model_used = Column(String(100), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+    organization = relationship("Organization")
+
+    __table_args__ = (
+        Index('ix_synth_takeaways_org_date', 'organization_id', 'generated_at'),
+    )
+
+
 class ReportSavedView(Base):
     """Database-backed saved view configs for synth report tabs.
 
@@ -4645,6 +4775,37 @@ class ReportSavedView(Base):
 
     __table_args__ = (
         Index('ix_report_saved_views_user', 'organization_id', 'user_id', 'report_type'),
+    )
+
+
+class CRMListView(Base):
+    """Salesforce-parity saved list views for the CRM leads page.
+
+    Stores named filter + column combinations per user (or shared for the org).
+    Examples: "Recently Viewed", "My New Leads", "LTFU Potential".
+    """
+    __tablename__ = "crm_list_views"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+
+    name = Column(String(255), nullable=False)
+    filter_json = Column(JSONB, nullable=False, default=dict, server_default='{}')
+    column_config = Column(JSONB, nullable=True)
+    sort_by = Column(String(50), nullable=True)
+    sort_order = Column(String(10), nullable=True)
+    is_default = Column(Boolean, default=False, server_default='false')
+    is_shared = Column(Boolean, default=False, server_default='false')
+
+    created_at = Column(DateTime, default=datetime.now)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
+
+    organization = relationship("Organization")
+    user = relationship("User")
+
+    __table_args__ = (
+        Index('ix_crm_list_views_user', 'organization_id', 'user_id'),
     )
 
 
@@ -5044,6 +5205,117 @@ class OrganizationMetaLead(Base):
         return f"<OrganizationMetaLead(id={self.id}, org={self.organization_id}, meta_lead_id={self.meta_lead_id}, status={self.status})>"
 
 
+# =============================================================================
+# META LEAD FORMS (per-form config: CTM forwarding URL + enable toggle)
+# =============================================================================
+
+class MetaLeadForm(Base):
+    """
+    One row per (organization, Meta lead form). Populated by a periodic
+    discovery task that calls /{page_id}/leadgen_forms on Meta Graph and
+    upserts here. Hosts per-form config used to forward each new Meta lead
+    to a CallTrackingMetrics FormReactor URL (replacing the old Zapier path).
+    """
+    __tablename__ = "meta_lead_forms"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    page_id_ref = Column(String(36), ForeignKey("organization_meta_pages.id", ondelete="SET NULL"), nullable=True, index=True)
+
+    # Meta identifiers
+    page_id = Column(String(50), nullable=True, index=True)
+    form_id = Column(String(50), nullable=False, index=True)
+    form_name = Column(String(500), nullable=True)
+
+    # Discovery bookkeeping
+    first_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    # CTM forwarding config
+    ctm_receiver_url = Column(Text, nullable=True)
+    # Optional FK to a cached CTM FormReactor. When set, ctm_receiver_url is
+    # mirrored from the reactor's receiver_url (and kept in sync on cascade).
+    # Nulled out when an admin overrides the URL manually per-form.
+    ctm_form_reactor_id = Column(
+        String(36),
+        ForeignKey("ctm_form_reactors.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    forwarding_enabled = Column(Boolean, default=False, nullable=False)
+
+    # Forwarding health
+    last_forwarded_at = Column(DateTime, nullable=True)
+    last_forward_error = Column(Text, nullable=True)
+    last_forward_status_code = Column(Integer, nullable=True)
+    forward_error_count = Column(Integer, default=0, nullable=False)
+
+    # Ads observed for this form (accumulated from lead insert path).
+    # Shape: [{"ad_id": str, "ad_name": str, "campaign_name": str, "last_seen_at": ISO8601}]
+    linked_ads = Column(JSONB, nullable=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'form_id', name='uq_meta_lead_form_org_form'),
+        Index('ix_meta_lead_forms_org_enabled', 'organization_id', 'forwarding_enabled'),
+    )
+
+    def __repr__(self):
+        return f"<MetaLeadForm(org={self.organization_id}, form_id={self.form_id}, enabled={self.forwarding_enabled})>"
+
+
+# =============================================================================
+# CTM FORM REACTORS (cache of CallTrackingMetrics FormReactor endpoints)
+# =============================================================================
+
+class CtmFormReactor(Base):
+    """
+    One row per (organization, CTM FormReactor). Synced daily from CTM's
+    /api/v1/accounts/{account_id}/form_reactors.json endpoint. Holds the full
+    receiver URL (with the per-reactor ?key=... query param) so many Meta forms
+    can be mapped to one reactor and share the same destination.
+
+    A CTM key rotation is handled by re-syncing + cascading the new URL to every
+    MetaLeadForm linked via ctm_form_reactor_id.
+    """
+    __tablename__ = "ctm_form_reactors"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(
+        String(36),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    # CTM identifiers
+    ctm_reactor_id = Column(String(255), nullable=False)  # e.g. FRT472ABB...
+    name = Column(String(500), nullable=True)
+    tracking_source = Column(String(255), nullable=True)
+
+    # Full POST URL including ?key=...  — the source of truth for forwarding
+    receiver_url = Column(Text, nullable=True)
+
+    # False once CTM stops returning it; we keep the row so linked meta forms
+    # don't lose their FK.
+    is_active = Column(Boolean, default=True, nullable=False)
+
+    first_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_synced_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'ctm_reactor_id', name='uq_ctm_form_reactor_org_id'),
+        Index('ix_ctm_form_reactors_org_active', 'organization_id', 'is_active'),
+    )
+
+    def __repr__(self):
+        return f"<CtmFormReactor(org={self.organization_id}, ctm_reactor_id={self.ctm_reactor_id}, active={self.is_active})>"
+
+
 class GoodCallChunk(Base):
     """
     Chunked windows of high-quality CTM call transcripts for RAG-based live coaching.
@@ -5081,4 +5353,328 @@ class GoodCallChunk(Base):
         Index("ix_good_call_chunks_call_id", "ctm_call_id"),
         Index("ix_good_call_chunks_outcome", "outcome"),
         Index("ix_good_call_chunks_stage", "call_stage"),
+    )
+
+
+class CRMLeadNote(Base):
+    """Notes and activity entries on CRM leads — powers the Activity Timeline and Chatter tabs."""
+    __tablename__ = "crm_lead_notes"
+
+    id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
+    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=True, index=True)
+    contact_id = Column(String(36), ForeignKey('crm_contacts.id', ondelete='CASCADE'), nullable=True, index=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
+    content = Column(Text, nullable=False)
+    note_type = Column(String(30), default='comment', nullable=False)
+    # note_type values: comment, call_note, status_change, system, assignment, follow_up
+    is_pinned = Column(Boolean, default=False)
+    parent_note_id = Column(String(36), ForeignKey('crm_lead_notes.id', ondelete='CASCADE'), nullable=True)
+    metadata_json = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    user = relationship("User")
+    lead = relationship("CRMEnhancement", backref="lead_notes")
+    contact = relationship("CRMContact", backref="contact_notes")
+    replies = relationship("CRMLeadNote", backref=backref("parent", remote_side="CRMLeadNote.id"))
+
+    __table_args__ = (
+        Index("ix_crm_lead_notes_lead_created", "lead_id", "created_at"),
+        Index("ix_crm_lead_notes_org_lead", "organization_id", "lead_id"),
+    )
+
+
+class CRMVOBRecord(Base):
+    """Per-lead VOB workflow records — Salesforce-parity "VOBs" related list."""
+    __tablename__ = "crm_vob_records"
+
+    id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
+    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=False, index=True)
+
+    pulled_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    pulled_at = Column(DateTime, nullable=True)
+
+    insurance_provider = Column(String(255), nullable=True)
+    member_id = Column(String(100), nullable=True)
+    plan_type = Column(String(100), nullable=True)
+
+    status = Column(String(50), default='working', nullable=False)
+    priority = Column(String(20), nullable=True)
+
+    deductible = Column(Numeric(12, 2), nullable=True)
+    deductible_met = Column(Numeric(12, 2), nullable=True)
+    out_of_pocket_max = Column(Numeric(12, 2), nullable=True)
+    oop_met = Column(Numeric(12, 2), nullable=True)
+    coinsurance_percent = Column(Integer, nullable=True)
+    copay = Column(Numeric(12, 2), nullable=True)
+
+    approved_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    approved_at = Column(DateTime, nullable=True)
+    denial_reason = Column(Text, nullable=True)
+    approval_notes = Column(Text, nullable=True)
+    notes = Column(Text, nullable=True)
+    submit_to_google = Column(Boolean, default=False, nullable=False)
+    facility_name = Column(String(255), nullable=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    pulled_by = relationship("User", foreign_keys=[pulled_by_user_id])
+    approved_by = relationship("User", foreign_keys=[approved_by_user_id])
+    lead = relationship("CRMEnhancement", backref="vob_records")
+
+    __table_args__ = (
+        Index("ix_crm_vob_records_org_lead", "organization_id", "lead_id"),
+        Index("ix_crm_vob_records_status", "status"),
+        Index("ix_crm_vob_records_lead_created", "lead_id", "created_at"),
+    )
+
+
+class CRMAccount(Base):
+    """Parent organization for nurture contacts — referring facility, family unit, etc."""
+    __tablename__ = "crm_accounts"
+
+    id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
+    name = Column(String(255), nullable=False)
+    account_type = Column(String(50), nullable=True)
+    # account_type: referral_source, family, facility, alumni, partner, other
+    industry = Column(String(100), nullable=True)
+    website = Column(String(255), nullable=True)
+    phone = Column(String(50), nullable=True)
+    billing_address = Column(Text, nullable=True)
+    billing_city = Column(String(100), nullable=True)
+    billing_state = Column(String(50), nullable=True)
+    billing_zip = Column(String(20), nullable=True)
+    description = Column(Text, nullable=True)
+    custom_fields = Column(JSON, nullable=True)
+    owner_user_id = Column(Integer, nullable=True, index=True)
+    created_by_user_id = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    contacts = relationship("CRMContact", back_populates="account")
+
+    __table_args__ = (
+        Index("ix_crm_accounts_org_name", "organization_id", "name"),
+    )
+
+
+class CRMContact(Base):
+    """Nurture prospect — long-lived person tracked outside the active lead pipeline.
+
+    Distinct from CRMEnhancement (active leads in pipeline). Contacts are referral
+    sources, alumni, families, past inquiries — engaged via activity tracking
+    (last_activity_at, next_activity_at) rather than stage progression.
+
+    A contact can be promoted to an active lead via converted_to_lead_id.
+    """
+    __tablename__ = "crm_contacts"
+
+    id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
+    account_id = Column(String(36), ForeignKey('crm_accounts.id', ondelete='SET NULL'), nullable=True, index=True)
+
+    # Salesforce contact fields
+    salutation = Column(String(20), nullable=True)
+    first_name = Column(String(100), nullable=True)
+    middle_name = Column(String(100), nullable=True)
+    last_name = Column(String(100), nullable=False)
+    suffix = Column(String(20), nullable=True)
+    title = Column(String(150), nullable=True)
+    department = Column(String(150), nullable=True)
+    email = Column(String(255), nullable=True)
+    phone = Column(String(50), nullable=True)
+    mobile = Column(String(50), nullable=True)
+    fax = Column(String(50), nullable=True)
+    gclid = Column(String(255), nullable=True, index=True)
+    reports_to_contact_id = Column(String(36), ForeignKey('crm_contacts.id', ondelete='SET NULL'), nullable=True)
+
+    # Address
+    mailing_street = Column(Text, nullable=True)
+    mailing_city = Column(String(100), nullable=True)
+    mailing_state = Column(String(50), nullable=True)
+    mailing_zip = Column(String(20), nullable=True)
+    mailing_country = Column(String(50), nullable=True)
+
+    # HMAC hash columns for searchable PII
+    email_hash = Column(String(64), nullable=True, index=True)
+    phone_hash = Column(String(64), nullable=True, index=True)
+
+    # Nurture-specific
+    nurture_stage = Column(String(30), default='cold', nullable=False)
+    # nurture_stage: cold, warm, engaged, re_engagement, do_not_contact
+    source = Column(String(50), nullable=True)
+    # source: referral, alumni, past_inquiry, event, import, manual, web
+    tags = Column(JSON, nullable=True)  # array of label strings
+    description = Column(Text, nullable=True)
+    custom_fields = Column(JSON, nullable=True)
+
+    # Activity tracking — drives the screenshot 3 widgets
+    last_activity_at = Column(DateTime, nullable=True, index=True)
+    next_activity_at = Column(DateTime, nullable=True, index=True)
+    activity_count = Column(Integer, default=0, nullable=False)
+
+    # Conversion link
+    converted_to_lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='SET NULL'), nullable=True)
+    converted_at = Column(DateTime, nullable=True)
+
+    # Ownership
+    owner_user_id = Column(Integer, nullable=True, index=True)
+    created_by_user_id = Column(Integer, nullable=True)
+
+    # Soft delete
+    is_deleted = Column(Boolean, default=False, nullable=False, index=True)
+    deleted_at = Column(DateTime, nullable=True)
+    deleted_by_user_id = Column(Integer, nullable=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    account = relationship("CRMAccount", back_populates="contacts")
+    reports_to = relationship("CRMContact", remote_side=[id], backref="direct_reports")
+    converted_lead = relationship("CRMEnhancement", foreign_keys=[converted_to_lead_id])
+
+    __table_args__ = (
+        Index("ix_crm_contacts_org_stage", "organization_id", "nurture_stage"),
+        Index("ix_crm_contacts_org_owner", "organization_id", "owner_user_id"),
+        Index("ix_crm_contacts_org_last_activity", "organization_id", "last_activity_at"),
+        Index("ix_crm_contacts_org_next_activity", "organization_id", "next_activity_at"),
+        Index("ix_crm_contacts_last_name", "last_name"),
+    )
+
+
+class LeadStageTransition(Base):
+    """Records stage_status transitions for SF leads — populated by a PostgreSQL trigger."""
+    __tablename__ = "lead_stage_transitions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), nullable=False)
+    lead_id = Column(Integer, nullable=False)
+    salesforce_id = Column(String(18))
+
+    from_stage_status = Column(String(100))
+    to_stage_status = Column(String(100), nullable=False)
+    from_status = Column(String(100))
+    to_status = Column(String(100))
+
+    transitioned_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+    __table_args__ = (
+        Index("ix_lst_org_lead_time", "organization_id", "lead_id", "transitioned_at"),
+        Index("ix_lst_org_time", "organization_id", "transitioned_at"),
+    )
+
+
+class OppStageTransition(Base):
+    """Records stage_name transitions for SF opportunities — populated by a PostgreSQL trigger."""
+    __tablename__ = "opp_stage_transitions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), nullable=False)
+    opportunity_id = Column(Integer, nullable=False)
+    salesforce_id = Column(String(18))
+
+    from_stage_name = Column(String(100))
+    to_stage_name = Column(String(100), nullable=False)
+
+    transitioned_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+    __table_args__ = (
+        Index("ix_ost_org_opp_time", "organization_id", "opportunity_id", "transitioned_at"),
+        Index("ix_ost_org_time", "organization_id", "transitioned_at"),
+    )
+
+
+# =============================================================================
+# CUSTOM FIELD DEFINITIONS — metadata-driven custom fields per tenant
+# =============================================================================
+
+class CustomFieldDefinition(Base):
+    """Metadata-driven custom field definitions — one per (org, object_type, field_name)."""
+    __tablename__ = "custom_field_definitions"
+
+    id = Column(String(36), primary_key=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False)
+    object_type = Column(String(30), nullable=False)  # lead, contact, account
+    field_name = Column(String(100), nullable=False)
+    field_type = Column(String(30), nullable=False)  # text, number, date, dropdown, multi_select, checkbox, currency
+    field_label = Column(String(255), nullable=False)
+    options = Column(JSON, nullable=True)  # for dropdown/multi_select choices
+    section_name = Column(String(100), default='Custom Fields')
+    display_order = Column(Integer, default=0)
+    is_required = Column(Boolean, default=False)
+    is_active = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'object_type', 'field_name', name='uq_custom_field_org_type_name'),
+        Index('ix_custom_field_defs_org_type', 'organization_id', 'object_type'),
+    )
+
+
+# =============================================================================
+# CRM NOTIFICATION PREFERENCES
+# =============================================================================
+
+class CRMNotificationPref(Base):
+    """Per-user CRM event notification preferences."""
+    __tablename__ = "crm_notification_prefs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    event_type = Column(String(50), nullable=False)
+    # event_type: lead_assigned, status_changed, task_due, task_overdue, no_activity, lead_created, note_added
+    in_app_enabled = Column(Boolean, default=True)
+    email_enabled = Column(Boolean, default=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    user = relationship("User")
+
+    __table_args__ = (
+        UniqueConstraint('user_id', 'event_type', name='uq_crm_notif_pref_user_event'),
+        Index('ix_crm_notif_prefs_user', 'user_id'),
+        Index('ix_crm_notif_prefs_org', 'organization_id'),
+    )
+
+
+# =============================================================================
+# CRM PICKLIST VALUES — org-configurable dropdowns replacing hardcoded enums
+# =============================================================================
+
+class CRMPicklistValue(Base):
+    """Per-org picklist values for configurable CRM dropdowns.
+
+    Replaces hardcoded frontend constants (LEAD_STATUSES, DISPOSITIONS,
+    LEAD_SOURCES, QUALIFYING_FACTORS, NURTURE_STAGES, PIPELINE_STAGES, etc.)
+    with org-configurable, API-driven values.
+
+    picklist_name examples:
+        lead_status, disposition, lead_source, qualifying_factor,
+        nurture_stage, pipeline_stage, referral_source, alumni_stage
+    """
+    __tablename__ = "crm_picklist_values"
+
+    id = Column(String(36), primary_key=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False)
+    picklist_name = Column(String(50), nullable=False)
+    value = Column(String(100), nullable=False)
+    label = Column(String(255), nullable=False)
+    display_order = Column(Integer, default=0, nullable=False)
+    color = Column(String(100), nullable=True)  # hex or tailwind class for UI
+    is_default = Column(Boolean, default=False, nullable=False)
+    is_active = Column(Boolean, default=True, nullable=False)
+    is_system = Column(Boolean, default=False, nullable=False)  # org can rename but not delete
+    metadata_json = Column(JSON, nullable=True)  # extensible (e.g. {"maps_to_status": "qualified", "probability": 50})
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'picklist_name', 'value', name='uq_picklist_org_name_value'),
+        Index('ix_picklist_org_name', 'organization_id', 'picklist_name'),
+        Index('ix_picklist_org_name_active', 'organization_id', 'picklist_name', 'is_active'),
     )

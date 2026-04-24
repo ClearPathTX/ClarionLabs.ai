@@ -36,6 +36,10 @@ class SalesforceAPIError(Exception):
 
 
 # Cache for the access token
+# worker-safe: per-worker fragmentation = N× JWT-bearer token fetches per
+# expiry cycle. SF allows plenty. Move to Redis in Phase 3 when we add
+# higher worker counts (4+) — at that point the token-refresh rate
+# starts to matter.
 _token_cache: Dict[str, any] = {
     "access_token": None,
     "instance_url": None,
@@ -707,6 +711,81 @@ async def update_lead_status(
 
     except Exception as e:
         logger.error(f"Error updating Salesforce Lead status: {e}")
+        return False
+
+
+async def get_lead_disposition_picklist(
+    access_token: str,
+    instance_url: str
+) -> List[Dict[str, str]]:
+    """
+    Retrieve active picklist values for the custom Lead.Disposition__c field.
+
+    Used by the claim modal's Disposition dropdown. Mirrors
+    get_lead_status_picklist() but targets the custom Disposition__c
+    field specific to this org (confirmed via describe: 50 active values).
+    """
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.get(
+                f"{instance_url}/services/data/v59.0/sobjects/Lead/describe",
+                headers={
+                    "Authorization": f"Bearer {access_token}",
+                    "Content-Type": "application/json"
+                }
+            )
+
+            if response.status_code != 200:
+                logger.error(f"Salesforce Lead describe failed: {response.status_code}")
+                return []
+
+            data = response.json()
+            for field in data.get("fields", []):
+                if field.get("name") == "Disposition__c":
+                    picklist_values = field.get("picklistValues", [])
+                    active_values = [
+                        {"value": pv["value"], "label": pv["label"]}
+                        for pv in picklist_values
+                        if pv.get("active", False)
+                    ]
+                    logger.info(f"Retrieved {len(active_values)} Lead disposition values from Salesforce")
+                    return active_values
+
+            logger.warning("Disposition__c field not found in Lead describe response")
+            return []
+
+    except Exception as e:
+        logger.error(f"Error fetching Lead disposition picklist: {e}")
+        return []
+
+
+async def update_lead_disposition(
+    salesforce_lead_id: str,
+    disposition: str,
+    access_token: str,
+    instance_url: str
+) -> bool:
+    """Update the custom Disposition__c field on a Salesforce Lead."""
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.patch(
+                f"{instance_url}/services/data/v59.0/sobjects/Lead/{salesforce_lead_id}",
+                json={"Disposition__c": disposition},
+                headers={
+                    "Authorization": f"Bearer {access_token}",
+                    "Content-Type": "application/json"
+                }
+            )
+
+            if response.status_code not in [200, 204]:
+                logger.error(f"Salesforce Lead disposition update failed: {response.status_code} {response.text}")
+                return False
+
+            logger.info(f"Updated Salesforce Lead {salesforce_lead_id} Disposition__c to: {disposition}")
+            return True
+
+    except Exception as e:
+        logger.error(f"Error updating Salesforce Lead disposition: {e}")
         return False
 
 

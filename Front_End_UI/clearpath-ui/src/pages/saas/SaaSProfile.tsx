@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { PasswordStrengthMeter } from '../../components/ui/PasswordStrengthMeter'
+import { validatePassword } from '../../lib/passwordValidation'
 import {
   User,
   Lock,
@@ -441,8 +443,8 @@ export const SaaSProfile = () => {
       setErrorMessage('All password fields are required')
       return
     }
-    if (newPassword.length < 8) {
-      setErrorMessage('New password must be at least 8 characters')
+    if (!validatePassword(newPassword).allMet) {
+      setErrorMessage('New password does not meet all complexity requirements')
       return
     }
     if (newPassword !== confirmPassword) {
@@ -586,7 +588,8 @@ export const SaaSProfile = () => {
                   </div>
                   <div className="space-y-4">
                     <Input label="Current Password" type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} placeholder="Enter current password" />
-                    <Input label="New Password" type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="Enter new password (min 8 characters)" />
+                    <Input label="New Password" type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="Create a strong password" />
+                    <PasswordStrengthMeter password={newPassword} />
                     <Input label="Confirm New Password" type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="Re-enter new password" />
                     <Button onClick={handleChangePassword} isLoading={isLoading} variant="secondary" className="w-full sm:w-auto">
                       <Lock className="w-4 h-4 mr-2" />

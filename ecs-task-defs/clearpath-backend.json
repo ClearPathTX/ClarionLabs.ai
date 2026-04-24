@@ -46,11 +46,23 @@
         },
         {
           "name": "DB_POOL_SIZE",
-          "value": "10"
+          "value": "15"
         },
         {
           "name": "DB_MAX_OVERFLOW",
-          "value": "20"
+          "value": "15"
+        },
+        {
+          "name": "DB_POOL_TIMEOUT",
+          "value": "5"
+        },
+        {
+          "name": "API_WORKERS",
+          "value": "1"
+        },
+        {
+          "name": "SERVICE_NAME",
+          "value": "clearpath-backend"
         },
         {
           "name": "REDIS_URL",
@@ -173,6 +185,22 @@
         {
           "name": "TWILIO_WEBHOOK_BASE_URL",
           "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:TWILIO_WEBHOOK_BASE_URL::"
+        },
+        {
+          "name": "TWILIO_API_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:TWILIO_API_KEY::"
+        },
+        {
+          "name": "TWILIO_API_SECRET",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:TWILIO_API_SECRET::"
+        },
+        {
+          "name": "TWILIO_TWIML_APP_SID",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:TWILIO_TWIML_APP_SID::"
+        },
+        {
+          "name": "DIALER_MODE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:DIALER_MODE::"
         },
         {
           "name": "WEBSOCKET_HOST",
@@ -473,6 +501,10 @@
         {
           "name": "MAC_MINI_ENABLED",
           "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_ENABLED::"
+        },
+        {
+          "name": "SMS_SENDING_PAUSED",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:SMS_SENDING_PAUSED::"
         },
         {
           "name": "MAC_MINI_POLL_INTERVAL",

@@ -89,7 +89,7 @@ class VisualPatternsService:
                 FROM ad_grades g
                 LEFT JOIN ml_image_features f ON g.image_hash = f.image_hash
                 {where_clause}
-                AND g.grade_date = (SELECT MAX(grade_date) FROM ad_grades)
+                AND g.grade_date = (SELECT MAX(grade_date) FROM ad_grades g2 WHERE g2.account_id = g.account_id)
                 ORDER BY g.overall_score DESC
             """
 
@@ -186,6 +186,31 @@ class VisualPatternsService:
                 face_pct, people_pct, logo_pct, top_mood, top_quality, text_rec, pattern_counts
             )
 
+            # Fetch learned weights from ml_visual_patterns if available
+            learned_weights = []
+            if account_id:
+                try:
+                    lw_rows = db.execute(text("""
+                        SELECT pattern_type, pattern_name, lift_percentage,
+                               confidence_score, insight_text, recommendation,
+                               sample_size, avg_cpl_with_pattern, avg_cpl_without_pattern
+                        FROM ml_visual_patterns
+                        WHERE account_id = :aid AND confidence_score >= 0.5 AND sample_size >= 10
+                        ORDER BY ABS(lift_percentage) DESC
+                    """), {"aid": account_id}).fetchall()
+                    for lw in lw_rows:
+                        learned_weights.append({
+                            "type": lw[0], "name": lw[1],
+                            "lift": round(lw[2], 1) if lw[2] else 0,
+                            "confidence": round(lw[3], 2) if lw[3] else 0,
+                            "insight": lw[4], "recommendation": lw[5],
+                            "sample_size": lw[6],
+                            "cpl_with": round(lw[7], 2) if lw[7] else None,
+                            "cpl_without": round(lw[8], 2) if lw[8] else None,
+                        })
+                except Exception as lw_err:
+                    logger.warning(f"Failed to fetch learned weights: {lw_err}")
+
             return {
                 "status": "success",
                 "account_id": account_id,
@@ -210,7 +235,8 @@ class VisualPatternsService:
                     key=lambda x: x[1],
                     reverse=True
                 )[:10],
-                "recommendations": recommendations
+                "recommendations": recommendations,
+                "learned_weights": learned_weights,
             }
 
         except Exception as e:

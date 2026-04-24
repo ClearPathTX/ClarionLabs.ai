@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { MessageSquare, BarChart3, Facebook, RefreshCw, Zap, Calendar, Clock, Shield, Video, Compass, TrendingUp, Phone } from 'lucide-react'
+import { MessageSquare, BarChart3, Facebook, RefreshCw, Zap, Calendar, Clock, Shield, Video, Compass, TrendingUp, Phone, Users } from 'lucide-react'
 import { saasApi } from '../../services/saasApi'
 import type { SaaSUser } from '../../services/saasApi'
 import { useCallback } from 'react'
@@ -136,6 +136,14 @@ export const SaaSDashboard = () => {
       icon: TrendingUp,
       path: '/saas/synth-report',
       gradient: 'from-violet-500 to-purple-700',
+    },
+    {
+      id: 'crm',
+      title: 'CRM',
+      description: 'Lead management & call tracking',
+      icon: Users,
+      path: '/saas/crm',
+      gradient: 'from-amber-500 to-orange-600',
     },
   ]
 

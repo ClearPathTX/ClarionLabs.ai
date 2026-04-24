@@ -48,6 +48,8 @@ from app.core.security import verify_ctm_webhook
 from app.db.session import SessionLocal
 from app.core.pii_encryption import is_pii_encrypted
 from app.models.sqlalchemy_models import PowerDialerLead, User, UserEmailPreference
+from app.services.rate_limit_service import rate_limit
+from app.services.webhook_security import webhook_payload_limit
 
 # ─── PII helpers ─────────────────────────────────────────────────────────────
 
@@ -1215,8 +1217,21 @@ async def _poll_rep_calls(rep_id: int, ctm_agent_id: str):
 # ─── CTM Webhook: Call Start ──────────────────────────────────────────────────
 
 
+def _ctm_ip_key(request: Request) -> str:
+    """Rate-limit key: source IP."""
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return f"ip:{forwarded.split(',')[0].strip()}"
+    return f"ip:{request.client.host if request.client else 'unknown'}"
+
+
 @router.post("/webhook/call-start")
-async def webhook_call_start(request: Request, _auth: str = Depends(verify_ctm_webhook)):
+async def webhook_call_start(
+    request: Request,
+    _auth: str = Depends(verify_ctm_webhook),
+    _rate_limit: None = Depends(rate_limit(100, 60, key_func=_ctm_ip_key)),
+    _size: None = Depends(webhook_payload_limit(1_048_576)),
+):
     """
     CTM fires this at the start of every call on a tracked number.
     """
@@ -1383,7 +1398,12 @@ async def _fetch_ctm_call_agent_id(ctm_call_id: str) -> tuple[Optional[str], str
 
 
 @router.post("/webhook/transcription")
-async def webhook_transcription(request: Request, _auth: str = Depends(verify_ctm_webhook)):
+async def webhook_transcription(
+    request: Request,
+    _auth: str = Depends(verify_ctm_webhook),
+    _rate_limit: None = Depends(rate_limit(100, 60, key_func=_ctm_ip_key)),
+    _size: None = Depends(webhook_payload_limit(1_048_576)),
+):
     """
     Two modes:
     1. CTM post_back_url (post-call): payload has 'call' key with JSON string.
@@ -1752,7 +1772,12 @@ async def _transcribe_and_coach_recording(
 
 
 @router.post("/webhook/call-end")
-async def webhook_call_end(request: Request, _auth: str = Depends(verify_ctm_webhook)):
+async def webhook_call_end(
+    request: Request,
+    _auth: str = Depends(verify_ctm_webhook),
+    _rate_limit: None = Depends(rate_limit(100, 60, key_func=_ctm_ip_key)),
+    _size: None = Depends(webhook_payload_limit(1_048_576)),
+):
     """CTM fires this when the call hangs up."""
     try:
         payload = await _parse_ctm_payload(request)

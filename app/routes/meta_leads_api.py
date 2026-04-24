@@ -46,6 +46,12 @@ META_GRAPH_API_BASE = f"https://graph.facebook.com/{META_GRAPH_API_VERSION}"
 _CACHE_KEY_PAGES_FORMS = "meta_sync:pages_forms_cache"
 _CACHE_TTL_SECONDS = 1800  # 30 minutes
 
+# Form IDs to ignore during sync (leads from these forms are never saved)
+_BLOCKED_FORM_IDS: set[str] = {
+    "824036880225290",      # "Home team A-copy" on Flagler Health & Wellness page
+    "26604675215866121",    # "Home team A-copy-copy" on Flagler Health & Wellness page
+}
+
 
 class MetaRateLimitError(Exception):
     """Raised when Meta Graph API rate limit is hit (error code 4)."""
@@ -424,6 +430,11 @@ async def bulk_sync_all_leads(
             page_name = form.get("page_name", "Unknown Page")
             page_token = form.get("page_token")
 
+            # Skip blocked forms entirely (no leads fetched or saved)
+            if form_id in _BLOCKED_FORM_IDS:
+                logger.info(f"Skipping blocked form '{form_name}' ({form_id})")
+                continue
+
             # Determine facility from form/page/page_name
             facility_name = determine_facility_from_form(form_name, page_id, page_name)
 
@@ -556,6 +567,8 @@ async def bulk_sync_all_leads(
 
                 # Sync newly created leads to Salesforce and queue welcome messages (non-blocking)
                 from app.workers.mac_mini_polling_tasks import send_welcome_message
+                from app.workers.ctm_forward_tasks import forward_lead_to_ctm
+                observed_ads: dict[str, dict] = {}
                 for new_lead in newly_created_lead_ids:
                     try:
                         db.refresh(new_lead)
@@ -568,8 +581,54 @@ async def bulk_sync_all_leads(
                             lead_id=new_lead.id,
                             organization_id=sync_org_id,
                         )
+                        # Forward new lead to the configured CTM FormReactor.
+                        # The task itself no-ops if forwarding is disabled or no URL set.
+                        try:
+                            forward_lead_to_ctm.delay(lead_id=new_lead.id)
+                        except Exception as enq_err:
+                            logger.warning(
+                                f"CTM forward enqueue failed for lead {new_lead.id}: {enq_err}"
+                            )
+                        # Track observed ad per form for linked_ads bookkeeping
+                        ad_key = new_lead.ad_id or ""
+                        if ad_key and ad_key not in observed_ads:
+                            observed_ads[ad_key] = {
+                                "ad_id": new_lead.ad_id,
+                                "ad_name": new_lead.ad_name,
+                                "campaign_name": new_lead.campaign_name,
+                            }
                     except Exception as e:
                         logger.warning(f"Failed to queue welcome message for lead {new_lead.id}: {e}")
+
+                # Update MetaLeadForm.linked_ads with ads observed this cycle (non-fatal).
+                if observed_ads:
+                    try:
+                        from app.models.sqlalchemy_models import MetaLeadForm
+                        form_row = db.query(MetaLeadForm).filter(
+                            MetaLeadForm.organization_id == sync_org_id,
+                            MetaLeadForm.form_id == form_id,
+                        ).first()
+                        if form_row:
+                            now_iso = datetime.utcnow().isoformat()
+                            existing_entries = list(form_row.linked_ads or [])
+                            by_ad_id = {e.get("ad_id"): e for e in existing_entries if e.get("ad_id")}
+                            for ad_id_key, info in observed_ads.items():
+                                by_ad_id[ad_id_key] = {
+                                    "ad_id": info.get("ad_id"),
+                                    "ad_name": info.get("ad_name"),
+                                    "campaign_name": info.get("campaign_name"),
+                                    "last_seen_at": now_iso,
+                                }
+                            merged = list(by_ad_id.values())
+                            merged.sort(key=lambda e: e.get("last_seen_at") or "", reverse=True)
+                            form_row.linked_ads = merged[:50]
+                            db.commit()
+                    except Exception as linked_err:
+                        logger.warning(f"linked_ads update failed for form {form_id}: {linked_err}")
+                        try:
+                            db.rollback()
+                        except Exception:
+                            pass
 
             # Record form result
             form_results.append(FormSyncResult(

@@ -79,6 +79,14 @@
         {
           "name": "ENABLE_INTERNAL_METRICS",
           "value": "true"
+        },
+        {
+          "name": "SSO_SP_ENTITY_ID",
+          "value": "https://staging.clarionlabs.ai"
+        },
+        {
+          "name": "SSO_ACS_URL_BASE",
+          "value": "https://api-staging.clarionlabs.ai/sso/saml/acs"
         }
       ],
       "secrets": [
@@ -98,7 +106,20 @@
         {"name": "TWILIO_ACCOUNT_SID", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:TWILIO_ACCOUNT_SID::"},
         {"name": "TWILIO_AUTH_TOKEN", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:TWILIO_AUTH_TOKEN::"},
         {"name": "OPENAI_API_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:OPENAI_API_KEY::"},
-        {"name": "API_BASE_URL", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:API_BASE_URL::"}
+        {"name": "API_BASE_URL", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:API_BASE_URL::"},
+        {"name": "PII_ENCRYPTION_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:PII_ENCRYPTION_KEY::"},
+        {"name": "PII_HASH_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:PII_HASH_KEY::"},
+        {"name": "ENCRYPTION_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:ENCRYPTION_KEY::"},
+        {"name": "SMTP_HOST", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:SMTP_HOST::"},
+        {"name": "SMTP_PORT", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:SMTP_PORT::"},
+        {"name": "SMTP_USER", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:SMTP_USER::"},
+        {"name": "SMTP_PASSWORD", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:SMTP_PASSWORD::"},
+        {"name": "FROM_EMAIL", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:FROM_EMAIL::"},
+        {"name": "FROM_NAME", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:FROM_NAME::"},
+        {"name": "META_APP_ID", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:META_APP_ID::"},
+        {"name": "META_APP_SECRET", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:META_APP_SECRET::"},
+        {"name": "META_OAUTH_REDIRECT_URI", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:META_OAUTH_REDIRECT_URI::"},
+        {"name": "REDIS_PASSWORD", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:REDIS_PASSWORD::"}
       ],
       "healthCheck": {
         "command": [

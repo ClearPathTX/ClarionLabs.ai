@@ -1,19 +1,23 @@
 import { useState, useRef, useEffect, useCallback, type ReactElement } from 'react'
-import { useNavigate } from 'react-router-dom'
 import {
-  Video, Send, Sparkles, Download, Loader2,
+  Send, Sparkles, Download, Loader2,
   MessageSquare, Sliders, Upload, Type, ImageIcon,
   Clock, X, Trash2, ChevronDown,
   Wand2, Film, Palette, LayoutTemplate, Zap,
   Move, AlignLeft, AlignCenter, AlignRight,
   Sun, Moon, Heart, Flame, Leaf,
   Brain, TrendingUp, Building2, Lightbulb,
-  Scissors, Check
+  Scissors, Check,
+  Cpu, ArrowUpCircle, Lamp, Paintbrush, Music, Volume2
 } from 'lucide-react'
+import { mediaApi, type Capabilities } from '../services/mediaApi'
 import { Button } from '../components/ui/Button'
 import { Badge } from '../components/ui/Badge'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 import { ProfileButton } from '../components/ProfileButton'
+import { BackButton } from '../components/navigation/BackButton'
+import { HomeLogo } from '../components/navigation/HomeLogo'
+import { ModuleHeader } from '../components/navigation/ModuleHeader'
 import { API_URL } from '../config'
 
 type MediaType = 'image' | 'video'
@@ -162,7 +166,6 @@ I'll share data-driven prompts based on your top-performing ads!`,
 }
 
 export const MediaGenerator = () => {
-  const navigate = useNavigate()
 
   // Mode state
   const [creationMode, setCreationMode] = useState<CreationMode>('guided')
@@ -205,6 +208,27 @@ export const MediaGenerator = () => {
   const [logoOpacity, setLogoOpacity] = useState<number>(100) // 100% opacity
   // Image size/aspect ratio
   const [imageSize, setImageSize] = useState<ImageSize>('1024x1024')
+
+  // Model selection (Freepik + built-in)
+  const [selectedModel, setSelectedModel] = useState<string>('')
+  const [capabilities, setCapabilities] = useState<Capabilities | null>(null)
+
+  // Editing tools state
+  const [editToolsOpen, setEditToolsOpen] = useState(false)
+  const [editToolLoading, setEditToolLoading] = useState(false)
+  const [upscaleFactor, setUpscaleFactor] = useState<'2x' | '4x' | '8x' | '16x'>('2x')
+  const [relightPrompt, setRelightPrompt] = useState('')
+  const [styleRefUrl, setStyleRefUrl] = useState('')
+  const [editTargetMedia, setEditTargetMedia] = useState<GeneratedMedia | null>(null)
+
+  // Audio generation state
+  const [audioOpen, setAudioOpen] = useState(false)
+  const [audioLoading, setAudioLoading] = useState(false)
+  const [musicPrompt, setMusicPrompt] = useState('')
+  const [musicDuration, setMusicDuration] = useState(15)
+  const [sfxText, setSfxText] = useState('')
+  const [sfxDuration, setSfxDuration] = useState(5)
+  const [generatedAudioUrl, setGeneratedAudioUrl] = useState<string | null>(null)
 
   // Video editing state
   const [editingMedia, setEditingMedia] = useState<GeneratedMedia | null>(null)
@@ -254,6 +278,16 @@ export const MediaGenerator = () => {
   const chatEndRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const chatLogoInputRef = useRef<HTMLInputElement>(null)
+
+  // Load Freepik capabilities on mount
+  useEffect(() => {
+    mediaApi.getCapabilities().then(setCapabilities).catch((err) => {
+      console.warn('Failed to load AI model capabilities:', err?.message || err)
+    })
+  }, [])
+
+  // Reset model when media type changes
+  useEffect(() => { setSelectedModel('') }, [mediaType])
 
   // Auto-scroll chat
   useEffect(() => {
@@ -461,6 +495,8 @@ export const MediaGenerator = () => {
           cta_text: ctaText || null,
           has_logo: !!logoPreview,  // Use logoPreview instead of logoFile to be accurate
           logo_base64: logoPreview || null,  // Send the base64 logo image
+          // Model override (empty = default per media type)
+          model: selectedModel || null,
           // New enhanced parameters
           style_preset: stylePreset,
           mood_tone: moodTone,
@@ -651,27 +687,10 @@ export const MediaGenerator = () => {
         <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-rose-500/30 to-transparent"></div>
 
         <div className="max-w-full flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <div
-              className="relative group cursor-pointer"
-              onClick={() => navigate('/home')}
-            >
-              <div className="absolute -inset-1 bg-gradient-to-r from-rose-500 to-pink-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300"></div>
-              <div className="relative w-11 h-11 rounded-xl bg-gradient-to-br from-rose-500 to-pink-600 flex items-center justify-center shadow-lg shadow-rose-500/30">
-                <Video className="w-6 h-6 text-white" />
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <Sparkles className="w-5 h-5 text-rose-400" />
-              <div className="flex flex-col">
-                <h1 className="text-xl font-bold bg-gradient-to-r from-white via-rose-100 to-pink-100 bg-clip-text text-transparent">
-                  Media Generator
-                </h1>
-                <p className="text-xs text-rose-400/70 font-medium flex items-center gap-2">
-                  <Badge variant="success" className="text-xs bg-gradient-to-r from-rose-500/20 to-pink-500/20 border-rose-500/30">Claude + Veo 3</Badge>
-                </p>
-              </div>
-            </div>
+          <div className="flex items-center gap-3 min-w-0">
+            <BackButton />
+            <HomeLogo size="sm" />
+            <ModuleHeader title="Media Generator" size="sm" />
           </div>
 
           {/* Mode Toggle */}
@@ -873,6 +892,56 @@ export const MediaGenerator = () => {
                         </button>
                       </div>
                     </div>
+
+                    {/* AI Model Selection */}
+                    {capabilities && (
+                      <div className="animate-fadeIn">
+                        <label className="block text-sm font-semibold text-gray-200 mb-3 flex items-center gap-2">
+                          <Cpu className="w-4 h-4 text-rose-400" />
+                          AI Model
+                        </label>
+                        <div className="grid grid-cols-2 gap-3">
+                          {Object.entries(
+                            mediaType === 'image' ? capabilities.image_models : capabilities.video_models
+                          )
+                            .filter(([, m]) => m.available)
+                            .map(([key, m]) => {
+                              const isActive = selectedModel === key || (!selectedModel && m.default)
+                              return (
+                                <button
+                                  key={key}
+                                  onClick={() => setSelectedModel(selectedModel === key ? '' : key)}
+                                  className={`group relative text-left p-4 rounded-xl border-2 transition-all duration-300 ${
+                                    isActive
+                                      ? 'border-rose-500 bg-gradient-to-br from-rose-500/10 to-pink-500/10 shadow-lg shadow-rose-500/20'
+                                      : 'border-navy-600 bg-navy-700/30 hover:border-rose-500/50 hover:bg-navy-700/50'
+                                  }`}
+                                >
+                                  <div className={`absolute inset-0 rounded-xl bg-gradient-to-br from-rose-500/20 to-pink-500/20 opacity-0 group-hover:opacity-100 transition-opacity duration-300 ${isActive ? 'opacity-100' : ''}`} />
+                                  <div className="relative">
+                                    <div className="flex items-center justify-between mb-1">
+                                      <span className={`text-sm font-bold ${isActive ? 'text-white' : 'text-gray-300'}`}>
+                                        {m.label}
+                                      </span>
+                                      {m.speed && (
+                                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
+                                          m.speed === 'instant' ? 'bg-green-500/20 text-green-300'
+                                          : m.speed === 'fast' ? 'bg-blue-500/20 text-blue-300'
+                                          : 'bg-gray-500/20 text-gray-400'
+                                        }`}>{m.speed}</span>
+                                      )}
+                                    </div>
+                                    <p className={`text-xs leading-snug ${isActive ? 'text-rose-300/80' : 'text-gray-500'}`}>{m.description}</p>
+                                    {m.default && !selectedModel && (
+                                      <span className="mt-2 inline-block text-[10px] bg-rose-500/30 text-rose-300 px-2 py-0.5 rounded-full font-semibold">default</span>
+                                    )}
+                                  </div>
+                                </button>
+                              )
+                            })}
+                        </div>
+                      </div>
+                    )}
 
                     {/* Video Length (only for video) */}
                     {mediaType === 'video' && (
@@ -1771,18 +1840,29 @@ export const MediaGenerator = () => {
                   <p className="text-xs text-gray-500">{generatedMedia.length} items</p>
                 </div>
               </div>
-              {generatedMedia.length > 0 && (
-                <button
-                  onClick={() => {
-                    setGeneratedMedia([])
-                    localStorage.removeItem('generatedMedia')
-                  }}
-                  className="text-xs text-gray-500 hover:text-red-400 transition-colors"
-                  title="Clear gallery"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                {capabilities?.audio_tools && (
+                  <button
+                    onClick={() => setAudioOpen(true)}
+                    className="text-xs text-gray-500 hover:text-green-400 transition-colors"
+                    title="AI Audio Generator"
+                  >
+                    <Music className="w-4 h-4" />
+                  </button>
+                )}
+                {generatedMedia.length > 0 && (
+                  <button
+                    onClick={() => {
+                      setGeneratedMedia([])
+                      localStorage.removeItem('generatedMedia')
+                    }}
+                    className="text-xs text-gray-500 hover:text-red-400 transition-colors"
+                    title="Clear gallery"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
@@ -1830,7 +1910,7 @@ export const MediaGenerator = () => {
                             {media.prompt.substring(0, 40)}...
                           </span>
                           <div className="flex items-center gap-1">
-                            {/* Edit button - only for videos */}
+                            {/* Edit button - videos: trim, images: AI edit tools */}
                             {media.type === 'video' && (
                               <Button
                                 size="sm"
@@ -1844,6 +1924,20 @@ export const MediaGenerator = () => {
                                 title="Edit video"
                               >
                                 <Scissors className="w-4 h-4" />
+                              </Button>
+                            )}
+                            {media.type === 'image' && capabilities?.edit_tools && (
+                              <Button
+                                size="sm"
+                                variant="tertiary"
+                                className="text-white hover:bg-white/20 rounded-lg"
+                                onClick={() => {
+                                  setEditTargetMedia(media)
+                                  setEditToolsOpen(true)
+                                }}
+                                title="AI editing tools"
+                              >
+                                <Wand2 className="w-4 h-4" />
                               </Button>
                             )}
                             <Button
@@ -2107,6 +2201,290 @@ export const MediaGenerator = () => {
                   </>
                 )}
               </Button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* AI Editing Tools Modal */}
+      {editToolsOpen && editTargetMedia && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-navy-900 border border-navy-700 rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between p-4 border-b border-navy-700">
+              <div className="flex items-center gap-3">
+                <Wand2 className="w-5 h-5 text-rose-400" />
+                <h3 className="text-lg font-semibold text-white">AI Editing Tools</h3>
+              </div>
+              <button
+                onClick={() => { setEditToolsOpen(false); setEditTargetMedia(null) }}
+                className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
+              >
+                <X className="w-5 h-5 text-gray-400" />
+              </button>
+            </div>
+
+            <div className="p-4 overflow-y-auto max-h-[75vh]">
+              {/* Preview */}
+              <div className="mb-4 rounded-xl overflow-hidden border border-navy-700/50 bg-black">
+                <img src={resolveMediaUrl(editTargetMedia.url)} alt="Edit target" className="w-full max-h-52 object-contain" />
+              </div>
+
+              <div className="space-y-4">
+                {/* Upscale */}
+                <div className="bg-navy-800/50 rounded-xl p-4 border border-navy-700/50">
+                  <label className="text-sm font-medium text-gray-300 mb-3 flex items-center gap-2">
+                    <ArrowUpCircle className="w-4 h-4 text-rose-400" />
+                    AI Upscale
+                  </label>
+                  <div className="flex gap-2 mb-3">
+                    {(['2x', '4x', '8x', '16x'] as const).map(f => (
+                      <button
+                        key={f}
+                        onClick={() => setUpscaleFactor(f)}
+                        className={`flex-1 py-2.5 rounded-xl text-sm font-bold transition-all duration-300 ${
+                          upscaleFactor === f
+                            ? 'bg-gradient-to-br from-rose-500 to-pink-600 text-white shadow-lg shadow-rose-500/20'
+                            : 'bg-navy-700 text-gray-400 hover:bg-navy-600 hover:text-gray-300'
+                        }`}
+                      >{f}</button>
+                    ))}
+                  </div>
+                  <Button
+                    className="w-full bg-gradient-to-r from-rose-500 to-pink-600 hover:from-rose-600 hover:to-pink-700 text-white font-semibold shadow-lg shadow-rose-500/20"
+                    disabled={editToolLoading}
+                    onClick={async () => {
+                      setEditToolLoading(true)
+                      try {
+                        const result = await mediaApi.upscaleImage({
+                          image_url: editTargetMedia.url,
+                          scale_factor: upscaleFactor,
+                        })
+                        setGeneratedMedia(prev => [{
+                          id: result.id, type: 'image', url: result.url,
+                          prompt: `Upscaled ${upscaleFactor}`, timestamp: new Date(), status: 'complete'
+                        }, ...prev])
+                        setEditToolsOpen(false)
+                        setEditTargetMedia(null)
+                      } catch (e: unknown) {
+                        setError(e instanceof Error ? e.message : 'Upscale failed')
+                      } finally { setEditToolLoading(false) }
+                    }}
+                  >
+                    {editToolLoading ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <ArrowUpCircle className="w-4 h-4 mr-2" />}
+                    Upscale {upscaleFactor}
+                  </Button>
+                </div>
+
+                {/* Relight */}
+                <div className="bg-navy-800/50 rounded-xl p-4 border border-navy-700/50">
+                  <label className="text-sm font-medium text-gray-300 mb-3 flex items-center gap-2">
+                    <Lamp className="w-4 h-4 text-rose-400" />
+                    AI Relight
+                  </label>
+                  <input
+                    type="text"
+                    value={relightPrompt}
+                    onChange={e => setRelightPrompt(e.target.value)}
+                    placeholder="e.g. warm golden hour sunset lighting"
+                    className="w-full bg-navy-700/50 border border-navy-600 rounded-xl px-4 py-3 text-sm text-gray-200 placeholder-gray-500 mb-3 focus:outline-none focus:border-rose-500/50 focus:ring-1 focus:ring-rose-500/20 transition-all"
+                  />
+                  <Button
+                    className="w-full bg-gradient-to-r from-rose-500 to-pink-600 hover:from-rose-600 hover:to-pink-700 text-white font-semibold shadow-lg shadow-rose-500/20"
+                    disabled={editToolLoading || !relightPrompt.trim()}
+                    onClick={async () => {
+                      setEditToolLoading(true)
+                      try {
+                        const result = await mediaApi.relightImage({
+                          image_url: editTargetMedia.url,
+                          prompt: relightPrompt,
+                        })
+                        setGeneratedMedia(prev => [{
+                          id: result.id, type: 'image', url: result.url,
+                          prompt: `Relight: ${relightPrompt}`, timestamp: new Date(), status: 'complete'
+                        }, ...prev])
+                        setEditToolsOpen(false)
+                        setEditTargetMedia(null)
+                        setRelightPrompt('')
+                      } catch (e: unknown) {
+                        setError(e instanceof Error ? e.message : 'Relight failed')
+                      } finally { setEditToolLoading(false) }
+                    }}
+                  >
+                    {editToolLoading ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <Lamp className="w-4 h-4 mr-2" />}
+                    Apply Lighting
+                  </Button>
+                </div>
+
+                {/* Style Transfer */}
+                <div className="bg-navy-800/50 rounded-xl p-4 border border-navy-700/50">
+                  <label className="text-sm font-medium text-gray-300 mb-3 flex items-center gap-2">
+                    <Paintbrush className="w-4 h-4 text-rose-400" />
+                    Style Transfer
+                  </label>
+                  <input
+                    type="text"
+                    value={styleRefUrl}
+                    onChange={e => setStyleRefUrl(e.target.value)}
+                    placeholder="Reference image URL (https://...)"
+                    className="w-full bg-navy-700/50 border border-navy-600 rounded-xl px-4 py-3 text-sm text-gray-200 placeholder-gray-500 mb-3 focus:outline-none focus:border-rose-500/50 focus:ring-1 focus:ring-rose-500/20 transition-all"
+                  />
+                  <Button
+                    className="w-full bg-gradient-to-r from-rose-500 to-pink-600 hover:from-rose-600 hover:to-pink-700 text-white font-semibold shadow-lg shadow-rose-500/20"
+                    disabled={editToolLoading || !styleRefUrl.trim()}
+                    onClick={async () => {
+                      setEditToolLoading(true)
+                      try {
+                        const result = await mediaApi.styleTransfer({
+                          image_url: editTargetMedia.url,
+                          reference_image_url: styleRefUrl,
+                        })
+                        setGeneratedMedia(prev => [{
+                          id: result.id, type: 'image', url: result.url,
+                          prompt: 'Style transfer', timestamp: new Date(), status: 'complete'
+                        }, ...prev])
+                        setEditToolsOpen(false)
+                        setEditTargetMedia(null)
+                        setStyleRefUrl('')
+                      } catch (e: unknown) {
+                        setError(e instanceof Error ? e.message : 'Style transfer failed')
+                      } finally { setEditToolLoading(false) }
+                    }}
+                  >
+                    {editToolLoading ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <Paintbrush className="w-4 h-4 mr-2" />}
+                    Apply Style
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Audio Generation Modal */}
+      {audioOpen && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-navy-900 border border-navy-700 rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between p-4 border-b border-navy-700">
+              <div className="flex items-center gap-3">
+                <Music className="w-5 h-5 text-rose-400" />
+                <h3 className="text-lg font-semibold text-white">AI Audio Generator</h3>
+              </div>
+              <button
+                onClick={() => {
+                  setAudioOpen(false)
+                  setGeneratedAudioUrl(null)
+                }}
+                className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
+              >
+                <X className="w-5 h-5 text-gray-400" />
+              </button>
+            </div>
+
+            <div className="p-4 overflow-y-auto max-h-[75vh] space-y-4">
+              {/* Music Generation */}
+              <div className="bg-navy-800/50 rounded-xl p-4 border border-navy-700/50">
+                <label className="text-sm font-medium text-gray-300 mb-3 flex items-center gap-2">
+                  <Music className="w-4 h-4 text-rose-400" />
+                  Background Music
+                </label>
+                <input
+                  type="text"
+                  value={musicPrompt}
+                  onChange={e => setMusicPrompt(e.target.value)}
+                  placeholder="e.g. uplifting corporate piano, hopeful and warm"
+                  className="w-full bg-navy-700/50 border border-navy-600 rounded-xl px-4 py-3 text-sm text-gray-200 placeholder-gray-500 mb-3 focus:outline-none focus:border-rose-500/50 focus:ring-1 focus:ring-rose-500/20 transition-all"
+                />
+                <div className="flex items-center gap-3 mb-4">
+                  <label className="text-xs text-gray-400 flex justify-between w-16">
+                    <span>Duration</span>
+                  </label>
+                  <input
+                    type="range" min={5} max={60} value={musicDuration}
+                    onChange={e => setMusicDuration(Number(e.target.value))}
+                    className="flex-1 h-2 bg-navy-600 rounded-lg appearance-none cursor-pointer accent-rose-500"
+                  />
+                  <span className="text-xs text-rose-400 w-8 text-right font-medium">{musicDuration}s</span>
+                </div>
+                <Button
+                  className="w-full bg-gradient-to-r from-rose-500 to-pink-600 hover:from-rose-600 hover:to-pink-700 text-white font-semibold shadow-lg shadow-rose-500/20"
+                  disabled={audioLoading || !musicPrompt.trim()}
+                  onClick={async () => {
+                    setAudioLoading(true)
+                    try {
+                      const result = await mediaApi.generateMusic({ prompt: musicPrompt, duration_seconds: musicDuration })
+                      setGeneratedAudioUrl(result.url)
+                    } catch (e: unknown) {
+                      setError(e instanceof Error ? e.message : 'Music generation failed')
+                    } finally { setAudioLoading(false) }
+                  }}
+                >
+                  {audioLoading ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <Music className="w-4 h-4 mr-2" />}
+                  Generate Music
+                </Button>
+              </div>
+
+              {/* Sound Effects */}
+              <div className="bg-navy-800/50 rounded-xl p-4 border border-navy-700/50">
+                <label className="text-sm font-medium text-gray-300 mb-3 flex items-center gap-2">
+                  <Volume2 className="w-4 h-4 text-rose-400" />
+                  Sound Effects
+                </label>
+                <input
+                  type="text"
+                  value={sfxText}
+                  onChange={e => setSfxText(e.target.value)}
+                  placeholder="e.g. phone ringing in a quiet office"
+                  className="w-full bg-navy-700/50 border border-navy-600 rounded-xl px-4 py-3 text-sm text-gray-200 placeholder-gray-500 mb-3 focus:outline-none focus:border-rose-500/50 focus:ring-1 focus:ring-rose-500/20 transition-all"
+                />
+                <div className="flex items-center gap-3 mb-4">
+                  <label className="text-xs text-gray-400 flex justify-between w-16">
+                    <span>Duration</span>
+                  </label>
+                  <input
+                    type="range" min={1} max={30} step={0.5} value={sfxDuration}
+                    onChange={e => setSfxDuration(Number(e.target.value))}
+                    className="flex-1 h-2 bg-navy-600 rounded-lg appearance-none cursor-pointer accent-rose-500"
+                  />
+                  <span className="text-xs text-rose-400 w-8 text-right font-medium">{sfxDuration}s</span>
+                </div>
+                <Button
+                  className="w-full bg-gradient-to-r from-rose-500 to-pink-600 hover:from-rose-600 hover:to-pink-700 text-white font-semibold shadow-lg shadow-rose-500/20"
+                  disabled={audioLoading || !sfxText.trim()}
+                  onClick={async () => {
+                    setAudioLoading(true)
+                    try {
+                      const result = await mediaApi.generateSoundEffect({ text: sfxText, duration_seconds: sfxDuration })
+                      setGeneratedAudioUrl(result.url)
+                    } catch (e: unknown) {
+                      setError(e instanceof Error ? e.message : 'Sound effect generation failed')
+                    } finally { setAudioLoading(false) }
+                  }}
+                >
+                  {audioLoading ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <Volume2 className="w-4 h-4 mr-2" />}
+                  Generate Sound Effect
+                </Button>
+              </div>
+
+              {/* Audio Playback Result */}
+              {generatedAudioUrl && (
+                <div className="bg-navy-800/50 rounded-xl p-4 border border-rose-500/30 shadow-lg shadow-rose-500/5">
+                  <div className="flex items-center justify-between mb-3">
+                    <span className="text-sm font-medium text-rose-400 flex items-center gap-2">
+                      <Check className="w-4 h-4" />
+                      Generated Audio
+                    </span>
+                    <a
+                      href={generatedAudioUrl}
+                      download
+                      className="inline-flex items-center gap-1.5 text-xs text-gray-400 hover:text-rose-400 transition-colors bg-navy-700 hover:bg-navy-600 px-3 py-1.5 rounded-lg"
+                    >
+                      <Download className="w-3.5 h-3.5" /> Download
+                    </a>
+                  </div>
+                  <audio controls className="w-full rounded-lg" src={generatedAudioUrl} />
+                </div>
+              )}
             </div>
           </div>
         </div>

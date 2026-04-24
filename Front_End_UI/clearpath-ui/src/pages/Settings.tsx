@@ -1,19 +1,24 @@
 import { useState, useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { User, Lock, Bell, Database, Save, AlertCircle, Mail, Plus, Trash2, Check, X, TrendingUp, Building2, Shield, DollarSign, Calendar, Edit2, Coins, Zap, BarChart3, Clock, ArrowLeft, Settings as SettingsIcon, ArrowRightLeft, Play, Power, RefreshCw } from 'lucide-react'
+import { User, Lock, Bell, Database, Save, AlertCircle, Mail, Plus, Trash2, Check, X, TrendingUp, Building2, Shield, DollarSign, Calendar, Edit2, Coins, Zap, BarChart3, Clock, Settings as SettingsIcon, ArrowRightLeft, Play, Power, RefreshCw, Webhook } from 'lucide-react'
+import { MetaFormsSettings } from './MetaFormsSettings'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 // Card components removed - using styled divs for new UI
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 import { ProfileButton } from '../components/ProfileButton'
+import { BackButton } from '../components/navigation/BackButton'
+import { HomeLogo } from '../components/navigation/HomeLogo'
+import { ModuleHeader } from '../components/navigation/ModuleHeader'
 import { authApi } from '../services/authApi'
+import { PasswordStrengthMeter } from '../components/ui/PasswordStrengthMeter'
+import { validatePassword } from '../lib/passwordValidation'
 import notificationApi, { type EmailPreference, type CampaignAlert, type CampaignOption } from '../services/notificationApi'
 import * as tokenUsageApi from '../services/tokenUsageApi'
 import type { TokenUsageSummary, EndpointUsage, DailyUsage } from '../services/tokenUsageApi'
 import { API_URL } from '../config'
 
-type TabType = 'account' | 'facility' | 'preferences' | 'notifications' | 'emails' | 'alerts' | 'usage' | 'lead-transfer'
+type TabType = 'account' | 'facility' | 'preferences' | 'notifications' | 'emails' | 'alerts' | 'usage' | 'lead-transfer' | 'meta-forms'
 
 interface FacilitySettings {
   facility_name: string | null
@@ -66,7 +71,6 @@ const SERVICE_OPTIONS = [
 ]
 
 export const Settings = () => {
-  const navigate = useNavigate()
   const [activeTab, setActiveTab] = useState<TabType>('account')
   const [isLoading, setIsLoading] = useState(false)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
@@ -504,8 +508,8 @@ export const Settings = () => {
       return
     }
 
-    if (newPassword.length < 8) {
-      setErrorMessage('New password must be at least 8 characters')
+    if (!validatePassword(newPassword).allMet) {
+      setErrorMessage('New password does not meet all complexity requirements')
       return
     }
 
@@ -707,6 +711,7 @@ export const Settings = () => {
     { id: 'alerts' as TabType, label: 'Campaign Alerts', icon: Bell },
     { id: 'usage' as TabType, label: 'Token Usage', icon: Coins },
     ...(authApi.isAdmin() ? [{ id: 'lead-transfer' as TabType, label: 'Lead Transfer', icon: ArrowRightLeft }] : []),
+    ...(authApi.isAdmin() ? [{ id: 'meta-forms' as TabType, label: 'Meta Forms → CTM', icon: Webhook }] : []),
   ]
 
   return (
@@ -714,28 +719,15 @@ export const Settings = () => {
       {/* Header */}
       <header className="bg-navy-900/80 border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-40 backdrop-blur-xl">
         <div className="max-w-6xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            {/* Logo - links to home */}
-            <button
-              onClick={() => navigate('/home')}
-              className="flex items-center gap-3 p-2 -ml-2 hover:bg-navy-700/50 rounded-xl transition-colors group"
-              title="Back to Command Center"
-            >
-              <div className="relative">
-                <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-20 group-hover:opacity-40 blur transition duration-300" />
-                <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-9 w-9 object-contain" />
-              </div>
-              <ArrowLeft className="w-4 h-4 text-gray-400 group-hover:text-cyan-400 transition-colors" />
-            </button>
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center">
-                <SettingsIcon className="w-5 h-5 text-white" />
-              </div>
-              <div>
-                <h1 className="text-xl font-bold text-white">Settings</h1>
-                <p className="text-xs text-gray-400">Manage your account & preferences</p>
-              </div>
-            </div>
+          <div className="flex items-center gap-3 min-w-0">
+            <BackButton />
+            <HomeLogo size="sm" />
+            <ModuleHeader
+              title="Settings"
+              subtitle="Manage your account & preferences"
+              size="sm"
+              icon={SettingsIcon}
+            />
           </div>
 
           <ProfileButton />
@@ -849,8 +841,9 @@ export const Settings = () => {
                       type="password"
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="Enter new password (min 8 characters)"
+                      placeholder="Create a strong password"
                     />
+                    <PasswordStrengthMeter password={newPassword} />
                     <Input
                       label="Confirm New Password"
                       type="password"
@@ -2086,6 +2079,23 @@ export const Settings = () => {
                   </div>
                 )}
               </>
+            )}
+
+            {/* Meta Forms → CTM Tab (Admin Only) */}
+            {activeTab === 'meta-forms' && (
+              <MetaFormsSettings
+                onFlash={(kind, text) => {
+                  if (kind === 'success') {
+                    setSuccessMessage(text)
+                    setErrorMessage(null)
+                    setTimeout(() => setSuccessMessage(null), 4000)
+                  } else {
+                    setErrorMessage(text)
+                    setSuccessMessage(null)
+                    setTimeout(() => setErrorMessage(null), 6000)
+                  }
+                }}
+              />
             )}
           </div>
         </div>

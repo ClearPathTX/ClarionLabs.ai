@@ -23,6 +23,9 @@ S3_META_ADS_BUCKET = os.getenv("S3_META_ADS_BUCKET", "clarion-meta-ads-media")
 PRESIGNED_URL_EXPIRY = 3600
 
 # In-memory cache for S3 URLs (expires after 50 minutes to be safe before 1hr expiry)
+# worker-safe: per-worker fragmentation = N× pre-signed URL generations per
+# asset per 50-min window. Minor cost. Move to Redis in Phase 3 for cost
+# reduction at higher worker counts.
 _url_cache: Dict[str, tuple] = {}  # key -> (url, expiry_timestamp)
 URL_CACHE_TTL = 3000  # 50 minutes in seconds
 

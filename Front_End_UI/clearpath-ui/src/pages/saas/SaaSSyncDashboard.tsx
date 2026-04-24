@@ -14,7 +14,6 @@ import type {
   TenantConnectionHealthResponse,
 } from '../../services/saasApi'
 import {
-  ArrowLeft,
   RefreshCw,
   AlertCircle,
   AlertTriangle,
@@ -36,6 +35,9 @@ import {
   ExternalLink,
 } from 'lucide-react'
 import { SaaSProfileButton } from '../../components/saas/SaaSProfileButton'
+import { BackButton } from '../../components/navigation/BackButton'
+import { HomeLogo } from '../../components/navigation/HomeLogo'
+import { ModuleHeader } from '../../components/navigation/ModuleHeader'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -596,19 +598,10 @@ export const SaaSSyncDashboard = () => {
       <div className="border-b border-navy-700 bg-surface/50 backdrop-blur-sm sticky top-0 z-10">
         <div className="max-w-6xl mx-auto px-6 py-4">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <button
-                onClick={() => navigate('/saas/dashboard')}
-                className="p-2 rounded-lg hover:bg-navy-700 transition-colors"
-              >
-                <ArrowLeft className="w-5 h-5 text-gray-400" />
-              </button>
-              <div>
-                <h1 className="text-2xl font-bold text-white">Data Sync</h1>
-                <p className="text-sm text-gray-400">
-                  Monitor sync health &amp; manage jobs
-                </p>
-              </div>
+            <div className="flex items-center gap-3 min-w-0">
+              <BackButton />
+              <HomeLogo />
+              <ModuleHeader title="Data Sync" subtitle="Monitor sync health & manage jobs" />
             </div>
             <div className="flex items-center gap-3">
               <Button

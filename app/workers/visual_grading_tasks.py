@@ -577,6 +577,139 @@ def grade_all_ads() -> dict:
         db.close()
 
 
+@shared_task(name='app.workers.visual_grading_tasks.update_visual_pattern_weights')
+def update_visual_pattern_weights() -> dict:
+    """
+    Calculate learned pattern weights per account from graded ads.
+    Populates ml_visual_patterns table so recommendations adapt to real data.
+    """
+    import math
+    logger.info("Starting visual pattern weight calculation")
+    db = get_unscoped_session()
+
+    # Feature checks: (pattern_type, pattern_name, SQL condition on ml_image_features alias 'f')
+    FEATURE_CHECKS = [
+        ("face", "has_faces", "f.has_faces = TRUE"),
+        ("face", "has_people", "f.has_people = TRUE"),
+        ("mood", "hopeful", "f.mood = 'hopeful'"),
+        ("mood", "warm", "f.mood = 'warm'"),
+        ("mood", "inspiring", "f.mood = 'inspiring'"),
+        ("mood", "professional", "f.mood = 'professional'"),
+        ("mood", "calm", "f.mood = 'calm'"),
+        ("quality", "professional", "f.image_quality = 'professional'"),
+        ("quality", "high", "f.image_quality = 'high'"),
+        ("text", "minimal", "f.text_amount = 'minimal'"),
+        ("text", "heavy", "f.text_amount = 'heavy'"),
+        ("composition", "has_logo", "f.has_logo = TRUE"),
+        ("color", "warm", "f.color_temperature = 'warm'"),
+    ]
+
+    try:
+        accounts = db.execute(text("SELECT DISTINCT account_id FROM ad_grades")).fetchall()
+        accounts_processed = 0
+        patterns_written = 0
+
+        for (account_id,) in accounts:
+            # Get latest grade_date for this account
+            latest = db.execute(text(
+                "SELECT MAX(grade_date) FROM ad_grades WHERE account_id = :aid"
+            ), {"aid": account_id}).scalar()
+            if not latest:
+                continue
+
+            for ptype, pname, condition in FEATURE_CHECKS:
+                row = db.execute(text(f"""
+                    SELECT
+                        COUNT(*) FILTER (WHERE g.overall_grade IN ('A','B')) AS top_total,
+                        COUNT(*) FILTER (WHERE g.overall_grade IN ('A','B') AND {condition}) AS top_with,
+                        COUNT(*) FILTER (WHERE g.overall_grade IN ('D','F')) AS bottom_total,
+                        COUNT(*) FILTER (WHERE g.overall_grade IN ('D','F') AND {condition}) AS bottom_with,
+                        AVG(g.current_cpl) FILTER (WHERE {condition}) AS avg_cpl_with,
+                        AVG(g.current_cpl) FILTER (WHERE NOT ({condition})) AS avg_cpl_without,
+                        AVG(g.current_ctr) FILTER (WHERE {condition}) AS avg_ctr_with,
+                        AVG(g.current_ctr) FILTER (WHERE NOT ({condition})) AS avg_ctr_without,
+                        COUNT(*) AS total_sample
+                    FROM ad_grades g
+                    LEFT JOIN ml_image_features f
+                        ON g.image_hash = f.image_hash AND g.account_id = f.account_id
+                    WHERE g.account_id = :aid AND g.grade_date = :gd
+                """), {"aid": account_id, "gd": latest}).first()
+
+                if not row or not row.total_sample:
+                    continue
+
+                top_pct = (row.top_with / row.top_total * 100) if row.top_total > 0 else 0
+                bottom_pct = (row.bottom_with / row.bottom_total * 100) if row.bottom_total > 0 else 0
+                lift = top_pct - bottom_pct
+                sample = row.total_sample
+                confidence = 1.0 / (1.0 + math.exp(-0.15 * (sample - 10)))
+
+                # Build human-readable insight
+                insight = (
+                    f"{top_pct:.0f}% of A/B-grade ads have {pname} vs "
+                    f"{bottom_pct:.0f}% of D/F-grade ads ({lift:+.0f}% lift)"
+                )
+                rec = ""
+                if lift > 20:
+                    rec = f"Strong signal: use {pname} in creatives for this account"
+                elif lift > 5:
+                    rec = f"Moderate signal: consider using {pname}"
+                elif lift < -10:
+                    rec = f"Avoid {pname} — correlated with lower performance"
+
+                db.execute(text("""
+                    INSERT INTO ml_visual_patterns
+                        (account_id, pattern_type, pattern_name,
+                         top_performer_percentage, bottom_performer_percentage, lift_percentage,
+                         avg_cpl_with_pattern, avg_cpl_without_pattern,
+                         avg_ctr_with_pattern, avg_ctr_without_pattern,
+                         sample_size, confidence_score, insight_text, recommendation,
+                         updated_at)
+                    VALUES
+                        (:aid, :ptype, :pname,
+                         :top_pct, :bottom_pct, :lift,
+                         :cpl_with, :cpl_without,
+                         :ctr_with, :ctr_without,
+                         :sample, :confidence, :insight, :rec,
+                         NOW())
+                    ON CONFLICT (account_id, pattern_type, pattern_name)
+                    DO UPDATE SET
+                        top_performer_percentage = EXCLUDED.top_performer_percentage,
+                        bottom_performer_percentage = EXCLUDED.bottom_performer_percentage,
+                        lift_percentage = EXCLUDED.lift_percentage,
+                        avg_cpl_with_pattern = EXCLUDED.avg_cpl_with_pattern,
+                        avg_cpl_without_pattern = EXCLUDED.avg_cpl_without_pattern,
+                        avg_ctr_with_pattern = EXCLUDED.avg_ctr_with_pattern,
+                        avg_ctr_without_pattern = EXCLUDED.avg_ctr_without_pattern,
+                        sample_size = EXCLUDED.sample_size,
+                        confidence_score = EXCLUDED.confidence_score,
+                        insight_text = EXCLUDED.insight_text,
+                        recommendation = EXCLUDED.recommendation,
+                        updated_at = NOW()
+                """), {
+                    "aid": account_id, "ptype": ptype, "pname": pname,
+                    "top_pct": top_pct, "bottom_pct": bottom_pct, "lift": lift,
+                    "cpl_with": row.avg_cpl_with, "cpl_without": row.avg_cpl_without,
+                    "ctr_with": row.avg_ctr_with, "ctr_without": row.avg_ctr_without,
+                    "sample": sample, "confidence": confidence,
+                    "insight": insight, "rec": rec,
+                })
+                patterns_written += 1
+
+            accounts_processed += 1
+
+        db.commit()
+        logger.info(f"Pattern weights updated: {accounts_processed} accounts, {patterns_written} patterns")
+        return {"status": "success", "accounts_processed": accounts_processed, "patterns_written": patterns_written}
+
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Failed to update pattern weights: {e}")
+        return {"status": "error", "error": str(e)}
+    finally:
+        db.close()
+
+
 @shared_task(name='app.workers.visual_grading_tasks.daily_visual_analysis_and_grading')
 def daily_visual_analysis_and_grading() -> dict:
     """
@@ -590,9 +723,13 @@ def daily_visual_analysis_and_grading() -> dict:
     # Then, grade all ads
     grading_result = grade_all_ads()
 
+    # Finally, update learned pattern weights
+    weights_result = update_visual_pattern_weights()
+
     return {
         "status": "success",
         "analysis": analysis_result,
         "grading": grading_result,
+        "pattern_weights": weights_result,
         "completed_at": datetime.now().isoformat()
     }

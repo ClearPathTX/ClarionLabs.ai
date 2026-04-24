@@ -69,7 +69,15 @@ ALL_FIELD_CONCEPTS = set(STANDARD_FIELD_CONCEPTS.keys())
 # ---------------------------------------------------------------------------
 # Keys are the `standard_stage` values stored in organization_stage_mappings.
 # These represent the behavioral health treatment center intake funnel.
-# 6 active funnel stages + unmapped catch-all.
+#
+# IMPORTANT: Not all SF lead statuses or stage statuses need to be mapped to
+# a standard stage. Only map statuses that represent actual progression through
+# the org's intake funnel. Statuses like "Referred Out", "Do Not Call",
+# "Bad Number", etc. are operational statuses — they don't advance the lead
+# through the funnel and should remain unmapped. Unmapped statuses are still
+# visible in the status breakdown within each funnel stage.
+#
+# 5 active funnel stages + unmapped catch-all.
 
 STANDARD_STAGES = {
     "new": {
@@ -85,29 +93,23 @@ STANDARD_STAGES = {
         "color": "#fbbf24",
         "order": 2,
     },
-    "referred_out": {
-        "label": "Referred Out",
-        "description": "Lead referred to a partner facility. Branches off from Pending VOB — leads past this point don't get referred out.",
-        "color": "#fb923c",
-        "order": 3,
-    },
     "viable_vob": {
         "label": "Viable VOB",
         "description": "VOB came back approved / viable insurance.",
         "color": "#22d3ee",
-        "order": 4,
+        "order": 3,
     },
     "pitched": {
         "label": "Pitched",
         "description": "Patient pitched for admission, arranging logistics.",
         "color": "#c084fc",
-        "order": 5,
+        "order": 4,
     },
     "admitted": {
         "label": "Admitted",
         "description": "Patient admitted to facility.",
         "color": "#4ade80",
-        "order": 6,
+        "order": 5,
     },
     "unmapped": {
         "label": "Unmapped / Other",
@@ -121,18 +123,19 @@ ALL_STANDARD_STAGES = set(STANDARD_STAGES.keys())
 
 # Stage groups used by synth_report_api for funnel metrics
 # These define which standard_stages count toward each metric.
-# Referred out branches off from pending_vob — it's NOT downstream of viable_vob.
-# Funnel: new → pending_vob → (referred_out | viable_vob → pitched → admitted)
-VOB_STARTED_STAGES = {"pending_vob", "viable_vob", "pitched", "admitted", "referred_out"}
+# Funnel: new → pending_vob → viable_vob → pitched → admitted
+VOB_STARTED_STAGES = {"pending_vob", "viable_vob", "pitched", "admitted"}
 VIABLE_VOB_STAGES = {"viable_vob", "pitched", "admitted"}
 PITCHED_STAGES = {"pitched", "admitted"}
 ADMIT_STAGES = {"admitted"}
 
 
 # ---------------------------------------------------------------------------
-# Synth Report Funnel Stages (6-stage funnel)
+# Synth Report Funnel Stages (5-stage funnel)
 # ---------------------------------------------------------------------------
-# Standard stages map 1:1 to funnel stages now (no collapsing).
+# Standard stages map 1:1 to funnel stages. Only stages that represent
+# actual forward progression through the intake funnel belong here.
+# Statuses like "Referred Out" are just lead statuses, not funnel stages.
 
 SYNTH_FUNNEL_STAGES = {
     "new": {
@@ -149,32 +152,25 @@ SYNTH_FUNNEL_STAGES = {
         "order": 2,
         "includes": {"pending_vob"},
     },
-    "referred_out": {
-        "label": "Referred Out",
-        "description": "Lead referred to a partner facility. Branches off from Pending VOB.",
-        "color": "#fb923c",
-        "order": 3,
-        "includes": {"referred_out"},
-    },
     "viable_vob": {
         "label": "Viable VOB",
         "description": "VOB approved — patient has usable insurance coverage.",
         "color": "#22d3ee",
-        "order": 4,
+        "order": 3,
         "includes": {"viable_vob"},
     },
     "pitched": {
         "label": "Pitched",
         "description": "Patient pitched for admission, arranging logistics.",
         "color": "#c084fc",
-        "order": 5,
+        "order": 4,
         "includes": {"pitched"},
     },
     "admitted": {
         "label": "Admitted",
         "description": "Patient admitted to facility.",
         "color": "#4ade80",
-        "order": 6,
+        "order": 5,
         "includes": {"admitted"},
     },
 }
@@ -187,6 +183,19 @@ for _funnel_key, _funnel_val in SYNTH_FUNNEL_STAGES.items():
 
 # Stages that don't map into the funnel (shown separately or excluded)
 NON_FUNNEL_STAGES = {"unmapped"}
+
+# Cumulative stage includes — which raw funnel stages roll up into each cumulative stage.
+# Matches the logic in apply_cumulative_funnel():
+#   pending_vob = pending_vob + viable_vob + pitched + admitted
+#   viable_vob  = viable_vob + pitched + admitted
+#   pitched     = pitched + admitted
+CUMULATIVE_STAGE_INCLUDES = {
+    "new": {"pending_vob", "viable_vob", "pitched", "admitted"},
+    "pending_vob": {"pending_vob", "viable_vob", "pitched", "admitted"},
+    "viable_vob": {"viable_vob", "pitched", "admitted"},
+    "pitched": {"pitched", "admitted"},
+    "admitted": {"admitted"},
+}
 
 
 # ---------------------------------------------------------------------------

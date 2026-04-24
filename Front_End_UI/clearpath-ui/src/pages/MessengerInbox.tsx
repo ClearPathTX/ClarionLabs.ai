@@ -1,5 +1,4 @@
 import { useState, useEffect, useRef } from 'react'
-import { useNavigate } from 'react-router-dom'
 import {
   MessageSquare,
   Send,
@@ -17,9 +16,11 @@ import {
   Eye,
   Copy,
   Check,
-  Facebook,
 } from 'lucide-react'
 import { ProfileButton } from '../components/ProfileButton'
+import { BackButton } from '../components/navigation/BackButton'
+import { HomeLogo } from '../components/navigation/HomeLogo'
+import { ModuleHeader } from '../components/navigation/ModuleHeader'
 import { API_BASE_URL } from '../config'
 import { authApi } from '../services/authApi'
 
@@ -133,8 +134,6 @@ interface MessengerStats {
 }
 
 export const MessengerInbox = () => {
-  const navigate = useNavigate()
-
   // Core state
   const [conversations, setConversations] = useState<LeadConversation[]>([])
   const [selectedLead, setSelectedLead] = useState<LeadConversation | null>(null)
@@ -373,22 +372,10 @@ export const MessengerInbox = () => {
       <header className="sticky top-0 z-50 bg-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20">
         <div className="max-w-[1800px] mx-auto px-6 py-4">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <button
-                onClick={() => navigate('/home')}
-                className="p-2 rounded-xl bg-navy-800/50 hover:bg-navy-700/50 border border-cyan-500/20 hover:border-cyan-500/40 transition-all"
-              >
-                <ArrowLeft className="w-5 h-5 text-cyan-400" />
-              </button>
-              <div className="flex items-center gap-3">
-                <div className="p-2.5 rounded-xl bg-gradient-to-br from-blue-600/20 to-indigo-500/20 border border-blue-500/30">
-                  <Facebook className="w-6 h-6 text-blue-400" />
-                </div>
-                <div>
-                  <h1 className="text-xl font-bold text-white">Messenger Inbox</h1>
-                  <p className="text-xs text-cyan-500/70">Facebook Messenger</p>
-                </div>
-              </div>
+            <div className="flex items-center gap-3 min-w-0">
+              <BackButton />
+              <HomeLogo size="sm" />
+              <ModuleHeader title="Messenger Inbox" subtitle="Facebook Messenger" size="sm" />
             </div>
 
             {/* Stats Bar */}

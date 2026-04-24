@@ -633,6 +633,7 @@ async def get_connection_health(
 # =============================================================================
 
 # Celery inspect cache (same pattern as internal_metrics_api.py)
+# worker-safe: 10s cache for slow RPC; per-worker fragmentation is fine.
 _celery_cache: dict[str, Any] = {"data": None, "ts": 0.0}
 _celery_lock = threading.Lock()
 _CELERY_CACHE_TTL = 10.0

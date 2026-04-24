@@ -1,11 +1,14 @@
 import { useState, useEffect } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { List, Mail, Copy, MoreHorizontal, CheckCircle, XCircle, Phone, Calendar, MapPin, User, ExternalLink, ChevronDown, Search, X, Save, ArrowLeft, TrendingUp, Activity, Zap, FileText, UserCheck, Edit3, PhoneCall } from 'lucide-react'
+import { List, Mail, Copy, MoreHorizontal, CheckCircle, XCircle, Phone, Calendar, MapPin, User, ExternalLink, ChevronDown, Search, X, Save, TrendingUp, Activity, Zap, FileText, Edit3, PhoneCall } from 'lucide-react'
 import { Button } from '../components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 import { ProfileButton } from '../components/ProfileButton'
+import { BackButton } from '../components/navigation/BackButton'
+import { HomeLogo } from '../components/navigation/HomeLogo'
+import { ModuleHeader } from '../components/navigation/ModuleHeader'
 import { crmApi } from '../services/crmApi'
 import { formatNumber } from '../lib/utils'
 import type { LeadDetail as LeadDetailType, CallRecord, LeadListItem, LeadUpdateRequest } from '../services/crmApi'
@@ -403,6 +406,7 @@ const CallCard = ({ call }: { call: CallRecord }) => {
 
 export const LeadDetail = () => {
   const navigate = useNavigate()
+  const crmBase = localStorage.getItem('is_saas_user') === 'true' ? '/saas/crm' : '/crm'
   const { leadId } = useParams<{ leadId: string }>()
   const [lead, setLead] = useState<LeadDetailType | null>(null)
   const [calls, setCalls] = useState<CallRecord[]>([])
@@ -514,7 +518,7 @@ export const LeadDetail = () => {
       <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950 flex items-center justify-center">
         <div className="text-center">
           <p className="text-red-400 mb-4">{error || 'Lead not found'}</p>
-          <Button onClick={() => navigate('/crm')}>Back to Leads</Button>
+          <Button onClick={() => navigate(`${crmBase}/leads`)}>Back to Leads</Button>
         </div>
       </div>
     )
@@ -525,28 +529,10 @@ export const LeadDetail = () => {
       {/* Header */}
       <header className="bg-navy-900/80 border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-40 backdrop-blur-xl">
         <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            {/* Logo - links to home */}
-            <button
-              onClick={() => navigate('/home')}
-              className="flex items-center gap-3 p-2 -ml-2 hover:bg-navy-700/50 rounded-xl transition-colors group"
-              title="Back to Command Center"
-            >
-              <div className="relative">
-                <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-20 group-hover:opacity-40 blur transition duration-300" />
-                <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-9 w-9 object-contain" />
-              </div>
-              <ArrowLeft className="w-4 h-4 text-gray-400 group-hover:text-cyan-400 transition-colors" />
-            </button>
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center">
-                <UserCheck className="w-5 h-5 text-white" />
-              </div>
-              <div>
-                <h1 className="text-xl font-bold text-white">Lead Details</h1>
-                <p className="text-xs text-gray-400 font-mono">{lead.lead_id}</p>
-              </div>
-            </div>
+          <div className="flex items-center gap-3">
+            <BackButton fallback={crmBase} />
+            <HomeLogo />
+            <ModuleHeader title="Lead Details" subtitle={lead.lead_id} size="sm" showIcon={false} />
             {/* Status Badge */}
             <span className={`ml-4 px-3 py-1 text-xs font-bold rounded-full border ${
               lead.admitted
@@ -563,7 +549,7 @@ export const LeadDetail = () => {
 
           <div className="flex items-center gap-2">
             <button
-              onClick={() => navigate('/crm')}
+              onClick={() => navigate(`${crmBase}/leads`)}
               className="flex items-center gap-2 px-3 py-2 bg-navy-700/50 hover:bg-navy-600/50 text-gray-300 rounded-lg transition-colors border border-navy-600/50"
             >
               <List className="w-4 h-4" />
@@ -916,7 +902,7 @@ export const LeadDetail = () => {
                       variant="secondary"
                       size="sm"
                       className="w-full"
-                      onClick={() => navigate(`/crm?campaign_id=${lead.campaign_id}`)}
+                      onClick={() => navigate(`${crmBase}?campaign_id=${lead.campaign_id}`)}
                     >
                       View All Leads from This Campaign
                     </Button>
@@ -1013,7 +999,7 @@ export const LeadDetail = () => {
                       variant="secondary"
                       size="sm"
                       className="w-full"
-                      onClick={() => navigate('/crm-dashboard')}
+                      onClick={() => navigate(`${crmBase}/dashboard`)}
                     >
                       View Full Campaign Analytics
                     </Button>
