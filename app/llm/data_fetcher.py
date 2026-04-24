@@ -191,8 +191,21 @@ class EnhancedDataFetcher(
                 campaign_ids, start_date, end_date, limit=kw_limit
             )
             kw_result = kw_result or []
-            kw_data, kw_total = kw_result if isinstance(kw_result, tuple) else (kw_result, len(kw_result))
+            # fetch_keyword_performance may return (results, total) legacy or
+            # (results, total, rankings) new — handle both for robustness.
+            kw_rankings: Dict = {}
+            if isinstance(kw_result, tuple):
+                if len(kw_result) == 3:
+                    kw_data, kw_total, kw_rankings = kw_result
+                elif len(kw_result) == 2:
+                    kw_data, kw_total = kw_result
+                else:
+                    kw_data, kw_total = [], 0
+            else:
+                kw_data, kw_total = kw_result, len(kw_result)
             result['keyword_performance'] = kw_data
+            if kw_rankings:
+                result['keyword_performance_rankings'] = kw_rankings
             # Record now with true total so truncation message says "150 of 4,988" not "row limit reached"
             data_budget.record_actual('keyword_performance', len(kw_data), kw_total if kw_total > len(kw_data) else 0)
 
@@ -202,11 +215,22 @@ class EnhancedDataFetcher(
                 campaign_ids, start_date, end_date, limit=10000  # fetch full set for pre-aggregation
             )
             st_result = st_result or []
-            raw_search_terms, st_true_total = st_result if isinstance(st_result, tuple) else (st_result, len(st_result))
+            st_rankings: Dict = {}
+            if isinstance(st_result, tuple):
+                if len(st_result) == 3:
+                    raw_search_terms, st_true_total, st_rankings = st_result
+                elif len(st_result) == 2:
+                    raw_search_terms, st_true_total = st_result
+                else:
+                    raw_search_terms, st_true_total = [], 0
+            else:
+                raw_search_terms, st_true_total = st_result, len(st_result)
             aggregated, original_count, _ = pre_aggregate_search_terms(
                 raw_search_terms, budget_rows=st_limit
             )
             result['search_term_performance'] = aggregated
+            if st_rankings:
+                result['search_term_performance_rankings'] = st_rankings
             # Use st_true_total (true DB unique count) rather than original_count (capped at 10k)
             data_budget.record_actual('search_term_performance', len(aggregated), st_true_total or original_count)
 
