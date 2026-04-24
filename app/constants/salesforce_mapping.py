@@ -82,10 +82,9 @@ ALL_FIELD_CONCEPTS = set(STANDARD_FIELD_CONCEPTS.keys())
 STANDARD_STAGES = {
     "new": {
         "label": "New",
-        "description": "Total lead count — every lead is counted as new regardless of current stage.",
+        "description": "Leads whose status maps to the new stage.",
         "color": "#60a5fa",
         "order": 1,
-        "auto": True,  # Not user-mappable; always equals total count
     },
     "pending_vob": {
         "label": "Pending VOB",
@@ -140,7 +139,7 @@ ADMIT_STAGES = {"admitted"}
 SYNTH_FUNNEL_STAGES = {
     "new": {
         "label": "New",
-        "description": "Total lead count — every lead is new regardless of current stage.",
+        "description": "Leads whose status maps to the new stage.",
         "color": "#60a5fa",
         "order": 1,
         "includes": {"new"},
