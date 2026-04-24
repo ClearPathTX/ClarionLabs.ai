@@ -877,7 +877,10 @@ class AnalystToolExecutor:
     ) -> Dict[str, Any]:
         """Fetch per-owner lead performance with funnel-mapped admit rates."""
         from collections import defaultdict
-        from app.services.sf_mapping_context import apply_cumulative_funnel
+        from app.services.sf_mapping_context import (
+            apply_cumulative_funnel,
+            resolve_lead_funnel_stage,
+        )
 
         query = self.db.query(OrganizationSalesforceLead).filter(
             OrganizationSalesforceLead.organization_id == self.organization_id,
@@ -898,7 +901,12 @@ class AnalystToolExecutor:
         for lead in leads:
             owner = lead.owner_name or "Unassigned"
             owner_totals[owner] += 1
-            fs = ctx.lead_value_to_funnel.get(lead.status) or ctx.lead_value_to_funnel.get(lead.stage_status)
+            # See PR #183 §2.1 — tie-break to the more-advanced funnel stage
+            # so owners aren't under-credited when a lead's `status` maps to
+            # an early stage while `stage_status` maps to a later one.
+            fs = resolve_lead_funnel_stage(
+                ctx.lead_value_to_funnel, lead.status, lead.stage_status,
+            )
             if fs and fs != "new":
                 owner_funnel[owner][fs] += 1
 

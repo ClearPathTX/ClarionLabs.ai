@@ -558,6 +558,43 @@ class EnhancedDataFetcher(
             if summary['total_conversions'] > 0:
                 summary['overall_cpa'] = round(summary['total_cost'] / summary['total_conversions'], 2)
 
+        # Google Ads "lead" count — sum of conversion_actions whose category is
+        # considered a lead action (configurable via GOOGLE_ADS_LEAD_ACTION_CATEGORIES).
+        # Fixes PR #183 §3.1: prior cross-platform CPL treated Google leads as
+        # PHONE_CALL_LEAD only, excluding SUBMIT_LEAD_FORM.
+        conv_actions = data.get('conversion_actions')
+        if conv_actions:
+            try:
+                from app.core.config import settings as _settings
+                allowed = set(_settings.google_ads_lead_action_categories)
+            except Exception:
+                allowed = {"PHONE_CALL_LEAD", "SUBMIT_LEAD_FORM"}
+
+            # conv_actions from change_fetcher is a dict with 'daily_rows'
+            rows = []
+            if isinstance(conv_actions, dict):
+                rows = conv_actions.get('daily_rows') or []
+            elif isinstance(conv_actions, list):
+                rows = conv_actions
+
+            total_leads = 0.0
+            lead_breakdown: Dict[str, float] = {}
+            for r in rows:
+                cat = (r.get('conversion_action_category') or '').upper()
+                if cat in allowed:
+                    val = float(r.get('all_conversions') or 0)
+                    total_leads += val
+                    lead_breakdown[cat] = lead_breakdown.get(cat, 0.0) + val
+
+            if rows:
+                summary['total_leads'] = round(total_leads, 2)
+                summary['lead_action_categories'] = sorted(allowed)
+                summary['leads_by_category'] = {
+                    k: round(v, 2) for k, v in lead_breakdown.items()
+                }
+                if summary.get('total_cost', 0) > 0 and total_leads > 0:
+                    summary['overall_cpl'] = round(summary['total_cost'] / total_leads, 2)
+
         # Call metrics
         if 'call_data' in data and data['call_data']:
             summary['total_calls'] = data['call_data'].get('total_calls', 0)

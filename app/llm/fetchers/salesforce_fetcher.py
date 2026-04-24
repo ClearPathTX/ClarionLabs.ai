@@ -69,13 +69,24 @@ class SalesforceFetcherMixin:
 
             if sf_context:
                 # Funnel-mapped mode
-                from app.services.sf_mapping_context import apply_cumulative_funnel
+                from app.services.sf_mapping_context import (
+                    apply_cumulative_funnel,
+                    resolve_lead_funnel_stage,
+                )
 
                 funnel = {k: 0 for k in SYNTH_FUNNEL_STAGES}
                 source_groups: Dict[str, int] = defaultdict(int)
 
                 for lead in leads:
-                    fs = sf_context.lead_value_to_funnel.get(lead.status) or sf_context.lead_value_to_funnel.get(lead.stage_status)
+                    # B1 (PR #183 §2.1): pick the more-advanced stage between
+                    # status/stage_status. A short-circuit `status or stage_status`
+                    # dropped leads whose status mapped to an early stage while
+                    # stage_status mapped to a later stage.
+                    # B2 (PR #183 §3.3): count leads whose status maps to "new"
+                    # (condition is `if fs:`, not `if fs and fs != "new":`).
+                    fs = resolve_lead_funnel_stage(
+                        sf_context.lead_value_to_funnel, lead.status, lead.stage_status,
+                    )
                     if fs:
                         funnel[fs] += 1
                     group = sf_context.source_value_to_group.get(lead.lead_source, "other") if lead.lead_source else "other"
@@ -539,7 +550,10 @@ class SalesforceFetcherMixin:
         Each source group gets its own funnel counts + admit rate.
         Optionally filter to a single group.
         """
-        from app.services.sf_mapping_context import apply_cumulative_funnel
+        from app.services.sf_mapping_context import (
+            apply_cumulative_funnel,
+            resolve_lead_funnel_stage,
+        )
 
         try:
             query = self.db.query(OrganizationSalesforceLead).filter(
@@ -566,7 +580,13 @@ class SalesforceFetcherMixin:
             for lead in leads:
                 group = sf_context.source_value_to_group.get(lead.lead_source, "other") if lead.lead_source else "other"
                 group_totals[group] += 1
-                fs = sf_context.lead_value_to_funnel.get(lead.status) or sf_context.lead_value_to_funnel.get(lead.stage_status)
+                # B1 (PR #183 §2.1): pick the more-advanced stage so a lead
+                # with `status='Open'` + `stage_status='Closed'` is counted
+                # toward admitted instead of being silently dropped.
+                # B2 (PR #183 §3.3): count leads whose status maps to "new".
+                fs = resolve_lead_funnel_stage(
+                    sf_context.lead_value_to_funnel, lead.status, lead.stage_status,
+                )
                 if fs:
                     groups[group][fs] += 1
 
