@@ -354,6 +354,7 @@ class TestFetchKeywordPerformance:
         db = MagicMock()
         query_mock = MagicMock()
         query_mock.filter.return_value = query_mock
+        query_mock.order_by.return_value = query_mock
         query_mock.all.return_value = kw_rows
         db.query.return_value = query_mock
 

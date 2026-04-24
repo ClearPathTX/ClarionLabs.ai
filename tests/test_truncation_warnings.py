@@ -113,6 +113,7 @@ def _db_returning(rows):
     db = MagicMock()
     q = MagicMock()
     q.filter.return_value = q
+    q.order_by.return_value = q
     q.all.return_value = rows
     db.query.return_value = q
     return db
