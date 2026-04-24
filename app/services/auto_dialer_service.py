@@ -2219,7 +2219,13 @@ class AutoDialerService:
 
         while self._state.status != DialerStatus.STOPPED:
             try:
-                # Refresh Redis session lease every ~5 iterations (~5s)
+                # Refresh Redis session lease every ~5 iterations (~5s).
+                # If the refresh fails because another instance definitively
+                # owns the lease, EXIT IMMEDIATELY rather than retrying 3 times
+                # over 15 seconds. The old retry logic caused a multi-instance
+                # thrash: two loops would run concurrently for the same rep
+                # while one slowly realized it was orphaned and gave up. The
+                # retries were only useful for transient Redis errors.
                 _lease_refresh_counter += 1
                 if _lease_refresh_counter >= 5:
                     _lease_refresh_counter = 0
@@ -2227,18 +2233,32 @@ class AutoDialerService:
                         if self._store.refresh_lease(self._rep_id, self._instance_id):
                             _lease_fail_count = 0  # Reset on success
                         else:
+                            # Decide: is this a definitive takeover (stop now) or
+                            # a transient Redis hiccup (retry)? Ask who owns it.
+                            owner = self._store.get_session_owner(self._rep_id)
+                            if owner and owner != self._instance_id:
+                                logger.warning(
+                                    f"[REDIS] Lease for rep {self._rep_id} owned by "
+                                    f"{owner[:8]} — stopping orphan loop immediately"
+                                )
+                                self._state.status = DialerStatus.STOPPED
+                                break
+                            # Transient path: no owner string returned (Redis down,
+                            # or race where lease expired between refresh and owner
+                            # check). Retry a few times before giving up.
                             _lease_fail_count += 1
-                            logger.warning(f"[REDIS] Lease refresh failed for rep {self._rep_id} (attempt {_lease_fail_count})")
+                            logger.warning(
+                                f"[REDIS] Lease refresh failed for rep {self._rep_id} "
+                                f"(attempt {_lease_fail_count}, owner unknown)"
+                            )
                             if _lease_fail_count >= 3:
-                                # Re-claim the session after 3 consecutive failures
-                                logger.warning(f"[REDIS] Re-claiming session after {_lease_fail_count} lease failures for rep {self._rep_id}")
                                 if self._store.try_claim_session(self._rep_id, self._instance_id):
                                     _lease_fail_count = 0
-                                    logger.info(f"[REDIS] Successfully re-claimed session for rep {self._rep_id}")
+                                    logger.info(f"[REDIS] Re-claimed session for rep {self._rep_id} after transient failures")
                                 else:
-                                    # Another instance owns this session — we are an orphan loop.
-                                    # Stop to avoid duplicate dialing and stale heartbeats.
-                                    logger.warning(f"[REDIS] Failed to re-claim session for rep {self._rep_id} — stopping orphan loop")
+                                    logger.warning(
+                                        f"[REDIS] Failed to re-claim session for rep {self._rep_id} — stopping orphan loop"
+                                    )
                                     self._state.status = DialerStatus.STOPPED
                                     break
                     except Exception as e:
