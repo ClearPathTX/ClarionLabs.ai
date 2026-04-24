@@ -2947,7 +2947,14 @@ class BenEligibilityCheck(Base):
 
     # Coverage status
     is_active = Column(Boolean, nullable=True)  # Is coverage currently active?
-    coverage_status = Column(String(50), nullable=True)  # Active, Inactive, Unknown
+    coverage_status = Column(String(50), nullable=True)  # Active, Inactive, Unknown, Mixed
+    # Plan-status matcher outcome (ClickUp 86e12jq67) — resolves which planStatus[]
+    # entry in the 271 corresponds to the *entered* policy, so multi-plan 271s don't
+    # silently report Active when the entered plan is actually Inactive. Null on rows
+    # parsed before the matcher shipped.
+    matched_plan_status = Column(String(20), nullable=True)  # Active, Inactive, Mixed, Unknown
+    matched_plan_details = Column(String(255), nullable=True)  # planDetails string of the matched entry
+    other_active_plans = Column(JSONB, nullable=True)  # list of {plan_details, status, status_code, service_type_codes} for other Actives
     plan_name = Column(String(255), nullable=True)  # Plan name from response
     plan_type = Column(String(50), nullable=True)  # PPO, HMO, etc.
     plan_begin_date = Column(Date, nullable=True)
