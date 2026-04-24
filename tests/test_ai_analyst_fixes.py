@@ -491,3 +491,287 @@ class TestFetchCacheSentinel:
 
         fc.cache_set(key, {"result": "data"})  # must not raise
         assert fc._l1.get(key) == {"result": "data"}
+
+
+# ===========================================================================
+# Workstream C (PR #4) — Routing + prompts + daily breakdown + footer
+# Bugs: 2a (geographic), 5 (hallucinated footer), 6 (daily breakdown),
+#       10 (campaign catalog), 11 (ambiguous prompts)
+# ===========================================================================
+
+
+class TestGeographicIntentRouting:
+    """Bug 2a — 'What states...' questions route to geographic_analysis."""
+
+    def _intent_for(self, metrics):
+        from app.llm.data_budget import _infer_intent
+        return _infer_intent(metrics)
+
+    def _tables_for(self, metrics):
+        with mock.patch("app.llm.data_fetcher.EnhancedDataFetcher.__init__", return_value=None):
+            from app.llm.data_fetcher import EnhancedDataFetcher
+            fetcher = EnhancedDataFetcher.__new__(EnhancedDataFetcher)
+            return fetcher._determine_tables_needed(metrics)
+
+    def test_state_keyword_maps_to_geographic_analysis(self):
+        assert self._intent_for(["state"]) == "geographic_analysis"
+
+    def test_states_keyword_maps_to_geographic_analysis(self):
+        assert self._intent_for(["states"]) == "geographic_analysis"
+
+    def test_location_keyword_maps_to_geographic_analysis(self):
+        assert self._intent_for(["location"]) == "geographic_analysis"
+
+    def test_geographic_keyword_maps_to_geographic_analysis(self):
+        assert self._intent_for(["geographic"]) == "geographic_analysis"
+
+    def test_region_keyword_maps_to_geographic_analysis(self):
+        assert self._intent_for(["region"]) == "geographic_analysis"
+
+    def test_geographic_focus_includes_geographic_performance_table(self):
+        """metrics_focus=['geographic'] must route to geographic_performance, not just call_data."""
+        tables = self._tables_for(["geographic"])
+        assert "geographic_performance" in tables, (
+            "geographic focus must query geographic_performance — "
+            "falling back to call_data undercounts states with no call metadata (bug 2a)"
+        )
+
+    def test_geographic_intent_relevance_has_geographic_primary(self):
+        """geographic_analysis intent must give geographic_performance PRIMARY relevance."""
+        from app.llm.data_budget import INTENT_RELEVANCE, RELEVANCE_PRIMARY
+        geo = INTENT_RELEVANCE["geographic_analysis"]
+        assert geo["geographic_performance"] == RELEVANCE_PRIMARY
+
+
+class TestDailyBreakdownRouting:
+    """Bug 6 — 'Show me daily Google Ads performance' routes to per-day rows."""
+
+    def _intent_for(self, metrics):
+        from app.llm.data_budget import _infer_intent
+        return _infer_intent(metrics)
+
+    def _tables_for(self, metrics):
+        with mock.patch("app.llm.data_fetcher.EnhancedDataFetcher.__init__", return_value=None):
+            from app.llm.data_fetcher import EnhancedDataFetcher
+            fetcher = EnhancedDataFetcher.__new__(EnhancedDataFetcher)
+            return fetcher._determine_tables_needed(metrics)
+
+    def test_daily_keyword_maps_to_daily_analysis_intent(self):
+        assert self._intent_for(["daily"]) == "daily_analysis"
+
+    def test_daily_breakdown_keyword_maps_to_daily_analysis_intent(self):
+        assert self._intent_for(["daily_breakdown"]) == "daily_analysis"
+
+    def test_daily_breakdown_focus_queries_campaign_daily_breakdown_table(self):
+        tables = self._tables_for(["daily_breakdown"])
+        assert "campaign_daily_breakdown" in tables
+
+    def test_daily_trends_focus_also_queries_daily_table(self):
+        tables = self._tables_for(["daily_trends"])
+        assert "campaign_daily_breakdown" in tables
+
+    def test_daily_intent_relevance_has_daily_breakdown_primary(self):
+        from app.llm.data_budget import INTENT_RELEVANCE, RELEVANCE_PRIMARY
+        daily = INTENT_RELEVANCE["daily_analysis"]
+        assert daily["campaign_daily_breakdown"] == RELEVANCE_PRIMARY
+
+
+class TestCampaignCatalogRouting:
+    """Bug 10 — active/paused counts must use campaign_catalog, not performance."""
+
+    def _tables_for(self, metrics):
+        with mock.patch("app.llm.data_fetcher.EnhancedDataFetcher.__init__", return_value=None):
+            from app.llm.data_fetcher import EnhancedDataFetcher
+            fetcher = EnhancedDataFetcher.__new__(EnhancedDataFetcher)
+            return fetcher._determine_tables_needed(metrics)
+
+    def test_campaign_catalog_focus_queries_campaign_catalog_table(self):
+        assert "campaign_catalog" in self._tables_for(["campaign_catalog"])
+
+    def test_campaign_catalog_is_narrow_intent_no_base_tables_forced(self):
+        """campaign_catalog focus shouldn't force campaign_performance (it undercounts paused)."""
+        tables = self._tables_for(["campaign_catalog"])
+        assert "campaign_performance" not in tables, (
+            "campaign_catalog-only focus must NOT pull campaign_performance — "
+            "the performance table has rows only for active dates and miscounts paused campaigns (bug 10)"
+        )
+
+
+class TestPromptRuleText:
+    """Verify prompt additions for bugs 2a, 5, 6, 10, 11 are present."""
+
+    def _prompt(self):
+        from app.llm.prompts import AGENTIC_ANALYST_SYSTEM_PROMPT
+        return AGENTIC_ANALYST_SYSTEM_PROMPT
+
+    def test_geographic_tool_selection_rule_present(self):
+        p = self._prompt().lower()
+        assert "geographic" in p and "geographic_performance" in p
+
+    def test_daily_breakdown_rule_present(self):
+        p = self._prompt().lower()
+        assert "daily_breakdown" in p or "daily / day-by-day" in p or "day by day" in p
+
+    def test_campaign_catalog_rule_present(self):
+        p = self._prompt()
+        # Rule says: use campaign_catalog for active/paused counts
+        assert "campaign_catalog" in p
+        assert "paused" in p.lower() or "active" in p.lower()
+
+    def test_ambiguous_prompt_rule_present(self):
+        p = self._prompt().lower()
+        # Rule says: ask one clarifying question when platform/metric is ambiguous
+        assert "clarifying question" in p or "clarify" in p
+
+    def test_data_summary_footer_rule_present(self):
+        p = self._prompt()
+        # Rule says: use <data_summary> block, do not invent footer
+        assert "<data_summary>" in p or "data_summary" in p.lower()
+        assert "do not invent" in p.lower() or "anti-hallucination" in p.lower()
+
+
+class TestDataSummaryBlockBuilder:
+    """Bug 5 — _build_data_summary attaches deterministic metadata to tool results."""
+
+    def test_build_data_summary_returns_expected_shape(self):
+        from datetime import date
+        from app.llm.analyst_tools import _build_data_summary
+
+        ds = _build_data_summary(
+            tool_name="fetch_google_ads_data",
+            platforms=["google_ads"],
+            start_date=date(2026, 4, 1),
+            end_date=date(2026, 4, 14),
+            organization_id="org-123",
+            source_filters_applied={"metrics_focus": ["geographic"]},
+        )
+        assert ds["tool"] == "fetch_google_ads_data"
+        assert ds["platforms"] == ["google_ads"]
+        assert ds["date_range"]["start"] == "2026-04-01"
+        assert ds["date_range"]["end"] == "2026-04-14"
+        assert ds["organization_id"] == "org-123"
+        assert ds["source_filters_applied"] == {"metrics_focus": ["geographic"]}
+        assert "fetched_at" in ds
+
+    def test_format_data_prepends_data_summary_block(self):
+        from datetime import date
+        from app.llm.analyst_tools import _format_data_for_claude, _build_data_summary
+
+        ds = _build_data_summary(
+            tool_name="fetch_meta_ads_data",
+            platforms=["meta"],
+            start_date=date(2026, 4, 1),
+            end_date=date(2026, 4, 30),
+            organization_id="org-abc",
+        )
+        output = _format_data_for_claude(
+            {"sample": "data"}, "Meta Ads", max_chars=10_000, data_summary=ds,
+        )
+        assert "<data_summary>" in output
+        assert "</data_summary>" in output
+        # The JSON body of the block must include the key fields
+        assert "fetch_meta_ads_data" in output
+        assert "2026-04-01" in output
+        assert "2026-04-30" in output
+        assert "org-abc" in output
+
+    def test_format_data_without_summary_has_no_block(self):
+        from app.llm.analyst_tools import _format_data_for_claude
+        output = _format_data_for_claude({"x": 1}, "Google Ads")
+        assert "<data_summary>" not in output
+
+
+class TestGoogleDailyBreakdownFetcher:
+    """Bug 6 — fetch_google_daily_breakdown returns per-day rows per campaign."""
+
+    def _make_fetcher(self, rows):
+        """Build a CampaignFetcherMixin with a mocked db.query chain returning `rows`."""
+        from app.llm.fetchers.campaign_fetcher import CampaignFetcherMixin
+
+        class StubFetcher(CampaignFetcherMixin):
+            def __init__(self, db, organization_id=None):
+                self.db = db
+                self.organization_id = organization_id
+
+        mock_db = mock.MagicMock()
+
+        # Build a mock query chain that eventually returns rows on .all()
+        class ChainableQuery:
+            def __init__(self, rows):
+                self._rows = rows
+            def filter(self, *a, **kw): return self
+            def group_by(self, *a, **kw): return self
+            def order_by(self, *a, **kw): return self
+            def limit(self, *a, **kw): return self
+            def all(self): return self._rows
+
+        mock_db.query.return_value = ChainableQuery(rows)
+        return StubFetcher(mock_db, organization_id="org-1")
+
+    def test_returns_per_day_rows_with_expected_fields(self):
+        from datetime import date as _d
+
+        # 3 dates × 1 campaign
+        fake_rows = []
+        for i, d in enumerate([_d(2026, 4, 1), _d(2026, 4, 2), _d(2026, 4, 3)]):
+            row = mock.MagicMock()
+            row.date = d
+            row.customer_id = 12345
+            row.campaign_id = 999
+            row.campaign_name = "Test Campaign"
+            row.impressions = 1000 * (i + 1)
+            row.clicks = 50 * (i + 1)
+            row.cost_micros = 10_000_000 * (i + 1)  # $10, $20, $30
+            row.conversions = 2.0 * (i + 1)
+            row.conversion_value = 200.0 * (i + 1)
+            fake_rows.append(row)
+
+        fetcher = self._make_fetcher(fake_rows)
+
+        result = asyncio.get_event_loop().run_until_complete(
+            fetcher.fetch_google_daily_breakdown(
+                campaign_ids=[999],
+                start_date=_d(2026, 4, 1),
+                end_date=_d(2026, 4, 3),
+            )
+        )
+
+        assert len(result) == 3
+        # Day 1: $10, 50 clicks, 1000 impressions, 2 conversions
+        day1 = result[0]
+        assert day1["date"] == "2026-04-01"
+        assert day1["campaign_id"] == 999
+        assert day1["clicks"] == 50
+        assert day1["impressions"] == 1000
+        assert day1["cost"] == 10.0
+        assert day1["conversions"] == 2.0
+        assert day1["cpc"] == 0.2  # $10 / 50 clicks
+        assert day1["cpa"] == 5.0  # $10 / 2 conversions
+
+        # All rows must have a date field — this is the core contract for daily breakdown
+        for row in result:
+            assert row.get("date") is not None
+            assert "campaign_id" in row
+            assert "cost" in row
+
+    def test_empty_result_on_db_error(self):
+        from datetime import date as _d
+        from app.llm.fetchers.campaign_fetcher import CampaignFetcherMixin
+
+        class StubFetcher(CampaignFetcherMixin):
+            def __init__(self, db):
+                self.db = db
+                self.organization_id = "org-1"
+
+        mock_db = mock.MagicMock()
+        mock_db.query.side_effect = RuntimeError("db down")
+        fetcher = StubFetcher(mock_db)
+
+        result = asyncio.get_event_loop().run_until_complete(
+            fetcher.fetch_google_daily_breakdown(
+                campaign_ids=None,
+                start_date=_d(2026, 4, 1),
+                end_date=_d(2026, 4, 3),
+            )
+        )
+        assert result == []

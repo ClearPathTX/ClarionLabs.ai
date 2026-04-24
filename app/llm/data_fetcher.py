@@ -293,6 +293,14 @@ class EnhancedDataFetcher(
                 campaign_ids, start_date, end_date, customer_ids=customer_ids
             )
 
+        if 'campaign_daily_breakdown' in tables_needed:
+            daily_limit = data_budget.get_row_limit('campaign_daily_breakdown')
+            result['campaign_daily_breakdown'] = await self.fetch_google_daily_breakdown(
+                campaign_ids, start_date, end_date,
+                customer_ids=customer_ids,
+                limit=max(daily_limit, 200),  # floor at 200 rows so 14-day queries fit
+            )
+
         # Salesforce data
         if 'salesforce_data' in tables_needed:
             result['salesforce_leads'] = await self.fetch_salesforce_leads(
@@ -501,6 +509,10 @@ class EnhancedDataFetcher(
             'ad_to_revenue': ['cross_attribution', 'salesforce_data', 'campaign_performance'],
             # Campaign catalog (all campaigns regardless of activity)
             'campaign_catalog': ['campaign_catalog'],
+            # Per-day campaign breakdown (one row per date per campaign)
+            'daily_breakdown': ['campaign_daily_breakdown'],
+            'daily_trends': ['campaign_daily_breakdown'],
+            'daily': ['campaign_daily_breakdown'],
         }
 
         for metric in metrics_focus:
@@ -520,6 +532,9 @@ class EnhancedDataFetcher(
             'tracking_sources', 'tracking_numbers', 'call_sources',
             # Campaign catalog is metadata-only, no performance tables needed
             'campaign_catalog',
+            # Daily breakdown is its own self-contained table (not narrow by default,
+            # but don't force base tables when daily_breakdown is the ONLY focus)
+            'daily_breakdown', 'daily_trends', 'daily',
         }
         is_narrow = all(m in narrow_intents for m in metrics_focus)
 
