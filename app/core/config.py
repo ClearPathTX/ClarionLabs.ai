@@ -159,6 +159,24 @@ class Settings(BaseSettings):
     LLM_CB_FAILURE_WINDOW: int = int(os.getenv("LLM_CB_FAILURE_WINDOW", "60"))
     LLM_CB_RECOVERY_TIMEOUT: int = int(os.getenv("LLM_CB_RECOVERY_TIMEOUT", "30"))
 
+    # Google Ads conversion-action categories that count as "leads" for AI Analyst
+    # cross-platform CPL comparisons. Comma-separated list of
+    # `conversion_action_category` values (Google Ads API ConversionActionCategory).
+    # Default includes PHONE_CALL_LEAD + SUBMIT_LEAD_FORM so form submissions are
+    # not excluded from lead counts (see PR #183 §3.1). Other reasonable values:
+    # BOOK_APPOINTMENT, SUBSCRIBE_PAID, SIGN_UP, QUALIFIED_LEAD, CONVERTED_LEAD,
+    # REQUEST_QUOTE, IMPORTED_LEAD, CONTACT.
+    GOOGLE_ADS_LEAD_ACTION_CATEGORIES: str = os.getenv(
+        "GOOGLE_ADS_LEAD_ACTION_CATEGORIES",
+        "PHONE_CALL_LEAD,SUBMIT_LEAD_FORM,BOOK_APPOINTMENT,SIGN_UP,QUALIFIED_LEAD,CONVERTED_LEAD,REQUEST_QUOTE,IMPORTED_LEAD,SUBSCRIBE_PAID",
+    )
+
+    @property
+    def google_ads_lead_action_categories(self) -> list:
+        """Parsed list of Google Ads lead-action categories, uppercased."""
+        raw = self.GOOGLE_ADS_LEAD_ACTION_CATEGORIES or ""
+        return [c.strip().upper() for c in raw.split(",") if c.strip()]
+
     # Anthropic API Pricing (cents per million tokens)
     # Updated: 2026-02-03
     # Source: https://www.anthropic.com/pricing
