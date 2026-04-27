@@ -4,6 +4,7 @@ import {
   ArrowLeft, LayoutDashboard, Users, Link2, CreditCard, Settings,
   Shield, Loader2, Check, Zap, ExternalLink, Globe, Bell,
   BellRing, Clock, CheckCircle2, Palette, Database, AlertTriangle,
+  UserCog,
 } from 'lucide-react'
 import { saasApi } from '../../services/saasApi'
 import type { BillingEvent, SSOConfigResponse, SSOConfigUpdate } from '../../services/saasApi'
@@ -11,9 +12,10 @@ import { SaaSProfileButton } from '../../components/saas/SaaSProfileButton'
 import { ProductTour, getAdminTourSteps } from '../../components/saas/ProductTour'
 import { ContactSupportModal } from '../../components/saas/ContactSupportModal'
 import { TeamPanel } from './SaaSTeamManagement'
+import { UserGroupsPanel } from './SaaSUserGroups'
 import { ConnectionsPanel } from './SaaSConnections'
 
-type Tab = 'overview' | 'team' | 'connections' | 'billing' | 'settings' | 'sso'
+type Tab = 'overview' | 'team' | 'user-groups' | 'connections' | 'billing' | 'settings' | 'sso'
 
 interface AdminOverview {
   organization: { id: string; name: string; industry: string }
@@ -40,6 +42,7 @@ interface OrgSettings {
 const TAB_CONFIG: { key: Tab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { key: 'overview', label: 'Overview', icon: LayoutDashboard },
   { key: 'team', label: 'Team', icon: Users },
+  { key: 'user-groups', label: 'User Groups', icon: UserCog },
   { key: 'connections', label: 'Connections', icon: Link2 },
   { key: 'billing', label: 'Billing', icon: CreditCard },
   { key: 'sso', label: 'SSO', icon: Shield },
@@ -376,6 +379,11 @@ export const SaaSAdminConsole = () => {
         {/* Team Tab (embedded)                                              */}
         {/* ================================================================ */}
         {activeTab === 'team' && <TeamPanel />}
+
+        {/* ================================================================ */}
+        {/* User Groups Tab (embedded)                                       */}
+        {/* ================================================================ */}
+        {activeTab === 'user-groups' && <UserGroupsPanel />}
 
         {/* ================================================================ */}
         {/* Connections Tab (embedded)                                        */}
