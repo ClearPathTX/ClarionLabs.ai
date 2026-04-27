@@ -537,3 +537,48 @@ def test_patch_me_updates_both_fields(mock_audit, db_session, seed_data):
     assert user.full_name == "Combined Update"
     assert user.timezone == "Pacific/Honolulu"
     app.dependency_overrides.clear()
+
+
+# =========================================================================
+# Test 16: ALLOWED_TIMEZONES backend list matches the frontend constant
+# =========================================================================
+def test_timezone_list_parity_with_frontend():
+    """Backend ALLOWED_TIMEZONES must match the frontend TIMEZONES constant.
+
+    The two lists are hand-maintained in different languages; this test pins
+    them so additions on one side without the other surface immediately rather
+    than as a 422 the user hits in production.
+    """
+    import re
+    from pathlib import Path
+    from app.routes.auth_api import ALLOWED_TIMEZONES
+
+    ts_path = Path(__file__).resolve().parents[1] / "Front_End_UI" / "clearpath-ui" / "src" / "constants" / "timezones.ts"
+    assert ts_path.exists(), f"Frontend timezones file missing: {ts_path}"
+
+    text = ts_path.read_text(encoding="utf-8")
+    # Extract values from `{ value: 'America/New_York', label: ... }` rows.
+    frontend_values = set(re.findall(r"value:\s*'([^']+)'", text))
+    assert frontend_values, "Could not parse any timezone values from timezones.ts"
+
+    assert ALLOWED_TIMEZONES == frontend_values, (
+        "Frontend and backend timezone lists drifted. "
+        f"Backend only: {ALLOWED_TIMEZONES - frontend_values}. "
+        f"Frontend only: {frontend_values - ALLOWED_TIMEZONES}."
+    )
+
+
+# =========================================================================
+# Test 17: PATCH /auth/me rejects unknown fields (extra=forbid hardening)
+# =========================================================================
+def test_patch_me_rejects_unknown_fields(db_session, seed_data):
+    """UserProfileUpdate has extra='forbid' so unknown keys 422 instead of being silently dropped."""
+    user = seed_data["user"]
+    client = _make_client(db_session, user)
+    resp = client.patch("/auth/me", json={"role": "admin", "full_name": "Should Not Apply"})
+    assert resp.status_code == 422
+
+    db_session.refresh(user)
+    # Neither field should have been applied.
+    assert user.full_name != "Should Not Apply"
+    app.dependency_overrides.clear()

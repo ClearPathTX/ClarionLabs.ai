@@ -91,6 +91,8 @@ ALLOWED_TIMEZONES = {
 
 
 class UserProfileUpdate(BaseModel):
+    model_config = {"extra": "forbid"}
+
     full_name: Optional[str] = None
     timezone: Optional[str] = None
 

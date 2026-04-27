@@ -3,8 +3,6 @@ import { Clock, Check, Loader2 } from 'lucide-react'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../ui/Select'
 import { TIMEZONES, DEFAULT_TIMEZONE, isValidTimezone } from '../../constants/timezones'
 import { authApi } from '../../services/authApi'
-import { apiFetch } from '../../services/apiFetch'
-import { API_URL } from '../../config'
 
 type AuthMode = 'internal' | 'saas'
 
@@ -21,7 +19,7 @@ export const TimezoneSelect = ({ authMode, initialTimezone, onChange }: Timezone
     isValidTimezone(initialTimezone || undefined) ? (initialTimezone as string) : DEFAULT_TIMEZONE,
   )
   const [isSaving, setIsSaving] = useState(false)
-  const [savedAt, setSavedAt] = useState<number | null>(null)
+  const [recentlySaved, setRecentlySaved] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -31,6 +29,14 @@ export const TimezoneSelect = ({ authMode, initialTimezone, onChange }: Timezone
     // Only sync when initialTimezone changes from parent — local edits shouldn't trigger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialTimezone])
+
+  // Auto-clear the "Saved" badge ~4s after a successful save so the indicator
+  // doesn't stick around until the next render.
+  useEffect(() => {
+    if (!recentlySaved) return
+    const timer = window.setTimeout(() => setRecentlySaved(false), 4000)
+    return () => window.clearTimeout(timer)
+  }, [recentlySaved])
 
   const persist = async (newTz: string) => {
     setIsSaving(true)
@@ -42,20 +48,9 @@ export const TimezoneSelect = ({ authMode, initialTimezone, onChange }: Timezone
         // SaaS uses its own token but the same /auth/me endpoint (User table is unified)
         const token = localStorage.getItem(tokenKeyFor('saas'))
         if (!token) throw new Error('Not authenticated')
-        const res = await apiFetch(`${API_URL}/auth/me`, {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ timezone: newTz }),
-        })
-        if (!res.ok) {
-          const body = await res.json().catch(() => ({ detail: 'Failed to update timezone' }))
-          throw new Error(typeof body.detail === 'string' ? body.detail : 'Failed to update timezone')
-        }
+        await authApi.updateProfile({ timezone: newTz }, { token })
       }
-      setSavedAt(Date.now())
+      setRecentlySaved(true)
       onChange?.(newTz)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update timezone')
@@ -72,8 +67,6 @@ export const TimezoneSelect = ({ authMode, initialTimezone, onChange }: Timezone
     setValue(newTz)
     void persist(newTz)
   }
-
-  const recentlySaved = savedAt !== null && Date.now() - savedAt < 4000
 
   return (
     <div>
