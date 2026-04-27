@@ -325,6 +325,32 @@ class DialerRedisStore:
         except (ValueError, TypeError):
             return None
 
+    def set_client_heartbeat(self, rep_id: int) -> None:
+        """Record that the rep's browser tab is alive (called from /my/status).
+
+        Companion to set_loop_heartbeat: loop_heartbeat says "the dialing
+        coroutine is alive"; client_heartbeat says "a human-controlled tab is
+        watching." If the client heartbeat ages out, _dialing_loop auto-stops
+        the session. Prevents orphaned loops when a rep closes their laptop
+        without clicking Stop.
+        """
+        if not self.client:
+            return self._safe("set_client_heartbeat")
+        self.client.hset(_session_key(rep_id, "state"), "client_heartbeat_at", datetime.utcnow().isoformat())
+
+    def get_client_heartbeat_age(self, rep_id: int) -> Optional[float]:
+        """Return seconds since last client heartbeat, or None if none recorded."""
+        if not self.client:
+            return self._safe("get_client_heartbeat_age", None)
+        val = self.client.hget(_session_key(rep_id, "state"), "client_heartbeat_at")
+        if not val:
+            return None
+        try:
+            hb = datetime.fromisoformat(val)
+            return (datetime.utcnow() - hb).total_seconds()
+        except (ValueError, TypeError):
+            return None
+
     # =========================================================================
     # Blocked Numbers (shared across instances via Redis)
     # =========================================================================

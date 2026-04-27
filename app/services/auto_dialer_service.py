@@ -1869,6 +1869,10 @@ class AutoDialerService:
             self._store.force_release_session(self._rep_id)
             # Clear stale heartbeat so get_state() doesn't falsely detect a stall
             self._store.set_loop_heartbeat(self._rep_id)
+            # Seed client heartbeat so the loop's stale-client check has fresh
+            # baseline (otherwise a freshly started loop could trip its own
+            # auto-stop before the frontend's first /my/status poll arrives).
+            self._store.set_client_heartbeat(self._rep_id)
             if not self._store.try_claim_session(self._rep_id, self._instance_id):
                 logger.error(f"[REDIS] Failed to claim session for rep {self._rep_id} even after force-release")
             self._store.set_config(self._rep_id, self._config)
@@ -2216,6 +2220,11 @@ class AutoDialerService:
         _recovery_counter = 0  # For periodic stale lead recovery
         _rep_unavailable_since: Optional[datetime] = None  # Track stuck rep_available=False
         _RECOVERY_TIMEOUT_SECONDS = 120  # Auto-clear stuck state after 2 minutes
+        # Client-heartbeat timeout: stop the loop if /my/status hasn't been polled
+        # for this long. Frontend polls every 10s while running; browser
+        # background-tab throttling can stretch that to ~60s, so 120s leaves
+        # margin for ~2 missed polls before declaring the tab gone.
+        _CLIENT_HEARTBEAT_TIMEOUT_SECONDS = 120
 
         while self._state.status != DialerStatus.STOPPED:
             try:
@@ -2270,6 +2279,50 @@ class AutoDialerService:
                     self._store.set_loop_heartbeat(self._rep_id)
                 except Exception:
                     pass  # Non-critical — don't let heartbeat failure kill the loop
+
+                # Auto-stop if the rep's browser is gone. The frontend polls
+                # /my/status every 10s; that endpoint refreshes client_heartbeat.
+                # If the heartbeat is older than the timeout, the tab is dead
+                # (laptop closed, network gone, browser crashed) and we should
+                # not keep dialing leads with no rep on the line.
+                try:
+                    client_age = self._store.get_client_heartbeat_age(self._rep_id)
+                    if client_age is not None and client_age > _CLIENT_HEARTBEAT_TIMEOUT_SECONDS:
+                        logger.warning(
+                            f"[CLIENT_STALL] No /my/status poll for {client_age:.0f}s "
+                            f"(threshold={_CLIENT_HEARTBEAT_TIMEOUT_SECONDS}s) — "
+                            f"auto-stopping rep {self._rep_id}"
+                        )
+                        self._store.update_state_fields(
+                            self._rep_id,
+                            status=DialerStatus.STOPPED,
+                            is_paused=False,
+                            rep_available=True,
+                        )
+                        self._store.force_release_session(self._rep_id)
+                        self._state.status = DialerStatus.STOPPED
+                        # Log synthetic stop event so analytics/audit reflect reality
+                        if self._session_db_id:
+                            try:
+                                from app.services.rep_analytics_service import RepAnalyticsService
+                                with SessionLocal() as analytics_db:
+                                    RepAnalyticsService.log_session_event(
+                                        session_id=self._session_db_id,
+                                        rep_id=self._rep_id,
+                                        event_type='stop',
+                                        previous_status='running',
+                                        new_status='stopped',
+                                        previous_availability=True,
+                                        new_availability=True,
+                                        triggered_by='client_heartbeat_timeout',
+                                        organization_id=self._organization_id,
+                                        db=analytics_db,
+                                    )
+                            except Exception as e:
+                                logger.error(f"Failed to log client-stall stop event: {e}")
+                        break
+                except Exception as e:
+                    logger.warning(f"[CLIENT_STALL] heartbeat check failed: {e}")
 
                 # Read all loop state from Redis in one pipelined call
                 loop_data = self._store.get_loop_state(self._rep_id)

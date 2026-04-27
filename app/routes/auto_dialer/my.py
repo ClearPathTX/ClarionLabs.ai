@@ -163,7 +163,19 @@ async def get_my_dialer_status(
     current_user: User = Depends(get_current_active_user),
     ctx: TenantContext = Depends(get_tenant_context),
 ):
-    """Get current rep's dialer status."""
+    """Get current rep's dialer status.
+
+    Doubles as the client liveness signal: every poll refreshes the rep's
+    client_heartbeat in Redis. _dialing_loop auto-stops the session if this
+    heartbeat ages past CLIENT_HEARTBEAT_TIMEOUT_SECONDS, so a rep who closes
+    their laptop without hitting Stop won't leave the dialer running.
+    """
+    from app.services.dialer_redis_store import get_dialer_store
+    try:
+        get_dialer_store().set_client_heartbeat(current_user.id)
+    except Exception:
+        pass  # Best-effort; never let heartbeat write block status read
+
     session = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,

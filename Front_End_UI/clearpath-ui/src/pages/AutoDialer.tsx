@@ -1222,6 +1222,30 @@ export const AutoDialer = () => {
     }
   }, [fetchStatus, dialerState?.status])
 
+  // Send a best-effort stop signal when the tab is being torn down. The
+  // backend also has a 120s client-heartbeat watchdog as a safety net, but
+  // pagehide gives us an instant clean shutdown when the user closes the tab,
+  // closes the browser, or navigates away. Only fires when the dialer is
+  // actually running — pagehide on a stopped session is a no-op.
+  useEffect(() => {
+    const handler = () => {
+      if (dialerState?.status !== 'running') return
+      const token = authApi.getToken()
+      if (!token) return
+      // fetch with keepalive lets the request survive page teardown and
+      // (unlike navigator.sendBeacon) supports the Authorization header.
+      try {
+        fetch(`${API_BASE_URL}/auto-dialer/my/stop`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          keepalive: true,
+        })
+      } catch {}
+    }
+    window.addEventListener('pagehide', handler)
+    return () => window.removeEventListener('pagehide', handler)
+  }, [dialerState?.status])
+
   // Slow poll: leads from database (every 15 seconds - leads don't change often)
   // Fetches leads for the selected age group to ensure we get the right leads
   const fetchLeads = useCallback(async () => {
