@@ -489,6 +489,46 @@ const CHART_COLORS = [
   '#10b981', // emerald-500
 ]
 
+// Behavioral-health STC codes a response may use for services a BH facility bills.
+// AI/AJ/AK = SA; MH/A4-A8/BH/BJ = mental health; 82/83 = psychiatric facility types.
+const BEHAVIORAL_HEALTH_STCS = new Set([
+  'AI', 'AJ', 'AK', 'MH', 'A4', 'A5', 'A6', 'A7', 'A8', 'BH', 'BJ', '82', '83',
+])
+
+// Filter benefits relevant to a behavioral-health facility. When the check ran with
+// explicit service_codes_used, match on those; otherwise fall back to keyword + STC
+// allowlist. Keep Summary and VOB Details tabs in sync — a BCBS BlueCard-routed
+// response often returns OON benefits tagged only under MH/ER/generic STCs (no
+// "substance" text anywhere), and a narrower filter hides them entirely.
+export const filterBehavioralHealthBenefits = (
+  benefits: Benefit[] | undefined,
+  serviceCodesUsed: string[],
+): Benefit[] => {
+  if (!benefits) return []
+  if (serviceCodesUsed.length > 0) {
+    return benefits.filter(b =>
+      b.service_type_codes?.some(code => serviceCodesUsed.includes(code))
+    )
+  }
+  return benefits.filter(b =>
+    b.service_types?.some((st: string) =>
+      st?.toLowerCase().includes('substance') ||
+      st?.toLowerCase().includes('rehab') ||
+      st?.toLowerCase().includes('residential') ||
+      st?.toLowerCase().includes('detox') ||
+      st?.toLowerCase().includes('mental health') ||
+      st?.toLowerCase().includes('psychiatric')
+    ) ||
+    b.name?.toLowerCase().includes('substance') ||
+    b.name?.toLowerCase().includes('rehab') ||
+    b.name?.toLowerCase().includes('residential') ||
+    b.name?.toLowerCase().includes('detox') ||
+    b.name?.toLowerCase().includes('mental') ||
+    b.name?.toLowerCase().includes('psychiatric') ||
+    b.service_type_codes?.some(code => BEHAVIORAL_HEALTH_STCS.has(code))
+  )
+}
+
 // Parse user-entered DOB in a variety of formats → ISO YYYY-MM-DD.
 // Accepts: MM/DD/YYYY, M/D/YYYY, MM-DD-YYYY, MM/DD/YY, YYYY-MM-DD, YYYYMMDD.
 // Returns the original string unchanged if unparseable so in-progress typing isn't lost.
@@ -4199,34 +4239,8 @@ export const BEN = () => {
   const renderYourCoverageTab = () => {
     if (!currentCheck) return null
 
-    // Get service codes that were used in this eligibility check
     const serviceCodesUsed = currentCheck.service_codes_used || []
-
-    // Filter benefits related to the services that were checked
-    // If service_codes_used is available, filter by those codes
-    // Otherwise fall back to substance abuse / rehab services
-    const rehabBenefits = currentCheck.benefits?.filter(b => {
-      // If we have service codes used, filter by those
-      if (serviceCodesUsed.length > 0) {
-        return b.service_type_codes?.some(code => serviceCodesUsed.includes(code))
-      }
-      // Fallback: filter by text matching for substance abuse/rehab
-      return b.service_types?.some((st: string) =>
-        st?.toLowerCase().includes('substance') ||
-        st?.toLowerCase().includes('rehab') ||
-        st?.toLowerCase().includes('residential') ||
-        st?.toLowerCase().includes('detox') ||
-        st?.toLowerCase().includes('mental health') ||
-        st?.toLowerCase().includes('psychiatric')
-      ) ||
-      b.name?.toLowerCase().includes('substance') ||
-      b.name?.toLowerCase().includes('rehab') ||
-      b.name?.toLowerCase().includes('residential') ||
-      b.name?.toLowerCase().includes('detox') ||
-      b.name?.toLowerCase().includes('mental') ||
-      b.name?.toLowerCase().includes('psychiatric') ||
-      b.service_type_codes?.some(code => ['AI', 'AJ', 'AK', 'MH', 'A4', 'A5', 'A6', 'A7', 'A8', 'BH', 'BJ', '82', '83'].includes(code))
-    }) || []
+    const rehabBenefits = filterBehavioralHealthBenefits(currentCheck.benefits, serviceCodesUsed)
 
     const inNetworkRehabBenefits = rehabBenefits.filter(b => b.is_in_network === true)
 
@@ -4752,25 +4766,19 @@ export const BEN = () => {
   const renderVOBDetailsTab = () => {
     if (!currentCheck) return null
 
-    // Determine facility network status from benefits
-    const substanceAbuseBenefits = currentCheck.benefits?.filter(b =>
-      b.service_types?.some((st: string) =>
-        st?.toLowerCase().includes('substance') ||
-        st?.toLowerCase().includes('rehab') ||
-        st?.toLowerCase().includes('residential')
-      ) ||
-      b.name?.toLowerCase().includes('substance') ||
-      b.name?.toLowerCase().includes('rehab')
-    ) || []
+    // Determine facility network status from benefits. Use the same filter as the
+    // Summary tab so a BCBS BlueCard response with MH-tagged OON benefits is counted.
+    const behavioralHealthBenefits = filterBehavioralHealthBenefits(
+      currentCheck.benefits,
+      currentCheck.service_codes_used || [],
+    )
 
-    const inNetworkBenefits = substanceAbuseBenefits.filter(b => b.is_in_network === true)
-    const outOfNetworkBenefits = substanceAbuseBenefits.filter(b => b.is_in_network === false)
+    const inNetworkBenefits = behavioralHealthBenefits.filter(b => b.is_in_network === true)
+    const outOfNetworkBenefits = behavioralHealthBenefits.filter(b => b.is_in_network === false)
 
-    // Determine overall network status
-    // If there are in-network substance abuse benefits, facility is likely in-network
     const hasInNetworkCoverage = inNetworkBenefits.length > 0
     const hasOutOfNetworkOnly = outOfNetworkBenefits.length > 0 && inNetworkBenefits.length === 0
-    const networkStatusUnknown = substanceAbuseBenefits.length === 0
+    const networkStatusUnknown = behavioralHealthBenefits.length === 0
 
     return (
       <div className="p-6 space-y-6">
