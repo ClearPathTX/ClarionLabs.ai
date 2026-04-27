@@ -1554,6 +1554,18 @@ async def submit_lead_decision(
     # Uses a short-lived DB session only for the small SF-linked updates.
     # ==========================================================================
     salesforce_synced = False
+    # Per-field sync results are returned in the response so the frontend
+    # can surface partial failures (most importantly: notes too long).
+    # Default state: every field skipped — overwritten as we sync.
+    sync_results: dict = {
+        "keep_in_dialer": "skipped",
+        "status": "skipped",
+        "disposition": "skipped",
+        "notes": "skipped",
+        "task": "skipped",
+        "owner": "skipped",
+    }
+    notes_detail: dict = {}
 
     try:
         if salesforce_service.is_salesforce_configured():
@@ -1609,6 +1621,7 @@ async def submit_lead_decision(
                     success = await salesforce_service.update_lead_keep_in_dialer(
                         sf_lead_id, keep_in_dialer_value, access_token, instance_url
                     )
+                    sync_results["keep_in_dialer"] = "ok" if success else "failed"
                     if success:
                         sync_tasks.append("keep_in_dialer")
                         logger.info(f"Updated Salesforce Lead {sf_lead_id} Keep_In_Dialer_Clarion__c to: {keep_in_dialer_value}")
@@ -1617,6 +1630,7 @@ async def submit_lead_decision(
                         success = await salesforce_service.update_lead_status(
                             sf_lead_id, request.salesforce_status, access_token, instance_url
                         )
+                        sync_results["status"] = "ok" if success else "failed"
                         if success:
                             sync_tasks.append("status")
                             logger.info(f"Updated Salesforce Lead {sf_lead_id} status to: {request.salesforce_status}")
@@ -1625,25 +1639,68 @@ async def submit_lead_decision(
                         success = await salesforce_service.update_lead_disposition(
                             sf_lead_id, request.salesforce_disposition, access_token, instance_url
                         )
+                        sync_results["disposition"] = "ok" if success else "failed"
                         if success:
                             sync_tasks.append("disposition")
                             logger.info(f"Updated Salesforce Lead {sf_lead_id} disposition to: {request.salesforce_disposition}")
 
                     if request.call_notes:
-                        success = await salesforce_service.append_to_lead_description(
+                        notes_result = await salesforce_service.append_to_lead_description(
                             sf_lead_id, request.call_notes, access_token, instance_url
                         )
-                        if success:
+                        if notes_result.get("success"):
+                            sync_results["notes"] = "ok"
                             sync_tasks.append("notes")
                             logger.info(f"Appended call notes to Salesforce Lead {sf_lead_id}")
+                        else:
+                            sync_results["notes"] = "failed"
+                        # Always carry detail so the frontend can render
+                        # truncation warnings even on success.
+                        notes_detail = {
+                            "truncated": bool(notes_result.get("truncated")),
+                            "chars_dropped": int(notes_result.get("chars_dropped") or 0),
+                            "error": notes_result.get("error"),
+                        }
 
                     if request.call_log_notes:
                         success = await salesforce_service.create_task_with_notes(
                             sf_lead_id, request.call_log_notes, access_token, instance_url
                         )
+                        sync_results["task"] = "ok" if success else "failed"
                         if success:
                             sync_tasks.append("task")
                             logger.info(f"Created Salesforce Task for Lead {sf_lead_id}")
+
+                    # Reassign Lead.OwnerId to the rep when they substantively
+                    # engaged with the lead — submitting a status, disposition,
+                    # call note, or activity log note. A bare keep-in-dialer
+                    # decision with no other fields doesn't change ownership.
+                    rep_engaged = bool(
+                        request.salesforce_status
+                        or request.salesforce_disposition
+                        or request.call_notes
+                        or request.call_log_notes
+                    )
+                    if rep_engaged:
+                        rep_email = (current_user.email or "").strip()
+                        sf_user_id = await salesforce_service.resolve_sf_user_id_by_email(
+                            rep_email, access_token, instance_url
+                        )
+                        if sf_user_id:
+                            owner_ok = await salesforce_service.update_lead_owner(
+                                sf_lead_id, sf_user_id, access_token, instance_url
+                            )
+                            sync_results["owner"] = "ok" if owner_ok else "failed"
+                            if owner_ok:
+                                sync_tasks.append("owner")
+                        else:
+                            # No SF user for this rep email — skip silently
+                            # rather than treating it as a failure. Reps
+                            # without a SF login shouldn't see an error.
+                            logger.info(
+                                f"Skipping owner reassignment for lead {lead_id}: "
+                                f"no active SF User found for rep email {rep_email}"
+                            )
 
                     if sync_tasks:
                         salesforce_synced = True
@@ -1674,6 +1731,12 @@ async def submit_lead_decision(
         "decision": request.decision,
         "lead_id": request.lead_id,
         "salesforce_synced": salesforce_synced,
+        # Per-field results: each is "ok", "failed", or "skipped" (field
+        # wasn't requested or no SF lead found / SF not configured).
+        "sync_results": sync_results,
+        # Detail about the call-note write — the rep needs to see if their
+        # note was truncated to fit the 255-char Salesforce field.
+        "notes_detail": notes_detail,
     }
 
 

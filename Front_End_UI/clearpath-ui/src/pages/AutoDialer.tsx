@@ -854,6 +854,36 @@ export const AutoDialer = () => {
   const [callNotes, setCallNotes] = useState<string>('')
   const [callLogNotes, setCallLogNotes] = useState<string>('')
 
+  // Claim-modal submission flow.
+  //   isSubmittingDecision blocks the buttons + shows a spinner.
+  //   submissionResult holds the per-field SF sync results and any
+  //   notes-truncation detail returned from the backend so the modal
+  //   can warn the rep before closing.
+  // Flow:
+  //   1. Rep clicks Claim Lead / Keep in Dialer
+  //   2. We POST and *wait*
+  //   3. If notes failed, surface a banner and stop auto-close
+  //   4. If notes were truncated but otherwise OK, show a yellow warning
+  //      and let the rep choose to close or edit
+  //   5. Anything else → close as before
+  const [isSubmittingDecision, setIsSubmittingDecision] = useState(false)
+  const [submissionResult, setSubmissionResult] = useState<{
+    decision: 'claim' | 'keep_in_dialer'
+    sync_results: {
+      keep_in_dialer: 'ok' | 'failed' | 'skipped'
+      status: 'ok' | 'failed' | 'skipped'
+      disposition: 'ok' | 'failed' | 'skipped'
+      notes: 'ok' | 'failed' | 'skipped'
+      task: 'ok' | 'failed' | 'skipped'
+      owner: 'ok' | 'failed' | 'skipped'
+    }
+    notes_detail: {
+      truncated?: boolean
+      chars_dropped?: number
+      error?: string | null
+    }
+  } | null>(null)
+
   // Reports Tab State (rep_admin only)
   const [reportSubTab, setReportSubTab] = useState<ReportsSubTab>('overview')
   const [reportLoading, setReportLoading] = useState(false)
@@ -1046,6 +1076,8 @@ export const AutoDialer = () => {
       setSelectedSalesforceDisposition('')
       setCallNotes('')
       setCallLogNotes('')
+      setSubmissionResult(null)
+      setIsSubmittingDecision(false)
     } catch (err) {
       console.warn('[claim-state] Recovery failed:', err)
     }
@@ -1707,55 +1739,137 @@ export const AutoDialer = () => {
     }
   }
 
-  // Handle claim decision from comprehensive Claim Modal
-  // ALWAYS closes modal and cleans up state — even if backend call fails.
-  // This prevents reps from getting stuck on stale modals.
+  // Handle claim decision from comprehensive Claim Modal.
+  //
+  // Behavior change (2026-04-27): we now wait for the backend response and
+  // inspect per-field SF sync results before auto-closing the modal. If any
+  // user-submitted field failed (notes too long is the common one), show a
+  // banner and keep the modal open so the rep can fix it. Status/disposition
+  // updates that already succeeded are not re-sent on retry.
   const handleClaimDecision = async (decision: 'claim' | 'keep_in_dialer') => {
     console.log('handleClaimDecision called with:', decision, 'claimModalData:', claimModalData)
 
-    // Immediately disconnect audio and update UI — don't wait for backend
-    if (twilioDevice?.activeCall) twilioDevice.disconnectCall()
-    setIsCallActive(false)
-    setDecisionSubmitted(true)
-    setLastDecisionType(decision)
-    toast.success(decision === 'claim' ? 'Lead claimed - removed from dialer' : 'Lead kept in dialer for future calls')
-
-    // Auto-close modal after 1.5s regardless of backend result
-    setTimeout(() => {
+    if (!claimModalData?.lead_id) {
+      // No lead context — close immediately. This is the stale-modal path.
       setClaimModalData(null)
-      setDecisionSubmitted(false)
-      setLastDecisionType(null)
       setTransferPanelOpen(false)
-    }, 1500)
-
-    // Submit decision to backend (best-effort — modal closes regardless)
-    if (claimModalData?.lead_id) {
-      try {
-        await apiFetch(`${API_BASE_URL}/auto-dialer/my/lead-decision`, {
-          method: 'POST',
-          headers: getAuthHeaders(),
-          body: JSON.stringify({
-            lead_id: claimModalData.lead_id,
-            decision: decision,
-            salesforce_status: selectedSalesforceStatus || undefined,
-            salesforce_disposition: selectedSalesforceDisposition || undefined,
-            call_notes: callNotes || undefined,
-            call_log_notes: callLogNotes || undefined
-          })
-        })
-      } catch (err) {
-        console.error('Decision submission failed (modal already closed):', err)
-      }
+      return
     }
 
-    // Also call hangup to ensure Redis state is cleaned up
-    // (handles stale modals where the call already ended)
+    // Disconnect audio immediately — the call should always end when the rep
+    // commits a decision, even if the SF sync ends up partial.
+    if (twilioDevice?.activeCall) twilioDevice.disconnectCall()
+    setIsCallActive(false)
+    setIsSubmittingDecision(true)
+    setSubmissionResult(null)
+
+    let response: Response | null = null
+    try {
+      response = await apiFetch(`${API_BASE_URL}/auto-dialer/my/lead-decision`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          lead_id: claimModalData.lead_id,
+          decision: decision,
+          salesforce_status: selectedSalesforceStatus || undefined,
+          salesforce_disposition: selectedSalesforceDisposition || undefined,
+          call_notes: callNotes || undefined,
+          call_log_notes: callLogNotes || undefined
+        })
+      })
+    } catch (err) {
+      console.error('Decision submission failed:', err)
+      setIsSubmittingDecision(false)
+      toast.error('Failed to reach the server. Try again.')
+      return
+    }
+
+    // Best-effort hangup so Redis state cleans up regardless of SF outcome.
     try {
       await apiFetch(`${API_BASE_URL}/auto-dialer/my/hangup`, {
         method: 'POST',
         headers: getAuthHeaders(),
       })
     } catch {}
+
+    if (!response.ok) {
+      setIsSubmittingDecision(false)
+      toast.error(`Decision failed (${response.status}). Try again.`)
+      return
+    }
+
+    const body = await response.json().catch(() => null)
+    setIsSubmittingDecision(false)
+
+    const syncResults = body?.sync_results ?? {}
+    const notesDetail = body?.notes_detail ?? {}
+
+    const notesFailed = syncResults.notes === 'failed'
+    const notesTruncated = syncResults.notes === 'ok' && notesDetail?.truncated === true
+    const otherFieldFailed =
+      syncResults.status === 'failed' ||
+      syncResults.disposition === 'failed' ||
+      syncResults.task === 'failed' ||
+      syncResults.owner === 'failed'
+
+    // If the rep submitted call notes and SF rejected them, keep the modal
+    // open so they can shorten and retry. Their lead status/disposition
+    // updates already landed — no need to re-send on retry.
+    if (notesFailed || otherFieldFailed) {
+      setSubmissionResult({
+        decision,
+        sync_results: syncResults,
+        notes_detail: notesDetail,
+      })
+      return
+    }
+
+    // Truncation is a soft warning — surface it but don't block the close.
+    // The rep can review the warning, then close or edit if they want.
+    if (notesTruncated) {
+      setSubmissionResult({
+        decision,
+        sync_results: syncResults,
+        notes_detail: notesDetail,
+      })
+      return
+    }
+
+    // Full success — close as before.
+    setDecisionSubmitted(true)
+    setLastDecisionType(decision)
+    toast.success(decision === 'claim' ? 'Lead claimed - removed from dialer' : 'Lead kept in dialer for future calls')
+    setTimeout(() => {
+      setClaimModalData(null)
+      setDecisionSubmitted(false)
+      setLastDecisionType(null)
+      setTransferPanelOpen(false)
+      setSubmissionResult(null)
+    }, 1500)
+  }
+
+  // Rep chose "Close anyway" on the partial-failure banner — accept that the
+  // notes didn't land and close the modal. Status/disposition/owner updates
+  // that DID succeed remain in Salesforce.
+  const handleCloseAfterPartialFailure = () => {
+    if (!submissionResult) return
+    const decision = submissionResult.decision
+    setDecisionSubmitted(true)
+    setLastDecisionType(decision)
+    setSubmissionResult(null)
+    setTimeout(() => {
+      setClaimModalData(null)
+      setDecisionSubmitted(false)
+      setLastDecisionType(null)
+      setTransferPanelOpen(false)
+    }, 500)
+  }
+
+  // Rep chose "Edit notes and retry" — return to the form so they can shorten
+  // their note. We don't re-send fields that already landed in Salesforce.
+  const handleEditNotesAndRetry = () => {
+    setSubmissionResult(null)
+    // Note: callNotes is preserved so the rep can edit, not retype.
   }
 
   // =========================================================================
@@ -2237,6 +2351,8 @@ export const AutoDialer = () => {
           setSelectedSalesforceDisposition('')
           setCallNotes('')
           setCallLogNotes('')
+          setSubmissionResult(null)
+          setIsSubmittingDecision(false)
           // Play sound for connected call
           playSound('connect')
           // Add to activity feed
@@ -8344,22 +8460,131 @@ export const AutoDialer = () => {
                 </button>
               )}
 
+              {/* Salesforce sync banner — only shown when the backend reports
+                  a partial failure or a truncation warning. Blocks the modal
+                  from auto-closing so the rep can decide what to do. */}
+              {submissionResult && (() => {
+                const sr = submissionResult.sync_results
+                const nd = submissionResult.notes_detail
+                const notesFailed = sr.notes === 'failed'
+                const notesTruncated = sr.notes === 'ok' && nd?.truncated === true
+                const otherFailed =
+                  sr.status === 'failed' ||
+                  sr.disposition === 'failed' ||
+                  sr.task === 'failed' ||
+                  sr.owner === 'failed'
+                const isError = notesFailed || otherFailed
+                const tone = isError
+                  ? 'bg-red-500/10 border-red-500/40 text-red-200'
+                  : 'bg-amber-500/10 border-amber-500/40 text-amber-200'
+                const headingTone = isError ? 'text-red-300' : 'text-amber-300'
+
+                return (
+                  <div className={`mb-3 p-4 rounded-xl border ${tone}`}>
+                    <div className="flex items-start gap-3">
+                      <AlertCircle className={`w-5 h-5 flex-shrink-0 mt-0.5 ${headingTone}`} />
+                      <div className="flex-1 min-w-0">
+                        <div className={`font-semibold ${headingTone} mb-1`}>
+                          {notesFailed
+                            ? 'Call note didn\'t save to Salesforce'
+                            : notesTruncated
+                              ? 'Call note was shortened'
+                              : 'Some Salesforce updates failed'}
+                        </div>
+                        <ul className="text-sm space-y-0.5 leading-snug">
+                          {sr.status === 'ok' && <li>✓ Status updated</li>}
+                          {sr.status === 'failed' && <li>✗ Status update failed</li>}
+                          {sr.disposition === 'ok' && <li>✓ Disposition updated</li>}
+                          {sr.disposition === 'failed' && <li>✗ Disposition update failed</li>}
+                          {sr.notes === 'ok' && !notesTruncated && <li>✓ Call note saved</li>}
+                          {notesTruncated && (
+                            <li>
+                              ⚠ Call note saved but trimmed by {nd.chars_dropped ?? 0} characters
+                              to fit Salesforce's 255-character limit.
+                            </li>
+                          )}
+                          {notesFailed && (
+                            <li>
+                              ✗ Call note rejected: {nd?.error || 'unknown error'}
+                            </li>
+                          )}
+                          {sr.task === 'ok' && <li>✓ Activity log task created</li>}
+                          {sr.task === 'failed' && <li>✗ Activity log task failed</li>}
+                          {sr.owner === 'ok' && <li>✓ You're now the Salesforce owner</li>}
+                          {sr.owner === 'failed' && <li>✗ Owner reassignment failed</li>}
+                        </ul>
+                        {notesFailed && (() => {
+                          const okFields: string[] = []
+                          if (sr.status === 'ok') okFields.push('status')
+                          if (sr.disposition === 'ok') okFields.push('disposition')
+                          if (sr.owner === 'ok') okFields.push('ownership')
+                          if (sr.task === 'ok') okFields.push('activity log')
+                          return (
+                            <p className="text-xs mt-2 text-gray-300">
+                              {okFields.length > 0
+                                ? `Your ${okFields.join(', ')} update${okFields.length === 1 ? '' : 's'} already saved. Shorten your note and submit again, or close anyway to skip the note.`
+                                : 'Shorten your note and submit again, or close anyway to skip the note.'}
+                            </p>
+                          )
+                        })()}
+                      </div>
+                    </div>
+                    <div className="flex gap-2 mt-3">
+                      {(notesFailed || otherFailed) && (
+                        <button
+                          onClick={handleEditNotesAndRetry}
+                          className="flex-1 px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg text-sm font-semibold transition-colors"
+                        >
+                          Edit and try again
+                        </button>
+                      )}
+                      <button
+                        onClick={handleCloseAfterPartialFailure}
+                        className="flex-1 px-4 py-2 bg-white/5 hover:bg-white/10 border border-white/20 text-white rounded-lg text-sm font-semibold transition-colors"
+                      >
+                        Close anyway
+                      </button>
+                    </div>
+                  </div>
+                )
+              })()}
+
               {/* Action Buttons */}
-              {!decisionSubmitted ? (
+              {!decisionSubmitted && !submissionResult ? (
                 <div className="flex gap-4">
                   <button
                     onClick={() => handleClaimDecision('claim')}
-                    className="flex-1 bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 text-white py-4 px-6 rounded-xl font-bold text-lg transition-all shadow-lg shadow-purple-500/30 hover:shadow-purple-500/50 flex items-center justify-center gap-2"
+                    disabled={isSubmittingDecision}
+                    className="flex-1 bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 text-white py-4 px-6 rounded-xl font-bold text-lg transition-all shadow-lg shadow-purple-500/30 hover:shadow-purple-500/50 flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
                   >
-                    <UserCheck className="w-5 h-5" />
-                    Claim Lead
+                    {isSubmittingDecision ? (
+                      <>
+                        <RefreshCw className="w-5 h-5 animate-spin" />
+                        Saving...
+                      </>
+                    ) : (
+                      <>
+                        <UserCheck className="w-5 h-5" />
+                        Claim Lead
+                      </>
+                    )}
                   </button>
                   <button
                     onClick={() => handleClaimDecision('keep_in_dialer')}
-                    className="flex-1 bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-700 hover:to-cyan-700 text-white py-4 px-6 rounded-xl font-bold text-lg transition-all shadow-lg shadow-blue-500/30 hover:shadow-blue-500/50 flex items-center justify-center gap-2"
+                    disabled={isSubmittingDecision}
+                    className="flex-1 bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-700 hover:to-cyan-700 text-white py-4 px-6 rounded-xl font-bold text-lg transition-all shadow-lg shadow-blue-500/30 hover:shadow-blue-500/50 flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
                   >
-                    <RefreshCw className="w-5 h-5" />
-                    Keep in Dialer
+                    {isSubmittingDecision ? (
+                      <>
+                        <RefreshCw className="w-5 h-5 animate-spin" />
+                        Saving...
+                      </>
+                    ) : (
+                      <>
+                        <RefreshCw className="w-5 h-5" />
+                        Keep in Dialer
+                      </>
+                    )}
                   </button>
                 </div>
               ) : lastDecisionType === 'claim' ? (
