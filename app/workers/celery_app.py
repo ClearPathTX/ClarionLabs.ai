@@ -49,6 +49,8 @@ celery_app = Celery(
         'app.workers.mac_mini_polling_tasks',
         'app.workers.meta_leads_sync_tasks',
         'app.workers.meta_leads_webhook_tasks',
+        'app.workers.meta_forms_discovery_tasks',
+        'app.workers.ctm_forward_tasks',
         'app.workers.connection_health_tasks',
         'app.workers.meta_sync_health_tasks',
         'app.workers.learning_quality_tasks',
@@ -64,6 +66,8 @@ celery_app = Celery(
         'app.workers.db_pool_metrics_tasks',
         'app.workers.gdpr_tasks',
         'app.workers.meta_lead_transfer_tasks',
+        'app.workers.crm_notification_tasks',
+        'app.workers.rep_analytics_tasks',
     ]
 )
 
@@ -318,6 +322,12 @@ celery_app.conf.beat_schedule = {
         'kwargs': {'days_back': 3},
         'options': {'expires': 160}  # Expire before next run
     },
+    # Discover lead-forms per connected Meta page every hour (populates meta_lead_forms)
+    'meta-forms-discovery': {
+        'task': 'app.workers.meta_forms_discovery_tasks.discover_meta_lead_forms',
+        'schedule': crontab(minute=17),  # Hourly at :17 to avoid clustering on the hour
+        'options': {'expires': 3000}  # Expire before next run
+    },
     # =========================================================================
     # AI ANALYST INSIGHT DIGESTS
     # =========================================================================
@@ -463,6 +473,36 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.meta_lead_transfer_tasks.sync_all_sf_lead_transfers',
         'schedule': crontab(minute='*/15'),
         'options': {'expires': 900},
+    },
+    # =========================================================================
+    # CRM NOTIFICATION TASKS
+    # =========================================================================
+    'check-crm-overdue-tasks': {
+        'task': 'check_crm_overdue_tasks',
+        'schedule': crontab(minute=0),  # Every hour on the hour
+        'options': {'expires': 3600},
+    },
+    'check-crm-stale-leads': {
+        'task': 'check_crm_stale_leads',
+        'schedule': crontab(hour=7, minute=0),  # Daily at 7 AM UTC
+        'options': {'expires': 3600},
+    },
+    # =========================================================================
+    # DIALER CALL-ATTEMPT FINALIZER
+    # Recovers rows stuck at outcome=NULL (dropped webhook, cross-instance race,
+    # silent analytics exception). Queries Twilio REST to get the real state.
+    # =========================================================================
+    'finalize-pending-call-attempts': {
+        'task': 'app.workers.rep_analytics_tasks.finalize_pending_call_attempts',
+        'schedule': crontab(minute='*/15'),
+        'options': {'expires': 600},
+    },
+    # Nightly rebuild of rep_daily_stats from dialer_call_attempts — absorbs
+    # whatever the finalizer recovered during the day.
+    'recalculate-daily-stats': {
+        'task': 'recalculate_daily_stats',
+        'schedule': crontab(hour=2, minute=15),
+        'options': {'expires': 3600},
     },
 }
 

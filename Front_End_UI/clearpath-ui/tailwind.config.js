@@ -63,8 +63,9 @@ export default {
         'surface-light': '#1e2631',
       },
       borderRadius: {
-        'brand': '12px',
-        'brand-lg': '20px',
+        'brand': '10px',
+        'brand-lg': '16px',
+        'bento': '20px',
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', 'sans-serif'],

@@ -1,7 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
-import { useNavigate } from 'react-router-dom'
 import {
-  ArrowLeft,
   Phone,
   PhoneCall,
   CheckCircle,
@@ -10,6 +8,9 @@ import {
   Clock,
   RefreshCw,
 } from 'lucide-react'
+import { BackButton } from '../components/navigation/BackButton'
+import { HomeLogo } from '../components/navigation/HomeLogo'
+import { ModuleHeader } from '../components/navigation/ModuleHeader'
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip } from 'recharts'
 import { getAllRepsStatus } from '../services/dialerAdminApi'
 import type { AdminDashboardResponse, RepSessionStatus } from '../services/dialerAdminApi'
@@ -19,7 +20,6 @@ type SortField = 'rep_name' | 'dialer_status' | 'is_available' | 'active_calls' 
 type SortOrder = 'asc' | 'desc'
 
 export const RepMonitor = () => {
-  const navigate = useNavigate()
   const [data, setData] = useState<AdminDashboardResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -431,15 +431,10 @@ export const RepMonitor = () => {
       <div className="border-b border-navy-600/30">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
           <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => navigate('/home')}
-                className="p-2 hover:bg-navy-700/50 rounded-lg transition-colors"
-                title="Back to Command Center"
-              >
-                <ArrowLeft className="w-5 h-5" />
-              </button>
-              <h1 className="text-3xl font-bold text-white">Rep Monitor</h1>
+            <div className="flex items-center gap-3 min-w-0">
+              <BackButton />
+              <HomeLogo />
+              <ModuleHeader title="Rep Monitor" />
             </div>
 
             <div className="flex items-center gap-4">

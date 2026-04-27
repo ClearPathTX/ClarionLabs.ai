@@ -42,12 +42,18 @@ Create a file named `send_message.scpt` in your project folder:
 ```applescript
 on run {targetNumber, targetMessage}
     tell application "Messages"
-        set targetService to 1st service whose service type = iMessage
+        try
+            set targetService to 1st service whose service type = SMS
+        on error
+            set targetService to 1st service whose service type = iMessage
+        end try
         set targetBuddy to buddy targetNumber of targetService
         send targetMessage to targetBuddy
     end tell
 end run
 ```
+
+**Why SMS-first:** the fleet is intended to send green-bubble SMS from the paired iPhone's cellular number via Text Message Forwarding. If Apple's SMS service is unavailable on a given Mac (iPhone not paired / offline), it falls back to iMessage so sending doesn't hard-fail. Verify `SMS` appears in `Messages.app → Settings → iMessage → Services` on each Mac.
 
 ### Step 2: Test the AppleScript
 

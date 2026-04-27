@@ -38,6 +38,7 @@
     "d3-geo": "^3.1.1",
     "daisyui": "^5.5.14",
     "dompurify": "^3.3.1",
+    "fabric": "^6.9.1",
     "html-to-image": "^1.11.13",
     "html2canvas": "^1.4.1",
     "jspdf": "^4.2.1",

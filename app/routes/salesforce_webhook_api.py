@@ -305,20 +305,25 @@ async def salesforce_dnc_webhook(
                 logger.warning(f"[SF-WEBHOOK] No meta_lead_id for SF Lead {sf_id}, falling back to phone hash matching")
 
             # ================================================================
-            # SPECIAL CASE: "Attempted Contact" → schedule for dialer in 24h
+            # SPECIAL CASE: "Attempted Contact" or "Long Term Follow Up"
+            #   → (re)schedule lead for dialer in 5 min
+            # Both statuses reactivate the lead with the same logic. Age-group
+            # bucketing remains driven by the lead's original created_time —
+            # we do NOT touch it here, so a long-sitting lead will land in
+            # whichever bucket its actual age dictates.
             # ================================================================
-            if status == "attempted contact":
+            if status in ("attempted contact", "long term follow up"):
                 ac_query = db.query(PowerDialerLead).filter(match_filter)
                 if not meta_lead_id:
                     ac_query = ac_query.filter(PowerDialerLead.organization_id == CLEARPATH_ORG_ID)
                 matching_leads = ac_query.all()
 
                 if not matching_leads:
-                    logger.info(f"[SF-WEBHOOK] No matching leads for {match_desc} (attempted contact)")
+                    logger.info(f"[SF-WEBHOOK] No matching leads for {match_desc} ({status})")
                     continue
 
                 now = datetime.utcnow()
-                activate_at = now + timedelta(minutes=30)
+                activate_at = now + timedelta(minutes=5)
                 for lead in matching_leads:
                     lead.sf_status_override = raw_status
                     lead.updated_at = now
@@ -331,7 +336,7 @@ async def salesforce_dnc_webhook(
                     activated_count += 1
                     logger.info(
                         f"[SF-WEBHOOK] SCHEDULED lead {lead.id} - "
-                        f"'Attempted Contact' → will enter queue at {activate_at.isoformat()}, SF ID: {sf_id}"
+                        f"'{raw_status}' → will enter queue at {activate_at.isoformat()}, SF ID: {sf_id}"
                     )
 
                 continue

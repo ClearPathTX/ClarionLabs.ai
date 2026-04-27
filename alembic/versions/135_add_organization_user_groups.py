@@ -3,8 +3,8 @@
 Adds org-scoped named user groups with a join table of memberships.
 Admins/owners manage groups; any member can see the groups they belong to.
 
-Revision ID: 118_add_organization_user_groups
-Revises: 117_scaling_composite_indexes
+Revision ID: 135_add_organization_user_groups
+Revises: 134_placement_primary_text
 Create Date: 2026-04-21
 """
 from alembic import op
@@ -12,8 +12,8 @@ import sqlalchemy as sa
 from sqlalchemy import inspect
 
 
-revision = '118_add_organization_user_groups'
-down_revision = '117_scaling_composite_indexes'
+revision = '135_add_organization_user_groups'
+down_revision = '134_placement_primary_text'
 branch_labels = None
 depends_on = None
 

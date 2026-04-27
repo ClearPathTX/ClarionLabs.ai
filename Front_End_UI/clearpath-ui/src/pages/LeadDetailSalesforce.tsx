@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
-  ArrowLeft, User, Phone, Mail, MapPin, Building2, Heart,
+  User, Phone, Mail, MapPin, Building2, Heart,
   DollarSign, Plane, AlertCircle, Briefcase, BarChart3, Settings,
   CheckCircle, Star, XCircle, TrendingUp, Activity, FileText,
   Shield, ExternalLink, RefreshCw, Send, Pin, MessageSquare, Trash2, Edit3, Reply, PhoneCall, CalendarClock,
@@ -9,6 +9,9 @@ import {
 } from 'lucide-react'
 import { Button } from '../components/ui/Button'
 import { ProfileButton } from '../components/ProfileButton'
+import { BackButton } from '../components/navigation/BackButton'
+import { HomeLogo } from '../components/navigation/HomeLogo'
+import { ModuleHeader } from '../components/navigation/ModuleHeader'
 import { CollapsibleSection, EditableField, FacilityCheckboxGrid, RunVobCheckModal } from '../components/crm'
 import { crmApi } from '../services/crmApi'
 import type { LeadDetail, LeadUpdateRequest, BenEligibilityData, LeadNote, TeamMember, CRMTask, TaskCreateRequest } from '../services/crmApi'
@@ -448,7 +451,7 @@ export const LeadDetailSalesforce = () => {
       <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950 flex items-center justify-center">
         <div className="text-center">
           <p className="text-red-400 mb-4">{error || 'Lead not found'}</p>
-          <Button onClick={() => navigate(crmBase)}>Back to Leads</Button>
+          <Button onClick={() => navigate(`${crmBase}/leads`)}>Back to Leads</Button>
         </div>
       </div>
     )
@@ -497,36 +500,18 @@ export const LeadDetailSalesforce = () => {
       {/* Header */}
       <header className="bg-navy-900/80 border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-40 backdrop-blur-xl">
         <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            {/* Logo */}
-            <button
-              onClick={() => navigate('/home')}
-              className="flex items-center gap-3 p-2 -ml-2 hover:bg-navy-700/50 rounded-xl transition-colors group"
-              title="Back to Command Center"
-            >
-              <div className="relative">
-                <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-20 group-hover:opacity-40 blur transition duration-300" />
-                <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-9 w-9 object-contain" />
-              </div>
-              <ArrowLeft className="w-4 h-4 text-gray-400 group-hover:text-cyan-400 transition-colors" />
-            </button>
-
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/25">
-                <User className="w-5 h-5 text-white" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-gray-400 uppercase font-medium">Lead</span>
-                  {lead.is_hotlist && (
-                    <Star className="w-4 h-4 text-yellow-500 fill-yellow-500" />
-                  )}
-                </div>
-                <h1 className="text-xl font-bold text-white">
-                  {cleanPII(lead.contact_name) || cleanPII(lead.patient_name) || lead.lead_id}
-                </h1>
-              </div>
-            </div>
+          <div className="flex items-center gap-3">
+            <BackButton fallback={crmBase} />
+            <HomeLogo />
+            <ModuleHeader
+              title={cleanPII(lead.contact_name) || cleanPII(lead.patient_name) || lead.lead_id}
+              subtitle="Lead"
+              size="sm"
+              showIcon={false}
+            />
+            {lead.is_hotlist && (
+              <Star className="w-4 h-4 text-yellow-500 fill-yellow-500" />
+            )}
 
             {/* Status Badge */}
             <span className={`ml-4 px-3 py-1 text-xs font-bold rounded-full border ${
@@ -574,7 +559,7 @@ export const LeadDetailSalesforce = () => {
               </button>
             )}
             <button
-              onClick={() => navigate(crmBase)}
+              onClick={() => navigate(`${crmBase}/leads`)}
               className="flex items-center gap-2 px-3 py-2 bg-navy-700/50 hover:bg-navy-600/50 text-gray-300 rounded-lg transition-colors border border-navy-600/50"
             >
               <span className="text-sm font-medium">Back to Leads</span>
@@ -786,6 +771,31 @@ export const LeadDetailSalesforce = () => {
                 <EditableField label="Hotlist Note" value={lead.hotlist_note} fieldKey="hotlist_note" onSave={handleFieldSave} type="textarea" />
                 <EditableField label="Email Opt-in" value={lead.email_opt_in} fieldKey="email_opt_in" onSave={handleFieldSave} type="checkbox" />
                 <EditableField label="Alumni F/U Stage" value={lead.alumni_followup_stage} fieldKey="alumni_followup_stage" onSave={handleFieldSave} />
+                <EditableField label="How did you hear?" value={lead.how_did_you_hear} fieldKey="how_did_you_hear" onSave={handleFieldSave} />
+
+                {/* Qualifying Factors — read-only pill display */}
+                <div className="md:col-span-2">
+                  <label className="block text-xs font-medium text-gray-400 mb-1">Qualifying Factors</label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(lead.qualifying_factors && lead.qualifying_factors.length > 0) ? lead.qualifying_factors.map((f: string) => (
+                      <span key={f} className="px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 text-xs border border-cyan-500/30">
+                        {f.replace(/_/g, ' ')}
+                      </span>
+                    )) : <span className="text-xs text-gray-500">None</span>}
+                  </div>
+                </div>
+
+                {/* Labels */}
+                <div className="md:col-span-2">
+                  <label className="block text-xs font-medium text-gray-400 mb-1">Labels</label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(lead.labels && lead.labels.length > 0) ? lead.labels.map((l: string) => (
+                      <span key={l} className="px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-300 text-xs border border-purple-500/30">
+                        {l}
+                      </span>
+                    )) : <span className="text-xs text-gray-500">None</span>}
+                  </div>
+                </div>
               </div>
             </CollapsibleSection>
 

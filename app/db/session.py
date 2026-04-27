@@ -30,7 +30,7 @@ POOL_SETTINGS = {
     "max_overflow": int(os.environ.get("DB_MAX_OVERFLOW", "15")),
     "pool_timeout": int(os.environ.get("DB_POOL_TIMEOUT", "5")),
     "pool_recycle": 1800,      # Recycle connections every 30 minutes
-    "pool_pre_ping": True,     # Verify connection is alive
+    "pool_pre_ping": os.environ.get("DB_POOL_PRE_PING", "1") not in ("0", "false", "False"),
 }
 
 # ============================================================================

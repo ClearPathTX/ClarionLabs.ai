@@ -69,7 +69,12 @@ async def download_media(url: str, media_id: str, media_type: str) -> tuple[str,
     ensure_storage_directory()
 
     # Determine file extension
-    extension = ".mp4" if media_type == "video" else ".png"
+    if media_type == "video":
+        extension = ".mp4"
+    elif media_type == "audio":
+        extension = ".mp3"
+    else:
+        extension = ".png"
     filename = f"{media_id}{extension}"
     local_path = os.path.join(MEDIA_STORAGE_DIR, filename)
 
@@ -129,6 +134,10 @@ def save_media_metadata(
     style_preset: str = None,
     mood_tone: str = None,
     video_length: int = None,
+    source_ad_id: str = None,
+    placement: str = None,
+    primary_text: str = None,
+    organization_id: str = None,
 ) -> GeneratedMediaModel:
     """
     Save media metadata to database.
@@ -151,7 +160,7 @@ def save_media_metadata(
         GeneratedMediaModel: The created database record
     """
     try:
-        media_record = GeneratedMediaModel(
+        kwargs = dict(
             id=media_id,
             media_type=media_type,
             filename=filename,
@@ -163,8 +172,15 @@ def save_media_metadata(
             mood_tone=mood_tone,
             video_length=video_length,
             file_size_bytes=file_size_bytes,
+            source_ad_id=source_ad_id,
+            placement=placement,
+            primary_text=primary_text,
             downloaded_at=datetime.utcnow(),
         )
+        if organization_id:
+            kwargs["organization_id"] = organization_id
+
+        media_record = GeneratedMediaModel(**kwargs)
 
         db.add(media_record)
         db.commit()

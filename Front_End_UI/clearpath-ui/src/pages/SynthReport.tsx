@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef, Fragment } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router-dom'
 import {
   AreaChart, Area, BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
   XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
@@ -12,6 +12,9 @@ import {
 } from 'lucide-react'
 // BarChart, Bar imported when needed for Meta/Google phases
 import { ProfileButton } from '../components/ProfileButton'
+import { BackButton } from '../components/navigation/BackButton'
+import { HomeLogo } from '../components/navigation/HomeLogo'
+import { ModuleHeader } from '../components/navigation/ModuleHeader'
 import { formatCurrency, formatNumber } from '../lib/utils'
 import {
   synthReportApi,
@@ -2986,7 +2989,6 @@ const TAB_META: Record<TabKey, { label: string; icon: React.ReactNode; color: st
 // ===========================================================================
 
 export function SynthReport() {
-  const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const reportRef = useRef<HTMLDivElement>(null)
 
@@ -3086,19 +3088,14 @@ export function SynthReport() {
       <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-50 shadow-lg shadow-cyan-500/5">
         <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/30 to-transparent" />
         <div className="max-w-screen-2xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <button onClick={() => navigate(-1)} className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-gray-400 hover:text-cyan-300 bg-navy-800/50 hover:bg-navy-700/50 border border-navy-600/30 hover:border-cyan-500/30 rounded-xl transition-all duration-200">
-              <ArrowLeft className="w-4 h-4" /> Back
-            </button>
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-violet-500 to-purple-700 flex items-center justify-center shadow-lg shadow-purple-500/20">
-                <BarChart3 className="w-5 h-5 text-white" />
-              </div>
-              <div>
-                <h1 className="text-lg font-bold text-transparent bg-gradient-to-r from-white via-cyan-100 to-blue-100 bg-clip-text">SynthReport</h1>
-                <p className="text-xs text-cyan-500/70 font-medium">Executive Performance Dashboard</p>
-              </div>
-            </div>
+          <div className="flex items-center gap-3 min-w-0">
+            <BackButton />
+            <HomeLogo size="sm" />
+            <ModuleHeader
+              title="SynthReport"
+              subtitle="Executive Performance Dashboard"
+              size="sm"
+            />
           </div>
           <div className="flex items-center gap-2">
             <button

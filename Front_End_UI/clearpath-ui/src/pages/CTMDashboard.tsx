@@ -37,6 +37,9 @@ import {
   Cell,
 } from 'recharts'
 import { ProfileButton } from '../components/ProfileButton'
+import { BackButton } from '../components/navigation/BackButton'
+import { HomeLogo } from '../components/navigation/HomeLogo'
+import { ModuleHeader } from '../components/navigation/ModuleHeader'
 import { ctmDashboardApi } from '../services/ctmDashboardApi'
 import type {
   CTMKPIs,
@@ -943,22 +946,14 @@ export const CTMDashboard = () => {
         <div className="max-w-screen-2xl mx-auto px-6 py-4">
           <div className="flex items-center justify-between gap-4">
             {/* Left */}
-            <div className="flex items-center gap-4">
-              <button
-                onClick={() => navigate('/home')}
-                className="p-2 rounded-xl bg-navy-800 border border-white/10 text-slate-400 hover:text-white hover:border-cyan-500/40 transition-all"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20">
-                  <PhoneCall className="w-5 h-5 text-white" />
-                </div>
-                <div>
-                  <h1 className="text-base font-bold text-white tracking-tight">CTM Dashboard</h1>
-                  <p className="text-[10px] text-slate-400">Call Tracking Metrics Analytics</p>
-                </div>
-              </div>
+            <div className="flex items-center gap-3 min-w-0">
+              <BackButton />
+              <HomeLogo size="sm" />
+              <ModuleHeader
+                title="CTM Dashboard"
+                subtitle="Call Tracking Metrics Analytics"
+                size="sm"
+              />
             </div>
 
             {/* Center — Tabs */}

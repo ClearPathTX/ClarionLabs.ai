@@ -27,8 +27,8 @@ AGE_GROUP_CONFIGS = {
         "age_max_hours": 24,
         "max_attempts": 4,
         "daily_target": 4,  # All 4 attempts happen in the first day
-        # 4 total attempts: 1→2: +5min, 2→3: +30min, 3→4: +60min
-        "cadence_minutes": [5, 30, 60],
+        # 4 total attempts: 1→2: +5min, 2→3: +15min, 3→4: +30min
+        "cadence_minutes": [5, 15, 30],
         "color": "green",
         "description": "Fresh leads - aggressive same-day calling"
     },

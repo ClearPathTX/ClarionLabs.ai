@@ -14,9 +14,11 @@ from loguru import logger
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from .helpers import get_user_or_api_key, get_org_id_for_user
+from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403
 from app.db.session import get_db
-from app.models.sqlalchemy_models import User, CRMEnhancement, CRMLeadNote
+from app.db.crm_session import get_crm_db
+from app.models.crm_models import CRMLead, CRMNote
+from app.models.sqlalchemy_models import User
 from app.core.config import settings
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE
 
@@ -49,18 +51,13 @@ async def send_sms_to_lead(
     request: Request,
     lead_id: int = Path(...),
     sms_data: SMSSendRequest = ...,
-    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Send an SMS to a lead and log it as an activity note."""
-    org_id = get_org_id_for_user(user, db)
-
-    # Verify lead exists and belongs to org
-    lead = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id).first()
-    if not lead:
-        raise HTTPException(status_code=404, detail="Lead not found")
-    if org_id and lead.organization_id != org_id:
-        raise HTTPException(status_code=403, detail="Access denied")
+    org_id = get_org_id_for_user(user, app_db)
+    lead = get_lead_or_403(lead_id, org_id, db)
 
     # Check Twilio config
     if not settings.TWILIO_ACCOUNT_SID or not settings.TWILIO_AUTH_TOKEN:
@@ -104,7 +101,7 @@ async def send_sms_to_lead(
 
     # Log as activity note on the lead
     note_id = str(uuid.uuid4())
-    note = CRMLeadNote(
+    note = CRMNote(
         id=note_id,
         organization_id=lead.organization_id,
         lead_id=lead_id,

@@ -4,7 +4,6 @@
  * Visual website builder with drag-and-drop sections, live preview, and deployment.
  */
 import { useState, useEffect, useCallback } from 'react'
-import { useNavigate } from 'react-router-dom'
 import {
   Plus,
   Globe,
@@ -32,6 +31,9 @@ import {
 import { Button } from '../components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
 import { ProfileButton } from '../components/ProfileButton'
+import { BackButton } from '../components/navigation/BackButton'
+import { HomeLogo } from '../components/navigation/HomeLogo'
+import { ModuleHeader } from '../components/navigation/ModuleHeader'
 import { websiteBuilderApi } from '../services/websiteBuilderApi'
 import {
   SectionToolbox,
@@ -73,8 +75,6 @@ const statusLabels: Record<string, string> = {
 }
 
 export const WebsiteBuilder = () => {
-  const navigate = useNavigate()
-
   // View state
   const [viewMode, setViewMode] = useState<ViewMode>('list')
   const [isLoading, setIsLoading] = useState(false)
@@ -1128,19 +1128,10 @@ export const WebsiteBuilder = () => {
       {/* Header */}
       <header className="sticky top-0 z-10 border-b border-gray-800 bg-gray-900/95 backdrop-blur">
         <div className="max-w-[1920px] mx-auto px-4 h-14 flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <button
-              onClick={() => navigate('/home')}
-              className="flex items-center gap-2 text-gray-400 hover:text-white transition-colors"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </button>
-            <div className="flex items-center gap-2">
-              <div className="p-2 bg-gradient-to-br from-lime-500/20 to-amber-500/20 rounded-lg">
-                <Globe className="w-5 h-5 text-lime-400" />
-              </div>
-              <h1 className="text-lg font-semibold">Website Builder</h1>
-            </div>
+          <div className="flex items-center gap-3 min-w-0">
+            <BackButton />
+            <HomeLogo size="sm" />
+            <ModuleHeader title="Website Builder" size="sm" />
           </div>
           <ProfileButton />
         </div>

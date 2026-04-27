@@ -11,39 +11,44 @@ interface CollapsibleSectionProps {
 
 const accentColors = {
   cyan: {
-    gradient: 'from-cyan-500/20 via-blue-500/10 to-purple-500/5',
-    border: 'border-cyan-500/30',
-    glow: 'shadow-cyan-500/10',
+    gradient: '',
+    border: 'border-navy-700/40',
+    glow: '',
     icon: 'text-cyan-400',
     title: 'text-cyan-400',
+    bar: 'bg-cyan-500',
   },
   purple: {
-    gradient: 'from-purple-500/20 via-pink-500/10 to-blue-500/5',
-    border: 'border-purple-500/30',
-    glow: 'shadow-purple-500/10',
+    gradient: '',
+    border: 'border-navy-700/40',
+    glow: '',
     icon: 'text-purple-400',
     title: 'text-purple-400',
+    bar: 'bg-purple-500',
   },
   green: {
-    gradient: 'from-green-500/20 via-emerald-500/10 to-cyan-500/5',
-    border: 'border-green-500/30',
-    glow: 'shadow-green-500/10',
+    gradient: '',
+    border: 'border-navy-700/40',
+    glow: '',
     icon: 'text-green-400',
     title: 'text-green-400',
+    bar: 'bg-green-500',
   },
   blue: {
-    gradient: 'from-blue-500/20 via-indigo-500/10 to-purple-500/5',
-    border: 'border-blue-500/30',
-    glow: 'shadow-blue-500/10',
+    gradient: '',
+    border: 'border-navy-700/40',
+    glow: '',
     icon: 'text-blue-400',
     title: 'text-blue-400',
+    bar: 'bg-blue-500',
   },
   orange: {
-    gradient: 'from-orange-500/20 via-amber-500/10 to-yellow-500/5',
-    border: 'border-orange-500/30',
-    glow: 'shadow-orange-500/10',
+    gradient: '',
+    border: 'border-navy-700/40',
+    glow: '',
     icon: 'text-orange-400',
     title: 'text-orange-400',
+    bar: 'bg-orange-500',
   },
 }
 
@@ -58,28 +63,31 @@ export const CollapsibleSection: React.FC<CollapsibleSectionProps> = ({
   const colors = accentColors[accentColor]
 
   return (
-    <div className={`rounded-2xl border-2 ${colors.border} bg-gradient-to-br ${colors.gradient} shadow-lg ${colors.glow} overflow-hidden transition-all duration-300`}>
+    <div className={`relative rounded-lg border ${colors.border} bg-navy-800/40 overflow-hidden transition-all duration-300`}>
+      {/* Left accent bar */}
+      <div className={`absolute left-0 top-0 bottom-0 w-1 ${colors.bar}`} />
+
       {/* Header */}
       <button
         onClick={() => setIsOpen(!isOpen)}
-        className="w-full flex items-center justify-between px-6 py-4 hover:bg-white/5 transition-colors"
+        className="w-full flex items-center justify-between pl-5 pr-4 py-3 hover:bg-white/5 transition-colors"
       >
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
           {icon && (
-            <div className={`w-8 h-8 rounded-lg bg-navy-800/80 flex items-center justify-center ${colors.icon}`}>
+            <div className={`w-7 h-7 rounded-md bg-navy-700/50 flex items-center justify-center ${colors.icon}`}>
               {icon}
             </div>
           )}
-          <span className={`font-bold text-lg ${colors.title}`}>{title}</span>
+          <span className={`font-semibold text-sm ${colors.title}`}>{title}</span>
         </div>
         <ChevronDown
-          className={`w-5 h-5 text-gray-400 transition-transform duration-200 ${isOpen ? 'rotate-0' : '-rotate-90'}`}
+          className={`w-4 h-4 text-gray-400 transition-transform duration-200 ${isOpen ? 'rotate-0' : '-rotate-90'}`}
         />
       </button>
 
       {/* Content */}
       {isOpen && (
-        <div className="px-6 pb-6 pt-2">
+        <div className="pl-5 pr-4 pb-5 pt-1">
           {children}
         </div>
       )}

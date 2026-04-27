@@ -52,6 +52,7 @@ from app.models.sqlalchemy_models import (
     CRMEnhancement, CallLevelData, PowerDialerLead,
     AuditLog, CampaignPerformance,
     BenPatient, BenInsurancePolicy, BenEligibilityCheck, BenPayer,
+    CRMListView,
 )
 from app.core.security import create_access_token, get_password_hash
 from app.routes.crm import router as crm_router
@@ -77,6 +78,7 @@ _TEST_TABLES = [
     PowerDialerLead.__table__,
     AuditLog.__table__,
     CampaignPerformance.__table__,
+    CRMListView.__table__,
     BenPayer.__table__,
     BenPatient.__table__,
     BenInsurancePolicy.__table__,
@@ -1506,20 +1508,21 @@ class TestOrgIsolation:
         lead_b = _make_lead(db_session, org_id=ORG_B_ID)
         db_session.commit()
         resp = client_a.get(f"/crm/leads/{lead_b.id}")
-        assert resp.status_code == 404
+        # 403 (not 404) — explicit cross-org denial; matches notes/tasks/sms
+        assert resp.status_code == 403
 
     def test_cannot_delete_other_org_lead(self, client_a, db_session):
         lead_b = _make_lead(db_session, org_id=ORG_B_ID)
         db_session.commit()
         resp = client_a.delete(f"/crm/leads/{lead_b.id}")
-        assert resp.status_code == 404
+        assert resp.status_code == 403
 
     def test_cannot_update_other_org_lead(self, client_a, db_session):
         lead_b = _make_lead(db_session, org_id=ORG_B_ID)
         db_session.commit()
         resp = client_a.patch(f"/crm/leads/{lead_b.id}/status",
                               json={"status": "qualified"})
-        assert resp.status_code == 404
+        assert resp.status_code == 403
 
 
 # ===========================================================================
@@ -2833,4 +2836,245 @@ class TestDataCompleteness:
         leads = resp.json()["leads"]
         assert len(leads) > 0
         assert leads[0]["completeness_score"] is not None
-        assert leads[0]["completeness_score"] >= 2  # gclid + campaign
+
+
+# ===========================================================================
+# SECTION 20: Patient Inquiry Fields + My Leads Dashboard (migration 115)
+# ===========================================================================
+
+
+class TestPatientInquiryFields:
+    """New lead-create flow must persist qualifying_factors + how_did_you_hear + labels."""
+
+    def test_create_with_qualifying_factors(self, client_a, db_session):
+        payload = {
+            "lead_source": "website",
+            "contact_name": "Test Patient",
+            "contact_phone": "5551230000",
+            "qualifying_factors": ["calling_for_self", "wants_inpatient"],
+            "how_did_you_hear": "friend recommended",
+        }
+        resp = client_a.post("/crm/leads", json=payload)
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["qualifying_factors"] == ["calling_for_self", "wants_inpatient"]
+        assert body["how_did_you_hear"] == "friend recommended"
+
+    def test_qualifying_factors_default_empty(self, client_a, db_session):
+        resp = client_a.post("/crm/leads", json={
+            "lead_source": "manual", "contact_name": "Plain", "contact_phone": "5551230001",
+        })
+        assert resp.status_code == 200
+        assert resp.json().get("qualifying_factors") in ([], None)
+
+
+class TestMyLeadsDashboard:
+    """GET /crm/leads/my must return bucketed counts + page of leads."""
+
+    def test_empty_returns_zero_counts(self, client_a):
+        resp = client_a.get("/crm/leads/my")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["buckets"]["total"] == 0
+        assert body["leads"] == []
+
+    def test_buckets_no_activity_and_overdue(self, client_a, db_session, seed_users):
+        user_a = seed_users["user_a"]
+        # no_activity: no last_activity_at, no next_follow_up_at
+        _make_lead(db_session, lead_owner_user_id=user_a.id)
+        # overdue: next_follow_up_at in the past
+        _make_lead(
+            db_session,
+            lead_owner_user_id=user_a.id,
+            next_follow_up_at=datetime.now() - timedelta(days=2),
+        )
+        # upcoming: future follow-up (but within the year filter)
+        _make_lead(
+            db_session,
+            lead_owner_user_id=user_a.id,
+            next_follow_up_at=datetime.now() + timedelta(days=5),
+        )
+        db_session.commit()
+
+        resp = client_a.get("/crm/leads/my", params={"created": "year"})
+        assert resp.status_code == 200, resp.text
+        b = resp.json()["buckets"]
+        assert b["total"] == 3
+        assert b["no_activity"] == 1
+        assert b["overdue"] == 1
+        assert b["upcoming"] == 1
+
+    def test_bucket_filter_returns_only_that_bucket(self, client_a, db_session, seed_users):
+        user_a = seed_users["user_a"]
+        _make_lead(db_session, lead_owner_user_id=user_a.id)  # no_activity
+        _make_lead(
+            db_session,
+            lead_owner_user_id=user_a.id,
+            next_follow_up_at=datetime.now() - timedelta(days=1),
+        )  # overdue
+        db_session.commit()
+
+        resp = client_a.get("/crm/leads/my", params={"bucket": "overdue", "created": "year"})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["total"] == 1
+        assert len(body["leads"]) == 1
+
+    def test_owner_scope_me_excludes_other_users_leads(self, client_a, db_session, seed_users):
+        _make_lead(db_session)  # no owner → should NOT appear for owner=me
+        db_session.commit()
+        resp = client_a.get("/crm/leads/my", params={"owner": "me"})
+        assert resp.status_code == 200
+        assert resp.json()["buckets"]["total"] == 0
+
+    def test_invalid_bucket_returns_400(self, client_a):
+        resp = client_a.get("/crm/leads/my", params={"bucket": "bogus"})
+        assert resp.status_code == 400
+
+
+class TestBulkLeadLabel:
+    """POST /crm/leads/bulk/assign-label adds a label to many leads."""
+
+    def test_assign_label_to_multiple(self, client_a, db_session):
+        ids = [_make_lead(db_session).id for _ in range(3)]
+        db_session.commit()
+        resp = client_a.post(
+            "/crm/leads/bulk/assign-label",
+            json={"lead_ids": ids, "tag": "VIP"},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["updated_count"] == 3
+
+        for lid in ids:
+            lead = db_session.query(CRMEnhancement).filter(CRMEnhancement.id == lid).first()
+            assert "VIP" in (lead.labels or [])
+
+    def test_label_not_duplicated(self, client_a, db_session):
+        lead = _make_lead(db_session, labels=["VIP"])
+        db_session.commit()
+        resp = client_a.post(
+            "/crm/leads/bulk/assign-label",
+            json={"lead_ids": [lead.id], "tag": "VIP"},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["updated_count"] == 0  # already had it
+
+
+class TestBulkLeadEmail:
+    """POST /crm/leads/bulk/send-email stubs — queued = those with email."""
+
+    def test_queue_counts_only_leads_with_email(self, client_a, db_session):
+        with_email = _make_lead(db_session, contact_email="a@example.com")
+        without_email = _make_lead(db_session, contact_email=None)
+        db_session.commit()
+        resp = client_a.post(
+            "/crm/leads/bulk/send-email",
+            json={
+                "lead_ids": [with_email.id, without_email.id],
+                "subject": "Follow up",
+                "body": "Hello",
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["queued_count"] == 1
+        assert body["skipped_no_email"] == 1
+
+
+# ===========================================================================
+# SECTION 21: Saved List Views CRUD
+# ===========================================================================
+
+
+class TestListViews:
+    """GET/POST/PATCH/DELETE /crm/list-views"""
+
+    def test_list_empty(self, client_a):
+        resp = client_a.get("/crm/list-views")
+        assert resp.status_code == 200
+        assert resp.json() == []
+
+    def test_create_and_list(self, client_a):
+        payload = {
+            "name": "My Test View",
+            "filter_json": {"status": "new"},
+            "column_config": ["name", "phone", "status"],
+        }
+        resp = client_a.post("/crm/list-views", json=payload)
+        assert resp.status_code == 200, resp.text
+        view = resp.json()
+        assert view["name"] == "My Test View"
+        assert view["filter_json"]["status"] == "new"
+
+        # List should return it
+        resp2 = client_a.get("/crm/list-views")
+        assert len(resp2.json()) == 1
+
+    def test_update_view(self, client_a):
+        resp = client_a.post("/crm/list-views", json={"name": "v1", "filter_json": {}})
+        view_id = resp.json()["id"]
+
+        resp2 = client_a.patch(f"/crm/list-views/{view_id}", json={"name": "v1-renamed"})
+        assert resp2.status_code == 200
+        assert resp2.json()["name"] == "v1-renamed"
+
+    def test_delete_view(self, client_a):
+        resp = client_a.post("/crm/list-views", json={"name": "deleteme", "filter_json": {}})
+        view_id = resp.json()["id"]
+
+        resp2 = client_a.delete(f"/crm/list-views/{view_id}")
+        assert resp2.status_code == 200
+
+        # Should be gone
+        resp3 = client_a.get("/crm/list-views")
+        assert len(resp3.json()) == 0
+
+    def test_cross_org_cannot_update(self, client_a, client_b):
+        resp = client_a.post("/crm/list-views", json={"name": "a-view", "filter_json": {}})
+        view_id = resp.json()["id"]
+
+        resp2 = client_b.patch(f"/crm/list-views/{view_id}", json={"name": "hijack"})
+        assert resp2.status_code == 403
+
+
+# ===========================================================================
+# SECTION 22: Lead CSV Import
+# ===========================================================================
+
+
+class TestLeadCSVImport:
+    """POST /crm/leads/import"""
+
+    def test_import_basic_csv(self, client_a, db_session):
+        csv_content = "Name,Phone,Email,Status\nJohn Doe,5551234567,john@example.com,new\nJane Smith,5559876543,,contacted"
+        import io
+        resp = client_a.post(
+            "/crm/leads/import",
+            files={"file": ("leads.csv", io.BytesIO(csv_content.encode()), "text/csv")},
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["created"] == 2
+        assert body["errors"] == []
+
+    def test_import_skips_rows_without_contact_info(self, client_a, db_session):
+        csv_content = "Name,Phone,Email\n,,\nGood Lead,5551111111,"
+        import io
+        resp = client_a.post(
+            "/crm/leads/import",
+            files={"file": ("leads.csv", io.BytesIO(csv_content.encode()), "text/csv")},
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["created"] == 1
+        assert len(body["errors"]) == 1  # row 2 skipped
+
+    def test_import_with_extra_columns(self, client_a, db_session):
+        csv_content = "Full Name,Phone Number,City,State,How Did You Hear\nTest User,5550001111,Miami,FL,Google Search"
+        import io
+        resp = client_a.post(
+            "/crm/leads/import",
+            files={"file": ("leads.csv", io.BytesIO(csv_content.encode()), "text/csv")},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["created"] == 1

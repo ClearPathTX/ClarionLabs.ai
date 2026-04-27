@@ -29,7 +29,7 @@ from app.llm.analyst_tools import (
     get_analyst_tool_definitions,
     AnalystToolExecutor,
 )
-from app.llm.prompts import AGENTIC_ANALYST_SYSTEM_PROMPT
+from app.llm.prompts import AGENTIC_ANALYST_SYSTEM_PROMPT, MODULE_CONTEXT_ADDENDA
 from app.services.circuit_breaker import CircuitBreakerOpen
 
 
@@ -40,11 +40,18 @@ router = APIRouter()
 # Request / Response schemas
 # ---------------------------------------------------------------------------
 
+class ModuleContext(BaseModel):
+    """Optional context about which UI module the user is on."""
+    module: str
+    hints: Optional[List[str]] = None
+
+
 class AnalystChatRequest(BaseModel):
     """Request body for the agentic analyst chat endpoint."""
     message: str = Field(..., min_length=1, max_length=5000)
     conversation_history: Optional[List[Dict[str, str]]] = None
     conversation_id: Optional[int] = None
+    module_context: Optional[ModuleContext] = None
 
 
 # ---------------------------------------------------------------------------
@@ -99,6 +106,7 @@ async def analyst_chat_stream(
     _user_id = current_user.id
     _org_id = ctx.org_id
     _user_type = current_user.user_type
+    _is_rep_admin = current_user.role in ("admin", "rep_admin")
 
     # Get accessible Meta accounts for org-scoping
     accessible_meta = _get_accessible_meta_accounts(current_user, db)
@@ -118,9 +126,21 @@ async def analyst_chat_stream(
         user_id=_user_id,
         accessible_meta_accounts=accessible_meta,
         user_type=_user_type,
+        is_rep_admin=_is_rep_admin,
     )
     tools = get_analyst_tool_definitions()
     claude_service = ClaudeService()
+
+    # Compose system prompt with module context if provided
+    system_prompt = AGENTIC_ANALYST_SYSTEM_PROMPT
+    if request.module_context:
+        addendum = MODULE_CONTEXT_ADDENDA.get(request.module_context.module, "")
+        if addendum:
+            system_prompt += f"\n\n## CURRENT USER CONTEXT\n{addendum}"
+        if request.module_context.hints:
+            system_prompt += "\nAdditional context: " + "; ".join(
+                request.module_context.hints
+            )
 
     async def event_stream():
         try:
@@ -128,7 +148,7 @@ async def analyst_chat_stream(
 
             async for event in claude_service.stream_insight(
                 user_message=request.message,
-                system_prompt=AGENTIC_ANALYST_SYSTEM_PROMPT,
+                system_prompt=system_prompt,
                 tools=tools,
                 tool_executor=executor.execute,
                 conversation_history=conversation_history,

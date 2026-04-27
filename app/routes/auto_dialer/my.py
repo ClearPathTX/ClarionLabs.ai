@@ -163,7 +163,19 @@ async def get_my_dialer_status(
     current_user: User = Depends(get_current_active_user),
     ctx: TenantContext = Depends(get_tenant_context),
 ):
-    """Get current rep's dialer status."""
+    """Get current rep's dialer status.
+
+    Doubles as the client liveness signal: every poll refreshes the rep's
+    client_heartbeat in Redis. _dialing_loop auto-stops the session if this
+    heartbeat ages past CLIENT_HEARTBEAT_TIMEOUT_SECONDS, so a rep who closes
+    their laptop without hitting Stop won't leave the dialer running.
+    """
+    from app.services.dialer_redis_store import get_dialer_store
+    try:
+        get_dialer_store().set_client_heartbeat(current_user.id)
+    except Exception:
+        pass  # Best-effort; never let heartbeat write block status read
+
     session = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
@@ -1329,6 +1341,8 @@ async def get_age_group_stats(
 # and each task's first request still hit SF + the pool.
 _SF_STATUSES_CACHE_KEY = "sf:lead_statuses"
 _SF_STATUSES_TTL = 300
+_SF_DISPOSITIONS_CACHE_KEY = "sf:lead_dispositions"
+_SF_DISPOSITIONS_TTL = 300
 
 from app.middleware.rate_limiting import limiter as _limiter
 
@@ -1375,6 +1389,51 @@ async def get_salesforce_lead_statuses(
     except Exception as e:
         logger.error(f"Error fetching Salesforce lead statuses: {e}")
         return {"statuses": [], "connected": False}
+
+
+@router.get("/my/salesforce-dispositions")
+@_limiter.limit("30/minute")
+async def get_salesforce_dispositions(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Fetch active picklist values for the custom Lead.Disposition__c field.
+
+    Same caching + rate-limit treatment as /my/salesforce-lead-statuses:
+    Redis-backed 5-min cache shared across ECS tasks so a misbehaving
+    frontend (or bored rep spamming the dropdown) can't hammer Salesforce
+    or the DB pool. Falls through to a live describe on cache miss.
+    """
+    from app.services.cache_service import cache_get, cache_set
+
+    cached = cache_get(_SF_DISPOSITIONS_CACHE_KEY)
+    if cached is not None:
+        return cached
+
+    try:
+        if not salesforce_service.is_salesforce_configured():
+            response = {"dispositions": [], "connected": False}
+            cache_set(_SF_DISPOSITIONS_CACHE_KEY, response, _SF_DISPOSITIONS_TTL)
+            return response
+
+        try:
+            access_token, instance_url = await salesforce_service.get_salesforce_access_token()
+        except salesforce_service.SalesforceAPIError as e:
+            logger.warning(f"Failed to get Salesforce token: {e}")
+            return {"dispositions": [], "connected": False}
+
+        dispositions = await salesforce_service.get_lead_disposition_picklist(
+            access_token, instance_url
+        )
+
+        response = {"dispositions": dispositions, "connected": True}
+        cache_set(_SF_DISPOSITIONS_CACHE_KEY, response, _SF_DISPOSITIONS_TTL)
+        return response
+
+    except Exception as e:
+        logger.error(f"Error fetching Salesforce lead dispositions: {e}")
+        return {"dispositions": [], "connected": False}
 
 
 # =============================================================================
@@ -1562,6 +1621,14 @@ async def submit_lead_decision(
                             sync_tasks.append("status")
                             logger.info(f"Updated Salesforce Lead {sf_lead_id} status to: {request.salesforce_status}")
 
+                    if request.salesforce_disposition:
+                        success = await salesforce_service.update_lead_disposition(
+                            sf_lead_id, request.salesforce_disposition, access_token, instance_url
+                        )
+                        if success:
+                            sync_tasks.append("disposition")
+                            logger.info(f"Updated Salesforce Lead {sf_lead_id} disposition to: {request.salesforce_disposition}")
+
                     if request.call_notes:
                         success = await salesforce_service.append_to_lead_description(
                             sf_lead_id, request.call_notes, access_token, instance_url
@@ -1622,3 +1689,103 @@ async def get_pending_decision(
             "lead_id": service.get_pending_decision_lead_id()
         }
     return {"pending": False}
+
+
+@router.get("/my/claim-state")
+async def get_claim_state(
+    current_user: User = Depends(get_current_user),
+    marketing_db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """
+    Recovery endpoint: return the full claim-modal payload for any call that
+    is currently bridged to this rep and awaiting a claim/keep decision.
+
+    Why this exists: the `call_transferred` WebSocket event that normally pops
+    the claim modal can be missed (WS zombie, cross-instance pub/sub drop,
+    silent delivery failure). The frontend calls this on every WS reconnect
+    (and on page load) to self-heal — if the server thinks the rep has a
+    bridged call, the browser can open the modal from this payload even if
+    the original WS event never arrived.
+
+    Reads Redis (not the DB) because that's the cross-instance source of
+    truth for active dialer state.
+    """
+    from app.services.dialer_redis_store import get_dialer_store
+
+    rep_id = current_user.id
+    store = get_dialer_store()
+
+    # Determine pendency. Two signals have to align:
+    #   1. Redis meta says the rep is awaiting_decision (set when a bridge
+    #      completes and the rep's modal should be up).
+    #   2. There's at least one active call whose record shows rep_connected
+    #      (the bridge actually happened). If awaiting_decision is stuck but
+    #      no bridged call exists, we'd otherwise pop an empty modal.
+    meta = store.get_meta(rep_id) or {}
+    awaiting = meta.get("awaiting_decision") in ("1", "True", "true")
+
+    active_calls = store.get_all_active_calls(rep_id) or []
+    # Prefer the call that triggered the pending decision, fallback to any
+    # bridged call. rep_connected is set in the transfer-complete / async-amd
+    # webhook paths, so it indicates "rep actually got the bridge."
+    pending_lead_id = str(meta.get("pending_decision_lead_id") or "")
+    candidate = None
+    for call in active_calls:
+        if pending_lead_id and str(getattr(call, 'lead_id', '')) == pending_lead_id:
+            candidate = call
+            break
+    if candidate is None:
+        for call in active_calls:
+            if getattr(call, 'rep_connected', False):
+                candidate = call
+                break
+
+    if not awaiting or candidate is None:
+        return {"pending": False}
+
+    # Enrich with lead fields from Redis (same source the WS payload uses).
+    lead = None
+    if getattr(candidate, 'lead_id', None):
+        lead = store.get_lead_for_call(rep_id, str(candidate.lead_id))
+
+    lead_attempts = lead.attempts if lead and hasattr(lead, 'attempts') else 0
+    lead_last_outcome = None
+    if lead and hasattr(lead, 'last_outcome') and lead.last_outcome:
+        lead_last_outcome = (
+            lead.last_outcome.value
+            if hasattr(lead.last_outcome, 'value')
+            else str(lead.last_outcome)
+        )
+
+    # Match the shape of broadcast_call_transferred_to_rep's payload so the
+    # frontend can hydrate claimModalData with the same field set it uses
+    # when receiving a live call_transferred event.
+    claim_modal_data = {
+        'type': 'call_transferred',
+        'rep_id': rep_id,
+        'call_sid': candidate.call_sid,
+        'lead_id': str(candidate.lead_id) if candidate.lead_id else None,
+        'lead_name': getattr(candidate, 'lead_name', None),
+        'lead_phone': getattr(candidate, 'to_number', ''),
+        'facility_name': getattr(candidate, 'account_name', None),
+        'lead_state': getattr(candidate, 'lead_state', None),
+        'form_responses': getattr(candidate, 'form_responses', None),
+        'transfer_to_number': getattr(candidate, 'transfer_to_number', None),
+        'campaign_name': getattr(candidate, 'campaign_name', None),
+        'ad_name': getattr(candidate, 'ad_name', None),
+        'form_name': getattr(candidate, 'form_name', None),
+        'attempts': lead_attempts,
+        'last_outcome': lead_last_outcome,
+        'agent_id': getattr(candidate, 'agent_id', None),
+        'agent_name': getattr(candidate, 'agent_name', None),
+        'salesforce_lead_id': getattr(lead, 'salesforce_lead_id', None) if lead else None,
+        'salesforce_instance_url': getattr(lead, 'salesforce_instance_url', None) if lead else None,
+        'from_number': getattr(candidate, 'from_number', None),
+        'recovered': True,  # Tells frontend this came from state recovery, not live event
+    }
+
+    return {
+        "pending": True,
+        "claim_modal_data": claim_modal_data,
+    }

@@ -1,0 +1,458 @@
+"""
+CRM Picklists — org-configurable dropdown values.
+
+Replaces hardcoded frontend constants (LEAD_STATUSES, DISPOSITIONS,
+LEAD_SOURCES, QUALIFYING_FACTORS, etc.) with per-org, API-driven values.
+
+Endpoints:
+  GET    /picklists              — list values for one or more picklists
+  POST   /picklists              — create a picklist value
+  PATCH  /picklists/{id}         — update a picklist value
+  DELETE /picklists/{id}         — deactivate a picklist value
+  POST   /picklists/seed         — seed default values for the org (idempotent)
+  GET    /picklists/names        — list distinct picklist names for the org
+"""
+
+import uuid
+from datetime import datetime
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Path, Request
+from loguru import logger
+from pydantic import BaseModel, Field
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from .helpers import get_user_or_api_key, get_org_id_for_user
+from app.db.session import get_db
+from app.db.crm_session import get_crm_db
+from app.models.crm_models import CRMPicklistValue
+from app.models.sqlalchemy_models import User
+from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
+
+
+router = APIRouter(tags=["CRM - Picklists"])
+
+
+# =============================================================================
+# DEFAULT PICKLIST DEFINITIONS
+# =============================================================================
+
+# These are seeded for every new org. is_system=True means the org can rename
+# the label but cannot delete the value (it may be referenced in existing data).
+
+DEFAULT_PICKLISTS: dict[str, list[dict]] = {
+    "lead_status": [
+        {"value": "new", "label": "New", "is_default": True, "is_system": True, "color": "bg-blue-500/15 text-blue-300", "metadata_json": None},
+        {"value": "open", "label": "Open", "is_system": True, "color": "bg-cyan-500/15 text-cyan-300", "metadata_json": None},
+        {"value": "contacted", "label": "Contacted", "is_system": True, "color": "bg-indigo-500/15 text-indigo-300", "metadata_json": None},
+        {"value": "needs_follow_up", "label": "Needs Follow Up", "is_system": False, "color": "bg-amber-500/15 text-amber-300", "metadata_json": None},
+        {"value": "ltfu_potential", "label": "LTFU Potential", "is_system": False, "color": "bg-orange-500/15 text-orange-300", "metadata_json": None},
+        {"value": "long_term_sober", "label": "Long Term Sober", "is_system": False, "color": "bg-teal-500/15 text-teal-300", "metadata_json": None},
+        {"value": "qualified", "label": "Qualified", "is_system": True, "color": "bg-emerald-500/15 text-emerald-300", "metadata_json": None},
+        {"value": "vob", "label": "VOB", "is_system": True, "color": "bg-purple-500/15 text-purple-300", "metadata_json": None},
+        {"value": "admitted", "label": "Admitted", "is_system": True, "color": "bg-emerald-600/20 text-emerald-200", "metadata_json": None},
+        {"value": "lost", "label": "Lost", "is_system": True, "color": "bg-red-500/15 text-red-300", "metadata_json": None},
+    ],
+    "disposition": [
+        {"value": "no_answer", "label": "No Answer", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "left_voicemail", "label": "Left Voicemail", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "callback_scheduled", "label": "Callback Scheduled", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "not_interested", "label": "Not Interested", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "wrong_number", "label": "Wrong Number", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "insurance_issue", "label": "Insurance Issue", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "referred_out", "label": "Referred Out", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "qualified", "label": "Qualified", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "appointment_set", "label": "Appointment Set", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "admitted", "label": "Admitted", "is_system": False, "color": None, "metadata_json": None},
+    ],
+    "lead_source": [
+        {"value": "manual", "label": "Manual Entry", "is_default": True, "is_system": False, "color": None, "metadata_json": None},
+        {"value": "referral", "label": "Referral", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "phone_call", "label": "Phone Call", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "walk_in", "label": "Walk-In", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "website", "label": "Website Form", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "social_media", "label": "Social Media", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "google_ads", "label": "Google Ads", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "meta_ads", "label": "Meta/Facebook Ads", "is_system": True, "color": None, "metadata_json": None},
+        {"value": "other", "label": "Other", "is_system": False, "color": None, "metadata_json": None},
+    ],
+    "qualifying_factor": [
+        {"value": "calling_for_self", "label": "Calling for Self", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "calling_for_loved_one", "label": "Calling for Loved One", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "wants_inpatient", "label": "Wants Inpatient", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "wants_outpatient", "label": "Wants Outpatient", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "wants_local", "label": "Wants Local", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "insurance_through_employer", "label": "Insurance through Employer", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "insurance_through_marketplace", "label": "Insurance through Marketplace", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "insurance_through_medicaid", "label": "Insurance through Medicaid", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "insurance_through_medicare", "label": "Insurance through Medicare", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "self_pay", "label": "Self-Pay", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "needs_detox", "label": "Needs Detox", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "needs_mental_health", "label": "Needs Mental Health", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "needs_dual_diagnosis", "label": "Needs Dual Diagnosis", "is_system": False, "color": None, "metadata_json": None},
+    ],
+    "nurture_stage": [
+        {"value": "cold", "label": "Cold", "is_default": True, "is_system": True, "color": "bg-blue-500/15 text-blue-300", "metadata_json": None},
+        {"value": "warm", "label": "Warm", "is_system": True, "color": "bg-amber-500/15 text-amber-300", "metadata_json": None},
+        {"value": "engaged", "label": "Engaged", "is_system": True, "color": "bg-emerald-500/15 text-emerald-300", "metadata_json": None},
+        {"value": "re_engagement", "label": "Re-engagement", "is_system": False, "color": "bg-purple-500/15 text-purple-300", "metadata_json": None},
+        {"value": "do_not_contact", "label": "Do Not Contact", "is_system": True, "color": "bg-red-500/15 text-red-300", "metadata_json": None},
+    ],
+    "pipeline_stage": [
+        {"value": "pending_vob", "label": "Pending VOB", "is_default": True, "is_system": True,
+         "color": "bg-amber-500/15 text-amber-300 border-amber-500/30",
+         "metadata_json": {"maps_to_status": "new", "probability": 10, "border_color": "border-amber-500/30"}},
+        {"value": "needs_assessment", "label": "Needs Assessment", "is_system": True,
+         "color": "bg-cyan-500/15 text-cyan-300 border-cyan-500/30",
+         "metadata_json": {"maps_to_status": "contacted", "probability": 20, "border_color": "border-cyan-500/30"}},
+        {"value": "approved_to_admit", "label": "Approved to Admit", "is_system": True,
+         "color": "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+         "metadata_json": {"maps_to_status": "vob_verified", "probability": 50, "border_color": "border-emerald-500/30"}},
+        {"value": "rebook", "label": "Rebook", "is_system": False,
+         "color": "bg-purple-500/15 text-purple-300 border-purple-500/30",
+         "metadata_json": {"maps_to_status": "follow_up", "probability": 30, "border_color": "border-purple-500/30"}},
+        {"value": "pending_transport", "label": "Pending Transport", "is_system": False,
+         "color": "bg-blue-500/15 text-blue-300 border-blue-500/30",
+         "metadata_json": {"maps_to_status": "qualified", "probability": 70, "border_color": "border-blue-500/30"}},
+        {"value": "waiting_on", "label": "Waiting On", "is_system": False,
+         "color": "bg-slate-500/15 text-slate-300 border-slate-500/30",
+         "metadata_json": {"maps_to_status": "contacted", "probability": 40, "border_color": "border-slate-500/30"}},
+        {"value": "already_in_tx", "label": "Already in Tx", "is_system": False,
+         "color": "bg-teal-500/15 text-teal-300 border-teal-500/30",
+         "metadata_json": {"maps_to_status": "admitted", "probability": 90, "border_color": "border-teal-500/30"}},
+        {"value": "spanish_only", "label": "Spanish Only", "is_system": False,
+         "color": "bg-rose-500/15 text-rose-300 border-rose-500/30",
+         "metadata_json": {"maps_to_status": "contacted", "probability": 20, "border_color": "border-rose-500/30"}},
+        {"value": "closed", "label": "Closed", "is_system": True,
+         "color": "bg-gray-500/15 text-gray-300 border-gray-500/30",
+         "metadata_json": {"maps_to_status": "closed_lost", "probability": 0, "is_closed": True, "border_color": "border-gray-500/30"}},
+    ],
+    "referral_source": [
+        {"value": "family", "label": "Family Member", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "friend", "label": "Friend", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "therapist", "label": "Therapist / Counselor", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "doctor", "label": "Doctor / Physician", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "hospital", "label": "Hospital / ER", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "alumni", "label": "Alumni", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "insurance", "label": "Insurance Company", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "other_facility", "label": "Other Treatment Facility", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "online", "label": "Online / Website", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "other", "label": "Other", "is_system": False, "color": None, "metadata_json": None},
+    ],
+    "alumni_stage": [
+        {"value": "active", "label": "Active Alumni", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "engaged", "label": "Engaged", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "at_risk", "label": "At Risk", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "lost_contact", "label": "Lost Contact", "is_system": False, "color": None, "metadata_json": None},
+        {"value": "readmitted", "label": "Readmitted", "is_system": False, "color": None, "metadata_json": None},
+    ],
+}
+
+
+# =============================================================================
+# SCHEMAS
+# =============================================================================
+
+class PicklistValueResponse(BaseModel):
+    id: str
+    picklist_name: str
+    value: str
+    label: str
+    display_order: int
+    color: Optional[str] = None
+    is_default: bool
+    is_active: bool
+    is_system: bool
+    metadata_json: Optional[dict] = None
+
+    class Config:
+        from_attributes = True
+
+
+class PicklistValueCreate(BaseModel):
+    picklist_name: str = Field(..., min_length=1, max_length=50, pattern="^[a-z][a-z0-9_]*$")
+    value: str = Field(..., min_length=1, max_length=100, pattern="^[a-z][a-z0-9_]*$")
+    label: str = Field(..., min_length=1, max_length=255)
+    display_order: int = Field(default=0)
+    color: Optional[str] = None
+    is_default: bool = False
+    is_system: bool = False
+    metadata_json: Optional[dict] = None
+
+
+class PicklistValueUpdate(BaseModel):
+    label: Optional[str] = Field(None, min_length=1, max_length=255)
+    display_order: Optional[int] = None
+    color: Optional[str] = None
+    is_default: Optional[bool] = None
+    is_active: Optional[bool] = None
+    metadata_json: Optional[dict] = None
+
+
+class PicklistBulkResponse(BaseModel):
+    """Response for GET /picklists — grouped by picklist_name."""
+    picklists: dict[str, list[PicklistValueResponse]]
+
+
+# =============================================================================
+# SEED HELPER
+# =============================================================================
+
+def seed_org_picklists(db: Session, org_id: str) -> int:
+    """Seed default picklist values for an org. Idempotent — skips existing values.
+
+    Returns the number of new values inserted.
+    """
+    existing = (
+        db.query(CRMPicklistValue.picklist_name, CRMPicklistValue.value)
+        .filter(CRMPicklistValue.organization_id == org_id)
+        .all()
+    )
+    existing_keys = {(r.picklist_name, r.value) for r in existing}
+
+    inserted = 0
+    for picklist_name, values in DEFAULT_PICKLISTS.items():
+        for i, item in enumerate(values):
+            if (picklist_name, item["value"]) in existing_keys:
+                continue
+            db.add(CRMPicklistValue(
+                id=str(uuid.uuid4()),
+                organization_id=org_id,
+                picklist_name=picklist_name,
+                value=item["value"],
+                label=item["label"],
+                display_order=i * 10,
+                color=item.get("color"),
+                is_default=item.get("is_default", False),
+                is_active=True,
+                is_system=item.get("is_system", False),
+                metadata_json=item.get("metadata_json"),
+            ))
+            inserted += 1
+
+    if inserted:
+        db.commit()
+        logger.info(f"Seeded {inserted} picklist values for org {org_id}")
+
+    return inserted
+
+
+# =============================================================================
+# ENDPOINTS
+# =============================================================================
+
+@router.get("/picklists", response_model=PicklistBulkResponse)
+async def list_picklist_values(
+    request: Request,
+    names: Optional[str] = Query(None, description="Comma-separated picklist names to fetch"),
+    include_inactive: bool = Query(False),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """List picklist values for the org, optionally filtered by picklist name(s).
+
+    Returns values grouped by picklist_name, ordered by display_order.
+    Pass ?names=disposition,lead_status to fetch specific picklists.
+    """
+    org_id = get_org_id_for_user(user, app_db)
+    if not org_id:
+        return PicklistBulkResponse(picklists={})
+
+    query = db.query(CRMPicklistValue).filter(
+        CRMPicklistValue.organization_id == org_id,
+    )
+
+    if names:
+        name_list = [n.strip() for n in names.split(",") if n.strip()]
+        if name_list:
+            query = query.filter(CRMPicklistValue.picklist_name.in_(name_list))
+
+    if not include_inactive:
+        query = query.filter(CRMPicklistValue.is_active == True)
+
+    rows = query.order_by(CRMPicklistValue.picklist_name, CRMPicklistValue.display_order).all()
+
+    grouped: dict[str, list] = {}
+    for row in rows:
+        grouped.setdefault(row.picklist_name, []).append(PicklistValueResponse.model_validate(row))
+
+    return PicklistBulkResponse(picklists=grouped)
+
+
+@router.get("/picklists/names", response_model=List[str])
+async def list_picklist_names(
+    request: Request,
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """List distinct picklist names that exist for this org."""
+    org_id = get_org_id_for_user(user, app_db)
+    if not org_id:
+        return []
+
+    rows = (
+        db.query(CRMPicklistValue.picklist_name)
+        .filter(CRMPicklistValue.organization_id == org_id)
+        .distinct()
+        .order_by(CRMPicklistValue.picklist_name)
+        .all()
+    )
+    return [r.picklist_name for r in rows]
+
+
+@router.post("/picklists", response_model=PicklistValueResponse, status_code=201)
+async def create_picklist_value(
+    request: Request,
+    data: PicklistValueCreate,
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Create a new picklist value for the org."""
+    org_id = get_org_id_for_user(user, app_db)
+    if not org_id:
+        raise HTTPException(status_code=403, detail="Organization required")
+
+    existing = db.query(CRMPicklistValue).filter(
+        CRMPicklistValue.organization_id == org_id,
+        CRMPicklistValue.picklist_name == data.picklist_name,
+        CRMPicklistValue.value == data.value,
+    ).first()
+    if existing:
+        raise HTTPException(status_code=409, detail=f"Value '{data.value}' already exists in picklist '{data.picklist_name}'")
+
+    # If this is marked as default, unset any existing default in same picklist
+    if data.is_default:
+        db.query(CRMPicklistValue).filter(
+            CRMPicklistValue.organization_id == org_id,
+            CRMPicklistValue.picklist_name == data.picklist_name,
+            CRMPicklistValue.is_default == True,
+        ).update({"is_default": False})
+
+    row = CRMPicklistValue(
+        id=str(uuid.uuid4()),
+        organization_id=org_id,
+        picklist_name=data.picklist_name,
+        value=data.value,
+        label=data.label,
+        display_order=data.display_order,
+        color=data.color,
+        is_default=data.is_default,
+        is_active=True,
+        is_system=data.is_system,
+        metadata_json=data.metadata_json,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+
+    log_audit(db, org_id, user.id if user else None,
+              ACTION_CREATE, "picklist_value", resource_id=row.id,
+              ip_address=get_client_ip(request),
+              changes={"picklist_name": data.picklist_name, "value": data.value})
+
+    return row
+
+
+@router.patch("/picklists/{picklist_id}", response_model=PicklistValueResponse)
+async def update_picklist_value(
+    request: Request,
+    picklist_id: str = Path(...),
+    data: PicklistValueUpdate = ...,
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Update a picklist value. System values can be relabeled but not deactivated."""
+    org_id = get_org_id_for_user(user, app_db)
+
+    row = db.query(CRMPicklistValue).filter(CRMPicklistValue.id == picklist_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Picklist value not found")
+    if org_id and row.organization_id != org_id:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    # System values cannot be deactivated
+    if row.is_system and data.is_active is False:
+        raise HTTPException(status_code=422, detail="System picklist values cannot be deactivated")
+
+    changes = {}
+    if data.label is not None:
+        changes["label"] = {"from": row.label, "to": data.label}
+        row.label = data.label
+    if data.display_order is not None:
+        row.display_order = data.display_order
+    if data.color is not None:
+        row.color = data.color
+    if data.is_active is not None:
+        row.is_active = data.is_active
+    if data.metadata_json is not None:
+        row.metadata_json = data.metadata_json
+    if data.is_default is not None:
+        if data.is_default:
+            # Unset other defaults in same picklist
+            db.query(CRMPicklistValue).filter(
+                CRMPicklistValue.organization_id == row.organization_id,
+                CRMPicklistValue.picklist_name == row.picklist_name,
+                CRMPicklistValue.is_default == True,
+                CRMPicklistValue.id != row.id,
+            ).update({"is_default": False})
+        row.is_default = data.is_default
+
+    row.updated_at = datetime.utcnow()
+    db.commit()
+    db.refresh(row)
+
+    if changes:
+        log_audit(db, org_id, user.id if user else None,
+                  ACTION_UPDATE, "picklist_value", resource_id=row.id,
+                  ip_address=get_client_ip(request), changes=changes)
+
+    return row
+
+
+@router.delete("/picklists/{picklist_id}", status_code=204)
+async def delete_picklist_value(
+    request: Request,
+    picklist_id: str = Path(...),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Deactivate a picklist value. System values cannot be deleted."""
+    org_id = get_org_id_for_user(user, app_db)
+
+    row = db.query(CRMPicklistValue).filter(CRMPicklistValue.id == picklist_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Picklist value not found")
+    if org_id and row.organization_id != org_id:
+        raise HTTPException(status_code=403, detail="Access denied")
+    if row.is_system:
+        raise HTTPException(status_code=422, detail="System picklist values cannot be deleted")
+
+    row.is_active = False
+    row.updated_at = datetime.utcnow()
+    db.commit()
+
+    log_audit(db, org_id, user.id if user else None,
+              ACTION_DELETE, "picklist_value", resource_id=row.id,
+              ip_address=get_client_ip(request))
+
+
+@router.post("/picklists/seed", response_model=dict)
+async def seed_picklists(
+    request: Request,
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Seed default picklist values for the org. Idempotent — skips existing values."""
+    org_id = get_org_id_for_user(user, app_db)
+    if not org_id:
+        raise HTTPException(status_code=403, detail="Organization required")
+
+    count = seed_org_picklists(db, org_id)
+    return {"seeded": count, "organization_id": org_id}

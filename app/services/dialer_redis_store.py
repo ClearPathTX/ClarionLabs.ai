@@ -325,6 +325,32 @@ class DialerRedisStore:
         except (ValueError, TypeError):
             return None
 
+    def set_client_heartbeat(self, rep_id: int) -> None:
+        """Record that the rep's browser tab is alive (called from /my/status).
+
+        Companion to set_loop_heartbeat: loop_heartbeat says "the dialing
+        coroutine is alive"; client_heartbeat says "a human-controlled tab is
+        watching." If the client heartbeat ages out, _dialing_loop auto-stops
+        the session. Prevents orphaned loops when a rep closes their laptop
+        without clicking Stop.
+        """
+        if not self.client:
+            return self._safe("set_client_heartbeat")
+        self.client.hset(_session_key(rep_id, "state"), "client_heartbeat_at", datetime.utcnow().isoformat())
+
+    def get_client_heartbeat_age(self, rep_id: int) -> Optional[float]:
+        """Return seconds since last client heartbeat, or None if none recorded."""
+        if not self.client:
+            return self._safe("get_client_heartbeat_age", None)
+        val = self.client.hget(_session_key(rep_id, "state"), "client_heartbeat_at")
+        if not val:
+            return None
+        try:
+            hb = datetime.fromisoformat(val)
+            return (datetime.utcnow() - hb).total_seconds()
+        except (ValueError, TypeError):
+            return None
+
     # =========================================================================
     # Blocked Numbers (shared across instances via Redis)
     # =========================================================================
@@ -718,6 +744,7 @@ class DialerRedisStore:
         }, default=str)
         try:
             self.client.publish(_EVENTS, message)
+            _increment_publish_stat(event_type)
         except Exception as e:
             logger.warning(f"[REDIS] Failed to publish event: {e}")
 
@@ -792,6 +819,25 @@ class DialerRedisStore:
         if cleaned:
             logger.info(f"[REDIS] Cleaned {cleaned} stale calls for rep {rep_id}")
         return cleaned
+
+
+def _increment_publish_stat(event_type: str) -> None:
+    """Update per-process publish counters for /health/pubsub.
+
+    Lives here (not in admin_ws_api) to avoid a circular import — the
+    stats dict lives in admin_ws_api but every pub/sub publish goes
+    through publish_event, so this is the only chokepoint that sees
+    them all. Lazy-imports the stats dict so missing-import scenarios
+    degrade to a no-op instead of breaking publishes.
+    """
+    try:
+        from app.routes.admin_ws_api import _pubsub_stats
+        _pubsub_stats["events_published"] = _pubsub_stats.get("events_published", 0) + 1
+        _pubsub_stats["last_publish_at"] = datetime.utcnow().isoformat()
+        by_type = _pubsub_stats.setdefault("events_published_by_type", {})
+        by_type[event_type] = by_type.get(event_type, 0) + 1
+    except Exception:
+        pass
 
 
 # Module-level singleton

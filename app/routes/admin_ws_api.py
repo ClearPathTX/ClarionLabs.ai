@@ -12,23 +12,45 @@ Includes Redis pub/sub listener for cross-instance WebSocket broadcasting.
 
 import asyncio
 import json
-import logging
+import os
 from typing import Set, Dict, Any, Optional
 from datetime import datetime
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query, HTTPException
 from jose import jwt, JWTError
+from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.session import SessionLocal
 from app.models.sqlalchemy_models import User
 
-logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Admin WebSocket"])
 
 # Track the pub/sub listener task so we can cancel it on shutdown
 _pubsub_task: Optional[asyncio.Task] = None
+
+# Pub/sub listener stats — per-process. Diagnostic for why cross-task
+# claim-modal delivery is intermittent: if events_dispatched climbs but
+# claim modals still miss, the bug is in dispatch or in the rep's WS
+# side; if events_dispatched is flat while other instances publish, the
+# listener is dead and needs restarting.
+# worker-safe: this dict is the intended per-process observability state.
+_pubsub_stats: Dict[str, Any] = {
+    "started_at": None,
+    "last_message_at": None,
+    "events_received": 0,      # includes self-published (filtered out)
+    "events_dispatched": 0,    # delivered to local WS clients
+    "events_self_skipped": 0,  # source_instance == INSTANCE_ID
+    "errors": 0,
+    "last_error": None,
+    "last_error_at": None,
+}
+
+_HEARTBEAT_KEY_PREFIX = "dialer:pubsub:health:"
+_HEARTBEAT_TTL = 60  # seconds — must be > heartbeat interval (15s) with margin
+_HEARTBEAT_INTERVAL = 15
+_heartbeat_task: Optional[asyncio.Task] = None
 
 
 class AdminWebSocketManager:
@@ -337,15 +359,17 @@ class RepWebSocketManager:
         logger.info(f"Rep {rep_id} WebSocket disconnected")
 
     async def send_to_rep(self, rep_id: int, message: Dict[str, Any]):
-        """Send a message to a specific rep."""
+        """Send a message to a specific rep. Returns number of sockets delivered to."""
         if rep_id not in self.connections:
-            return
+            return 0
 
         dead_connections = set()
+        delivered = 0
 
         for connection in list(self.connections.get(rep_id, [])):
             try:
                 await connection.send_json(message)
+                delivered += 1
             except Exception as e:
                 logger.warning(f"Failed to send to rep {rep_id} WebSocket: {e}")
                 dead_connections.add(connection)
@@ -355,6 +379,8 @@ class RepWebSocketManager:
             async with self._lock:
                 if rep_id in self.connections:
                     self.connections[rep_id] -= dead_connections
+
+        return delivered
 
     async def broadcast_all(self, message: Dict[str, Any]):
         """Broadcast a message to all connected reps."""
@@ -485,23 +511,32 @@ async def broadcast_call_transferred_to_rep(
         'from_number': from_number,
     }
 
+    # Three delivery paths for call_transferred — each independently logged so
+    # "modal didn't pop" debugging can tell which path(s) actually fired and
+    # which dropped silently. The rep's WS may be on a different instance
+    # than the webhook handler, so cross-instance delivery is expected.
     manager = RepWebSocketManager.get_instance()
-    await manager.send_to_rep(rep_id, message_payload)
+    local_rep_delivered = await manager.send_to_rep(rep_id, message_payload)
 
-    # Also broadcast to admin dashboard
     admin_manager = AdminWebSocketManager.get_instance()
+    admin_count = len(admin_manager.active_connections) if hasattr(admin_manager, 'active_connections') else 0
     await admin_manager.broadcast(message_payload)
 
-    # Publish to Redis pub/sub for cross-instance delivery.
-    # With multiple ECS instances behind a load balancer, the rep's WebSocket
-    # may be connected to a different instance than the one handling the webhook.
+    pubsub_ok = False
     try:
         from app.services.dialer_redis_store import get_dialer_store
         from app.services.auto_dialer_service import INSTANCE_ID
         store = get_dialer_store()
         store.publish_event('call_transferred', message_payload, source_instance=INSTANCE_ID)
+        pubsub_ok = True
     except Exception as e:
         logger.warning(f"[PUBSUB] Failed to publish call_transferred: {e}")
+
+    logger.info(
+        f"[BROADCAST call_transferred] rep_id={rep_id} call_sid={call_sid} "
+        f"local_rep_sockets={local_rep_delivered} admin_sockets={admin_count} "
+        f"pubsub_published={pubsub_ok}"
+    )
 
 
 # Helper function for broadcasting call dialing events to specific rep
@@ -731,7 +766,8 @@ async def _run_pubsub_session():
         # Redis unavailable or subscribe failed — bail out, supervisor retries.
         raise RuntimeError("subscribe_events() returned None")
 
-    logger.info("[PUBSUB] Redis pub/sub listener session started for dialer:events")
+    _pubsub_stats["started_at"] = datetime.utcnow().isoformat()
+    logger.info(f"[PUBSUB] Redis pub/sub listener session started for dialer:events (instance={INSTANCE_ID[:12]})")
     try:
         while True:
             try:
@@ -742,6 +778,8 @@ async def _run_pubsub_session():
                 raise RuntimeError(f"get_message failed: {e}") from e
 
             if message and message.get('type') == 'message':
+                _pubsub_stats["events_received"] += 1
+                _pubsub_stats["last_message_at"] = datetime.utcnow().isoformat()
                 try:
                     event = json.loads(message['data'])
                 except (json.JSONDecodeError, TypeError):
@@ -750,6 +788,7 @@ async def _run_pubsub_session():
 
                 # Skip events published by THIS instance (we already broadcast locally)
                 if event.get('source_instance') == INSTANCE_ID:
+                    _pubsub_stats["events_self_skipped"] += 1
                     await asyncio.sleep(0)
                     continue
 
@@ -769,7 +808,13 @@ async def _run_pubsub_session():
                             rep_id = event_data.get('rep_id')
                             if rep_id:
                                 rep_manager = RepWebSocketManager.get_instance()
-                                await rep_manager.send_to_rep(rep_id, event_data)
+                                delivered = await rep_manager.send_to_rep(rep_id, event_data)
+                                if event_type == 'call_transferred':
+                                    logger.info(
+                                        f"[PUBSUB-FORWARD call_transferred] rep_id={rep_id} "
+                                        f"call_sid={event_data.get('call_sid')} "
+                                        f"delivered_to_local_sockets={delivered}"
+                                    )
 
                         # Forward to local admin WebSocket clients
                         admin_manager = AdminWebSocketManager.get_instance()
@@ -778,9 +823,13 @@ async def _run_pubsub_session():
                             'timestamp': event.get('timestamp', datetime.utcnow().isoformat()),
                             **event_data,
                         })
+                    _pubsub_stats["events_dispatched"] += 1
                 except Exception as e:
                     # Per-event handler failure — log but keep the session alive.
                     # One bad event should not tear down the whole listener.
+                    _pubsub_stats["errors"] += 1
+                    _pubsub_stats["last_error"] = f"dispatch {event_type}: {e}"
+                    _pubsub_stats["last_error_at"] = datetime.utcnow().isoformat()
                     logger.error(
                         f"[PUBSUB] Failed to dispatch event_type={event_type}: {e}"
                     )
@@ -838,10 +887,125 @@ async def start_redis_pubsub_listener():
 
 
 def schedule_pubsub_listener():
-    """Schedule the Redis pub/sub listener as a background task. Call from FastAPI startup."""
-    global _pubsub_task
+    """Schedule the Redis pub/sub listener + heartbeat writer as background tasks."""
+    global _pubsub_task, _heartbeat_task
     if _pubsub_task and not _pubsub_task.done():
         logger.warning("[PUBSUB] Listener task already running — skipping duplicate schedule")
-        return
-    _pubsub_task = asyncio.create_task(start_redis_pubsub_listener())
-    logger.info("[PUBSUB] Scheduled Redis pub/sub listener supervisor task")
+    else:
+        _pubsub_task = asyncio.create_task(start_redis_pubsub_listener())
+        logger.info("[PUBSUB] Scheduled Redis pub/sub listener supervisor task")
+
+    if _heartbeat_task and not _heartbeat_task.done():
+        logger.warning("[PUBSUB] Heartbeat task already running — skipping duplicate schedule")
+    else:
+        _heartbeat_task = asyncio.create_task(_heartbeat_writer_loop())
+        logger.info("[PUBSUB] Scheduled pub/sub health heartbeat writer")
+
+
+async def _heartbeat_writer_loop():
+    """
+    Periodically write this process's pub/sub listener stats to Redis so
+    `GET /health/pubsub` can aggregate across all ECS tasks.
+
+    Key:  dialer:pubsub:health:{INSTANCE_ID}
+    TTL:  60s (heartbeat every 15s — 4× margin, so a dead instance falls
+          out of the health view within one minute).
+    """
+    from app.services.auto_dialer_service import INSTANCE_ID
+    from app.services.dialer_redis_store import get_dialer_store
+
+    key = f"{_HEARTBEAT_KEY_PREFIX}{INSTANCE_ID}"
+    while True:
+        try:
+            store = get_dialer_store()
+            if store.client is None:
+                await asyncio.sleep(_HEARTBEAT_INTERVAL)
+                continue
+
+            task_alive = _pubsub_task is not None and not _pubsub_task.done()
+            task_exception = None
+            if _pubsub_task is not None and _pubsub_task.done():
+                try:
+                    exc = _pubsub_task.exception()
+                    if exc is not None:
+                        task_exception = f"{type(exc).__name__}: {exc}"
+                except (asyncio.CancelledError, asyncio.InvalidStateError):
+                    task_exception = "cancelled"
+
+            payload = {
+                "instance_id": INSTANCE_ID,
+                "hostname": os.uname().nodename if hasattr(os, "uname") else None,
+                "pid": os.getpid(),
+                "heartbeat_at": datetime.utcnow().isoformat(),
+                "listener_alive": task_alive,
+                "listener_exception": task_exception,
+                "active_admin_ws": len(AdminWebSocketManager.get_instance().active_connections),
+                "active_rep_ws_reps": len(RepWebSocketManager.get_instance().connections),
+                **_pubsub_stats,
+            }
+            store.client.setex(key, _HEARTBEAT_TTL, json.dumps(payload, default=str))
+        except asyncio.CancelledError:
+            logger.info("[PUBSUB] Heartbeat writer cancelled")
+            # Best-effort delete our key so we don't linger in the aggregate view
+            try:
+                store = get_dialer_store()
+                if store.client is not None:
+                    store.client.delete(key)
+            except Exception:
+                pass
+            raise
+        except Exception as e:
+            logger.warning(f"[PUBSUB] Heartbeat write failed (non-fatal): {e}")
+
+        try:
+            await asyncio.sleep(_HEARTBEAT_INTERVAL)
+        except asyncio.CancelledError:
+            raise
+
+
+@router.get("/health/pubsub", tags=["Health"])
+async def health_pubsub():
+    """
+    Report pub/sub listener state across ALL backend instances.
+
+    Each process writes its stats to Redis every 15s with a 60s TTL. This
+    endpoint scans those keys and returns them, so you get visibility into
+    every ECS task regardless of which one the ALB picked to answer this
+    request. Instances whose heartbeat has lapsed (>60s) drop out.
+
+    Key fields per instance:
+      - listener_alive:       pub/sub listener task running?
+      - listener_exception:   if listener is dead, why
+      - events_received:      all pub/sub messages seen (includes self)
+      - events_dispatched:    delivered to local WS clients
+      - events_self_skipped:  filtered out as own-instance echoes
+      - last_message_at:      newest pub/sub message this instance saw
+      - errors / last_error:  dispatch failures
+      - active_admin_ws / active_rep_ws_reps: WS connection counts
+
+    Use: if events_dispatched is 0 on a process that has active rep WS
+    connections while other instances are publishing, that process's
+    listener is broken and cross-task delivery will fail for any rep
+    whose WS happens to be connected to it.
+    """
+    from app.services.dialer_redis_store import get_dialer_store
+    store = get_dialer_store()
+    if store.client is None:
+        return {"error": "Redis unavailable", "instances": [], "count": 0}
+
+    instances = []
+    try:
+        for key in store.client.scan_iter(match=f"{_HEARTBEAT_KEY_PREFIX}*", count=100):
+            raw = store.client.get(key)
+            if not raw:
+                continue
+            try:
+                instances.append(json.loads(raw))
+            except (json.JSONDecodeError, TypeError):
+                continue
+    except Exception as e:
+        return {"error": f"scan failed: {e}", "instances": [], "count": 0}
+
+    # Sort deterministically: by pid then instance_id prefix
+    instances.sort(key=lambda d: (d.get("pid", 0), d.get("instance_id", "")))
+    return {"count": len(instances), "instances": instances}

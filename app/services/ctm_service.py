@@ -23,7 +23,7 @@ import json
 import sys
 import time
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Any, Dict, List, Optional
 
 import httpx
 from loguru import logger
@@ -279,3 +279,98 @@ def _normalize_phone(number: str) -> str:
     if len(digits) == 10:
         digits = "1" + digits
     return digits
+
+
+def _ctm_basic_auth_header() -> Optional[str]:
+    """Build the `Authorization: Basic <token>` value from configured creds."""
+    if settings.CTM_ACCESS_KEY and settings.CTM_SECRET_KEY:
+        raw = f"{settings.CTM_ACCESS_KEY}:{settings.CTM_SECRET_KEY}"
+        return base64.b64encode(raw.encode()).decode()
+    if settings.CTM_BASIC_AUTH_TOKEN:
+        return settings.CTM_BASIC_AUTH_TOKEN
+    return None
+
+
+async def list_ctm_form_reactors() -> List[Dict[str, Any]]:
+    """
+    Fetch the list of FormReactors from CTM. Returns an empty list on error.
+
+    CTM endpoint: GET /api/v1/accounts/{account_id}/form_reactors.json
+    Handles CTM's cursor-style pagination if present (`next_page` or
+    `paging.next_page`). Caller is responsible for normalizing the returned
+    dicts (field names vary by CTM tier).
+    """
+    auth_token = _ctm_basic_auth_header()
+    if not auth_token:
+        logger.error("[CTM] No CTM API credentials configured")
+        return []
+    if not settings.CTM_ACCOUNT_ID:
+        logger.error("[CTM] CTM_ACCOUNT_ID not configured")
+        return []
+
+    base = (
+        f"{settings.CTM_API_BASE_URL}/api/v1/accounts/"
+        f"{settings.CTM_ACCOUNT_ID}/form_reactors.json"
+    )
+    headers = {"Authorization": f"Basic {auth_token}"}
+
+    results: List[Dict[str, Any]] = []
+    url: Optional[str] = base
+    params: Optional[Dict[str, Any]] = {"per_page": 100}
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            # Safety cap so a broken cursor can't infinite-loop
+            for _ in range(50):
+                if not url:
+                    break
+                response = await client.get(url, headers=headers, params=params)
+                if response.status_code != 200:
+                    logger.error(
+                        f"[CTM] list_ctm_form_reactors failed: "
+                        f"status={response.status_code} body={response.text[:500]}"
+                    )
+                    break
+
+                data = response.json() if response.text else {}
+                # CTM returns the list under "forms" on form_reactors.json;
+                # accept several shapes defensively for forward compat.
+                batch: List[Dict[str, Any]] = []
+                if isinstance(data, list):
+                    batch = data
+                elif isinstance(data, dict):
+                    for key in ("forms", "form_reactors", "formreactors", "data", "results"):
+                        value = data.get(key)
+                        if isinstance(value, list):
+                            batch = value
+                            break
+
+                results.extend(batch)
+
+                # Pagination — CTM returns next_page as an absolute path like
+                # "/api/v1/accounts/{id}/form_reactors?page=2&...".  Some other
+                # CTM endpoints expose full URLs or a nested paging object.
+                next_raw: Optional[str] = None
+                if isinstance(data, dict):
+                    paging = data.get("paging") or {}
+                    next_raw = (
+                        paging.get("next_page")
+                        or data.get("next_page_url")
+                        or data.get("next_page")
+                    )
+
+                if isinstance(next_raw, str) and next_raw:
+                    if next_raw.startswith("http"):
+                        url = next_raw
+                    elif next_raw.startswith("/"):
+                        url = f"{settings.CTM_API_BASE_URL}{next_raw}"
+                    else:
+                        url = None
+                    params = None
+                else:
+                    url = None
+    except Exception as e:
+        logger.error(f"[CTM] list_ctm_form_reactors request failed: {e}")
+        return []
+
+    return results

@@ -19,7 +19,9 @@ from sqlalchemy.orm import Session
 
 from .helpers import get_user_or_api_key, get_org_id_for_user
 from app.db.session import get_db
-from app.models.sqlalchemy_models import User, CRMEnhancement
+from app.db.crm_session import get_crm_db
+from app.models.crm_models import CRMLead
+from app.models.sqlalchemy_models import User
 from app.core.tenant import get_tenant_context, TenantContext, org_query
 from app.services.audit_service import log_audit, get_client_ip, ACTION_EXPORT, ACTION_VIEW
 
@@ -41,7 +43,7 @@ async def export_leads_csv(
     admitted: Optional[bool] = Query(None),
     campaign_id: Optional[int] = Query(None),
     lead_source: Optional[str] = Query(None),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     tenant: TenantContext = Depends(get_tenant_context),
 ):
     """Export CRM leads as CSV with current filters applied."""
@@ -61,37 +63,37 @@ def _export_leads_csv_impl(
     status, search, date_from, date_to, assigned_to, vob_verified, admitted,
     campaign_id, lead_source, db, tenant,
 ):
-    query = org_query(db, CRMEnhancement, tenant.org_id)
-    query = query.filter(CRMEnhancement.is_deleted == False)
+    query = org_query(db, CRMLead, tenant.org_id)
+    query = query.filter(CRMLead.is_deleted == False)
 
     if status:
-        query = query.filter(CRMEnhancement.status == status)
+        query = query.filter(CRMLead.status == status)
     if search:
         search_term = f"%{search}%"
         query = query.filter(
             or_(
-                CRMEnhancement.contact_name.ilike(search_term),
-                CRMEnhancement.lead_id.ilike(search_term),
-                CRMEnhancement.contact_phone.ilike(search_term),
-                CRMEnhancement.facility_name.ilike(search_term),
+                CRMLead.contact_name.ilike(search_term),
+                CRMLead.lead_id.ilike(search_term),
+                CRMLead.contact_phone.ilike(search_term),
+                CRMLead.facility_name.ilike(search_term),
             )
         )
     if date_from:
-        query = query.filter(CRMEnhancement.created_at >= date_from)
+        query = query.filter(CRMLead.created_at >= date_from)
     if date_to:
-        query = query.filter(CRMEnhancement.created_at <= date_to)
+        query = query.filter(CRMLead.created_at <= date_to)
     if assigned_to is not None:
-        query = query.filter(CRMEnhancement.assigned_to_user_id == assigned_to)
+        query = query.filter(CRMLead.assigned_to_user_id == assigned_to)
     if vob_verified is not None:
-        query = query.filter(CRMEnhancement.vob_verified == vob_verified)
+        query = query.filter(CRMLead.vob_verified == vob_verified)
     if admitted is not None:
-        query = query.filter(CRMEnhancement.admitted == admitted)
+        query = query.filter(CRMLead.admitted == admitted)
     if campaign_id is not None:
-        query = query.filter(CRMEnhancement.campaign_id == campaign_id)
+        query = query.filter(CRMLead.campaign_id == campaign_id)
     if lead_source:
-        query = query.filter(CRMEnhancement.lead_source == lead_source)
+        query = query.filter(CRMLead.lead_source == lead_source)
 
-    query = query.order_by(CRMEnhancement.created_at.desc())
+    query = query.order_by(CRMLead.created_at.desc())
     leads = query.limit(10000).all()
 
     logger.info(f"CSV export: {len(leads)} leads for org {tenant.org_id}")
@@ -172,9 +174,9 @@ async def get_related_leads(
 
 
 def _get_related_leads_impl(lead_id: int, db, tenant):
-    lead = org_query(db, CRMEnhancement, tenant.org_id).filter(
-        CRMEnhancement.id == lead_id,
-        CRMEnhancement.is_deleted == False,
+    lead = org_query(db, CRMLead, tenant.org_id).filter(
+        CRMLead.id == lead_id,
+        CRMLead.is_deleted == False,
     ).first()
 
     if not lead:
@@ -184,23 +186,23 @@ def _get_related_leads_impl(lead_id: int, db, tenant):
     # Build match conditions based on available hashes
     conditions = []
     if lead.contact_phone_hash:
-        conditions.append(CRMEnhancement.contact_phone_hash == lead.contact_phone_hash)
+        conditions.append(CRMLead.contact_phone_hash == lead.contact_phone_hash)
     if lead.contact_email_hash:
-        conditions.append(CRMEnhancement.contact_email_hash == lead.contact_email_hash)
+        conditions.append(CRMLead.contact_email_hash == lead.contact_email_hash)
     if lead.contact_name_hash:
-        conditions.append(CRMEnhancement.contact_name_hash == lead.contact_name_hash)
+        conditions.append(CRMLead.contact_name_hash == lead.contact_name_hash)
 
     if not conditions:
         return {"related_leads": [], "total": 0}
 
     related = (
-        org_query(db, CRMEnhancement, tenant.org_id)
+        org_query(db, CRMLead, tenant.org_id)
         .filter(
-            CRMEnhancement.id != lead_id,
-            CRMEnhancement.is_deleted == False,
+            CRMLead.id != lead_id,
+            CRMLead.is_deleted == False,
             or_(*conditions),
         )
-        .order_by(CRMEnhancement.created_at.desc())
+        .order_by(CRMLead.created_at.desc())
         .limit(20)
         .all()
     )

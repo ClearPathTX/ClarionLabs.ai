@@ -13,7 +13,8 @@ from sqlalchemy.orm import Session
 
 from .helpers import get_user_or_api_key, get_org_id_for_user
 from .schemas import CallListItem, CallDetail
-from app.db.session import get_db
+from app.db.session import get_db  # CallLevelData stays in clarion_postgres
+from app.db.crm_session import get_crm_db  # imported but not used here — calls are main DB only
 from app.models.sqlalchemy_models import User, CallLevelData
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
@@ -30,7 +31,8 @@ async def get_calls(
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
     campaign_id: Optional[int] = Query(None, description="Filter by campaign ID"),
     limit: int = Query(100, ge=1, le=500, description="Max results"),
-    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -49,9 +51,9 @@ async def get_calls(
         List of calls matching the filter criteria, ordered by call datetime descending
     """
     try:
-        org_id = get_org_id_for_user(user, db)
+        org_id = get_org_id_for_user(user, app_db)
 
-        query = db.query(CallLevelData)
+        query = app_db.query(CallLevelData)
 
         if org_id:
             query = query.filter(CallLevelData.organization_id == org_id)
@@ -80,7 +82,8 @@ async def get_calls(
 @router.get("/calls/{call_id}", response_model=CallDetail)
 async def get_call_by_id(
     call_id: int = Path(..., description="Call ID"),
-    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -99,9 +102,9 @@ async def get_call_by_id(
         HTTPException 500: If there's an error fetching the call
     """
     try:
-        org_id = get_org_id_for_user(user, db)
+        org_id = get_org_id_for_user(user, app_db)
 
-        query = db.query(CallLevelData).filter(CallLevelData.call_id == call_id)
+        query = app_db.query(CallLevelData).filter(CallLevelData.call_id == call_id)
         if org_id:
             query = query.filter(CallLevelData.organization_id == org_id)
         call = query.first()

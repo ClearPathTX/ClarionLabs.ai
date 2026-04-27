@@ -1,17 +1,20 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Search, Phone, CheckCircle, XCircle, Users, BarChart3, X, Filter, Calendar, Globe, Megaphone, UserPlus, Eye, TrendingUp, Download, LayoutGrid, List, GripVertical } from 'lucide-react'
+import { Search, Phone, CheckCircle, XCircle, Users, BarChart3, X, Filter, Calendar, Globe, Megaphone, UserPlus, Eye, TrendingUp, Download, LayoutGrid, List, GripVertical, MoreVertical } from 'lucide-react'
 import { DndContext, DragOverlay, closestCenter, PointerSensor, useSensor, useSensors, useDroppable, type DragStartEvent, type DragEndEvent } from '@dnd-kit/core'
 import { useDraggable } from '@dnd-kit/core'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 import { ProfileButton } from '../components/ProfileButton'
+import { BackButton } from '../components/navigation/BackButton'
+import { HomeLogo } from '../components/navigation/HomeLogo'
+import { ModuleHeader } from '../components/navigation/ModuleHeader'
 import { CreateLeadModal, BulkSelectToolbar, BulkEditModal } from '../components/crm'
 import { crmApi } from '../services/crmApi'
 import { powerDialerLeadsApi } from '../services/powerDialerLeadsApi'
 import { formatNumber, formatPercent } from '../lib/utils'
-import type { LeadListItem, CRMAnalytics, LeadDetail, BulkUpdateResponse } from '../services/crmApi'
+import type { LeadListItem, CRMAnalytics, LeadDetail, BulkUpdateResponse, CRMListView } from '../services/crmApi'
 import type { MetaLead, MetaLeadsStats } from '../services/powerDialerLeadsApi'
 
 // =============================================================================
@@ -169,7 +172,7 @@ export const CRM = () => {
   const [vobFilter, setVobFilter] = useState<boolean | undefined>(undefined)
   const [admittedFilter, setAdmittedFilter] = useState<boolean | undefined>(undefined)
   const [dateRange, setDateRange] = useState<number>(0) // 0 = All Time (default)
-  const [sourceFilter] = useState<string>('')
+  const [sourceFilter, setSourceFilter] = useState<string>('')
   const [currentPage, setCurrentPage] = useState(1)
   const [totalPages, setTotalPages] = useState(1)
   const [totalLeads, setTotalLeads] = useState(0)
@@ -195,6 +198,17 @@ export const CRM = () => {
   const [selectedLeadIds, setSelectedLeadIds] = useState<Set<number>>(new Set())
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [showBulkEditModal, setShowBulkEditModal] = useState(false)
+
+  // Saved list views
+  const [savedViews, setSavedViews] = useState<CRMListView[]>([])
+  const [activeViewId, setActiveViewId] = useState<number | null>(null)
+  const [showViewDropdown, setShowViewDropdown] = useState(false)
+
+  // Column chooser
+  const ALL_COLUMNS = ['name', 'phone', 'email', 'status', 'lead_source', 'campaign', 'vob', 'admitted', 'score', 'assigned', 'follow_up', 'disposition', 'facility'] as const
+  const DEFAULT_COLUMNS = ['name', 'phone', 'email', 'status', 'lead_source', 'campaign', 'vob']
+  const [visibleColumns, setVisibleColumns] = useState<string[]>(DEFAULT_COLUMNS)
+  const [showColumnChooser, setShowColumnChooser] = useState(false)
 
   // Kanban drag-and-drop
   const [draggedLead, setDraggedLead] = useState<LeadListItem | null>(null)
@@ -264,9 +278,10 @@ export const CRM = () => {
     }
   }, [activeTab, metaCurrentPage, debouncedMetaSearchQuery, metaStatusFilter, metaStateFilter, metaCampaignFilter, metaDateRange])
 
-  // Load campaigns on mount
+  // Load campaigns + saved views on mount
   useEffect(() => {
     loadCampaigns()
+    crmApi.getListViews().then(setSavedViews).catch(() => {})
   }, [])
 
   const loadCampaigns = async () => {
@@ -498,52 +513,100 @@ export const CRM = () => {
 
   const handleExportCSV = useCallback(async () => {
     try {
-      // Fetch up to 10k leads with current filters
-      const response = await crmApi.getLeads({
-        page: 1,
-        page_size: 10000,
+      await crmApi.exportLeadsCsv({
         status: statusFilter || undefined,
-        campaign_id: campaignFilter,
+        campaign_id: campaignFilter || undefined,
         search: searchQuery || undefined,
-      } as any)
-      const rows = response.leads
-
-      if (!rows.length) {
-        alert('No leads to export')
-        return
-      }
-
-      const headers = ['ID', 'Lead ID', 'Status', 'Campaign', 'Source', 'Contact Name', 'Contact Phone', 'VOB Verified', 'Admitted', 'Disposition', 'Facility', 'Created At']
-      const csvRows = [
-        headers.join(','),
-        ...rows.map((l: any) => [
-          l.id,
-          `"${(l.lead_id || '').replace(/"/g, '""')}"`,
-          l.status || '',
-          `"${(l.campaign_name || '').replace(/"/g, '""')}"`,
-          l.lead_source || '',
-          `"${(l.contact_name || '').replace(/"/g, '""')}"`,
-          `"${(l.contact_phone || '').replace(/"/g, '""')}"`,
-          l.vob_verified ? 'Yes' : 'No',
-          l.admitted ? 'Yes' : 'No',
-          l.disposition || '',
-          `"${(l.facility_name || '').replace(/"/g, '""')}"`,
-          l.lead_created_at || '',
-        ].join(','))
-      ]
-
-      const blob = new Blob([csvRows.join('\n')], { type: 'text/csv' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `crm-leads-export-${new Date().toISOString().split('T')[0]}.csv`
-      a.click()
-      URL.revokeObjectURL(url)
+      })
     } catch (err) {
       console.error('Export failed:', err)
       alert('Failed to export leads')
     }
   }, [statusFilter, campaignFilter, searchQuery])
+
+  // Saved-views helpers
+  const handleApplyView = useCallback((view: CRMListView) => {
+    setActiveViewId(view.id)
+    setShowViewDropdown(false)
+    const f = view.filter_json || {}
+    if (f.status) setStatusFilter(f.status)
+    if (f.campaign_id) setCampaignFilter(Number(f.campaign_id))
+    if (f.search) setSearchQuery(f.search)
+    if (f.vob_verified !== undefined) setVobFilter(Boolean(f.vob_verified))
+    if (f.admitted !== undefined) setAdmittedFilter(Boolean(f.admitted))
+    if (f.lead_source) setSourceFilter(f.lead_source)
+    if (view.column_config) setVisibleColumns(view.column_config)
+  }, [])
+
+  const handleSaveCurrentView = useCallback(async () => {
+    const name = window.prompt('Save current filters as:')
+    if (!name) return
+    try {
+      const view = await crmApi.createListView({
+        name,
+        filter_json: {
+          status: statusFilter || undefined,
+          campaign_id: campaignFilter ? Number(campaignFilter) : undefined,
+          search: searchQuery || undefined,
+          lead_source: sourceFilter || undefined,
+        },
+        column_config: visibleColumns,
+      })
+      setSavedViews((prev) => [...prev, view])
+      setActiveViewId(view.id)
+    } catch (e: any) {
+      alert(e?.message || 'Failed to save view')
+    }
+  }, [statusFilter, campaignFilter, searchQuery, sourceFilter, visibleColumns])
+
+  const handleDeleteView = useCallback(async (viewId: number) => {
+    if (!window.confirm('Delete this saved view?')) return
+    try {
+      await crmApi.deleteListView(viewId)
+      setSavedViews((prev) => prev.filter((v) => v.id !== viewId))
+      if (activeViewId === viewId) setActiveViewId(null)
+    } catch (e: any) {
+      alert(e?.message || 'Failed to delete view')
+    }
+  }, [activeViewId])
+
+  // Bulk Change Owner
+  const handleBulkChangeOwner = useCallback(async () => {
+    if (!selectedLeadIds.size) return
+    const ownerIdStr = window.prompt('Enter the user ID of the new owner:')
+    if (!ownerIdStr) return
+    const ownerId = parseInt(ownerIdStr, 10)
+    if (isNaN(ownerId)) { alert('Invalid user ID'); return }
+    try {
+      await crmApi.bulkUpdate({
+        lead_ids: Array.from(selectedLeadIds),
+        updates: { assigned_to_user_id: ownerId },
+      })
+      setSelectedLeadIds(new Set())
+      loadData()
+    } catch (e: any) {
+      alert(e?.message || 'Failed to change owner')
+    }
+  }, [selectedLeadIds])
+
+  // CSV file import
+  const handleImportCSV = useCallback(() => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = '.csv'
+    input.onchange = async (e: any) => {
+      const file = e.target.files?.[0]
+      if (!file) return
+      try {
+        const result = await crmApi.importLeadsCSV(file)
+        alert(`Imported ${result.created} leads.${result.errors.length ? '\n\nErrors:\n' + result.errors.slice(0, 5).join('\n') : ''}`)
+        loadData()
+      } catch (err: any) {
+        alert(err?.message || 'Import failed')
+      }
+    }
+    input.click()
+  }, [])
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950">
@@ -553,18 +616,96 @@ export const CRM = () => {
 
         <div className="max-w-7xl mx-auto">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <div
-                className="relative group cursor-pointer"
-                onClick={() => navigate(isSaaS ? '/saas/dashboard' : '/home')}
-              >
-                <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300"></div>
-                <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-11 w-11 object-contain" />
-              </div>
+            <div className="flex items-center gap-3">
+              <BackButton />
+              <HomeLogo />
+              <ModuleHeader title="CRM" size="sm" showIcon={false} />
               <div className="flex flex-col">
-                <h1 className="text-2xl font-bold bg-gradient-to-r from-white via-cyan-100 to-blue-100 bg-clip-text text-transparent">
-                  CRM - Lead Management
-                </h1>
+                <div className="flex items-center gap-3">
+                  <h1 className="text-2xl font-bold bg-gradient-to-r from-white via-cyan-100 to-blue-100 bg-clip-text text-transparent">
+                    Leads
+                  </h1>
+                  {/* Saved Views Dropdown */}
+                  <div className="relative">
+                    <button
+                      onClick={() => setShowViewDropdown(!showViewDropdown)}
+                      className="flex items-center gap-1.5 px-2.5 py-1 text-sm rounded-lg bg-navy-800/50 border border-navy-600 text-gray-300 hover:text-white hover:border-cyan-500/40 transition-colors"
+                    >
+                      {activeViewId ? savedViews.find(v => v.id === activeViewId)?.name || 'Custom' : 'Recently Viewed'}
+                      <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
+                    </button>
+                    {showViewDropdown && (
+                      <div className="absolute top-full left-0 mt-1 w-56 rounded-lg bg-navy-800 border border-navy-600 shadow-xl z-50 py-1">
+                        <button
+                          onClick={() => { setActiveViewId(null); setShowViewDropdown(false) }}
+                          className={`w-full text-left px-3 py-2 text-sm hover:bg-navy-700 ${!activeViewId ? 'text-cyan-300' : 'text-gray-300'}`}
+                        >
+                          Recently Viewed
+                        </button>
+                        {savedViews.map((v) => (
+                          <div key={v.id} className="flex items-center group">
+                            <button
+                              onClick={() => handleApplyView(v)}
+                              className={`flex-1 text-left px-3 py-2 text-sm hover:bg-navy-700 ${activeViewId === v.id ? 'text-cyan-300' : 'text-gray-300'}`}
+                            >
+                              {v.name}
+                            </button>
+                            <button
+                              onClick={() => handleDeleteView(v.id)}
+                              className="hidden group-hover:block px-2 text-red-400 hover:text-red-300 text-xs"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        ))}
+                        <div className="border-t border-navy-600 mt-1 pt-1">
+                          <button
+                            onClick={handleSaveCurrentView}
+                            className="w-full text-left px-3 py-2 text-sm text-cyan-400 hover:bg-navy-700"
+                          >
+                            + Save Current Filters
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Column Chooser (gear icon) */}
+                  <div className="relative">
+                    <button
+                      onClick={() => setShowColumnChooser(!showColumnChooser)}
+                      className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-navy-700/50 transition-colors"
+                      title="Column Chooser"
+                    >
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
+                    </button>
+                    {showColumnChooser && (
+                      <div className="absolute top-full right-0 mt-1 w-48 rounded-lg bg-navy-800 border border-navy-600 shadow-xl z-50 p-3">
+                        <p className="text-xs text-gray-400 mb-2 font-medium">Visible Columns</p>
+                        {ALL_COLUMNS.map((col) => (
+                          <label key={col} className="flex items-center gap-2 py-1 text-sm text-gray-300 cursor-pointer hover:text-white">
+                            <input
+                              type="checkbox"
+                              checked={visibleColumns.includes(col)}
+                              onChange={(e) => {
+                                if (e.target.checked) setVisibleColumns([...visibleColumns, col])
+                                else setVisibleColumns(visibleColumns.filter((c) => c !== col))
+                              }}
+                              className="rounded border-gray-500 text-cyan-500 focus:ring-cyan-500"
+                            />
+                            {col.charAt(0).toUpperCase() + col.slice(1).replace('_', ' ')}
+                          </label>
+                        ))}
+                        <button
+                          onClick={() => { setVisibleColumns(DEFAULT_COLUMNS); setShowColumnChooser(false) }}
+                          className="mt-2 w-full text-xs text-cyan-400 hover:text-cyan-300"
+                        >
+                          Reset to Default
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
                 <p className="text-xs text-cyan-500/70 font-medium">Track and manage your leads</p>
               </div>
             </div>
@@ -575,7 +716,23 @@ export const CRM = () => {
                 onClick={() => setShowCreateModal(true)}
               >
                 <UserPlus className="w-4 h-4 mr-2" />
-                Create Lead
+                New
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => navigate(`${crmBase}/dashboard`)}
+              >
+                <Eye className="w-4 h-4 mr-2" />
+                Intelligence View
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={handleImportCSV}
+              >
+                <Download className="w-4 h-4 mr-2 rotate-180" />
+                Import
               </Button>
               <Button
                 variant="secondary"
@@ -583,15 +740,7 @@ export const CRM = () => {
                 onClick={handleExportCSV}
               >
                 <Download className="w-4 h-4 mr-2" />
-                Export CSV
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => navigate(`${crmBase}/dashboard`)}
-              >
-                <BarChart3 className="w-4 h-4 mr-2" />
-                Dashboard & Analytics
+                Export
               </Button>
               <Button
                 variant="secondary"
@@ -1033,7 +1182,7 @@ export const CRM = () => {
               <table className="w-full">
                 <thead className="bg-gradient-to-r from-navy-800/80 to-navy-700/80 border-b border-navy-500/40">
                   <tr>
-                    <th className="px-4 py-4 text-center">
+                    <th className="px-4 py-4 text-center w-10">
                       <input
                         type="checkbox"
                         checked={leads.length > 0 && selectedLeadIds.size === leads.length}
@@ -1041,13 +1190,20 @@ export const CRM = () => {
                         className="h-4 w-4 rounded border-gray-500 text-cyan-500 focus:ring-cyan-500 cursor-pointer"
                       />
                     </th>
-                    <th className="px-6 py-4 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider">Lead ID</th>
-                    <th className="px-6 py-4 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider">Campaign</th>
-                    <th className="px-6 py-4 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider">Status</th>
-                    <th className="px-6 py-4 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider">Source</th>
-                    <th className="px-6 py-4 text-center text-xs font-bold text-cyan-400 uppercase tracking-wider">VOB</th>
-                    <th className="px-6 py-4 text-center text-xs font-bold text-cyan-400 uppercase tracking-wider">Admitted</th>
-                    <th className="px-6 py-4 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider">Created</th>
+                    {visibleColumns.includes('name') && <th className="px-6 py-4 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider">Name</th>}
+                    {visibleColumns.includes('phone') && <th className="px-6 py-4 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider">Phone</th>}
+                    {visibleColumns.includes('email') && <th className="px-6 py-4 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider">Email</th>}
+                    {visibleColumns.includes('status') && <th className="px-6 py-4 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider">Lead Status</th>}
+                    {visibleColumns.includes('lead_source') && <th className="px-6 py-4 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider">Source</th>}
+                    {visibleColumns.includes('campaign') && <th className="px-6 py-4 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider">Campaign</th>}
+                    {visibleColumns.includes('vob') && <th className="px-6 py-4 text-center text-xs font-bold text-cyan-400 uppercase tracking-wider">VOB</th>}
+                    {visibleColumns.includes('admitted') && <th className="px-6 py-4 text-center text-xs font-bold text-cyan-400 uppercase tracking-wider">Admitted</th>}
+                    {visibleColumns.includes('score') && <th className="px-6 py-4 text-center text-xs font-bold text-cyan-400 uppercase tracking-wider">Score</th>}
+                    {visibleColumns.includes('assigned') && <th className="px-6 py-4 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider">Owner</th>}
+                    {visibleColumns.includes('follow_up') && <th className="px-6 py-4 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider">Follow-Up</th>}
+                    {visibleColumns.includes('disposition') && <th className="px-6 py-4 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider">Disposition</th>}
+                    {visibleColumns.includes('facility') && <th className="px-6 py-4 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider">Facility</th>}
+                    <th className="px-4 py-4 text-center text-xs font-bold text-cyan-400 uppercase tracking-wider w-10"></th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-navy-500/20">
@@ -1055,12 +1211,16 @@ export const CRM = () => {
                     const statusColors: Record<string, { bg: string; text: string; border: string }> = {
                       new: { bg: 'bg-blue-500/20', text: 'text-blue-300', border: 'border-blue-500/30' },
                       contacted: { bg: 'bg-cyan-500/20', text: 'text-cyan-300', border: 'border-cyan-500/30' },
+                      needs_follow_up: { bg: 'bg-amber-500/20', text: 'text-amber-300', border: 'border-amber-500/30' },
                       vob: { bg: 'bg-purple-500/20', text: 'text-purple-300', border: 'border-purple-500/30' },
                       qualified: { bg: 'bg-amber-500/20', text: 'text-amber-300', border: 'border-amber-500/30' },
                       admitted: { bg: 'bg-green-500/20', text: 'text-green-300', border: 'border-green-500/30' },
                       lost: { bg: 'bg-red-500/20', text: 'text-red-300', border: 'border-red-500/30' },
+                      long_term_sober: { bg: 'bg-emerald-500/20', text: 'text-emerald-300', border: 'border-emerald-500/30' },
+                      ltfu_potential: { bg: 'bg-orange-500/20', text: 'text-orange-300', border: 'border-orange-500/30' },
                     }
                     const statusStyle = statusColors[lead.status?.toLowerCase() || ''] || { bg: 'bg-gray-500/20', text: 'text-gray-300', border: 'border-gray-500/30' }
+                    const leadName = cleanPII(lead.contact_name)
 
                     return (
                       <tr
@@ -1082,48 +1242,141 @@ export const CRM = () => {
                             className="h-4 w-4 rounded border-gray-500 text-cyan-500 focus:ring-cyan-500 cursor-pointer"
                           />
                         </td>
-                        <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
-                          <span className="text-sm font-semibold text-white group-hover:text-cyan-300 transition-colors">
-                            {lead.lead_id}
-                          </span>
-                        </td>
-                        <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
-                          <span className="text-sm text-gray-300">{lead.campaign_name || '-'}</span>
-                        </td>
-                        <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
-                          <span className={`inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-medium border ${statusStyle.bg} ${statusStyle.text} ${statusStyle.border}`}>
-                            {lead.status || 'Unknown'}
-                          </span>
-                        </td>
-                        <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
-                          <span className="text-sm text-gray-300">{lead.lead_source || '-'}</span>
-                        </td>
-                        <td className="px-6 py-4 text-center cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
-                          {lead.vob_verified ? (
-                            <div className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-green-500/20 border border-green-500/30">
-                              <CheckCircle className="w-4 h-4 text-green-400" />
+                        {visibleColumns.includes('name') && (
+                          <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
+                            <span className="text-sm font-semibold text-white group-hover:text-cyan-300 transition-colors">
+                              {leadName || lead.lead_id}
+                            </span>
+                          </td>
+                        )}
+                        {visibleColumns.includes('phone') && (
+                          <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
+                            <span className="text-sm text-gray-300">{cleanPII(lead.contact_phone) || '-'}</span>
+                          </td>
+                        )}
+                        {visibleColumns.includes('email') && (
+                          <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
+                            <span className="text-sm text-gray-300">{(lead as any).contact_email ? cleanPII((lead as any).contact_email) || '-' : '-'}</span>
+                          </td>
+                        )}
+                        {visibleColumns.includes('status') && (
+                          <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
+                            <span className={`inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-medium border ${statusStyle.bg} ${statusStyle.text} ${statusStyle.border}`}>
+                              {lead.status || 'Unknown'}
+                            </span>
+                          </td>
+                        )}
+                        {visibleColumns.includes('lead_source') && (
+                          <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
+                            <span className="text-sm text-gray-300">{lead.lead_source || '-'}</span>
+                          </td>
+                        )}
+                        {visibleColumns.includes('campaign') && (
+                          <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
+                            <span className="text-sm text-gray-300">{lead.campaign_name || '-'}</span>
+                          </td>
+                        )}
+                        {visibleColumns.includes('vob') && (
+                          <td className="px-6 py-4 text-center cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
+                            {lead.vob_verified ? (
+                              <div className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-green-500/20 border border-green-500/30">
+                                <CheckCircle className="w-4 h-4 text-green-400" />
+                              </div>
+                            ) : (
+                              <div className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-gray-500/10 border border-gray-500/20">
+                                <XCircle className="w-4 h-4 text-gray-600" />
+                              </div>
+                            )}
+                          </td>
+                        )}
+                        {visibleColumns.includes('admitted') && (
+                          <td className="px-6 py-4 text-center cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
+                            {lead.admitted ? (
+                              <div className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-green-500/20 border border-green-500/30">
+                                <CheckCircle className="w-4 h-4 text-green-400" />
+                              </div>
+                            ) : (
+                              <div className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-gray-500/10 border border-gray-500/20">
+                                <XCircle className="w-4 h-4 text-gray-600" />
+                              </div>
+                            )}
+                          </td>
+                        )}
+                        {visibleColumns.includes('score') && (
+                          <td className="px-6 py-4 text-center cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
+                            <span className="text-sm text-gray-300">{lead.lead_score || 0}</span>
+                          </td>
+                        )}
+                        {visibleColumns.includes('assigned') && (
+                          <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
+                            <span className="text-sm text-gray-300">{lead.assigned_to_user_id || '-'}</span>
+                          </td>
+                        )}
+                        {visibleColumns.includes('follow_up') && (
+                          <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
+                            <span className="text-sm text-gray-400">{lead.next_follow_up_at ? new Date(lead.next_follow_up_at).toLocaleDateString() : '-'}</span>
+                          </td>
+                        )}
+                        {visibleColumns.includes('disposition') && (
+                          <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
+                            <span className="text-sm text-gray-300">{lead.disposition || '-'}</span>
+                          </td>
+                        )}
+                        {visibleColumns.includes('facility') && (
+                          <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
+                            <span className="text-sm text-gray-300">{lead.facility_name || '-'}</span>
+                          </td>
+                        )}
+                        {/* Row action menu */}
+                        <td className="px-4 py-4 text-center" onClick={(e) => e.stopPropagation()}>
+                          <div className="relative group/menu">
+                            <button className="p-1 rounded hover:bg-navy-700/50 text-gray-500 hover:text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                              <MoreVertical className="w-4 h-4" />
+                            </button>
+                            <div className="absolute right-0 top-full mt-1 hidden group-hover/menu:block z-50">
+                              <div className="bg-navy-800 border border-navy-600 rounded-lg shadow-xl py-1 min-w-[140px]">
+                                <button
+                                  onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}
+                                  className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-navy-700 hover:text-white"
+                                >
+                                  View / Edit
+                                </button>
+                                <button
+                                  onClick={async () => {
+                                    const s = window.prompt('New status:', lead.status || 'new')
+                                    if (!s) return
+                                    try { await crmApi.updateLeadStatus(lead.id, { status: s }); loadData() }
+                                    catch (e: any) { alert(e?.message || 'Failed') }
+                                  }}
+                                  className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-navy-700 hover:text-white"
+                                >
+                                  Change Status
+                                </button>
+                                <button
+                                  onClick={async () => {
+                                    const id = window.prompt('New owner user ID:')
+                                    if (!id) return
+                                    try { await crmApi.updateLeadStatus(lead.id, { assigned_to_user_id: parseInt(id) }); loadData() }
+                                    catch (e: any) { alert(e?.message || 'Failed') }
+                                  }}
+                                  className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-navy-700 hover:text-white"
+                                >
+                                  Change Owner
+                                </button>
+                                <div className="border-t border-navy-600 my-1" />
+                                <button
+                                  onClick={async () => {
+                                    if (!window.confirm('Delete this lead?')) return
+                                    try { await crmApi.deleteLead(lead.id); loadData() }
+                                    catch (e: any) { alert(e?.message || 'Failed') }
+                                  }}
+                                  className="w-full px-4 py-2 text-left text-sm text-red-400 hover:bg-navy-700 hover:text-red-300"
+                                >
+                                  Delete
+                                </button>
+                              </div>
                             </div>
-                          ) : (
-                            <div className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-gray-500/10 border border-gray-500/20">
-                              <XCircle className="w-4 h-4 text-gray-600" />
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-6 py-4 text-center cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
-                          {lead.admitted ? (
-                            <div className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-green-500/20 border border-green-500/30">
-                              <CheckCircle className="w-4 h-4 text-green-400" />
-                            </div>
-                          ) : (
-                            <div className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-gray-500/10 border border-gray-500/20">
-                              <XCircle className="w-4 h-4 text-gray-600" />
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
-                          <span className="text-sm text-gray-400">
-                            {lead.lead_created_at ? new Date(lead.lead_created_at).toLocaleDateString() : '-'}
-                          </span>
+                          </div>
                         </td>
                       </tr>
                     )
@@ -1687,6 +1940,29 @@ export const CRM = () => {
         onBulkStatusChange={handleBulkStatusChange}
         onBulkVobMark={handleBulkVobMark}
         onBulkDelete={handleBulkDelete}
+        onChangeOwner={handleBulkChangeOwner}
+        onAssignLabel={async () => {
+          if (!selectedLeadIds.size) return
+          const tag = window.prompt('Label to assign:')
+          if (!tag) return
+          try {
+            const res = await crmApi.bulkAssignLeadLabel(Array.from(selectedLeadIds), tag.trim())
+            alert(`Added label "${tag}" to ${res.updated_count} leads.`)
+            setSelectedLeadIds(new Set())
+            loadData()
+          } catch (e: any) { alert(e?.message || 'Failed') }
+        }}
+        onSendEmail={async () => {
+          if (!selectedLeadIds.size) return
+          const subject = window.prompt('Email subject:')
+          if (!subject) return
+          const body = window.prompt('Email body:') || ''
+          try {
+            const res = await crmApi.bulkSendLeadEmail(Array.from(selectedLeadIds), subject, body)
+            alert(`Queued ${res.queued_count} emails.`)
+            setSelectedLeadIds(new Set())
+          } catch (e: any) { alert(e?.message || 'Failed') }
+        }}
       />
 
     </div>

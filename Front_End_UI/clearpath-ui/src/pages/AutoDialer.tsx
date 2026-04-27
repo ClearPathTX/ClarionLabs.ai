@@ -322,6 +322,10 @@ interface DialerCall {
   campaign_name?: string
   ad_name?: string
   form_name?: string
+  // Salesforce link — embedded so Recent Calls can show the SF icon
+  // after the lead drops out of the active queue
+  salesforce_lead_id?: string
+  salesforce_instance_url?: string
 }
 
 interface DialerConfig {
@@ -756,6 +760,16 @@ export const AutoDialer = () => {
   const wsReconnectAttempts = useRef(0)
   const wsIntentionalClose = useRef(false)
   const wsReconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Throttle repeated claim-state recovery calls triggered from polling.
+  const lastClaimRecoveryAtRef = useRef<number>(0)
+  // Watchdog: last time we received ANY message (including server heartbeats).
+  // If this goes stale, the socket is zombied and we force a reconnect — the
+  // browser's onclose does not fire reliably when a connection dies silently
+  // (corporate firewall, ALB idle timeout, NAT timeout), which is what caused
+  // reps on long sessions to stop receiving call_transferred events and miss
+  // the claim modal. Server heartbeats every 30s, so 45s without any message
+  // is the zombie threshold.
+  const lastWsMessageAtRef = useRef<number>(Date.now())
   const isTabVisibleRef = useRef(!document.hidden)
 
   // Admin Tab State (rep_admin only)
@@ -817,6 +831,14 @@ export const AutoDialer = () => {
   const [decisionSubmitted, setDecisionSubmitted] = useState(false)
   const [lastDecisionType, setLastDecisionType] = useState<'claim' | 'keep_in_dialer' | null>(null)
   const [disconnectReason, setDisconnectReason] = useState<string | null>(null)
+  // Ref mirror of claimModalData so long-lived WebSocket handlers can read
+  // the current value without being subject to stale-closure bugs (the
+  // ws.onmessage handler is set up once at mount and would otherwise read
+  // whatever claimModalData was at that time — always null).
+  const claimModalDataRef = useRef<ClaimModalData | null>(null)
+  useEffect(() => {
+    claimModalDataRef.current = claimModalData
+  }, [claimModalData])
 
   // Stall detection — tracks if dialer stopped unexpectedly
   const [dialerStalled, setDialerStalled] = useState(false)
@@ -825,8 +847,10 @@ export const AutoDialer = () => {
 
   // Salesforce integration state
   const [salesforceStatuses, setSalesforceStatuses] = useState<Array<{value: string; label: string}>>([])
+  const [salesforceDispositions, setSalesforceDispositions] = useState<Array<{value: string; label: string}>>([])
   const [salesforceConnected, setSalesforceConnected] = useState(false)
   const [selectedSalesforceStatus, setSelectedSalesforceStatus] = useState<string>('')
+  const [selectedSalesforceDisposition, setSelectedSalesforceDisposition] = useState<string>('')
   const [callNotes, setCallNotes] = useState<string>('')
   const [callLogNotes, setCallLogNotes] = useState<string>('')
 
@@ -968,6 +992,65 @@ export const AutoDialer = () => {
   // Separate ref for leads fetching to allow independent polling
   const isFetchingLeadsRef = useRef(false)
 
+  // Self-healing state recovery for the claim modal.
+  // Fired on WS open (first connect + every reconnect) and whenever the
+  // status poll sees a bridged call without an open modal. If the server
+  // thinks the rep has a bridged call awaiting decision, open the modal —
+  // even if the original call_transferred WS event was never delivered
+  // (zombie socket, pub/sub drop, cross-instance race).
+  // No-op when a modal is already open so we don't clobber rep input.
+  const recoverClaimStateIfPending = useCallback(async () => {
+    try {
+      const token = authApi.getToken()
+      if (!token) return
+      const resp = await fetch(`${API_BASE_URL}/auto-dialer/my/claim-state`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      if (!resp.ok) return
+      const payload = await resp.json()
+      if (!payload.pending || !payload.claim_modal_data) return
+
+      // Guard: don't overwrite a modal the rep is already working in.
+      if (claimModalDataRef.current) {
+        console.log('[claim-state] Recovery: modal already open, skipping')
+        return
+      }
+
+      const data = payload.claim_modal_data
+      console.log('[claim-state] Recovery: restoring missed claim modal', data)
+      setClaimModalData({
+        lead_id: data.lead_id,
+        call_sid: data.call_sid,
+        lead_name: data.lead_name,
+        lead_phone: data.lead_phone,
+        lead_state: data.lead_state,
+        facility_name: data.facility_name,
+        campaign_name: data.campaign_name,
+        ad_name: data.ad_name,
+        form_name: data.form_name,
+        form_responses: data.form_responses,
+        attempts: data.attempts || 0,
+        last_outcome: data.last_outcome,
+        agent_id: data.agent_id,
+        agent_name: data.agent_name,
+        transfer_to_number: data.transfer_to_number,
+        timestamp: new Date().toISOString(),
+        salesforce_lead_id: data.salesforce_lead_id || null,
+        salesforce_instance_url: data.salesforce_instance_url || null,
+        from_number: data.from_number || null,
+      })
+      setIsCallActive(true)
+      setDecisionSubmitted(false)
+      setDisconnectReason(null)
+      setSelectedSalesforceStatus('')
+      setSelectedSalesforceDisposition('')
+      setCallNotes('')
+      setCallLogNotes('')
+    } catch (err) {
+      console.warn('[claim-state] Recovery failed:', err)
+    }
+  }, [])
+
   // Fast poll: status + calls (every 5 seconds)
   const fetchStatus = useCallback(async () => {
     // Skip polling when tab is hidden — no point updating invisible UI
@@ -1043,6 +1126,21 @@ export const AutoDialer = () => {
           c.status === 'dialing' || c.status === 'answered' || c.status === 'in-progress'
         )
         setActiveCalls(activeCallsList)
+
+        // Safety net: if the poll shows a bridged call but the claim modal
+        // isn't open, the live call_transferred WS event was missed. Ask the
+        // server for the recovery payload. Throttled to once per 10s so we
+        // don't hammer the endpoint during a long-lived bridged call.
+        const hasBridgedCall = activeCallsList.some(
+          (c: DialerCall) => c.status === 'answered' || c.status === 'in-progress'
+        )
+        if (hasBridgedCall && !claimModalDataRef.current) {
+          const now = Date.now()
+          if (now - lastClaimRecoveryAtRef.current > 10_000) {
+            lastClaimRecoveryAtRef.current = now
+            recoverClaimStateIfPending()
+          }
+        }
 
         // Keep currentCall logic for backward compatibility / fallback
         const activeCall = activeCallsList[0] || null
@@ -1123,6 +1221,30 @@ export const AutoDialer = () => {
       if (statusIntervalRef.current) clearInterval(statusIntervalRef.current)
     }
   }, [fetchStatus, dialerState?.status])
+
+  // Send a best-effort stop signal when the tab is being torn down. The
+  // backend also has a 120s client-heartbeat watchdog as a safety net, but
+  // pagehide gives us an instant clean shutdown when the user closes the tab,
+  // closes the browser, or navigates away. Only fires when the dialer is
+  // actually running — pagehide on a stopped session is a no-op.
+  useEffect(() => {
+    const handler = () => {
+      if (dialerState?.status !== 'running') return
+      const token = authApi.getToken()
+      if (!token) return
+      // fetch with keepalive lets the request survive page teardown and
+      // (unlike navigator.sendBeacon) supports the Authorization header.
+      try {
+        fetch(`${API_BASE_URL}/auto-dialer/my/stop`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          keepalive: true,
+        })
+      } catch {}
+    }
+    window.addEventListener('pagehide', handler)
+    return () => window.removeEventListener('pagehide', handler)
+  }, [dialerState?.status])
 
   // Slow poll: leads from database (every 15 seconds - leads don't change often)
   // Fetches leads for the selected age group to ensure we get the right leads
@@ -1473,10 +1595,29 @@ export const AutoDialer = () => {
     }
   }, [getAuthHeaders])
 
-  // Fetch Salesforce statuses once when claim modal opens
+  // Fetch Salesforce Disposition__c picklist (for claim modal dropdown).
+  // Separate endpoint from Lead Status — different SF field, different
+  // picklist, same Redis-cached + rate-limited treatment on the backend.
+  const fetchSalesforceDispositions = useCallback(async () => {
+    try {
+      const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/salesforce-dispositions`, {
+        headers: getAuthHeaders()
+      })
+
+      if (res.ok) {
+        const data = await res.json()
+        setSalesforceDispositions(data.dispositions || [])
+      }
+    } catch (err) {
+      console.error('Error fetching Salesforce dispositions:', err)
+    }
+  }, [getAuthHeaders])
+
+  // Fetch Salesforce statuses + dispositions when claim modal opens
   useEffect(() => {
     if (claimModalData && !decisionSubmitted) {
       fetchSalesforceStatuses()
+      fetchSalesforceDispositions()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [claimModalData, decisionSubmitted])
@@ -1597,6 +1738,7 @@ export const AutoDialer = () => {
             lead_id: claimModalData.lead_id,
             decision: decision,
             salesforce_status: selectedSalesforceStatus || undefined,
+            salesforce_disposition: selectedSalesforceDisposition || undefined,
             call_notes: callNotes || undefined,
             call_log_notes: callLogNotes || undefined
           })
@@ -2049,9 +2191,18 @@ export const AutoDialer = () => {
       ws.onopen = () => {
         console.log('Rep WebSocket connected for call notifications')
         wsReconnectAttempts.current = 0
+        lastWsMessageAtRef.current = Date.now()
+        // Self-heal: if the server has a bridged call awaiting decision,
+        // pop the claim modal now. Covers the case where the call_transferred
+        // event fired while the WS was zombied or dropped by pub/sub.
+        // Runs on first connect AND every reconnect.
+        recoverClaimStateIfPending()
       }
 
       ws.onmessage = (event) => {
+        // Reset the watchdog on EVERY message (including heartbeats) so a
+        // healthy socket never trips the zombie check.
+        lastWsMessageAtRef.current = Date.now()
         const data = JSON.parse(event.data)
 
         if (data.type === 'call_transferred') {
@@ -2083,6 +2234,7 @@ export const AutoDialer = () => {
           setDisconnectReason(null)
           // Reset Salesforce form fields
           setSelectedSalesforceStatus('')
+          setSelectedSalesforceDisposition('')
           setCallNotes('')
           setCallLogNotes('')
           // Play sound for connected call
@@ -2121,8 +2273,11 @@ export const AutoDialer = () => {
           console.log('Call ended notification:', data)
           // Remove from activeCalls immediately
           setActiveCalls(prev => prev.filter(c => c.call_sid !== data.call_sid))
-          // If this is the call in the claim modal, mark it as ended
-          if (claimModalData && claimModalData.call_sid === data.call_sid) {
+          // If this is the call in the claim modal, mark it as ended.
+          // Read from ref (not closure) — this handler is set up once at mount
+          // so closure-captured state is stale after the first call.
+          const currentModal = claimModalDataRef.current
+          if (currentModal && currentModal.call_sid === data.call_sid) {
             setIsCallActive(false)
             // Show disconnect reason banner if provided
             if (data.reason) {
@@ -2209,7 +2364,31 @@ export const AutoDialer = () => {
   // covers redial, test calls, and any future ad-hoc dial paths.
   useEffect(() => {
     connectRepWebSocket()
+
+    // Zombie-socket watchdog. Server sends a heartbeat every 30s, so any
+    // gap longer than ~45s means the connection is silently dead (onclose
+    // does not always fire on zombie TCP connections). Force-close the
+    // socket to trigger our reconnect path — the onclose handler handles
+    // the backoff from there.
+    const WATCHDOG_INTERVAL_MS = 15_000
+    const ZOMBIE_THRESHOLD_MS = 45_000
+    const watchdog = setInterval(() => {
+      const ws = repWsRef.current
+      if (!ws || ws.readyState !== WebSocket.OPEN) return
+      const gapMs = Date.now() - lastWsMessageAtRef.current
+      if (gapMs > ZOMBIE_THRESHOLD_MS) {
+        console.warn(
+          `[RepWS] Watchdog: no message in ${gapMs}ms — forcing reconnect`
+        )
+        // Close the zombie — our onclose handler will reconnect with backoff.
+        // Do NOT null repWsRef here; the onclose stale-socket guard uses
+        // identity comparison to tell the new and old sockets apart.
+        try { ws.close() } catch (_) { /* already closed */ }
+      }
+    }, WATCHDOG_INTERVAL_MS)
+
     return () => {
+      clearInterval(watchdog)
       disconnectRepWebSocket()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -4858,18 +5037,28 @@ export const AutoDialer = () => {
                                   <span className="text-sm text-white font-medium truncate">
                                     {call.lead_name || 'Unknown'}
                                   </span>
-                                  {linkedLead?.salesforce_lead_id && linkedLead?.salesforce_instance_url && (
-                                    <a
-                                      href={`${linkedLead.salesforce_instance_url}/lightning/r/Lead/${linkedLead.salesforce_lead_id}/view`}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="text-[#00A1E0] hover:text-[#00A1E0]/80 flex-shrink-0"
-                                      title="View in Salesforce"
-                                      onClick={(e) => e.stopPropagation()}
-                                    >
-                                      <SalesforceIcon className="w-3.5 h-3.5" />
-                                    </a>
-                                  )}
+                                  {(() => {
+                                    // Prefer the live queue lead (always freshest SF ID), but
+                                    // fall back to the SF fields embedded on the call record
+                                    // itself for Recent Calls after the lead drops out of the
+                                    // active queue. Same pattern the form-responses button
+                                    // below uses.
+                                    const sfId = linkedLead?.salesforce_lead_id || call.salesforce_lead_id
+                                    const sfUrl = linkedLead?.salesforce_instance_url || call.salesforce_instance_url
+                                    if (!sfId || !sfUrl) return null
+                                    return (
+                                      <a
+                                        href={`${sfUrl}/lightning/r/Lead/${sfId}/view`}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="text-[#00A1E0] hover:text-[#00A1E0]/80 flex-shrink-0"
+                                        title="View in Salesforce"
+                                        onClick={(e) => e.stopPropagation()}
+                                      >
+                                        <SalesforceIcon className="w-3.5 h-3.5" />
+                                      </a>
+                                    )
+                                  })()}
                                 </div>
                                 <div className="flex items-center gap-2 mt-0.5 text-xs text-gray-400">
                                   <CopyablePhone phone={call.to_number} className="text-xs" showIcon={false} />
@@ -4926,33 +5115,31 @@ export const AutoDialer = () => {
                                   <Phone className="w-3.5 h-3.5" />
                                 </button>
                                 {/*
-                                  Form-responses button: previously only rendered when
-                                  the lead was still in the active queue (linkedLead).
-                                  Once a lead drops out of the queue (e.g. after being
-                                  called), the button disappeared even though the call
-                                  record itself carries form_responses embedded at dial
-                                  time. Fall back to a minimal DialerLead built from
-                                  the call so the button shows for any call with form
-                                  data.
+                                  Form-responses button — always rendered so Recent
+                                  Calls matches the queue behavior. The modal handles
+                                  the empty-form-data case with its own "No form
+                                  responses available" banner, which is friendlier
+                                  than a disappearing button. Prefer the live queue
+                                  lead when available (freshest data), otherwise
+                                  synthesize a minimal DialerLead from the call record
+                                  so the modal still has identity + call context to
+                                  display. Only bail out if the call has no lead_id
+                                  at all (shouldn't happen in practice).
                                 */}
                                 {(() => {
-                                  const leadForModal: DialerLead | null = linkedLead
-                                    ? linkedLead
-                                    : (call.form_responses && Object.keys(call.form_responses).length > 0
-                                        ? {
-                                            id: call.lead_id,
-                                            phone_number: call.to_number,
-                                            name: call.lead_name,
-                                            facility_name: call.account_name,
-                                            status: call.status,
-                                            attempts: 0,
-                                            form_responses: call.form_responses,
-                                            campaign_name: call.campaign_name,
-                                            ad_name: call.ad_name,
-                                            form_name: call.form_name,
-                                          } as DialerLead
-                                        : null)
-                                  if (!leadForModal) return null
+                                  if (!linkedLead && !call.lead_id) return null
+                                  const leadForModal: DialerLead = linkedLead ?? ({
+                                    id: call.lead_id,
+                                    phone_number: call.to_number,
+                                    name: call.lead_name,
+                                    facility_name: call.account_name,
+                                    status: call.status,
+                                    attempts: 0,
+                                    form_responses: call.form_responses,
+                                    campaign_name: call.campaign_name,
+                                    ad_name: call.ad_name,
+                                    form_name: call.form_name,
+                                  } as DialerLead)
                                   return (
                                     <button
                                       onClick={() => { setFormResponsesLead(leadForModal); setShowFormResponsesModal(true) }}
@@ -6119,7 +6306,7 @@ export const AutoDialer = () => {
                   {[
                     { label: 'Total Calls', value: reportSummary.total_calls.toLocaleString(), icon: <Phone className="w-3.5 h-3.5" />, gradient: 'from-blue-500 to-cyan-600', sub: `${reportSummary.active_reps} reps active` },
                     { label: 'Truly Connected', value: reportSummary.truly_connected_calls.toLocaleString(), icon: <PhoneCall className="w-3.5 h-3.5" />, gradient: 'from-emerald-500 to-teal-600', sub: `${reportSummary.true_connection_rate}% rate` },
-                    { label: 'Dead Air', value: reportSummary.dead_air_calls.toLocaleString(), icon: <VolumeX className="w-3.5 h-3.5" />, gradient: 'from-red-500 to-rose-600', sub: `${reportSummary.screening_detected} screening` },
+                    { label: 'No Answer', value: reportSummary.no_answers.toLocaleString(), icon: <VolumeX className="w-3.5 h-3.5" />, gradient: 'from-slate-500 to-gray-600', sub: `${reportSummary.screening_detected} screening` },
                     { label: 'Transfer Rate', value: `${reportSummary.transfer_rate}%`, icon: <PhoneForwarded className="w-3.5 h-3.5" />, gradient: 'from-violet-500 to-purple-600', sub: `${reportSummary.calls_transferred.toLocaleString()} transfers` },
                   ].map(card => (
                     <div key={card.label} className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 hover:border-cyan-500/30 transition-all p-4">
@@ -6167,9 +6354,9 @@ export const AutoDialer = () => {
                             <stop offset="0%" stopColor="#22d3ee" stopOpacity={0.3} />
                             <stop offset="100%" stopColor="#22d3ee" stopOpacity={0.02} />
                           </linearGradient>
-                          <linearGradient id="gradDeadAir" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor="#f43f5e" stopOpacity={0.3} />
-                            <stop offset="100%" stopColor="#f43f5e" stopOpacity={0.02} />
+                          <linearGradient id="gradVoicemail" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="#f59e0b" stopOpacity={0.3} />
+                            <stop offset="100%" stopColor="#f59e0b" stopOpacity={0.02} />
                           </linearGradient>
                           <linearGradient id="gradNoAnswer" x1="0" y1="0" x2="0" y2="1">
                             <stop offset="0%" stopColor="#6b7280" stopOpacity={0.3} />
@@ -6185,7 +6372,7 @@ export const AutoDialer = () => {
                         />
                         <Legend wrapperStyle={{ fontSize: '11px' }} />
                         <Area type="monotone" dataKey="connected" name="Connected" stackId="1" stroke="#22d3ee" strokeWidth={2} fill="url(#gradConnected)" />
-                        <Area type="monotone" dataKey="dead_air" name="Dead Air" stackId="1" stroke="#f43f5e" strokeWidth={1.5} fill="url(#gradDeadAir)" />
+                        <Area type="monotone" dataKey="voicemails" name="Voicemail" stackId="1" stroke="#f59e0b" strokeWidth={1.5} fill="url(#gradVoicemail)" />
                         <Area type="monotone" dataKey="no_answers" name="No Answer" stackId="1" stroke="#6b7280" strokeWidth={1} fill="url(#gradNoAnswer)" />
                       </AreaChart>
                     </ResponsiveContainer>
@@ -6215,7 +6402,7 @@ export const AutoDialer = () => {
                             >
                               {outcomeDistribution.outcomes.map((entry, i) => {
                                 const colors: Record<string, string> = {
-                                  Connected: '#22d3ee', 'Dead Air': '#f43f5e', 'No Answer': '#6b7280',
+                                  Connected: '#22d3ee', 'No Answer': '#6b7280',
                                   Voicemail: '#f59e0b', Busy: '#a78bfa', Screening: '#fb923c', Failed: '#ef4444', Pending: '#475569',
                                 }
                                 return <Cell key={i} fill={colors[entry.outcome] || '#475569'} />
@@ -6227,7 +6414,7 @@ export const AutoDialer = () => {
                         <div className="flex-1 space-y-2">
                           {outcomeDistribution.outcomes.map(o => {
                             const colors: Record<string, string> = {
-                              Connected: '#22d3ee', 'Dead Air': '#f43f5e', 'No Answer': '#6b7280',
+                              Connected: '#22d3ee', 'No Answer': '#6b7280',
                               Voicemail: '#f59e0b', Busy: '#a78bfa', Screening: '#fb923c', Failed: '#ef4444',
                             }
                             return (
@@ -6267,8 +6454,7 @@ export const AutoDialer = () => {
                             contentStyle={{ background: '#0f172a', border: '1px solid #164e63', borderRadius: '8px', fontSize: '12px' }}
                             formatter={(val: number, name: string) => [val, name]}
                           />
-                          <Bar dataKey="connected_calls" name="Connected" fill="#22d3ee" radius={[4, 4, 0, 0]} stackId="a" />
-                          <Bar dataKey="dead_air_calls" name="Dead Air" fill="#f43f5e" radius={[4, 4, 0, 0]} stackId="a" />
+                          <Bar dataKey="connected_calls" name="Connected" fill="#22d3ee" radius={[4, 4, 0, 0]} />
                         </BarChart>
                       </ResponsiveContainer>
                     ) : (
@@ -6297,14 +6483,6 @@ export const AutoDialer = () => {
                                 >
                                   {s.connected > 0 && <span className="text-[10px] font-medium text-white whitespace-nowrap">{s.connected}</span>}
                                 </div>
-                                {s.dead_air > 0 && (
-                                  <div
-                                    className="h-full bg-rose-500/30 border-l border-rose-400 flex items-center px-1"
-                                    style={{ width: `${(s.dead_air / maxCalls) * 100}%` }}
-                                  >
-                                    <span className="text-[10px] text-rose-300 whitespace-nowrap">{s.dead_air}</span>
-                                  </div>
-                                )}
                               </div>
                             </div>
                             <div className="w-20 text-right flex items-center justify-end gap-2">
@@ -6333,7 +6511,7 @@ export const AutoDialer = () => {
                             { key: 'rep_name', label: 'Rep' },
                             { key: 'total_calls', label: 'Calls' },
                             { key: 'connected_calls', label: 'Connected' },
-                            { key: 'dead_air_calls', label: 'Dead Air' },
+                            { key: 'voicemails', label: 'Voicemail' },
                             { key: 'transfers', label: 'Transfers' },
                             { key: 'true_connection_rate', label: 'Conn %' },
                             { key: 'transfer_rate', label: 'Transfer %' },
@@ -6370,7 +6548,7 @@ export const AutoDialer = () => {
                               <span className="text-emerald-400 font-medium">{rep.connected_calls}</span>
                             </td>
                             <td className="py-2.5 pr-3">
-                              <span className={rep.dead_air_calls > 0 ? 'text-rose-400' : 'text-gray-500'}>{rep.dead_air_calls}</span>
+                              <span className={rep.voicemails > 0 ? 'text-amber-400' : 'text-gray-500'}>{rep.voicemails}</span>
                             </td>
                             <td className="py-2.5 pr-3 text-cyan-300">{rep.transfers}</td>
                             <td className="py-2.5 pr-3">
@@ -7813,6 +7991,28 @@ export const AutoDialer = () => {
                       ))}
                     </select>
                   </div>
+
+                  {/* Disposition Dropdown — writes to Lead.Disposition__c on SF.
+                      Only renders if the org has dispositions configured, so
+                      tenants without this custom picklist don't see an empty
+                      control. */}
+                  {salesforceDispositions.length > 0 && (
+                    <div className="mb-4">
+                      <label className="block text-gray-400 text-sm mb-2">Disposition</label>
+                      <select
+                        value={selectedSalesforceDisposition}
+                        onChange={(e) => setSelectedSalesforceDisposition(e.target.value)}
+                        className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-cyan-500 transition-colors"
+                      >
+                        <option value="">-- No Change --</option>
+                        {salesforceDispositions.map((d) => (
+                          <option key={d.value} value={d.value}>
+                            {d.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
 
                   {/* Call Notes */}
                   <div className="mb-4">

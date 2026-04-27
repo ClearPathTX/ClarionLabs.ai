@@ -3,6 +3,9 @@ import { X, UserPlus, Phone, Mail, MapPin, FileText, Building2, Users } from 'lu
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../ui/Select'
 import { crmApi } from '../../services/crmApi'
 import type { LeadCreateRequest, LeadDetail } from '../../services/crmApi'
+import { QUALIFYING_FACTORS } from '../../constants/leadEnums'
+import DualListbox from './DualListbox'
+import { saasApi } from '../../services/saasApi'
 
 interface Campaign {
   id: number
@@ -147,6 +150,17 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
   const [contactZip, setContactZip] = useState('')
   const [notes, setNotes] = useState('')
 
+  // Patient-Inquiry fields (Salesforce parity — migration 115)
+  const [qualifyingFactors, setQualifyingFactors] = useState<string[]>([])
+  const [howDidYouHear, setHowDidYouHear] = useState('')
+
+  // Current user for Lead Owner display
+  const currentUser = saasApi.getUser()
+  const leadOwnerName =
+    currentUser
+      ? `${currentUser.first_name ?? ''} ${currentUser.last_name ?? ''}`.trim() || currentUser.email
+      : 'Unassigned'
+
   // UI state
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -177,6 +191,8 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
       setContactState('')
       setContactZip('')
       setNotes('')
+      setQualifyingFactors([])
+      setHowDidYouHear('')
       setError(null)
     }
   }, [isOpen])
@@ -225,6 +241,9 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
         is_form: isForm,
         form_name: formName || undefined,
         email_opt_in: emailOptIn,
+        // Patient-Inquiry fields
+        qualifying_factors: qualifyingFactors.length ? qualifyingFactors : undefined,
+        how_did_you_hear: howDidYouHear || undefined,
       }
 
       const newLead = await crmApi.createLead(leadData)
@@ -232,7 +251,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
       onClose()
     } catch (err) {
       console.error('Error creating lead:', err)
-      setError(err instanceof Error ? err.message : 'Failed to create lead')
+      setError(err instanceof Error ? err.message : 'Failed to create opportunity')
     } finally {
       setLoading(false)
     }
@@ -248,7 +267,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
               <UserPlus className="h-5 w-5 text-cyan-400" />
             </div>
             <div>
-              <h2 className="text-xl font-bold text-white">New Lead: CRM Lead</h2>
+              <h2 className="text-xl font-bold text-white">New Opportunity: Patient Inquiry</h2>
               <p className="text-xs text-red-400">* = Required Information</p>
             </div>
           </div>
@@ -275,6 +294,44 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
               <FileText className="h-4 w-4 text-cyan-400" />
               Lead Information
             </h3>
+
+            {/* Lead Owner (read-only current user) */}
+            <div className="mb-4 grid grid-cols-[140px_1fr] items-center gap-2 text-sm">
+              <span className="text-gray-400">Lead Owner</span>
+              <span className="inline-flex items-center gap-2 text-cyan-300">
+                <Users className="h-4 w-4" />
+                {leadOwnerName}
+              </span>
+            </div>
+
+            {/* Qualifying Factors — dual listbox (Available ↔ Chosen) */}
+            <div className="mb-4">
+              <label className="block text-sm font-medium text-gray-300 mb-2">
+                Qualifying Factors
+              </label>
+              <DualListbox
+                options={QUALIFYING_FACTORS}
+                value={qualifyingFactors}
+                onChange={setQualifyingFactors}
+              />
+              <p className="mt-1 text-xs text-gray-500">
+                Select all that apply (double-click to move).
+              </p>
+            </div>
+
+            {/* How did you hear about us? */}
+            <div className="mb-4">
+              <label className="block text-sm font-medium text-gray-300 mb-1">
+                How did you hear about us?
+              </label>
+              <input
+                type="text"
+                value={howDidYouHear}
+                onChange={(e) => setHowDidYouHear(e.target.value)}
+                placeholder="Free-text answer"
+                className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+              />
+            </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {/* Left Column */}

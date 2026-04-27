@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Send, Trash2, Sparkles, AlertCircle, Copy, RefreshCw, Download, PanelLeft, PanelLeftClose, TrendingUp, Award, StopCircle, Paperclip, X, Check, Share2, Calendar, Building, BarChart3, Users, Phone, Key, AlertTriangle } from 'lucide-react'
+import { Send, Trash2, AlertCircle, Copy, RefreshCw, Download, PanelLeft, PanelLeftClose, TrendingUp, Award, StopCircle, Paperclip, X, Check, Share2, Calendar, Building, BarChart3, Users, Phone, Key, AlertTriangle } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import axios from 'axios'
@@ -8,6 +8,9 @@ import { Button } from '../components/ui/Button'
 import { Badge } from '../components/ui/Badge'
 import { ChatHistorySidebar } from '../components/ChatHistorySidebar'
 import { ProfileButton } from '../components/ProfileButton'
+import { BackButton } from '../components/navigation/BackButton'
+import { HomeLogo } from '../components/navigation/HomeLogo'
+import { ModuleHeader } from '../components/navigation/ModuleHeader'
 import { ChatRecommendationCard } from '../components/ChatRecommendationCard'
 import { ShareConversationModal } from '../components/messaging/ShareConversationModal'
 import { llmApi } from '../services/llmApi'
@@ -1282,28 +1285,13 @@ export const Analyst = () => {
         <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/30 to-transparent"></div>
 
         <div className="max-w-full flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <div
-              className="relative group cursor-pointer"
-              onClick={() => navigate('/home')}
-            >
-              <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300"></div>
-              <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-11 w-11 object-contain" />
-            </div>
-            <div className="flex items-center gap-2">
-              <Sparkles className="w-5 h-5 text-cyan-500" />
-              <div className="flex flex-col">
-                <h1 className="text-xl font-bold bg-gradient-to-r from-white via-cyan-100 to-blue-100 bg-clip-text text-transparent">
-                  Clarion
-                </h1>
-                <p className="text-xs text-cyan-500/70 font-medium flex items-center gap-2">
-                  <Badge variant="success" className="text-xs">AI Powered</Badge>
-                  {isSaving && (
-                    <span className="text-gray-500 animate-pulse">Saving...</span>
-                  )}
-                </p>
-              </div>
-            </div>
+          <div className="flex items-center gap-3 min-w-0">
+            <BackButton />
+            <HomeLogo size="sm" />
+            <ModuleHeader title="Clarion" size="sm" />
+            {isSaving && (
+              <span className="text-xs text-gray-500 animate-pulse">Saving...</span>
+            )}
           </div>
 
           <div className="flex items-center gap-2">

@@ -1,7 +1,9 @@
 """
-Mac Mini iMessage Fleet Service
+Mac Mini SMS Fleet Service
 
-Manages a fleet of Mac mini devices for sending iMessages via AppleScript.
+Manages a fleet of Mac mini devices for sending SMS (via paired iPhone Text
+Message Forwarding, green bubble) — with automatic iMessage fallback if the
+SMS service is unavailable on a given Mac. AppleScript is invoked over SSH.
 Implements round-robin rotation to prevent phone number blocking.
 
 Architecture:
@@ -60,7 +62,7 @@ class MacMiniDevice:
 
 class MacMiniFleetManager:
     """
-    Singleton manager for Mac mini iMessage fleet.
+    Singleton manager for Mac mini SMS/iMessage fleet.
 
     Handles:
     - Round-robin device rotation

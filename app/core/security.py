@@ -117,7 +117,7 @@ def _revoke_token_redis(jti: str, ttl_seconds: int) -> None:
         logger.warning(f"Redis token revocation failed (non-blocking): {e}")
 
 
-def _is_token_revoked_redis(jti: str) -> bool | None:
+def _is_token_revoked_redis(jti: str) -> Optional[bool]:
     """Check Redis blacklist. Returns None if Redis is unavailable (fall back to DB)."""
     try:
         from app.services.cache_service import get_redis_client
@@ -465,6 +465,25 @@ async def get_current_clearpath_employee(
         raise HTTPException(
             status_code=403,
             detail="ClearPath employee access required"
+        )
+    return current_user
+
+
+async def get_current_clearpath_admin(
+    current_user: User = Depends(get_current_active_user)
+) -> User:
+    """
+    Gate for ClearPath-internal admin-only tools (e.g., Meta form → CTM routing).
+
+    Requires an internal (non-SaaS) user with admin role. SaaS tenants and
+    non-admin ClearPath employees get 403.
+    """
+    user_type = getattr(current_user, 'user_type', 'internal') or 'internal'
+    role = getattr(current_user, 'role', None)
+    if user_type != 'internal' or role != 'admin':
+        raise HTTPException(
+            status_code=403,
+            detail="ClearPath admin access required"
         )
     return current_user
 

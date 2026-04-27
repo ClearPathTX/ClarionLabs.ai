@@ -3,15 +3,21 @@ Celery tasks for rep analytics background processing.
 
 Tasks:
 - Nightly recalculation of daily stats from raw call attempts
+- Periodic finalization of call attempts stuck with NULL outcome
 - Archival of old call attempts (90+ days)
 - Rep session event aggregation
 """
 
 import logging
 from datetime import datetime, timedelta
-from sqlalchemy import func, and_
+from sqlalchemy import func, and_, or_
 
 from app.workers.celery_app import celery_app
+from app.constants.dialer_outcomes import (
+    ANSWERED_OUTCOMES,
+    MIN_TALK_SECONDS,
+    TRANSFERRED_OUTCOMES,
+)
 from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 from app.models.sqlalchemy_models import (
     DialerCallAttemptDB,
@@ -76,8 +82,8 @@ def recalculate_daily_stats_for_date(self, stat_date_str: str = None):
 
                     # Calculate aggregates
                     total_calls = len(calls)
-                    calls_answered = len([c for c in calls if c.outcome in ['transferred', 'completed', 'answered']])
-                    calls_transferred = len([c for c in calls if c.outcome == 'transferred'])
+                    calls_answered = len([c for c in calls if c.outcome in ANSWERED_OUTCOMES])
+                    calls_transferred = len([c for c in calls if c.outcome in TRANSFERRED_OUTCOMES])
                     calls_completed = len([c for c in calls if c.outcome == 'completed'])
 
                     no_answers = len([c for c in calls if c.outcome == 'no_answer'])
@@ -266,6 +272,164 @@ def recalculate_daily_stats_for_date(self, stat_date_str: str = None):
     except Exception as e:
         logger.error(f"[RECALC] Failed to recalculate daily stats: {e}", exc_info=True)
         return {"status": "error", "message": str(e)}
+
+
+# ---------------------------------------------------------------------------
+# Finalize NULL-outcome call attempts by querying Twilio REST API
+# ---------------------------------------------------------------------------
+# Twilio CallStatus → our outcome taxonomy.
+# Note: AMD machine-detected calls (AnsweredBy=machine_*) map to 'no_answer'
+# per the new semantic: "lead didn't answer, went to voicemail machine".
+# The distinct 'voicemail' outcome is reserved for calls where the rep was
+# bridged in but talked for <MIN_TALK_SECONDS — set at transfer-complete time,
+# not here.
+_TWILIO_STATUS_TO_OUTCOME = {
+    'completed': 'completed',  # refined to 'voicemail' below if rep-bridged + short talk
+    'busy': 'busy',
+    'failed': 'failed',
+    'no-answer': 'no_answer',
+    'canceled': 'no_answer',
+}
+
+
+@celery_app.task(
+    name="app.workers.rep_analytics_tasks.finalize_pending_call_attempts",
+    bind=True,
+    soft_time_limit=240,
+    time_limit=300,
+)
+def finalize_pending_call_attempts(self, batch_size: int = 200, min_age_minutes: int = 10):
+    """
+    Recover dialer_call_attempts rows stuck with outcome=NULL.
+
+    Root causes these rows exist:
+    - Silent exception in a webhook analytics write (DB pool exhausted, RLS, etc.)
+    - Twilio terminal webhook dropped or retried to a stale instance
+    - Cross-instance race: call owner died before finalizing
+
+    Strategy:
+    - Find rows with outcome IS NULL and started_at < now() - min_age_minutes
+      (the age gate avoids racing with in-flight calls that will finalize normally).
+    - For each row, call Twilio.calls(sid).fetch() to read the real terminal state.
+    - Map Twilio status → outcome. If AMD detected machine and rep was never
+      bridged (no transferred_at), emit 'no_answer'. If rep was bridged but
+      talk_time < MIN_TALK_SECONDS, emit 'voicemail'. Otherwise map via table.
+    - If Twilio has no record of the call either, mark as 'failed' so the row
+      doesn't stay pending forever.
+    """
+    from twilio.rest import Client
+    from twilio.base.exceptions import TwilioRestException
+    from app.core.config import settings
+    from app.services.rep_analytics_service import RepAnalyticsService
+
+    try:
+        twilio_client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN)
+    except Exception as e:
+        logger.error(f"[FINALIZE] Could not init Twilio client: {e}")
+        return {"status": "error", "message": "twilio_init_failed"}
+
+    cutoff = datetime.utcnow() - timedelta(minutes=min_age_minutes)
+    # Also cap the lookback so we never scan the entire 90-day history in one shot.
+    lookback_floor = datetime.utcnow() - timedelta(days=7)
+
+    finalized = 0
+    orphaned = 0
+    errors = 0
+
+    with SessionLocal() as db:
+        rows = (
+            db.query(DialerCallAttemptDB)
+            .filter(
+                DialerCallAttemptDB.outcome.is_(None),
+                DialerCallAttemptDB.started_at < cutoff,
+                DialerCallAttemptDB.started_at >= lookback_floor,
+            )
+            .order_by(DialerCallAttemptDB.started_at.asc())
+            .limit(batch_size)
+            .all()
+        )
+
+        if not rows:
+            logger.info("[FINALIZE] No pending call attempts to finalize")
+            return {"status": "success", "finalized": 0, "orphaned": 0, "errors": 0}
+
+        logger.info(f"[FINALIZE] Processing {len(rows)} pending call attempts")
+
+        for row in rows:
+            try:
+                try:
+                    tw_call = twilio_client.calls(row.call_sid).fetch()
+                except TwilioRestException as te:
+                    # 404 → Twilio has no record either. Give up and mark failed.
+                    if getattr(te, 'status', None) == 404:
+                        outcome = 'failed'
+                        ended_at = row.started_at + timedelta(seconds=1)
+                        total_duration = 0
+                        orphaned += 1
+                    else:
+                        logger.warning(f"[FINALIZE] Twilio fetch failed for {row.call_sid}: {te}")
+                        errors += 1
+                        continue
+                else:
+                    # Only finalize if Twilio considers the call terminal.
+                    if tw_call.status not in _TWILIO_STATUS_TO_OUTCOME:
+                        # Still in flight on Twilio side — skip, retry next run.
+                        continue
+
+                    outcome = _TWILIO_STATUS_TO_OUTCOME[tw_call.status]
+                    total_duration = int(tw_call.duration) if tw_call.duration else 0
+                    ended_at = tw_call.end_time or datetime.utcnow()
+                    if hasattr(ended_at, 'replace') and ended_at.tzinfo is not None:
+                        ended_at = ended_at.replace(tzinfo=None)
+
+                    # AMD machine-detected without a rep bridge → no_answer
+                    # (transferred_at would have been set when bridging occurred).
+                    if tw_call.answered_by in (
+                        'machine_start', 'machine_end_beep',
+                        'machine_end_silence', 'machine_end_other', 'fax'
+                    ) and row.transferred_at is None:
+                        outcome = 'no_answer'
+
+                    # Rep was bridged (transferred_at set) but talk_time < threshold
+                    # → reclassify successful-looking 'completed' as 'voicemail'
+                    # (rep heard the greeting, hung up).
+                    if outcome == 'completed' and row.transferred_at is not None:
+                        # talk_time = ended_at - transferred_at
+                        xa = row.transferred_at
+                        if xa.tzinfo is not None:
+                            xa = xa.replace(tzinfo=None)
+                        computed_talk = int((ended_at - xa).total_seconds())
+                        if computed_talk < MIN_TALK_SECONDS:
+                            outcome = 'voicemail'
+
+                RepAnalyticsService.complete_call_attempt(
+                    call_sid=row.call_sid,
+                    outcome=outcome,
+                    ended_at=ended_at,
+                    total_duration=total_duration,
+                    transfer_success=(outcome in TRANSFERRED_OUTCOMES or outcome == 'completed'),
+                    organization_id=row.organization_id,
+                    db=db,
+                )
+                finalized += 1
+
+            except Exception as e:
+                logger.error(f"[FINALIZE] Failed to finalize {row.call_sid}: {e}")
+                errors += 1
+                db.rollback()
+                continue
+
+        db.commit()
+
+    logger.info(
+        f"[FINALIZE] Complete: finalized={finalized} orphaned={orphaned} errors={errors}"
+    )
+    return {
+        "status": "success",
+        "finalized": finalized,
+        "orphaned": orphaned,
+        "errors": errors,
+    }
 
 
 @celery_app.task(name="archive_old_call_attempts", bind=True)
