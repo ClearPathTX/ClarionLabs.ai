@@ -41,6 +41,18 @@ def upgrade() -> None:
         )
         op.create_index('ix_org_user_group_org', 'organization_user_groups', ['organization_id'])
 
+        # RLS — defense-in-depth alongside app-level org filtering.
+        # USING gates reads/updates of existing rows; WITH CHECK blocks
+        # writes that would land a row in a different org's namespace.
+        op.execute("ALTER TABLE organization_user_groups ENABLE ROW LEVEL SECURITY")
+        op.execute("""
+            CREATE POLICY org_isolation_organization_user_groups
+            ON organization_user_groups
+            FOR ALL
+            USING (organization_id = current_setting('app.current_org_id', true))
+            WITH CHECK (organization_id = current_setting('app.current_org_id', true))
+        """)
+
     if 'organization_user_group_members' not in existing_tables:
         op.create_table(
             'organization_user_group_members',
@@ -63,6 +75,16 @@ def upgrade() -> None:
         op.create_index('ix_user_group_member_user', 'organization_user_group_members', ['user_id'])
         op.create_index('ix_user_group_member_org', 'organization_user_group_members', ['organization_id'])
 
+        # RLS — defense-in-depth alongside app-level org filtering.
+        op.execute("ALTER TABLE organization_user_group_members ENABLE ROW LEVEL SECURITY")
+        op.execute("""
+            CREATE POLICY org_isolation_organization_user_group_members
+            ON organization_user_group_members
+            FOR ALL
+            USING (organization_id = current_setting('app.current_org_id', true))
+            WITH CHECK (organization_id = current_setting('app.current_org_id', true))
+        """)
+
 
 def downgrade() -> None:
     conn = op.get_bind()
@@ -70,10 +92,12 @@ def downgrade() -> None:
     existing_tables = inspector.get_table_names()
 
     if 'organization_user_group_members' in existing_tables:
+        op.execute("DROP POLICY IF EXISTS org_isolation_organization_user_group_members ON organization_user_group_members")
         op.drop_index('ix_user_group_member_org', table_name='organization_user_group_members')
         op.drop_index('ix_user_group_member_user', table_name='organization_user_group_members')
         op.drop_table('organization_user_group_members')
 
     if 'organization_user_groups' in existing_tables:
+        op.execute("DROP POLICY IF EXISTS org_isolation_organization_user_groups ON organization_user_groups")
         op.drop_index('ix_org_user_group_org', table_name='organization_user_groups')
         op.drop_table('organization_user_groups')
