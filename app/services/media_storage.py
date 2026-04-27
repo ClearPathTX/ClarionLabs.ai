@@ -135,6 +135,9 @@ def save_media_metadata(
     mood_tone: str = None,
     video_length: int = None,
     source_ad_id: str = None,
+    placement: str = None,
+    primary_text: str = None,
+    organization_id: str = None,
 ) -> GeneratedMediaModel:
     """
     Save media metadata to database.
@@ -157,7 +160,7 @@ def save_media_metadata(
         GeneratedMediaModel: The created database record
     """
     try:
-        media_record = GeneratedMediaModel(
+        kwargs = dict(
             id=media_id,
             media_type=media_type,
             filename=filename,
@@ -170,8 +173,14 @@ def save_media_metadata(
             video_length=video_length,
             file_size_bytes=file_size_bytes,
             source_ad_id=source_ad_id,
+            placement=placement,
+            primary_text=primary_text,
             downloaded_at=datetime.utcnow(),
         )
+        if organization_id:
+            kwargs["organization_id"] = organization_id
+
+        media_record = GeneratedMediaModel(**kwargs)
 
         db.add(media_record)
         db.commit()

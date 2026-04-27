@@ -17,10 +17,15 @@ from __future__ import annotations
 from typing import Callable
 
 from fastapi import FastAPI, Request, Response
-from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.errors import RateLimitExceeded
-from slowapi.util import get_remote_address
 from starlette.middleware.base import BaseHTTPMiddleware
+
+try:
+    from slowapi import Limiter, _rate_limit_exceeded_handler
+    from slowapi.errors import RateLimitExceeded
+    from slowapi.util import get_remote_address
+    _HAS_SLOWAPI = True
+except ImportError:
+    _HAS_SLOWAPI = False
 
 # Paths that must never be rate-limited — Twilio / CTM webhooks, live
 # coach WS, healthchecks. Prefixes only (no globs).
@@ -52,12 +57,21 @@ def _rate_limit_key(request: Request) -> str:
 # Singleton limiter — shared across middleware + decorator usage in routes.
 # Default limit is generous; tighten per-endpoint with @limiter.limit()
 # on hot routes (KPIs, SF statuses, etc.).
-limiter = Limiter(
-    key_func=_rate_limit_key,
-    default_limits=["300/minute"],
-    storage_uri="memory://",
-    strategy="fixed-window",
-)
+if _HAS_SLOWAPI:
+    limiter = Limiter(
+        key_func=_rate_limit_key,
+        default_limits=["300/minute"],
+        storage_uri="memory://",
+        strategy="fixed-window",
+    )
+else:
+    # No-op stub so @limiter.limit("10/minute") is a passthrough decorator
+    class _NoOpLimiter:
+        def limit(self, *args, **kwargs):
+            def decorator(func):
+                return func
+            return decorator
+    limiter = _NoOpLimiter()  # type: ignore[assignment]
 
 
 class ExemptionMiddleware(BaseHTTPMiddleware):
@@ -80,6 +94,11 @@ def install_rate_limiting(app: FastAPI) -> None:
       - ExemptionMiddleware to skip webhook/WS/health paths
       - 429 exception handler
     """
+    if not _HAS_SLOWAPI:
+        from loguru import logger
+        logger.warning("slowapi not installed — rate limiting disabled. Run: pip install slowapi")
+        return
+
     from slowapi.middleware import SlowAPIMiddleware
 
     app.state.limiter = limiter
