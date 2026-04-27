@@ -6,8 +6,8 @@ settings refactor. One row per user; columns cover wired Phase-2 prefs
 plus schema-only Phase-3 fields (digest_frequency, quiet_hours,
 muted_notification_types) that the Notifications work will consume.
 
-Revision ID: 132_create_user_preferences
-Revises: 131_uep_updated_at
+Revision ID: 137_create_user_preferences
+Revises: 136_uep_updated_at
 Create Date: 2026-04-23
 """
 
@@ -15,8 +15,8 @@ from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision = '132_create_user_preferences'
-down_revision = '131_uep_updated_at'
+revision = '137_create_user_preferences'
+down_revision = '136_uep_updated_at'
 branch_labels = None
 depends_on = None
 

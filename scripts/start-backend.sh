@@ -26,12 +26,14 @@
 set -e
 
 API_WORKERS="${API_WORKERS:-1}"
+LLM_WORKERS="${LLM_WORKERS:-2}"
+
 echo "[start-backend] Starting API worker on port 8000 with ${API_WORKERS} uvicorn worker(s)..."
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers "${API_WORKERS}" &
 API_PID=$!
 
-echo "[start-backend] Starting LLM worker on port 8001..."
-uvicorn app.llm_app:app --host 0.0.0.0 --port 8001 &
+echo "[start-backend] Starting LLM worker on port 8001 (${LLM_WORKERS} workers)..."
+uvicorn app.llm_app:app --host 0.0.0.0 --port 8001 --workers "$LLM_WORKERS" &
 LLM_PID=$!
 
 # Forward SIGTERM/SIGINT to both processes (ECS sends SIGTERM on stop)

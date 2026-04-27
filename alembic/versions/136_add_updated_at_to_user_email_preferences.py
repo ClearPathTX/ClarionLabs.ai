@@ -6,16 +6,16 @@ was dormant until the GDPR export endpoint started selecting it via
 SELECT *, which crashed with UndefinedColumn on every call. Surfaced by
 the new "Export my data" button in the user settings page.
 
-Revision ID: 131_uep_updated_at
-Revises: 130_crm_picklist_values
+Revision ID: 136_uep_updated_at
+Revises: 135_add_organization_user_groups
 Create Date: 2026-04-23
 """
 
 from alembic import op
 import sqlalchemy as sa
 
-revision = '131_uep_updated_at'
-down_revision = '130_crm_picklist_values'
+revision = '136_uep_updated_at'
+down_revision = '135_add_organization_user_groups'
 branch_labels = None
 depends_on = None
 

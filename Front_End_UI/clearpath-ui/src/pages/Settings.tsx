@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react'
-import { User, Lock, Bell, Database, Save, AlertCircle, Mail, Plus, Trash2, Check, X, TrendingUp, Building2, Shield, DollarSign, Calendar, Edit2, Coins, Zap, BarChart3, Clock, Settings as SettingsIcon, ArrowRightLeft, Play, Power, RefreshCw } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { User, Lock, Bell, Database, Save, AlertCircle, Mail, Plus, Trash2, Check, X, TrendingUp, Building2, Shield, DollarSign, Calendar, Edit2, Coins, Zap, BarChart3, Clock, ArrowLeft, Settings as SettingsIcon, ArrowRightLeft, Play, Power, RefreshCw, UserCog, Webhook } from 'lucide-react'
+import { MetaFormsSettings } from './MetaFormsSettings'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
@@ -15,6 +17,7 @@ import { validatePassword } from '../lib/passwordValidation'
 import notificationApi, { type EmailPreference, type CampaignAlert, type CampaignOption } from '../services/notificationApi'
 import * as tokenUsageApi from '../services/tokenUsageApi'
 import type { TokenUsageSummary, EndpointUsage, DailyUsage } from '../services/tokenUsageApi'
+import { MyGroupsPanel } from './saas/SaaSUserGroups'
 import { API_URL } from '../config'
 import { DataExportButton } from '../components/settings/DataExportButton'
 import { TimezoneSelect } from '../components/settings/TimezoneSelect'
@@ -22,7 +25,7 @@ import { EmailVerificationBanner } from '../components/EmailVerificationBanner'
 import { DEFAULT_TIMEZONE } from '../constants/timezones'
 import { usePreferences } from '../hooks/usePreferences'
 
-type TabType = 'account' | 'facility' | 'preferences' | 'notifications' | 'emails' | 'alerts' | 'usage' | 'lead-transfer'
+type TabType = 'account' | 'facility' | 'preferences' | 'notifications' | 'emails' | 'alerts' | 'usage' | 'my-groups' | 'lead-transfer' | 'meta-forms'
 
 interface FacilitySettings {
   facility_name: string | null
@@ -139,6 +142,8 @@ export const Settings = () => {
   const [dailyTrend, setDailyTrend] = useState<DailyUsage[]>([])
   const [usageDays, setUsageDays] = useState(30)
   const [isUsageLoading, setIsUsageLoading] = useState(false)
+
+  // My Groups State
 
   // Lead Transfer State (admin only)
   const [transferConfigs, setTransferConfigs] = useState<any[]>([])
@@ -713,12 +718,13 @@ export const Settings = () => {
 
   const tabs = [
     { id: 'account' as TabType, label: 'Account', icon: User },
-    { id: 'facility' as TabType, label: 'Facility / B.E.N.', icon: Building2 },
     { id: 'preferences' as TabType, label: 'Preferences', icon: Database },
     { id: 'emails' as TabType, label: 'Email Management', icon: Mail },
     { id: 'alerts' as TabType, label: 'Campaign Alerts', icon: Bell },
     { id: 'usage' as TabType, label: 'Token Usage', icon: Coins },
+    { id: 'my-groups' as TabType, label: 'My Groups', icon: UserCog },
     ...(authApi.isAdmin() ? [{ id: 'lead-transfer' as TabType, label: 'Lead Transfer', icon: ArrowRightLeft }] : []),
+    ...(authApi.isAdmin() ? [{ id: 'meta-forms' as TabType, label: 'Meta Forms → CTM', icon: Webhook }] : []),
   ]
 
   return (
@@ -1892,6 +1898,9 @@ export const Settings = () => {
               </>
             )}
 
+            {/* My Groups Tab */}
+            {activeTab === 'my-groups' && <MyGroupsPanel />}
+
             {/* Lead Transfer Tab (Admin Only) */}
             {activeTab === 'lead-transfer' && (
               <>
@@ -2129,6 +2138,23 @@ export const Settings = () => {
                   </div>
                 )}
               </>
+            )}
+
+            {/* Meta Forms → CTM Tab (Admin Only) */}
+            {activeTab === 'meta-forms' && (
+              <MetaFormsSettings
+                onFlash={(kind, text) => {
+                  if (kind === 'success') {
+                    setSuccessMessage(text)
+                    setErrorMessage(null)
+                    setTimeout(() => setSuccessMessage(null), 4000)
+                  } else {
+                    setErrorMessage(text)
+                    setSuccessMessage(null)
+                    setTimeout(() => setErrorMessage(null), 6000)
+                  }
+                }}
+              />
             )}
           </div>
         </div>

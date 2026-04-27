@@ -359,15 +359,17 @@ class RepWebSocketManager:
         logger.info(f"Rep {rep_id} WebSocket disconnected")
 
     async def send_to_rep(self, rep_id: int, message: Dict[str, Any]):
-        """Send a message to a specific rep."""
+        """Send a message to a specific rep. Returns number of sockets delivered to."""
         if rep_id not in self.connections:
-            return
+            return 0
 
         dead_connections = set()
+        delivered = 0
 
         for connection in list(self.connections.get(rep_id, [])):
             try:
                 await connection.send_json(message)
+                delivered += 1
             except Exception as e:
                 logger.warning(f"Failed to send to rep {rep_id} WebSocket: {e}")
                 dead_connections.add(connection)
@@ -377,6 +379,8 @@ class RepWebSocketManager:
             async with self._lock:
                 if rep_id in self.connections:
                     self.connections[rep_id] -= dead_connections
+
+        return delivered
 
     async def broadcast_all(self, message: Dict[str, Any]):
         """Broadcast a message to all connected reps."""
@@ -507,23 +511,32 @@ async def broadcast_call_transferred_to_rep(
         'from_number': from_number,
     }
 
+    # Three delivery paths for call_transferred — each independently logged so
+    # "modal didn't pop" debugging can tell which path(s) actually fired and
+    # which dropped silently. The rep's WS may be on a different instance
+    # than the webhook handler, so cross-instance delivery is expected.
     manager = RepWebSocketManager.get_instance()
-    await manager.send_to_rep(rep_id, message_payload)
+    local_rep_delivered = await manager.send_to_rep(rep_id, message_payload)
 
-    # Also broadcast to admin dashboard
     admin_manager = AdminWebSocketManager.get_instance()
+    admin_count = len(admin_manager.active_connections) if hasattr(admin_manager, 'active_connections') else 0
     await admin_manager.broadcast(message_payload)
 
-    # Publish to Redis pub/sub for cross-instance delivery.
-    # With multiple ECS instances behind a load balancer, the rep's WebSocket
-    # may be connected to a different instance than the one handling the webhook.
+    pubsub_ok = False
     try:
         from app.services.dialer_redis_store import get_dialer_store
         from app.services.auto_dialer_service import INSTANCE_ID
         store = get_dialer_store()
         store.publish_event('call_transferred', message_payload, source_instance=INSTANCE_ID)
+        pubsub_ok = True
     except Exception as e:
         logger.warning(f"[PUBSUB] Failed to publish call_transferred: {e}")
+
+    logger.info(
+        f"[BROADCAST call_transferred] rep_id={rep_id} call_sid={call_sid} "
+        f"local_rep_sockets={local_rep_delivered} admin_sockets={admin_count} "
+        f"pubsub_published={pubsub_ok}"
+    )
 
 
 # Helper function for broadcasting call dialing events to specific rep
@@ -795,7 +808,13 @@ async def _run_pubsub_session():
                             rep_id = event_data.get('rep_id')
                             if rep_id:
                                 rep_manager = RepWebSocketManager.get_instance()
-                                await rep_manager.send_to_rep(rep_id, event_data)
+                                delivered = await rep_manager.send_to_rep(rep_id, event_data)
+                                if event_type == 'call_transferred':
+                                    logger.info(
+                                        f"[PUBSUB-FORWARD call_transferred] rep_id={rep_id} "
+                                        f"call_sid={event_data.get('call_sid')} "
+                                        f"delivered_to_local_sockets={delivered}"
+                                    )
 
                         # Forward to local admin WebSocket clients
                         admin_manager = AdminWebSocketManager.get_instance()

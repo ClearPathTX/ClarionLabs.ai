@@ -1823,6 +1823,8 @@ class GeneratedMedia(Base):
     video_length = Column(Integer, nullable=True)  # Duration in seconds (for videos)
     file_size_bytes = Column(BigInteger, nullable=True)  # Size of downloaded file
     source_ad_id = Column(String(50), nullable=True, index=True)  # Meta ad ID this was inspired by
+    placement = Column(String(50), nullable=True)  # Meta ad placement (feed, stories_reels, right_column, carousel)
+    primary_text = Column(Text, nullable=True)  # Body copy text above the ad image in Feed
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     downloaded_at = Column(DateTime, nullable=True)  # When file was downloaded
 
@@ -1830,6 +1832,7 @@ class GeneratedMedia(Base):
         Index('ix_generated_media_type', 'media_type'),
         Index('ix_generated_media_created', 'created_at'),
         Index('ix_generated_media_filename', 'filename'),
+        Index('ix_generated_media_org_placement', 'organization_id', 'placement', 'created_at'),
     )
 
 
@@ -3662,6 +3665,63 @@ class OrganizationMember(Base):
         return f"<OrganizationMember(org={self.organization_id}, user={self.user_id}, role='{self.role}')>"
 
 
+class OrganizationUserGroup(Base):
+    """
+    Named user groups within an organization (e.g. "Sales Reps", "Managers").
+
+    Admins/owners create and manage groups; any org member can view which
+    groups they belong to.
+    """
+    __tablename__ = "organization_user_groups"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(120), nullable=False)
+    description = Column(Text, nullable=True)
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    organization = relationship("Organization")
+    members = relationship(
+        "OrganizationUserGroupMember",
+        back_populates="group",
+        cascade="all, delete-orphan",
+    )
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'name', name='uq_org_user_group_name'),
+        Index('ix_org_user_group_org', 'organization_id'),
+    )
+
+    def __repr__(self):
+        return f"<OrganizationUserGroup(id={self.id}, org={self.organization_id}, name='{self.name}')>"
+
+
+class OrganizationUserGroupMember(Base):
+    """Join table: users ↔ organization user groups."""
+    __tablename__ = "organization_user_group_members"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    group_id = Column(String(36), ForeignKey("organization_user_groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    added_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    added_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    group = relationship("OrganizationUserGroup", back_populates="members")
+    user = relationship("User", foreign_keys=[user_id], backref="user_group_memberships")
+
+    __table_args__ = (
+        UniqueConstraint('group_id', 'user_id', name='uq_user_group_member'),
+        Index('ix_user_group_member_user', 'user_id'),
+        Index('ix_user_group_member_org', 'organization_id'),
+    )
+
+    def __repr__(self):
+        return f"<OrganizationUserGroupMember(group={self.group_id}, user={self.user_id})>"
+
+
 class OrganizationGoogleAdsAccount(Base):
     """
     Google Ads account connections per organization.
@@ -5236,6 +5296,117 @@ class OrganizationMetaLead(Base):
 
     def __repr__(self):
         return f"<OrganizationMetaLead(id={self.id}, org={self.organization_id}, meta_lead_id={self.meta_lead_id}, status={self.status})>"
+
+
+# =============================================================================
+# META LEAD FORMS (per-form config: CTM forwarding URL + enable toggle)
+# =============================================================================
+
+class MetaLeadForm(Base):
+    """
+    One row per (organization, Meta lead form). Populated by a periodic
+    discovery task that calls /{page_id}/leadgen_forms on Meta Graph and
+    upserts here. Hosts per-form config used to forward each new Meta lead
+    to a CallTrackingMetrics FormReactor URL (replacing the old Zapier path).
+    """
+    __tablename__ = "meta_lead_forms"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    page_id_ref = Column(String(36), ForeignKey("organization_meta_pages.id", ondelete="SET NULL"), nullable=True, index=True)
+
+    # Meta identifiers
+    page_id = Column(String(50), nullable=True, index=True)
+    form_id = Column(String(50), nullable=False, index=True)
+    form_name = Column(String(500), nullable=True)
+
+    # Discovery bookkeeping
+    first_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    # CTM forwarding config
+    ctm_receiver_url = Column(Text, nullable=True)
+    # Optional FK to a cached CTM FormReactor. When set, ctm_receiver_url is
+    # mirrored from the reactor's receiver_url (and kept in sync on cascade).
+    # Nulled out when an admin overrides the URL manually per-form.
+    ctm_form_reactor_id = Column(
+        String(36),
+        ForeignKey("ctm_form_reactors.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    forwarding_enabled = Column(Boolean, default=False, nullable=False)
+
+    # Forwarding health
+    last_forwarded_at = Column(DateTime, nullable=True)
+    last_forward_error = Column(Text, nullable=True)
+    last_forward_status_code = Column(Integer, nullable=True)
+    forward_error_count = Column(Integer, default=0, nullable=False)
+
+    # Ads observed for this form (accumulated from lead insert path).
+    # Shape: [{"ad_id": str, "ad_name": str, "campaign_name": str, "last_seen_at": ISO8601}]
+    linked_ads = Column(JSONB, nullable=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'form_id', name='uq_meta_lead_form_org_form'),
+        Index('ix_meta_lead_forms_org_enabled', 'organization_id', 'forwarding_enabled'),
+    )
+
+    def __repr__(self):
+        return f"<MetaLeadForm(org={self.organization_id}, form_id={self.form_id}, enabled={self.forwarding_enabled})>"
+
+
+# =============================================================================
+# CTM FORM REACTORS (cache of CallTrackingMetrics FormReactor endpoints)
+# =============================================================================
+
+class CtmFormReactor(Base):
+    """
+    One row per (organization, CTM FormReactor). Synced daily from CTM's
+    /api/v1/accounts/{account_id}/form_reactors.json endpoint. Holds the full
+    receiver URL (with the per-reactor ?key=... query param) so many Meta forms
+    can be mapped to one reactor and share the same destination.
+
+    A CTM key rotation is handled by re-syncing + cascading the new URL to every
+    MetaLeadForm linked via ctm_form_reactor_id.
+    """
+    __tablename__ = "ctm_form_reactors"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(
+        String(36),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    # CTM identifiers
+    ctm_reactor_id = Column(String(255), nullable=False)  # e.g. FRT472ABB...
+    name = Column(String(500), nullable=True)
+    tracking_source = Column(String(255), nullable=True)
+
+    # Full POST URL including ?key=...  — the source of truth for forwarding
+    receiver_url = Column(Text, nullable=True)
+
+    # False once CTM stops returning it; we keep the row so linked meta forms
+    # don't lose their FK.
+    is_active = Column(Boolean, default=True, nullable=False)
+
+    first_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_synced_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'ctm_reactor_id', name='uq_ctm_form_reactor_org_id'),
+        Index('ix_ctm_form_reactors_org_active', 'organization_id', 'is_active'),
+    )
+
+    def __repr__(self):
+        return f"<CtmFormReactor(org={self.organization_id}, ctm_reactor_id={self.ctm_reactor_id}, active={self.is_active})>"
 
 
 class GoodCallChunk(Base):

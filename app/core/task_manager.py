@@ -38,6 +38,9 @@ celery_app = Celery(
         'app.workers.call_notes_embedding_tasks',
         'app.workers.mac_mini_polling_tasks',
         'app.workers.meta_leads_sync_tasks',
+        'app.workers.meta_forms_discovery_tasks',
+        'app.workers.ctm_forward_tasks',
+        'app.workers.ctm_form_reactors_sync_tasks',
         'app.workers.queue_depth_tasks',
         'app.workers.connection_health_tasks',
         'app.workers.meta_sync_health_tasks',
@@ -53,6 +56,7 @@ celery_app = Celery(
         'app.workers.db_pool_metrics_tasks',
         'app.workers.http_metrics_tasks',
         'app.workers.task_failure_tasks',
+        'app.workers.rep_analytics_tasks',
     ]
 )
 
@@ -651,6 +655,18 @@ celery_app.conf.beat_schedule = {
         'kwargs': {'days_back': 3},
         'options': {'expires': 160}  # Expire before next run
     },
+    # Discover Meta lead forms hourly (populates meta_lead_forms for settings UI)
+    'meta-forms-discovery': {
+        'task': 'app.workers.meta_forms_discovery_tasks.discover_meta_lead_forms',
+        'schedule': crontab(minute=17),  # Hourly at :17
+        'options': {'expires': 3000}
+    },
+    # Sync CTM FormReactor list daily (populates ctm_form_reactors picker)
+    'ctm-form-reactors-sync': {
+        'task': 'app.workers.ctm_form_reactors_sync_tasks.sync_ctm_form_reactors',
+        'schedule': crontab(hour=3, minute=23),  # Daily ~3:23 AM UTC
+        'options': {'expires': 3600}
+    },
     # =========================================================================
     # QUEUE DEPTH MONITORING (CloudWatch custom metric for auto-scaling)
     # =========================================================================
@@ -766,5 +782,22 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.meta_lead_transfer_tasks.sync_all_sf_lead_transfers',
         'schedule': crontab(minute='*/15'),
         'options': {'expires': 600}
+    },
+    # =========================================================================
+    # DIALER CALL-ATTEMPT FINALIZER
+    # Recovers rows stuck at outcome=NULL (dropped webhook, cross-instance race,
+    # silent analytics exception). Queries Twilio REST to get the real state.
+    # =========================================================================
+    'finalize-pending-call-attempts': {
+        'task': 'app.workers.rep_analytics_tasks.finalize_pending_call_attempts',
+        'schedule': crontab(minute='*/15'),
+        'options': {'expires': 600}
+    },
+    # Nightly rebuild of rep_daily_stats from dialer_call_attempts — absorbs
+    # whatever the finalizer recovered during the day.
+    'recalculate-daily-stats': {
+        'task': 'recalculate_daily_stats',
+        'schedule': crontab(hour=2, minute=15),
+        'options': {'expires': 3600}
     },
 }

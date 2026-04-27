@@ -19,9 +19,14 @@ TRANSFERRED_OUTCOMES = ('transferred', 'external_transfer', 'transferred_not_cla
 ANSWERED_OUTCOMES = TRANSFERRED_OUTCOMES + ('completed', 'answered')
 
 # Minimum talk_time (seconds) for a call to count as a real, connected
-# conversation. Answered-but-below-threshold calls are treated as "dead air".
-# Threshold chosen to filter out voicemail greetings: when a call goes to
-# voicemail, reps typically hang up within ~10 seconds of hearing the
-# greeting start. 12s captures the common voicemail-detection pattern
-# while still counting brief legitimate calls (e.g. "not interested, bye").
+# conversation. Used in two places:
+#   1. Voicemail heuristic — if the rep was bridged but talk_time <
+#      MIN_TALK_SECONDS, outcome is written as 'voicemail' (rep heard a
+#      voicemail greeting and bailed). See webhooks.py transfer-complete
+#      handler and auto_dialer_service.handle_call_status completed branch.
+#   2. Connected-calls KPI — only talks of >= MIN_TALK_SECONDS count toward
+#      "truly connected" in dialer_analytics_service.
+# 12s was chosen to filter out voicemail greetings (reps typically hang up
+# within ~10s of hearing the greeting start) while still counting brief
+# legitimate calls (e.g. "not interested, bye").
 MIN_TALK_SECONDS = 12

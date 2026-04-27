@@ -101,8 +101,7 @@ def make_summary_row(**overrides):
 
 class TestReportSummary:
 
-    @patch("app.routes.auto_dialer.reports._count_dead_air", return_value=5)
-    def test_summary_returns_correct_kpis(self, mock_da):
+    def test_summary_returns_correct_kpis(self):
         mock_row = make_summary_row()
 
         with patch("app.routes.auto_dialer.reports.Session") as _:
@@ -115,8 +114,7 @@ class TestReportSummary:
             assert resp.status_code == 200
             data = resp.json()
             assert data["total_calls"] == 100
-            assert data["truly_connected_calls"] == 35  # 40 answered - 5 dead air
-            assert data["dead_air_calls"] == 5
+            assert data["truly_connected_calls"] == 35
             assert data["active_reps"] == 3
             assert data["days_in_range"] == 31
             assert data["start_date"] == "2026-03-01"
@@ -125,8 +123,7 @@ class TestReportSummary:
         # Restore default mock
         app.dependency_overrides[get_db] = mock_db_factory
 
-    @patch("app.routes.auto_dialer.reports._count_dead_air", return_value=0)
-    def test_summary_zero_calls(self, mock_da):
+    def test_summary_zero_calls(self):
         mock_row = make_summary_row(
             total_calls=0, calls_answered=0, calls_transferred=0,
             calls_completed=0, no_answers=0, busy_signals=0,
@@ -156,8 +153,7 @@ class TestReportSummary:
 
 class TestDailyTrends:
 
-    @patch("app.routes.auto_dialer.reports._count_dead_air", return_value={date(2026, 3, 1): 2})
-    def test_trends_returns_list(self, mock_da):
+    def test_trends_returns_list(self):
         mock_row = MagicMock()
         mock_row.stat_date = date(2026, 3, 1)
         mock_row.total_calls = 50
@@ -179,8 +175,7 @@ class TestDailyTrends:
         data = resp.json()
         assert len(data) == 1
         assert data[0]["date"] == "2026-03-01"
-        assert data[0]["connected"] == 18  # 20 answered - 2 dead air
-        assert data[0]["dead_air"] == 2
+        assert data[0]["connected"] == 18
 
         app.dependency_overrides[get_db] = mock_db_factory
 
@@ -191,8 +186,7 @@ class TestDailyTrends:
 
 class TestRepLeaderboard:
 
-    @patch("app.routes.auto_dialer.reports._count_dead_air", return_value={1: 3, 2: 1})
-    def test_leaderboard_returns_sorted_reps(self, mock_da):
+    def test_leaderboard_returns_sorted_reps(self):
         rep1 = MagicMock()
         rep1.rep_id = 1
         rep1.total_calls = 60
@@ -248,8 +242,7 @@ class TestRepLeaderboard:
         # Sorted by total_calls desc
         assert data[0]["rep_id"] == 1
         assert data[0]["total_calls"] == 60
-        assert data[0]["dead_air_calls"] == 3
-        assert data[0]["connected_calls"] == 22  # 25 - 3
+        assert data[0]["connected_calls"] == 22
 
         app.dependency_overrides[get_db] = mock_db_factory
 
@@ -260,8 +253,7 @@ class TestRepLeaderboard:
 
 class TestOutcomeDistribution:
 
-    @patch("app.routes.auto_dialer.reports._count_dead_air", return_value=5)
-    def test_outcome_distribution(self, mock_da):
+    def test_outcome_distribution(self):
         mock_row = MagicMock()
         mock_row.total = 100
         mock_row.answered = 40
@@ -280,8 +272,7 @@ class TestOutcomeDistribution:
         assert resp.status_code == 200
         data = resp.json()
         assert data["total_calls"] == 100
-        assert data["truly_connected"] == 35  # 40 - 5
-        assert data["dead_air"] == 5
+        assert data["truly_connected"] == 35
         assert len(data["outcomes"]) > 0
         # Verify outcomes with 0 count are excluded
         outcome_names = [o["outcome"] for o in data["outcomes"]]
@@ -291,10 +282,10 @@ class TestOutcomeDistribution:
 
 
 # ---------------------------------------------------------------------------
-# Tests: Dead Air Helper Logic
+# Tests: Helper logic
 # ---------------------------------------------------------------------------
 
-class TestDeadAirLogic:
+class TestReportHelpers:
 
     def test_safe_rate_zero_denominator(self):
         from app.routes.auto_dialer.reports import _safe_rate
@@ -334,8 +325,7 @@ class TestDeadAirLogic:
 
 class TestDefaultDateRange:
 
-    @patch("app.routes.auto_dialer.reports._count_dead_air", return_value=0)
-    def test_summary_defaults_to_30_days(self, mock_da):
+    def test_summary_defaults_to_30_days(self):
         mock_row = make_summary_row()
         mock_db = MagicMock()
         mock_db.query.return_value.filter.return_value.first.return_value = mock_row
