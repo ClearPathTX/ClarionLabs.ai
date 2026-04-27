@@ -11,6 +11,10 @@ export interface GenerateMediaRequest {
   logo_base64?: string
   /** AI model override. Images: 'gpt-image','mystic','flux-2-pro','flux-2-turbo','hyperflux'. Videos: 'veo','wan-t2v','wan-i2v'. */
   model?: string
+  /** Meta ad placement — auto-resolves image size */
+  placement?: 'feed' | 'stories_reels' | 'right_column' | 'carousel'
+  /** Primary text / body copy above the ad image in Feed */
+  primary_text?: string
   [key: string]: unknown
 }
 
@@ -23,6 +27,8 @@ export interface GeneratedMedia {
   error?: string
   created_at: string
   job_id?: string
+  placement?: string
+  primary_text?: string
 }
 
 export interface ChatMessage {
@@ -33,6 +39,8 @@ export interface ChatMessage {
 export interface MediaChatRequest {
   message: string
   conversation_history: ChatMessage[]
+  account_id?: string | null
+  logo_base64?: string | null
 }
 
 export interface MediaChatResponse {
@@ -43,6 +51,11 @@ export interface MediaChatResponse {
     video_length?: number
     overlay_text?: string
     cta_text?: string
+    primary_text?: string
+    placement?: string
+    style_preset?: string
+    mood_tone?: string
+    image_size?: string
   }
 }
 
@@ -107,6 +120,26 @@ export interface EditResult {
   status: string
   tool: string
   job_id: string
+}
+
+// --- Freepik search types ---
+
+export interface FreepikImageResult {
+  id: string
+  url: string
+  thumbnail_url: string
+  width: number
+  height: number
+  alt_text: string | null
+  attribution: string | null
+  source: string
+}
+
+export interface FreepikSearchResponse {
+  results: FreepikImageResult[]
+  total: number
+  page: number
+  per_page: number
 }
 
 const getAuthHeaders = () => {
@@ -235,5 +268,36 @@ export const mediaApi = {
       body: JSON.stringify(request)
     })
     return jsonOrThrow(response, 'Sound effect generation failed')
+  },
+
+  // ---------------------------------------------------------------
+  // Freepik Stock Image Search
+  // ---------------------------------------------------------------
+
+  async searchFreepikImages(query: string, page = 1, perPage = 20): Promise<FreepikSearchResponse> {
+    const params = new URLSearchParams({ q: query, page: String(page), per_page: String(perPage) })
+    const response = await apiFetch(`${API_URL}/media/search/freepik?${params}`, {
+      method: 'GET',
+      headers: getAuthHeaders(),
+    })
+    return jsonOrThrow(response, 'Freepik search failed')
+  },
+
+  // ---------------------------------------------------------------
+  // Canvas Export (save Fabric.js canvas as media)
+  // ---------------------------------------------------------------
+
+  async exportCanvas(dataUrl: string, prompt?: string, placement?: string, primaryText?: string): Promise<GeneratedMedia> {
+    const response = await apiFetch(`${API_URL}/media/canvas/export`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({
+        data_url: dataUrl,
+        prompt: prompt ?? 'Canvas export',
+        placement: placement ?? 'feed',
+        primary_text: primaryText ?? '',
+      })
+    })
+    return jsonOrThrow(response, 'Canvas export failed')
   },
 }
