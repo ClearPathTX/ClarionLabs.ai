@@ -56,6 +56,7 @@ celery_app = Celery(
         'app.workers.db_pool_metrics_tasks',
         'app.workers.http_metrics_tasks',
         'app.workers.task_failure_tasks',
+        'app.workers.rep_analytics_tasks',
     ]
 )
 
@@ -781,5 +782,22 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.meta_lead_transfer_tasks.sync_all_sf_lead_transfers',
         'schedule': crontab(minute='*/15'),
         'options': {'expires': 600}
+    },
+    # =========================================================================
+    # DIALER CALL-ATTEMPT FINALIZER
+    # Recovers rows stuck at outcome=NULL (dropped webhook, cross-instance race,
+    # silent analytics exception). Queries Twilio REST to get the real state.
+    # =========================================================================
+    'finalize-pending-call-attempts': {
+        'task': 'app.workers.rep_analytics_tasks.finalize_pending_call_attempts',
+        'schedule': crontab(minute='*/15'),
+        'options': {'expires': 600}
+    },
+    # Nightly rebuild of rep_daily_stats from dialer_call_attempts — absorbs
+    # whatever the finalizer recovered during the day.
+    'recalculate-daily-stats': {
+        'task': 'recalculate_daily_stats',
+        'schedule': crontab(hour=2, minute=15),
+        'options': {'expires': 3600}
     },
 }

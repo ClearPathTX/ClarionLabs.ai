@@ -15,7 +15,6 @@ export interface ReportSummary {
   calls_transferred: number
   calls_completed: number
   truly_connected_calls: number
-  dead_air_calls: number
   no_answers: number
   busy_signals: number
   voicemails: number
@@ -48,7 +47,6 @@ export interface DailyTrendEntry {
   date: string
   total_calls: number
   connected: number
-  dead_air: number
   no_answers: number
   voicemails: number
   screening: number
@@ -63,7 +61,6 @@ export interface RepLeaderboardEntry {
   rep_name: string
   total_calls: number
   connected_calls: number
-  dead_air_calls: number
   transfers: number
   no_answers: number
   voicemails: number
@@ -99,7 +96,6 @@ export interface HourlyHeatmapEntry {
   hour: number
   total_calls: number
   connected_calls: number
-  dead_air_calls: number
   connection_rate: number
 }
 
@@ -123,7 +119,6 @@ export interface OutcomeEntry {
 export interface OutcomeDistribution {
   total_calls: number
   truly_connected: number
-  dead_air: number
   outcomes: OutcomeEntry[]
 }
 
@@ -131,7 +126,6 @@ export interface StateBreakdownEntry {
   state: string
   total_calls: number
   connected: number
-  dead_air: number
   connection_rate: number
 }
 

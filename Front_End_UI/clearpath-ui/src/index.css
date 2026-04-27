@@ -256,6 +256,63 @@ body.dark {
   animation: pulse-subtle 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
+/* ─── Media Generator Premium Styles ────────────────────────────────────── */
+
+/* Animated gradient border — use on cards for a subtle flowing border effect */
+@keyframes borderGlow {
+  0%, 100% { border-color: rgba(244, 63, 94, 0.2); }
+  50% { border-color: rgba(244, 63, 94, 0.45); }
+}
+.animate-border-glow {
+  animation: borderGlow 3s ease-in-out infinite;
+}
+
+/* Smooth gradient text */
+.gradient-text {
+  background: linear-gradient(135deg, #f43f5e 0%, #ec4899 50%, #f97316 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+/* Custom scrollbar for dark theme panels */
+.sleek-scrollbar::-webkit-scrollbar {
+  width: 6px;
+}
+.sleek-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.sleek-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(244, 63, 94, 0.15);
+  border-radius: 3px;
+}
+.sleek-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(244, 63, 94, 0.3);
+}
+
+/* Glass card effect */
+.glass-card {
+  background: linear-gradient(135deg, rgba(12, 23, 38, 0.8) 0%, rgba(6, 12, 19, 0.9) 100%);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(244, 63, 94, 0.15);
+}
+.glass-card:hover {
+  border-color: rgba(244, 63, 94, 0.3);
+}
+
+/* Shimmer animation for loading states */
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+/* Gradient shine sweep for buttons */
+@keyframes gradientShine {
+  0% { background-position: 200% center; }
+  100% { background-position: -200% center; }
+}
+
 /* Fade in animation for messages */
 @keyframes fadeIn {
   from {
@@ -692,4 +749,33 @@ body.dark {
 .btn-gradient:hover {
   opacity: 0.9;
   transform: translateY(-1px);
+}
+
+/* ─── Canvas Editor ─────────────────────────────────────────────────────── */
+
+/* Fabric.js canvas container */
+.canvas-container {
+  border-radius: 8px;
+  box-shadow: 0 0 40px rgba(0, 0, 0, 0.3);
+}
+
+/* Override Fabric.js default control styling */
+.canvas-container .upper-canvas {
+  cursor: default !important;
+}
+
+/* Custom color picker styling for canvas editor */
+input[type="color"] {
+  -webkit-appearance: none;
+  border: none;
+  padding: 0;
+}
+
+input[type="color"]::-webkit-color-swatch-wrapper {
+  padding: 2px;
+}
+
+input[type="color"]::-webkit-color-swatch {
+  border: 1px solid rgba(100, 116, 139, 0.3);
+  border-radius: 6px;
 }

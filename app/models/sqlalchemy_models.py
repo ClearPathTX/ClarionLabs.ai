@@ -1790,6 +1790,8 @@ class GeneratedMedia(Base):
     video_length = Column(Integer, nullable=True)  # Duration in seconds (for videos)
     file_size_bytes = Column(BigInteger, nullable=True)  # Size of downloaded file
     source_ad_id = Column(String(50), nullable=True, index=True)  # Meta ad ID this was inspired by
+    placement = Column(String(50), nullable=True)  # Meta ad placement (feed, stories_reels, right_column, carousel)
+    primary_text = Column(Text, nullable=True)  # Body copy text above the ad image in Feed
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     downloaded_at = Column(DateTime, nullable=True)  # When file was downloaded
 
@@ -1797,6 +1799,7 @@ class GeneratedMedia(Base):
         Index('ix_generated_media_type', 'media_type'),
         Index('ix_generated_media_created', 'created_at'),
         Index('ix_generated_media_filename', 'filename'),
+        Index('ix_generated_media_org_placement', 'organization_id', 'placement', 'created_at'),
     )
 
 

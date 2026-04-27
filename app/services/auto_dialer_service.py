@@ -1869,6 +1869,10 @@ class AutoDialerService:
             self._store.force_release_session(self._rep_id)
             # Clear stale heartbeat so get_state() doesn't falsely detect a stall
             self._store.set_loop_heartbeat(self._rep_id)
+            # Seed client heartbeat so the loop's stale-client check has fresh
+            # baseline (otherwise a freshly started loop could trip its own
+            # auto-stop before the frontend's first /my/status poll arrives).
+            self._store.set_client_heartbeat(self._rep_id)
             if not self._store.try_claim_session(self._rep_id, self._instance_id):
                 logger.error(f"[REDIS] Failed to claim session for rep {self._rep_id} even after force-release")
             self._store.set_config(self._rep_id, self._config)
@@ -2216,10 +2220,21 @@ class AutoDialerService:
         _recovery_counter = 0  # For periodic stale lead recovery
         _rep_unavailable_since: Optional[datetime] = None  # Track stuck rep_available=False
         _RECOVERY_TIMEOUT_SECONDS = 120  # Auto-clear stuck state after 2 minutes
+        # Client-heartbeat timeout: stop the loop if /my/status hasn't been polled
+        # for this long. Frontend polls every 10s while running; browser
+        # background-tab throttling can stretch that to ~60s, so 120s leaves
+        # margin for ~2 missed polls before declaring the tab gone.
+        _CLIENT_HEARTBEAT_TIMEOUT_SECONDS = 120
 
         while self._state.status != DialerStatus.STOPPED:
             try:
-                # Refresh Redis session lease every ~5 iterations (~5s)
+                # Refresh Redis session lease every ~5 iterations (~5s).
+                # If the refresh fails because another instance definitively
+                # owns the lease, EXIT IMMEDIATELY rather than retrying 3 times
+                # over 15 seconds. The old retry logic caused a multi-instance
+                # thrash: two loops would run concurrently for the same rep
+                # while one slowly realized it was orphaned and gave up. The
+                # retries were only useful for transient Redis errors.
                 _lease_refresh_counter += 1
                 if _lease_refresh_counter >= 5:
                     _lease_refresh_counter = 0
@@ -2227,18 +2242,32 @@ class AutoDialerService:
                         if self._store.refresh_lease(self._rep_id, self._instance_id):
                             _lease_fail_count = 0  # Reset on success
                         else:
+                            # Decide: is this a definitive takeover (stop now) or
+                            # a transient Redis hiccup (retry)? Ask who owns it.
+                            owner = self._store.get_session_owner(self._rep_id)
+                            if owner and owner != self._instance_id:
+                                logger.warning(
+                                    f"[REDIS] Lease for rep {self._rep_id} owned by "
+                                    f"{owner[:8]} — stopping orphan loop immediately"
+                                )
+                                self._state.status = DialerStatus.STOPPED
+                                break
+                            # Transient path: no owner string returned (Redis down,
+                            # or race where lease expired between refresh and owner
+                            # check). Retry a few times before giving up.
                             _lease_fail_count += 1
-                            logger.warning(f"[REDIS] Lease refresh failed for rep {self._rep_id} (attempt {_lease_fail_count})")
+                            logger.warning(
+                                f"[REDIS] Lease refresh failed for rep {self._rep_id} "
+                                f"(attempt {_lease_fail_count}, owner unknown)"
+                            )
                             if _lease_fail_count >= 3:
-                                # Re-claim the session after 3 consecutive failures
-                                logger.warning(f"[REDIS] Re-claiming session after {_lease_fail_count} lease failures for rep {self._rep_id}")
                                 if self._store.try_claim_session(self._rep_id, self._instance_id):
                                     _lease_fail_count = 0
-                                    logger.info(f"[REDIS] Successfully re-claimed session for rep {self._rep_id}")
+                                    logger.info(f"[REDIS] Re-claimed session for rep {self._rep_id} after transient failures")
                                 else:
-                                    # Another instance owns this session — we are an orphan loop.
-                                    # Stop to avoid duplicate dialing and stale heartbeats.
-                                    logger.warning(f"[REDIS] Failed to re-claim session for rep {self._rep_id} — stopping orphan loop")
+                                    logger.warning(
+                                        f"[REDIS] Failed to re-claim session for rep {self._rep_id} — stopping orphan loop"
+                                    )
                                     self._state.status = DialerStatus.STOPPED
                                     break
                     except Exception as e:
@@ -2250,6 +2279,50 @@ class AutoDialerService:
                     self._store.set_loop_heartbeat(self._rep_id)
                 except Exception:
                     pass  # Non-critical — don't let heartbeat failure kill the loop
+
+                # Auto-stop if the rep's browser is gone. The frontend polls
+                # /my/status every 10s; that endpoint refreshes client_heartbeat.
+                # If the heartbeat is older than the timeout, the tab is dead
+                # (laptop closed, network gone, browser crashed) and we should
+                # not keep dialing leads with no rep on the line.
+                try:
+                    client_age = self._store.get_client_heartbeat_age(self._rep_id)
+                    if client_age is not None and client_age > _CLIENT_HEARTBEAT_TIMEOUT_SECONDS:
+                        logger.warning(
+                            f"[CLIENT_STALL] No /my/status poll for {client_age:.0f}s "
+                            f"(threshold={_CLIENT_HEARTBEAT_TIMEOUT_SECONDS}s) — "
+                            f"auto-stopping rep {self._rep_id}"
+                        )
+                        self._store.update_state_fields(
+                            self._rep_id,
+                            status=DialerStatus.STOPPED,
+                            is_paused=False,
+                            rep_available=True,
+                        )
+                        self._store.force_release_session(self._rep_id)
+                        self._state.status = DialerStatus.STOPPED
+                        # Log synthetic stop event so analytics/audit reflect reality
+                        if self._session_db_id:
+                            try:
+                                from app.services.rep_analytics_service import RepAnalyticsService
+                                with SessionLocal() as analytics_db:
+                                    RepAnalyticsService.log_session_event(
+                                        session_id=self._session_db_id,
+                                        rep_id=self._rep_id,
+                                        event_type='stop',
+                                        previous_status='running',
+                                        new_status='stopped',
+                                        previous_availability=True,
+                                        new_availability=True,
+                                        triggered_by='client_heartbeat_timeout',
+                                        organization_id=self._organization_id,
+                                        db=analytics_db,
+                                    )
+                            except Exception as e:
+                                logger.error(f"Failed to log client-stall stop event: {e}")
+                        break
+                except Exception as e:
+                    logger.warning(f"[CLIENT_STALL] heartbeat check failed: {e}")
 
                 # Read all loop state from Redis in one pipelined call
                 loop_data = self._store.get_loop_state(self._rep_id)
@@ -3017,10 +3090,23 @@ class AutoDialerService:
 
     async def _wait_for_call_completion(self, call_sid: str, lead: DialerLead, max_wait_seconds: int = 60):
         """
-        Wait for a call that's in-progress on Twilio to complete.
+        Fallback poller for calls where webhooks appeared to go missing.
 
-        This handles the case where webhooks can't reach our server (local testing without ngrok).
-        Polls Twilio API every 5 seconds to check if call has completed, then cleans up state.
+        Triggered from the 20s TIMEOUT-HANDLER when it finds a call that
+        Twilio reports in-progress but whose Redis `call_record.status` is
+        still DIALING (meaning async-amd hadn't fired yet at the 20s mark).
+        There's a narrow race where async-amd fires 1-3s after the timeout
+        handler, so we must treat ANY evidence that the normal webhook flow
+        is alive as a signal to exit and stop touching this call.
+
+        Specifically: once Redis shows `call_record.status != DIALING` or
+        `rep_connected=True`, the transfer-complete / async-amd path has
+        taken over and this poller must NOT interfere. And if Twilio
+        continues to report `in-progress` past the max_wait, we LOG AND
+        RETURN — we do NOT force-cleanup a live call, since that rips the
+        claim modal out from under a rep mid-conversation (see bug report
+        where calls up to 15+ minutes had their modals turn red at the
+        60s force-cleanup mark).
         """
         import sys
         sys.stderr.write(f"[WAIT-COMPLETION] Starting poll for call {call_sid} (max {max_wait_seconds}s)\n")
@@ -3033,10 +3119,27 @@ class AutoDialerService:
             await asyncio.sleep(poll_interval)
             elapsed += poll_interval
 
-            # Check if call was already handled by webhook (check Redis)
+            # Check if call was already handled by webhook (check Redis).
+            # Two exit conditions — either is enough to prove the normal
+            # webhook flow is alive and this poller should step back:
+            #   (a) the call_record is gone (terminal webhook finalized)
+            #   (b) the call_record was promoted out of DIALING or the rep
+            #       is bridged — async-amd / transfer-complete fired.
             try:
-                if not self._store.get_active_call(call_sid):
+                redis_result = self._store.get_active_call(call_sid)
+                if not redis_result:
                     sys.stderr.write(f"[WAIT-COMPLETION] Call {call_sid} already handled by webhook\n")
+                    sys.stderr.flush()
+                    return
+                _rep_id, call_record = redis_result
+                rec_status = getattr(call_record, 'status', None)
+                rec_status_val = rec_status.value if hasattr(rec_status, 'value') else str(rec_status)
+                rep_connected = getattr(call_record, 'rep_connected', False)
+                if rep_connected or (rec_status_val and rec_status_val != CallOutcome.DIALING.value):
+                    sys.stderr.write(
+                        f"[WAIT-COMPLETION] Call {call_sid} promoted via webhook "
+                        f"(status={rec_status_val}, rep_connected={rep_connected}) — exiting poll\n"
+                    )
                     sys.stderr.flush()
                     return
             except Exception:
@@ -3131,30 +3234,23 @@ class AutoDialerService:
                 sys.stderr.flush()
                 logger.error(f"Error polling call {call_sid}: {e}")
 
-        # Max wait exceeded - force cleanup
-        sys.stderr.write(f"[WAIT-COMPLETION] Max wait exceeded for {call_sid} - forcing cleanup\n")
+        # Max wait exceeded. Do NOT force-cleanup — if Twilio still says
+        # in-progress, the call IS still in-progress and the rep is likely
+        # still on it. Ripping the call out of Redis here is exactly what
+        # caused the "claim modal turns red mid-conversation" bug: the
+        # frontend polled /my/calls, saw the call gone, and set
+        # isCallActive=false. The real terminal webhook (transfer-complete
+        # / status=completed) will clean up normally when the call ends,
+        # whenever that is. Giving up the poll is harmless.
+        sys.stderr.write(
+            f"[WAIT-COMPLETION] {max_wait_seconds}s elapsed for {call_sid} "
+            f"(Twilio still in-progress) — stopping poll, leaving call alive\n"
+        )
         sys.stderr.flush()
-
-        try:
-            redis_result = self._store.get_active_call(call_sid)
-            if redis_result:
-                _rep_id, call_record = redis_result
-                call_record.status = 'timeout'
-                call_record.ended_at = datetime.utcnow()
-                self._append_to_call_history(call_record)
-                if self._rep_id:
-                    self._store.remove_active_call(self._rep_id, call_sid)
-        except Exception as e:
-            logger.warning(f"[REDIS] Force cleanup failed for {call_sid}: {e}")
-        self._clear_current_call_tracking(call_sid)
-
-        lead.last_outcome = CallOutcome.NO_ANSWER
-        self._schedule_retry(lead)
-
-        if self._rep_id:
-            self._store.update_state_fields(self._rep_id, rep_available=True)
-        self.clear_pending_decision()
-        logger.warning(f"Call {call_sid} forced cleanup after {max_wait_seconds}s - scheduled retry")
+        logger.info(
+            f"[WAIT-COMPLETION] Stopped polling {call_sid} after {max_wait_seconds}s; "
+            f"normal webhook flow will clean up when call ends"
+        )
 
     async def _delayed_retry_call(self, lead: DialerLead, delay_minutes: int):
         """
@@ -3751,12 +3847,29 @@ class AutoDialerService:
                 logger.info(f"[TIMING] Call {call_sid} talk_time: {call.talk_time}s")
                 logger.info(f"[TIMING] Call {call_sid} SUMMARY - ring:{call.ring_time}s, wait:{call.wait_time}s, talk:{call.talk_time}s, total:{call.duration_seconds}s")
 
-            # Track call completion (Phase 1 Integration Point 3: Call Completion)
+            # Outcome classification:
+            # - rep bridged + talk_time < MIN_TALK_SECONDS → 'voicemail' (rep
+            #   heard a greeting and bailed)
+            # - rep bridged + talk_time >= MIN_TALK_SECONDS → 'completed'
+            #   (real conversation)
+            # - rep not bridged → 'completed' for compatibility; the row will
+            #   also be processed by the dial-status / transfer-complete
+            #   webhook path which writes the more specific outcome.
+            from app.constants.dialer_outcomes import MIN_TALK_SECONDS as _MTS
+            if (
+                call.was_transferred
+                and call.talk_time is not None
+                and call.talk_time < _MTS
+            ):
+                completed_outcome = 'voicemail'
+            else:
+                completed_outcome = 'completed'
+
             try:
                 with SessionLocal() as analytics_db:
                     RepAnalyticsService.complete_call_attempt(
                         call_sid=call_sid,
-                        outcome='completed',
+                        outcome=completed_outcome,
                         ended_at=call.ended_at,
                         total_duration=duration,
                         transfer_success=call.was_transferred,
@@ -3765,7 +3878,9 @@ class AutoDialerService:
                     )
             except Exception as e:
                 logger.error(f"Analytics completion tracking failed for call {call_sid}: {e}")
-                # Don't let analytics failures break dialer
+                # Don't let analytics failures break dialer — the finalizer
+                # task (finalize_pending_call_attempts) will recover any row
+                # that stays NULL within 15 minutes.
 
             # LAYER 2: Check if this was a successful human contact
             # Only mark as contacted if:
@@ -3944,27 +4059,32 @@ class AutoDialerService:
             logger.info(f"Call {call_sid} busy - scheduled for retry")
 
         elif status == "voicemail":
-            # AMD detected voicemail/machine - we've already hung up both calls
+            # AMD detected a machine before any rep bridge — we've already hung
+            # up both legs. Per the new outcome taxonomy this is 'no_answer'
+            # (lead didn't pick up; their machine did). The in-memory
+            # CallOutcome.VOICEMAIL stays for retry-cadence logic — it's a
+            # separate signal from the DB outcome column.
             call.status = CallOutcome.VOICEMAIL
             if self._rep_id:
                 self._store.increment_counter(self._rep_id, "no_answers_today")
 
-            # Track voicemail outcome
             try:
                 with SessionLocal() as analytics_db:
                     RepAnalyticsService.complete_call_attempt(
                         call_sid=call_sid,
-                        outcome='voicemail',
+                        outcome='no_answer',
                         ended_at=datetime.utcnow(),
                         transfer_success=False,
                         organization_id=self._organization_id,
                         db=analytics_db
                     )
             except Exception as e:
-                logger.error(f"Analytics voicemail tracking failed for call {call_sid}: {e}")
-                # Don't let analytics failures break dialer
+                logger.error(f"Analytics AMD-machine tracking failed for call {call_sid}: {e}")
+                # Don't let analytics failures break dialer — finalizer task
+                # (rep_analytics_tasks.finalize_pending_call_attempts) will
+                # pick this up within 15min if the row stays NULL.
 
-            sys.stderr.write(f"[STATUS] Call {call_sid} detected as VOICEMAIL by AMD\n")
+            sys.stderr.write(f"[STATUS] Call {call_sid} AMD-machine detected (outcome=no_answer)\n")
             sys.stderr.flush()
 
             # RETRY CADENCE: Schedule retry for voicemail
