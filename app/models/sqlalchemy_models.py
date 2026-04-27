@@ -863,6 +863,39 @@ class UserEmailPreference(Base):
     )
 
 
+class UserPreferences(Base):
+    """One-row-per-user preferences (sync across devices).
+
+    Phase-2 fields (locale, reduced_motion, default_date_range, auto_refresh,
+    export_format) are wired to UI today. Phase-3 fields (digest_frequency,
+    quiet_hours, muted_notification_types) are stored write-only here and
+    consumed by the Notifications work in Phase 3.
+    """
+    __tablename__ = "user_preferences"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'),
+                     nullable=False, unique=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'),
+                             nullable=False,
+                             server_default='00000000-0000-4000-a000-000000000001',
+                             index=True)
+
+    locale = Column(String(10), nullable=False, server_default='en-US')
+    reduced_motion = Column(Boolean, nullable=False, server_default=sa.text('false'))
+    default_date_range = Column(String(10), nullable=False, server_default='30')
+    auto_refresh = Column(Boolean, nullable=False, server_default=sa.text('false'))
+    export_format = Column(String(10), nullable=False, server_default='csv')
+
+    digest_frequency = Column(String(10), nullable=False, server_default='weekly')
+    quiet_hours = Column(JSONB, nullable=True)
+    muted_notification_types = Column(JSONB, nullable=False, server_default='[]')
+
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow,
+                        onupdate=datetime.utcnow, nullable=False)
+
+
 class CampaignAlert(Base):
     """Stores campaign alert rules and thresholds"""
     __tablename__ = "campaign_alerts"

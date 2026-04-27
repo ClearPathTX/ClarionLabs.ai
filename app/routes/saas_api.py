@@ -222,6 +222,9 @@ class SaaSProfileResponse(BaseModel):
     last_name: Optional[str] = None
     role: str = "member"
     is_email_verified: bool = False
+    timezone: str = "America/New_York"
+    deletion_status: Optional[str] = None
+    deletion_scheduled_for: Optional[datetime] = None
     subscription_tier: str
     subscription_status: str
     trial_ends_at: Optional[datetime] = None
@@ -860,6 +863,9 @@ async def get_profile(
         last_name=current_user.last_name,
         role=user_role,
         is_email_verified=current_user.is_email_verified,
+        timezone=current_user.timezone or "America/New_York",
+        deletion_status=current_user.deletion_status,
+        deletion_scheduled_for=current_user.deletion_scheduled_for,
         subscription_tier=org.subscription_tier if org else 'free',
         subscription_status=org.subscription_status if org else 'active',
         trial_ends_at=org.trial_ends_at if org else None,

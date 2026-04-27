@@ -21,6 +21,10 @@ export interface SaaSUser {
   last_name?: string
   full_name?: string
   role?: 'owner' | 'admin' | 'member' | 'viewer'
+  is_email_verified?: boolean
+  timezone?: string
+  deletion_status?: 'pending' | 'cancelled' | 'completed' | 'anonymized' | null
+  deletion_scheduled_for?: string | null
   subscription_tier: 'free' | 'standard' | 'internal'
   subscription_status: 'trialing' | 'active' | 'canceled' | 'past_due' | 'trial_expired'
   trial_ends_at?: string
