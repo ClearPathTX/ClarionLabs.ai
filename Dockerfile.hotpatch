@@ -1,0 +1,17 @@
+# Hot-patch Dockerfile: layer source-only changes onto the existing
+# production image so we can ship the heartbeat fix without re-running
+# `poetry install` (the lock file currently pulls attrs 26.1.0 which
+# breaks the slim base image's pip).
+ARG BASE_TAG=latest
+FROM 101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/backend:${BASE_TAG}
+
+USER root
+WORKDIR /app
+
+COPY ./app ./app
+
+# Re-apply the non-root setup from the original Dockerfile.
+RUN chown -R appuser:appuser /app
+USER appuser
+
+CMD ["bash", "scripts/start-backend.sh"]
