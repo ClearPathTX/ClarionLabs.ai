@@ -533,6 +533,12 @@ class EligibilityCheckResponse(BaseModel):
     # Full coverage details
     is_active: Optional[bool] = None
     coverage_status: Optional[str] = None
+    # Plan-status matcher outputs (ClickUp 86e12jq67). Resolve which planStatus[]
+    # entry in the 271 corresponds to the entered policy, and surface other Active
+    # plans the member has on file for agent follow-up.
+    matched_plan_status: Optional[str] = None  # Active, Inactive, Mixed, Unknown
+    matched_plan_details: Optional[str] = None  # planDetails string of matched entry
+    other_active_plans: Optional[List[Dict[str, Any]]] = None  # [{plan_details, status, status_code, service_type_codes}]
     plan_name: Optional[str] = None
     plan_type: Optional[str] = None
     plan_begin_date: Optional[date] = None
