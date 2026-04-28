@@ -14,7 +14,7 @@ Contains endpoints for:
 import re
 import uuid
 from datetime import datetime, date, timedelta
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Depends, Query, Request
 from loguru import logger
