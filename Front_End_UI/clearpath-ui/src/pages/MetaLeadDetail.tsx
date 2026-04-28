@@ -23,6 +23,7 @@ import {
   Settings
 } from 'lucide-react'
 import { ProfileButton } from '../components/ProfileButton'
+import { ClarionMark } from '../components/brand/ClarionMark'
 import { CollapsibleSection, EditableField, FacilityCheckboxGrid, RunVobCheckModal } from '../components/crm'
 import { powerDialerLeadsApi } from '../services/powerDialerLeadsApi'
 import type { BenEligibilityData, LeadDetail } from '../services/crmApi'
@@ -384,8 +385,8 @@ export const MetaLeadDetail = () => {
               title="Back to Command Center"
             >
               <div className="relative">
-                <div className="absolute -inset-1 bg-gradient-to-r from-purple-500 to-pink-600 rounded-xl opacity-20 group-hover:opacity-40 blur transition duration-300" />
-                <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-9 w-9 object-contain" />
+                <div className="absolute -inset-1 bg-clarion-rose-soft rounded-xl opacity-30 group-hover:opacity-60 blur transition duration-300" />
+                <span className="relative inline-flex"><ClarionMark size={36} /></span>
               </div>
               <ArrowLeft className="w-4 h-4 text-gray-400 group-hover:text-purple-400 transition-colors" />
             </button>

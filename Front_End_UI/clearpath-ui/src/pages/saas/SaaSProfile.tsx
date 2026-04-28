@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { PasswordStrengthMeter } from '../../components/ui/PasswordStrengthMeter'
+import { ClarionMark } from '../../components/brand/ClarionMark'
 import { validatePassword } from '../../lib/passwordValidation'
 import {
   User,
@@ -496,8 +497,8 @@ export const SaaSProfile = () => {
               title="Back to Dashboard"
             >
               <div className="relative">
-                <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-20 group-hover:opacity-40 blur transition duration-300" />
-                <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-9 w-9 object-contain" />
+                <div className="absolute -inset-1 bg-clarion-rose-soft rounded-xl opacity-30 group-hover:opacity-60 blur transition duration-300" />
+                <span className="relative inline-flex"><ClarionMark size={36} /></span>
               </div>
               <ArrowLeft className="w-4 h-4 text-gray-400 group-hover:text-cyan-400 transition-colors" />
             </button>

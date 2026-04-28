@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { Zap, Calendar, Clock } from 'lucide-react'
 import { ProfileButton } from '../components/ProfileButton'
 import NotificationBell from '../components/NotificationBell'
+import { ClarionMark } from '../components/brand/ClarionMark'
 import { authApi } from '../services/authApi'
 import { getVisibleCategories, type Module } from '../config/modules'
 
@@ -216,8 +217,8 @@ export const Home = () => {
         <div className="max-w-7xl mx-auto flex items-center justify-between">
           <div className="flex items-center gap-4">
             <div className="relative group">
-              <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300" />
-              <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-11 w-11 object-contain" />
+              <div className="absolute -inset-1 bg-clarion-rose-soft rounded-xl opacity-40 group-hover:opacity-70 blur transition duration-300" />
+              <span className="relative inline-flex"><ClarionMark size={44} /></span>
             </div>
             <div className="flex flex-col">
               <h1 className="text-2xl font-bold text-transparent bg-gradient-to-r from-white via-cyan-100 to-blue-100 bg-clip-text">

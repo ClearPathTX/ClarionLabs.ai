@@ -61,11 +61,39 @@ export default {
         background: '#0a0e14',
         'surface': '#151b23',
         'surface-light': '#1e2631',
+
+        /* Clarion design-system palette — additive, dark-first.
+         * Use bg-clarion-canvas, text-clarion-ink, etc. */
+        clarion: {
+          canvas:    '#0a1628',
+          surface:   '#111f33',
+          surface2:  '#18293f',
+          surface3:  '#1f3250',
+          ink:       '#ffffff',
+          'ink-soft': 'rgba(240, 246, 255, 0.68)',
+          'ink-mute': 'rgba(240, 246, 255, 0.38)',
+          teal:      '#00c3b4',
+          'teal-ink':  '#00302c',
+          'teal-soft': 'rgba(0, 195, 180, 0.14)',
+          'teal-line': 'rgba(0, 195, 180, 0.30)',
+          rose:      '#ff4789',
+          'rose-ink':  '#4a0f26',
+          'rose-soft': 'rgba(255, 71, 137, 0.14)',
+          'rose-line': 'rgba(255, 71, 137, 0.34)',
+          hairline:  'rgba(255, 255, 255, 0.08)',
+          divider:   'rgba(255, 255, 255, 0.14)',
+        },
       },
       borderRadius: {
         'brand': '10px',
         'brand-lg': '16px',
         'bento': '20px',
+        /* Clarion radii — also exposed as --radius-r-* CSS vars in index.css. */
+        'r-sm':   '6px',
+        'r-md':   '10px',
+        'r-lg':   '12px',
+        'r-card': '20px',
+        'r-pill': '999px',
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', 'sans-serif'],

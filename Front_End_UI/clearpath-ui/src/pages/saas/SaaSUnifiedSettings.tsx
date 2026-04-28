@@ -13,6 +13,7 @@ import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContai
 import { Button } from '../../components/ui/Button'
 import { Input } from '../../components/ui/Input'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../../components/ui/Select'
+import { ClarionMark } from '../../components/brand/ClarionMark'
 import { SaaSProfileButton } from '../../components/saas/SaaSProfileButton'
 import { ContactSupportModal } from '../../components/saas/ContactSupportModal'
 import { TeamPanel } from './SaaSTeamManagement'
@@ -564,8 +565,8 @@ export const SaaSUnifiedSettings = () => {
               title="Back to Dashboard"
             >
               <div className="relative">
-                <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-20 group-hover:opacity-40 blur transition duration-300" />
-                <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-9 w-9 object-contain" />
+                <div className="absolute -inset-1 bg-clarion-rose-soft rounded-xl opacity-30 group-hover:opacity-60 blur transition duration-300" />
+                <span className="relative inline-flex"><ClarionMark size={36} /></span>
               </div>
               <ArrowLeft className="w-4 h-4 text-gray-400 group-hover:text-cyan-400 transition-colors" />
             </button>

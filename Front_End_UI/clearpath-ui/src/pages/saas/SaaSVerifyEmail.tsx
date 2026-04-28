@@ -1,8 +1,18 @@
-import { useState, useEffect } from 'react'
-import { useSearchParams, useNavigate } from 'react-router-dom'
-import { CheckCircle, XCircle, Loader2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { COLOR, ROLE, TYPE } from '../../lib/clarion-tokens'
+import { Btn, Eyebrow } from '../../components/auth/AuthPrimitives'
+import { ClarionMark, ClarionMarkSpin } from '../../components/brand/ClarionMark'
 import { saasApi } from '../../services/saasApi'
 
+/* ============================================================
+ * SaaSVerifyEmail — leaf transactional confirmation screen
+ * ------------------------------------------------------------
+ * Calls saasApi.verifyEmail(token) on mount. No AuthFrame here
+ * — this is a one-off confirmation page, not part of a multi-
+ * step flow. Minimal centered shell on var(--canvas). The mark
+ * is shown on every state at 56px so the brand identity holds.
+ * ============================================================ */
 export const SaaSVerifyEmail = () => {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
@@ -18,7 +28,8 @@ export const SaaSVerifyEmail = () => {
       return
     }
 
-    saasApi.verifyEmail(token)
+    saasApi
+      .verifyEmail(token)
       .then((result) => {
         setStatus('success')
         setMessage(result.message || 'Your email has been verified!')
@@ -30,46 +41,129 @@ export const SaaSVerifyEmail = () => {
   }, [token])
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950 flex items-center justify-center p-4">
-      <div className="w-full max-w-md">
-        <div className="bg-navy-900/80 backdrop-blur-xl border border-navy-700/50 rounded-2xl p-8 text-center">
-          {status === 'verifying' && (
-            <>
-              <Loader2 className="w-12 h-12 text-primary-400 animate-spin mx-auto mb-4" />
-              <h2 className="text-xl font-semibold text-white mb-2">Verifying your email...</h2>
-              <p className="text-gray-400 text-sm">Please wait a moment.</p>
-            </>
-          )}
+    <div
+      style={{
+        minHeight: '100vh',
+        background: 'var(--canvas)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 24,
+      }}
+    >
+      <div
+        style={{
+          width: '100%',
+          maxWidth: 420,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'flex-start',
+          gap: 18,
+          padding: 32,
+          background: COLOR.cardBg,
+          border: `1px solid ${COLOR.cardBorder}`,
+          borderRadius: 16,
+        }}
+      >
+        {status === 'verifying' && (
+          <>
+            <ClarionMarkSpin size={56} ink={COLOR.ink} accent={COLOR.rose} />
+            <Eyebrow accent={ROLE.eyebrow}>VERIFYING</Eyebrow>
+            <p
+              style={{
+                margin: 0,
+                fontSize: TYPE.bodySm.size,
+                color: COLOR.inkSoft,
+                lineHeight: 1.55,
+              }}
+            >
+              Confirming your email...
+            </p>
+          </>
+        )}
 
-          {status === 'success' && (
-            <>
-              <CheckCircle className="w-12 h-12 text-emerald-400 mx-auto mb-4" />
-              <h2 className="text-xl font-semibold text-white mb-2">Email Verified!</h2>
-              <p className="text-gray-400 text-sm mb-6">{message}</p>
-              <button
+        {status === 'success' && (
+          <>
+            <ClarionMark size={56} ink={COLOR.ink} accent={COLOR.rose} />
+            <Eyebrow accent={ROLE.eyebrow}>VERIFIED</Eyebrow>
+            <h1
+              style={{
+                margin: 0,
+                fontSize: TYPE.h1Compact.size,
+                fontWeight: TYPE.h1Compact.weight,
+                letterSpacing: TYPE.h1Compact.tracking,
+                lineHeight: TYPE.h1Compact.leading,
+                color: COLOR.ink,
+              }}
+            >
+              You're in.
+            </h1>
+            <p
+              style={{
+                margin: 0,
+                fontSize: TYPE.bodySm.size,
+                color: COLOR.inkSoft,
+                lineHeight: 1.55,
+              }}
+            >
+              {message}
+            </p>
+            <div style={{ width: '100%', marginTop: 6 }}>
+              <Btn
+                kind="primary"
+                full
+                accent={ROLE.primaryCta}
+                iconRight="arrow-right"
                 onClick={() => navigate('/login')}
-                className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-primary-500 to-cyan-500 text-white font-semibold hover:opacity-90 transition-opacity"
               >
-                Continue to Login
-              </button>
-            </>
-          )}
+                Continue to sign-in
+              </Btn>
+            </div>
+          </>
+        )}
 
-          {status === 'error' && (
-            <>
-              <XCircle className="w-12 h-12 text-red-400 mx-auto mb-4" />
-              <h2 className="text-xl font-semibold text-white mb-2">Verification Failed</h2>
-              <p className="text-gray-400 text-sm mb-6">{message}</p>
-              <button
+        {status === 'error' && (
+          <>
+            <ClarionMark size={56} ink={COLOR.ink} accent={COLOR.rose} />
+            <Eyebrow accent={COLOR.rose}>FAILED</Eyebrow>
+            <h1
+              style={{
+                margin: 0,
+                fontSize: TYPE.h1Compact.size,
+                fontWeight: TYPE.h1Compact.weight,
+                letterSpacing: TYPE.h1Compact.tracking,
+                lineHeight: TYPE.h1Compact.leading,
+                color: COLOR.ink,
+              }}
+            >
+              We couldn't verify.
+            </h1>
+            <p
+              style={{
+                margin: 0,
+                fontSize: TYPE.bodySm.size,
+                color: COLOR.inkSoft,
+                lineHeight: 1.55,
+              }}
+            >
+              {message}
+            </p>
+            <div style={{ width: '100%', marginTop: 6 }}>
+              <Btn
+                kind="primary"
+                full
+                accent={ROLE.primaryCta}
+                iconRight="arrow-right"
                 onClick={() => navigate('/login')}
-                className="w-full py-3 px-4 rounded-xl bg-navy-800 border border-navy-600 text-white font-semibold hover:bg-navy-700 transition-colors"
               >
-                Go to Login
-              </button>
-            </>
-          )}
-        </div>
+                Back to sign-in
+              </Btn>
+            </div>
+          </>
+        )}
       </div>
     </div>
   )
 }
+
+export default SaaSVerifyEmail

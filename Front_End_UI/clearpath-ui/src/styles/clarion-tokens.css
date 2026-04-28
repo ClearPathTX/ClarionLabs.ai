@@ -1,0 +1,120 @@
+/* ============================================================
+ * Clarion Design Tokens — v1.0
+ * ------------------------------------------------------------
+ * Source of truth. Two modes (.mode-dark default, .mode-light).
+ * Drop this file at the root of your stylesheet stack.
+ * Never redeclare these values; always reference via var(--*).
+ * ============================================================ */
+
+:root {
+  /* ---- Type stack (mode-invariant) ---- */
+  --f-display: 'Inter', system-ui, -apple-system, sans-serif;
+  --f-body:    'Inter', system-ui, -apple-system, sans-serif;
+  --f-mono:    'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+
+  /* ---- Type ramp ---- */
+  --t-display:   88px;  --t-display-w: 700; --t-display-ls: -0.04em;
+  --t-h1:        56px;  --t-h1-w:      700; --t-h1-ls:      -0.03em;
+  --t-h2:        36px;  --t-h2-w:      600; --t-h2-ls:      -0.02em;
+  --t-h3:        24px;  --t-h3-w:      600; --t-h3-ls:      -0.015em;
+  --t-body-lg:   20px;  --t-body-lg-w: 400; --t-body-lg-ls: -0.01em;
+  --t-body:      15px;  --t-body-w:    400; --t-body-ls:    0;
+  --t-small:     13px;  --t-small-w:   400; --t-small-ls:   0;
+  --t-mono:      12px;  --t-mono-w:    600; --t-mono-ls:    0.14em;
+  --t-eyebrow:   11px;  --t-eyebrow-w: 700; --t-eyebrow-ls: 0.28em;
+
+  /* ---- Spacing (4px base) ---- */
+  --sp-1:  4px;   --sp-2:  8px;   --sp-3:  12px;
+  --sp-4:  16px;  --sp-5:  20px;  --sp-6:  24px;
+  --sp-7:  32px;  --sp-8:  40px;  --sp-9:  48px;
+  --sp-10: 64px;  --sp-11: 80px;  --sp-12: 120px;
+
+  /* ---- Radii ---- */
+  --r-sm:    6px;
+  --r-md:    10px;
+  --r-lg:    12px;
+  --r-card:  20px;
+  --r-pill:  999px;
+
+  /* ---- Motion ---- */
+  --ease:        cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --dur-fast:    150ms;
+  --dur-mode:    240ms;
+  --dur-enter:   600ms;
+  --dur-build:   900ms;
+}
+
+/* ============================================================
+ * DARK MODE — default
+ * ============================================================ */
+.mode-dark {
+  /* Surfaces */
+  --canvas:    #0a1628;
+  --surface:   #111f33;
+  --surface-2: #18293f;
+  --surface-3: #1f3250;
+
+  /* Ink */
+  --ink:       #ffffff;
+  --ink-soft:  rgba(240, 246, 255, 0.68);
+  --ink-mute:  rgba(240, 246, 255, 0.38);
+
+  /* Accent — Teal (action, positive, brand) */
+  --accent:        #00c3b4;
+  --accent-ink:    #00302c;
+  --accent-soft:   rgba(0, 195, 180, 0.14);
+  --accent-line:   rgba(0, 195, 180, 0.30);
+
+  /* Accent 2 — Rose (alert, AI signal, the dot) */
+  --accent-2:      #ff4789;
+  --accent-2-ink:  #4a0f26;
+  --accent-2-soft: rgba(255, 71, 137, 0.14);
+  --accent-2-line: rgba(255, 71, 137, 0.34);
+
+  /* Lines */
+  --hairline: rgba(255, 255, 255, 0.08);
+  --divider:  rgba(255, 255, 255, 0.14);
+
+  /* Shadows */
+  --shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.25);
+  --shadow-md: 0 12px 36px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 24px 72px rgba(0, 0, 0, 0.45);
+
+  color-scheme: dark;
+}
+
+/* ============================================================
+ * LIGHT MODE
+ * ============================================================ */
+.mode-light {
+  --canvas:    #e8f1f6;
+  --surface:   #ffffff;
+  --surface-2: #f2f7fb;
+  --surface-3: #dde7ef;
+
+  --ink:       #0c1a2a;
+  --ink-soft:  rgba(12, 26, 42, 0.68);
+  --ink-mute:  rgba(12, 26, 42, 0.40);
+
+  /* Teal shifts deeper for AAA contrast on white */
+  --accent:        #008b82;
+  --accent-ink:    #ffffff;
+  --accent-soft:   rgba(0, 139, 130, 0.12);
+  --accent-line:   rgba(0, 139, 130, 0.28);
+
+  /* Rose shifts deeper too */
+  --accent-2:      #e01766;
+  --accent-2-ink:  #ffffff;
+  --accent-2-soft: rgba(224, 23, 102, 0.10);
+  --accent-2-line: rgba(224, 23, 102, 0.26);
+
+  --hairline: rgba(12, 26, 42, 0.08);
+  --divider:  rgba(12, 26, 42, 0.14);
+
+  --shadow-sm: 0 4px 12px rgba(12, 26, 42, 0.06);
+  --shadow-md: 0 12px 36px rgba(12, 26, 42, 0.10);
+  --shadow-lg: 0 24px 72px rgba(12, 26, 42, 0.14);
+
+  color-scheme: light;
+}

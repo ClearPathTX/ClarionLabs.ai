@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { ClarionMark } from '../components/brand/ClarionMark'
 import {
   Shield,
   Plus,
@@ -3006,8 +3007,8 @@ export const BEN = () => {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-4">
                 <button onClick={() => navigate('/home')} className="relative group">
-                  <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300" />
-                  <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-11 w-11 object-contain" />
+                  <div className="absolute -inset-1 bg-clarion-rose-soft rounded-xl opacity-40 group-hover:opacity-70 blur transition duration-300" />
+                  <span className="relative inline-flex"><ClarionMark size={44} /></span>
                 </button>
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 bg-gradient-to-br from-green-500 to-emerald-600 rounded-lg flex items-center justify-center shadow-lg shadow-emerald-500/20">
@@ -3718,8 +3719,8 @@ export const BEN = () => {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-4">
               <button onClick={() => navigate('/home')} className="relative group">
-                <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300" />
-                <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-11 w-11 object-contain" />
+                <div className="absolute -inset-1 bg-clarion-rose-soft rounded-xl opacity-40 group-hover:opacity-70 blur transition duration-300" />
+                <span className="relative inline-flex"><ClarionMark size={44} /></span>
               </button>
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 bg-gradient-to-br from-green-500 to-emerald-600 rounded-lg flex items-center justify-center shadow-lg shadow-emerald-500/20">
@@ -6332,8 +6333,8 @@ export const BEN = () => {
             <div className="flex items-center justify-between py-3 border-b border-navy-800">
               <div className="flex items-center gap-3">
                 <button onClick={() => navigate('/home')} className="relative group">
-                  <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300" />
-                  <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-10 w-10 object-contain" />
+                  <div className="absolute -inset-1 bg-clarion-rose-soft rounded-xl opacity-40 group-hover:opacity-70 blur transition duration-300" />
+                  <span className="relative inline-flex"><ClarionMark size={40} /></span>
                 </button>
                 <button
                   onClick={() => {

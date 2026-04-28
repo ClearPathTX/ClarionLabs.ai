@@ -1,0 +1,47 @@
+/* ============================================================
+ * ClarionLabs Auth · Animation Keyframes
+ * ------------------------------------------------------------
+ * Keyframes for the briefing card, status indicators, and stage
+ * accents on the auth split-screen. All names are prefixed
+ * `auth-` to avoid collision with anything else mounted on the
+ * page.
+ *
+ * NOTE: the upstream auth.css from the design package also
+ * declared a `:root` and `body` reset; those are intentionally
+ * stripped here because the live app's index.css owns body
+ * styles and doesn't want them overridden.
+ * ============================================================ */
+
+@keyframes auth-pulse {
+  0%, 100% { opacity: 1;   transform: scale(1); }
+  50%      { opacity: 0.45; transform: scale(0.85); }
+}
+@keyframes auth-spark {
+  0%, 100% { opacity: 0.85; }
+  50%      { opacity: 0.35; }
+}
+@keyframes auth-line-draw {
+  0%   { stroke-dashoffset: 320; }
+  45%  { stroke-dashoffset: 0; }
+  92%  { stroke-dashoffset: 0; opacity: 1; }
+  100% { stroke-dashoffset: 0; opacity: 0.85; }
+}
+@keyframes auth-anomaly {
+  0%, 35%, 65%, 100% { transform: scale(1);   opacity: 0.9; }
+  45%, 55%           { transform: scale(1.4); opacity: 1; }
+}
+@keyframes auth-fade-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* Honor reduced motion on the auth surface too. */
+@media (prefers-reduced-motion: reduce) {
+  [style*="auth-pulse"],
+  [style*="auth-spark"],
+  [style*="auth-line-draw"],
+  [style*="auth-anomaly"],
+  [style*="auth-fade-in"] {
+    animation: none !important;
+  }
+}

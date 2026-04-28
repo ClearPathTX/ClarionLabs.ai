@@ -4,10 +4,27 @@ import { cn } from '../../lib/utils'
 interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
   selected?: boolean
   error?: boolean
+  variant?: 'default' | 'clarion'
 }
 
 export const Card = React.forwardRef<HTMLDivElement, CardProps>(
-  ({ className, selected, error, ...props }, ref) => {
+  ({ className, selected, error, variant = 'default', ...props }, ref) => {
+    if (variant === 'clarion') {
+      return (
+        <div
+          ref={ref}
+          className={cn(
+            'bg-clarion-surface border border-clarion-hairline rounded-r-card p-6 transition-all duration-150',
+            'shadow-[var(--shadow-md)] hover:shadow-[var(--shadow-lg)] hover:-translate-y-0.5 hover:border-clarion-teal-line',
+            selected && 'border-clarion-teal',
+            error && 'border-clarion-rose',
+            className
+          )}
+          {...props}
+        />
+      )
+    }
+
     return (
       <div
         ref={ref}

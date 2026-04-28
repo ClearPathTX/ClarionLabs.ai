@@ -1,4 +1,5 @@
 import { useLocation, useNavigate } from 'react-router-dom'
+import { ClarionMark } from '../brand/ClarionMark'
 
 interface HomeLogoProps {
   size?: 'sm' | 'md'
@@ -6,14 +7,14 @@ interface HomeLogoProps {
 }
 
 /**
- * Standardized Clarion/ClearPath logo that navigates back to the home hub.
+ * Standardized ClarionLabs mark that navigates back to the home hub.
  * Uses /saas/dashboard on SaaS routes, /home on internal routes.
  */
 export function HomeLogo({ size = 'sm', className = '' }: HomeLogoProps) {
   const navigate = useNavigate()
   const location = useLocation()
   const homePath = location.pathname.startsWith('/saas/') ? '/saas/dashboard' : '/home'
-  const dim = size === 'sm' ? 'h-9 w-9' : 'h-11 w-11'
+  const dim = size === 'sm' ? 36 : 44
 
   return (
     <button
@@ -23,12 +24,10 @@ export function HomeLogo({ size = 'sm', className = '' }: HomeLogoProps) {
       title="Home"
       type="button"
     >
-      <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300" />
-      <img
-        src="/clearpath-logo.png"
-        alt="ClearPath"
-        className={`relative ${dim} object-contain`}
-      />
+      <div className="absolute -inset-1 bg-clarion-rose-soft rounded-xl opacity-40 group-hover:opacity-70 blur transition duration-300" />
+      <span className="relative inline-flex">
+        <ClarionMark size={dim} />
+      </span>
     </button>
   )
 }
