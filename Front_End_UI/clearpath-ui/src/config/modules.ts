@@ -2,7 +2,6 @@ import type { LucideIcon } from 'lucide-react'
 import {
   Database,
   BarChart3,
-  MessageSquare,
   FileText,
   Megaphone,
   Users,
@@ -40,37 +39,16 @@ export interface ModuleCategory {
   modules: Module[]
 }
 
-export type ModuleCategoryKey = 'ai' | 'analytics' | 'content' | 'productivity'
+export type ModuleCategoryKey = 'analytics' | 'content' | 'productivity'
 
 export const moduleCategories: Record<ModuleCategoryKey, ModuleCategory> = {
-  ai: {
-    label: 'AI Intelligence',
-    color: 'cyan',
-    modules: [
-      {
-        id: 'analyst',
-        title: 'Clarion',
-        description: 'Conversational AI for instant insights',
-        icon: MessageSquare,
-        path: '/analyst',
-        gradient: 'from-cyan-500 to-blue-600',
-        requiresAdmin: true,
-      },
-    ],
-  },
+  // NOTE: AI Intelligence section removed from the dashboard surface — Clarion
+  // is accessed via the hero AI asker and the brand mark in the header. The
+  // /analyst route still exists for direct navigation.
   analytics: {
     label: 'Analytics & Data',
     color: 'green',
     modules: [
-      {
-        id: 'dashboard',
-        title: 'Google Analytics',
-        description: 'Real-time KPIs & metrics',
-        icon: BarChart3,
-        path: '/dashboard',
-        gradient: 'from-emerald-500 to-teal-600',
-        requiresAdmin: false,
-      },
       {
         id: 'crm',
         title: 'CRM',
@@ -100,6 +78,15 @@ export const moduleCategories: Record<ModuleCategoryKey, ModuleCategory> = {
         requiresAdmin: true,
       },
       {
+        id: 'googleads',
+        title: 'Google Ads',
+        description: 'Search + PMax performance',
+        icon: Megaphone,
+        path: '/googleads',
+        gradient: 'from-orange-500 to-amber-500',
+        requiresAdmin: true,
+      },
+      {
         id: 'ctm-dashboard',
         title: 'CTM Dashboard',
         description: 'Call tracking metrics & analytics',
@@ -116,34 +103,6 @@ export const moduleCategories: Record<ModuleCategoryKey, ModuleCategory> = {
         path: '/synth-report',
         gradient: 'from-violet-500 to-purple-700',
         requiresAdmin: false,
-      },
-      {
-        id: 'ben',
-        title: 'B.E.N.',
-        description: 'Benefits Eligibility Navigator',
-        icon: Shield,
-        path: '/ben',
-        gradient: 'from-green-500 to-emerald-600',
-        requiresAdmin: false,
-        repAccessible: true,
-      },
-      {
-        id: 'activity',
-        title: 'Activity',
-        description: 'User activity & security',
-        icon: Activity,
-        path: '/activity',
-        gradient: 'from-indigo-500 to-purple-600',
-        requiresAdmin: true,
-      },
-      {
-        id: 'rep-monitor',
-        title: 'Rep Monitor',
-        description: 'Real-time dialer statistics',
-        icon: Phone,
-        path: '/rep-monitor',
-        gradient: 'from-yellow-500 to-orange-600',
-        requiresAdmin: true,
       },
       {
         id: 'sync-monitor',
@@ -170,15 +129,6 @@ export const moduleCategories: Record<ModuleCategoryKey, ModuleCategory> = {
         requiresAdmin: true,
       },
       {
-        id: 'googleads',
-        title: 'Google Ads',
-        description: 'Sitelinks generator',
-        icon: Megaphone,
-        path: '/googleads',
-        gradient: 'from-orange-500 to-amber-500',
-        requiresAdmin: true,
-      },
-      {
         id: 'prospector',
         title: 'Prospector',
         description: 'Find business leads',
@@ -202,6 +152,16 @@ export const moduleCategories: Record<ModuleCategoryKey, ModuleCategory> = {
     label: 'Productivity',
     color: 'amber',
     modules: [
+      {
+        id: 'ben',
+        title: 'B.E.N.',
+        description: 'Benefits Eligibility Navigator',
+        icon: Shield,
+        path: '/ben',
+        gradient: 'from-green-500 to-emerald-600',
+        requiresAdmin: false,
+        repAccessible: true,
+      },
       {
         id: 'tasks',
         title: 'Tasks',
@@ -271,6 +231,24 @@ export const moduleCategories: Record<ModuleCategoryKey, ModuleCategory> = {
         requiresAdmin: false,
         repAccessible: true,
       },
+      {
+        id: 'rep-monitor',
+        title: 'Rep Monitor',
+        description: 'Real-time dialer statistics',
+        icon: Phone,
+        path: '/rep-monitor',
+        gradient: 'from-yellow-500 to-orange-600',
+        requiresAdmin: true,
+      },
+      {
+        id: 'activity',
+        title: 'Activity',
+        description: 'User activity & security',
+        icon: Activity,
+        path: '/activity',
+        gradient: 'from-indigo-500 to-purple-600',
+        requiresAdmin: true,
+      },
     ],
   },
 }
@@ -321,20 +299,9 @@ export function findModuleByPath(pathname: string): Module | undefined {
 }
 
 export const saasModuleCategories: Record<string, ModuleCategory> = {
-  ai: {
-    label: 'AI Intelligence',
-    color: 'cyan',
-    modules: [
-      {
-        id: 'saas-analyst',
-        title: 'Clarion',
-        description: 'Conversational AI for instant insights',
-        icon: MessageSquare,
-        path: '/saas/analyst',
-        gradient: 'from-cyan-500 to-blue-600',
-      },
-    ],
-  },
+  // NOTE: AI Intelligence section removed — Clarion is accessed via the
+  // hero AI asker and the brand mark in the header. /saas/analyst still
+  // routes correctly for direct navigation.
   analytics: {
     label: 'Analytics & Data',
     color: 'green',

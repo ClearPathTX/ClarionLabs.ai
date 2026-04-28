@@ -11,13 +11,14 @@ const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [theme, setTheme] = useState<Theme>(() => {
-    // Light mode is intentionally disabled until the rest of the app is
-    // themed for it (only ~2 of 266 files use Tailwind `dark:` pairing — the
-    // other ~127 hardcode navy-* colors). Force dark and overwrite any
-    // 'light' value that earlier builds may have persisted, so users who
-    // toggled light mode aren't stranded after the rollback.
+    // Light mode is unlocked for the Mission Control dashboard surface only.
+    // Inner pages still hardcode navy-* in ~127 files — see Epic 12 ticket
+    // for the broader light-mode audit. The toggle persists per-user in
+    // localStorage and defaults to dark for first-time visits so the demo
+    // looks right out of the box.
     if (typeof localStorage !== 'undefined') {
-      localStorage.setItem('theme', 'dark');
+      const stored = localStorage.getItem('theme');
+      if (stored === 'light' || stored === 'dark') return stored;
     }
     return 'dark';
   });
