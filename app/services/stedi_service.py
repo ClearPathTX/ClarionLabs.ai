@@ -1213,8 +1213,28 @@ class StediService:
         benefits = response.get("benefitsInformation", [])
         payer_notes_list = []
 
+        # Pre-scan for explicit OON entries so the net="W" mirror logic knows
+        # when to defer. See _process_benefit's code-"C"/"G" branches.
+        has_explicit_oon_deductible = any(
+            b.get("code") == "C" and b.get("inPlanNetworkIndicatorCode") == "N"
+            for b in benefits
+        )
+        has_explicit_oon_oop = any(
+            b.get("code") == "G" and b.get("inPlanNetworkIndicatorCode") == "N"
+            for b in benefits
+        )
+        has_explicit_oon_limits = any(
+            b.get("code") == "F" and b.get("inPlanNetworkIndicatorCode") == "N"
+            for b in benefits
+        )
+
         for benefit in benefits:
-            self._process_benefit(benefit, parsed, payer_notes_list)
+            self._process_benefit(
+                benefit, parsed, payer_notes_list,
+                has_explicit_oon_deductible=has_explicit_oon_deductible,
+                has_explicit_oon_oop=has_explicit_oon_oop,
+                has_explicit_oon_limits=has_explicit_oon_limits,
+            )
 
         # Combine payer notes
         if payer_notes_list:
@@ -1271,9 +1291,20 @@ class StediService:
         self,
         benefit: Dict[str, Any],
         parsed: Dict[str, Any],
-        payer_notes: List[str]
+        payer_notes: List[str],
+        has_explicit_oon_deductible: bool = True,
+        has_explicit_oon_oop: bool = True,
+        has_explicit_oon_limits: bool = True,
     ):
-        """Process a single benefit entry and update parsed dict"""
+        """Process a single benefit entry and update parsed dict.
+
+        has_explicit_oon_deductible / has_explicit_oon_oop / has_explicit_oon_limits:
+        whether the response contains any net="N" code-C / code-G / code-F entries.
+        When False, the corresponding "W" entries are mirrored into the OON summary
+        columns (Aetna POS II pattern — "W" means "applies to both networks").
+        Defaults to True (safe — skip mirror) for back-compat with callers that
+        don't pre-scan the response.
+        """
         code = benefit.get("code")
         name = benefit.get("name", "")
 
@@ -1300,6 +1331,11 @@ class StediService:
         network = benefit.get("inPlanNetworkIndicatorCode", "")
         is_in_network = network in ["Y", "W", ""]  # Y=Yes, W=Not applicable, empty=assume in-network
         is_out_of_network = network == "N"
+        # "W" (EDI "Not Applicable") is commonly used by POS-style payers (Aetna POS II etc.)
+        # to signal "value applies to both INN and OON." Used in code-C/G branches below to
+        # mirror the INN value into OON columns when the response has no explicit net="N"
+        # counterpart (ClickUp 86e12qtd8).
+        is_network_agnostic = network == "W"
 
         # Get time qualifier
         time_code = benefit.get("timeQualifierCode", "")
@@ -1482,6 +1518,31 @@ class StediService:
                     elif not parsed["fam_deductible_oon_total"]:
                         parsed["fam_deductible_oon_total"] = amount
 
+            # net="W" mirror: Aetna POS II and similar use "W" for deductibles that
+            # apply to both networks. INN already populated above; also mirror to OON
+            # columns (ClickUp 86e12qtd8). Skipped entirely if the response contains
+            # explicit net="N" code-C entries — those represent a plan with
+            # differentiated OON deductible, and we let them win.
+            if is_network_agnostic and not is_pharmacy and not has_explicit_oon_deductible:
+                if is_individual:
+                    if is_remaining and not parsed["ind_deductible_oon_remaining"]:
+                        parsed["ind_deductible_oon_remaining"] = amount
+                    elif is_year_to_date and not parsed["ind_deductible_oon_met"]:
+                        parsed["ind_deductible_oon_met"] = amount
+                    elif is_calendar_year and not parsed["ind_deductible_oon_total"]:
+                        parsed["ind_deductible_oon_total"] = amount
+                    elif amount and not parsed["ind_deductible_oon_total"]:
+                        parsed["ind_deductible_oon_total"] = amount
+                elif is_family:
+                    if is_remaining and not parsed["fam_deductible_oon_remaining"]:
+                        parsed["fam_deductible_oon_remaining"] = amount
+                    elif is_year_to_date and not parsed["fam_deductible_oon_met"]:
+                        parsed["fam_deductible_oon_met"] = amount
+                    elif is_calendar_year and not parsed["fam_deductible_oon_total"]:
+                        parsed["fam_deductible_oon_total"] = amount
+                    elif amount and not parsed["fam_deductible_oon_total"]:
+                        parsed["fam_deductible_oon_total"] = amount
+
         elif code == "G":  # Out of Pocket (Stop Loss)
             if is_lifetime and amount:
                 if is_remaining:
@@ -1525,6 +1586,29 @@ class StediService:
                     elif is_calendar_year:
                         parsed["fam_oop_oon_max"] = amount
                     elif not parsed["fam_oop_oon_max"]:
+                        parsed["fam_oop_oon_max"] = amount
+
+            # net="W" mirror for OOP max — same rationale as deductible above.
+            # Skipped for lifetime max (handled at the top of this branch with no
+            # network scoping) and when the response has explicit net="N" entries.
+            if is_network_agnostic and not is_lifetime and not has_explicit_oon_oop:
+                if is_individual:
+                    if is_remaining and not parsed["ind_oop_oon_remaining"]:
+                        parsed["ind_oop_oon_remaining"] = amount
+                    elif is_year_to_date and not parsed["ind_oop_oon_met"]:
+                        parsed["ind_oop_oon_met"] = amount
+                    elif is_calendar_year and not parsed["ind_oop_oon_max"]:
+                        parsed["ind_oop_oon_max"] = amount
+                    elif amount and not parsed["ind_oop_oon_max"]:
+                        parsed["ind_oop_oon_max"] = amount
+                elif is_family:
+                    if is_remaining and not parsed["fam_oop_oon_remaining"]:
+                        parsed["fam_oop_oon_remaining"] = amount
+                    elif is_year_to_date and not parsed["fam_oop_oon_met"]:
+                        parsed["fam_oop_oon_met"] = amount
+                    elif is_calendar_year and not parsed["fam_oop_oon_max"]:
+                        parsed["fam_oop_oon_max"] = amount
+                    elif amount and not parsed["fam_oop_oon_max"]:
                         parsed["fam_oop_oon_max"] = amount
 
         elif code == "B":  # Co-Payment
@@ -1678,6 +1762,29 @@ class StediService:
                                 parsed["sa_inpatient_days_oon_remaining"] = quantity
                             else:
                                 parsed["sa_inpatient_days_oon_allowed"] = quantity
+
+            # net="W" mirror for MH/SA day/visit limits — same rationale as the
+            # deductible and OOP blocks above. Only applies when quantity is set
+            # (this is the days/visits path, not the dollar-based annual max path
+            # which is already non-network-scoped).
+            if is_network_agnostic and quantity and not has_explicit_oon_limits:
+                if is_mh:
+                    if qualifier in ["DY", "DA"]:
+                        if is_remaining and not parsed["mh_inpatient_days_oon_remaining"]:
+                            parsed["mh_inpatient_days_oon_remaining"] = quantity
+                        elif not parsed["mh_inpatient_days_oon_allowed"]:
+                            parsed["mh_inpatient_days_oon_allowed"] = quantity
+                    elif qualifier == "VS":
+                        if is_remaining and not parsed["mh_outpatient_visits_oon_remaining"]:
+                            parsed["mh_outpatient_visits_oon_remaining"] = quantity
+                        elif not parsed["mh_outpatient_visits_oon_allowed"]:
+                            parsed["mh_outpatient_visits_oon_allowed"] = quantity
+                elif is_sa:
+                    if qualifier in ["DY", "DA"]:
+                        if is_remaining and not parsed["sa_inpatient_days_oon_remaining"]:
+                            parsed["sa_inpatient_days_oon_remaining"] = quantity
+                        elif not parsed["sa_inpatient_days_oon_allowed"]:
+                            parsed["sa_inpatient_days_oon_allowed"] = quantity
 
         elif code == "L":  # Primary Care Provider — referral required
             parsed["referral_required"] = True
