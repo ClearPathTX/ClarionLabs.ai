@@ -1,15 +1,15 @@
 """Add placement and primary_text columns to generated_media.
 
-Revision ID: 132_placement_primary_text
-Revises: 131_meta_lead_forms
+Revision ID: 134_placement_primary_text
+Revises: 133_reclassify_dialer_outcomes
 Create Date: 2026-04-23
 """
 
 from alembic import op
 import sqlalchemy as sa
 
-revision = "132_placement_primary_text"
-down_revision = "132_ctm_form_reactors"
+revision = "134_placement_primary_text"
+down_revision = "133_reclassify_dialer_outcomes"
 branch_labels = None
 depends_on = None
 

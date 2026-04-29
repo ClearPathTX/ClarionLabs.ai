@@ -7,6 +7,7 @@ import {
   CreditCard, Loader2, ExternalLink, Globe, BellRing, Palette, CheckCircle2,
   AlertTriangle,
   ArrowRightLeft,
+  UserCog,
 } from 'lucide-react'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts'
 import { Button } from '../../components/ui/Button'
@@ -15,6 +16,7 @@ import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '.
 import { SaaSProfileButton } from '../../components/saas/SaaSProfileButton'
 import { ContactSupportModal } from '../../components/saas/ContactSupportModal'
 import { TeamPanel } from './SaaSTeamManagement'
+import { UserGroupsPanel, MyGroupsPanel } from './SaaSUserGroups'
 import { ConnectionsPanel } from './SaaSConnections'
 import { SalesforceMappingPanel } from './SalesforceMappingWizard'
 import { saasApi } from '../../services/saasApi'
@@ -23,12 +25,17 @@ import notificationApi, { type EmailPreference, type CampaignAlert, type Campaig
 import * as tokenUsageApi from '../../services/tokenUsageApi'
 import type { TokenUsageSummary, EndpointUsage, DailyUsage } from '../../services/tokenUsageApi'
 import { API_URL } from '../../config'
+import { DataExportButton } from '../../components/settings/DataExportButton'
+import { TimezoneSelect } from '../../components/settings/TimezoneSelect'
+import { EmailVerificationBanner } from '../../components/EmailVerificationBanner'
+import { TIMEZONES, DEFAULT_TIMEZONE } from '../../constants/timezones'
+import { usePreferences } from '../../hooks/usePreferences'
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-type TabType = 'account' | 'facility' | 'connections' | 'mappings' | 'preferences' | 'usage' | 'team' | 'billing' | 'organization'
+type TabType = 'account' | 'facility' | 'connections' | 'mappings' | 'preferences' | 'usage' | 'team' | 'user-groups' | 'billing' | 'organization'
 
 interface FacilitySettings {
   facility_name: string | null
@@ -88,16 +95,6 @@ const SERVICE_OPTIONS = [
   { code: '84', label: 'Rehabilitation', category: 'General' },
 ]
 
-const TIMEZONES = [
-  { value: 'America/New_York', label: 'Eastern (ET)' },
-  { value: 'America/Chicago', label: 'Central (CT)' },
-  { value: 'America/Denver', label: 'Mountain (MT)' },
-  { value: 'America/Los_Angeles', label: 'Pacific (PT)' },
-  { value: 'America/Anchorage', label: 'Alaska (AKT)' },
-  { value: 'Pacific/Honolulu', label: 'Hawaii (HST)' },
-  { value: 'UTC', label: 'UTC' },
-]
-
 const PLAN_FEATURES = [
   'Unlimited ad accounts', 'Unlimited facilities', 'Unlimited team members',
   'All platform connections', 'Clarion AI Analyst', 'CRM & Auto Dialer',
@@ -119,12 +116,12 @@ export const SaaSUnifiedSettings = () => {
 
   const ALL_TABS: { id: TabType; label: string; icon: React.ComponentType<{ className?: string }>; adminOnly?: boolean; hideForViewer?: boolean }[] = [
     { id: 'account', label: 'Account', icon: User },
-    { id: 'facility', label: 'Facility / B.E.N.', icon: Building2, hideForViewer: true },
     { id: 'connections', label: 'Connections', icon: Link2, hideForViewer: true },
     { id: 'mappings', label: 'Salesforce Mapping', icon: ArrowRightLeft, hideForViewer: true },
     { id: 'preferences', label: 'Preferences', icon: Database, hideForViewer: true },
     { id: 'usage', label: 'Usage', icon: Coins, hideForViewer: true },
     { id: 'team', label: 'Team', icon: Users, adminOnly: true },
+    { id: 'user-groups', label: 'User Groups', icon: UserCog },
     { id: 'billing', label: 'Billing', icon: CreditCard, adminOnly: true },
     { id: 'organization', label: 'Organization', icon: SettingsIcon, adminOnly: true },
   ]
@@ -149,15 +146,15 @@ export const SaaSUnifiedSettings = () => {
   const [firstName, setFirstName] = useState('')
   const [lastName, setLastName] = useState('')
   const [email, setEmail] = useState('')
+  const [isEmailVerified, setIsEmailVerified] = useState<boolean | undefined>(undefined)
+  const [userTimezone, setUserTimezone] = useState<string>(DEFAULT_TIMEZONE)
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [isLoading, setIsLoading] = useState(false)
 
-  // ── Preferences State ──
-  const [defaultDateRange, setDefaultDateRange] = useState(localStorage.getItem('defaultDateRange') || '30')
-  const [autoRefresh, setAutoRefresh] = useState(localStorage.getItem('autoRefresh') === 'true')
-  const [exportFormat, setExportFormat] = useState(localStorage.getItem('exportFormat') || 'csv')
+  // ── Preferences State — server-synced via usePreferences (Phase 2) ──
+  const { prefs: userPrefs, update: updatePrefs } = usePreferences()
 
   // ── Email Management State ──
   const [emailPreferences, setEmailPreferences] = useState<EmailPreference[]>([])
@@ -220,6 +217,8 @@ export const SaaSUnifiedSettings = () => {
       setLastName(profile.last_name || '')
       setEmail(profile.email || '')
       setUserRole(profile.role || null)
+      setIsEmailVerified(profile.is_email_verified)
+      setUserTimezone(profile.timezone || DEFAULT_TIMEZONE)
     })
   }, [])
 
@@ -472,13 +471,7 @@ export const SaaSUnifiedSettings = () => {
     finally { setIsLoading(false) }
   }
 
-  const handleSavePreferences = () => {
-    clearMessages()
-    localStorage.setItem('defaultDateRange', defaultDateRange)
-    localStorage.setItem('autoRefresh', String(autoRefresh))
-    localStorage.setItem('exportFormat', exportFormat)
-    setSuccessMessage('Preferences saved successfully!'); setTimeout(() => setSuccessMessage(null), 3000)
-  }
+  // Preferences auto-save via usePreferences.update() — no separate handler needed.
 
   // ===========================================================================
   // Admin: Billing
@@ -640,6 +633,9 @@ export const SaaSUnifiedSettings = () => {
             {/* ═══════════════ Account ═══════════════ */}
             {activeTab === 'account' && (
               <>
+                {isEmailVerified === false && (
+                  <EmailVerificationBanner email={email} isVerified={isEmailVerified} />
+                )}
                 <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
                   <div className="flex items-center gap-3 mb-5">
                     <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20">
@@ -654,8 +650,15 @@ export const SaaSUnifiedSettings = () => {
                     </div>
                     <Input label="Email" type="email" value={email} disabled placeholder="your@email.com" />
                     <p className="text-xs text-gray-500">Email changes require contacting support</p>
+                    <TimezoneSelect
+                      authMode="saas"
+                      initialTimezone={userTimezone}
+                      onChange={setUserTimezone}
+                    />
                   </div>
                 </div>
+
+                <DataExportButton authMode="saas" />
 
                 <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
                   <div className="flex items-center gap-3 mb-5">
@@ -884,7 +887,10 @@ export const SaaSUnifiedSettings = () => {
                   <div className="space-y-6">
                     <div>
                       <label className="block text-sm font-medium text-gray-300 mb-2">Default Date Range</label>
-                      <Select value={defaultDateRange} onValueChange={setDefaultDateRange}>
+                      <Select
+                        value={userPrefs?.default_date_range ?? '30'}
+                        onValueChange={(v) => updatePrefs({ default_date_range: v })}
+                      >
                         <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
                           <SelectValue placeholder="Select date range" />
                         </SelectTrigger>
@@ -898,7 +904,10 @@ export const SaaSUnifiedSettings = () => {
                     </div>
                     <div>
                       <label className="block text-sm font-medium text-gray-300 mb-2">Export Format</label>
-                      <Select value={exportFormat} onValueChange={setExportFormat}>
+                      <Select
+                        value={userPrefs?.export_format ?? 'csv'}
+                        onValueChange={(v) => updatePrefs({ export_format: v })}
+                      >
                         <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
                           <SelectValue placeholder="Select format" />
                         </SelectTrigger>
@@ -909,20 +918,49 @@ export const SaaSUnifiedSettings = () => {
                         </SelectContent>
                       </Select>
                     </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-300 mb-2">Language</label>
+                      <Select value={userPrefs?.locale ?? 'en-US'} disabled>
+                        <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="en-US">English (United States)</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <p className="text-xs text-gray-500 mt-2">More languages coming soon.</p>
+                    </div>
                     <div className="flex items-center justify-between p-4 bg-white/5 rounded-2xl">
                       <div>
                         <div className="text-sm font-medium text-white">Auto-refresh Data</div>
                         <div className="text-xs text-gray-400">Automatically refresh dashboard data every 5 minutes</div>
                       </div>
                       <label className="relative inline-flex items-center cursor-pointer">
-                        <input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} className="sr-only peer" />
+                        <input
+                          type="checkbox"
+                          checked={userPrefs?.auto_refresh ?? false}
+                          onChange={(e) => updatePrefs({ auto_refresh: e.target.checked })}
+                          className="sr-only peer"
+                        />
                         <div className="w-11 h-6 bg-gray-700 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-primary-500 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-500"></div>
                       </label>
                     </div>
-                    <Button onClick={handleSavePreferences} className="w-full sm:w-auto">
-                      <Save className="w-4 h-4 mr-2" />
-                      Save Preferences
-                    </Button>
+                    <div className="flex items-center justify-between p-4 bg-white/5 rounded-2xl">
+                      <div>
+                        <div className="text-sm font-medium text-white">Reduce motion</div>
+                        <div className="text-xs text-gray-400">Minimize animations and transitions app-wide</div>
+                      </div>
+                      <label className="relative inline-flex items-center cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={userPrefs?.reduced_motion ?? false}
+                          onChange={(e) => updatePrefs({ reduced_motion: e.target.checked })}
+                          className="sr-only peer"
+                        />
+                        <div className="w-11 h-6 bg-gray-700 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-primary-500 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-500"></div>
+                      </label>
+                    </div>
+                    <p className="text-xs text-gray-500">Preferences save automatically and follow you to other devices.</p>
                   </div>
                 </div>
 
@@ -1237,6 +1275,10 @@ export const SaaSUnifiedSettings = () => {
 
             {/* ═══════════════ Team (Admin Only) ═══════════════ */}
             {activeTab === 'team' && isAdmin && <TeamPanel />}
+
+            {/* ═══════════════ User Groups ═══════════════ */}
+            {/* Admins get the management panel; everyone else gets a read-only view */}
+            {activeTab === 'user-groups' && (isAdmin ? <UserGroupsPanel /> : <MyGroupsPanel />)}
 
             {/* ═══════════════ Billing (Admin Only) ═══════════════ */}
             {activeTab === 'billing' && isAdmin && overview && (

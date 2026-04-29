@@ -122,6 +122,19 @@ interface EligibilityCheck {
   status: string
   is_active?: boolean
   coverage_status?: string
+  // Plan-status matcher outputs (ClickUp 86e12jq67). matched_plan_status is one of
+  // "Active" | "Inactive" | "Mixed" | "Unknown" (null for legacy rows). When the
+  // entered policy can't be reliably matched to a specific planStatus entry and
+  // the 271 returned disagreeing statuses, this is "Mixed" and other_active_plans
+  // surfaces any Active plans the member has on file for agent follow-up.
+  matched_plan_status?: string | null
+  matched_plan_details?: string | null
+  other_active_plans?: Array<{
+    plan_details?: string | null
+    status?: string | null
+    status_code?: string | null
+    service_type_codes?: string[] | null
+  }> | null
   plan_name?: string
   plan_type?: string
   plan_begin_date?: string
@@ -488,6 +501,62 @@ const CHART_COLORS = [
   '#f59e0b', // amber-500
   '#10b981', // emerald-500
 ]
+
+// Behavioral-health STC codes a response may use for services a BH facility bills.
+// AI/AJ/AK = SA; MH/A4-A8/BH/BJ = mental health; 82/83 = psychiatric facility types.
+const BEHAVIORAL_HEALTH_STCS = new Set([
+  'AI', 'AJ', 'AK', 'MH', 'A4', 'A5', 'A6', 'A7', 'A8', 'BH', 'BJ', '82', '83',
+])
+
+// Filter benefits relevant to a behavioral-health facility. When the check ran with
+// explicit service_codes_used, match on those; otherwise fall back to keyword + STC
+// allowlist. Keep Summary and VOB Details tabs in sync — a BCBS BlueCard-routed
+// response often returns OON benefits tagged only under MH/ER/generic STCs (no
+// "substance" text anywhere), and a narrower filter hides them entirely.
+export const filterBehavioralHealthBenefits = (
+  benefits: Benefit[] | undefined,
+  serviceCodesUsed: string[],
+): Benefit[] => {
+  if (!benefits) return []
+  if (serviceCodesUsed.length > 0) {
+    return benefits.filter(b =>
+      b.service_type_codes?.some(code => serviceCodesUsed.includes(code))
+    )
+  }
+  return benefits.filter(b =>
+    b.service_types?.some((st: string) =>
+      st?.toLowerCase().includes('substance') ||
+      st?.toLowerCase().includes('rehab') ||
+      st?.toLowerCase().includes('residential') ||
+      st?.toLowerCase().includes('detox') ||
+      st?.toLowerCase().includes('mental health') ||
+      st?.toLowerCase().includes('psychiatric')
+    ) ||
+    b.name?.toLowerCase().includes('substance') ||
+    b.name?.toLowerCase().includes('rehab') ||
+    b.name?.toLowerCase().includes('residential') ||
+    b.name?.toLowerCase().includes('detox') ||
+    b.name?.toLowerCase().includes('mental') ||
+    b.name?.toLowerCase().includes('psychiatric') ||
+    b.service_type_codes?.some(code => BEHAVIORAL_HEALTH_STCS.has(code))
+  )
+}
+
+// Tri-state coverage status for the UI. ClickUp 86e12jq67: when the 271 returns
+// multiple planStatus entries and we can't pin the entered policy to a specific
+// one, coverage_status carries "Mixed — please verify manually" and the UI
+// should render amber rather than binary green/red. coverage_status is the source
+// of truth for Mixed/Unknown; is_active falls back to Active/Inactive otherwise.
+export const getCoverageStatusUI = (
+  check: { is_active?: boolean | null; coverage_status?: string | null },
+): { label: string; textColor: string } => {
+  const cs = (check.coverage_status || '').toLowerCase()
+  if (cs.startsWith('mixed')) return { label: 'MIXED', textColor: 'text-amber-400' }
+  if (cs === 'unknown') return { label: 'UNKNOWN', textColor: 'text-amber-400' }
+  return check.is_active
+    ? { label: 'ACTIVE', textColor: 'text-emerald-400' }
+    : { label: 'INACTIVE', textColor: 'text-red-400' }
+}
 
 // Parse user-entered DOB in a variety of formats → ISO YYYY-MM-DD.
 // Accepts: MM/DD/YYYY, M/D/YYYY, MM-DD-YYYY, MM/DD/YY, YYYY-MM-DD, YYYYMMDD.
@@ -4199,34 +4268,8 @@ export const BEN = () => {
   const renderYourCoverageTab = () => {
     if (!currentCheck) return null
 
-    // Get service codes that were used in this eligibility check
     const serviceCodesUsed = currentCheck.service_codes_used || []
-
-    // Filter benefits related to the services that were checked
-    // If service_codes_used is available, filter by those codes
-    // Otherwise fall back to substance abuse / rehab services
-    const rehabBenefits = currentCheck.benefits?.filter(b => {
-      // If we have service codes used, filter by those
-      if (serviceCodesUsed.length > 0) {
-        return b.service_type_codes?.some(code => serviceCodesUsed.includes(code))
-      }
-      // Fallback: filter by text matching for substance abuse/rehab
-      return b.service_types?.some((st: string) =>
-        st?.toLowerCase().includes('substance') ||
-        st?.toLowerCase().includes('rehab') ||
-        st?.toLowerCase().includes('residential') ||
-        st?.toLowerCase().includes('detox') ||
-        st?.toLowerCase().includes('mental health') ||
-        st?.toLowerCase().includes('psychiatric')
-      ) ||
-      b.name?.toLowerCase().includes('substance') ||
-      b.name?.toLowerCase().includes('rehab') ||
-      b.name?.toLowerCase().includes('residential') ||
-      b.name?.toLowerCase().includes('detox') ||
-      b.name?.toLowerCase().includes('mental') ||
-      b.name?.toLowerCase().includes('psychiatric') ||
-      b.service_type_codes?.some(code => ['AI', 'AJ', 'AK', 'MH', 'A4', 'A5', 'A6', 'A7', 'A8', 'BH', 'BJ', '82', '83'].includes(code))
-    }) || []
+    const rehabBenefits = filterBehavioralHealthBenefits(currentCheck.benefits, serviceCodesUsed)
 
     const inNetworkRehabBenefits = rehabBenefits.filter(b => b.is_in_network === true)
 
@@ -4303,9 +4346,10 @@ export const BEN = () => {
               </p>
             </div>
             <div className="text-right">
-              <div className={`text-3xl font-bold ${currentCheck.is_active ? 'text-emerald-400' : 'text-red-400'}`}>
-                {currentCheck.is_active ? 'ACTIVE' : 'INACTIVE'}
-              </div>
+              {(() => {
+                const { label, textColor } = getCoverageStatusUI(currentCheck)
+                return <div className={`text-3xl font-bold ${textColor}`}>{label}</div>
+              })()}
               <div className="text-sm text-gray-400">Coverage Status</div>
             </div>
           </div>
@@ -4334,6 +4378,32 @@ export const BEN = () => {
                 <strong>Verified for your facility</strong> - This check used your NPI ({currentCheck.provider_npi_used})
                 {currentCheck.provider_name_used && ` for ${currentCheck.provider_name_used}`}
               </p>
+            </div>
+          </div>
+        )}
+
+        {/* Other Active Coverage on File (ClickUp 86e12jq67) — surfaces Active
+            planStatus[] entries from the 271 that weren't the entered plan, so an
+            agent can follow up with the patient about potential alternative
+            coverage. Renders only when the matcher found other actives. */}
+        {currentCheck.other_active_plans && currentCheck.other_active_plans.length > 0 && (
+          <div className="p-4 bg-emerald-500/10 border border-emerald-500/30 rounded-xl flex items-start gap-3">
+            <Info className="w-5 h-5 text-emerald-400 flex-shrink-0 mt-0.5" />
+            <div className="flex-1">
+              <p className="font-medium text-emerald-400">Other Active Coverage on File</p>
+              <p className="text-sm text-gray-400 mt-1">
+                The payer returned additional active plans for this member that were not the plan entered for this check. Contact the patient about potentially using these for treatment.
+              </p>
+              <ul className="mt-2 space-y-1">
+                {currentCheck.other_active_plans.map((plan, idx) => (
+                  <li key={idx} className="text-sm text-white">
+                    <span className="font-medium">{plan.plan_details || 'Unnamed plan'}</span>
+                    {plan.status && (
+                      <span className="text-gray-400"> — {plan.status}</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
             </div>
           </div>
         )}
@@ -4752,25 +4822,19 @@ export const BEN = () => {
   const renderVOBDetailsTab = () => {
     if (!currentCheck) return null
 
-    // Determine facility network status from benefits
-    const substanceAbuseBenefits = currentCheck.benefits?.filter(b =>
-      b.service_types?.some((st: string) =>
-        st?.toLowerCase().includes('substance') ||
-        st?.toLowerCase().includes('rehab') ||
-        st?.toLowerCase().includes('residential')
-      ) ||
-      b.name?.toLowerCase().includes('substance') ||
-      b.name?.toLowerCase().includes('rehab')
-    ) || []
+    // Determine facility network status from benefits. Use the same filter as the
+    // Summary tab so a BCBS BlueCard response with MH-tagged OON benefits is counted.
+    const behavioralHealthBenefits = filterBehavioralHealthBenefits(
+      currentCheck.benefits,
+      currentCheck.service_codes_used || [],
+    )
 
-    const inNetworkBenefits = substanceAbuseBenefits.filter(b => b.is_in_network === true)
-    const outOfNetworkBenefits = substanceAbuseBenefits.filter(b => b.is_in_network === false)
+    const inNetworkBenefits = behavioralHealthBenefits.filter(b => b.is_in_network === true)
+    const outOfNetworkBenefits = behavioralHealthBenefits.filter(b => b.is_in_network === false)
 
-    // Determine overall network status
-    // If there are in-network substance abuse benefits, facility is likely in-network
     const hasInNetworkCoverage = inNetworkBenefits.length > 0
     const hasOutOfNetworkOnly = outOfNetworkBenefits.length > 0 && inNetworkBenefits.length === 0
-    const networkStatusUnknown = substanceAbuseBenefits.length === 0
+    const networkStatusUnknown = behavioralHealthBenefits.length === 0
 
     return (
       <div className="p-6 space-y-6">
@@ -4825,9 +4889,10 @@ export const BEN = () => {
               </div>
               <div className="text-right">
                 <div className="text-sm text-gray-400">Coverage Status</div>
-                <div className={`text-lg font-bold ${currentCheck.is_active ? 'text-emerald-400' : 'text-red-400'}`}>
-                  {currentCheck.is_active ? 'ACTIVE' : 'INACTIVE'}
-                </div>
+                {(() => {
+                  const { label, textColor } = getCoverageStatusUI(currentCheck)
+                  return <div className={`text-lg font-bold ${textColor}`}>{label}</div>
+                })()}
               </div>
             </div>
             {hasInNetworkCoverage && outOfNetworkBenefits.length > 0 && (
@@ -4995,7 +5060,7 @@ export const BEN = () => {
                 <div className="flex justify-between items-center py-3 border-b border-navy-700">
                   <span className="text-gray-400">Coverage</span>
                   <div className="flex items-center gap-2">
-                    <span className={`font-medium ${currentCheck.is_active ? 'text-emerald-400' : 'text-red-400'}`}>
+                    <span className={`font-medium ${getCoverageStatusUI(currentCheck).textColor}`}>
                       {currentCheck.coverage_status || (currentCheck.is_active ? 'Active Coverage' : 'Inactive')}
                     </span>
                     <button onClick={() => copyField('coverage', currentCheck.coverage_status || (currentCheck.is_active ? 'Active Coverage' : 'Inactive'))} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
@@ -6221,11 +6286,19 @@ export const BEN = () => {
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
-                    <div className={`w-8 h-8 rounded-full flex items-center justify-center ${
-                      check.is_active ? 'bg-emerald-500/20 text-emerald-400' : 'bg-red-500/20 text-red-400'
-                    }`}>
-                      {check.is_active ? <CheckCircle className="w-4 h-4" /> : <XCircle className="w-4 h-4" />}
-                    </div>
+                    {(() => {
+                      const cs = (check.coverage_status || '').toLowerCase()
+                      const isMixed = cs.startsWith('mixed') || cs === 'unknown'
+                      const wrapperClass = isMixed
+                        ? 'bg-amber-500/20 text-amber-400'
+                        : check.is_active ? 'bg-emerald-500/20 text-emerald-400' : 'bg-red-500/20 text-red-400'
+                      const Icon = isMixed ? AlertCircle : check.is_active ? CheckCircle : XCircle
+                      return (
+                        <div className={`w-8 h-8 rounded-full flex items-center justify-center ${wrapperClass}`}>
+                          <Icon className="w-4 h-4" />
+                        </div>
+                      )
+                    })()}
                     <div>
                       <p className="text-white font-medium">{check.payer_name}</p>
                       <p className="text-sm text-gray-400">{check.member_id}</p>
@@ -6354,14 +6427,22 @@ export const BEN = () => {
                       <p className="text-xs text-gray-500 mt-0.5">Policy held by {currentCheck.subscriber_name}</p>
                     )}
                     <div className="flex items-center gap-3 mt-1">
-                      <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium ${
-                        currentCheck.is_active
-                          ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                          : 'bg-red-500/20 text-red-400 border border-red-500/30'
-                      }`}>
-                        {currentCheck.is_active ? <CheckCircle className="w-3 h-3" /> : <XCircle className="w-3 h-3" />}
-                        {currentCheck.coverage_status || (currentCheck.is_active ? 'Active' : 'Inactive')}
-                      </span>
+                      {(() => {
+                        const cs = (currentCheck.coverage_status || '').toLowerCase()
+                        const isMixed = cs.startsWith('mixed') || cs === 'unknown'
+                        const pillClass = isMixed
+                          ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                          : currentCheck.is_active
+                            ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                            : 'bg-red-500/20 text-red-400 border border-red-500/30'
+                        const Icon = isMixed ? AlertCircle : currentCheck.is_active ? CheckCircle : XCircle
+                        return (
+                          <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium ${pillClass}`}>
+                            <Icon className="w-3 h-3" />
+                            {currentCheck.coverage_status || (currentCheck.is_active ? 'Active' : 'Inactive')}
+                          </span>
+                        )
+                      })()}
                       <span className="text-gray-400 text-sm">{currentCheck.subscriber_relationship || 'Self'}</span>
                     </div>
                   </div>

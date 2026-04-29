@@ -81,6 +81,7 @@ import { SSOCallback } from './pages/saas/SSOCallback'
 import { PrivacyPolicy } from './pages/PrivacyPolicy'
 import { CookiePolicy } from './pages/CookiePolicy'
 import { CookieConsentBanner } from './components/CookieConsentBanner'
+import { PendingDeletionBannerGlobal } from './components/PendingDeletionBannerGlobal'
 import { AuditLog } from './pages/AuditLog'
 import { SaaSProtectedRoute } from './components/saas/SaaSProtectedRoute'
 import { SaaSAdminRoute } from './components/saas/SaaSAdminRoute'
@@ -297,6 +298,7 @@ function App() {
         {/* Fallback - redirect to login */}
         <Route path="*" element={<Navigate to="/login" replace />} />
           </Routes>
+          <PendingDeletionBannerGlobal />
           <PhoneWidgetGlobal />
           <HelpWidgetGlobal />
           <AnalystWidgetGlobal />

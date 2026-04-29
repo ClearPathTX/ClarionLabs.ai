@@ -68,9 +68,42 @@ class UserResponse(BaseModel):
     allowed_customer_ids: Optional[list] = None
     created_at: datetime
     last_login: Optional[datetime]
+    is_email_verified: bool = True
+    timezone: str = "America/New_York"
+    deletion_status: Optional[str] = None
+    deletion_scheduled_for: Optional[datetime] = None
 
     class Config:
         from_attributes = True
+
+
+# Allowed IANA timezone identifiers for PATCH /auth/me. Kept in sync with the
+# frontend list in Front_End_UI/clearpath-ui/src/constants/timezones.ts.
+ALLOWED_TIMEZONES = {
+    "America/New_York",
+    "America/Chicago",
+    "America/Denver",
+    "America/Los_Angeles",
+    "America/Anchorage",
+    "Pacific/Honolulu",
+    "UTC",
+}
+
+
+class UserProfileUpdate(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    full_name: Optional[str] = None
+    timezone: Optional[str] = None
+
+    @field_validator("timezone")
+    @classmethod
+    def validate_timezone(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return v
+        if v not in ALLOWED_TIMEZONES:
+            raise ValueError(f"Unsupported timezone. Must be one of: {sorted(ALLOWED_TIMEZONES)}")
+        return v
 
 
 class PasswordChange(BaseModel):
@@ -519,24 +552,34 @@ async def get_current_user_info(
 @router.patch("/me", response_model=UserResponse)
 async def update_current_user(
     request: Request,
-    full_name: Optional[str] = None,
+    body: UserProfileUpdate,
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db)
 ):
     """
     Update current user's profile information.
+
+    Accepts partial updates to ``full_name`` and ``timezone``. Timezone values
+    are validated against ``ALLOWED_TIMEZONES``; unknown values raise 422.
     """
     try:
-        if full_name is not None:
-            current_user.full_name = full_name
+        changes: dict = {}
+        if body.full_name is not None:
+            current_user.full_name = body.full_name
+            changes["full_name"] = body.full_name
+        if body.timezone is not None and body.timezone != current_user.timezone:
+            current_user.timezone = body.timezone
+            changes["timezone"] = body.timezone
+
+        if changes:
             current_user.updated_at = datetime.utcnow()
             log_audit(db, getattr(current_user, 'organization_id', None) or '00000000-0000-4000-a000-000000000001',
                       current_user.id, ACTION_UPDATE, "user_profile",
                       resource_id=str(current_user.id), ip_address=get_client_ip(request),
-                      changes={"full_name": full_name})
+                      changes=changes)
             db.commit()
             db.refresh(current_user)
-            logger.info(f"User profile updated: user_id={current_user.id}")
+            logger.info(f"User profile updated: user_id={current_user.id} fields={list(changes.keys())}")
 
         return UserResponse.from_orm(current_user)
 

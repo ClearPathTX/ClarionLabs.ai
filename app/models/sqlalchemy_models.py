@@ -899,6 +899,39 @@ class UserEmailPreference(Base):
     )
 
 
+class UserPreferences(Base):
+    """One-row-per-user preferences (sync across devices).
+
+    Phase-2 fields (locale, reduced_motion, default_date_range, auto_refresh,
+    export_format) are wired to UI today. Phase-3 fields (digest_frequency,
+    quiet_hours, muted_notification_types) are stored write-only here and
+    consumed by the Notifications work in Phase 3.
+    """
+    __tablename__ = "user_preferences"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'),
+                     nullable=False, unique=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'),
+                             nullable=False,
+                             server_default='00000000-0000-4000-a000-000000000001',
+                             index=True)
+
+    locale = Column(String(10), nullable=False, server_default='en-US')
+    reduced_motion = Column(Boolean, nullable=False, server_default=sa.text('false'))
+    default_date_range = Column(String(10), nullable=False, server_default='30')
+    auto_refresh = Column(Boolean, nullable=False, server_default=sa.text('false'))
+    export_format = Column(String(10), nullable=False, server_default='csv')
+
+    digest_frequency = Column(String(10), nullable=False, server_default='weekly')
+    quiet_hours = Column(JSONB, nullable=True)
+    muted_notification_types = Column(JSONB, nullable=False, server_default='[]')
+
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow,
+                        onupdate=datetime.utcnow, nullable=False)
+
+
 class CampaignAlert(Base):
     """Stores campaign alert rules and thresholds"""
     __tablename__ = "campaign_alerts"
@@ -2950,7 +2983,14 @@ class BenEligibilityCheck(Base):
 
     # Coverage status
     is_active = Column(Boolean, nullable=True)  # Is coverage currently active?
-    coverage_status = Column(String(50), nullable=True)  # Active, Inactive, Unknown
+    coverage_status = Column(String(50), nullable=True)  # Active, Inactive, Unknown, Mixed
+    # Plan-status matcher outcome (ClickUp 86e12jq67) — resolves which planStatus[]
+    # entry in the 271 corresponds to the *entered* policy, so multi-plan 271s don't
+    # silently report Active when the entered plan is actually Inactive. Null on rows
+    # parsed before the matcher shipped.
+    matched_plan_status = Column(String(20), nullable=True)  # Active, Inactive, Mixed, Unknown
+    matched_plan_details = Column(String(255), nullable=True)  # planDetails string of the matched entry
+    other_active_plans = Column(JSONB, nullable=True)  # list of {plan_details, status, status_code, service_type_codes} for other Actives
     plan_name = Column(String(255), nullable=True)  # Plan name from response
     plan_type = Column(String(50), nullable=True)  # PPO, HMO, etc.
     plan_begin_date = Column(Date, nullable=True)
@@ -3666,6 +3706,63 @@ class OrganizationMember(Base):
 
     def __repr__(self):
         return f"<OrganizationMember(org={self.organization_id}, user={self.user_id}, role='{self.role}')>"
+
+
+class OrganizationUserGroup(Base):
+    """
+    Named user groups within an organization (e.g. "Sales Reps", "Managers").
+
+    Admins/owners create and manage groups; any org member can view which
+    groups they belong to.
+    """
+    __tablename__ = "organization_user_groups"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(120), nullable=False)
+    description = Column(Text, nullable=True)
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    organization = relationship("Organization")
+    members = relationship(
+        "OrganizationUserGroupMember",
+        back_populates="group",
+        cascade="all, delete-orphan",
+    )
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'name', name='uq_org_user_group_name'),
+        Index('ix_org_user_group_org', 'organization_id'),
+    )
+
+    def __repr__(self):
+        return f"<OrganizationUserGroup(id={self.id}, org={self.organization_id}, name='{self.name}')>"
+
+
+class OrganizationUserGroupMember(Base):
+    """Join table: users ↔ organization user groups."""
+    __tablename__ = "organization_user_group_members"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    group_id = Column(String(36), ForeignKey("organization_user_groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    added_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    added_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    group = relationship("OrganizationUserGroup", back_populates="members")
+    user = relationship("User", foreign_keys=[user_id], backref="user_group_memberships")
+
+    __table_args__ = (
+        UniqueConstraint('group_id', 'user_id', name='uq_user_group_member'),
+        Index('ix_user_group_member_user', 'user_id'),
+        Index('ix_user_group_member_org', 'organization_id'),
+    )
+
+    def __repr__(self):
+        return f"<OrganizationUserGroupMember(group={self.group_id}, user={self.user_id})>"
 
 
 class OrganizationGoogleAdsAccount(Base):

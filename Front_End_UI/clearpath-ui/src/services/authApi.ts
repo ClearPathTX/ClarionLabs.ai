@@ -36,6 +36,10 @@ export interface User {
   company_name?: string
   subscription_tier?: string
   subscription_status?: string
+  is_email_verified?: boolean
+  timezone?: string
+  deletion_status?: 'pending' | 'cancelled' | 'completed' | 'anonymized' | null
+  deletion_scheduled_for?: string | null
 }
 
 class AuthApiService {
@@ -277,10 +281,18 @@ class AuthApiService {
   }
 
   /**
-   * Update user profile
+   * Update user profile (partial: full_name and/or timezone).
+   *
+   * SaaS callers can pass an explicit `token` so the same helper works for both
+   * auth modes — the User table is unified, and `/auth/me` accepts either token.
+   * When the call is the SaaS one, `setUser` is skipped to avoid clobbering the
+   * SaaS-specific cached profile.
    */
-  async updateProfile(fullName: string): Promise<User> {
-    const token = this.getToken()
+  async updateProfile(
+    updates: { full_name?: string; timezone?: string },
+    options?: { token?: string },
+  ): Promise<User> {
+    const token = options?.token ?? this.getToken()
     if (!token) {
       throw new Error('Not authenticated')
     }
@@ -291,9 +303,7 @@ class AuthApiService {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${token}`,
       },
-      body: JSON.stringify({
-        full_name: fullName,
-      }),
+      body: JSON.stringify(updates),
     })
 
     if (!response.ok) {
@@ -302,7 +312,9 @@ class AuthApiService {
     }
 
     const updatedUser = await response.json()
-    this.setUser(updatedUser)
+    if (!options?.token) {
+      this.setUser(updatedUser)
+    }
     return updatedUser
   }
 

@@ -21,7 +21,134 @@ import asyncio
 from datetime import datetime, date
 from typing import Optional, Dict, Any, List, Tuple
 from loguru import logger
+from rapidfuzz import fuzz
+
 from app.services.insurance_normalizer import normalize_insurance
+
+
+# Fuzzy match threshold (0-100, rapidfuzz partial_ratio) for plan_name → planDetails
+# matching. 75 is loose enough to catch "Oregon Educators Dental" vs "KNW OREGON
+# EDUCATORS BENEFIT BOARD DENTAL 8+ORTHO-" but tight enough to avoid crossing between
+# unrelated plan brands.
+_PLAN_NAME_MATCH_THRESHOLD = 75
+
+# A plan_name with fewer than this many distinct tokens is treated as "trivial"
+# (too generic to fuzzy-match on — e.g. users often enter just the payer name
+# "Kaiser Permanente" as the plan name, and matching that against planDetails
+# picks whichever entry has the most payer-name overlap, not the right plan).
+_PLAN_NAME_MIN_TOKENS = 2
+
+
+def _is_trivial_plan_name(plan_name: Optional[str], payer_name: Optional[str]) -> bool:
+    """True if plan_name is too generic to reliably fuzzy-match on."""
+    if not plan_name or not plan_name.strip():
+        return True
+    normalized = plan_name.strip().lower()
+    if payer_name and normalized == payer_name.strip().lower():
+        return True
+    tokens = [t for t in normalized.split() if t]
+    return len(tokens) < _PLAN_NAME_MIN_TOKENS
+
+
+def _plan_status_label(entry: Dict[str, Any]) -> str:
+    """Map a planStatus[] entry's statusCode to Active/Inactive/raw-status label."""
+    code = entry.get("statusCode")
+    if code == "1":
+        return "Active"
+    if code == "6":
+        return "Inactive"
+    return entry.get("status") or "Unknown"
+
+
+def _serialize_other_plan(entry: Dict[str, Any]) -> Dict[str, Any]:
+    """Shape a planStatus entry for the 'other_active_plans' JSONB column / API response."""
+    return {
+        "plan_details": entry.get("planDetails"),
+        "status": entry.get("status") or _plan_status_label(entry),
+        "status_code": entry.get("statusCode"),
+        "service_type_codes": entry.get("serviceTypeCodes") or [],
+    }
+
+
+def match_entered_plan(
+    plan_status_entries: Optional[List[Dict[str, Any]]],
+    policy_context: Optional[Dict[str, Any]] = None,
+) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]], str]:
+    """
+    Match the entered policy against the returned planStatus[] from a Stedi 271.
+
+    Returns (matched_entry, other_active_entries, matched_plan_status). The matcher
+    resolves a single plan's honest status when Stedi returns multiple plans for
+    the same member (common for members with employer-switching history or
+    separate medical/dental/vision).
+
+    policy_context keys consumed: group_number, plan_name, payer_name.
+
+    matched_plan_status is one of: "Active", "Inactive", "Mixed", "Unknown".
+
+    Tiers (first match wins):
+      1. No entries → Unknown.
+      2. Single entry → use it.
+      3. All entries same statusCode → consensus.
+      4. Mixed statusCodes:
+         a. group_number substring appears in any entry's planDetails → that entry.
+         b. Non-trivial plan_name fuzzy-matches an entry's planDetails above threshold.
+         c. Otherwise Mixed. other_active_entries = all Active entries in the response.
+    """
+    entries = plan_status_entries or []
+    policy_context = policy_context or {}
+
+    # Tier 1: no entries
+    if not entries:
+        return None, [], "Unknown"
+
+    # Tier 2: single entry — no matching needed
+    if len(entries) == 1:
+        return entries[0], [], _plan_status_label(entries[0])
+
+    # Tier 3: homogeneous — all entries agree
+    codes = {e.get("statusCode") for e in entries}
+    if len(codes) == 1:
+        return None, [], _plan_status_label(entries[0])
+
+    # Tier 4: mixed — try to disambiguate via the entered policy
+    group_number = (policy_context.get("group_number") or "").strip()
+    plan_name = (policy_context.get("plan_name") or "").strip()
+    payer_name = (policy_context.get("payer_name") or "").strip()
+
+    active_entries = [e for e in entries if e.get("statusCode") == "1"]
+    matched: Optional[Dict[str, Any]] = None
+
+    # 4a — group_number substring (case-insensitive)
+    if group_number:
+        gn_lower = group_number.lower()
+        for entry in entries:
+            plan_details = (entry.get("planDetails") or "").lower()
+            if gn_lower in plan_details:
+                matched = entry
+                break
+
+    # 4b — fuzzy plan_name against planDetails
+    if matched is None and not _is_trivial_plan_name(plan_name, payer_name):
+        best_score = 0
+        best_entry: Optional[Dict[str, Any]] = None
+        for entry in entries:
+            plan_details = entry.get("planDetails") or ""
+            if not plan_details:
+                continue
+            score = fuzz.partial_ratio(plan_name.lower(), plan_details.lower())
+            if score > best_score:
+                best_score = score
+                best_entry = entry
+        if best_entry is not None and best_score >= _PLAN_NAME_MATCH_THRESHOLD:
+            matched = best_entry
+
+    if matched is not None:
+        other_active = [e for e in active_entries if e is not matched]
+        return matched, other_active, _plan_status_label(matched)
+
+    # 4c — no match, surface all actives for agent follow-up
+    return None, active_entries, "Mixed"
 
 
 class StediService:
@@ -619,7 +746,11 @@ class StediService:
 
         raise Exception(f"Eligibility check failed after {max_retries} attempts: {last_error}")
 
-    def parse_response(self, response: Dict[str, Any]) -> Dict[str, Any]:
+    def parse_response(
+        self,
+        response: Dict[str, Any],
+        policy_context: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         """
         Parse Stedi 271 response into structured data.
 
@@ -637,13 +768,24 @@ class StediService:
         - Carve-out and PBM info
         - Medicare/Medicaid identifiers
 
+        When ``policy_context`` is provided (keys: group_number, plan_name, payer_name),
+        the parser uses ``match_entered_plan`` to resolve the honest status of the
+        *entered* plan against a 271 that may contain multiple planStatus entries
+        (ClickUp 86e12jq67). Omit policy_context to keep the legacy "any Active wins"
+        behavior for call paths that don't have a BenInsurancePolicy in scope.
+
         Returns:
-            Dict with parsed summary fields
+            Dict with parsed summary fields (includes ``matched_plan_status``,
+            ``matched_plan_details``, ``other_active_plans`` when policy_context
+            is supplied).
         """
         parsed = {
             "status": "success",
             "is_active": None,
             "coverage_status": "Unknown",
+            "matched_plan_status": None,
+            "matched_plan_details": None,
+            "other_active_plans": None,
             "plan_name": None,
             "plan_type": None,
             "plan_begin_date": None,
@@ -944,19 +1086,54 @@ class StediService:
         # Extract plan info from planStatus or subscriber
         plan_status = response.get("planStatus", [])
         if plan_status:
-            for ps in plan_status:
-                status_code = ps.get("statusCode")
-                if status_code == "1":  # Active — takes priority
+            if policy_context is not None:
+                # New matcher path: resolve the *entered* plan's status, and surface
+                # any other active plans for agent follow-up. See ClickUp 86e12jq67.
+                matched_entry, other_active, matched_status = match_entered_plan(
+                    plan_status, policy_context
+                )
+                parsed["matched_plan_status"] = matched_status
+                parsed["matched_plan_details"] = (
+                    matched_entry.get("planDetails") if matched_entry else None
+                )
+                parsed["other_active_plans"] = [
+                    _serialize_other_plan(e) for e in other_active
+                ] or None
+
+                if matched_status == "Active":
                     parsed["is_active"] = True
                     parsed["coverage_status"] = "Active"
-                elif status_code == "6":  # Inactive — only set if active hasn't been confirmed
-                    if parsed["is_active"] is not True:
-                        parsed["is_active"] = False
-                        parsed["coverage_status"] = "Inactive"
+                elif matched_status == "Inactive":
+                    parsed["is_active"] = False
+                    parsed["coverage_status"] = "Inactive"
+                elif matched_status == "Mixed":
+                    parsed["is_active"] = False
+                    parsed["coverage_status"] = "Mixed — please verify manually"
+                else:  # Unknown / anything unexpected
+                    parsed["is_active"] = None
+                    parsed["coverage_status"] = "Unknown"
 
-                # Get plan name
+                # Still capture plan_name from the matched (or first) entry for the
+                # downstream summary fields.
+                plan_name_source = matched_entry or plan_status[0]
                 if not parsed["plan_name"]:
-                    parsed["plan_name"] = ps.get("planCoverage")
+                    parsed["plan_name"] = plan_name_source.get("planCoverage")
+            else:
+                # Legacy path — no policy context supplied, preserve pre-fix behavior
+                # (any Active entry wins). Used by call sites we haven't updated yet.
+                for ps in plan_status:
+                    status_code = ps.get("statusCode")
+                    if status_code == "1":  # Active — takes priority
+                        parsed["is_active"] = True
+                        parsed["coverage_status"] = "Active"
+                    elif status_code == "6":  # Inactive — only set if active hasn't been confirmed
+                        if parsed["is_active"] is not True:
+                            parsed["is_active"] = False
+                            parsed["coverage_status"] = "Inactive"
+
+                    # Get plan name
+                    if not parsed["plan_name"]:
+                        parsed["plan_name"] = ps.get("planCoverage")
 
         # Extract from planInformation
         plan_info = response.get("planInformation", {})
@@ -1036,8 +1213,28 @@ class StediService:
         benefits = response.get("benefitsInformation", [])
         payer_notes_list = []
 
+        # Pre-scan for explicit OON entries so the net="W" mirror logic knows
+        # when to defer. See _process_benefit's code-"C"/"G" branches.
+        has_explicit_oon_deductible = any(
+            b.get("code") == "C" and b.get("inPlanNetworkIndicatorCode") == "N"
+            for b in benefits
+        )
+        has_explicit_oon_oop = any(
+            b.get("code") == "G" and b.get("inPlanNetworkIndicatorCode") == "N"
+            for b in benefits
+        )
+        has_explicit_oon_limits = any(
+            b.get("code") == "F" and b.get("inPlanNetworkIndicatorCode") == "N"
+            for b in benefits
+        )
+
         for benefit in benefits:
-            self._process_benefit(benefit, parsed, payer_notes_list)
+            self._process_benefit(
+                benefit, parsed, payer_notes_list,
+                has_explicit_oon_deductible=has_explicit_oon_deductible,
+                has_explicit_oon_oop=has_explicit_oon_oop,
+                has_explicit_oon_limits=has_explicit_oon_limits,
+            )
 
         # Combine payer notes
         if payer_notes_list:
@@ -1094,9 +1291,20 @@ class StediService:
         self,
         benefit: Dict[str, Any],
         parsed: Dict[str, Any],
-        payer_notes: List[str]
+        payer_notes: List[str],
+        has_explicit_oon_deductible: bool = True,
+        has_explicit_oon_oop: bool = True,
+        has_explicit_oon_limits: bool = True,
     ):
-        """Process a single benefit entry and update parsed dict"""
+        """Process a single benefit entry and update parsed dict.
+
+        has_explicit_oon_deductible / has_explicit_oon_oop / has_explicit_oon_limits:
+        whether the response contains any net="N" code-C / code-G / code-F entries.
+        When False, the corresponding "W" entries are mirrored into the OON summary
+        columns (Aetna POS II pattern — "W" means "applies to both networks").
+        Defaults to True (safe — skip mirror) for back-compat with callers that
+        don't pre-scan the response.
+        """
         code = benefit.get("code")
         name = benefit.get("name", "")
 
@@ -1123,6 +1331,11 @@ class StediService:
         network = benefit.get("inPlanNetworkIndicatorCode", "")
         is_in_network = network in ["Y", "W", ""]  # Y=Yes, W=Not applicable, empty=assume in-network
         is_out_of_network = network == "N"
+        # "W" (EDI "Not Applicable") is commonly used by POS-style payers (Aetna POS II etc.)
+        # to signal "value applies to both INN and OON." Used in code-C/G branches below to
+        # mirror the INN value into OON columns when the response has no explicit net="N"
+        # counterpart (ClickUp 86e12qtd8).
+        is_network_agnostic = network == "W"
 
         # Get time qualifier
         time_code = benefit.get("timeQualifierCode", "")
@@ -1238,8 +1451,14 @@ class StediService:
                 parsed["drug_formulary_number"] = add_info["drugFormularyNumber"]
 
         # Process by benefit type code
+        # If the new matcher already resolved a verdict at the planStatus level,
+        # don't let per-benefit code 1/6 entries override it. This prevents a single
+        # "Active Coverage" benefit line from flipping a Mixed/Inactive check back
+        # to Active (ClickUp 86e12jq67).
+        matcher_ran = parsed.get("matched_plan_status") is not None
+
         if code == "1":  # Active coverage
-            if not parsed["is_active"]:
+            if not parsed["is_active"] and not matcher_ran:
                 parsed["is_active"] = True
                 parsed["coverage_status"] = "Active"
             # Get plan name from planCoverage field (preferred) or benefit name
@@ -1250,7 +1469,7 @@ class StediService:
                 parsed["plan_name"] = name
 
         elif code == "6":  # Inactive — only mark inactive if active coverage hasn't already been confirmed
-            if parsed["is_active"] is not True:
+            if parsed["is_active"] is not True and not matcher_ran:
                 parsed["is_active"] = False
                 parsed["coverage_status"] = "Inactive"
 
@@ -1299,6 +1518,31 @@ class StediService:
                     elif not parsed["fam_deductible_oon_total"]:
                         parsed["fam_deductible_oon_total"] = amount
 
+            # net="W" mirror: Aetna POS II and similar use "W" for deductibles that
+            # apply to both networks. INN already populated above; also mirror to OON
+            # columns (ClickUp 86e12qtd8). Skipped entirely if the response contains
+            # explicit net="N" code-C entries — those represent a plan with
+            # differentiated OON deductible, and we let them win.
+            if is_network_agnostic and not is_pharmacy and not has_explicit_oon_deductible:
+                if is_individual:
+                    if is_remaining and not parsed["ind_deductible_oon_remaining"]:
+                        parsed["ind_deductible_oon_remaining"] = amount
+                    elif is_year_to_date and not parsed["ind_deductible_oon_met"]:
+                        parsed["ind_deductible_oon_met"] = amount
+                    elif is_calendar_year and not parsed["ind_deductible_oon_total"]:
+                        parsed["ind_deductible_oon_total"] = amount
+                    elif amount and not parsed["ind_deductible_oon_total"]:
+                        parsed["ind_deductible_oon_total"] = amount
+                elif is_family:
+                    if is_remaining and not parsed["fam_deductible_oon_remaining"]:
+                        parsed["fam_deductible_oon_remaining"] = amount
+                    elif is_year_to_date and not parsed["fam_deductible_oon_met"]:
+                        parsed["fam_deductible_oon_met"] = amount
+                    elif is_calendar_year and not parsed["fam_deductible_oon_total"]:
+                        parsed["fam_deductible_oon_total"] = amount
+                    elif amount and not parsed["fam_deductible_oon_total"]:
+                        parsed["fam_deductible_oon_total"] = amount
+
         elif code == "G":  # Out of Pocket (Stop Loss)
             if is_lifetime and amount:
                 if is_remaining:
@@ -1342,6 +1586,29 @@ class StediService:
                     elif is_calendar_year:
                         parsed["fam_oop_oon_max"] = amount
                     elif not parsed["fam_oop_oon_max"]:
+                        parsed["fam_oop_oon_max"] = amount
+
+            # net="W" mirror for OOP max — same rationale as deductible above.
+            # Skipped for lifetime max (handled at the top of this branch with no
+            # network scoping) and when the response has explicit net="N" entries.
+            if is_network_agnostic and not is_lifetime and not has_explicit_oon_oop:
+                if is_individual:
+                    if is_remaining and not parsed["ind_oop_oon_remaining"]:
+                        parsed["ind_oop_oon_remaining"] = amount
+                    elif is_year_to_date and not parsed["ind_oop_oon_met"]:
+                        parsed["ind_oop_oon_met"] = amount
+                    elif is_calendar_year and not parsed["ind_oop_oon_max"]:
+                        parsed["ind_oop_oon_max"] = amount
+                    elif amount and not parsed["ind_oop_oon_max"]:
+                        parsed["ind_oop_oon_max"] = amount
+                elif is_family:
+                    if is_remaining and not parsed["fam_oop_oon_remaining"]:
+                        parsed["fam_oop_oon_remaining"] = amount
+                    elif is_year_to_date and not parsed["fam_oop_oon_met"]:
+                        parsed["fam_oop_oon_met"] = amount
+                    elif is_calendar_year and not parsed["fam_oop_oon_max"]:
+                        parsed["fam_oop_oon_max"] = amount
+                    elif amount and not parsed["fam_oop_oon_max"]:
                         parsed["fam_oop_oon_max"] = amount
 
         elif code == "B":  # Co-Payment
@@ -1495,6 +1762,29 @@ class StediService:
                                 parsed["sa_inpatient_days_oon_remaining"] = quantity
                             else:
                                 parsed["sa_inpatient_days_oon_allowed"] = quantity
+
+            # net="W" mirror for MH/SA day/visit limits — same rationale as the
+            # deductible and OOP blocks above. Only applies when quantity is set
+            # (this is the days/visits path, not the dollar-based annual max path
+            # which is already non-network-scoped).
+            if is_network_agnostic and quantity and not has_explicit_oon_limits:
+                if is_mh:
+                    if qualifier in ["DY", "DA"]:
+                        if is_remaining and not parsed["mh_inpatient_days_oon_remaining"]:
+                            parsed["mh_inpatient_days_oon_remaining"] = quantity
+                        elif not parsed["mh_inpatient_days_oon_allowed"]:
+                            parsed["mh_inpatient_days_oon_allowed"] = quantity
+                    elif qualifier == "VS":
+                        if is_remaining and not parsed["mh_outpatient_visits_oon_remaining"]:
+                            parsed["mh_outpatient_visits_oon_remaining"] = quantity
+                        elif not parsed["mh_outpatient_visits_oon_allowed"]:
+                            parsed["mh_outpatient_visits_oon_allowed"] = quantity
+                elif is_sa:
+                    if qualifier in ["DY", "DA"]:
+                        if is_remaining and not parsed["sa_inpatient_days_oon_remaining"]:
+                            parsed["sa_inpatient_days_oon_remaining"] = quantity
+                        elif not parsed["sa_inpatient_days_oon_allowed"]:
+                            parsed["sa_inpatient_days_oon_allowed"] = quantity
 
         elif code == "L":  # Primary Care Provider — referral required
             parsed["referral_required"] = True

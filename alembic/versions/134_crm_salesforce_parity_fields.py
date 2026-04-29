@@ -22,7 +22,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = '134_crm_salesforce_parity_fields'
-down_revision = '133_reclassify_dialer_outcomes'
+down_revision = '138_ben_plan_matching'
 branch_labels = None
 depends_on = None
 

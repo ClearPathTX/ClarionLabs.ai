@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { User, Lock, Bell, Database, Save, AlertCircle, Mail, Plus, Trash2, Check, X, TrendingUp, Building2, Shield, DollarSign, Calendar, Edit2, Coins, Zap, BarChart3, Clock, Settings as SettingsIcon, ArrowRightLeft, Play, Power, RefreshCw, Webhook } from 'lucide-react'
+import { User, Lock, Bell, Database, Save, AlertCircle, Mail, Plus, Trash2, Check, X, TrendingUp, Building2, Shield, DollarSign, Calendar, Edit2, Coins, Zap, BarChart3, Clock, Settings as SettingsIcon, ArrowRightLeft, Play, Power, RefreshCw, UserCog, Webhook } from 'lucide-react'
 import { MetaFormsSettings } from './MetaFormsSettings'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts'
 import { Button } from '../components/ui/Button'
@@ -16,9 +16,15 @@ import { validatePassword } from '../lib/passwordValidation'
 import notificationApi, { type EmailPreference, type CampaignAlert, type CampaignOption } from '../services/notificationApi'
 import * as tokenUsageApi from '../services/tokenUsageApi'
 import type { TokenUsageSummary, EndpointUsage, DailyUsage } from '../services/tokenUsageApi'
+import { MyGroupsPanel } from './saas/SaaSUserGroups'
 import { API_URL } from '../config'
+import { DataExportButton } from '../components/settings/DataExportButton'
+import { TimezoneSelect } from '../components/settings/TimezoneSelect'
+import { EmailVerificationBanner } from '../components/EmailVerificationBanner'
+import { DEFAULT_TIMEZONE } from '../constants/timezones'
+import { usePreferences } from '../hooks/usePreferences'
 
-type TabType = 'account' | 'facility' | 'preferences' | 'notifications' | 'emails' | 'alerts' | 'usage' | 'lead-transfer' | 'meta-forms'
+type TabType = 'account' | 'facility' | 'preferences' | 'notifications' | 'emails' | 'alerts' | 'usage' | 'my-groups' | 'lead-transfer' | 'meta-forms'
 
 interface FacilitySettings {
   facility_name: string | null
@@ -80,20 +86,16 @@ export const Settings = () => {
   const user = authApi.getUser()
   const [fullName, setFullName] = useState(user?.full_name || '')
   const [email, setEmail] = useState(user?.email || '')
+  const [isEmailVerified, setIsEmailVerified] = useState<boolean | undefined>(user?.is_email_verified)
+  const [userTimezone, setUserTimezone] = useState<string>(user?.timezone || DEFAULT_TIMEZONE)
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
 
-  // Preferences State
-  const [defaultDateRange, setDefaultDateRange] = useState(
-    localStorage.getItem('defaultDateRange') || '30'
-  )
-  const [autoRefresh, setAutoRefresh] = useState(
-    localStorage.getItem('autoRefresh') === 'true'
-  )
-  const [exportFormat, setExportFormat] = useState(
-    localStorage.getItem('exportFormat') || 'csv'
-  )
+  // Preferences are now server-synced via usePreferences (Phase 2).
+  // localStorage is no longer the source of truth — opening this page from a
+  // different browser will load the user's saved values.
+  const { prefs: userPrefs, update: updatePrefs } = usePreferences()
 
   // Email Management State
   const [emailPreferences, setEmailPreferences] = useState<EmailPreference[]>([])
@@ -140,6 +142,8 @@ export const Settings = () => {
   const [usageDays, setUsageDays] = useState(30)
   const [isUsageLoading, setIsUsageLoading] = useState(false)
 
+  // My Groups State
+
   // Lead Transfer State (admin only)
   const [transferConfigs, setTransferConfigs] = useState<any[]>([])
   const [transferStatuses, setTransferStatuses] = useState<any[]>([])
@@ -152,6 +156,23 @@ export const Settings = () => {
   const [editingTransferOrgId, setEditingTransferOrgId] = useState<string | null>(null)
   const [editingTransferSources, setEditingTransferSources] = useState<string[]>([])
   const [triggeringOrgId, setTriggeringOrgId] = useState<string | null>(null)
+
+  // Refresh user fields that aren't in the cached login payload
+  // (is_email_verified, timezone, deletion_status). This is best-effort —
+  // failures keep the cached values from authApi.getUser().
+  useEffect(() => {
+    let cancelled = false
+    authApi.getCurrentUser().then((fresh) => {
+      if (cancelled) return
+      if (fresh.full_name !== undefined && fullName === '') setFullName(fresh.full_name || '')
+      if (fresh.email && email === '') setEmail(fresh.email)
+      setIsEmailVerified(fresh.is_email_verified)
+      if (fresh.timezone) setUserTimezone(fresh.timezone)
+    }).catch(() => { /* keep cached values */ })
+    return () => { cancelled = true }
+    // Run once on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // Fetch email preferences, campaign alerts, facility settings, and token usage
   useEffect(() => {
@@ -490,7 +511,7 @@ export const Settings = () => {
 
     setIsLoading(true)
     try {
-      await authApi.updateProfile(fullName)
+      await authApi.updateProfile({ full_name: fullName })
       setSuccessMessage('Profile updated successfully!')
       setTimeout(() => setSuccessMessage(null), 3000)
     } catch (error: any) {
@@ -534,16 +555,7 @@ export const Settings = () => {
     }
   }
 
-  const handleSavePreferences = () => {
-    clearMessages()
-
-    localStorage.setItem('defaultDateRange', defaultDateRange)
-    localStorage.setItem('autoRefresh', String(autoRefresh))
-    localStorage.setItem('exportFormat', exportFormat)
-
-    setSuccessMessage('Preferences saved successfully!')
-    setTimeout(() => setSuccessMessage(null), 3000)
-  }
+  // Preferences auto-save via usePreferences.update() — no separate handler needed.
 
   const handleAddEmail = async () => {
     clearMessages()
@@ -705,11 +717,11 @@ export const Settings = () => {
 
   const tabs = [
     { id: 'account' as TabType, label: 'Account', icon: User },
-    { id: 'facility' as TabType, label: 'Facility / B.E.N.', icon: Building2 },
     { id: 'preferences' as TabType, label: 'Preferences', icon: Database },
     { id: 'emails' as TabType, label: 'Email Management', icon: Mail },
     { id: 'alerts' as TabType, label: 'Campaign Alerts', icon: Bell },
     { id: 'usage' as TabType, label: 'Token Usage', icon: Coins },
+    { id: 'my-groups' as TabType, label: 'My Groups', icon: UserCog },
     ...(authApi.isAdmin() ? [{ id: 'lead-transfer' as TabType, label: 'Lead Transfer', icon: ArrowRightLeft }] : []),
     ...(authApi.isAdmin() ? [{ id: 'meta-forms' as TabType, label: 'Meta Forms → CTM', icon: Webhook }] : []),
   ]
@@ -785,6 +797,9 @@ export const Settings = () => {
             {/* Account Settings */}
             {activeTab === 'account' && (
               <>
+                {isEmailVerified === false && (
+                  <EmailVerificationBanner email={email} isVerified={isEmailVerified} />
+                )}
                 <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
                   <div className="flex items-center gap-3 mb-5">
                     <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20">
@@ -810,6 +825,11 @@ export const Settings = () => {
                     <p className="text-xs text-gray-500">
                       Email changes require contacting support
                     </p>
+                    <TimezoneSelect
+                      authMode="internal"
+                      initialTimezone={userTimezone}
+                      onChange={setUserTimezone}
+                    />
                     <Button
                       onClick={handleUpdateProfile}
                       isLoading={isLoading}
@@ -820,6 +840,8 @@ export const Settings = () => {
                     </Button>
                   </div>
                 </div>
+
+                <DataExportButton authMode="internal" />
 
                 <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
                   <div className="flex items-center gap-3 mb-5">
@@ -1245,7 +1267,8 @@ export const Settings = () => {
 
             {/* Preferences */}
             {activeTab === 'preferences' && (
-              <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+              <div className="space-y-4">
+                <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
                 <div className="flex items-center gap-3 mb-6">
                   <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-blue-500/20">
                     <Database className="w-6 h-6 text-white" />
@@ -1260,7 +1283,10 @@ export const Settings = () => {
                     <label className="block text-sm font-medium text-gray-300 mb-2">
                       Default Date Range
                     </label>
-                    <Select value={defaultDateRange} onValueChange={setDefaultDateRange}>
+                    <Select
+                      value={userPrefs?.default_date_range ?? '30'}
+                      onValueChange={(v) => updatePrefs({ default_date_range: v })}
+                    >
                       <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
                         <SelectValue placeholder="Select date range" />
                       </SelectTrigger>
@@ -1277,7 +1303,10 @@ export const Settings = () => {
                     <label className="block text-sm font-medium text-gray-300 mb-2">
                       Export Format
                     </label>
-                    <Select value={exportFormat} onValueChange={setExportFormat}>
+                    <Select
+                      value={userPrefs?.export_format ?? 'csv'}
+                      onValueChange={(v) => updatePrefs({ export_format: v })}
+                    >
                       <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
                         <SelectValue placeholder="Select format" />
                       </SelectTrigger>
@@ -1289,6 +1318,21 @@ export const Settings = () => {
                     </Select>
                   </div>
 
+                  <div>
+                    <label className="block text-sm font-medium text-gray-300 mb-2">
+                      Language
+                    </label>
+                    <Select value={userPrefs?.locale ?? 'en-US'} disabled>
+                      <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="en-US">English (United States)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <p className="text-xs text-gray-500 mt-2">More languages coming soon.</p>
+                  </div>
+
                   <div className="flex items-center justify-between p-4 bg-white/5 rounded-2xl">
                     <div>
                       <div className="text-sm font-medium text-white">Auto-refresh Data</div>
@@ -1297,21 +1341,32 @@ export const Settings = () => {
                     <label className="relative inline-flex items-center cursor-pointer">
                       <input
                         type="checkbox"
-                        checked={autoRefresh}
-                        onChange={(e) => setAutoRefresh(e.target.checked)}
-                        className="sr-only peer"
+                        checked={userPrefs?.auto_refresh ?? false}
+                        onChange={(e) => updatePrefs({ auto_refresh: e.target.checked })}
+                          className="sr-only peer"
                       />
                       <div className="w-11 h-6 bg-gray-700 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-primary-500 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-500"></div>
                     </label>
                   </div>
 
-                  <Button
-                    onClick={handleSavePreferences}
-                    className="w-full sm:w-auto"
-                  >
-                    <Save className="w-4 h-4 mr-2" />
-                    Save Preferences
-                  </Button>
+                  <div className="flex items-center justify-between p-4 bg-white/5 rounded-2xl">
+                    <div>
+                      <div className="text-sm font-medium text-white">Reduce motion</div>
+                      <div className="text-xs text-gray-400">Minimize animations and transitions app-wide</div>
+                    </div>
+                    <label className="relative inline-flex items-center cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={userPrefs?.reduced_motion ?? false}
+                        onChange={(e) => updatePrefs({ reduced_motion: e.target.checked })}
+                          className="sr-only peer"
+                      />
+                      <div className="w-11 h-6 bg-gray-700 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-primary-500 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-500"></div>
+                    </label>
+                  </div>
+
+                  <p className="text-xs text-gray-500">Preferences save automatically and follow you to other devices.</p>
+                </div>
                 </div>
               </div>
             )}
@@ -1841,6 +1896,9 @@ export const Settings = () => {
                 </div>
               </>
             )}
+
+            {/* My Groups Tab */}
+            {activeTab === 'my-groups' && <MyGroupsPanel />}
 
             {/* Lead Transfer Tab (Admin Only) */}
             {activeTab === 'lead-transfer' && (
