@@ -353,6 +353,19 @@ class CRMEnhancement(Base):
     funds_collected = Column(Numeric(12, 2))
     financial_notes = Column(Text)
 
+    # HFA / Finance
+    total_amount_collected = Column(Numeric(12, 2))
+    billing_account_number = Column(String(100))
+    amount_collected = Column(Numeric(12, 2))
+    date_processed = Column(DateTime)
+    type_of_payment = Column(String(50))  # cash, credit_card, insurance, check, wire, other
+    processed_by_user_id = Column(Integer)
+    additional_funds_collected = Column(Numeric(12, 2))
+    hfa_discussed_for_travel = Column(Boolean)
+    additional_funds_date = Column(DateTime)
+    additional_funds_by_user_id = Column(Integer)
+    cost_hfa_travel = Column(Numeric(12, 2))
+
     # Travel Information
     travel_type = Column(String(50))  # Pick-Up, Drop-Off
     airport_location = Column(String(255))
@@ -371,7 +384,11 @@ class CRMEnhancement(Base):
 
     # Admit Alert
     first_name_last_initial = Column(String(100))
+    admit_alert_facility = Column(String(255))  # Specific facility for handoff
+    date_of_commitment = Column(DateTime)  # DOC
     projected_admit_datetime = Column(DateTime)
+    projected_loc = Column(String(100))  # Projected Length of Care
+    committed_length_of_stay = Column(String(100))  # Committed LOS
     projected_discharge_plan = Column(String(100))
     discussed_treatment_plan = Column(String(255))
     how_pt_remaining_insured = Column(String(100))
@@ -405,7 +422,26 @@ class CRMEnhancement(Base):
     admit_alert_mindfree = Column(Boolean, default=False)
     admit_alert_bright_mission = Column(Boolean, default=False)
 
-    # Business Development
+    # Refer Out / INN Transfer
+    refer_out_insurance_type = Column(String(100))
+    willing_to_travel = Column(String(20))  # yes, no, unknown
+    sa_or_mh = Column(String(20))  # sa, mh, both
+    desired_loc = Column(String(100))  # Desired Level of Care
+    transferred_to = Column(String(255))
+    refer_out_note = Column(Text)
+    is_refer_out = Column(Boolean)
+
+    # Outbound Referral Detail
+    outbound_referral_org = Column(String(255))
+    outbound_representative = Column(String(255))
+    outbound_referral_contact = Column(String(255))
+    step_down_referral_status = Column(String(50))
+    discharge_date = Column(DateTime)
+    discharge_location = Column(String(255))
+    discharge_type = Column(String(50))
+    alumni_discharge_notes = Column(Text)
+
+    # Business Development (legacy)
     reason_for_refer_out = Column(Text)
     referred_to = Column(String(255))
     facility_buckets = Column(String(500))
@@ -450,7 +486,7 @@ class CRMEnhancement(Base):
     last_modified_at = Column(DateTime)
 
     # RAG/Embedding Support (Phase 2 Feature)
-    call_note_embedding = Column(Vector(1536), nullable=True)  # OpenAI text-embedding-3-small
+    call_note_embedding = Column(Vector(1536), nullable=True, server_default=sa.text("NULL"))  # OpenAI text-embedding-3-small — server_default prevents insertmanyvalues TEXT cast
     embedding_generated_at = Column(DateTime, nullable=True)  # When embedding was generated
     embedding_model = Column(String(50), default='text-embedding-3-small', nullable=True)  # Model used
 
@@ -5518,17 +5554,58 @@ class CRMVOBRecord(Base):
     submit_to_google = Column(Boolean, default=False, nullable=False)
     facility_name = Column(String(255), nullable=True)
 
+    # Manager / Approval Chain (Salesforce-parity)
+    pa_approval_status = Column(String(50), nullable=True)  # pending, approved, denied
+    pa_reviewed_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    pa_approval_notes = Column(Text, nullable=True)
+    program = Column(String(100), nullable=True)
+    minimum_amount_needed = Column(Numeric(12, 2), nullable=True)
+    file_priority = Column(String(20), nullable=True)  # low, medium, high, urgent
+    loss_qa = Column(Boolean, nullable=True)
+    loss_review_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     pulled_by = relationship("User", foreign_keys=[pulled_by_user_id])
     approved_by = relationship("User", foreign_keys=[approved_by_user_id])
+    pa_reviewed_by = relationship("User", foreign_keys=[pa_reviewed_by_user_id])
+    loss_reviewed_by = relationship("User", foreign_keys=[loss_review_by_user_id])
     lead = relationship("CRMEnhancement", backref="vob_records")
 
     __table_args__ = (
         Index("ix_crm_vob_records_org_lead", "organization_id", "lead_id"),
         Index("ix_crm_vob_records_status", "status"),
         Index("ix_crm_vob_records_lead_created", "lead_id", "created_at"),
+    )
+
+
+class CRMLeadFile(Base):
+    """File attachments for CRM leads — documents, images, PDFs, etc."""
+    __tablename__ = "crm_lead_files"
+
+    id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
+    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=False, index=True)
+    uploaded_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+
+    file_name = Column(String(500), nullable=False)  # Original filename
+    file_key = Column(String(1000), nullable=False)   # S3 key / storage path
+    file_size = Column(Integer, nullable=True)         # Bytes
+    content_type = Column(String(200), nullable=True)  # MIME type
+    description = Column(Text, nullable=True)
+
+    # Optional link to a VOB record (for VOB-specific file attachments like verification PDFs)
+    vob_record_id = Column(String(36), ForeignKey('crm_vob_records.id', ondelete='CASCADE'), nullable=True, index=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    uploaded_by = relationship("User", foreign_keys=[uploaded_by_user_id])
+    lead = relationship("CRMEnhancement", backref="files")
+    vob_record = relationship("CRMVOBRecord", backref="files")
+
+    __table_args__ = (
+        Index("ix_crm_lead_files_org_lead", "organization_id", "lead_id"),
     )
 
 
@@ -5777,4 +5854,144 @@ class CRMPicklistValue(Base):
         UniqueConstraint('organization_id', 'picklist_name', 'value', name='uq_picklist_org_name_value'),
         Index('ix_picklist_org_name', 'organization_id', 'picklist_name'),
         Index('ix_picklist_org_name_active', 'organization_id', 'picklist_name', 'is_active'),
+    )
+
+
+class CRMWorkflowRule(Base):
+    """
+    Org-configurable workflow automation rules.
+
+    When a lead field changes to a specific value, execute an action:
+    - create_task: auto-create a task on the lead
+    - send_notification: send an in-app notification to a user/role
+    - change_field: set another field to a value
+    """
+    __tablename__ = "crm_workflow_rules"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
+    created_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+
+    name = Column(String(255), nullable=False)
+    description = Column(Text, nullable=True)
+    is_active = Column(Boolean, default=True, nullable=False)
+
+    # Trigger: when this field changes to this value
+    trigger_field = Column(String(100), nullable=False)       # e.g. "status"
+    trigger_operator = Column(String(20), nullable=False, default='equals')  # equals, not_equals, changed, any_change
+    trigger_value = Column(String(500), nullable=True)        # e.g. "vob_verified" (None for "any_change")
+
+    # Action to execute
+    action_type = Column(String(50), nullable=False)          # create_task, send_notification, change_field
+    action_config = Column(JSONB, nullable=False, default=dict)
+    # create_task: {"task_text": "...", "priority": "high", "due_days": 1, "assignee_field": "assigned_to_user_id"}
+    # send_notification: {"title": "...", "message": "...", "target_role": "admin" | "target_user_field": "assigned_to_user_id"}
+    # change_field: {"field": "...", "value": "..."}
+
+    # Execution tracking
+    execution_count = Column(Integer, default=0, nullable=False)
+    last_executed_at = Column(DateTime, nullable=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        Index("ix_crm_workflow_rules_org_active", "organization_id", "is_active"),
+    )
+
+
+# =============================================================================
+# CRM TEAM GROUPS — @Closers, @Clinical, @Billing, etc.
+# =============================================================================
+
+class CRMTeamGroup(Base):
+    """Named team group within an org for @mention-based notification routing."""
+    __tablename__ = "crm_team_groups"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
+    name = Column(String(100), nullable=False)
+    description = Column(Text, nullable=True)
+    created_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, onupdate=datetime.utcnow)
+
+    creator = relationship("User", foreign_keys=[created_by_user_id])
+    members = relationship("CRMTeamGroupMember", back_populates="group", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'name', name='uq_team_group_org_name'),
+    )
+
+
+class CRMTeamGroupMember(Base):
+    """Membership in a CRM team group."""
+    __tablename__ = "crm_team_group_members"
+
+    id = Column(Integer, primary_key=True, index=True)
+    group_id = Column(Integer, ForeignKey('crm_team_groups.id', ondelete='CASCADE'), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    added_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    group = relationship("CRMTeamGroup", back_populates="members")
+    user = relationship("User")
+
+    __table_args__ = (
+        UniqueConstraint('group_id', 'user_id', name='uq_team_group_member'),
+    )
+
+
+class CRMLeadChatRoom(Base):
+    """Links a ChatRoom to a CRM lead for lead-specific collaboration threads."""
+    __tablename__ = "crm_lead_chat_rooms"
+
+    id = Column(Integer, primary_key=True, index=True)
+    room_id = Column(Integer, ForeignKey('chat_rooms.id', ondelete='CASCADE'), nullable=False, unique=True)
+    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=False, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    room = relationship("ChatRoom")
+    lead = relationship("CRMEnhancement")
+
+
+class CRMPreScreenRecord(Base):
+    """Structured clinical pre-screen form — replaces free-text prescreen notes."""
+    __tablename__ = "crm_pre_screen_records"
+
+    id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
+    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=False, index=True)
+
+    submitted_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    assigned_clinical_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+
+    # Workflow status: draft → submitted → in_review → cleared | rejected
+    status = Column(String(30), default='draft', nullable=False)
+
+    # Structured clinical fields
+    substance_history = Column(Text, nullable=True)
+    mental_health_history = Column(Text, nullable=True)
+    current_medications = Column(Text, nullable=True)
+    medical_conditions = Column(Text, nullable=True)
+    prior_treatment = Column(Text, nullable=True)
+    suicide_risk_level = Column(String(30), nullable=True)  # none, low, moderate, high
+    clinical_notes = Column(Text, nullable=True)
+
+    # Clearance tracking
+    cleared_at = Column(DateTime, nullable=True)
+    cleared_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    submitted_by = relationship("User", foreign_keys=[submitted_by_user_id])
+    assigned_clinical = relationship("User", foreign_keys=[assigned_clinical_user_id])
+    cleared_by = relationship("User", foreign_keys=[cleared_by_user_id])
+    lead = relationship("CRMEnhancement", backref="pre_screens")
+
+    __table_args__ = (
+        Index("ix_crm_pre_screen_org_lead", "organization_id", "lead_id"),
+        Index("ix_crm_pre_screen_status", "organization_id", "status"),
     )

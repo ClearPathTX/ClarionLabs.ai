@@ -134,3 +134,117 @@ async def send_sms_to_lead(
         message_sid=message_sid,
         note_id=note_id,
     )
+
+
+# =============================================================================
+# INBOUND SMS WEBHOOK (Twilio)
+# =============================================================================
+
+def _validate_twilio_signature(request: Request, form_data: dict) -> bool:
+    """Validate that the request actually came from Twilio using X-Twilio-Signature."""
+    try:
+        from twilio.request_validator import RequestValidator
+        auth_token = getattr(settings, 'TWILIO_AUTH_TOKEN', '')
+        if not auth_token:
+            logger.warning("TWILIO_AUTH_TOKEN not set — skipping signature validation")
+            return True  # Allow in dev if token not configured
+        validator = RequestValidator(auth_token)
+        signature = request.headers.get('X-Twilio-Signature', '')
+        url = str(request.url)
+        return validator.validate(url, form_data, signature)
+    except ImportError:
+        logger.warning("twilio package not installed — skipping signature validation")
+        return True
+    except Exception as e:
+        logger.error(f"Twilio signature validation error: {e}")
+        return False
+
+
+@router.post("/sms/inbound")
+async def receive_inbound_sms(
+    request: Request,
+    db: Session = Depends(get_crm_db),
+):
+    """
+    Twilio webhook for incoming SMS replies.
+    Matches sender phone to a CRM lead and logs the message as a note.
+    Configure in Twilio console: POST https://api.clarionlabs.ai/crm/sms/inbound
+    """
+    try:
+        form = await request.form()
+        form_dict = {k: str(v) for k, v in form.items()}
+
+        # Validate Twilio signature to prevent spoofing
+        if not _validate_twilio_signature(request, form_dict):
+            logger.warning("Inbound SMS rejected — invalid Twilio signature")
+            raise HTTPException(status_code=403, detail="Invalid signature")
+
+        from_number = form_dict.get('From', '')
+        body = form_dict.get('Body', '')
+        message_sid = form_dict.get('MessageSid', '')
+
+        if not from_number or not body:
+            return {"status": "ignored", "reason": "missing From or Body"}
+
+        # Normalize phone for matching (strip +1 prefix, keep digits)
+        digits = ''.join(c for c in from_number if c.isdigit())
+        if len(digits) == 11 and digits.startswith('1'):
+            digits = digits[1:]
+
+        # Find lead by phone hash (preferred) or fallback to raw phone substring
+        from sqlalchemy import or_
+        if len(digits) < 10:
+            logger.info(f"Inbound SMS from {from_number} — phone too short to match")
+            return {"status": "ignored", "reason": "phone too short"}
+
+        phone_hash = _hash_phone(digits)
+        conditions = []
+        if phone_hash:
+            conditions.append(CRMLead.contact_phone_hash == phone_hash)
+        conditions.append(CRMLead.contact_phone.contains(digits[-10:]))
+        conditions.append(CRMLead.phone.contains(digits[-10:]))
+
+        lead = db.query(CRMLead).filter(
+            or_(*conditions),
+            or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None)),
+        ).order_by(CRMLead.created_at.desc()).first()
+
+        if not lead:
+            logger.info(f"Inbound SMS from {from_number} — no matching lead found")
+            return {"status": "no_match", "from": from_number}
+
+        # Log as inbound note
+        note_id = str(uuid.uuid4())
+        note = CRMNote(
+            id=note_id,
+            organization_id=lead.organization_id,
+            lead_id=lead.id,
+            user_id=None,
+            content=f"📱 Inbound SMS from {from_number}:\n\n{body}",
+            note_type="call_note",
+            metadata_json={"subtype": "sms_inbound", "from": from_number, "message_sid": message_sid},
+        )
+        db.add(note)
+        lead.last_activity_at = datetime.now()
+        db.commit()
+
+        logger.info(f"Inbound SMS logged on lead {lead.id} from {from_number}")
+        return {"status": "logged", "lead_id": lead.id, "note_id": note_id}
+
+    except HTTPException:
+        raise  # Let 403 etc. propagate as-is
+    except Exception as e:
+        logger.error(f"Inbound SMS webhook error: {e}")
+        return {"status": "error", "detail": str(e)}
+
+
+def _hash_phone(digits: str) -> Optional[str]:
+    """Hash a phone number for lookup (matches the PII hash stored on leads)."""
+    try:
+        import hashlib
+        key = getattr(settings, 'PII_HASH_KEY', '')
+        if not key:
+            return None
+        return hashlib.sha256(f"{key}:{digits}".encode()).hexdigest()
+    except Exception:
+        return None

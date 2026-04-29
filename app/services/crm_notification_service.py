@@ -22,6 +22,19 @@ CRM_EVENT_TYPES = [
     "no_activity",
     "lead_created",
     "note_added",
+    # VOB Dashboard
+    "vob_complete",
+    "vob_denied",
+    "vob_assigned",
+    # Messaging / Chatter
+    "mention",
+    # Admin Alerts / Admit Process
+    "admit_pending",
+    # Clinical Pre-Screen
+    "clinical_review",
+    "clinical_cleared",
+    # Workflow actions (catch-all for workflow engine notifications)
+    "workflow_action",
 ]
 
 # Default preferences when no explicit pref row exists
@@ -33,6 +46,14 @@ DEFAULT_PREFS = {
     "no_activity": {"in_app": True, "email": False},
     "lead_created": {"in_app": False, "email": False},
     "note_added": {"in_app": False, "email": False},
+    "vob_complete": {"in_app": True, "email": True},
+    "vob_denied": {"in_app": True, "email": True},
+    "vob_assigned": {"in_app": True, "email": True},
+    "mention": {"in_app": True, "email": False},
+    "admit_pending": {"in_app": True, "email": True},
+    "clinical_review": {"in_app": True, "email": True},
+    "clinical_cleared": {"in_app": True, "email": True},
+    "workflow_action": {"in_app": True, "email": False},
 }
 
 
