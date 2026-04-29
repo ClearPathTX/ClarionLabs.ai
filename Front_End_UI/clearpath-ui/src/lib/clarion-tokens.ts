@@ -71,8 +71,15 @@ export const COLOR_LIGHT = {
 } as const;
 
 /* Default export — the values used by components today.
- * Dark mode is the locked default for the auth surface. */
+ * Dark mode is still the global default for non-auth surfaces. */
 export const COLOR = COLOR_DARK;
+
+/* Auth-surface palette. The login / signup / reset pages adopted
+ * light mode as their canonical look in Epic 12 — the dark variant
+ * is still available via COLOR_DARK if a user opts back in. Auth
+ * components import this alias so a future re-flip is a one-line
+ * change here, not a sweep of every styled element. */
+export const COLOR_AUTH = COLOR_LIGHT;
 
 /* ------------------------------------------------------------
  * Roles — semantic accent assignments. Components reference
@@ -98,6 +105,26 @@ export const ROLE: {
   link:       COLOR.teal, // teal
   focus:      COLOR.teal, // teal
   indicator:  COLOR.teal, // teal — module status dots, briefing pulse
+};
+
+/* Auth-surface role palette. Same semantic mapping as ROLE, but the
+ * accents come from COLOR_AUTH so they hit AAA contrast on the light
+ * canvas (deeper teal #008b82, deeper rose #e01766). Auth components
+ * default their accent props to these instead of ROLE.* */
+export const ROLE_AUTH: {
+  logo: string;
+  primaryCta: string;
+  eyebrow: string;
+  link: string;
+  focus: string;
+  indicator: string;
+} = {
+  logo:       COLOR_AUTH.rose,
+  primaryCta: COLOR_AUTH.teal,
+  eyebrow:    COLOR_AUTH.teal,
+  link:       COLOR_AUTH.teal,
+  focus:      COLOR_AUTH.teal,
+  indicator:  COLOR_AUTH.teal,
 };
 
 /* ------------------------------------------------------------

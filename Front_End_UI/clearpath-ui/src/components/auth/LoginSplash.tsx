@@ -1,6 +1,6 @@
 import React from 'react'
 import { ClarionMarkReveal } from '../brand/ClarionMark'
-import { COLOR, FONT, ROLE, MOTION } from '../../lib/clarion-tokens'
+import { COLOR_AUTH as COLOR, FONT, ROLE_AUTH as ROLE, MOTION } from '../../lib/clarion-tokens'
 
 /* ============================================================
  * LoginSplash — full-screen post-login transition
@@ -41,6 +41,27 @@ export const LoginSplash: React.FC<LoginSplashProps> = ({
   subtitle = 'Loading your briefing…',
   replayKey = 0,
 }) => {
+  // Splash is part of the auth surface — keep light mode for the
+  // ~2.4s lifetime so var(--canvas) inside the lens mark resolves
+  // to the light palette and the chrome stays consistent with the
+  // form pages the user just left.
+  //
+  // Snapshot the prior mode class and restore it exactly on unmount
+  // — never leave the body with no class (would unstyle the whole
+  // dashboard on the way out).
+  React.useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const body = document.body;
+    const hadLight = body.classList.contains('mode-light');
+    const hadDark = body.classList.contains('mode-dark');
+    body.classList.add('mode-light');
+    body.classList.remove('mode-dark');
+    return () => {
+      if (!hadLight) body.classList.remove('mode-light');
+      if (hadDark) body.classList.add('mode-dark');
+    };
+  }, []);
+
   return (
     <div
       role="status"
@@ -59,7 +80,8 @@ export const LoginSplash: React.FC<LoginSplashProps> = ({
         animation: `auth-fade-in 360ms ${MOTION.ease} both`,
       }}
     >
-      {/* Ambient teal + rose halos */}
+      {/* Ambient teal + rose halos — deeper accents to retain presence on
+          the light canvas (light mode uses #008b82 / #e01766). */}
       <div
         aria-hidden
         style={{
@@ -67,9 +89,9 @@ export const LoginSplash: React.FC<LoginSplashProps> = ({
           inset: 0,
           pointerEvents: 'none',
           background: `
-            radial-gradient(900px 600px at 30% 35%, rgba(0,195,180,0.18), transparent 60%),
-            radial-gradient(700px 500px at 70% 70%, rgba(255,71,137,0.10), transparent 65%),
-            radial-gradient(1400px 900px at 50% 110%, rgba(0,0,0,0.5), transparent 70%)
+            radial-gradient(900px 600px at 30% 35%, rgba(0,139,130,0.16), transparent 60%),
+            radial-gradient(700px 500px at 70% 70%, rgba(224,23,102,0.10), transparent 65%),
+            radial-gradient(1400px 900px at 50% 110%, rgba(12,26,42,0.06), transparent 70%)
           `,
         }}
       />
@@ -83,8 +105,8 @@ export const LoginSplash: React.FC<LoginSplashProps> = ({
           width: '100%',
           height: '100%',
           pointerEvents: 'none',
-          opacity: 0.18,
-          mixBlendMode: 'soft-light',
+          opacity: 0.10,
+          mixBlendMode: 'multiply',
         }}
       >
         <filter id="login-splash-grain">
@@ -111,7 +133,7 @@ export const LoginSplash: React.FC<LoginSplashProps> = ({
           replayKey={replayKey}
           size={180}
           ink={COLOR.ink}
-          accent={COLOR.rose}
+          accent={ROLE.logo}
           className="pulse-glow-mark"
         />
 
@@ -185,7 +207,7 @@ export const LoginSplash: React.FC<LoginSplashProps> = ({
             width: 280,
             height: 3,
             borderRadius: 999,
-            background: 'rgba(255,255,255,0.06)',
+            background: 'rgba(12,26,42,0.08)',
             overflow: 'hidden',
             marginTop: 4,
             animation: `auth-fade-in 500ms ${MOTION.ease} 1300ms both`,

@@ -1,4 +1,4 @@
-import { COLOR, FONT, ROLE, MOTION } from '../../lib/clarion-tokens';
+import { COLOR_AUTH as COLOR, FONT, ROLE_AUTH as ROLE, MOTION } from '../../lib/clarion-tokens';
 import { Icon } from './AuthPrimitives';
 
 /* ============================================================
@@ -76,7 +76,7 @@ function BriefingCard({ accent = ROLE.eyebrow, indicator = ROLE.indicator }: Bri
   const blur = (w: number, h: number, mute: number = 0.20) => (
     <span style={{
       display: 'inline-block', width: w, height: h, borderRadius: 4,
-      background: `rgba(240,246,255,${mute})`,
+      background: `rgba(12,26,42,${mute})`,
       filter: 'blur(2px)', verticalAlign: 'middle',
     }} />
   );
@@ -88,7 +88,7 @@ function BriefingCard({ accent = ROLE.eyebrow, indicator = ROLE.indicator }: Bri
       border: `1px solid ${COLOR.cardBorder}`,
       borderRadius: 16,
       padding: '40px 28px 44px',
-      boxShadow: '0 1px 2px rgba(0,0,0,0.4), 0 32px 64px -20px rgba(0,0,0,0.55)',
+      boxShadow: '0 1px 2px rgba(12,26,42,0.04), 0 32px 64px -20px rgba(12,26,42,0.18)',
       animation: `auth-fade-in ${MOTION.fadeIn}`,
     }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
@@ -131,7 +131,7 @@ function BriefingCard({ accent = ROLE.eyebrow, indicator = ROLE.indicator }: Bri
         ].map((m) => (
           <div key={m.label} style={{
             border: `1px solid ${COLOR.hairline}`,
-            background: 'rgba(255,255,255,0.025)',
+            background: COLOR.surface2,
             borderRadius: 10, padding: '8px 10px',
             display: 'flex', flexDirection: 'column', gap: 4,
           }}>
@@ -172,7 +172,7 @@ function ModuleStrip({ accent = ROLE.primaryCta, indicator = ROLE.indicator }: M
       display: 'flex', alignItems: 'stretch',
       border: `1px solid ${COLOR.hairline}`,
       borderRadius: 10, overflow: 'hidden',
-      background: 'rgba(13,28,52,0.4)',
+      background: 'rgba(255,255,255,0.6)',
       backdropFilter: 'blur(10px)', WebkitBackdropFilter: 'blur(10px)',
       width: '100%', maxWidth: 720,
       animation: `auth-fade-in 800ms ease-out 120ms both`,
@@ -214,8 +214,8 @@ function StageDemoCta({ accent = ROLE.primaryCta, onClick }: StageDemoCtaProps) 
     <a href="#" onClick={(e) => { e.preventDefault(); onClick && onClick(); }} style={{
       display: 'inline-flex', alignItems: 'center', gap: 12,
       padding: '10px 14px 10px 12px',
-      background: 'rgba(255,255,255,0.04)',
-      border: `1px solid rgba(255,255,255,0.12)`,
+      background: 'rgba(255,255,255,0.7)',
+      border: `1px solid ${COLOR.divider}`,
       borderRadius: 999, textDecoration: 'none',
       color: COLOR.ink, fontFamily: FONT.sans,
       backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)',

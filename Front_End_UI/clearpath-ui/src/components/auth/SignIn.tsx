@@ -1,5 +1,5 @@
 import React from 'react';
-import { COLOR, ROLE, TYPE } from '../../lib/clarion-tokens';
+import { COLOR_AUTH as COLOR, ROLE_AUTH as ROLE, TYPE } from '../../lib/clarion-tokens';
 import { AuthFrame } from './AuthFrame';
 import { Field, Input, Btn, Eyebrow } from './AuthPrimitives';
 

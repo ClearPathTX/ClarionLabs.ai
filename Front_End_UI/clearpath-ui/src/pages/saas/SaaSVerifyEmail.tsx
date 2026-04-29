@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { COLOR, ROLE, TYPE } from '../../lib/clarion-tokens'
+import { COLOR_AUTH as COLOR, ROLE_AUTH as ROLE, TYPE } from '../../lib/clarion-tokens'
 import { Btn, Eyebrow } from '../../components/auth/AuthPrimitives'
 import { ClarionMark, ClarionMarkSpin } from '../../components/brand/ClarionMark'
 import { saasApi } from '../../services/saasApi'
@@ -20,6 +20,22 @@ export const SaaSVerifyEmail = () => {
 
   const [status, setStatus] = useState<'verifying' | 'success' | 'error'>('verifying')
   const [message, setMessage] = useState('')
+
+  // Auth surface is locked to light mode — match the form pages.
+  // Snapshot prior mode class precisely; never leave the body without
+  // one or the next page's CSS vars all fall back to undefined.
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const body = document.body
+    const hadLight = body.classList.contains('mode-light')
+    const hadDark = body.classList.contains('mode-dark')
+    body.classList.add('mode-light')
+    body.classList.remove('mode-dark')
+    return () => {
+      if (!hadLight) body.classList.remove('mode-light')
+      if (hadDark) body.classList.add('mode-dark')
+    }
+  }, [])
 
   useEffect(() => {
     if (!token) {

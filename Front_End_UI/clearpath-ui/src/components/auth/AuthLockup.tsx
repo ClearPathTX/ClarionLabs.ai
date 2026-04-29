@@ -1,4 +1,4 @@
-import { COLOR, ROLE, FONT } from '../../lib/clarion-tokens';
+import { COLOR_AUTH as COLOR, ROLE_AUTH as ROLE, FONT } from '../../lib/clarion-tokens';
 import { LensMark } from './LensMark';
 
 /* ============================================================

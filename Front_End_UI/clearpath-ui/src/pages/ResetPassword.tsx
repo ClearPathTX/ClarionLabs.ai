@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { COLOR, ROLE, TYPE } from '../lib/clarion-tokens'
+import { COLOR_AUTH as COLOR, ROLE_AUTH as ROLE, TYPE } from '../lib/clarion-tokens'
 import { AuthFrame } from '../components/auth/AuthFrame'
 import { Field, Input as AuthInput, Btn, Eyebrow, PasswordRules } from '../components/auth/AuthPrimitives'
 import { ClarionMarkSpin } from '../components/brand/ClarionMark'
@@ -32,6 +32,24 @@ export const ResetPassword = () => {
   const [confirmPassword, setConfirmPassword] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [errors, setErrors] = useState<{ password?: string; confirmPassword?: string }>({})
+
+  // Auth surface is locked to light mode — the loading/invalid/success
+  // states render outside AuthFrame so we flip the body class here too.
+  // Snapshot prior mode class precisely and restore on unmount — never
+  // strip mode-light when the user was already in light, or the dashboard
+  // they navigate to renders with no theme class at all.
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const body = document.body
+    const hadLight = body.classList.contains('mode-light')
+    const hadDark = body.classList.contains('mode-dark')
+    body.classList.add('mode-light')
+    body.classList.remove('mode-dark')
+    return () => {
+      if (!hadLight) body.classList.remove('mode-light')
+      if (hadDark) body.classList.add('mode-dark')
+    }
+  }, [])
 
   // Validate token on mount
   useEffect(() => {

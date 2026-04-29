@@ -1,5 +1,4 @@
 import React from 'react';
-import { COLOR } from '../../lib/clarion-tokens';
 
 /* ============================================================
  * ClarionLabs · Lens Aperture Mark
@@ -29,7 +28,7 @@ export interface LensMarkProps {
   animated?: boolean;
 }
 
-export function LensMark({ ink = COLOR.ink, accent = COLOR.rose, size = 64, animated = false }: LensMarkProps) {
+export function LensMark({ ink = 'var(--ink)', accent = 'var(--accent-2)', size = 64, animated = false }: LensMarkProps) {
   // Pupil reads as a physical hole in the aperture — always paints the
   // current surface color so the open-center treatment works in both
   // light and dark modes. Theme-aware callers pass ink="var(--ink)";

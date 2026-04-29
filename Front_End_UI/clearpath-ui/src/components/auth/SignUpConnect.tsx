@@ -1,5 +1,5 @@
 import React from 'react';
-import { COLOR, FONT, ROLE, TYPE } from '../../lib/clarion-tokens';
+import { COLOR_AUTH as COLOR, FONT, ROLE_AUTH as ROLE, TYPE } from '../../lib/clarion-tokens';
 import { AuthFrame } from './AuthFrame';
 import { Field, Input, Btn, Eyebrow } from './AuthPrimitives';
 
@@ -64,13 +64,13 @@ interface SourceTileProps {
 function SourceTile({ source, active, onClick }: SourceTileProps) {
   const inkOnAccent = ROLE.primaryCta === COLOR.rose ? COLOR.inkOnRose : COLOR.inkOnTeal;
   const tintBg = ROLE.primaryCta === COLOR.rose
-    ? 'rgba(255,71,137,0.10)' : 'rgba(0,195,180,0.10)';
+    ? 'rgba(224,23,102,0.08)' : 'rgba(0,139,130,0.08)';
   return (
     <button type="button" onClick={onClick} style={{
       textAlign: 'left',
       padding: '14px 14px',
       borderRadius: 12,
-      background: active ? tintBg : 'rgba(255,255,255,0.04)',
+      background: active ? tintBg : COLOR.surface,
       border: `1.5px solid ${active ? ROLE.primaryCta : COLOR.hairline}`,
       cursor: 'pointer',
       display: 'flex', flexDirection: 'column', gap: 8,
@@ -80,7 +80,7 @@ function SourceTile({ source, active, onClick }: SourceTileProps) {
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <span style={{
           width: 32, height: 32, borderRadius: 8,
-          background: active ? ROLE.primaryCta : 'rgba(255,255,255,0.06)',
+          background: active ? ROLE.primaryCta : COLOR.surface3,
           color: active ? inkOnAccent : COLOR.ink,
           display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
           transition: '160ms ease',

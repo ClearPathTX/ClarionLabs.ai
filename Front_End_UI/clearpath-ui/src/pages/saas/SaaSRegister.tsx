@@ -7,7 +7,7 @@ import {
   useElements,
 } from '@stripe/react-stripe-js'
 import { loadStripe } from '@stripe/stripe-js'
-import { COLOR, FONT, ROLE, TYPE } from '../../lib/clarion-tokens'
+import { COLOR_AUTH as COLOR, FONT, ROLE_AUTH as ROLE, TYPE } from '../../lib/clarion-tokens'
 import { SignUpAccount } from '../../components/auth/SignUpAccount'
 import { SignUpConnect } from '../../components/auth/SignUpConnect'
 import { AuthFrame } from '../../components/auth/AuthFrame'
@@ -173,8 +173,8 @@ const PaymentStep = ({ onBack, onSuccess }: PaymentStepProps) => {
         <div
           style={{
             padding: '10px 12px',
-            background: 'rgba(255,71,137,0.10)',
-            border: '1px solid rgba(255,71,137,0.40)',
+            background: 'rgba(224,23,102,0.08)',
+            border: '1px solid rgba(224,23,102,0.30)',
             borderRadius: 10,
             color: COLOR.rose,
             fontSize: 13,

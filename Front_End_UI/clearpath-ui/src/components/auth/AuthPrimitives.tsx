@@ -1,13 +1,14 @@
 import React from 'react';
-import { COLOR, FONT, ROLE } from '../../lib/clarion-tokens';
+import { COLOR_AUTH as COLOR, FONT, ROLE_AUTH as ROLE } from '../../lib/clarion-tokens';
 
 /* ============================================================
  * ClarionLabs Auth · Form Primitives
  * ------------------------------------------------------------
  * Field, Input, Button, Eyebrow, Divider, PasswordRules, and a
  * minimal stroked icon set scoped to what auth needs. Theme is
- * locked to dark; if a future light variant is added these
- * become theme-aware.
+ * locked to LIGHT mode for the auth surface — see lib/clarion-tokens
+ * (COLOR_AUTH/ROLE_AUTH) for the active palette. Re-flipping is a
+ * one-line change in tokens, not a sweep here.
  * ============================================================ */
 
 export type IconName =
@@ -106,8 +107,8 @@ export function Input({ icon, accent = ROLE.focus, ...rest }: InputProps) {
           fontSize: 14, fontWeight: 400, letterSpacing: '-0.005em',
           outline: 'none',
           boxShadow: focused
-            ? `0 0 0 4px ${accent === COLOR.rose ? 'rgba(255,71,137,0.15)' : 'rgba(0,195,180,0.15)'}`
-            : 'inset 0 1px 0 rgba(255,255,255,0.04)',
+            ? `0 0 0 4px ${accent === COLOR.rose ? 'rgba(224,23,102,0.15)' : 'rgba(0,139,130,0.15)'}`
+            : 'inset 0 1px 0 rgba(255,255,255,0.6)',
           transition: '160ms ease',
         }}
       />

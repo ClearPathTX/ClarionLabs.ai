@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { COLOR, ROLE, TYPE } from '../lib/clarion-tokens'
+import { COLOR_AUTH as COLOR, ROLE_AUTH as ROLE, TYPE } from '../lib/clarion-tokens'
 import { AuthFrame } from '../components/auth/AuthFrame'
 import { Field, Input, Btn, Eyebrow, Icon } from '../components/auth/AuthPrimitives'
 import { LoginSplash } from '../components/auth/LoginSplash'
@@ -208,8 +208,8 @@ export const Login = () => {
                     gap: 10,
                     padding: 14,
                     borderRadius: 10,
-                    background: 'rgba(0,195,180,0.10)',
-                    border: '1px solid rgba(0,195,180,0.28)',
+                    background: 'rgba(0,139,130,0.10)',
+                    border: '1px solid rgba(0,139,130,0.26)',
                     fontSize: 13,
                     color: COLOR.ink,
                   }}

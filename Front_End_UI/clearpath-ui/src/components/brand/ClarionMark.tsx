@@ -65,6 +65,20 @@ export const CLARION_GEOMETRY: { blades: Blade[]; rings: Ring[]; cx: number; cy:
   return { blades, rings, cx, cy };
 })();
 
+/* ------------------------------------------------------------
+ * DESIGN-SYSTEM RULE — logo polarity follows the surface:
+ *   - Light mode: dark blades on light canvas (navy ink)
+ *   - Dark  mode: light blades on dark  canvas (white ink)
+ * The mark must NEVER be rendered with the same polarity as its
+ * surface, or it disappears (white-on-white, navy-on-navy).
+ *
+ * The defaults below resolve to var(--ink), which the design-
+ * system tokens flip per mode (#0c1a2a in light, #ffffff in
+ * dark). Callers should only override `ink` for special cases
+ * (e.g., knockouts, marketing hero treatments). If you find
+ * yourself passing a hardcoded color, ask first whether you
+ * actually want the variant to follow the theme.
+ * ------------------------------------------------------------ */
 interface ClarionMarkProps {
   ink?: string;
   accent?: string;
@@ -86,8 +100,8 @@ interface ClarionMarkAnimatedProps extends ClarionMarkProps {
  * Default — filled blades + ring arcs
  * ------------------------------------------------------------ */
 export const ClarionMark: React.FC<ClarionMarkProps> = ({
-  ink = '#ffffff',
-  accent = '#ff4789',
+  ink = 'var(--ink)',
+  accent = 'var(--accent-2)',
   size = 64,
   className,
   style,
@@ -128,8 +142,8 @@ export const ClarionMark: React.FC<ClarionMarkProps> = ({
  * Outlined — for dense UI, tags, small contexts
  * ------------------------------------------------------------ */
 export const ClarionMarkOutlined: React.FC<ClarionMarkProps> = ({
-  ink = '#ffffff',
-  accent = '#ff4789',
+  ink = 'var(--ink)',
+  accent = 'var(--accent-2)',
   size = 64,
   className,
   style,
@@ -221,8 +235,8 @@ export const ClarionMarkKnockout: React.FC<ClarionMarkKnockoutProps> = ({
  * ------------------------------------------------------------ */
 export const ClarionMarkBoot: React.FC<ClarionMarkAnimatedProps> = ({
   size = 200,
-  ink = '#ffffff',
-  accent = '#ff4789',
+  ink = 'var(--ink)',
+  accent = 'var(--accent-2)',
   replayKey = 0,
   className,
   style,
@@ -265,8 +279,8 @@ export const ClarionMarkBoot: React.FC<ClarionMarkAnimatedProps> = ({
  * ------------------------------------------------------------ */
 export const ClarionMarkReveal: React.FC<ClarionMarkAnimatedProps> = ({
   size = 200,
-  ink = '#ffffff',
-  accent = '#ff4789',
+  ink = 'var(--ink)',
+  accent = 'var(--accent-2)',
   replayKey = 0,
   className,
   style,
@@ -288,7 +302,7 @@ export const ClarionMarkReveal: React.FC<ClarionMarkAnimatedProps> = ({
         style={{ opacity: b.op }}
       />
     ))}
-    <circle className="reveal-pupil" cx="32" cy="32" r="5.5" fill="#0a1628" />
+    <circle className="reveal-pupil" cx="32" cy="32" r="5.5" fill="var(--canvas)" />
     <g fill="none" stroke={ink} strokeWidth="6.5" strokeLinecap="round">
       {CLARION_GEOMETRY.rings.map((r, i) => (
         <path
@@ -309,8 +323,8 @@ export const ClarionMarkReveal: React.FC<ClarionMarkAnimatedProps> = ({
  * ------------------------------------------------------------ */
 export const ClarionMarkSpin: React.FC<ClarionMarkProps> = ({
   size = 200,
-  ink = '#ffffff',
-  accent = '#ff4789',
+  ink = 'var(--ink)',
+  accent = 'var(--accent-2)',
   className,
   style,
 }) => (

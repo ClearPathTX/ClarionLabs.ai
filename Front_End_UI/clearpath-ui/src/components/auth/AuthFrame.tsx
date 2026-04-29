@@ -1,5 +1,5 @@
 import React from 'react';
-import { COLOR, FONT, ROLE, LAYOUT } from '../../lib/clarion-tokens';
+import { COLOR_AUTH as COLOR, FONT, ROLE_AUTH as ROLE, LAYOUT } from '../../lib/clarion-tokens';
 import { AuthLockup } from './AuthLockup';
 import { LiveProductStage } from './LiveProductStage';
 
@@ -32,6 +32,28 @@ export interface AuthFrameProps {
 
 export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFrameProps) {
   const h = tall ? LAYOUT.heightTall : LAYOUT.heightShort;
+
+  // Auth surface is locked to light mode. Force the design-system body
+  // class for the duration of the mount so var(--canvas)/var(--ink)/etc.
+  // resolve to the light palette regardless of the user's saved theme.
+  //
+  // On unmount, snapshot whichever mode class was on the body BEFORE we
+  // touched it and put exactly that back — never leave the body with no
+  // mode class, or every CSS var falls back to undefined and the whole
+  // dashboard renders unstyled (the "glitched login → light dashboard"
+  // bug). If the prior state had no class either, leave it alone.
+  React.useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const body = document.body;
+    const hadLight = body.classList.contains('mode-light');
+    const hadDark = body.classList.contains('mode-dark');
+    body.classList.add('mode-light');
+    body.classList.remove('mode-dark');
+    return () => {
+      if (!hadLight) body.classList.remove('mode-light');
+      if (hadDark) body.classList.add('mode-dark');
+    };
+  }, []);
 
   // Mobile-first SSR-safe: assume narrow until mount confirms otherwise.
   const [isWide, setIsWide] = React.useState<boolean>(false);
@@ -85,13 +107,14 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
           gridTemplateRows: 'auto 1fr auto',
           padding: LAYOUT.framePad,
         }}>
-          {/* Ambient glow background */}
+          {/* Ambient glow background — pulled toward warm white with deeper
+              teal/rose tints for AAA contrast on light mode. */}
           <div style={{
             position: 'absolute', inset: 0, pointerEvents: 'none',
             background:
-              `radial-gradient(900px 600px at 18% 32%, rgba(0,195,180,0.18), transparent 60%),
-               radial-gradient(700px 500px at 82% 78%, rgba(255,71,137,0.10), transparent 65%),
-               radial-gradient(1200px 800px at 50% 100%, rgba(0,0,0,0.4), transparent 70%)`,
+              `radial-gradient(900px 600px at 18% 32%, rgba(0,139,130,0.16), transparent 60%),
+               radial-gradient(700px 500px at 82% 78%, rgba(224,23,102,0.10), transparent 65%),
+               radial-gradient(1200px 800px at 50% 100%, rgba(12,26,42,0.05), transparent 70%)`,
           }} />
 
           {/* Top — lockup, left-aligned. Sized up + animated so the brand
@@ -139,22 +162,22 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
         </div>
       ) : null}
 
-      {/* RIGHT — Form pane (gradient + grain) */}
+      {/* RIGHT — Form pane (light gradient + grain) */}
       <div style={{
         position: 'relative', overflow: 'hidden',
         width: isWide ? undefined : '100%',
         display: 'flex', flexDirection: 'column', justifyContent: 'center',
-        background: 'linear-gradient(135deg, #0a1628 0%, #0d1d35 50%, #0a1424 100%)',
+        background: 'linear-gradient(135deg, #ffffff 0%, #f2f7fb 50%, #e8f1f6 100%)',
       }}>
-        {/* Color tint */}
+        {/* Color tint — soft teal pulled in from the bottom-right */}
         <div style={{
           position: 'absolute', inset: 0, pointerEvents: 'none',
-          background: 'radial-gradient(ellipse 80% 50% at 80% 110%, rgba(0,195,180,0.18), transparent 70%)',
+          background: 'radial-gradient(ellipse 80% 50% at 80% 110%, rgba(0,139,130,0.14), transparent 70%)',
         }} />
-        {/* SVG grain — subtle */}
+        {/* SVG grain — subtle, multiply blends well on light surfaces */}
         <svg style={{
           position: 'absolute', inset: 0, width: '100%', height: '100%',
-          pointerEvents: 'none', opacity: 0.18, mixBlendMode: 'soft-light',
+          pointerEvents: 'none', opacity: 0.10, mixBlendMode: 'multiply',
         }}>
           <filter id="auth-grain">
             <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves={2} seed={3} stitchTiles="stitch" />
