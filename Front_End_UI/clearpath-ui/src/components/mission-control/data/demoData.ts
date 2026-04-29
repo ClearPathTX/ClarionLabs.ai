@@ -20,7 +20,6 @@
 export type Weather = 'calm' | 'single' | 'multi';
 export type ModuleState = 'alert' | 'warning' | 'healthy';
 export type DeltaDir = 'good-up' | 'good-down' | 'bad-up' | 'bad-down' | 'flat';
-export type InsightTone = 'alert' | 'warn' | 'win' | 'rhythm';
 export type ModuleVariant = 'data' | 'action' | 'status';
 export type CategoryKey = 'ai' | 'analytics' | 'content' | 'productivity';
 
@@ -55,54 +54,12 @@ export interface ModuleDecoration {
   spark?: number[];
 }
 
-export interface InsightAction {
-  label: string;
-  icon: string;
-  primary?: boolean;
-}
-
-export interface Insight {
-  tone: InsightTone;
-  icon: string;
-  tag: string;
-  time: string;
-  /** Pre-rendered HTML — rendered via dangerouslySetInnerHTML. */
-  text: string;
-  actions: InsightAction[];
-}
-
-export interface Trajectory {
-  title: string;
-  sub: string;
-  rangeOptions: string[];
-  yLabels: string[];
-  yMin: number;
-  yMax: number;
-  nowIndex: number;
-  spikeIndex: number;
-  baseline: number[];
-  actual: number[];
-  spike: { tag: string; msg: string } | null;
-  deltaPct: string;
-  overspend?: string | null;
-  foretell?: string | null;
-}
-
-export interface HeroPill {
-  icon: string;
-  label: string;
-}
-
-export interface HeroCopy {
-  eyebrow: string;
-  line1: string;
-  line2: string;
-  pulse: boolean;
-  pills: HeroPill[];
-  trajectoryKey: 'meta' | 'pipeline' | 'multi';
-  briefKey: Weather;
-  briefSub: string;
-}
+/* Note: the legacy Insight, Trajectory, HeroCopy, HeroPill, InsightAction
+ * interfaces and the matching INSIGHTS / TRAJECTORIES / HERO_COPY data
+ * exports were removed when McHero / McTrajectoryChart / McBriefing got
+ * scrapped in favor of the data-driven McHeroV2. The Command Center now
+ * pulls real signals from /command-center/* endpoints + Celery-prepared
+ * tables (clarion_briefs, user_session_deltas, clarion_starters). */
 
 /* ============================================================
  * Sparkline shapes
@@ -125,166 +82,6 @@ export const SPARKS: Record<string, number[]> = {
   syncCalm: [99.95, 99.95, 99.95, 99.94, 99.94, 99.93, 99.93, 99.92, 99.91, 99.90, 99.88, 99.85, 99.82, 99.79, 99.78, 99.80, 99.83, 99.86, 99.89, 99.91, 99.92, 99.93, 99.94, 99.95],
   gbpCalm: [840, 860, 890, 910, 930, 940, 960, 970, 980, 990, 1000, 1010, 1020, 1030, 1040, 1050, 1055, 1060, 1062, 1064, 1066, 1068, 1070, 1072],
   flat: [50, 50, 51, 50, 49, 50, 51, 51, 50, 50, 51, 50, 50, 49, 50, 51, 50, 50, 51, 50, 50, 49, 50, 50],
-};
-
-/* ============================================================
- * Trajectory chart shapes — keyed by hero state
- * ============================================================ */
-export const TRAJECTORIES: Record<HeroCopy['trajectoryKey'], Trajectory> = {
-  meta: {
-    title: 'Meta CPM trajectory',
-    sub: 'Last 24 hours · cost per mille across all Meta accounts',
-    rangeOptions: ['24h', '7d', '30d'],
-    yLabels: ['$10', '$15', '$20', '$25', '$30'],
-    yMin: 8,
-    yMax: 32,
-    nowIndex: 23,
-    spikeIndex: 17,
-    baseline: [18.4, 18.1, 17.9, 18.0, 18.2, 18.5, 18.7, 19.1, 19.4, 19.6, 19.8, 20.0, 20.1, 20.0, 19.9, 19.8, 19.7, 19.6, 19.5, 19.4, 19.2, 19.0, 18.8, 18.6],
-    actual: [18.6, 18.3, 18.1, 18.4, 18.6, 19.0, 19.5, 20.1, 20.6, 21.0, 21.4, 21.9, 22.5, 23.1, 23.8, 24.6, 25.7, 28.4, 27.8, 27.1, 26.8, 27.4, 28.1, 28.4],
-    spike: { tag: '⚠ Anomaly · 17:00', msg: 'Meta CPM jumped to <b>$28.40</b> — <b>+40%</b> vs trailing 7d. Brand video creative entered fatigue.' },
-    deltaPct: '+40.1%',
-    overspend: '$1,840',
-  },
-  pipeline: {
-    title: 'Pipeline · admits trajectory',
-    sub: 'Last 14 days · qualified leads → admits across 3 facilities',
-    rangeOptions: ['14d', '30d', 'QTD'],
-    yLabels: ['0', '5', '10', '15', '20'],
-    yMin: 0,
-    yMax: 22,
-    nowIndex: 23,
-    spikeIndex: -1,
-    baseline: [9, 9, 10, 10, 10, 11, 11, 11, 12, 12, 12, 12, 12, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13],
-    actual: [10, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 15, 15, 16, 16, 16, 17, 17, 17, 17, 18, 18, 18, 18],
-    spike: null,
-    deltaPct: '+18.4%',
-    overspend: null,
-    foretell: 'Friday will close near <b>22 admits</b> if pace holds',
-  },
-  multi: {
-    title: 'Anomaly index · all sources',
-    sub: 'Last 24 hours · weighted variance across 9 connectors',
-    rangeOptions: ['24h', '7d', '30d'],
-    yLabels: ['0', '25', '50', '75', '100'],
-    yMin: 0,
-    yMax: 100,
-    nowIndex: 23,
-    spikeIndex: 22,
-    baseline: [12, 12, 11, 11, 12, 13, 14, 15, 16, 17, 18, 18, 19, 19, 20, 21, 22, 22, 21, 20, 20, 21, 21, 21],
-    actual: [14, 15, 18, 22, 28, 34, 40, 46, 52, 58, 62, 66, 70, 68, 65, 68, 72, 78, 82, 86, 88, 92, 96, 94],
-    spike: { tag: '⚠ Index · 96', msg: 'Three concurrent anomalies — <b>Meta CPM</b>, <b>Call routing</b>, <b>B.E.N. eligibility</b>. Compound risk elevated.' },
-    deltaPct: '+312%',
-    overspend: '3 active',
-  },
-};
-
-/* ============================================================
- * Insight stacks — keyed by weather state
- * ============================================================ */
-export const INSIGHTS: Record<Weather, Insight[]> = {
-  single: [
-    {
-      tone: 'alert', icon: 'trending-up', tag: 'Spend', time: 'Detected 18 min ago',
-      text: 'Meta CPM has climbed <b>+40% in 24h</b>, driven by Brand-Video creative fatigue. Estimated <b>$1,840</b> overspend if held until midnight.',
-      actions: [{ label: 'Investigate', icon: 'search', primary: true }, { label: 'Pause creative', icon: 'pause' }],
-    },
-    {
-      tone: 'warn', icon: 'phone-off', tag: 'Voice', time: 'Pattern · 6 days',
-      text: 'On average <b>14 inbound calls</b> hit voicemail after 6pm — a <b>9.1% lost-lead</b> rate. Coverage extension or Twilio reroute available.',
-      actions: [{ label: 'See call log', icon: 'list', primary: true }, { label: 'Dismiss', icon: 'x' }],
-    },
-    {
-      tone: 'win', icon: 'sparkles', tag: 'Opportunity', time: '4h forecast',
-      text: 'Google Search CPL is steady at <b>$142</b> with headroom on three campaigns. Shifting <b>$600/day</b> from Meta could yield <b>~4 admits</b>.',
-      actions: [{ label: 'See plan', icon: 'arrow-right', primary: true }, { label: 'Snooze', icon: 'clock' }],
-    },
-  ],
-  calm: [
-    {
-      tone: 'win', icon: 'trending-up', tag: 'Pipeline', time: '14d trend',
-      text: 'Qualified leads are tracking <b>+18.4%</b> vs last week. <b>Brookhaven</b> is leading; <b>Cypress House</b> just crossed its monthly admits goal.',
-      actions: [{ label: 'Brief the team', icon: 'send', primary: true }, { label: 'Snapshot', icon: 'camera' }],
-    },
-    {
-      tone: 'win', icon: 'target', tag: 'Spend', time: 'Today',
-      text: 'Combined CPL is <b>$138</b> — 6% under target. Room to scale Google Search by <b>$400/day</b> without breaching the cap.',
-      actions: [{ label: 'See scale plan', icon: 'arrow-right', primary: true }, { label: 'Hold steady', icon: 'pause' }],
-    },
-    {
-      tone: 'rhythm', icon: 'clock', tag: 'Rhythm', time: 'Due in 2h',
-      text: '<b>Friday brief</b> for Brookhaven and Cypress House is due at <b>5:00pm CT</b>. Last week\'s draft saved you 38 minutes — generate this one?',
-      actions: [{ label: 'Generate draft', icon: 'file-text', primary: true }, { label: 'Snooze', icon: 'clock' }],
-    },
-  ],
-  multi: [
-    {
-      tone: 'alert', icon: 'trending-up', tag: '#1 · Spend', time: 'Detected 18m ago',
-      text: '<b>Meta CPM +40%</b> in 24h. Brand-Video creative fatigued. <b>$1,840</b> projected overspend tonight.',
-      actions: [{ label: 'Investigate', icon: 'search', primary: true }, { label: 'Pause creative', icon: 'pause' }],
-    },
-    {
-      tone: 'alert', icon: 'phone-off', tag: '#2 · Voice', time: 'Detected 42m ago',
-      text: '<b>Call routing failing</b> for Brookhaven — 31 calls dropped to busy in 3h. Twilio failover not engaged.',
-      actions: [{ label: 'Open routing', icon: 'phone-call', primary: true }, { label: 'Page on-call', icon: 'bell' }],
-    },
-    {
-      tone: 'alert', icon: 'shield-alert', tag: '#3 · Verify', time: 'Detected 8m ago',
-      text: '<b>B.E.N. eligibility queue</b> stalled at 23 unverified — payor API returning 5xx since 14:31. Admits at risk.',
-      actions: [{ label: 'See queue', icon: 'list', primary: true }, { label: 'Retry batch', icon: 'refresh-cw' }],
-    },
-  ],
-};
-
-/* ============================================================
- * Hero copy per weather state
- * ============================================================ */
-export const HERO_COPY: Record<Weather, HeroCopy> = {
-  single: {
-    eyebrow: "Today's brief · Monday",
-    line1: 'Good afternoon, Kevin.',
-    line2: 'One thing needs you',
-    pulse: true,
-    pills: [
-      { icon: 'trending-up', label: 'Why is Meta CPM up?' },
-      { icon: 'phone-call', label: "Show today's calls" },
-      { icon: 'users', label: 'Pipeline by stage' },
-      { icon: 'file-text', label: 'Build weekly report' },
-    ],
-    trajectoryKey: 'meta',
-    briefKey: 'single',
-    briefSub: '3 detected · last 7 days',
-  },
-  calm: {
-    eyebrow: "Today's brief",
-    line1: 'Good afternoon, Kevin.',
-    line2: "Everything's holding.",
-    pulse: false,
-    pills: [
-      { icon: 'send', label: 'Brief the team' },
-      { icon: 'file-text', label: 'Generate Friday report' },
-      { icon: 'trending-up', label: 'Show pipeline trend' },
-      { icon: 'target', label: 'Where can we scale?' },
-    ],
-    trajectoryKey: 'pipeline',
-    briefKey: 'calm',
-    briefSub: 'Forward-looking · this week',
-  },
-  multi: {
-    eyebrow: "Today's brief · Monday",
-    line1: 'Good afternoon, Kevin.',
-    line2: 'Three things need you',
-    pulse: true,
-    pills: [
-      { icon: 'list', label: 'Triage all 3' },
-      { icon: 'bell', label: 'Page on-call' },
-      { icon: 'phone-call', label: 'Open routing' },
-      { icon: 'pause', label: 'Pause Meta spend' },
-    ],
-    trajectoryKey: 'multi',
-    briefKey: 'multi',
-    briefSub: '3 active · ranked by impact',
-  },
 };
 
 /* ============================================================

@@ -23,9 +23,13 @@ export interface LensMarkProps {
   ink?: string;
   accent?: string;
   size?: number;
+  /** When true, blades slowly rotate and the accent blade gently pulses.
+   *  Geometry is unchanged — motion is layered on top, paused for users
+   *  who prefer reduced motion (see auth.css). */
+  animated?: boolean;
 }
 
-export function LensMark({ ink = COLOR.ink, accent = COLOR.rose, size = 64 }: LensMarkProps) {
+export function LensMark({ ink = COLOR.ink, accent = COLOR.rose, size = 64, animated = false }: LensMarkProps) {
   const isOnDark = /^#(f|e|d)/i.test(ink) || ink === '#ffffff' || ink === 'white';
   const pupilFill = isOnDark ? COLOR.canvas : ink;
 
@@ -46,7 +50,11 @@ export function LensMark({ ink = COLOR.ink, accent = COLOR.rose, size = 64 }: Le
         d={`M ${cx} ${cy} L ${x0.toFixed(2)} ${y0.toFixed(2)} L ${x1.toFixed(2)} ${y1.toFixed(2)} Z`}
         fill={isAccent ? accent : ink}
         opacity={op}
-      />
+      >
+        {animated && isAccent ? (
+          <animate attributeName="opacity" values="1;0.6;1" dur="3.2s" repeatCount="indefinite" />
+        ) : null}
+      </path>
     );
   }
 
@@ -58,7 +66,22 @@ export function LensMark({ ink = COLOR.ink, accent = COLOR.rose, size = 64 }: Le
         <path d="M 39.0 58.1 A 27 27 0 0 1 5.92 25.0" opacity="1.00" />
         <path d="M 5.92 39.0 A 27 27 0 0 1 39.0 5.91" opacity="0.95" />
       </g>
-      {blades}
+      {/* Blades rotate as a single group so the iris-aperture metaphor
+          reads as the camera focusing — like the analytics engine
+          adjusting in real time. Ring arcs above stay anchored. */}
+      <g className={animated ? 'auth-lens-spin' : undefined}>
+        {animated ? (
+          <animateTransform
+            attributeName="transform"
+            type="rotate"
+            from={`0 ${cx} ${cy}`}
+            to={`360 ${cx} ${cy}`}
+            dur="28s"
+            repeatCount="indefinite"
+          />
+        ) : null}
+        {blades}
+      </g>
       <circle cx={cx} cy={cy} r="5.5" fill={pupilFill} />
     </svg>
   );

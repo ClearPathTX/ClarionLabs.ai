@@ -3,8 +3,7 @@ import { useNavigate } from 'react-router-dom'
 
 import { McHeader, type McHeaderTab } from './McHeader'
 import { McStatusStrip } from './McStatusStrip'
-import { McHero } from './McHero'
-import { McBriefing } from './McBriefing'
+import { McHeroV2 } from './McHeroV2'
 import {
   McModulesGrid,
   type McCategorySection,
@@ -12,13 +11,13 @@ import {
 } from './McModulesGrid'
 import { McSearchPalette, type McSearchEntry } from './McSearchPalette'
 import { McFooter } from './McFooter'
+import { type Weather } from './data/demoData'
+import { getLauncherIdentity, type LauncherIdentity } from './data/launcherMap'
 import {
-  defaultModuleDecorations,
-  makeFallbackDecoration,
-  type CategoryKey,
-  type ModuleDecoration,
-  type Weather,
-} from './data/demoData'
+  commandCenterApi,
+  type ModuleBriefsResponse,
+  type StateOfBusinessResponse,
+} from '../../services/commandCenterApi'
 import type { Module, ModuleCategory } from '../../config/modules'
 
 /* ============================================================
@@ -60,70 +59,33 @@ export interface MissionControlProps {
   children?: React.ReactNode
 }
 
-const KNOWN_CATEGORY_KEYS: CategoryKey[] = ['ai', 'analytics', 'content', 'productivity']
-
-function isKnownCategoryKey(key: string): key is CategoryKey {
-  return (KNOWN_CATEGORY_KEYS as string[]).includes(key)
-}
-
 /* Build grouped sections from the live category config. Each section
  * preserves the input config order so role-filtered roster renders
- * deterministically. */
+ * deterministically. Launcher identity comes from launcherMap.ts —
+ * the single source of truth for module-to-state mapping. */
 function groupModules(
   categories: Record<string, ModuleCategory>
 ): McCategorySection[] {
   const sections: McCategorySection[] = []
   for (const [key, cat] of Object.entries(categories)) {
     if (cat.modules.length === 0) continue
-    const categoryKey: CategoryKey | undefined = isKnownCategoryKey(key)
-      ? key
-      : undefined
     sections.push({
       key,
       label: cat.label,
-      modules: cat.modules.map((m) => buildEntry(m, cat.label, categoryKey)),
+      modules: cat.modules.map((m) => buildEntry(m)),
     })
   }
   return sections
 }
 
-function buildEntry(
-  m: Module,
-  categoryLabel: string,
-  categoryKey: CategoryKey | undefined
-): McModuleEntry {
-  const lookup = defaultModuleDecorations[m.id]
-  // If the live module has a category key we recognize, layer it onto the
-  // decoration so the section accent cascades correctly even when the
-  // decoration's own categoryKey was omitted.
-  const fallback: ModuleDecoration = makeFallbackDecoration({
-    iconName: lucideIconNameFor(m),
-    cat: categoryLabel.toUpperCase(),
-    categoryKey,
-    description: m.description,
-  })
-  const merged: ModuleDecoration = lookup
-    ? { ...lookup, categoryKey: lookup.categoryKey ?? categoryKey }
-    : fallback
-
+function buildEntry(m: Module): McModuleEntry {
+  const identity: LauncherIdentity = getLauncherIdentity(m.id)
   return {
     id: m.id,
     name: m.title,
-    decoration: merged,
+    identity,
     path: m.path,
   }
-}
-
-/* Best-effort: extract a lucide string name from the live module's
- * LucideIcon component. lucide-react components have a displayName.
- * If we can't read it, default to a safe icon. */
-function lucideIconNameFor(m: Module): string {
-  const dn = (m.icon as { displayName?: string })?.displayName
-  if (!dn) return 'activity'
-  return dn
-    .replace(/([a-z])([A-Z0-9])/g, '$1-$2')
-    .replace(/([0-9])([A-Z])/g, '$1-$2')
-    .toLowerCase()
 }
 
 export function MissionControl({
@@ -153,7 +115,33 @@ export function MissionControl({
     return () => clearInterval(id)
   }, [])
 
-  // Grouped sections derived from live config + decorations.
+  // Hero data — fetched once at the parent level so McHeroV2 (Console +
+  // ribbon) and McModulesGrid (launcher cards) read from a single source.
+  // State-of-business carries `module_metrics` for the supplemental
+  // metrics on B.E.N./Sync/CRM cards. Module briefs drive the status dot
+  // + headline metric on Meta/Google/CTM cards.
+  const [sob, setSob] = useState<StateOfBusinessResponse | null>(null)
+  const [sobLoading, setSobLoading] = useState(true)
+  const [briefs, setBriefs] = useState<ModuleBriefsResponse | null>(null)
+  useEffect(() => {
+    const ctl = new AbortController()
+    commandCenterApi
+      .stateOfBusiness(ctl.signal)
+      .then((r) => setSob(r))
+      .catch((e) => {
+        if (e?.name !== 'AbortError') console.warn('state-of-business fetch failed', e)
+      })
+      .finally(() => setSobLoading(false))
+    commandCenterApi
+      .moduleBriefs(ctl.signal)
+      .then((r) => setBriefs(r))
+      .catch((e) => {
+        if (e?.name !== 'AbortError') console.warn('module-briefs fetch failed', e)
+      })
+    return () => ctl.abort()
+  }, [])
+
+  // Grouped sections derived from live config + launcher identities.
   const sections = useMemo(() => groupModules(categories), [categories])
 
   // Flat list (for status strip count + search palette).
@@ -168,9 +156,9 @@ export function MissionControl({
       allModules.map((m) => ({
         id: m.id,
         title: m.name,
-        description: m.decoration.cat,
-        category: m.decoration.cat,
-        icon: m.decoration.icon,
+        description: m.identity.subtitle,
+        category: m.identity.category,
+        icon: m.identity.glyphIcon ?? 'activity',
         path: m.path,
       })),
     [allModules]
@@ -196,17 +184,6 @@ export function MissionControl({
       el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }
     // command/reports/team — no-op for now
-  }
-
-  // AI asker: navigate to analyst with the query as a URL param.
-  const handleAsk = (query: string) => {
-    if (!query.trim()) return
-    navigate(`${analystPath}?q=${encodeURIComponent(query.trim())}`)
-  }
-
-  // Pill clicks: send the pill label as a canned query to the analyst.
-  const handlePillClick = (label: string) => {
-    navigate(`${analystPath}?q=${encodeURIComponent(label)}`)
   }
 
   // Module card click → navigate.
@@ -238,14 +215,23 @@ export function MissionControl({
       />
 
       <main className="mc-page">
-        <McHero
-          weather={weather}
+        <McHeroV2
           userFirstName={userFirstName}
-          onAsk={handleAsk}
-          onPillClick={handlePillClick}
+          analystPath={analystPath}
+          // SaaS users land at /saas/* paths; mirror the analyst's prefix
+          // for the SynthReport CTA so the deep-link stays in-tenant.
+          synthReportPath={
+            analystPath.startsWith('/saas/') ? '/saas/synth-report' : '/synth-report'
+          }
+          sob={sob}
+          sobLoading={sobLoading}
         />
-        <McBriefing weather={weather} />
-        <McModulesGrid sections={sections} onModuleClick={handleModuleClick} />
+        <McModulesGrid
+          sections={sections}
+          onModuleClick={handleModuleClick}
+          briefs={briefs}
+          moduleMetrics={sob?.module_metrics}
+        />
       </main>
 
       <McFooter sourceCount={allModules.length} clientCount={1} />

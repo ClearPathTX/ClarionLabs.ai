@@ -62,6 +62,7 @@ export default defineConfig({
       '/job-status': proxyConfig,
       '/synth-report': proxyConfig,
       '/live-coach': spaProxyConfig,
+      '/command-center': proxyConfig,
 
       // --- Routes that share a prefix with SPA pages ---
       // Bypass returns index.html for browser navigation (text/html)

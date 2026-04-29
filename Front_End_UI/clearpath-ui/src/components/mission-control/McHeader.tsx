@@ -1,5 +1,5 @@
 import React from 'react'
-import { ClarionMark } from '../brand/ClarionMark'
+import { AuthLockup } from '../auth/AuthLockup'
 import { McIcon } from './McIcon'
 import { useTheme } from '../../context/ThemeContext'
 
@@ -47,13 +47,15 @@ export function McHeader({
 
   return (
     <header className="mc-head">
+      {/* v2.3: dashboard top-left brand lockup matches the login page —
+       *  AuthLockup encapsulates the lens mark + accent-treated wordmark
+       *  ("a" + "i" stem/dot + "Labs" all in rose). Size 'md' for header
+       *  presence (sm felt cramped against the rest of the header chrome).
+       *  ink="var(--ink)" makes the mark + wordmark follow the theme — the
+       *  default COLOR.ink from clarion-tokens is hardcoded white for the
+       *  auth dark-stage. */}
       <div className="mc-brand">
-        <div className="mc-brand-mark">
-          <ClarionMark size={28} ink="var(--ink)" accent="var(--accent-2)" />
-        </div>
-        <div className="mc-brand-name">
-          Clarion<span>Labs</span>
-        </div>
+        <AuthLockup size="md" ink="var(--ink)" />
       </div>
 
       <div className="mc-tabs">

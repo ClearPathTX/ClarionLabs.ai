@@ -78,11 +78,14 @@ export const moduleCategories: Record<ModuleCategoryKey, ModuleCategory> = {
         requiresAdmin: true,
       },
       {
+        // The real Google Ads dashboard — KPIs, campaigns, landing pages.
+        // Lives at /dashboard (the legacy main analytics page from before
+        // Mission Control became the home surface).
         id: 'googleads',
         title: 'Google Ads',
         description: 'Search + PMax performance',
         icon: Megaphone,
-        path: '/googleads',
+        path: '/dashboard',
         gradient: 'from-orange-500 to-amber-500',
         requiresAdmin: true,
       },
@@ -144,6 +147,18 @@ export const moduleCategories: Record<ModuleCategoryKey, ModuleCategory> = {
         icon: Video,
         path: '/media-generator',
         gradient: 'from-rose-500 to-pink-600',
+        requiresAdmin: true,
+      },
+      {
+        // The /googleads route hosts <GoogleAdsGenerator /> — an AI tool
+        // that drafts Google Ads copy. Originally mis-categorized as
+        // the Google Ads analytics dashboard; relocated here in v2.3a.
+        id: 'ads-generator',
+        title: 'Ads Generator',
+        description: 'AI-drafted Google Ads copy',
+        icon: Megaphone,
+        path: '/googleads',
+        gradient: 'from-orange-500 to-amber-500',
         requiresAdmin: true,
       },
     ],

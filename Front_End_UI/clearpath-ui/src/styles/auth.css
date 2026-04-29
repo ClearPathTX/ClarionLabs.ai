@@ -35,13 +35,43 @@
   to   { opacity: 1; transform: translateY(0); }
 }
 
+/* Lockup entrance — mark scales up, wordmark fades in just behind it. */
+@keyframes auth-mark-rise {
+  0%   { opacity: 0; transform: scale(0.82) rotate(-8deg); }
+  60%  { opacity: 1; transform: scale(1.04) rotate(2deg); }
+  100% { opacity: 1; transform: scale(1) rotate(0); }
+}
+@keyframes auth-wordmark-rise {
+  0%   { opacity: 0; transform: translateX(-8px); letter-spacing: 0.02em; }
+  100% { opacity: 1; transform: translateX(0);    letter-spacing: -0.035em; }
+}
+
+/* Halo behind the lens — slow breathing glow, synced to the stage pulse cadence. */
+@keyframes auth-halo-breathe {
+  0%, 100% { opacity: 0.55; transform: translate(-50%, -50%) scale(1);    }
+  50%      { opacity: 0.95; transform: translate(-50%, -50%) scale(1.12); }
+}
+
+/* Accent letterforms — slow shimmer that tracks the rose blade on the mark. */
+@keyframes auth-accent-shimmer {
+  0%, 100% { filter: brightness(1)    drop-shadow(0 0 0    rgba(255,71,137,0)); }
+  50%      { filter: brightness(1.15) drop-shadow(0 0 6px  rgba(255,71,137,0.55)); }
+}
+
 /* Honor reduced motion on the auth surface too. */
 @media (prefers-reduced-motion: reduce) {
   [style*="auth-pulse"],
   [style*="auth-spark"],
   [style*="auth-line-draw"],
   [style*="auth-anomaly"],
-  [style*="auth-fade-in"] {
+  [style*="auth-fade-in"],
+  [style*="auth-mark-rise"],
+  [style*="auth-wordmark-rise"],
+  [style*="auth-halo-breathe"],
+  [style*="auth-accent-shimmer"] {
     animation: none !important;
   }
+  /* Stop SVG animations on the lens mark too. */
+  .auth-lens-spin { animation: none !important; }
+  .auth-lens-spin animateTransform { display: none; }
 }

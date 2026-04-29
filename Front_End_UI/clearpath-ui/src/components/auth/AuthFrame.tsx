@@ -94,9 +94,11 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
                radial-gradient(1200px 800px at 50% 100%, rgba(0,0,0,0.4), transparent 70%)`,
           }} />
 
-          {/* Top — lockup, left-aligned */}
+          {/* Top — lockup, left-aligned. Sized up + animated so the brand
+              reads as the hero of the stage, layered on top of the existing
+              ambient glows (not replacing them). */}
           <div style={{ position: 'relative', zIndex: 2 }}>
-            <AuthLockup accent={ROLE.logo} size="md" />
+            <AuthLockup accent={ROLE.logo} size="lg" animated />
           </div>
 
           {/* Middle — briefing card + module strip + demo CTA, centered. */}
