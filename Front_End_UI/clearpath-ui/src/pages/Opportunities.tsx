@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Search,
@@ -7,20 +7,34 @@ import {
   RefreshCw,
   Trophy,
   ChevronDown,
+  ChevronRight,
   Filter,
   X,
   LayoutGrid,
   List,
+  Phone,
+  ClipboardCheck,
+  UserPlus,
+  Globe,
+  MessageSquare,
+  Megaphone,
+  Users,
+  Zap,
+  Clock,
+  Flame,
+  Moon,
+  Activity,
 } from 'lucide-react'
 import { DndContext, DragOverlay, closestCenter, PointerSensor, useSensor, useSensors, useDroppable, type DragStartEvent, type DragEndEvent } from '@dnd-kit/core'
 import { useDraggable } from '@dnd-kit/core'
 import { CRMLayout, getCrmBase } from '../components/crm'
 import { crmApi } from '../services/crmApi'
 import type { LeadListItem, TeamMember, PicklistValue } from '../services/crmApi'
+import { authApi } from '../services/authApi'
 import { usePicklists } from '../hooks/usePicklists'
 
 // ---------------------------------------------------------------------------
-// Pipeline stage helpers — derived from org picklists at render time.
+// Pipeline stage helpers -- derived from org picklists at render time.
 // Falls back to hardcoded defaults while picklists are loading.
 // ---------------------------------------------------------------------------
 
@@ -28,7 +42,6 @@ const FALLBACK_STAGES = ['Pending VOB', 'Needs Assessment', 'Approved to Admit',
 
 function buildStageMaps(pipelineValues: PicklistValue[]) {
   if (!pipelineValues.length) {
-    // Fallback while loading
     return {
       STAGES: FALLBACK_STAGES,
       STATUS_TO_STAGE: { new: 'Pending VOB', contacted: 'Needs Assessment', qualified: 'Approved to Admit', vob_pending: 'Pending VOB', vob_verified: 'Approved to Admit', admitted: 'Closed Won', disqualified: 'Closed', closed_lost: 'Closed', follow_up: 'Rebook' } as Record<string, string>,
@@ -58,68 +71,360 @@ function buildStageMaps(pipelineValues: PicklistValue[]) {
   return { STAGES, STATUS_TO_STAGE, STAGE_TO_STATUS, STAGE_COLORS, STAGE_BG }
 }
 
-// --- Kanban Components ---
-
-const KanbanColumn = ({ stage, color, border, children, count }: { stage: string; color: string; border: string; children: React.ReactNode; count: number }) => {
-  const { setNodeRef, isOver } = useDroppable({ id: stage })
-  return (
-    <div
-      ref={setNodeRef}
-      className={`flex flex-col min-w-[220px] max-w-[280px] flex-1 rounded-lg border ${border} bg-navy-900/30 transition-colors ${isOver ? 'bg-cyan-500/5 border-cyan-500/40' : ''}`}
-    >
-      <div className="px-3 py-2 border-b border-navy-700/30 flex items-center justify-between">
-        <span className={`text-[10px] font-medium px-2 py-0.5 rounded-md border ${color}`}>{stage}</span>
-        <span className="text-[10px] text-gray-500">{count}</span>
-      </div>
-      <div className="flex-1 p-2 space-y-1.5 overflow-y-auto max-h-[calc(100vh-280px)]">
-        {children}
-      </div>
-    </div>
-  )
-}
-
-const KanbanCard = ({ lead, onClick }: { lead: LeadListItem; onClick: () => void }) => {
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: lead.id })
-  const name = lead.contact_name || `Opp ${lead.lead_id}`
-  return (
-    <div
-      ref={setNodeRef}
-      {...listeners}
-      {...attributes}
-      onClick={onClick}
-      className={`rounded-md border border-navy-700/30 bg-navy-800/40 p-2.5 cursor-grab active:cursor-grabbing hover:border-cyan-500/30 transition-all ${isDragging ? 'opacity-40' : ''}`}
-    >
-      <p className="text-xs font-medium text-cyan-400 truncate">{name}</p>
-      {lead.facility_name && <p className="text-[10px] text-gray-400 truncate mt-0.5">{lead.facility_name}</p>}
-      <div className="flex items-center gap-2 mt-1.5">
-        {lead.contact_phone && <span className="text-[9px] text-gray-500 truncate">{lead.contact_phone}</span>}
-        {lead.vob_verified && <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300">VOB</span>}
-      </div>
-    </div>
-  )
-}
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
 
 const opportunityName = (lead: LeadListItem) => {
   return lead.contact_name || `Opp ${lead.lead_id}`
 }
 
 const closeDate = (lead: LeadListItem) => {
-  // Use next_follow_up_at if set, otherwise 90 days from creation.
   if (lead.next_follow_up_at) {
     return new Date(lead.next_follow_up_at).toLocaleDateString()
   }
-  if (!lead.lead_created_at) return '—'
+  if (!lead.lead_created_at) return '\u2014'
   const d = new Date(lead.lead_created_at)
   d.setDate(d.getDate() + 90)
   return d.toLocaleDateString()
 }
+
+/** Compute days since a timestamp (e.g. days in current stage or days since last activity). */
+const daysSince = (dateStr: string | null | undefined): number | null => {
+  if (!dateStr) return null
+  const then = new Date(dateStr).getTime()
+  if (isNaN(then)) return null
+  const now = Date.now()
+  return Math.max(0, Math.floor((now - then) / 86_400_000))
+}
+
+/** Status flag color dot */
+const flagDotColor = (flag: string | null | undefined): string => {
+  switch (flag) {
+    case 'green': return 'bg-emerald-400'
+    case 'yellow': return 'bg-amber-400'
+    case 'red': return 'bg-rose-400'
+    default: return 'bg-gray-600'
+  }
+}
+
+/** Lead source icon */
+const LeadSourceIcon = ({ source }: { source: string | null }) => {
+  const cls = 'w-3 h-3'
+  switch ((source || '').toLowerCase()) {
+    case 'google ads': return <Globe className={`${cls} text-blue-400`} />
+    case 'meta ads': return <Megaphone className={`${cls} text-indigo-400`} />
+    case 'referral': return <Users className={`${cls} text-amber-400`} />
+    case 'inbound call': return <Phone className={`${cls} text-emerald-400`} />
+    case 'website': case 'web form': return <Zap className={`${cls} text-cyan-400`} />
+    case 'sms': case 'text': return <MessageSquare className={`${cls} text-violet-400`} />
+    default: return <Plus className={`${cls} text-gray-500`} />
+  }
+}
+
+/** Tiny owner avatar (initials circle) */
+const MiniAvatar = ({ name }: { name: string }) => {
+  const initials = name
+    .split(' ')
+    .map(w => w[0])
+    .filter(Boolean)
+    .slice(0, 2)
+    .join('')
+    .toUpperCase()
+
+  // deterministic hue from name
+  let hash = 0
+  for (let i = 0; i < name.length; i++) hash = name.charCodeAt(i) + ((hash << 5) - hash)
+  const hue = Math.abs(hash) % 360
+
+  return (
+    <div
+      className="w-5 h-5 rounded-full flex items-center justify-center text-[8px] font-bold text-white shrink-0"
+      style={{ backgroundColor: `hsl(${hue}, 55%, 45%)` }}
+      title={name}
+    >
+      {initials || '?'}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Quick filter types
+// ---------------------------------------------------------------------------
+type QuickFilter = 'all' | 'mine' | 'overdue' | 'hotlist' | 'no_activity'
+
+// ---------------------------------------------------------------------------
+// Stage Summary Bar
+// ---------------------------------------------------------------------------
+const STAGE_BAR_COLORS = [
+  'bg-cyan-500', 'bg-amber-500', 'bg-emerald-500', 'bg-violet-500',
+  'bg-rose-500', 'bg-blue-500', 'bg-orange-500',
+]
+
+const StageSummaryBar = ({ stages, leadsByStage }: { stages: string[]; leadsByStage: Record<string, LeadListItem[]> }) => {
+  const totalLeads = stages.reduce((sum, s) => sum + (leadsByStage[s]?.length || 0), 0)
+  if (totalLeads === 0) return null
+
+  return (
+    <div className="mb-3 rounded-lg border border-navy-700/30 bg-navy-800/30 px-4 py-3">
+      <div className="flex items-center gap-3 mb-2">
+        <span className="text-[10px] uppercase tracking-wider text-gray-500 font-medium">Pipeline Distribution</span>
+        <span className="text-[10px] text-gray-500">{totalLeads} total</span>
+      </div>
+      {/* Stacked bar */}
+      <div className="flex h-3 rounded-full overflow-hidden bg-navy-900/60">
+        {stages.map((stage, idx) => {
+          const count = leadsByStage[stage]?.length || 0
+          if (count === 0) return null
+          const pct = (count / totalLeads) * 100
+          return (
+            <div
+              key={stage}
+              className={`${STAGE_BAR_COLORS[idx % STAGE_BAR_COLORS.length]} transition-all relative group`}
+              style={{ width: `${pct}%`, minWidth: count > 0 ? '4px' : 0 }}
+              title={`${stage}: ${count}`}
+            >
+              {/* Tooltip on hover */}
+              <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 hidden group-hover:block z-10">
+                <div className="bg-navy-800 border border-navy-700/60 rounded-md px-2 py-1 text-[10px] text-white whitespace-nowrap shadow-lg">
+                  {stage}: {count} ({pct.toFixed(0)}%)
+                </div>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+      {/* Legend */}
+      <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2">
+        {stages.map((stage, idx) => {
+          const count = leadsByStage[stage]?.length || 0
+          if (count === 0) return null
+          return (
+            <div key={stage} className="flex items-center gap-1.5">
+              <div className={`w-2 h-2 rounded-full ${STAGE_BAR_COLORS[idx % STAGE_BAR_COLORS.length]}`} />
+              <span className="text-[10px] text-gray-400">{stage}</span>
+              <span className="text-[10px] text-gray-500 font-medium">{count}</span>
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Kanban Components
+// ---------------------------------------------------------------------------
+
+const KanbanColumn = ({
+  stage,
+  color,
+  border,
+  children,
+  count,
+  totalValue,
+}: {
+  stage: string
+  color: string
+  border: string
+  children: React.ReactNode
+  count: number
+  totalValue: string | null
+}) => {
+  const { setNodeRef, isOver } = useDroppable({ id: stage })
+  return (
+    <div
+      ref={setNodeRef}
+      className={`flex flex-col min-w-[240px] max-w-[290px] flex-1 rounded-lg border ${border} bg-navy-900/30 transition-colors ${isOver ? 'bg-cyan-500/5 border-cyan-500/40' : ''}`}
+    >
+      <div className="px-3 py-2.5 border-b border-navy-700/30">
+        <div className="flex items-center justify-between">
+          <span className={`text-[10px] font-medium px-2 py-0.5 rounded-md border ${color}`}>{stage}</span>
+          <span className="text-[10px] text-gray-500 font-medium">{count}</span>
+        </div>
+        {totalValue && (
+          <div className="mt-1 text-[10px] text-gray-500">
+            {totalValue}
+          </div>
+        )}
+      </div>
+      <div className="flex-1 p-2 space-y-1.5 overflow-y-auto max-h-[calc(100vh-340px)]">
+        {children}
+      </div>
+    </div>
+  )
+}
+
+const KanbanCard = ({
+  lead,
+  onClick,
+  ownerName,
+  daysInStage,
+  onCall,
+  onVob,
+  onAdvance,
+  onAssign,
+  nextStageName,
+}: {
+  lead: LeadListItem
+  onClick: () => void
+  ownerName: string
+  daysInStage: number | null
+  onCall: () => void
+  onVob: () => void
+  onAdvance: () => void
+  onAssign: () => void
+  nextStageName: string | null
+}) => {
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: lead.id })
+  const name = lead.contact_name || `Opp ${lead.lead_id}`
+
+  return (
+    <div
+      ref={setNodeRef}
+      {...listeners}
+      {...attributes}
+      className={`group rounded-md border border-navy-700/30 bg-navy-800/40 p-2.5 cursor-grab active:cursor-grabbing hover:border-cyan-500/30 transition-all relative ${isDragging ? 'opacity-40' : ''}`}
+    >
+      {/* Inline quick actions - appear on hover */}
+      <div className="absolute top-1.5 right-1.5 hidden group-hover:flex items-center gap-0.5 bg-navy-900/90 rounded-md border border-navy-700/40 px-1 py-0.5 shadow-lg z-10">
+        {lead.contact_phone && (
+          <button
+            onClick={(e) => { e.stopPropagation(); onCall() }}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="p-1 rounded hover:bg-cyan-500/20 text-gray-400 hover:text-cyan-400 transition-colors"
+            title="Call"
+          >
+            <Phone className="w-3 h-3" />
+          </button>
+        )}
+        <button
+          onClick={(e) => { e.stopPropagation(); onVob() }}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="p-1 rounded hover:bg-emerald-500/20 text-gray-400 hover:text-emerald-400 transition-colors"
+          title="VOB Check"
+        >
+          <ClipboardCheck className="w-3 h-3" />
+        </button>
+        {nextStageName && (
+          <button
+            onClick={(e) => { e.stopPropagation(); onAdvance() }}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="p-1 rounded hover:bg-amber-500/20 text-gray-400 hover:text-amber-400 transition-colors"
+            title={`Advance to ${nextStageName}`}
+          >
+            <ChevronRight className="w-3 h-3" />
+          </button>
+        )}
+        <button
+          onClick={(e) => { e.stopPropagation(); onAssign() }}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="p-1 rounded hover:bg-violet-500/20 text-gray-400 hover:text-violet-400 transition-colors"
+          title="Assign Owner"
+        >
+          <UserPlus className="w-3 h-3" />
+        </button>
+      </div>
+
+      {/* Card content */}
+      <div className="flex items-start gap-2" onClick={onClick}>
+        {/* Status flag dot */}
+        <div className={`w-2 h-2 rounded-full mt-1 shrink-0 ${flagDotColor(lead.lead_status_flag)}`} title={lead.lead_status_flag || 'none'} />
+        <div className="flex-1 min-w-0">
+          <p className="text-xs font-medium text-cyan-400 truncate">{name}</p>
+          {lead.facility_name && <p className="text-[10px] text-gray-400 truncate mt-0.5">{lead.facility_name}</p>}
+
+          {/* Disposition */}
+          {lead.disposition && (
+            <p className="text-[10px] text-gray-500 truncate mt-0.5 italic">{lead.disposition}</p>
+          )}
+
+          <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+            {/* Lead source icon */}
+            <LeadSourceIcon source={lead.lead_source} />
+
+            {lead.contact_phone && <span className="text-[9px] text-gray-500 truncate">{lead.contact_phone}</span>}
+
+            {lead.vob_verified && <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300">VOB</span>}
+
+            {lead.is_hotlist && <Flame className="w-3 h-3 text-rose-400" />}
+          </div>
+
+          {/* Bottom row: days-in-stage + owner avatar */}
+          <div className="flex items-center justify-between mt-1.5">
+            {daysInStage !== null && (
+              <span className={`text-[9px] flex items-center gap-0.5 ${daysInStage > 7 ? 'text-amber-400' : daysInStage > 14 ? 'text-rose-400' : 'text-gray-500'}`}>
+                <Clock className="w-2.5 h-2.5" />
+                {daysInStage}d
+              </span>
+            )}
+            {ownerName !== '\u2014' && (
+              <MiniAvatar name={ownerName} />
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Assign Owner Dropdown (inline)
+// ---------------------------------------------------------------------------
+const AssignOwnerDropdown = ({
+  teamMembers,
+  onSelect,
+  onClose,
+  position,
+}: {
+  teamMembers: TeamMember[]
+  onSelect: (userId: number) => void
+  onClose: () => void
+  position: { x: number; y: number }
+}) => {
+  return (
+    <div
+      className="fixed inset-0 z-[90]"
+      onClick={onClose}
+    >
+      <div
+        className="absolute z-[91] w-56 rounded-lg border border-navy-700/50 bg-navy-800 shadow-xl shadow-black/40 py-1 max-h-60 overflow-y-auto"
+        style={{ top: position.y, left: position.x }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider text-gray-500 font-medium border-b border-navy-700/30">
+          Assign Owner
+        </div>
+        {teamMembers.length === 0 && (
+          <div className="px-3 py-2 text-xs text-gray-500">No team members found</div>
+        )}
+        {teamMembers.map((m) => {
+          const name = [m.first_name, m.last_name].filter(Boolean).join(' ') || m.email
+          return (
+            <button
+              key={m.user_id}
+              onClick={() => onSelect(m.user_id)}
+              className="w-full px-3 py-1.5 text-left text-xs text-gray-300 hover:bg-navy-700/50 hover:text-white flex items-center gap-2 transition-colors"
+            >
+              <MiniAvatar name={name} />
+              <span className="truncate">{name}</span>
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Main Component
+// ---------------------------------------------------------------------------
 
 export const Opportunities = () => {
   const navigate = useNavigate()
   const crmBase = getCrmBase()
   const { getOptions } = usePicklists()
 
-  // Derive pipeline stage maps from org picklists (or fallback while loading)
   const { STAGES, STATUS_TO_STAGE, STAGE_TO_STATUS, STAGE_COLORS, STAGE_BG } = useMemo(
     () => buildStageMaps(getOptions('pipeline_stage')),
     [getOptions],
@@ -140,6 +445,9 @@ export const Opportunities = () => {
   const [labelSaving, setLabelSaving] = useState(false)
   const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list')
   const [draggedLead, setDraggedLead] = useState<LeadListItem | null>(null)
+  const [quickFilter, setQuickFilter] = useState<QuickFilter>('all')
+  const [hoveredRow, setHoveredRow] = useState<number | null>(null)
+  const [assignDropdown, setAssignDropdown] = useState<{ leadId: number; x: number; y: number } | null>(null)
   const [form, setForm] = useState({
     contact_name: '',
     contact_phone: '',
@@ -148,6 +456,9 @@ export const Opportunities = () => {
     lead_source: 'Manual Entry',
     notes: '',
   })
+
+  const currentUser = useMemo(() => authApi.getUser(), [])
+  const currentUserId = currentUser ? Number(currentUser.id) : null
 
   const submitCreate = async () => {
     if (!form.contact_name.trim()) {
@@ -166,7 +477,6 @@ export const Opportunities = () => {
         notes: form.notes.trim() || undefined,
         status: 'new',
       })
-      // Jump straight to the new opportunity detail.
       navigate(`${crmBase}/opportunities/${created.id}`)
     } catch (e: any) {
       console.error(e)
@@ -200,24 +510,49 @@ export const Opportunities = () => {
     fetchData()
   }, [])
 
+  // Quick-filter logic
+  const quickFiltered = useMemo(() => {
+    switch (quickFilter) {
+      case 'mine':
+        if (!currentUserId) return leads
+        return leads.filter(l => (l.lead_owner_user_id ?? l.assigned_to_user_id) === currentUserId)
+      case 'overdue': {
+        const now = Date.now()
+        return leads.filter(l => {
+          if (!l.next_follow_up_at) return false
+          return new Date(l.next_follow_up_at).getTime() < now
+        })
+      }
+      case 'hotlist':
+        return leads.filter(l => l.is_hotlist)
+      case 'no_activity':
+        return leads.filter(l => {
+          const days = daysSince(l.last_activity_at)
+          return days === null || days >= 7
+        })
+      default:
+        return leads
+    }
+  }, [leads, quickFilter, currentUserId])
+
   const filtered = useMemo(() => {
-    if (!search.trim()) return leads
+    if (!search.trim()) return quickFiltered
     const q = search.toLowerCase()
-    return leads.filter(
+    return quickFiltered.filter(
       (l) =>
         opportunityName(l).toLowerCase().includes(q) ||
         (l.facility_name || '').toLowerCase().includes(q) ||
         (l.lead_id || '').toLowerCase().includes(q),
     )
-  }, [leads, search])
+  }, [quickFiltered, search])
 
-  const ownerName = (lead: LeadListItem) => {
+  const ownerNameFn = useCallback((lead: LeadListItem) => {
     const ownerId = lead.lead_owner_user_id ?? lead.assigned_to_user_id
-    if (!ownerId) return '—'
+    if (!ownerId) return '\u2014'
     const member = teamMembers.find((m) => m.user_id === ownerId)
     if (!member) return `User #${ownerId}`
     return [member.first_name, member.last_name].filter(Boolean).join(' ') || member.email
-  }
+  }, [teamMembers])
 
   const handleAssignLabel = async () => {
     if (!labelTag.trim() || selected.size === 0) return
@@ -255,11 +590,35 @@ export const Opportunities = () => {
     const map: Record<string, LeadListItem[]> = {}
     for (const s of STAGES) map[s] = []
     for (const lead of filtered) {
-      const stage = STATUS_TO_STAGE[(lead.status || '').toLowerCase()] || 'Pending VOB'
+      const stage = STATUS_TO_STAGE[(lead.status || '').toLowerCase()] || STAGES[0] || 'Pending VOB'
       if (map[stage]) map[stage].push(lead)
     }
     return map
-  }, [filtered])
+  }, [filtered, STAGES, STATUS_TO_STAGE])
+
+  /** Compute column metric string: count + weighted pipeline value */
+  const stageMetric = useCallback((stage: string): string | null => {
+    const stageLeads = leadsByStage[stage] || []
+    if (stageLeads.length === 0) return null
+    const vobCount = stageLeads.filter(l => l.vob_verified).length
+    const hotCount = stageLeads.filter(l => l.is_hotlist).length
+    const parts: string[] = []
+    if (vobCount > 0) parts.push(`${vobCount} VOB`)
+    if (hotCount > 0) parts.push(`${hotCount} hot`)
+    return parts.length > 0 ? parts.join(' \u00b7 ') : null
+  }, [leadsByStage])
+
+  /** Get next stage name for "advance" action */
+  const getNextStage = useCallback((currentStage: string): string | null => {
+    const idx = STAGES.indexOf(currentStage)
+    if (idx < 0 || idx >= STAGES.length - 1) return null
+    return STAGES[idx + 1]
+  }, [STAGES])
+
+  /** Get stage for a lead */
+  const getLeadStage = useCallback((lead: LeadListItem): string => {
+    return STATUS_TO_STAGE[(lead.status || '').toLowerCase()] || STAGES[0] || 'Pending VOB'
+  }, [STATUS_TO_STAGE, STAGES])
 
   const handleDragStart = (e: DragStartEvent) => {
     const lead = filtered.find((l) => l.id === e.active.id)
@@ -276,10 +635,9 @@ export const Opportunities = () => {
     const leadId = active.id as number
     const lead = leads.find((l) => l.id === leadId)
     if (!lead) return
-    const currentStage = STATUS_TO_STAGE[(lead.status || '').toLowerCase()] || 'Pending VOB'
+    const currentStage = STATUS_TO_STAGE[(lead.status || '').toLowerCase()] || STAGES[0] || 'Pending VOB'
     if (currentStage === stage) return
 
-    // Optimistic update
     setLeads((prev) => prev.map((l) => l.id === leadId ? { ...l, status: newStatus } : l))
     try {
       await crmApi.updateLeadStatus(leadId, { status: newStatus })
@@ -288,6 +646,59 @@ export const Opportunities = () => {
       setLeads((prev) => prev.map((l) => l.id === leadId ? { ...l, status: lead.status } : l))
     }
   }
+
+  // Inline quick actions
+  const handleQuickCall = (lead: LeadListItem) => {
+    if (lead.contact_phone) {
+      window.open(`tel:${lead.contact_phone}`, '_self')
+    }
+  }
+
+  const handleQuickVob = (lead: LeadListItem) => {
+    navigate(`${crmBase}/opportunities/${lead.id}?tab=vob`)
+  }
+
+  const handleAdvanceStage = async (lead: LeadListItem) => {
+    const currentStage = getLeadStage(lead)
+    const nextStage = getNextStage(currentStage)
+    if (!nextStage) return
+    const newStatus = STAGE_TO_STATUS[nextStage]
+    if (!newStatus) return
+
+    setLeads((prev) => prev.map((l) => l.id === lead.id ? { ...l, status: newStatus } : l))
+    try {
+      await crmApi.updateLeadStatus(lead.id, { status: newStatus })
+    } catch (err) {
+      console.error('Failed to advance stage', err)
+      setLeads((prev) => prev.map((l) => l.id === lead.id ? { ...l, status: lead.status } : l))
+    }
+  }
+
+  const handleAssignOwner = async (leadId: number, userId: number) => {
+    setAssignDropdown(null)
+    const lead = leads.find(l => l.id === leadId)
+    if (!lead) return
+
+    setLeads((prev) => prev.map((l) => l.id === leadId ? { ...l, lead_owner_user_id: userId } : l))
+    try {
+      await crmApi.updateLeadStatus(leadId, { lead_owner_user_id: userId })
+    } catch (err) {
+      console.error('Failed to assign owner', err)
+      setLeads((prev) => prev.map((l) => l.id === leadId ? { ...l, lead_owner_user_id: lead.lead_owner_user_id } : l))
+    }
+  }
+
+  // Quick filter counts
+  const filterCounts = useMemo(() => {
+    const now = Date.now()
+    return {
+      all: leads.length,
+      mine: currentUserId ? leads.filter(l => (l.lead_owner_user_id ?? l.assigned_to_user_id) === currentUserId).length : 0,
+      overdue: leads.filter(l => l.next_follow_up_at && new Date(l.next_follow_up_at).getTime() < now).length,
+      hotlist: leads.filter(l => l.is_hotlist).length,
+      no_activity: leads.filter(l => { const d = daysSince(l.last_activity_at); return d === null || d >= 7 }).length,
+    }
+  }, [leads, currentUserId])
 
   return (
     <CRMLayout>
@@ -328,10 +739,40 @@ export const Opportunities = () => {
             </div>
           </div>
 
+          {/* Quick filter pills */}
+          <div className="px-5 py-2 flex items-center gap-2 border-b border-navy-700/30 overflow-x-auto">
+            <span className="text-[10px] uppercase tracking-wider text-gray-500 font-medium mr-1">Quick Filters</span>
+            {([
+              { key: 'all' as QuickFilter, label: 'All', icon: LayoutGrid, count: filterCounts.all },
+              { key: 'mine' as QuickFilter, label: 'My Opps', icon: Users, count: filterCounts.mine },
+              { key: 'overdue' as QuickFilter, label: 'Overdue', icon: Clock, count: filterCounts.overdue },
+              { key: 'hotlist' as QuickFilter, label: 'Hotlist', icon: Flame, count: filterCounts.hotlist },
+              { key: 'no_activity' as QuickFilter, label: 'No Activity', icon: Moon, count: filterCounts.no_activity },
+            ]).map(({ key, label, icon: Icon, count }) => (
+              <button
+                key={key}
+                onClick={() => setQuickFilter(key)}
+                className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-medium border transition-colors whitespace-nowrap ${
+                  quickFilter === key
+                    ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300'
+                    : 'bg-navy-900/30 border-navy-700/30 text-gray-400 hover:text-white hover:border-navy-600/50'
+                }`}
+              >
+                <Icon className="w-3 h-3" />
+                {label}
+                {count > 0 && (
+                  <span className={`text-[10px] ${quickFilter === key ? 'text-cyan-400' : 'text-gray-500'}`}>
+                    {count}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+
           {/* Toolbar: total count + search + view controls */}
           <div className="px-5 py-2.5 flex items-center justify-between text-xs text-gray-400 border-b border-navy-700/30">
             <span>
-              {total}+ items • Updated a few seconds ago
+              {total}+ items \u00b7 Updated a few seconds ago
               {selected.size > 0 && (
                 <span className="ml-3 text-cyan-400 font-medium">
                   {selected.size} selected
@@ -395,20 +836,21 @@ export const Opportunities = () => {
                     <th className="px-4 py-2.5 text-left font-medium">Stage</th>
                     <th className="px-4 py-2.5 text-left font-medium">Close Date</th>
                     <th className="px-4 py-2.5 text-left font-medium">Opportunity Owner</th>
+                    <th className="px-4 py-2.5 text-left font-medium">Status</th>
                     <th className="px-3 py-2.5 w-10"></th>
                   </tr>
                 </thead>
                 <tbody>
                   {loading && (
                     <tr>
-                      <td colSpan={8} className="px-4 py-12 text-center text-cyan-400 animate-pulse">
-                        Loading opportunities…
+                      <td colSpan={9} className="px-4 py-12 text-center text-cyan-400 animate-pulse">
+                        Loading opportunities...
                       </td>
                     </tr>
                   )}
                   {!loading && filtered.length === 0 && (
                     <tr>
-                      <td colSpan={8} className="px-4 py-12 text-center text-gray-500">
+                      <td colSpan={9} className="px-4 py-12 text-center text-gray-500">
                         No opportunities match your search.
                       </td>
                     </tr>
@@ -416,16 +858,25 @@ export const Opportunities = () => {
                   {!loading &&
                     filtered.map((lead, i) => {
                       const stage =
-                        STATUS_TO_STAGE[(lead.status || '').toLowerCase()] || 'Pending VOB'
+                        STATUS_TO_STAGE[(lead.status || '').toLowerCase()] || STAGES[0] || 'Pending VOB'
                       const stageColor =
                         STAGE_COLORS[stage] || 'bg-gray-500/15 text-gray-300 border-gray-500/30'
                       const isSelected = selected.has(lead.id)
+                      const isHovered = hoveredRow === lead.id
+                      const lastActDays = daysSince(lead.last_activity_at)
+
                       return (
                         <tr
                           key={lead.id}
-                          className={`border-b border-navy-700/30 hover:bg-navy-700/30 transition-colors ${
-                            isSelected ? 'bg-cyan-500/10' : ''
-                          }`}
+                          className={`border-b border-navy-700/30 transition-colors ${
+                            isSelected
+                              ? 'bg-cyan-500/10'
+                              : i % 2 === 0
+                              ? 'bg-transparent'
+                              : 'bg-navy-800/15'
+                          } hover:bg-navy-700/30`}
+                          onMouseEnter={() => setHoveredRow(lead.id)}
+                          onMouseLeave={() => setHoveredRow(null)}
                         >
                           <td className="px-3 py-2.5 text-center">
                             <input
@@ -437,15 +888,39 @@ export const Opportunities = () => {
                           </td>
                           <td className="px-3 py-2.5 text-gray-500 text-xs">{i + 1}</td>
                           <td className="px-4 py-2.5">
-                            <button
-                              onClick={() => navigate(`${crmBase}/opportunities/${lead.id}`)}
-                              className="text-cyan-400 hover:text-cyan-300 hover:underline font-medium text-left"
-                            >
-                              {opportunityName(lead)}
-                            </button>
+                            <div className="flex items-center gap-2">
+                              <div className={`w-2 h-2 rounded-full shrink-0 ${flagDotColor(lead.lead_status_flag)}`} />
+                              <button
+                                onClick={() => navigate(`${crmBase}/opportunities/${lead.id}`)}
+                                className="text-cyan-400 hover:text-cyan-300 hover:underline font-medium text-left truncate"
+                              >
+                                {opportunityName(lead)}
+                              </button>
+                              {lead.is_hotlist && <Flame className="w-3 h-3 text-rose-400 shrink-0" />}
+                            </div>
+                            {/* Hover detail preview strip */}
+                            {isHovered && (
+                              <div className="flex items-center gap-3 mt-1 text-[10px] text-gray-500 animate-in fade-in">
+                                {lead.contact_phone && (
+                                  <span className="flex items-center gap-1">
+                                    <Phone className="w-2.5 h-2.5" />
+                                    {lead.contact_phone}
+                                  </span>
+                                )}
+                                {lead.disposition && (
+                                  <span className="italic truncate max-w-[120px]">{lead.disposition}</span>
+                                )}
+                                {lastActDays !== null && (
+                                  <span className={`flex items-center gap-0.5 ${lastActDays > 7 ? 'text-amber-400' : ''}`}>
+                                    <Activity className="w-2.5 h-2.5" />
+                                    {lastActDays === 0 ? 'Today' : `${lastActDays}d ago`}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </td>
                           <td className="px-4 py-2.5 text-gray-300 truncate max-w-[160px]">
-                            {lead.facility_name || '—'}
+                            {lead.facility_name || '\u2014'}
                           </td>
                           <td className="px-4 py-2.5">
                             <span
@@ -456,12 +931,24 @@ export const Opportunities = () => {
                           </td>
                           <td className="px-4 py-2.5 text-gray-300">{closeDate(lead)}</td>
                           <td className="px-4 py-2.5">
-                            <span className="text-cyan-400">
-                              {ownerName(lead)}
-                            </span>
+                            <div className="flex items-center gap-1.5">
+                              {ownerNameFn(lead) !== '\u2014' && <MiniAvatar name={ownerNameFn(lead)} />}
+                              <span className="text-cyan-400 text-xs">
+                                {ownerNameFn(lead)}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <div className="flex items-center gap-1.5">
+                              <LeadSourceIcon source={lead.lead_source} />
+                              {lead.vob_verified && <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300">VOB</span>}
+                            </div>
                           </td>
                           <td className="px-3 py-2.5 text-center">
-                            <button className="text-gray-400 hover:text-white">
+                            <button
+                              onClick={() => navigate(`${crmBase}/opportunities/${lead.id}`)}
+                              className="text-gray-400 hover:text-white"
+                            >
                               <ChevronDown className="w-4 h-4" />
                             </button>
                           </td>
@@ -478,44 +965,87 @@ export const Opportunities = () => {
         {viewMode === 'kanban' && (
           <div className="mt-1">
             {loading ? (
-              <div className="text-center py-12 text-cyan-400 animate-pulse">Loading pipeline…</div>
+              <div className="text-center py-12 text-cyan-400 animate-pulse">Loading pipeline...</div>
             ) : (
-              <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
-                <div className="flex gap-3 overflow-x-auto pb-4">
-                  {STAGES.map((stage) => (
-                    <KanbanColumn
-                      key={stage}
-                      stage={stage}
-                      count={leadsByStage[stage]?.length || 0}
-                      color={STAGE_COLORS[stage] || 'bg-gray-500/15 text-gray-300 border-gray-500/30'}
-                      border={STAGE_BG[stage] || 'border-navy-700/50'}
-                    >
-                      {(leadsByStage[stage] || []).slice(0, 50).map((lead) => (
-                        <KanbanCard
-                          key={lead.id}
-                          lead={lead}
-                          onClick={() => navigate(`${crmBase}/opportunities/${lead.id}`)}
-                        />
-                      ))}
-                      {(leadsByStage[stage] || []).length === 0 && (
-                        <p className="text-[10px] text-gray-600 text-center py-4">Drop here</p>
-                      )}
-                    </KanbanColumn>
-                  ))}
-                </div>
-                <DragOverlay>
-                  {draggedLead && (
-                    <div className="rounded-md border border-cyan-500/40 bg-navy-800/50 p-2.5 shadow-xl shadow-cyan-500/15 w-[220px]">
-                      <p className="text-xs font-medium text-cyan-400 truncate">{draggedLead.contact_name || `Opp ${draggedLead.lead_id}`}</p>
-                      {draggedLead.facility_name && <p className="text-[10px] text-gray-400 truncate mt-0.5">{draggedLead.facility_name}</p>}
-                    </div>
-                  )}
-                </DragOverlay>
-              </DndContext>
+              <>
+                {/* Stage summary bar */}
+                <StageSummaryBar stages={STAGES} leadsByStage={leadsByStage} />
+
+                <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
+                  <div className="flex gap-3 overflow-x-auto pb-4">
+                    {STAGES.map((stage) => {
+                      const currentStageLeads = leadsByStage[stage] || []
+                      return (
+                        <KanbanColumn
+                          key={stage}
+                          stage={stage}
+                          count={currentStageLeads.length}
+                          totalValue={stageMetric(stage)}
+                          color={STAGE_COLORS[stage] || 'bg-gray-500/15 text-gray-300 border-gray-500/30'}
+                          border={STAGE_BG[stage] || 'border-navy-700/50'}
+                        >
+                          {currentStageLeads.slice(0, 50).map((lead) => {
+                            const daysInStage = daysSince(lead.last_activity_at || lead.lead_created_at)
+                            const nextStage = getNextStage(stage)
+                            return (
+                              <KanbanCard
+                                key={lead.id}
+                                lead={lead}
+                                ownerName={ownerNameFn(lead)}
+                                daysInStage={daysInStage}
+                                nextStageName={nextStage}
+                                onClick={() => navigate(`${crmBase}/opportunities/${lead.id}`)}
+                                onCall={() => handleQuickCall(lead)}
+                                onVob={() => handleQuickVob(lead)}
+                                onAdvance={() => handleAdvanceStage(lead)}
+                                onAssign={() => {
+                                  // Open assign dropdown near the card
+                                  const el = document.querySelector(`[data-lead-assign="${lead.id}"]`)
+                                  if (el) {
+                                    const rect = el.getBoundingClientRect()
+                                    setAssignDropdown({ leadId: lead.id, x: rect.left, y: rect.bottom + 4 })
+                                  } else {
+                                    // Fallback: center of viewport
+                                    setAssignDropdown({ leadId: lead.id, x: window.innerWidth / 2 - 112, y: window.innerHeight / 2 - 100 })
+                                  }
+                                }}
+                              />
+                            )
+                          })}
+                          {currentStageLeads.length === 0 && (
+                            <p className="text-[10px] text-gray-600 text-center py-4">Drop here</p>
+                          )}
+                        </KanbanColumn>
+                      )
+                    })}
+                  </div>
+                  <DragOverlay>
+                    {draggedLead && (
+                      <div className="rounded-md border border-cyan-500/40 bg-navy-800/50 p-2.5 shadow-xl shadow-cyan-500/15 w-[240px]">
+                        <div className="flex items-center gap-2">
+                          <div className={`w-2 h-2 rounded-full shrink-0 ${flagDotColor(draggedLead.lead_status_flag)}`} />
+                          <p className="text-xs font-medium text-cyan-400 truncate">{draggedLead.contact_name || `Opp ${draggedLead.lead_id}`}</p>
+                        </div>
+                        {draggedLead.facility_name && <p className="text-[10px] text-gray-400 truncate mt-0.5 ml-4">{draggedLead.facility_name}</p>}
+                      </div>
+                    )}
+                  </DragOverlay>
+                </DndContext>
+              </>
             )}
           </div>
         )}
       </div>
+
+      {/* Assign Owner Dropdown */}
+      {assignDropdown && (
+        <AssignOwnerDropdown
+          teamMembers={teamMembers}
+          position={{ x: assignDropdown.x, y: assignDropdown.y }}
+          onSelect={(userId) => handleAssignOwner(assignDropdown.leadId, userId)}
+          onClose={() => setAssignDropdown(null)}
+        />
+      )}
 
       {/* Assign Label modal */}
       {showLabelModal && (
@@ -683,7 +1213,7 @@ export const Opportunities = () => {
                 disabled={creating}
                 className="px-4 py-1.5 rounded-lg bg-cyan-500 text-white text-sm font-medium hover:bg-cyan-600 transition-colors disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
               >
-                {creating ? 'Creating…' : (
+                {creating ? 'Creating...' : (
                   <>
                     <Plus className="w-4 h-4" /> Create Opportunity
                   </>

@@ -14,9 +14,10 @@ const isProduction = import.meta.env.PROD;
  * - Local Docker: http://localhost:8000 (when running on port 3001)
  */
 const getApiBaseUrl = () => {
-  // Build-time env var takes priority (set by CI/CD for production/staging)
+  // Build-time env var takes priority (set by CI/CD for production/staging).
+  // Empty string is intentional — means same-origin (nginx proxies to backend).
   const envUrl = import.meta.env.VITE_API_URL;
-  if (envUrl) {
+  if (envUrl !== undefined && envUrl !== null) {
     return envUrl;
   }
 

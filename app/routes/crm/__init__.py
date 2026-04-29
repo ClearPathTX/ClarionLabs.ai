@@ -27,6 +27,11 @@ from .timeline import router as timeline_router
 from .audit_history import router as audit_history_router
 from .picklists import router as picklists_router
 from .import_wizard import router as import_wizard_router
+from .files import router as files_router
+from .workflows import router as workflows_router
+from .ctm_lead_sync import router as ctm_lead_sync_router
+from .team_groups import router as team_groups_router
+from .pre_screen import router as pre_screen_router
 
 # Create main router with prefix
 router = APIRouter(prefix="/crm", tags=["CRM"])
@@ -49,3 +54,8 @@ router.include_router(timeline_router)
 router.include_router(audit_history_router)
 router.include_router(picklists_router)
 router.include_router(import_wizard_router)
+router.include_router(files_router)
+router.include_router(workflows_router)
+router.include_router(ctm_lead_sync_router)
+router.include_router(team_groups_router)
+router.include_router(pre_screen_router)

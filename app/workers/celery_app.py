@@ -68,6 +68,7 @@ celery_app = Celery(
         'app.workers.meta_lead_transfer_tasks',
         'app.workers.crm_notification_tasks',
         'app.workers.rep_analytics_tasks',
+        'app.workers.crm_import_tasks',
     ]
 )
 

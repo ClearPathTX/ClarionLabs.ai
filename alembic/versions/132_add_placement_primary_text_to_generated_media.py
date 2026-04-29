@@ -9,7 +9,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = "132_placement_primary_text"
-down_revision = "131_meta_lead_forms"
+down_revision = "132_ctm_form_reactors"
 branch_labels = None
 depends_on = None
 

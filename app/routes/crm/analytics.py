@@ -10,7 +10,8 @@ from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import and_, case, distinct, func
+from pydantic import BaseModel
+from sqlalchemy import and_, case, distinct, func, or_
 from sqlalchemy.orm import Session
 
 from app.middleware.rate_limiting import limiter as _limiter
@@ -1109,3 +1110,118 @@ async def get_stage_transitions(
     except Exception as e:
         logger.error(f"Error fetching stage transitions: {e}")
         raise HTTPException(status_code=500, detail="Error fetching stage transitions")
+
+
+# =========================================================================
+# Pipeline Forecast
+# =========================================================================
+
+class ForecastStage(BaseModel):
+    stage: str
+    count: int
+    probability: int
+    weighted_count: float  # count * probability / 100
+
+
+class ForecastByOwner(BaseModel):
+    user_id: Optional[int] = None
+    user_name: str
+    stages: list
+
+
+class PipelineForecast(BaseModel):
+    total_leads: int
+    total_weighted: float
+    by_stage: list
+    by_owner: list
+
+
+@router.get("/analytics/pipeline-forecast", response_model=PipelineForecast)
+async def get_pipeline_forecast(
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Pipeline forecast — leads by stage with weighted probability, grouped by owner."""
+    from app.models.sqlalchemy_models import User as UserModel, CRMPicklistValue
+    org_id = get_org_id_for_user(user, app_db)
+
+    # Get pipeline stage picklist values (with probability metadata)
+    stage_values = db.query(CRMPicklistValue).filter(
+        CRMPicklistValue.organization_id == org_id,
+        CRMPicklistValue.picklist_name == 'pipeline_stage',
+        CRMPicklistValue.is_active == True,
+    ).order_by(CRMPicklistValue.display_order).all()
+
+    # Build stage → probability map (default 20%)
+    stage_prob = {}
+    for sv in stage_values:
+        prob = 20
+        if sv.metadata_json and isinstance(sv.metadata_json, dict):
+            prob = sv.metadata_json.get('probability', 20)
+        stage_prob[sv.value] = int(prob)
+
+    # Count leads by status (active only) — GROUP BY at the DB level
+    # so we never load millions of rows into Python (Flagler = 1.8M leads)
+    active_filter = and_(
+        CRMLead.organization_id == org_id,
+        or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None)),
+    )
+
+    # by_stage: status → count
+    stage_rows = db.query(
+        func.lower(func.coalesce(CRMLead.status, '')).label('status'),
+        func.count().label('cnt'),
+    ).filter(active_filter).group_by('status').all()
+
+    stage_counts = {row.status: row.cnt for row in stage_rows}
+
+    # by_owner: (owner_id, status) → count
+    owner_id_col = func.coalesce(CRMLead.assigned_to_user_id, CRMLead.lead_owner_user_id)
+    owner_rows = db.query(
+        owner_id_col.label('owner_id'),
+        func.lower(func.coalesce(CRMLead.status, '')).label('status'),
+        func.count().label('cnt'),
+    ).filter(active_filter).group_by('owner_id', 'status').all()
+
+    owner_stage: dict = {}
+    for row in owner_rows:
+        uid = row.owner_id
+        if uid not in owner_stage:
+            owner_stage[uid] = {}
+        owner_stage[uid][row.status] = row.cnt
+
+    # Build by_stage
+    by_stage = []
+    total_weighted = 0.0
+    for status, count in sorted(stage_counts.items(), key=lambda x: -x[1]):
+        prob = stage_prob.get(status, 20)
+        wc = count * prob / 100
+        total_weighted += wc
+        by_stage.append(ForecastStage(stage=status, count=count, probability=prob, weighted_count=round(wc, 1)))
+
+    # Build by_owner (resolve names)
+    user_ids = [uid for uid in owner_stage.keys() if uid]
+    user_map = {}
+    if user_ids:
+        users = app_db.query(UserModel.id, UserModel.first_name, UserModel.last_name).filter(UserModel.id.in_(user_ids)).all()
+        user_map = {u.id: f"{u.first_name or ''} {u.last_name or ''}".strip() or f"User {u.id}" for u in users}
+
+    by_owner = []
+    for uid, stages in owner_stage.items():
+        owner_stages = []
+        for s, c in stages.items():
+            prob = stage_prob.get(s, 20)
+            owner_stages.append(ForecastStage(stage=s, count=c, probability=prob, weighted_count=round(c * prob / 100, 1)))
+        by_owner.append(ForecastByOwner(
+            user_id=uid,
+            user_name=user_map.get(uid, 'Unassigned') if uid else 'Unassigned',
+            stages=owner_stages,
+        ))
+
+    return PipelineForecast(
+        total_leads=sum(stage_counts.values()),
+        total_weighted=round(total_weighted, 1),
+        by_stage=by_stage,
+        by_owner=sorted(by_owner, key=lambda o: -sum(s.weighted_count for s in o.stages)),
+    )

@@ -45,7 +45,7 @@ from alembic import op
 
 
 revision = '133_reclassify_dialer_outcomes'
-down_revision = '132_ctm_form_reactors'
+down_revision = '132_placement_primary_text'
 branch_labels = None
 depends_on = None
 
