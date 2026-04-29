@@ -8,6 +8,7 @@
 @import "./styles/clarion-anim.css";
 @import "./styles/auth.css";
 @import "./styles/mission-control.css";
+@import "./styles/clarion-widget.css";
 
 @plugin "@tailwindcss/typography";
 @plugin "daisyui" {

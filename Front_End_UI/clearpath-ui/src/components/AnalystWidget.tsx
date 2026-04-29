@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react'
-import { Sparkles, X, Send, StopCircle, RotateCcw, Loader2 } from 'lucide-react'
+import { X, Send, StopCircle, RotateCcw, Loader2 } from 'lucide-react'
+import { ClarionMark } from './brand/ClarionMark'
 import { useAnalystWidget, type WidgetMessage } from '../contexts/AnalystWidgetContext'
 import { analystApi, type ModuleContext } from '../services/analystApi'
 import { conversationApi } from '../services/conversationApi'
@@ -250,54 +251,57 @@ export function AnalystWidget() {
   return (
     <>
       {/* Drawer container — anchored to the right edge. Slides off-screen
-          to the right when closed via translateX(480px). The launcher tab
-          sticks out of the drawer's left edge so it's always visible. */}
+          to the right when closed via translateX(480px). The launcher pill
+          sticks to the right edge of the viewport, vertically centered,
+          and is the only thing visible when the drawer is closed. */}
       <div
-        className={`fixed top-0 right-0 h-screen z-50 transition-transform duration-300 ease-in-out ${
-          isOpen ? 'translate-x-0' : 'translate-x-[480px]'
+        className={`clarion-widget fixed top-0 right-0 h-screen z-50 transition-transform duration-300 ease-in-out ${
+          isOpen ? 'translate-x-0' : 'translate-x-[460px]'
         }`}
       >
-        {/* Tab / launcher — protrudes to the left of the drawer */}
+        {/* Launcher — small vertical pill flush to the right edge, sized to
+            stay out of the way of page content. Hidden when the drawer is
+            open (the X button in the header takes over). */}
         <button
-          onClick={() => setIsOpen(!isOpen)}
-          aria-label={isOpen ? 'Close Clarion' : 'Open Clarion'}
-          className="absolute top-1/2 -translate-y-1/2 -left-14 w-14 h-32 rounded-l-xl bg-gradient-to-br from-cyan-500 to-blue-600 text-white shadow-lg shadow-cyan-500/30 hover:shadow-cyan-500/50 hover:w-16 hover:-left-16 transition-all duration-200 flex flex-col items-center justify-center gap-2"
+          onClick={() => setIsOpen(true)}
+          aria-label="Open Clarion"
+          aria-hidden={isOpen}
+          className={`clarion-launcher ${isOpen ? 'clarion-launcher--hidden' : ''}`}
         >
-          <Sparkles className="w-4 h-4" />
-          <span
-            className="text-[11px] font-bold tracking-wider uppercase"
-            style={{ writingMode: 'vertical-rl' }}
-          >
-            Clarion
-          </span>
+          <span className="clarion-launcher__dot" aria-hidden />
+          <span className="clarion-launcher__label">Clarion</span>
         </button>
 
         {/* Chat Panel — fills the drawer */}
-        <div className="w-[480px] h-full bg-navy-900 border-l border-navy-600/50 shadow-2xl shadow-black/40 flex flex-col">
+        <div className="clarion-panel">
           {/* Header */}
-          <div className="px-4 py-3 border-b border-navy-600/30 bg-gradient-to-br from-cyan-500/10 to-blue-500/10 shrink-0 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-cyan-400" />
-              <h3 className="text-sm font-bold text-white">Clarion</h3>
-              {moduleName && (
-                <span className="px-2 py-0.5 text-[10px] font-medium bg-cyan-500/20 text-cyan-300 rounded-full">
-                  {moduleName}
-                </span>
-              )}
+          <div className="clarion-panel__header">
+            <div className="clarion-panel__heading">
+              <ClarionMark size={22} />
+              <div className="clarion-panel__title-block">
+                <span className="clarion-panel__eyebrow">Clarion · AI Analyst</span>
+                <h3 className="clarion-panel__title">
+                  Clarion
+                  {moduleName && (
+                    <span className="clarion-panel__module-pill">{moduleName}</span>
+                  )}
+                </h3>
+              </div>
             </div>
-            <div className="flex items-center gap-1">
+            <div className="clarion-panel__actions">
               {messages.length > 0 && (
                 <button
                   onClick={resetConversation}
                   title="New conversation"
-                  className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-navy-700/50 transition-colors"
+                  className="clarion-icon-btn"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                 </button>
               )}
               <button
                 onClick={() => setIsOpen(false)}
-                className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-navy-700/50 transition-colors"
+                title="Close"
+                className="clarion-icon-btn"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -305,21 +309,27 @@ export function AnalystWidget() {
           </div>
 
           {/* Messages Area */}
-          <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3 min-h-[200px]">
+          <div className="clarion-panel__body">
             {messages.length === 0 ? (
               /* Empty state with suggested queries */
-              <div className="flex flex-col items-center justify-center h-full py-6">
-                <Sparkles className="w-8 h-8 text-cyan-400/50 mb-3" />
-                <p className="text-xs text-gray-400 text-center mb-4">
-                  Ask me anything about your{moduleName ? ` ${moduleName}` : ''} data
+              <div className="clarion-empty">
+                <div className="clarion-empty__mark" aria-hidden>
+                  <ClarionMark size={36} />
+                </div>
+                <p className="clarion-empty__title">
+                  Ask me anything about your{moduleName ? ` ${moduleName.toLowerCase()}` : ''} data
+                </p>
+                <p className="clarion-empty__sub">
+                  Spend, voice, opportunities — anomalies, trends, or whatever's on your mind.
                 </p>
                 {suggestedQueries.length > 0 && (
-                  <div className="space-y-2 w-full">
+                  <div className="clarion-suggested">
+                    <p className="clarion-suggested__label">Suggested</p>
                     {suggestedQueries.map((query, i) => (
                       <button
                         key={i}
                         onClick={() => handleSend(query)}
-                        className="w-full text-left px-3 py-2 text-xs text-gray-300 bg-navy-800/60 border border-navy-600/30 rounded-lg hover:bg-navy-700/50 hover:border-cyan-500/30 hover:text-white transition-all"
+                        className="clarion-suggested__btn"
                       >
                         {query}
                       </button>
@@ -332,47 +342,21 @@ export function AnalystWidget() {
               messages.map((msg) => (
                 <div
                   key={msg.id}
-                  className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                  className={`clarion-msg-row clarion-msg-row--${msg.role}`}
                 >
                   <div
-                    className={`max-w-[85%] rounded-xl px-3 py-2 text-xs leading-relaxed ${
-                      msg.role === 'user'
-                        ? 'bg-gradient-to-br from-cyan-500 via-primary-500 to-blue-600 text-white shadow-md shadow-cyan-500/20'
-                        : msg.error
-                          ? 'bg-gradient-to-br from-red-900/30 to-red-950/40 border border-red-500/40 text-red-200'
-                          : 'bg-gradient-to-br from-navy-800/90 to-navy-900/90 border border-cyan-500/20'
-                    }`}
+                    className={`clarion-msg clarion-msg--${msg.role}${msg.error ? ' clarion-msg--error' : ''}`}
                   >
                     {msg.role === 'assistant' && msg.content ? (
                       /* Tool-fetching status or streaming indicator */
                       msg.content.startsWith('Fetching') || msg.content === 'Analyzing results...' ? (
-                        <div className="flex items-center gap-2 text-cyan-300">
+                        <div className="clarion-msg__status">
                           <Loader2 className="w-3 h-3 animate-spin" />
                           <span>{msg.content}</span>
                         </div>
                       ) : (
-                        <Suspense fallback={<span className="text-gray-100">{msg.content}</span>}>
-                          <div className="text-xs leading-relaxed prose prose-invert prose-sm max-w-none
-                            prose-headings:text-cyan-300 prose-headings:font-bold
-                            prose-h1:text-sm prose-h1:mb-2 prose-h1:mt-3
-                            prose-h2:text-xs prose-h2:mb-2 prose-h2:mt-3
-                            prose-h3:text-xs prose-h3:mb-1 prose-h3:mt-2
-                            prose-p:text-gray-100 prose-p:my-1 prose-p:leading-5
-                            prose-strong:text-white prose-strong:font-bold
-                            prose-ul:my-1 prose-ul:list-disc prose-ul:pl-4 prose-ul:space-y-0.5
-                            prose-ol:my-1 prose-ol:list-decimal prose-ol:pl-4 prose-ol:space-y-0.5
-                            prose-li:text-gray-100 prose-li:leading-5
-                            prose-a:text-cyan-400 prose-a:no-underline hover:prose-a:underline
-                            prose-code:text-cyan-300 prose-code:bg-cyan-950/40 prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-code:text-[10px] prose-code:font-mono
-                            prose-pre:bg-navy-800 prose-pre:border prose-pre:border-cyan-500/30 prose-pre:rounded-lg prose-pre:p-2 prose-pre:my-2 prose-pre:text-[10px]
-                            prose-blockquote:border-l-2 prose-blockquote:border-cyan-500 prose-blockquote:pl-2 prose-blockquote:italic prose-blockquote:text-gray-300
-                            prose-table:w-full prose-table:border-collapse prose-table:my-2 prose-table:border prose-table:border-cyan-500/40 prose-table:rounded-lg prose-table:overflow-hidden
-                            prose-thead:bg-gradient-to-r prose-thead:from-cyan-900/90 prose-thead:to-cyan-800/70
-                            prose-th:text-cyan-200 prose-th:font-bold prose-th:text-left prose-th:px-2 prose-th:py-1.5 prose-th:text-[10px] prose-th:uppercase prose-th:tracking-wide prose-th:border-r prose-th:border-cyan-500/40 prose-th:last:border-r-0
-                            prose-tbody:bg-navy-900/50
-                            prose-tr:border-b prose-tr:border-cyan-500/30
-                            prose-td:px-2 prose-td:py-1.5 prose-td:text-gray-100 prose-td:text-[10px] prose-td:border-r prose-td:border-cyan-500/20 prose-td:last:border-r-0
-                            prose-hr:border-cyan-500/30 prose-hr:my-3">
+                        <Suspense fallback={<span className="clarion-msg__plain">{msg.content}</span>}>
+                          <div className="clarion-msg__md">
                             <ReactMarkdown remarkPlugins={remarkGfmPlugin ? [remarkGfmPlugin] : []}>
                               {msg.content}
                             </ReactMarkdown>
@@ -380,12 +364,12 @@ export function AnalystWidget() {
                         </Suspense>
                       )
                     ) : msg.role === 'assistant' && !msg.content ? (
-                      <div className="flex items-center gap-2 text-cyan-300">
+                      <div className="clarion-msg__status">
                         <Loader2 className="w-3 h-3 animate-spin" />
-                        <span>Thinking...</span>
+                        <span>Thinking…</span>
                       </div>
                     ) : (
-                      <span className="text-white font-medium">{msg.content}</span>
+                      <span className="clarion-msg__plain">{msg.content}</span>
                     )}
                   </div>
                 </div>
@@ -395,23 +379,22 @@ export function AnalystWidget() {
           </div>
 
           {/* Input Area */}
-          <div className="px-3 pb-3 pt-2 border-t border-navy-600/20 shrink-0">
-            <div className="flex items-end gap-2">
+          <div className="clarion-panel__footer">
+            <div className="clarion-input-row">
               <textarea
                 ref={inputRef}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={handleKeyDown}
-                placeholder={isStreaming ? 'Waiting for response...' : 'Ask a question...'}
+                placeholder={isStreaming ? 'Waiting for response…' : 'Ask Clarion anything…'}
                 disabled={isStreaming}
                 rows={1}
-                className="flex-1 resize-none bg-navy-800/60 border border-navy-600/40 rounded-lg px-3 py-2 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500/50 transition-colors disabled:opacity-50 max-h-20"
-                style={{ minHeight: '36px' }}
+                className="clarion-input"
               />
               {isStreaming ? (
                 <button
                   onClick={handleAbort}
-                  className="shrink-0 w-9 h-9 rounded-lg bg-red-500/20 text-red-400 hover:bg-red-500/30 transition-colors flex items-center justify-center"
+                  className="clarion-send clarion-send--stop"
                   title="Stop"
                 >
                   <StopCircle className="w-4 h-4" />
@@ -420,13 +403,16 @@ export function AnalystWidget() {
                 <button
                   onClick={() => handleSend()}
                   disabled={!input.trim()}
-                  className="shrink-0 w-9 h-9 rounded-lg bg-cyan-600/30 text-cyan-300 hover:bg-cyan-600/50 hover:text-white transition-colors flex items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed"
+                  className="clarion-send"
                   title="Send"
                 >
                   <Send className="w-4 h-4" />
                 </button>
               )}
             </div>
+            <p className="clarion-footnote">
+              Press <kbd>Enter</kbd> to send · <kbd>Shift+Enter</kbd> for newline · <kbd>Esc</kbd> to close
+            </p>
           </div>
         </div>
       </div>
