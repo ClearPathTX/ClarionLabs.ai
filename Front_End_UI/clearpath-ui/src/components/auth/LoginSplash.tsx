@@ -80,8 +80,8 @@ export const LoginSplash: React.FC<LoginSplashProps> = ({
         animation: `auth-fade-in 360ms ${MOTION.ease} both`,
       }}
     >
-      {/* Ambient teal + rose halos — deeper accents to retain presence on
-          the light canvas (light mode uses #008b82 / #e01766). */}
+      {/* Ambient teal + rose halos — accents tuned for the light canvas
+          (light mode uses #00c3b4 / #e01766). */}
       <div
         aria-hidden
         style={{

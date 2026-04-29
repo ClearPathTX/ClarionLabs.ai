@@ -2,12 +2,10 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import { ClarionMark } from '../brand/ClarionMark'
-import { McIcon } from './McIcon'
 import {
   commandCenterApi,
   type ModuleBriefsResponse,
   type ModuleBrief,
-  type BriefSeverity,
 } from '../../services/commandCenterApi'
 import {
   synthReportApi,
@@ -19,22 +17,17 @@ import {
 import { readCached, writeCached } from '../../services/missionControlCache'
 
 /* ============================================================
- * McPulseView — inline "Pulse" tab content for Mission Control.
- * ------------------------------------------------------------
- * Renders inside the existing .mc-shell + main.mc-page so the
- * dashboard top chrome (McHeader, McStatusStrip) stays put while
- * the body swaps. Visual vocabulary matches McAdsInsights —
- * .mc-ads-insights* and .mc-ads-insight-card* are reused so this
- * doesn't look like a different app pasted into the Command Center.
+ * McPulseView v2 — redesigned Pulse tab.
  *
- * Three slabs:
- *   1. Header strip (eyebrow + title + 30d/7d toggle)
- *   2. Daily briefings (3 cards — Meta, Google, CTM)
- *   3. Insights & recommended actions (source tabs → 2-col grid)
+ * Layout:
+ *   1. Strip header (eyebrow + page title)
+ *   2. Hero slab — source tabs + horizon toggle inside the same
+ *      card as the insights / recommended-actions split grid
+ *   3. Daily briefings band (3 cards — Meta, Google, CTM)
  * ============================================================ */
 
 const SOURCES = ['google_ads', 'meta_ads', 'sf_leads', 'sf_opps'] as const
-type PulseSource = typeof SOURCES[number]
+type PulseSource = (typeof SOURCES)[number]
 
 const SOURCE_LABEL: Record<PulseSource, string> = {
   google_ads: 'Google Ads',
@@ -43,18 +36,30 @@ const SOURCE_LABEL: Record<PulseSource, string> = {
   sf_opps:    'Salesforce Opps',
 }
 
-const BRIEF_MODULES: Array<{ slug: keyof ModuleBriefsResponse; label: string }> = [
-  { slug: 'meta',      label: 'Meta Ads' },
-  { slug: 'googleads', label: 'Google Ads' },
-  { slug: 'ctm',       label: 'Call Tracking' },
+const SOURCE_PILL: Record<PulseSource, 'GOOGLE' | 'META' | 'PIPELINE' | 'OPPS'> = {
+  google_ads: 'GOOGLE',
+  meta_ads:   'META',
+  sf_leads:   'PIPELINE',
+  sf_opps:    'OPPS',
+}
+
+type Tone = 'alert' | 'warn' | 'win' | 'rhythm'
+
+const BRIEF_MODULES: Array<{
+  slug: keyof ModuleBriefsResponse
+  label: string
+  source: 'META' | 'GOOGLE' | 'CALLS'
+}> = [
+  { slug: 'meta',      label: 'Meta Ads',      source: 'META' },
+  { slug: 'googleads', label: 'Google Ads',    source: 'GOOGLE' },
+  { slug: 'ctm',       label: 'Call Tracking', source: 'CALLS' },
 ]
 
 type TakeawayMap = Partial<Record<PulseSource, TakeawaysData | null>>
-
 const cacheKey = (window: TakeawayWindow) => `pulse:takeaways:${window}`
 
 export interface McPulseViewProps {
-  /** Where the analyst lives — insights/actions click navigates here. */
+  /** Where the analyst lives — clicking an insight/action seeds it here. */
   analystPath: string
 }
 
@@ -73,10 +78,6 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
   const [briefs, setBriefs] = useState<ModuleBriefsResponse | null>(
     () => readCached<ModuleBriefsResponse>('briefs')
   )
-  const [loading, setLoading] = useState({
-    '30d': Object.keys(takeaways30d).length === 0,
-    '7d':  Object.keys(takeaways7d).length === 0,
-  })
 
   useEffect(() => {
     let cancelled = false
@@ -109,7 +110,6 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
           setTakeaways7d(next)
           writeCached(cacheKey('7d'), next)
         }
-        setLoading((prev) => ({ ...prev, [w]: false }))
       })
     }
 
@@ -119,34 +119,32 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
   }, [])
 
   const currentMap = windowSel === '30d' ? takeaways30d : takeaways7d
-  const currentLoading = loading[windowSel]
   const activeData = currentMap[activeSource] ?? null
 
-  // Freshest "generated_at" across all takeaways for the header timestamp.
-  const lastGeneratedAt = useMemo(() => {
-    const stamps: string[] = []
-    for (const map of [takeaways30d, takeaways7d]) {
-      for (const src of SOURCES) {
-        const t = map[src]
-        if (t?.generated_at) stamps.push(t.generated_at)
-      }
+  const sourceCounts = useMemo(() => {
+    const out: Record<PulseSource, number> = {
+      google_ads: 0, meta_ads: 0, sf_leads: 0, sf_opps: 0,
     }
-    if (stamps.length === 0) return null
-    return stamps.sort().at(-1) ?? null
-  }, [takeaways30d, takeaways7d])
+    for (const src of SOURCES) {
+      const t = currentMap[src]
+      out[src] = (t?.insights.length ?? 0) + (t?.recommended_actions.length ?? 0)
+    }
+    return out
+  }, [currentMap])
+
+  const generatedAgo = formatGenerated(activeData?.generated_at ?? null)
+  const synthPath = analystPath.startsWith('/saas/') ? '/saas/synth-report' : '/synth-report'
 
   const seedClarion = (q: string) => {
     const trimmed = q.trim()
     if (!trimmed) return
     navigate(`${analystPath}?q=${encodeURIComponent(trimmed)}`)
   }
-
   const handleAskInsight = (insight: TakeawayInsight) => {
     seedClarion(
       `Expand on this ${SOURCE_LABEL[activeSource]} insight from your ${windowSel} analysis: "${insight.title}". ${insight.body}`
     )
   }
-
   const handleAskAction = (action: TakeawayAction) => {
     seedClarion(
       `Walk me through how to act on this ${SOURCE_LABEL[activeSource]} recommendation from your ${windowSel} analysis: ${action.action}`
@@ -155,35 +153,76 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
 
   return (
     <section className="mc-pulse" aria-label="Pulse — Clarion's read on the business">
-      {/* ── Header strip ───────────────────────────────────── */}
-      <header className="mc-pulse-head">
-        <div className="mc-pulse-head-left">
-          <div className="mc-pulse-mark" aria-hidden>
-            <ClarionMark ink="var(--ink)" />
-          </div>
-          <div>
-            <div className="mc-ads-insights-eyebrow">
-              Pulse · Clarion's read on the business
+      {/* ── 1. Strip header (full-width — spans both columns) ──── */}
+      <div className="pulse-strip">
+        <div className="pulse-section-eyebrow">Pulse · Clarion's read on the business</div>
+        <h1 className="pulse-section-title">Insights &amp; recommended actions</h1>
+      </div>
+
+      {/* ── 2. Two-column layout ────────────────────────────────
+       * Left column: the insights/actions hero slab. Grows tall as
+       * each source populates with cards.
+       * Right rail: the daily briefings stack. Pinned via sticky so
+       * the user can always see today's overnight read regardless of
+       * how much insights content is on screen. Collapses to a single
+       * column with the briefings band underneath at narrow widths.
+       * ─────────────────────────────────────────────────────── */}
+      <div className="pulse-layout">
+
+      {/* Hero slab (insights + actions + tabs + horizon) */}
+      <section className="pulse-hero" aria-labelledby="pulse-hero-title">
+        <div className="pulse-hero-head">
+          <div className="pulse-hero-head-l">
+            <div className="pulse-hero-meta-row">
+              <div className="pulse-hero-mark" aria-hidden>
+                <ClarionMark ink="var(--accent-2)" accent="var(--accent-2)" size={22} />
+              </div>
+              <span className="pulse-eyebrow">Clarion's weekly synth · all platforms</span>
             </div>
-            <h2 className="mc-pulse-title">
-              Daily briefings &amp; weekly insights
+            <h2 id="pulse-hero-title" className="pulse-hero-title">
+              {activeData
+                ? `${activeData.insights.length} insight${activeData.insights.length === 1 ? '' : 's'} · ${activeData.recommended_actions.length} recommended action${activeData.recommended_actions.length === 1 ? '' : 's'}`
+                : `${SOURCE_LABEL[activeSource]} · no signal this window`}
             </h2>
-            <p className="mc-pulse-tagline">
-              Overnight reads on each ad source, plus weekly insights and
-              recommended actions for Google Ads, Meta Ads, and Salesforce.
-            </p>
+          </div>
+          <div className="pulse-hero-head-r">
+            {generatedAgo ? (
+              <span className="pulse-gen">
+                Generated {generatedAgo}
+                <button
+                  type="button"
+                  className="pulse-gen-link"
+                  onClick={() => navigate(synthPath)}
+                >
+                  Open SynthReport →
+                </button>
+              </span>
+            ) : (
+              <span className="pulse-gen">Awaiting next synth · Monday 6:00 AM CT</span>
+            )}
           </div>
         </div>
 
-        <div className="mc-pulse-head-right">
-          <div
-            className="mc-pulse-window"
-            role="group"
-            aria-label="Time horizon"
-          >
+        <div className="pulse-hero-controls">
+          <div className="pulse-tabs" role="tablist" aria-label="Source">
+            {SOURCES.map((src) => (
+              <button
+                key={src}
+                type="button"
+                role="tab"
+                className={`pulse-tab${activeSource === src ? ' on' : ''}`}
+                aria-selected={activeSource === src}
+                onClick={() => setActiveSource(src)}
+              >
+                {SOURCE_LABEL[src]}
+                <span className="pulse-tab-count">{sourceCounts[src]}</span>
+              </button>
+            ))}
+          </div>
+          <div className="pulse-horizon" role="group" aria-label="Time horizon">
             <button
               type="button"
-              className={`mc-pulse-window-btn${windowSel === '30d' ? ' on' : ''}`}
+              className={`pulse-horizon-btn${windowSel === '30d' ? ' on' : ''}`}
               aria-pressed={windowSel === '30d'}
               onClick={() => setWindowSel('30d')}
             >
@@ -191,37 +230,45 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
             </button>
             <button
               type="button"
-              className={`mc-pulse-window-btn${windowSel === '7d' ? ' on' : ''}`}
+              className={`pulse-horizon-btn${windowSel === '7d' ? ' on' : ''}`}
               aria-pressed={windowSel === '7d'}
               onClick={() => setWindowSel('7d')}
             >
               7 days
             </button>
           </div>
-          {lastGeneratedAt && (
-            <div className="mc-pulse-refreshed">
-              {formatGenerated(lastGeneratedAt)}
-            </div>
-          )}
         </div>
-      </header>
 
-      {/* ── Daily briefings strip ──────────────────────────── */}
-      <section className="mc-pulse-section" aria-labelledby="pulse-briefings-h">
-        <div className="mc-pulse-section-head">
-          <span className="mc-ads-insights-eyebrow">Daily briefings</span>
-          <h3 id="pulse-briefings-h" className="mc-pulse-section-title">
-            Today's overnight read
-          </h3>
+        <PulseHeroBody
+          data={activeData}
+          source={activeSource}
+          windowSel={windowSel}
+          onAskInsight={handleAskInsight}
+          onAskAction={handleAskAction}
+        />
+      </section>
+
+      {/* ── 3. Daily briefings band ──────────────────────────── */}
+      <section className="pulse-briefs" aria-labelledby="pulse-briefs-title">
+        <div className="pulse-briefs-head">
+          <div className="pulse-briefs-head-l">
+            <span className="pulse-section-eyebrow" style={{ marginBottom: 0 }}>
+              Daily briefings · Today's overnight read
+            </span>
+            <h2 id="pulse-briefs-title" className="pulse-briefs-title">
+              Three reads from last night
+            </h2>
+          </div>
+          <span className="pulse-briefs-meta">{formatBriefsStamp(briefs)}</span>
         </div>
-        <div className="mc-pulse-briefings">
-          {BRIEF_MODULES.map(({ slug, label }) => {
+        <div className="pulse-briefs-grid">
+          {BRIEF_MODULES.map(({ slug, label, source }) => {
             const brief = briefs?.[slug] ?? null
-            if (!brief) return <BriefEmpty key={slug} label={label} />
+            if (!brief) return <BriefEmpty key={slug} label={label} source={source} />
             return (
               <BriefCard
                 key={slug}
-                label={label}
+                source={source}
                 brief={brief}
                 onAsk={seedClarion}
               />
@@ -230,149 +277,39 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
         </div>
       </section>
 
-      {/* ── Insights & recommended actions ─────────────────── */}
-      <section className="mc-pulse-section" aria-labelledby="pulse-takeaways-h">
-        <div className="mc-pulse-section-head">
-          <span className="mc-ads-insights-eyebrow">
-            Insights &amp; recommended actions
-          </span>
-          <h3 id="pulse-takeaways-h" className="mc-pulse-section-title">
-            What Clarion's seeing across your sources
-          </h3>
-          <p className="mc-pulse-section-sub">
-            Clarion analyzes the last {windowSel === '7d' ? '7' : '30'} days
-            for each source and writes both the patterns it sees and the
-            next steps it would take. Click any insight or action to
-            continue the conversation.
-          </p>
-        </div>
-
-        <div className="mc-pulse-tabs" role="tablist" aria-label="Source">
-          {SOURCES.map((src) => (
-            <button
-              key={src}
-              type="button"
-              role="tab"
-              className={`mc-pulse-tab${activeSource === src ? ' on' : ''}`}
-              aria-selected={activeSource === src}
-              onClick={() => setActiveSource(src)}
-            >
-              {SOURCE_LABEL[src]}
-            </button>
-          ))}
-        </div>
-
-        <PulseTakeawayBody
-          data={activeData}
-          loading={currentLoading}
-          windowSel={windowSel}
-          source={activeSource}
-          onAskInsight={handleAskInsight}
-          onAskAction={handleAskAction}
-        />
-      </section>
+      </div>
     </section>
   )
 }
 
-/* ─── Daily briefing card ───────────────────────────────── */
+/* ─── Hero body — insights / actions split ─────────────────── */
 
-function BriefCard({
-  label,
-  brief,
-  onAsk,
-}: {
-  label: string
-  brief: ModuleBrief
-  onAsk: (q: string) => void
-}) {
-  const severity = (brief.severity || 'info') as BriefSeverity
-  return (
-    <button
-      type="button"
-      className="mc-ads-insight-card mc-pulse-brief-card"
-      data-severity={severity}
-      onClick={() => onAsk(brief.seed_question)}
-      title={brief.headline}
-    >
-      <div className="mc-ads-insight-head">
-        <span className="mc-ads-insight-eyebrow">{label}</span>
-        <span className="mc-ads-insight-severity" data-severity={severity}>
-          <span className="mc-ads-insight-severity-dot" />
-          {severity === 'urgent' ? 'Urgent' : severity === 'watch' ? 'Watch' : 'Info'}
-        </span>
-      </div>
-      <h4 className="mc-ads-insight-title">{brief.headline}</h4>
-      <p className="mc-ads-insight-body">{brief.body}</p>
-    </button>
-  )
-}
-
-function BriefEmpty({ label }: { label: string }) {
-  return (
-    <div className="mc-ads-insight-card mc-pulse-brief-empty" data-severity="info">
-      <div className="mc-ads-insight-head">
-        <span className="mc-ads-insight-eyebrow">{label}</span>
-      </div>
-      <p className="mc-ads-insight-body">
-        No fresh briefing today. Check back tomorrow morning.
-      </p>
-    </div>
-  )
-}
-
-/* ─── Insights + actions body ───────────────────────────── */
-
-function PulseTakeawayBody({
+function PulseHeroBody({
   data,
-  loading,
-  windowSel,
   source,
+  windowSel,
   onAskInsight,
   onAskAction,
 }: {
   data: TakeawaysData | null
-  loading: boolean
-  windowSel: TakeawayWindow
   source: PulseSource
+  windowSel: TakeawayWindow
   onAskInsight: (insight: TakeawayInsight) => void
   onAskAction: (action: TakeawayAction) => void
 }) {
-  if (loading && !data) {
-    return (
-      <div className="mc-pulse-body" aria-busy>
-        <div className="mc-ads-insights-grid">
-          <div className="mc-ads-insights-col">
-            <div className="mc-ads-skeleton-card" aria-hidden />
-            <div className="mc-ads-skeleton-card" aria-hidden />
-            <div className="mc-ads-skeleton-card" aria-hidden />
-          </div>
-          <div className="mc-ads-insights-col">
-            <div className="mc-ads-skeleton-card" aria-hidden />
-            <div className="mc-ads-skeleton-card" aria-hidden />
-            <div className="mc-ads-skeleton-card" aria-hidden />
-          </div>
-        </div>
-      </div>
-    )
-  }
-
   if (!data || (data.insights.length === 0 && data.recommended_actions.length === 0)) {
+    const horizonLabel = windowSel === '7d' ? '7 days' : '30 days'
     return (
-      <div className="mc-pulse-empty">
-        <div className="mc-pulse-empty-mark" aria-hidden>
-          <ClarionMark ink="var(--ink)" />
-        </div>
-        <div>
-          <div className="mc-ads-insights-eyebrow">
-            {SOURCE_LABEL[source]} · {windowSel === '7d' ? '7-day' : '30-day'}
-          </div>
-          <h4 className="mc-pulse-empty-title">No insights yet for this view</h4>
-          <p className="mc-pulse-empty-body">
-            Clarion runs every Monday and writes insights for both horizons.
-            Once it has enough {SOURCE_LABEL[source]} data for the {windowSel === '7d' ? '7-day' : '30-day'}
-            window, this panel will populate.
-          </p>
+      <div className="pulse-empty">
+        <div className="pulse-empty-eyebrow">Nothing flagged</div>
+        <h3 className="pulse-empty-title">No takeaways yet for this window.</h3>
+        <p className="pulse-empty-explain">
+          Synth runs weekly and writes new {SOURCE_LABEL[source]} insights when at least one
+          metric crosses a trend or alert band over the last {horizonLabel}. Nothing crossed
+          this week — next refresh Monday 6:00 AM CT.
+        </p>
+        <div className="pulse-empty-meta">
+          {SOURCE_LABEL[source]} · {horizonLabel} · No active recommendations
         </div>
       </div>
     )
@@ -382,141 +319,212 @@ function PulseTakeawayBody({
   const actions = data.recommended_actions.slice(0, 6)
 
   return (
-    <div className="mc-pulse-body">
-      <div className="mc-pulse-meta">
-        <span>
-          {insights.length} insight{insights.length === 1 ? '' : 's'}
-          {actions.length > 0 &&
-            ` · ${actions.length} recommended action${actions.length === 1 ? '' : 's'}`}
-        </span>
-        <span>
-          {(data.period_start || '').slice(0, 10)} → {(data.period_end || '').slice(0, 10)}
-        </span>
+    <div className="pulse-split">
+      <div className="pulse-col">
+        <div className="pulse-col-head">
+          <span className="pulse-col-eyebrow">Insights</span>
+          <span className="pulse-col-count">{insights.length} · what the data says</span>
+        </div>
+        {insights.map((it, i) => {
+          const tone = insightTone(it)
+          return (
+            <button
+              key={i}
+              type="button"
+              className="pulse-card"
+              data-tone={tone}
+              onClick={() => onAskInsight(it)}
+              title={it.title}
+            >
+              <div className="pulse-card-row">
+                <span className="pulse-pill" data-tone={tone}>{insightTagLabel(it)}</span>
+                <span className="pulse-source-pill" data-source={SOURCE_PILL[source]}>
+                  {SOURCE_PILL[source]}
+                </span>
+                <span className="pulse-card-row-spacer" />
+              </div>
+              <h4 className="pulse-card-title">{it.title}</h4>
+              <p className="pulse-card-body">{it.body}</p>
+            </button>
+          )
+        })}
       </div>
 
-      <div className="mc-ads-insights-grid">
-        <div className="mc-ads-insights-col">
-          <div className="mc-ads-insights-col-label">Insights</div>
-          {insights.length === 0 ? (
-            <div className="mc-ads-insights-col-empty">No insights this period.</div>
-          ) : (
-            insights.map((insight, i) => (
-              <button
-                key={i}
-                type="button"
-                className="mc-ads-insight-card"
-                data-severity={mapInsightSeverity(insight)}
-                onClick={() => onAskInsight(insight)}
-                title={insight.title}
-              >
-                <div className="mc-ads-insight-head">
-                  <span className="mc-ads-insight-eyebrow">
-                    {insight.category || 'Insight'}
-                  </span>
-                  <span
-                    className="mc-ads-insight-severity"
-                    data-severity={mapInsightSeverity(insight)}
-                  >
-                    <span className="mc-ads-insight-severity-dot" />
-                    {insightSeverityLabel(insight)}
-                  </span>
+      <div className="pulse-col">
+        <div className="pulse-col-head">
+          <span className="pulse-col-eyebrow">Recommended actions</span>
+          <span className="pulse-col-count">{actions.length} · what to do next</span>
+        </div>
+        {actions.map((it, i) => {
+          const tone = actionTone(it.priority)
+          const urgency = (it.timeline || '').trim()
+          return (
+            <button
+              key={i}
+              type="button"
+              className="pulse-card"
+              data-tone={tone}
+              onClick={() => onAskAction(it)}
+              title={it.action}
+            >
+              <div className="pulse-card-row">
+                <span className="pulse-pill" data-tone={tone}>{actionPillLabel(it.priority)}</span>
+                <span className="pulse-card-row-spacer" />
+                {urgency && <span className="pulse-pill-urgency">{urgency}</span>}
+              </div>
+              <h4 className="pulse-card-title">{it.action}</h4>
+              {it.impact && (
+                <div className="pulse-card-impact">
+                  <b>Impact</b>
+                  {it.impact}
                 </div>
-                <h4 className="mc-ads-insight-title">{insight.title}</h4>
-                <p className="mc-ads-insight-body">{insight.body}</p>
-              </button>
-            ))
-          )}
-        </div>
-
-        <div className="mc-ads-insights-col">
-          <div className="mc-ads-insights-col-label">Recommended actions</div>
-          {actions.length === 0 ? (
-            <div className="mc-ads-insights-col-empty">No recommended actions this period.</div>
-          ) : (
-            actions.map((action, i) => {
-              const tone = priorityTone(action.priority)
-              return (
-                <button
-                  key={i}
-                  type="button"
-                  className="mc-ads-action-card"
-                  data-tone={tone}
-                  onClick={() => onAskAction(action)}
-                  title={action.action}
-                >
-                  <div className="mc-ads-action-head">
-                    <span className="mc-ads-action-priority" data-tone={tone}>
-                      <span className="mc-ads-action-priority-dot" aria-hidden />
-                      {priorityPill(action.priority)}
-                    </span>
-                    {action.timeline && (
-                      <span className="mc-ads-action-timeline">{action.timeline}</span>
-                    )}
-                  </div>
-                  <div className="mc-ads-action-text">{action.action}</div>
-                  {action.impact && (
-                    <div className="mc-ads-action-impact">{action.impact}</div>
-                  )}
-                </button>
-              )
-            })
-          )}
-        </div>
+              )}
+            </button>
+          )
+        })}
       </div>
     </div>
   )
 }
 
-/* ─── Helpers ───────────────────────────────────────────── */
+/* ─── Daily briefing card ─────────────────────────────────── */
 
-function mapInsightSeverity(insight: TakeawayInsight): BriefSeverity {
-  // Synth's category is the dominant signal; map to launcher severities.
-  // Severity field on the row is "red"/"amber"/"green" — use as backup.
+function BriefCard({
+  source,
+  brief,
+  onAsk,
+}: {
+  source: 'META' | 'GOOGLE' | 'CALLS'
+  brief: ModuleBrief
+  onAsk: (q: string) => void
+}) {
+  const severity = brief.severity || 'info'
+  return (
+    <button
+      type="button"
+      className="pulse-brief"
+      data-state={severity}
+      onClick={() => onAsk(brief.seed_question)}
+      title={brief.headline}
+    >
+      <div className="pulse-brief-row">
+        <span className="pulse-source-pill" data-source={source}>{source}</span>
+        {severity === 'urgent' && <span className="pulse-urgent">Urgent</span>}
+        {severity === 'watch' && <span className="pulse-watch">Watch</span>}
+      </div>
+      <h4 className="pulse-brief-headline">{brief.headline}</h4>
+      <p className="pulse-brief-body">{brief.body}</p>
+      <div className="pulse-brief-foot">
+        <span className="pulse-brief-link">Read the full brief →</span>
+        <span className="pulse-brief-stamp">{formatBriefStamp(brief.generated_at)}</span>
+      </div>
+    </button>
+  )
+}
+
+function BriefEmpty({
+  source,
+  label,
+}: {
+  source: 'META' | 'GOOGLE' | 'CALLS'
+  label: string
+}) {
+  return (
+    <div className="pulse-brief" data-state="empty">
+      <div className="pulse-brief-row">
+        <span className="pulse-source-pill" data-source={source}>{source}</span>
+      </div>
+      <div className="pulse-brief-empty-eyebrow">{label} · No brief today</div>
+      <h4 className="pulse-brief-empty-title">No fresh briefing today.</h4>
+      <p className="pulse-brief-empty-body">
+        The overnight synth ran clean — nothing crossed an alert band, nothing crossed a trend
+        band worth a paragraph. Next read posts tomorrow at 6:00 AM CT.
+      </p>
+      <div className="pulse-brief-foot">
+        <span className="pulse-brief-stamp">Next read · Tomorrow 6:00 AM CT</span>
+      </div>
+    </div>
+  )
+}
+
+/* ─── Mappings + format helpers ───────────────────────────── */
+
+function insightTone(insight: TakeawayInsight): Tone {
   switch (insight.category) {
-    case 'CRITICAL':    return 'urgent'
-    case 'TREND':       return 'watch'
-    case 'STRONG':      return 'info'
-    case 'OPPORTUNITY': return 'info'
+    case 'CRITICAL':    return 'alert'
+    case 'TREND':       return 'rhythm'
+    case 'STRONG':      return 'win'
+    case 'OPPORTUNITY': return 'win'
   }
-  if (insight.severity === 'red')   return 'urgent'
-  if (insight.severity === 'amber') return 'watch'
-  return 'info'
+  if (insight.severity === 'red')   return 'alert'
+  if (insight.severity === 'amber') return 'warn'
+  return 'win'
 }
 
-function insightSeverityLabel(insight: TakeawayInsight): string {
+function insightTagLabel(insight: TakeawayInsight): string {
   switch (insight.category) {
-    case 'CRITICAL':    return 'Critical'
-    case 'TREND':       return 'Trend'
-    case 'STRONG':      return 'Strong'
-    case 'OPPORTUNITY': return 'Opportunity'
+    case 'CRITICAL':    return 'CRITICAL'
+    case 'TREND':       return 'TREND'
+    case 'STRONG':      return 'STRONG'
+    case 'OPPORTUNITY': return 'OPPORTUNITY'
   }
-  return 'Info'
+  return 'INSIGHT'
 }
 
-function priorityTone(priority: string | number): 'urgent' | 'watch' | 'info' {
-  const p = typeof priority === 'string' ? priority.toUpperCase() : priority
-  if (p === 'HIGH' || p === 1) return 'urgent'
-  if (p === 'MEDIUM' || p === 2) return 'watch'
-  return 'info'
+function actionTone(priority: TakeawayAction['priority']): Tone {
+  if (priority === 'HIGH')    return 'alert'
+  if (priority === 'MEDIUM')  return 'warn'
+  return 'rhythm' // ONGOING
 }
 
-function priorityPill(priority: string | number): string {
-  const p = typeof priority === 'string' ? priority.toUpperCase() : priority
-  if (p === 'HIGH' || p === 1) return 'P1'
-  if (p === 'MEDIUM' || p === 2) return 'P2'
-  if (p === 'ONGOING' || p === 'LOW' || p === 3) return 'P3'
-  return String(priority)
+function actionPillLabel(priority: TakeawayAction['priority']): string {
+  if (priority === 'HIGH')   return 'P1'
+  if (priority === 'MEDIUM') return 'P2'
+  return 'P3' // ONGOING
 }
 
-function formatGenerated(iso: string): string {
+function formatGenerated(iso: string | null): string | null {
+  if (!iso) return null
   try {
     const d = new Date(iso)
-    const diffDays = Math.max(0, Math.floor((Date.now() - d.getTime()) / (24 * 60 * 60 * 1000)))
-    if (diffDays === 0) return 'Refreshed today'
-    if (diffDays === 1) return 'Refreshed yesterday'
-    return `Refreshed ${diffDays}d ago`
+    const ms = Date.now() - d.getTime()
+    const hours = Math.floor(ms / (60 * 60 * 1000))
+    if (hours < 1)  return 'just now'
+    if (hours < 24) return `${hours}h ago`
+    const days = Math.floor(hours / 24)
+    if (days === 1) return 'yesterday'
+    if (days < 7)   return `${days}d ago`
+    return `${Math.floor(days / 7)}w ago`
   } catch {
-    return 'Refreshed weekly'
+    return null
+  }
+}
+
+function formatBriefStamp(iso: string | null): string {
+  if (!iso) return 'Posted today'
+  try {
+    const d = new Date(iso)
+    return `Posted ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+  } catch {
+    return 'Posted today'
+  }
+}
+
+function formatBriefsStamp(briefs: ModuleBriefsResponse | null): string {
+  if (!briefs) return 'Awaiting overnight synth'
+  const stamps = Object.values(briefs)
+    .map((b) => b?.generated_at)
+    .filter((s): s is string => Boolean(s))
+    .sort()
+  const latest = stamps.at(-1)
+  if (!latest) return 'Awaiting overnight synth'
+  try {
+    const d = new Date(latest)
+    const day = d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })
+    const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    return `Generated ${time} · ${day}`
+  } catch {
+    return 'Generated overnight'
   }
 }
 

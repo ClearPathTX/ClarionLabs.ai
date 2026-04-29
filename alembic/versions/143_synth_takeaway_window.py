@@ -59,9 +59,11 @@ def upgrade() -> None:
         # Lookup pattern is (org, report_type, window) ORDER BY generated_at DESC.
         # The existing ix_synth_takeaways_org_date covers (org, date) which is
         # close but not great for the new query. Add a window-aware index.
+        # `window` must be double-quoted in raw SQL — it's a reserved
+        # keyword in CREATE INDEX context (window-function clause).
         conn.execute(text("""
             CREATE INDEX ix_synth_takeaways_org_type_window
-              ON synth_report_takeaways (organization_id, report_type, window, generated_at DESC)
+              ON synth_report_takeaways (organization_id, report_type, "window", generated_at DESC)
         """))
 
 

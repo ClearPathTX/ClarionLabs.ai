@@ -1,0 +1,1781 @@
+/* ============================================================
+ * Command Center · Mission Control
+ * Iteration 2: contrast + status semantics + module identity
+ *
+ * Layered color system:
+ *   - Surface tiers (canvas / surface / surface-elev) for elevation
+ *   - Status tokens (--crit / --warn / --ok) for system state
+ *   - Brand tokens (--accent teal, --accent-2 rose) for personality
+ *   - Module-identity tokens (--mod-*) for at-a-glance recognition
+ * ============================================================ */
+
+.mc-mode-dark {
+  /* ── Surface tiers — restrained navy lift (~12-15% luminance, NOT 25-30%)
+     Cards stay in the same hue family as the canvas; never gunmetal/slate. ── */
+  /* Brand-system tokens — use exactly. No tinting, no warmth shift. */
+  --canvas:        #0a1628;   /* page */
+  --canvas-2:      #06101e;   /* deep wells */
+  --surface:       #111f33;   /* module cards */
+  --surface-2:     #18293f;   /* hero + briefing — elevation tier above modules */
+  --surface-elev:  #18293f;   /* alias */
+  --surface-3:     #1f3250;   /* hover */
+
+  /* ── Borders — brand hairline token ── */
+  --border-card:   rgba(255,255,255,0.08);
+  --border-elev:   rgba(255,255,255,0.08);
+  --hairline:      rgba(255,255,255,0.08);
+  --hairline-2:    rgba(255,255,255,0.14);
+  --divider:       rgba(255,255,255,0.14);
+
+  /* ── Shadows — dark drop shadows for separation, not white glows ── */
+  --shadow-card:   0 4px 14px -6px rgba(0,0,0,0.50), 0 1px 3px -1px rgba(0,0,0,0.40);
+  --shadow-elev:   0 14px 36px -14px rgba(0,0,0,0.60), 0 4px 12px -4px rgba(0,0,0,0.45);
+
+  /* ── Ink ── */
+  --ink:           #ffffff;
+  --ink-soft:      rgba(240,246,255,0.74);
+  --ink-mute:      rgba(240,246,255,0.46);
+  --ink-faint:     rgba(240,246,255,0.18);
+
+  /* ── Brand accents ── */
+  --accent:        #00c3b4;                  /* teal — secondary brand, healthy chrome */
+  --accent-ink:    #00302c;
+  --accent-soft:   rgba(0,195,180,0.14);
+  --accent-line:   rgba(0,195,180,0.34);
+
+  --accent-2:      #ff4789;                  /* ROSE — brand only: AI signature, primary brand CTA, anomaly spike on chart */
+  --accent-2-ink:  #ffffff;
+  --accent-2-soft: rgba(255,71,137,0.14);
+  --accent-2-line: rgba(255,71,137,0.34);
+
+  /* ── Status semantics (new) ── */
+  --crit:          #ff3b3b;                  /* saturated red, not orange-leaning */
+  --crit-ink:      #ffffff;
+  --crit-soft:     rgba(255,59,59,0.14);
+  --crit-line:     rgba(255,59,59,0.40);
+  --crit-glow:     rgba(255,59,59,0.55);
+
+  --warn:          #ffb047;                  /* amber */
+  --warn-ink:      #2b1700;
+  --warn-soft:     rgba(255,176,71,0.12);
+  --warn-line:     rgba(255,176,71,0.34);
+
+  --ok:            #34d29a;                  /* green — distinct from teal brand */
+  --ok-ink:        #062a1c;
+  --ok-soft:       rgba(52,210,154,0.13);
+  --ok-line:       rgba(52,210,154,0.32);
+
+  /* ── Module identity colors (persistent — never indicate status) ── */
+  --mod-meta:    #5b8def;   /* Meta — blue */
+  --mod-gads:    #f5b800;   /* Google Ads — gold */
+  --mod-ga4:     #ff8a3d;   /* Google Analytics — orange */
+  --mod-crm:     #34d29a;   /* Charm CRM — green */
+  --mod-ctm:     #00c3b4;   /* Call Tracking — teal */
+  --mod-ben:     #a98bff;   /* B.E.N. — purple */
+  --mod-synth:   #6b7cff;   /* SynthReport — indigo */
+  --mod-sync:    #4dd6e6;   /* Sync Monitor — cyan */
+  --mod-gbp:     #ff7ea0;   /* Business Profile — coral */
+  --mod-db:      #94a3b8;   /* Database — slate */
+  --mod-blog:    #ff4789;   /* Blog Writer — rose (one of few identity uses of brand rose) */
+  --mod-prosp:   #2dd4bf;   /* Prospector — emerald */
+  --mod-media:   #ff7e6b;   /* Media Generator — coral-warm */
+  --mod-tasks:   #fbbf24;   /* Tasks — amber */
+  --mod-msg:     #60a5fa;   /* Messages — sky */
+  --mod-sites:   #a3e635;   /* Sites — lime */
+  --mod-dial:    #e879f9;   /* Power Dialer — magenta */
+  --mod-coach:   #f0abfc;   /* Live Call Coach — fuchsia */
+  --mod-sms:     #5eead4;   /* SMS Inbox — mint */
+  --mod-fb:      #38bdf8;   /* Messenger Inbox — ocean blue */
+  --mod-rep:     #fdba74;   /* Rep Monitor — peach */
+  --mod-act:     #c4b5fd;   /* Activity — lavender */
+
+  --grid-line:     rgba(255,255,255,0.04);
+  --grain-op:      0.05;
+  color-scheme: dark;
+}
+
+.mc-mode-light {
+  --canvas:        #e8f1f6;
+  --canvas-2:      #dde7ef;
+  --surface:       #ffffff;
+  --surface-2:     #f2f7fb;
+  --surface-elev:  #f2f7fb;
+  --surface-3:     #dde7ef;
+
+  --border-card:   rgba(12,26,42,0.08);
+  --border-elev:   rgba(12,26,42,0.08);
+  --hairline:      rgba(12,26,42,0.08);
+  --hairline-2:    rgba(12,26,42,0.14);
+  --divider:       rgba(12,26,42,0.14);
+
+  --shadow-card:   0 4px 14px -6px rgba(12,26,42,0.18), 0 1px 3px rgba(12,26,42,0.06);
+  --shadow-elev:   0 18px 40px -18px rgba(12,26,42,0.30), 0 4px 14px -4px rgba(12,26,42,0.10);
+
+  --ink:           #0c1a2a;
+  --ink-soft:      rgba(12,26,42,0.72);
+  --ink-mute:      rgba(12,26,42,0.48);
+  --ink-faint:     rgba(12,26,42,0.18);
+
+  --accent:        #008b82;
+  --accent-ink:    #ffffff;
+  --accent-soft:   rgba(0,139,130,0.10);
+  --accent-line:   rgba(0,139,130,0.30);
+
+  --accent-2:      #e01766;
+  --accent-2-ink:  #ffffff;
+  --accent-2-soft: rgba(224,23,102,0.08);
+  --accent-2-line: rgba(224,23,102,0.28);
+
+  --crit:          #d61f1f;
+  --crit-ink:      #ffffff;
+  --crit-soft:     rgba(214,31,31,0.08);
+  --crit-line:     rgba(214,31,31,0.32);
+  --crit-glow:     rgba(214,31,31,0.30);
+
+  --warn:          #b86a00;
+  --warn-ink:      #ffffff;
+  --warn-soft:     rgba(184,106,0,0.10);
+  --warn-line:     rgba(184,106,0,0.32);
+
+  --ok:            #0e8c52;
+  --ok-ink:        #ffffff;
+  --ok-soft:       rgba(14,140,82,0.08);
+  --ok-line:       rgba(14,140,82,0.30);
+
+  --mod-meta:    #2563d8;
+  --mod-gads:    #cc8b00;
+  --mod-ga4:     #d75d00;
+  --mod-crm:     #0e8c52;
+  --mod-ctm:     #008b82;
+  --mod-ben:     #6e4dd2;
+  --mod-synth:   #4757d6;
+  --mod-sync:    #0a99b0;
+  --mod-gbp:     #c84a6e;
+  --mod-db:      #475569;
+  --mod-blog:    #e01766;
+  --mod-prosp:   #0d9488;
+  --mod-media:   #d04425;
+  --mod-tasks:   #b45309;
+  --mod-msg:     #2563eb;
+  --mod-sites:   #4d7c0f;
+  --mod-dial:    #a21caf;
+  --mod-coach:   #c026d3;
+  --mod-sms:     #0d9488;
+  --mod-fb:      #0284c7;
+  --mod-rep:     #c2410c;
+  --mod-act:     #6d28d9;
+
+  --grid-line:     rgba(12,26,42,0.05);
+  --grain-op:      0.04;
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  font-family: 'Inter', system-ui, sans-serif;
+  background: var(--canvas);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  transition: background 280ms ease, color 280ms ease;
+  overflow-x: hidden;
+}
+
+/* ------------------------------------------------------------ */
+/* Atmospheric backdrop — drafting grid + faint vignette + grain */
+/* ------------------------------------------------------------ */
+.mc-shell {
+  position: relative;
+  min-height: 100vh;
+  background: var(--canvas);
+  overflow: hidden;
+}
+.mc-shell::before {
+  content: '';
+  position: fixed; inset: 0;
+  background-image:
+    linear-gradient(var(--grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+  background-size: 56px 56px;
+  background-position: -1px -1px;
+  pointer-events: none;
+  z-index: 0;
+  mask-image: radial-gradient(120% 100% at 50% 30%, #000 0%, #000 60%, transparent 100%);
+  -webkit-mask-image: radial-gradient(120% 100% at 50% 30%, #000 0%, #000 60%, transparent 100%);
+}
+.mc-shell::after {
+  content: '';
+  position: fixed; inset: 0;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.55 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
+  opacity: var(--grain-op);
+  mix-blend-mode: overlay;
+  pointer-events: none;
+  z-index: 0;
+}
+.mc-shell > * { position: relative; z-index: 1; }
+
+/* ------------------------------------------------------------ */
+/* Header                                                        */
+/* ------------------------------------------------------------ */
+.mc-head {
+  display: grid; grid-template-columns: auto 1fr auto;
+  gap: 32px; align-items: center;
+  padding: 20px 40px;
+  border-bottom: 1px solid var(--hairline);
+  background: linear-gradient(to bottom, var(--canvas) 0%, transparent 100%);
+}
+.mc-brand { display: flex; align-items: center; gap: 14px; }
+.mc-brand-mark { width: 30px; height: 30px; display: grid; place-items: center; }
+.mc-brand-name {
+  font-size: 16px; font-weight: 600; letter-spacing: -0.018em; color: var(--ink);
+}
+.mc-brand-name span { color: var(--ink-mute); font-weight: 500; }
+
+.mc-tabs {
+  display: inline-flex; gap: 2px; padding: 4px;
+  border: 1px solid var(--hairline); border-radius: 999px;
+  background: rgba(255,255,255,0.02);
+  justify-self: center;
+}
+.mc-mode-light .mc-tabs { background: rgba(12,26,42,0.02); }
+.mc-tab {
+  padding: 7px 18px; border-radius: 999px;
+  font-family: 'Inter', sans-serif;
+  font-size: 12px; font-weight: 500; letter-spacing: -0.005em;
+  color: var(--ink-mute); cursor: pointer;
+  background: transparent; border: none;
+  transition: 150ms ease;
+  text-decoration: none;
+  display: inline-flex; align-items: center;
+}
+.mc-tab:hover:not(.on) { color: var(--ink-soft); }
+.mc-tab.on {
+  background: var(--ink); color: var(--canvas); font-weight: 600;
+}
+
+.mc-actions { display: flex; align-items: center; gap: 10px; }
+.mc-search {
+  display: inline-flex; align-items: center; gap: 10px;
+  padding: 8px 12px 8px 14px; border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-card);
+  font-size: 12.5px; color: var(--ink-mute);
+  min-width: 220px;
+  transition: 150ms;
+}
+.mc-search:hover { border-color: var(--hairline-2); color: var(--ink-soft); }
+.mc-search i { width: 14px; height: 14px; }
+.mc-search-kbd {
+  margin-left: auto;
+  font-family: 'JetBrains Mono', monospace; font-size: 9.5px; font-weight: 600;
+  letter-spacing: 0.08em; padding: 2px 6px; border-radius: 5px;
+  background: rgba(255,255,255,0.06); color: var(--ink-mute);
+}
+.mc-mode-light .mc-search-kbd { background: rgba(12,26,42,0.06); }
+
+.mc-icon-btn {
+  width: 34px; height: 34px; border-radius: 9px;
+  background: var(--surface);
+  border: 1px solid var(--border-card);
+  color: var(--ink-soft); cursor: pointer;
+  display: grid; place-items: center; position: relative;
+  transition: 150ms;
+}
+.mc-icon-btn:hover { border-color: var(--accent-line); color: var(--accent); }
+.mc-icon-btn i { width: 15px; height: 15px; }
+.mc-icon-btn-dot {
+  position: absolute; top: 6px; right: 6px;
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--crit); box-shadow: 0 0 0 2px var(--canvas);
+}
+
+.mc-theme {
+  display: inline-flex; padding: 3px;
+  border: 1px solid var(--border-card); border-radius: 999px;
+  background: var(--surface);
+}
+.mc-theme-btn {
+  width: 28px; height: 28px; border-radius: 999px;
+  background: transparent; border: none; cursor: pointer;
+  display: grid; place-items: center; color: var(--ink-mute);
+  transition: 150ms;
+}
+.mc-theme-btn i { width: 13px; height: 13px; }
+.mc-theme-btn.on { background: var(--ink); color: var(--canvas); }
+
+.mc-avatar {
+  display: inline-flex; align-items: center; gap: 10px;
+  padding: 4px 12px 4px 4px; border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border-card);
+  cursor: pointer; transition: 150ms;
+}
+.mc-avatar:hover { border-color: var(--hairline-2); }
+.mc-avatar-img {
+  width: 28px; height: 28px; border-radius: 50%;
+  background: var(--accent); color: var(--accent-ink);
+  display: grid; place-items: center;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.04em;
+}
+.mc-avatar-name {
+  font-size: 12.5px; font-weight: 500; color: var(--ink); letter-spacing: -0.005em;
+}
+
+/* ------------------------------------------------------------ */
+/* Status strip — the always-visible time anchor + meta          */
+/* ------------------------------------------------------------ */
+.mc-status {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 10px 40px;
+  border-bottom: 1px solid var(--hairline);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700;
+  letter-spacing: 0.22em; text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.mc-status-l, .mc-status-r { display: inline-flex; align-items: center; gap: 28px; }
+.mc-status-cell { display: inline-flex; align-items: center; gap: 8px; }
+.mc-status-cell b { color: var(--ink); font-weight: 700; letter-spacing: 0.16em; }
+.mc-status-cell[data-tone="bad"] b { color: var(--crit); }
+.mc-status-cell[data-tone="good"] b { color: var(--ok); }
+.mc-status-cell[data-tone="bad"]::before,
+.mc-status-cell[data-tone="good"]::before {
+  content: '';
+  width: 5px; height: 5px; border-radius: 50%;
+  margin-right: -2px;
+}
+.mc-status-cell[data-tone="bad"]::before  { background: var(--crit); animation: mc-pulse 1.4s infinite; }
+.mc-status-cell[data-tone="good"]::before { background: var(--ok); }
+.mc-live-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft);
+  animation: mc-pulse 2s infinite;
+}
+@keyframes mc-pulse {
+  0%,100% { opacity: 1; transform: scale(1); }
+  50%     { opacity: 0.45; transform: scale(0.85); }
+}
+
+/* ------------------------------------------------------------ */
+/* Page                                                           */
+/* ------------------------------------------------------------ */
+.mc-page {
+  max-width: 1440px; margin: 0 auto; padding: 36px 40px 56px;
+}
+
+/* ============================================================ */
+/* Hero — top elevation tier (above modules)                      */
+/* ============================================================ */
+.mc-hero {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  gap: 28px;
+  margin-bottom: 28px;
+}
+
+.mc-hero-greet {
+  position: relative;
+  border: 1px solid var(--border-elev);
+  border-radius: 24px;
+  padding: 32px 32px 28px;
+  background: var(--surface-elev);
+  box-shadow: var(--shadow-elev);
+  overflow: hidden;
+  display: flex; flex-direction: column; gap: 22px;
+}
+.mc-hero-greet::before { content: none; display: none; }
+.mc-hero-greet > * { position: relative; }
+
+.mc-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px; font-weight: 700;
+  letter-spacing: 0.28em; text-transform: uppercase;
+  color: var(--accent);
+  display: inline-flex; align-items: center; gap: 12px;
+}
+.mc-eyebrow::before {
+  content: ''; width: 28px; height: 1px; background: var(--accent-line);
+}
+
+.mc-greet {
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: clamp(36px, 4.2vw, 56px);
+  font-weight: 300;
+  letter-spacing: -0.028em;
+  line-height: 1.04;
+  color: var(--ink);
+  margin: 0;
+  text-wrap: balance;
+}
+.mc-greet em {
+  font-style: normal; font-weight: 600;
+  color: var(--ink);
+}
+.mc-greet span {
+  color: var(--ink-soft); font-weight: 300;
+}
+/* In single-alert state, the pulse dot becomes red (status), not rose */
+.mc-greet-pulse {
+  display: inline-block; vertical-align: 0.06em;
+  width: 0.42em; height: 0.42em; border-radius: 50%;
+  background: var(--crit);
+  margin-left: 0.15em;
+  box-shadow: 0 0 0 0.18em var(--crit-soft);
+  animation: mc-pulse 1.6s infinite;
+}
+/* Multi-alert keeps red pulse */
+[data-weather="multi"] .mc-greet-pulse { background: var(--crit); box-shadow: 0 0 0 0.18em var(--crit-soft); }
+
+.mc-hero-cta-row {
+  display: flex; flex-wrap: wrap; gap: 10px;
+  margin-top: 4px;
+}
+/* Hero CTA chips — desaturated; supporting affordances, not equally-weighted CTAs */
+.mc-cta-pill {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(255,255,255,0.025);
+  border: 1px solid var(--border-card);
+  font-size: 12px; color: var(--ink-mute);
+  cursor: pointer;
+  transition: 150ms;
+  font-family: 'Inter', sans-serif;
+}
+.mc-mode-light .mc-cta-pill { background: rgba(12,26,42,0.03); }
+.mc-cta-pill:hover {
+  border-color: var(--hairline-2); color: var(--ink);
+}
+.mc-cta-pill i { width: 12px; height: 12px; }
+
+.mc-asker {
+  display: flex; align-items: center; gap: 10px;
+  margin-top: 6px;
+  padding: 10px 10px 10px 18px;
+  border-radius: 14px;
+  background: var(--canvas-2);
+  border: 1px solid var(--border-card);
+}
+.mc-mode-light .mc-asker { background: var(--surface-2); }
+.mc-asker i.mc-ask-ic {
+  width: 16px; height: 16px; color: var(--accent-2); /* rose AI signature */
+}
+.mc-asker input {
+  flex: 1; min-width: 0; background: transparent; border: 0; outline: 0;
+  font: 400 14px/1.4 'Inter', sans-serif; color: var(--ink);
+  padding: 6px 0;
+}
+.mc-asker input::placeholder { color: var(--ink-mute); }
+.mc-asker-kbd {
+  font-family: 'JetBrains Mono', monospace; font-size: 9.5px; font-weight: 600;
+  letter-spacing: 0.08em; padding: 4px 8px; border-radius: 6px;
+  background: rgba(255,255,255,0.05); color: var(--ink-mute);
+  border: 1px solid var(--border-card);
+}
+.mc-mode-light .mc-asker-kbd { background: rgba(12,26,42,0.05); }
+.mc-asker-go {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 8px 14px; border-radius: 9px;
+  background: var(--accent-2); color: var(--accent-2-ink); /* rose — Clarion AI primary */
+  border: 0; cursor: pointer;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase;
+  transition: 150ms;
+}
+.mc-asker-go:hover { filter: brightness(1.08); }
+.mc-asker-go i { width: 11px; height: 11px; }
+
+/* ============================================================ */
+/* Signature element: live trajectory chart (top elevation tier)  */
+/* ============================================================ */
+.mc-trajectory {
+  position: relative;
+  border: 1px solid var(--border-elev);
+  border-radius: 24px;
+  padding: 22px 24px 18px;
+  background: var(--surface-elev);
+  box-shadow: var(--shadow-elev);
+  overflow: hidden;
+  display: flex; flex-direction: column; gap: 14px;
+  min-height: 320px;
+}
+.mc-traj-head {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 16px;
+}
+.mc-traj-title {
+  display: flex; flex-direction: column; gap: 4px;
+}
+.mc-traj-title h3 {
+  font-size: 18px; font-weight: 600; letter-spacing: -0.015em;
+  color: var(--ink); margin: 0;
+}
+.mc-traj-title p {
+  font-size: 12.5px; color: var(--ink-soft); margin: 0;
+  letter-spacing: -0.005em;
+}
+.mc-traj-tabs {
+  display: inline-flex; gap: 2px; padding: 3px;
+  border: 1px solid var(--hairline); border-radius: 999px;
+  background: rgba(255,255,255,0.02);
+}
+.mc-mode-light .mc-traj-tabs { background: rgba(12,26,42,0.02); }
+.mc-traj-tab {
+  padding: 5px 10px; border-radius: 999px;
+  background: transparent; border: 0; cursor: pointer;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.16em;
+  text-transform: uppercase; color: var(--ink-mute);
+  transition: 150ms;
+}
+.mc-traj-tab.on { background: var(--ink); color: var(--canvas); }
+
+.mc-traj-stage {
+  flex: 1;
+  position: relative;
+  min-height: 200px;
+}
+.mc-traj-stage svg {
+  width: 100%; height: 100%;
+  display: block;
+  overflow: visible;
+}
+.mc-traj-grid line {
+  stroke: var(--hairline); stroke-width: 1; stroke-dasharray: 2 4;
+}
+.mc-traj-axis {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px; font-weight: 600; letter-spacing: 0.14em;
+  fill: var(--ink-mute);
+  text-transform: uppercase;
+}
+.mc-traj-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 6px currentColor);
+}
+.mc-traj-area { opacity: 0.18; }
+.mc-traj-line-anom {
+  stroke-dasharray: 4 4;
+  animation: mc-anom-march 1.6s linear infinite;
+}
+@keyframes mc-anom-march {
+  to { stroke-dashoffset: -16; }
+}
+.mc-traj-now {
+  stroke: var(--ink-faint); stroke-width: 1; stroke-dasharray: 4 4;
+}
+.mc-traj-now-cap {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px; font-weight: 700; letter-spacing: 0.18em;
+  fill: var(--ink-mute); text-transform: uppercase;
+}
+/* Spike dot keeps brand rose — "data accent, not system status" */
+.mc-traj-spike {
+  fill: var(--accent-2);
+  filter: drop-shadow(0 0 8px var(--accent-2));
+  animation: mc-spike-pulse 1.8s ease-in-out infinite;
+}
+@keyframes mc-spike-pulse {
+  0%,100% { r: 5; opacity: 1; }
+  50%     { r: 7; opacity: 0.7; }
+}
+.mc-traj-spike-ring {
+  fill: none;
+  stroke: var(--accent-2);
+  stroke-width: 1.4;
+  opacity: 0.55;
+  animation: mc-spike-ring 1.8s ease-out infinite;
+}
+@keyframes mc-spike-ring {
+  0%   { r: 5;  opacity: 0.6; }
+  100% { r: 22; opacity: 0; }
+}
+.mc-traj-anchor {
+  fill: var(--accent);
+  filter: drop-shadow(0 0 6px var(--accent));
+}
+.mc-traj-anchor-ring {
+  fill: none; stroke: var(--accent); stroke-width: 1.2; opacity: 0.5;
+}
+
+/* Anomaly callout — chrome is RED (system status), spike dot stays rose */
+.mc-traj-callout {
+  position: absolute;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--crit-line);
+  box-shadow: 0 12px 32px -10px rgba(0,0,0,0.5);
+  display: flex; flex-direction: column; gap: 4px;
+  min-width: 200px;
+  pointer-events: none;
+}
+.mc-mode-light .mc-traj-callout {
+  background: var(--surface);
+  box-shadow: 0 12px 32px -10px rgba(12,26,42,0.18);
+}
+.mc-traj-callout-tag {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 8.5px; font-weight: 700; letter-spacing: 0.22em;
+  text-transform: uppercase; color: var(--crit);
+}
+.mc-traj-callout-msg {
+  font-size: 11.5px; line-height: 1.35; color: var(--ink);
+  letter-spacing: -0.005em;
+}
+.mc-traj-callout-msg b { font-weight: 600; color: var(--ink); }
+
+/* Forward-looking callout (calm state) */
+.mc-traj-foretell {
+  position: absolute;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--accent-line);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px -8px rgba(0,0,0,0.32);
+  max-width: 200px;
+  pointer-events: none;
+}
+.mc-mode-light .mc-traj-foretell { background: var(--surface); }
+.mc-traj-foretell-tag {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 8.5px; font-weight: 700; letter-spacing: 0.22em;
+  text-transform: uppercase; color: var(--accent);
+}
+.mc-traj-foretell-msg {
+  font-size: 11.5px; line-height: 1.35; color: var(--ink);
+  letter-spacing: -0.005em; margin-top: 2px;
+}
+.mc-traj-foretell-msg b { font-weight: 600; color: var(--ink); }
+
+.mc-traj-foot-good { color: var(--ok); }
+.mc-traj-foot-bad  { color: var(--crit); }
+
+.mc-traj-foot {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 16px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+}
+.mc-traj-legend { display: inline-flex; align-items: center; gap: 18px; }
+.mc-traj-legend-item {
+  display: inline-flex; align-items: center; gap: 8px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 600; letter-spacing: 0.16em;
+  text-transform: uppercase; color: var(--ink-mute);
+}
+.mc-traj-legend-swatch {
+  width: 14px; height: 2px; border-radius: 2px;
+}
+.mc-traj-foot-meta {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 600; letter-spacing: 0.16em;
+  text-transform: uppercase; color: var(--ink-mute);
+}
+.mc-traj-foot-meta b { color: var(--ink); }
+
+/* ============================================================ */
+/* Briefing strip — Clarion's proactive insights (top tier)        */
+/* ============================================================ */
+.mc-brief {
+  border: 1px solid var(--border-elev);
+  border-radius: 24px;
+  background: var(--surface-elev);
+  box-shadow: var(--shadow-elev);
+  overflow: hidden;
+  margin-bottom: 28px;
+}
+.mc-brief-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 18px 24px 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+.mc-brief-head-l { display: flex; align-items: center; gap: 12px; }
+.mc-brief-head-mark {
+  width: 28px; height: 28px;
+  display: grid; place-items: center;
+}
+.mc-brief-title {
+  font-size: 14.5px; font-weight: 600; letter-spacing: -0.012em; color: var(--ink);
+}
+.mc-brief-sub {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.22em;
+  text-transform: uppercase; color: var(--ink-mute);
+  margin-left: 8px;
+}
+.mc-brief-cta {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 12px; border-radius: 8px;
+  background: transparent; border: 1px solid var(--border-card);
+  color: var(--ink-soft); cursor: pointer;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase;
+  transition: 150ms;
+}
+.mc-brief-cta:hover { color: var(--accent); border-color: var(--accent-line); }
+.mc-brief-cta i { width: 11px; height: 11px; }
+
+.mc-brief-grid {
+  display: grid; grid-template-columns: repeat(3, 1fr);
+}
+.mc-insight {
+  position: relative;
+  padding: 22px 24px 18px;
+  display: flex; flex-direction: column; gap: 10px;
+  border-right: 1px solid var(--hairline);
+  cursor: pointer;
+  transition: 180ms ease;
+}
+.mc-insight:last-child { border-right: 0; }
+.mc-insight::after {
+  content: ''; position: absolute; left: 0; top: 0; bottom: 0;
+  width: 3px;
+  background: transparent;
+  transition: 180ms ease;
+}
+.mc-insight[data-tone="alert"]::after  { background: var(--crit); }
+.mc-insight[data-tone="warn"]::after   { background: var(--warn); }
+.mc-insight[data-tone="win"]::after    { background: var(--ok); }
+.mc-insight[data-tone="rhythm"]::after { background: var(--accent-2); opacity: 0.6; }
+.mc-insight:hover { background: rgba(255,255,255,0.02); }
+.mc-mode-light .mc-insight:hover { background: rgba(12,26,42,0.02); }
+
+.mc-insight-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.mc-insight-tag {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase;
+}
+.mc-insight[data-tone="alert"] .mc-insight-tag  { color: var(--crit); }
+.mc-insight[data-tone="warn"] .mc-insight-tag   { color: var(--warn); }
+.mc-insight[data-tone="win"] .mc-insight-tag    { color: var(--ok); }
+.mc-insight[data-tone="rhythm"] .mc-insight-tag { color: var(--accent-2); }
+.mc-insight-tag i { width: 11px; height: 11px; }
+
+.mc-insight-time {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.mc-insight-text {
+  font-size: 14px; line-height: 1.45; color: var(--ink);
+  letter-spacing: -0.008em; text-wrap: pretty;
+  font-weight: 400;
+}
+.mc-insight-text b { font-weight: 600; }
+
+/* Triage queue (multi state) — ONE primary CTA per item; secondary becomes ghost.
+ * Buttons feel like decisive next-actions, not demands. */
+.mc-insight-actions { display: flex; gap: 6px; margin-top: 4px; }
+.mc-insight-act {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 5px 10px; border-radius: 7px;
+  background: transparent; border: 1px solid var(--border-card);
+  font-family: 'Inter', sans-serif;
+  font-size: 11px; font-weight: 500; color: var(--ink-soft);
+  cursor: pointer; transition: 150ms;
+}
+.mc-insight-act i { width: 11px; height: 11px; }
+.mc-insight-act.primary {
+  background: var(--ink); color: var(--canvas); border-color: var(--ink);
+}
+/* Alerted insights' primary CTA stays ROSE — brand moment, not status */
+.mc-insight[data-tone="alert"] .mc-insight-act.primary {
+  background: var(--accent-2); color: var(--accent-2-ink); border-color: var(--accent-2);
+}
+.mc-insight[data-tone="win"] .mc-insight-act.primary {
+  background: var(--ok); color: var(--ok-ink); border-color: var(--ok);
+}
+.mc-insight[data-tone="rhythm"] .mc-insight-act.primary {
+  background: var(--accent-2); color: var(--accent-2-ink); border-color: var(--accent-2);
+}
+.mc-insight-act:hover { border-color: var(--accent-line); color: var(--accent); }
+.mc-insight-act.primary:hover { filter: brightness(1.08); }
+
+/* ============================================================ */
+/* Modules grid                                                   */
+/* ============================================================ */
+.mc-section-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  padding: 0 4px;
+  margin-bottom: 16px;
+}
+.mc-section-head-l {
+  display: flex; align-items: baseline; gap: 16px;
+}
+.mc-section-head h2 {
+  font-size: 22px; font-weight: 600; letter-spacing: -0.018em;
+  color: var(--ink); margin: 0;
+}
+.mc-section-head-meta {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.22em;
+  text-transform: uppercase; color: var(--ink-mute);
+}
+.mc-section-head-r {
+  display: inline-flex; align-items: center; gap: 16px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.18em;
+  text-transform: uppercase; color: var(--ink-mute);
+}
+.mc-sort-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 10px; border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border-card);
+  cursor: pointer; transition: 150ms;
+}
+.mc-sort-pill.on { color: var(--accent); border-color: var(--accent-line); }
+.mc-sort-pill i { width: 11px; height: 11px; }
+
+.mc-mods {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  grid-auto-rows: minmax(176px, auto);
+  gap: 16px;
+}
+
+/* ── Base module card ─ logo-forward ──────────────────────────
+ * Identity (icon + name) is the hero. One quiet signal line below.
+ * Sparkline only when shape genuinely tells the story. */
+.mc-mod {
+  position: relative;
+  text-decoration: none; color: inherit;
+  border: 1px solid var(--hairline);
+  border-radius: 18px;
+  background: var(--surface);
+  padding: 22px 22px 16px;
+  display: flex; flex-direction: column; gap: 14px;
+  cursor: pointer;
+  transition: 200ms ease;
+  overflow: hidden;
+  min-height: 176px;
+  --id-color: var(--ink-soft);
+}
+/* Identity tokens applied via [data-mod] */
+.mc-mod[data-mod="meta"]  { --id-color: var(--mod-meta); }
+.mc-mod[data-mod="gads"]  { --id-color: var(--mod-gads); }
+.mc-mod[data-mod="ga4"]   { --id-color: var(--mod-ga4); }
+.mc-mod[data-mod="crm"]   { --id-color: var(--mod-crm); }
+.mc-mod[data-mod="ctm"]   { --id-color: var(--mod-ctm); }
+.mc-mod[data-mod="ben"]   { --id-color: var(--mod-ben); }
+.mc-mod[data-mod="synth"] { --id-color: var(--mod-synth); }
+.mc-mod[data-mod="sync"]  { --id-color: var(--mod-sync); }
+.mc-mod[data-mod="gbp"]   { --id-color: var(--mod-gbp); }
+.mc-mod[data-mod="db"]    { --id-color: var(--mod-db); }
+.mc-mod[data-mod="blog"]  { --id-color: var(--mod-blog); }
+.mc-mod[data-mod="prosp"] { --id-color: var(--mod-prosp); }
+.mc-mod[data-mod="media"] { --id-color: var(--mod-media); }
+.mc-mod[data-mod="tasks"] { --id-color: var(--mod-tasks); }
+.mc-mod[data-mod="msg"]   { --id-color: var(--mod-msg); }
+.mc-mod[data-mod="sites"] { --id-color: var(--mod-sites); }
+.mc-mod[data-mod="dial"]  { --id-color: var(--mod-dial); }
+.mc-mod[data-mod="coach"] { --id-color: var(--mod-coach); }
+.mc-mod[data-mod="sms"]   { --id-color: var(--mod-sms); }
+.mc-mod[data-mod="fb"]    { --id-color: var(--mod-fb); }
+.mc-mod[data-mod="rep"]   { --id-color: var(--mod-rep); }
+.mc-mod[data-mod="act"]   { --id-color: var(--mod-act); }
+
+/* Alert: a single thin left-edge accent. No glow, no top stripe, no double border.
+ * Card stays calm; the small ALERT badge (top-right) does the rest. */
+.mc-mod::before {
+  content: '';
+  position: absolute; left: 0; top: 0; bottom: 0; width: 0;
+  background: transparent;
+  transition: 200ms ease;
+}
+.mc-mod[data-state="alert"]::before {
+  width: 2px;
+  background: var(--crit);
+}
+.mc-mod[data-state="warning"]::before {
+  width: 2px;
+  background: var(--warn);
+  opacity: 0.7;
+}
+/* Healthy: no edge accent at all — chrome stays quiet. */
+
+.mc-mod:hover {
+  transform: translateY(-2px);
+  border-color: var(--hairline-2);
+}
+.mc-mod[data-state="alert"]:hover { border-color: var(--hairline-2); }
+
+/* Featured card = hero/briefing already owns the story — collapse */
+.mc-mod[data-featured="1"] { min-height: 0; }
+.mc-mod[data-featured="1"] .mc-mod-metric-value { font-size: 32px; }
+.mc-mod[data-featured="1"][data-state="alert"] .mc-mod-metric-value { font-size: 36px; }
+
+/* "Linked to active briefing" indicator (replaces the bad "see hero" line) */
+.mc-mod-link {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 7px 10px; border-radius: 8px;
+  background: var(--accent-2-soft);
+  border: 1px solid var(--accent-2-line);
+  font-family: 'Inter', sans-serif;
+  font-size: 11.5px; font-weight: 500; color: var(--ink-soft);
+  letter-spacing: -0.003em;
+}
+.mc-mod-link i {
+  width: 12px; height: 12px;
+  color: var(--accent-2); flex: 0 0 auto;
+}
+.mc-mod-link b { color: var(--ink); font-weight: 600; }
+.mc-mod[data-state="alert"] .mc-mod-link {
+  background: var(--crit-soft);
+  border-color: var(--crit-line);
+}
+.mc-mod[data-state="alert"] .mc-mod-link i { color: var(--crit); }
+
+.mc-mod-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px;
+}
+.mc-mod-head-l { display: flex; align-items: center; gap: 12px; }
+
+/* Larger identity icon tile — anchor of the card */
+.mc-mod-ic {
+  width: 48px; height: 48px; border-radius: 12px;
+  background: color-mix(in oklab, var(--id-color) 14%, transparent);
+  display: grid; place-items: center;
+  color: var(--id-color);
+  flex: 0 0 auto;
+}
+.mc-mod-ic i { width: 22px; height: 22px; }
+
+/* Name = dominant text. Subtitle line for category/type. */
+.mc-mod-name {
+  display: flex; flex-direction: column; gap: 3px;
+  min-width: 0;
+}
+.mc-mod-name strong {
+  font-size: 17px; font-weight: 600; color: var(--ink);
+  letter-spacing: -0.014em; line-height: 1.2;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.mc-mod-name span {
+  font-size: 12px; font-weight: 400; color: var(--ink-soft);
+  letter-spacing: -0.005em; line-height: 1.3;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* Status badge — restrained on every variant. Subtle text tint on a barely-tinted
+ * background. The badge confirms status; it does not announce it. */
+.mc-mod-state {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 8px; border-radius: 999px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase;
+  border: 1px solid transparent;
+  color: var(--ink-mute);
+  background: rgba(255,255,255,0.03);
+}
+.mc-mode-light .mc-mod-state { background: rgba(12,26,42,0.04); }
+.mc-mod-state-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: currentColor;
+  opacity: 0.85;
+}
+.mc-mod[data-state="alert"] .mc-mod-state {
+  color: var(--crit);
+  background: var(--crit-soft);
+}
+.mc-mod[data-state="warning"] .mc-mod-state {
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+.mc-mod[data-state="healthy"] .mc-mod-state {
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+
+/* Single quiet signal line — secondary text weight, no oversized numbers */
+.mc-mod-signal {
+  font-size: 12.5px; font-weight: 400;
+  color: var(--ink-soft);
+  letter-spacing: -0.003em; line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.mc-mod-signal b {
+  font-weight: 600; color: var(--ink);
+}
+.mc-mod-signal-sep {
+  margin: 0 6px; opacity: 0.5;
+}
+.mc-mod-signal-delta { color: var(--ink-mute); }
+.mc-mod[data-state="alert"]   .mc-mod-signal-delta { color: var(--crit); }
+.mc-mod[data-state="warning"] .mc-mod-signal-delta { color: var(--warn); }
+
+/* Legacy classes kept as no-op fallbacks while JSX migrates */
+.mc-mod-metric { display: none; }
+.mc-mod-metric-value, .mc-mod-metric-unit, .mc-mod-delta { all: unset; }
+
+/* Sparkline — only on Meta / GAds / Sync where shape genuinely tells the story.
+ * Quiet: desaturated stroke, no fill, no glow. Kept short. */
+.mc-mod-spark {
+  position: relative;
+  height: 28px;
+  margin-top: -4px;
+}
+.mc-mod-spark svg {
+  position: absolute; inset: 0;
+  width: 100%; height: 100%;
+  overflow: visible;
+}
+.mc-mod-spark-line { fill: none; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.mc-mod[data-state="healthy"] .mc-mod-spark-line { stroke: var(--id-color); opacity: 0.7; }
+.mc-mod[data-state="warning"] .mc-mod-spark-line { stroke: var(--warn); opacity: 0.85; }
+.mc-mod[data-state="alert"]   .mc-mod-spark-line { stroke: var(--crit); opacity: 0.9; }
+.mc-mod-spark-area { opacity: 0.10; }
+.mc-mod-spark-baseline {
+  stroke: var(--hairline); stroke-width: 1; stroke-dasharray: 2 3;
+}
+
+/* Cards without a sparkline get extra breathing room around metric+foot */
+.mc-mod-no-spark {
+  flex: 1;
+  min-height: 8px;
+}
+
+/* Quiet OPEN → link in the footer. No button styling. */
+.mc-mod-foot {
+  display: flex; align-items: center; justify-content: flex-end;
+  margin-top: auto;
+  padding-top: 8px;
+}
+.mc-mod-foot-meta { display: none; }
+.mc-mod-foot-act {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.18em;
+  text-transform: uppercase; color: var(--ink-mute);
+  display: inline-flex; align-items: center; gap: 6px;
+  cursor: pointer;
+  transition: 150ms;
+  background: transparent; border: 0; padding: 0;
+}
+.mc-mod:hover .mc-mod-foot-act { color: var(--ink); }
+.mc-mod-foot-act i { width: 10px; height: 10px; }
+
+/* OPEN button is neutral on every card, regardless of status.
+ * Action affordance is not a status indicator. */
+.mc-mod-alert-cta {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 0; border: 0; background: transparent;
+  color: var(--ink-soft); cursor: pointer;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase;
+  transition: 150ms;
+}
+.mc-mod-alert-cta:hover { color: var(--accent); }
+.mc-mod-alert-cta i { width: 11px; height: 11px; }
+
+/* ────────────────────────────────────────────────────────────── */
+/* No-data variants                                                */
+/* ────────────────────────────────────────────────────────────── */
+
+/* (a) Secondary-signal — primary metric is a connection/queue/sync stat
+ *     instead of a number. Same shape as a regular card; no value gradient. */
+.mc-mod[data-variant="secondary"] .mc-mod-metric-value {
+  font-size: 24px;
+  font-weight: 500;
+  letter-spacing: -0.012em;
+  color: var(--ink);
+  background: none !important;
+  -webkit-text-fill-color: var(--ink) !important;
+}
+.mc-mod[data-variant="secondary"] .mc-mod-secondary-stats {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px;
+  flex: 1; align-content: end;
+}
+.mc-mod[data-variant="secondary"] .mc-mod-stat {
+  display: flex; flex-direction: column; gap: 2px;
+}
+.mc-mod[data-variant="secondary"] .mc-mod-stat-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 8.5px; font-weight: 700; letter-spacing: 0.18em;
+  text-transform: uppercase; color: var(--ink-mute);
+}
+.mc-mod[data-variant="secondary"] .mc-mod-stat-value {
+  font-size: 13px; font-weight: 600; color: var(--ink);
+  font-variant-numeric: tabular-nums; letter-spacing: -0.005em;
+}
+
+/* (b) Onboarding — clean "connect to see X" prompt with a CTA */
+.mc-mod[data-variant="connect"] {
+  background:
+    repeating-linear-gradient(135deg,
+      transparent 0 12px,
+      rgba(255,255,255,0.012) 12px 13px),
+    var(--surface);
+  border-style: dashed;
+  border-color: var(--hairline-2);
+}
+.mc-mode-light .mc-mod[data-variant="connect"] {
+  background:
+    repeating-linear-gradient(135deg,
+      transparent 0 12px,
+      rgba(12,26,42,0.025) 12px 13px),
+    var(--surface);
+}
+.mc-mod[data-variant="connect"]::before { display: none; }
+.mc-mod[data-variant="connect"] .mc-mod-state {
+  color: var(--ink-mute); border-color: var(--border-card);
+  background: rgba(255,255,255,0.04);
+}
+.mc-mode-light .mc-mod[data-variant="connect"] .mc-mod-state { background: rgba(12,26,42,0.04); }
+.mc-mod-connect-body {
+  flex: 1;
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 8px 0;
+}
+.mc-mod-connect-msg {
+  font-size: 13.5px; line-height: 1.4; color: var(--ink-soft);
+  letter-spacing: -0.005em; text-wrap: pretty;
+}
+.mc-mod-connect-msg b { color: var(--ink); font-weight: 600; }
+.mc-mod-connect-cta {
+  align-self: flex-start;
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 9px 14px; border-radius: 9px;
+  background: transparent;
+  color: var(--id-color);
+  border: 1px solid color-mix(in oklab, var(--id-color) 50%, transparent);
+  cursor: pointer;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase;
+  transition: 150ms;
+}
+.mc-mod-connect-cta:hover {
+  background: color-mix(in oklab, var(--id-color) 14%, transparent);
+}
+.mc-mod-connect-cta i { width: 11px; height: 11px; }
+
+/* (c) Compact — half-height; spans 1 grid cell but row-height is reduced */
+.mc-mod[data-variant="compact"] {
+  min-height: 0;
+  grid-row: span 1;
+  /* allow it to share a row with another compact card stacked atop a regular */
+}
+.mc-mod[data-variant="compact"] .mc-mod-head {
+  margin-bottom: 0;
+}
+.mc-mod[data-variant="compact"] .mc-mod-foot {
+  border-top: 0; padding-top: 4px;
+}
+.mc-mod[data-variant="compact"] .mc-mod-compact-stat {
+  display: flex; align-items: baseline; gap: 8px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px; font-weight: 600;
+  color: var(--ink-soft); letter-spacing: 0.02em;
+}
+.mc-mod[data-variant="compact"] .mc-mod-compact-stat b {
+  color: var(--ink); font-weight: 700;
+}
+
+/* When compact lives in the grid, let auto-rows handle two stacked */
+.mc-mods-stack {
+  display: grid; grid-template-rows: 1fr 1fr; gap: 16px;
+}
+
+/* ============================================================ */
+/* TOOL-MODULE card — launcher pattern (Content + Workflow)       */
+/* Distinct from data-modules: title + descriptive subtitle +     */
+/* verb CTA. No sparkline. Visible difference at a glance.        */
+/* ============================================================ */
+.mc-mod[data-kind="tool"] {
+  min-height: 168px;
+}
+.mc-mod[data-kind="tool"] .mc-tool-body {
+  flex: 1;
+  display: flex; flex-direction: column; gap: 8px;
+  padding-top: 4px;
+}
+.mc-mod[data-kind="tool"] .mc-tool-title {
+  font-size: 20px; font-weight: 600;
+  letter-spacing: -0.018em; line-height: 1.15;
+  color: var(--ink);
+  font-family: 'Inter', sans-serif;
+}
+.mc-mod[data-kind="tool"] .mc-tool-sub {
+  font-size: 13px; line-height: 1.45;
+  color: var(--ink-soft);
+  letter-spacing: -0.005em;
+  text-wrap: pretty;
+}
+.mc-mod[data-kind="tool"] .mc-tool-meta {
+  display: inline-flex; gap: 14px;
+  margin-top: 4px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700;
+  letter-spacing: 0.18em; text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.mc-mod[data-kind="tool"] .mc-tool-meta b {
+  color: var(--ink-soft); font-weight: 700;
+}
+/* Tool action: primary verb in the footer, identity-colored */
+.mc-tool-cta {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 8px 14px; border-radius: 9px;
+  background: color-mix(in oklab, var(--id-color) 14%, transparent);
+  color: var(--id-color);
+  border: 1px solid color-mix(in oklab, var(--id-color) 36%, transparent);
+  cursor: pointer;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase;
+  transition: 150ms;
+}
+.mc-tool-cta:hover {
+  background: color-mix(in oklab, var(--id-color) 22%, transparent);
+  border-color: color-mix(in oklab, var(--id-color) 55%, transparent);
+}
+.mc-tool-cta i { width: 11px; height: 11px; }
+
+/* ============================================================ */
+/* Modules launcher page                                          */
+/* ============================================================ */
+.mc-launcher-head {
+  display: grid; grid-template-columns: 1fr auto;
+  gap: 24px; align-items: end;
+  margin-bottom: 32px;
+  padding-bottom: 28px;
+  border-bottom: 1px solid var(--hairline);
+}
+.mc-launcher-head-l { display: flex; flex-direction: column; gap: 12px; }
+.mc-launcher-head h1 {
+  font-size: clamp(36px, 4vw, 52px);
+  font-weight: 300; letter-spacing: -0.028em; line-height: 1.05;
+  color: var(--ink); margin: 0;
+}
+.mc-launcher-head h1 em {
+  font-style: normal; font-weight: 600;
+}
+.mc-launcher-head p {
+  font-size: 14px; color: var(--ink-soft);
+  letter-spacing: -0.005em; max-width: 56ch; margin: 0;
+}
+.mc-launcher-search {
+  display: inline-flex; align-items: center; gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border-card);
+  font-size: 13px; color: var(--ink-mute);
+  min-width: 280px;
+  align-self: end;
+}
+.mc-launcher-search i { width: 14px; height: 14px; }
+.mc-launcher-search-kbd {
+  margin-left: auto;
+  font-family: 'JetBrains Mono', monospace; font-size: 9.5px; font-weight: 600;
+  letter-spacing: 0.08em; padding: 2px 6px; border-radius: 5px;
+  background: rgba(255,255,255,0.06); color: var(--ink-mute);
+}
+.mc-mode-light .mc-launcher-search-kbd { background: rgba(12,26,42,0.06); }
+
+.mc-cat {
+  margin-bottom: 44px;
+}
+.mc-cat:last-child { margin-bottom: 0; }
+.mc-cat-head {
+  display: flex; align-items: flex-end; justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 18px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--hairline);
+}
+.mc-cat-head-l { display: flex; flex-direction: column; gap: 4px; }
+.mc-cat-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.28em;
+  text-transform: uppercase; color: var(--ink-mute);
+}
+.mc-cat-title {
+  font-size: 22px; font-weight: 600;
+  letter-spacing: -0.018em; line-height: 1.1;
+  color: var(--ink);
+}
+.mc-cat-meta {
+  display: inline-flex; align-items: center; gap: 10px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.20em;
+  text-transform: uppercase; color: var(--ink-mute);
+}
+.mc-cat-meta-status {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 10px; border-radius: 999px;
+  background: var(--ok-soft); color: var(--ok);
+  border: 1px solid var(--ok-line);
+}
+.mc-cat-meta-status[data-tone="warn"] {
+  background: var(--warn-soft); color: var(--warn); border-color: var(--warn-line);
+}
+.mc-cat-meta-status[data-tone="alert"] {
+  background: var(--crit-soft); color: var(--crit); border-color: var(--crit-line);
+}
+.mc-cat-meta-status::before {
+  content: ''; width: 5px; height: 5px; border-radius: 50%;
+  background: currentColor;
+}
+
+/* Category subtitle — sits between the head row and the cards grid */
+.mc-cat-sub {
+  font-size: 14px; color: var(--ink-soft);
+  letter-spacing: -0.005em;
+  max-width: 64ch;
+  padding: 0 4px;
+  margin: -8px 0 16px;
+}
+
+/* Footer marker
+   ---------------------------------------------------- */
+/* (existing) */
+/* ============================================================ */
+/* Footer marker (continues below)                                */
+/* ============================================================ */
+.mc-footer {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 18px 40px;
+  border-top: 1px solid var(--hairline);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.22em;
+  text-transform: uppercase; color: var(--ink-mute);
+  margin-top: 28px;
+}
+.mc-footer-l, .mc-footer-r { display: inline-flex; align-items: center; gap: 24px; }
+.mc-footer b { color: var(--ink); }
+
+/* ============================================================ */
+/* Responsiveness                                                 */
+/* ============================================================ */
+@media (max-width: 1280px) {
+  .mc-mods { grid-template-columns: repeat(3, 1fr); }
+}
+@media (max-width: 980px) {
+  .mc-hero { grid-template-columns: 1fr; }
+  .mc-brief-grid { grid-template-columns: 1fr; }
+  .mc-insight { border-right: 0; border-bottom: 1px solid var(--hairline); }
+  .mc-mods { grid-template-columns: repeat(2, 1fr); }
+  .mc-head { grid-template-columns: auto auto auto; gap: 16px; padding: 16px 20px; }
+  .mc-tabs { display: none; }
+  .mc-search { min-width: 0; width: 160px; }
+  .mc-page { padding: 24px 20px 40px; }
+  .mc-status, .mc-footer { padding-left: 20px; padding-right: 20px; }
+  .mc-status-l, .mc-status-r { gap: 16px; }
+}
+@media (max-width: 640px) {
+  .mc-mods { grid-template-columns: 1fr; }
+  .mc-greet { font-size: 32px; }
+  .mc-search { display: none; }
+  .mc-avatar-name { display: none; }
+  .mc-status { font-size: 9px; flex-wrap: wrap; gap: 8px; }
+}
+
+
+/* ============================================================
+ * ITERATION 3 · Workspace components
+ * Hero greeting (slim), metric strip, Clarion surface,
+ * movement feed, recommended actions, stack + grid layouts
+ * ============================================================ */
+
+/* ── Slim greeting (chart no longer lives inside hero) ───────── */
+.mc-hero-greet-only {
+  margin-bottom: 24px;
+}
+.mc-hero-greet-only .mc-hero-greet {
+  padding: 28px 32px 24px;
+  gap: 18px;
+}
+.mc-hero-greet-only .mc-greet { font-size: clamp(28px, 3.4vw, 40px); }
+
+/* ── Stack layout rows ───────────────────────────────────────── */
+.mc-stack { display: flex; flex-direction: column; gap: 24px; margin-bottom: 28px; }
+.mc-stack-row { display: block; }
+.mc-stack-2col {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: 24px;
+  align-items: stretch;
+}
+.mc-stack-2col > .mc-stack-cell-main,
+.mc-stack-2col > .mc-stack-cell-side { display: flex; }
+.mc-stack-2col > .mc-stack-cell-main > *,
+.mc-stack-2col > .mc-stack-cell-side > * { flex: 1; min-width: 0; }
+
+/* ── Workspace grid layout ───────────────────────────────────── */
+.mc-grid { display: flex; flex-direction: column; gap: 24px; margin-bottom: 28px; }
+.mc-grid-row {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 24px;
+  align-items: stretch;
+}
+.mc-grid-cell { display: flex; min-width: 0; }
+.mc-grid-cell > * { flex: 1; min-width: 0; }
+.mc-grid-cell.span-4  { grid-column: span 4; }
+.mc-grid-cell.span-8  { grid-column: span 8; }
+.mc-grid-cell.span-12 { grid-column: span 12; }
+
+@media (max-width: 1180px) {
+  .mc-grid-cell.span-4 { grid-column: span 12; }
+  .mc-grid-cell.span-8 { grid-column: span 12; }
+  .mc-stack-2col { grid-template-columns: 1fr; }
+}
+
+/* When chart lives in workspace (not hero) we want it elevated like hero */
+.mc-stack .mc-trajectory,
+.mc-grid  .mc-trajectory {
+  background: var(--surface-elev);
+  border: 1px solid var(--border-elev);
+  border-radius: 24px;
+  box-shadow: var(--shadow-elev);
+  padding: 24px;
+}
+
+/* ============================================================
+ * Multi-metric trajectory strip
+ * ============================================================ */
+.mc-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--border-card);
+  border: 1px solid var(--border-card);
+  border-radius: 16px;
+  overflow: hidden;
+}
+@media (max-width: 980px) {
+  .mc-strip { grid-template-columns: repeat(2, 1fr); }
+}
+
+.mc-strip-cell {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 14px 16px 12px;
+  background: var(--surface);
+  border: 0; cursor: pointer; text-align: left;
+  transition: 150ms background, 150ms color;
+  position: relative;
+  min-height: 110px;
+}
+.mc-strip-cell:hover { background: var(--surface-3); }
+.mc-strip-cell.on   { background: var(--surface-elev); }
+.mc-strip-cell.on::before {
+  content: ''; position: absolute; left: 0; top: 0; bottom: 0;
+  width: 3px; background: var(--accent);
+}
+.mc-strip-cell[data-tone="bad"].on::before  { background: var(--accent-2); }
+
+.mc-strip-row {
+  display: flex; align-items: center; justify-content: space-between;
+}
+.mc-strip-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700;
+  letter-spacing: 0.22em; text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.mc-strip-now {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 8.5px; font-weight: 700;
+  letter-spacing: 0.22em;
+  color: var(--accent);
+  padding: 2px 6px; border-radius: 4px;
+  background: var(--accent-soft);
+}
+.mc-strip-cell[data-tone="bad"] .mc-strip-now {
+  color: var(--accent-2); background: var(--accent-2-soft);
+}
+.mc-strip-value {
+  display: flex; align-items: baseline; gap: 6px;
+  color: var(--ink);
+  font-family: 'JetBrains Mono', monospace;
+}
+.mc-strip-value b {
+  font-size: 22px; font-weight: 700; letter-spacing: -0.02em; color: var(--ink);
+}
+.mc-strip-unit {
+  font-size: 10.5px; font-weight: 500; letter-spacing: 0;
+  color: var(--ink-mute); font-family: 'Inter', sans-serif;
+}
+.mc-mini-spark { width: 100%; height: 28px; display: block; }
+.mc-strip-trend {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px; font-weight: 600;
+  color: var(--ink-soft);
+}
+.mc-strip-trend[data-tone="good"] { color: var(--ok); }
+.mc-strip-trend[data-tone="bad"]  { color: var(--accent-2); }
+.mc-strip-trend span { font-size: 12px; }
+
+/* ============================================================
+ * Clarion Surface
+ * ============================================================ */
+.mc-clarion {
+  display: flex; flex-direction: column; gap: 16px;
+  border: 1px solid var(--border-elev);
+  border-radius: 24px;
+  background: var(--surface-elev);
+  box-shadow: var(--shadow-elev);
+  padding: 22px 24px;
+  min-width: 0;
+}
+.mc-clarion-head {
+  display: flex; align-items: center; gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+.mc-clarion-mark { width: 22px; height: 22px; display: grid; place-items: center; }
+.mc-clarion-title { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
+.mc-clarion-name {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px; font-weight: 700;
+  letter-spacing: 0.26em; text-transform: uppercase;
+  color: var(--accent-2);
+}
+.mc-clarion-status {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 11.5px; color: var(--ink-mute);
+}
+.mc-clarion-status-dot {
+  width: 6px; height: 6px; border-radius: 50%; background: var(--ok);
+  box-shadow: 0 0 0 4px rgba(0,195,180,0.10);
+  animation: mcLive 2.4s ease-in-out infinite;
+}
+.mc-clarion-status[data-tone="crit"] .mc-clarion-status-dot {
+  background: var(--crit); box-shadow: 0 0 0 4px var(--crit-soft);
+}
+
+.mc-clarion-insight {
+  display: flex; flex-direction: column; gap: 10px;
+}
+.mc-clarion-asked {
+  display: flex; align-items: flex-start; gap: 10px;
+  font-size: 12px; color: var(--ink-mute);
+  font-style: italic;
+}
+.mc-clarion-asked b { color: var(--ink-soft); font-style: normal; font-weight: 600; }
+.mc-clarion-quote-ic { color: var(--accent-2); opacity: 0.6; flex-shrink: 0; }
+.mc-clarion-quote-ic i { width: 14px; height: 14px; }
+
+.mc-clarion-answer {
+  font-size: 16px; line-height: 1.55; letter-spacing: -0.005em;
+  color: var(--ink);
+  margin: 0;
+  text-wrap: pretty;
+}
+.mc-clarion-answer b { color: var(--ink); font-weight: 700; }
+
+.mc-clarion-chips {
+  display: flex; flex-wrap: wrap; gap: 8px;
+}
+.mc-clarion-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 7px 12px; border-radius: 999px;
+  background: transparent;
+  border: 1px solid var(--hairline-2);
+  color: var(--ink-soft);
+  font-size: 12px; font-weight: 500;
+  cursor: pointer; transition: 150ms;
+}
+.mc-clarion-chip:hover {
+  border-color: var(--accent-2-line);
+  color: var(--accent-2);
+  background: var(--accent-2-soft);
+}
+.mc-clarion-chip i { width: 12px; height: 12px; }
+
+.mc-clarion-asker { margin-top: auto; }
+
+/* ============================================================
+ * Panel head — shared for movement / recommended
+ * ============================================================ */
+.mc-panel-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 18px 22px 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+.mc-panel-head-l { display: flex; align-items: baseline; gap: 12px; }
+.mc-panel-head-l h3 {
+  font-size: 14.5px; font-weight: 600; letter-spacing: -0.012em;
+  color: var(--ink); margin: 0;
+}
+.mc-panel-head-sub {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700;
+  letter-spacing: 0.22em; text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.mc-panel-head-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 12px; border-radius: 8px;
+  background: transparent; border: 1px solid var(--hairline-2);
+  color: var(--ink-soft); font-size: 11.5px; font-weight: 500;
+  cursor: pointer; transition: 150ms;
+}
+.mc-panel-head-btn:hover { color: var(--accent); border-color: var(--accent-line); }
+.mc-panel-head-btn i { width: 11px; height: 11px; }
+
+/* ============================================================
+ * Today's Movement feed
+ * ============================================================ */
+.mc-movement {
+  border: 1px solid var(--border-card);
+  border-radius: 20px;
+  background: var(--surface);
+  display: flex; flex-direction: column;
+  min-width: 0;
+  max-height: 640px;
+}
+.mc-movement-list {
+  list-style: none; margin: 0; padding: 6px 0;
+  overflow-y: auto;
+  flex: 1;
+}
+.mc-movement-list::-webkit-scrollbar { width: 6px; }
+.mc-movement-list::-webkit-scrollbar-thumb { background: var(--hairline-2); border-radius: 3px; }
+
+.mc-movement-row {
+  display: grid;
+  grid-template-columns: 64px 76px 1fr auto;
+  gap: 10px;
+  align-items: baseline;
+  padding: 11px 22px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 12.5px;
+  line-height: 1.4;
+  position: relative;
+}
+.mc-movement-row:last-child { border-bottom: 0; }
+.mc-movement-row::before {
+  content: ''; position: absolute; left: 86px; top: 0; bottom: 0;
+  width: 1px; background: var(--hairline);
+}
+.mc-movement-time {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px; font-weight: 600;
+  color: var(--ink-mute);
+  letter-spacing: 0;
+}
+.mc-movement-cat {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px; font-weight: 700;
+  letter-spacing: 0.18em;
+  padding: 3px 7px; border-radius: 4px;
+  text-align: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+  justify-self: start;
+}
+.mc-movement-cat[data-cat="pipeline"] { background: rgba(52,210,154,0.12); color: var(--mod-crm); }
+.mc-movement-cat[data-cat="spend"]    { background: rgba(91,141,239,0.12); color: var(--mod-meta); }
+.mc-movement-cat[data-cat="voice"]    { background: rgba(0,195,180,0.12); color: var(--mod-ctm); }
+.mc-movement-cat[data-cat="verify"]   { background: rgba(169,139,255,0.14); color: var(--mod-ben); }
+.mc-movement-cat[data-cat="rhythm"]   { background: var(--accent-2-soft); color: var(--accent-2); }
+.mc-movement-cat[data-cat="sync"]     { background: rgba(77,214,230,0.12); color: var(--mod-sync); }
+
+.mc-movement-text {
+  color: var(--ink-soft);
+  font-size: 12.5px;
+}
+.mc-movement-text b { color: var(--ink); font-weight: 600; }
+.mc-movement-tag {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 600;
+  letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--ink-mute);
+  padding: 2px 6px; border-radius: 4px;
+  background: transparent;
+  border: 1px solid var(--hairline);
+  white-space: nowrap;
+}
+
+/* ============================================================
+ * Recommended Actions
+ * ============================================================ */
+.mc-recs {
+  border: 1px solid var(--border-card);
+  border-radius: 20px;
+  background: var(--surface);
+  display: flex; flex-direction: column;
+  min-width: 0;
+}
+.mc-recs-list { list-style: none; margin: 0; padding: 0; }
+.mc-rec {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--hairline);
+}
+.mc-rec:last-child { border-bottom: 0; }
+
+.mc-rec-head {
+  display: flex; align-items: baseline; gap: 12px;
+}
+.mc-rec-rank {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px; font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--accent-2);
+  flex-shrink: 0;
+}
+.mc-rec-title {
+  font-size: 14.5px; font-weight: 600;
+  letter-spacing: -0.012em;
+  color: var(--ink);
+  margin: 0;
+  text-wrap: pretty;
+  line-height: 1.35;
+}
+.mc-rec-reason {
+  font-size: 12.5px; line-height: 1.55;
+  color: var(--ink-soft);
+  margin: 0;
+  text-wrap: pretty;
+}
+.mc-rec-reason b { color: var(--ink); font-weight: 600; }
+.mc-rec-impact {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 6px 10px; border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11.5px;
+  align-self: flex-start;
+}
+.mc-rec-impact i { width: 13px; height: 13px; }
+.mc-rec-impact b { font-weight: 600; }
+
+.mc-rec-actions { display: flex; gap: 8px; }
+.mc-rec-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 8px 14px; border-radius: 10px;
+  font-size: 12.5px; font-weight: 500;
+  cursor: pointer; transition: 150ms;
+  border: 1px solid var(--hairline-2);
+  background: transparent;
+  color: var(--ink-soft);
+}
+.mc-rec-btn.primary {
+  background: var(--accent-2);
+  color: var(--accent-2-ink);
+  border-color: var(--accent-2);
+}
+.mc-rec-btn.primary:hover { filter: brightness(1.08); }
+.mc-rec-btn.ghost:hover { color: var(--ink); border-color: var(--hairline-2); }
+.mc-rec-btn i { width: 12px; height: 12px; }
+
+/* ============================================================
+ * Quote icon fallback
+ * ============================================================ */
+@keyframes mcLive {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.55; }
+}
+

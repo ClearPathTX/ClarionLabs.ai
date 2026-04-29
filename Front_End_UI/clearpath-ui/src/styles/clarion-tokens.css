@@ -97,11 +97,11 @@
   --ink-soft:  rgba(12, 26, 42, 0.68);
   --ink-mute:  rgba(12, 26, 42, 0.40);
 
-  /* Teal shifts deeper for AAA contrast on white */
-  --accent:        #008b82;
-  --accent-ink:    #ffffff;
-  --accent-soft:   rgba(0, 139, 130, 0.12);
-  --accent-line:   rgba(0, 139, 130, 0.28);
+  /* Teal stays at the brand value across both modes */
+  --accent:        #00c3b4;
+  --accent-ink:    #00302c;
+  --accent-soft:   rgba(0, 195, 180, 0.14);
+  --accent-line:   rgba(0, 195, 180, 0.32);
 
   /* Rose shifts deeper too */
   --accent-2:      #e01766;

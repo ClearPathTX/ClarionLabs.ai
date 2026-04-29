@@ -104,7 +104,11 @@ const PhoneWidgetGlobal = () => {
  *  floating button was getting in the way of in-page UI. If we ever
  *  want help across more pages, add them to this allowlist — explicit
  *  beats spreading the widget everywhere again. */
-const HELP_WIDGET_PATHS = ['/home', '/saas/dashboard', '/pulse', '/saas/pulse']
+const HELP_WIDGET_PATHS = [
+  '/home', '/saas/dashboard',
+  '/pulse', '/saas/pulse',
+  '/synth-report', '/saas/synth-report',
+]
 const HelpWidgetGlobal = () => {
   const location = useLocation()
   if (!HELP_WIDGET_PATHS.includes(location.pathname)) return null
@@ -223,8 +227,10 @@ function App() {
         {/* Live Call Coach - real-time AI coaching during CTM calls */}
         <Route path="/live-coach" element={<ProtectedRoute><MediaGeneratorGuard><LiveCallCoach /></MediaGeneratorGuard></ProtectedRoute>} />
 
-        {/* SynthReport - Unified Performance Dashboard (accessible to clients) */}
-        <Route path="/synth-report" element={<ProtectedRoute><MediaGeneratorGuard><SynthReport /></MediaGeneratorGuard></ProtectedRoute>} />
+        {/* SynthReport - inline tab on the Mission Control shell. Same
+            component as /home, just mounted with initialView="synth" so
+            deep-links and the McHeader tab share one mount. */}
+        <Route path="/synth-report" element={<ProtectedRoute><MediaGeneratorGuard><Home initialView="synth" /></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* Pulse - inline tab on the Mission Control shell. Same component
             as /home, just mounted with initialView="pulse" so deep-links
@@ -280,7 +286,7 @@ function App() {
         <Route path="/saas/sync" element={<SaaSProtectedRoute><SaaSSyncDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/ctm-dashboard" element={<SaaSProtectedRoute><CTMDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/ctm-dashboard/agent/:agentName" element={<SaaSProtectedRoute><CTMAgentProfile /></SaaSProtectedRoute>} />
-        <Route path="/saas/synth-report" element={<SaaSProtectedRoute><SynthReport /></SaaSProtectedRoute>} />
+        <Route path="/saas/synth-report" element={<SaaSProtectedRoute><SaaSDashboard initialView="synth" /></SaaSProtectedRoute>} />
         <Route path="/saas/pulse" element={<SaaSProtectedRoute><SaaSDashboard initialView="pulse" /></SaaSProtectedRoute>} />
         <Route path="/saas/crm" element={<SaaSProtectedRoute><CRMHome /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/opportunities" element={<SaaSProtectedRoute><Opportunities /></SaaSProtectedRoute>} />

@@ -28,7 +28,7 @@ import { getSaasVisibleCategories } from '../../config/modules'
  * keep their existing positioning + behavior.
  * ============================================================ */
 export interface SaaSDashboardProps {
-  initialView?: 'command' | 'pulse'
+  initialView?: 'command' | 'pulse' | 'synth'
 }
 
 export const SaaSDashboard = ({ initialView = 'command' }: SaaSDashboardProps = {}) => {

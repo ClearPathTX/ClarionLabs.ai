@@ -46,7 +46,7 @@ export const COLOR_DARK = {
 } as const;
 
 export const COLOR_LIGHT = {
-  teal: '#008b82',
+  teal: '#00c3b4',
   rose: '#e01766',
 
   canvas:    '#e8f1f6',
@@ -66,7 +66,7 @@ export const COLOR_LIGHT = {
   hairline: 'rgba(12,26,42,0.08)',
   divider:  'rgba(12,26,42,0.14)',
 
-  inkOnTeal: '#ffffff',
+  inkOnTeal: '#00302c',
   inkOnRose: '#ffffff',
 } as const;
 
@@ -109,7 +109,7 @@ export const ROLE: {
 
 /* Auth-surface role palette. Same semantic mapping as ROLE, but the
  * accents come from COLOR_AUTH so they hit AAA contrast on the light
- * canvas (deeper teal #008b82, deeper rose #e01766). Auth components
+ * canvas (brand teal #00c3b4, deeper rose #e01766). Auth components
  * default their accent props to these instead of ROLE.* */
 export const ROLE_AUTH: {
   logo: string;

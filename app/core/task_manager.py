@@ -62,6 +62,9 @@ celery_app = Celery(
         'app.workers.state_of_business_tasks',
         'app.workers.clarion_brief_tasks',
         'app.workers.clarion_starter_tasks',
+        # Pulse — weekly per-source takeaways (sf_leads, sf_opps, google_ads,
+        # meta_ads × 30d/7d). Drives the Insights & Recommended Actions grid.
+        'app.workers.synth_takeaway_tasks',
     ]
 )
 
@@ -711,6 +714,14 @@ celery_app.conf.beat_schedule = {
     # =========================================================================
     # AI ANALYST INSIGHT DIGESTS
     # =========================================================================
+    # Weekly synth report Key Takeaways — feeds the Pulse tab's per-source
+    # insights/actions grid (sf_leads, sf_opps, google_ads, meta_ads × 30d/7d).
+    # Runs before the digest so the digest can reference fresh takeaways.
+    'weekly-synth-takeaways': {
+        'task': 'app.workers.synth_takeaway_tasks.generate_synth_takeaways',
+        'schedule': crontab(day_of_week=1, hour=6, minute=0),  # Monday 6 AM UTC
+        'options': {'expires': 7200}
+    },
     'weekly-insight-digest': {
         'task': 'app.workers.insight_digest_tasks.generate_weekly_digests',
         'schedule': crontab(day_of_week=1, hour=7, minute=0),  # Monday 7 AM UTC

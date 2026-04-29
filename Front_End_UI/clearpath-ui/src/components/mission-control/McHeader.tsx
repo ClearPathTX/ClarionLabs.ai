@@ -12,14 +12,14 @@ import { useTheme } from '../../context/ThemeContext'
  * for the dashboard surface only — inner pages still hardcode
  * navy-* colors (Epic 12 follow-up).
  *
- * Reports + Team tabs render with title="Coming soon".
+ * Team tab renders with title="Coming soon".
  *
  * Notification + profile slots are passed in by the caller so
  * the existing NotificationBell / ProfileButton components
  * can be reused unchanged.
  * ============================================================ */
 
-export type McHeaderTab = 'command' | 'pulse' | 'modules' | 'team'
+export type McHeaderTab = 'command' | 'pulse' | 'synth' | 'team'
 
 export interface McHeaderProps {
   /** Active tab slug. Defaults to 'command'. */
@@ -72,10 +72,10 @@ export function McHeader({
           Pulse
         </button>
         <button
-          className={tabClass('modules')}
-          onClick={() => onTabClick?.('modules')}
+          className={tabClass('synth')}
+          onClick={() => onTabClick?.('synth')}
         >
-          Modules
+          SynthReport
         </button>
         <button
           className={tabClass('team')}

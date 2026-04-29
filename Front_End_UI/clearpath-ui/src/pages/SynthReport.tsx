@@ -2976,7 +2976,15 @@ const TAB_META: Record<TabKey, { label: string; icon: React.ReactNode; color: st
 // Main Page
 // ===========================================================================
 
-export function SynthReport() {
+export interface SynthReportProps {
+  /** When true, skip the standalone-page chrome (full-screen wrapper,
+   *  background glows, BackButton/HomeLogo/ModuleHeader/ProfileButton
+   *  header). Used when mounted inline as a Mission Control tab so the
+   *  MC header isn't doubled up. */
+  embedded?: boolean
+}
+
+export function SynthReport({ embedded = false }: SynthReportProps = {}) {
   const [searchParams, setSearchParams] = useSearchParams()
   const reportRef = useRef<HTMLDivElement>(null)
 
@@ -3064,45 +3072,11 @@ export function SynthReport() {
     }
   }, [startDate, endDate, activeTab])
 
-  return (
-    <div className="min-h-screen bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900">
-      {/* Background glows */}
-      <div className="fixed inset-0 overflow-hidden pointer-events-none">
-        <div className="absolute top-20 -left-20 w-96 h-96 bg-cyan-500/5 rounded-full blur-3xl" />
-        <div className="absolute bottom-20 -right-20 w-96 h-96 bg-purple-500/5 rounded-full blur-3xl" />
-      </div>
+  const body = (
+    <div ref={reportRef} className={embedded ? 'space-y-5 relative' : 'max-w-screen-2xl mx-auto px-6 py-6 space-y-5 relative'}>
 
-      {/* Header */}
-      <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-50 shadow-lg shadow-cyan-500/5">
-        <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/30 to-transparent" />
-        <div className="max-w-screen-2xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-3 min-w-0">
-            <BackButton />
-            <HomeLogo size="sm" />
-            <ModuleHeader
-              title="SynthReport"
-              subtitle="Executive Performance Dashboard"
-              size="sm"
-            />
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={downloadPdf}
-              disabled={downloadingPdf || loadingTabs}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-cyan-300 hover:text-white bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 hover:border-cyan-400/60 rounded-xl transition-all duration-200 disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              {downloadingPdf ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-              {downloadingPdf ? 'Generating...' : 'PDF'}
-            </button>
-            <ProfileButton />
-          </div>
-        </div>
-        <div className="absolute bottom-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/20 to-transparent" />
-      </header>
-
-      <div ref={reportRef} className="max-w-screen-2xl mx-auto px-6 py-6 space-y-5 relative">
-
-        {/* Controls: Date range */}
+        {/* Controls: Date range — embedded mode pulls the PDF download
+         *  into this row since the standalone-page header is hidden. */}
         <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 px-5 py-3.5">
           <div className="flex flex-wrap items-center gap-3">
             {PRESETS.map((p) => (
@@ -3123,6 +3097,16 @@ export function SynthReport() {
               <span className="text-cyan-500/40 text-xs">to</span>
               <input type="date" className="px-3 py-1.5 bg-navy-900/80 border border-cyan-500/20 text-white text-xs rounded-xl focus:border-cyan-500/50 focus:outline-none transition-all" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
             </div>
+            {embedded && (
+              <button
+                onClick={downloadPdf}
+                disabled={downloadingPdf || loadingTabs}
+                className="ml-auto flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-cyan-300 hover:text-white bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 hover:border-cyan-400/60 rounded-xl transition-all duration-200 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {downloadingPdf ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                {downloadingPdf ? 'Generating...' : 'PDF'}
+              </button>
+            )}
           </div>
         </div>
 
@@ -3172,7 +3156,50 @@ export function SynthReport() {
             </div>
           </>
         )}
+    </div>
+  )
+
+  if (embedded) {
+    return body
+  }
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900">
+      {/* Background glows */}
+      <div className="fixed inset-0 overflow-hidden pointer-events-none">
+        <div className="absolute top-20 -left-20 w-96 h-96 bg-cyan-500/5 rounded-full blur-3xl" />
+        <div className="absolute bottom-20 -right-20 w-96 h-96 bg-purple-500/5 rounded-full blur-3xl" />
       </div>
+
+      {/* Header */}
+      <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-50 shadow-lg shadow-cyan-500/5">
+        <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/30 to-transparent" />
+        <div className="max-w-screen-2xl mx-auto flex items-center justify-between">
+          <div className="flex items-center gap-3 min-w-0">
+            <BackButton />
+            <HomeLogo size="sm" />
+            <ModuleHeader
+              title="SynthReport"
+              subtitle="Executive Performance Dashboard"
+              size="sm"
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={downloadPdf}
+              disabled={downloadingPdf || loadingTabs}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-cyan-300 hover:text-white bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 hover:border-cyan-400/60 rounded-xl transition-all duration-200 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              {downloadingPdf ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+              {downloadingPdf ? 'Generating...' : 'PDF'}
+            </button>
+            <ProfileButton />
+          </div>
+        </div>
+        <div className="absolute bottom-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/20 to-transparent" />
+      </header>
+
+      {body}
     </div>
   )
 }

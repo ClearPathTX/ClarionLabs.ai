@@ -12,12 +12,12 @@ import { getVisibleCategories } from '../config/modules'
  * legacy ProfileButton (which routes Settings → /settings,
  * Logout → /login) are bound here.
  *
- * `initialView` lets the /pulse route reuse this same shell with
- * the Pulse tab active at first paint — no second page mount,
- * just a different default for the inline view-switcher.
+ * `initialView` lets the /pulse and /synth-report routes reuse this
+ * same shell with the right tab active at first paint — no second
+ * page mount, just a different default for the inline view-switcher.
  * ============================================================ */
 export interface HomeProps {
-  initialView?: 'command' | 'pulse'
+  initialView?: 'command' | 'pulse' | 'synth'
 }
 
 export const Home = ({ initialView = 'command' }: HomeProps = {}) => {

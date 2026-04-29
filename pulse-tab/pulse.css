@@ -1,0 +1,506 @@
+/* Pulse tab — appended styles, designed to live alongside mission.css.
+ * Inherits all tokens (--accent, --crit, --warn, --ok, --surface, etc.)
+ * from .mc-mode-dark / .mc-mode-light. */
+
+/* ============================================================
+ * Tab strip — collapse the giant header card into a thin strip
+ * ============================================================ */
+.pulse-section-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px; font-weight: 700;
+  letter-spacing: 0.22em; text-transform: uppercase;
+  color: var(--accent);
+  display: inline-flex; align-items: center; gap: 12px;
+  margin-bottom: 12px;
+}
+.pulse-section-eyebrow::before {
+  content: ''; width: 28px; height: 1px; background: var(--accent-line);
+}
+.pulse-section-title {
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 32px; font-weight: 600; letter-spacing: -0.022em;
+  color: var(--ink); margin: 0; line-height: 1.05;
+}
+
+.pulse-strip {
+  margin-bottom: 24px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+/* ============================================================
+ * Lead surface — Insights & Recommended Actions hero slab
+ * ============================================================ */
+.pulse-hero {
+  border: 1px solid var(--border-elev);
+  border-radius: 24px;
+  background: var(--surface-2);
+  box-shadow:
+    var(--shadow-elev),
+    inset 0 0 0 1px var(--accent-line),
+    inset 0 0 60px -20px var(--accent-soft);
+  margin-bottom: 32px;
+  overflow: hidden;
+}
+
+.pulse-hero-head {
+  display: flex; align-items: flex-end; justify-content: space-between;
+  gap: 24px;
+  padding: 22px 28px 0;
+}
+.pulse-hero-head-l { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.pulse-hero-head-r { display: inline-flex; align-items: center; gap: 12px; flex-shrink: 0; padding-bottom: 4px; }
+
+.pulse-hero-meta-row {
+  display: flex; align-items: center; gap: 12px;
+}
+.pulse-hero-mark {
+  width: 30px; height: 30px; flex: 0 0 30px;
+  display: grid; place-items: center;
+}
+.pulse-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px; font-weight: 700;
+  letter-spacing: 0.22em; text-transform: uppercase;
+  color: var(--accent);
+  display: inline-flex; align-items: center; gap: 12px;
+}
+.pulse-eyebrow::before {
+  content: ''; width: 28px; height: 1px; background: var(--accent-line);
+}
+
+.pulse-hero-title {
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: clamp(28px, 2.6vw, 40px);
+  font-weight: 600; letter-spacing: -0.02em; line-height: 1.05;
+  color: var(--ink); margin: 0;
+}
+
+/* Generated meta — top-right, mirrors Command Center */
+.pulse-gen {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.22em;
+  text-transform: uppercase; color: var(--ink-mute);
+  display: inline-flex; align-items: center; gap: 14px;
+}
+.pulse-gen-link {
+  color: var(--accent); cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px;
+  background: none; border: none; padding: 0;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.22em;
+}
+.pulse-gen-link i { width: 11px; height: 11px; }
+.pulse-gen-link:hover { color: var(--ink); }
+
+/* ── Source tabs + horizon toggle row ──────────────────────────── */
+.pulse-hero-controls {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 24px;
+  padding: 18px 28px 0;
+  margin-top: 20px;
+  border-top: 1px solid var(--hairline);
+}
+.pulse-tabs { display: inline-flex; gap: 0; flex-wrap: wrap; }
+.pulse-tab {
+  position: relative;
+  padding: 14px 18px 14px 0;
+  margin-right: 22px;
+  background: transparent; border: none;
+  font-family: 'Inter', sans-serif;
+  font-size: 13.5px; font-weight: 500;
+  letter-spacing: -0.005em;
+  color: var(--ink-mute); cursor: pointer;
+  transition: 150ms;
+  display: inline-flex; align-items: center; gap: 8px;
+}
+.pulse-tab:hover { color: var(--ink-soft); }
+.pulse-tab.on {
+  color: var(--ink); font-weight: 600;
+}
+.pulse-tab.on::after {
+  content: '';
+  position: absolute; left: 0; right: 18px; bottom: -1px;
+  height: 2px; background: var(--accent);
+  border-radius: 2px;
+}
+.pulse-tab-count {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700;
+  letter-spacing: 0.18em;
+  padding: 2px 6px; border-radius: 5px;
+  background: rgba(255,255,255,0.06);
+  color: var(--ink-mute);
+}
+.mc-mode-light .pulse-tab-count { background: rgba(12,26,42,0.06); }
+.pulse-tab.on .pulse-tab-count {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* Horizon toggle — segmented */
+.pulse-horizon {
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid var(--border-card);
+  border-radius: 999px;
+  background: rgba(255,255,255,0.02);
+}
+.mc-mode-light .pulse-horizon { background: rgba(12,26,42,0.02); }
+.pulse-horizon-btn {
+  padding: 6px 14px;
+  font-family: 'Inter', sans-serif;
+  font-size: 11.5px; font-weight: 500; letter-spacing: -0.005em;
+  color: var(--ink-mute);
+  background: transparent; border: none; cursor: pointer;
+  border-radius: 999px;
+  transition: 150ms;
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.pulse-horizon-btn:hover:not(.on) { color: var(--ink-soft); }
+.pulse-horizon-btn.on {
+  background: var(--accent);
+  color: var(--accent-ink); font-weight: 600;
+}
+
+/* ── Two-column split: insights / actions ─────────────────────── */
+.pulse-split {
+  display: grid; grid-template-columns: 1fr 1fr;
+  border-top: 1px solid var(--hairline);
+  margin-top: 18px;
+}
+.pulse-col {
+  padding: 22px 28px 24px;
+  display: flex; flex-direction: column; gap: 14px;
+  min-width: 0;
+}
+.pulse-col + .pulse-col {
+  border-left: 1px solid var(--hairline);
+}
+.pulse-col-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 6px;
+}
+.pulse-col-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700;
+  letter-spacing: 0.22em; text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.pulse-col-count {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--ink-mute);
+}
+
+/* ── Insight / action card — single chrome ───────────────────── */
+.pulse-card {
+  position: relative;
+  padding: 16px 18px 16px 22px;
+  background: var(--surface);
+  border: 1px solid var(--border-card);
+  border-radius: 14px;
+  display: flex; flex-direction: column; gap: 10px;
+  cursor: pointer;
+  transition: 180ms ease;
+}
+.pulse-card::before {
+  content: '';
+  position: absolute; left: 0; top: 12px; bottom: 12px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--ink-faint);
+  transition: 180ms ease;
+}
+.pulse-card[data-tone="alert"]::before  { background: var(--crit); }
+.pulse-card[data-tone="warn"]::before   { background: var(--warn); }
+.pulse-card[data-tone="win"]::before    { background: var(--ok); }
+.pulse-card[data-tone="rhythm"]::before { background: var(--accent-2); opacity: 0.7; }
+
+.pulse-card:hover {
+  border-color: var(--accent-line);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-card);
+}
+
+.pulse-card-row {
+  display: flex; align-items: center; gap: 8px;
+  flex-wrap: wrap;
+}
+.pulse-card-row-spacer { flex: 1; }
+
+.pulse-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.16em;
+  text-transform: uppercase;
+  border: 1px solid transparent;
+}
+.pulse-pill::before {
+  content: ''; width: 5px; height: 5px; border-radius: 50%;
+  background: currentColor;
+}
+.pulse-pill[data-tone="alert"]  { color: var(--crit); background: var(--crit-soft); border-color: var(--crit-line); }
+.pulse-pill[data-tone="warn"]   { color: var(--warn); background: var(--warn-soft); border-color: var(--warn-line); }
+.pulse-pill[data-tone="win"]    { color: var(--ok);   background: var(--ok-soft);   border-color: var(--ok-line); }
+.pulse-pill[data-tone="rhythm"] { color: var(--accent-2); background: var(--accent-2-soft); border-color: var(--accent-2-line); }
+
+.pulse-pill-urgency {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.18em;
+  color: var(--ink-mute);
+}
+
+.pulse-source-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.18em;
+  text-transform: uppercase;
+  background: rgba(255,255,255,0.05);
+  border: 1px solid var(--border-card);
+}
+.mc-mode-light .pulse-source-pill { background: rgba(12,26,42,0.04); }
+.pulse-source-pill[data-source="META"]    { color: var(--mod-meta); }
+.pulse-source-pill[data-source="GOOGLE"]  { color: var(--mod-gads); }
+.pulse-source-pill[data-source="PIPELINE"]{ color: var(--mod-crm); }
+.pulse-source-pill[data-source="OPPS"]    { color: var(--mod-ben); }
+.pulse-source-pill[data-source="CALLS"]   { color: var(--mod-ctm); }
+
+.pulse-card-title {
+  font-size: 14.5px; font-weight: 600; letter-spacing: -0.012em;
+  color: var(--ink); line-height: 1.32;
+  margin: 0; text-wrap: pretty;
+}
+.pulse-card-body {
+  font-size: 13px; line-height: 1.55; color: var(--ink-soft);
+  text-wrap: pretty;
+}
+.pulse-card-impact {
+  font-size: 12.5px; line-height: 1.5;
+  padding: 10px 12px;
+  border-left: 2px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--ink-soft);
+  border-radius: 0 8px 8px 0;
+  margin-top: 4px;
+}
+.pulse-card-impact b {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--accent);
+  display: block; margin-bottom: 4px;
+}
+
+/* ── Empty state ─────────────────────────────────────────────── */
+.pulse-empty {
+  padding: 40px 28px 44px;
+  display: flex; flex-direction: column; gap: 10px;
+  align-items: flex-start;
+  border-top: 1px solid var(--hairline);
+}
+.pulse-empty-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px; font-weight: 700;
+  letter-spacing: 0.22em; text-transform: uppercase;
+  color: var(--accent);
+  display: inline-flex; align-items: center; gap: 12px;
+}
+.pulse-empty-eyebrow::before {
+  content: ''; width: 28px; height: 1px; background: var(--accent-line);
+}
+.pulse-empty-title {
+  font-size: 22px; font-weight: 600; letter-spacing: -0.018em;
+  color: var(--ink); margin: 0;
+}
+.pulse-empty-explain {
+  font-size: 13.5px; line-height: 1.55;
+  color: var(--ink-soft);
+  max-width: 520px;
+  text-wrap: pretty;
+}
+.pulse-empty-meta {
+  margin-top: 6px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.22em;
+  color: var(--ink-mute);
+  text-transform: uppercase;
+}
+
+/* ============================================================
+ * Daily briefings — densified horizontal band
+ * ============================================================ */
+.pulse-briefs {
+  margin-bottom: 32px;
+}
+
+.pulse-briefs-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 14px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--hairline);
+}
+.pulse-briefs-head-l { display: flex; flex-direction: column; gap: 8px; }
+.pulse-briefs-title {
+  font-size: 22px; font-weight: 600; letter-spacing: -0.018em;
+  color: var(--ink); margin: 0;
+}
+.pulse-briefs-meta {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.22em;
+  text-transform: uppercase; color: var(--ink-mute);
+}
+
+.pulse-briefs-grid {
+  display: grid; grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+}
+
+/* ── Each brief card — uniform height ─────────────────────────── */
+.pulse-brief {
+  position: relative;
+  padding: 18px 20px;
+  background: var(--surface);
+  border: 1px solid var(--border-card);
+  border-radius: 14px;
+  display: flex; flex-direction: column; gap: 12px;
+  min-height: 232px;
+  cursor: pointer;
+  transition: 180ms ease;
+}
+.pulse-brief:hover {
+  border-color: var(--accent-line);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-card);
+}
+.pulse-brief[data-state="empty"] {
+  cursor: default;
+  background: rgba(255,255,255,0.015);
+}
+.mc-mode-light .pulse-brief[data-state="empty"] { background: rgba(12,26,42,0.015); }
+.pulse-brief[data-state="empty"]:hover {
+  transform: none;
+  border-color: var(--border-card);
+  box-shadow: none;
+}
+
+.pulse-brief-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px;
+}
+
+/* watch badge — same token as command's status pill */
+.pulse-watch {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--warn);
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-line);
+}
+.pulse-watch::before {
+  content: ''; width: 5px; height: 5px; border-radius: 50%;
+  background: currentColor;
+}
+
+.pulse-brief-headline {
+  font-size: 14.5px; font-weight: 600; letter-spacing: -0.012em;
+  color: var(--ink); line-height: 1.35;
+  margin: 0; text-wrap: pretty;
+}
+.pulse-brief-body {
+  font-size: 12.5px; line-height: 1.55;
+  color: var(--ink-soft);
+  text-wrap: pretty;
+  /* clamp to 2 lines with fade */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  position: relative;
+  margin: 0;
+}
+.pulse-brief-foot {
+  margin-top: auto;
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+}
+.pulse-brief-link {
+  font-family: 'Inter', sans-serif;
+  font-size: 11.5px; font-weight: 500; letter-spacing: -0.005em;
+  color: var(--accent);
+  background: none; border: none; padding: 0; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 5px;
+  transition: 150ms;
+}
+.pulse-brief-link i { width: 11px; height: 11px; }
+.pulse-brief-link:hover { color: var(--ink); }
+.pulse-brief-stamp {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.2em;
+  text-transform: uppercase; color: var(--ink-mute);
+}
+
+/* Empty brief — structured copy, not a skeleton */
+.pulse-brief-empty-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700;
+  letter-spacing: 0.22em; text-transform: uppercase;
+  color: var(--ink-mute);
+  display: inline-flex; align-items: center; gap: 10px;
+}
+.pulse-brief-empty-eyebrow::before {
+  content: ''; width: 18px; height: 1px; background: var(--hairline-2);
+}
+.pulse-brief-empty-title {
+  font-size: 16px; font-weight: 600; letter-spacing: -0.014em;
+  color: var(--ink); margin: 0;
+}
+.pulse-brief-empty-body {
+  font-size: 12.5px; line-height: 1.55; color: var(--ink-soft);
+  margin: 0; text-wrap: pretty;
+}
+
+/* ============================================================
+ * Demo viewer — switch between loaded and empty variant
+ * ============================================================ */
+.pulse-demo-toggle {
+  position: fixed; right: 28px; bottom: 28px;
+  display: inline-flex; padding: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-elev);
+  border-radius: 999px;
+  z-index: 30;
+  box-shadow: var(--shadow-elev);
+}
+.pulse-demo-btn {
+  padding: 8px 14px;
+  background: transparent; border: none; cursor: pointer;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  border-radius: 999px;
+  transition: 150ms;
+}
+.pulse-demo-btn:hover:not(.on) { color: var(--ink-soft); }
+.pulse-demo-btn.on {
+  background: var(--ink); color: var(--canvas);
+}
+
+@media (max-width: 1100px) {
+  .pulse-split { grid-template-columns: 1fr; }
+  .pulse-col + .pulse-col { border-left: 0; border-top: 1px solid var(--hairline); }
+  .pulse-briefs-grid { grid-template-columns: 1fr; }
+}

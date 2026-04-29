@@ -8,36 +8,46 @@ import type {
 } from '../../services/commandCenterApi'
 
 /* ============================================================
- * McAdsInsights — full-width strip below the Console + Brief row.
+ * McAdsInsights — Signal preview slab on the Command Center hero.
  * ------------------------------------------------------------
- * Surfaces Clarion's already-generated weekly takeaways from
- * synth_report_takeaways, filtered to ads-focused report types
- * (combined > google_ads > meta_ads). Two-column layout inside:
+ * Dashboard role: an *overview* of Clarion's read on the business
+ * that nudges users into the Pulse view (the Signal page) for the
+ * full picture — every insight, every recommended action, daily
+ * briefings across Google / Meta / Salesforce.
  *
- *   ┌─ Insights ─────────────────┬─ Recommended actions ────┐
- *   │ • Insight card (severity)  │ • Action (priority pill) │
- *   │ ...                        │ ...                      │
- *   └────────────────────────────┴──────────────────────────┘
+ * Layout (one slab, three rows):
+ *   ┌─ Header: brand mark · eyebrow · summary line · Open Pulse pill ─┐
+ *   ├─ Stat row: Urgent · Insights · Actions · Sources               ─┤
+ *   ├─ Two teaser cards (top insight + top action) ─────────────────  ─┤
+ *   └─ Foot: full-width Open Pulse CTA + caption                     ─┘
  *
- * Both halves are clickable: insight click seeds Clarion with
- * "Tell me more about this insight: <title>"; action click seeds
- * "Walk me through how to <action>". Empty state directs the user
- * to SynthReport to generate one.
+ * Every interactive element routes to onOpenPulse — the dashboard
+ * only ever shows a teaser. The full-fidelity surface is McPulseView.
+ * The empty state still offers SynthReport as a generation entry
+ * point for users who haven't produced a weekly read yet.
  * ============================================================ */
 
 export interface McAdsInsightsProps {
   data: AdsInsightsResponse | null
   loading?: boolean
-  /** Seed Clarion with a question. */
+  /** Seed Clarion with a question (used by featured-card click → ask). */
   onAsk: (query: string) => void
-  /** Open the full SynthReport page. */
+  /** Open SynthReport (empty-state fallback for first-time users). */
   onOpenSynth: () => void
+  /** Open the Pulse / Signal view — the primary CTA. */
+  onOpenPulse: () => void
 }
 
 const SEVERITY_LABEL: Record<BriefSeverity, string> = {
   info: 'Info',
   watch: 'Watch',
   urgent: 'Urgent',
+}
+
+const SEVERITY_RANK: Record<BriefSeverity, number> = {
+  urgent: 0,
+  watch: 1,
+  info: 2,
 }
 
 const REPORT_TYPE_LABEL: Record<string, string> = {
@@ -57,9 +67,6 @@ function formatGeneratedAt(iso: string | null): string {
   return `Generated ${diffDays}d ago`
 }
 
-/** synth_takeaways stores priority as either an integer (1..N) or a
- *  string ("HIGH"/"MEDIUM"/"LOW"). Normalize to an integer for the pill
- *  rendering. Unknown shapes default to mid-priority. */
 function normalizePriority(p: unknown): number {
   if (typeof p === 'number' && Number.isFinite(p)) return Math.max(1, Math.floor(p))
   if (typeof p === 'string') {
@@ -85,68 +92,29 @@ function priorityTone(p: unknown): 'urgent' | 'watch' | 'info' {
   return 'info'
 }
 
-function InsightCard({
-  insight,
-  onAsk,
-}: {
-  insight: AdsInsight
-  onAsk: (q: string) => void
-}) {
-  const severity = (insight.severity || 'info') as BriefSeverity
-  return (
-    <button
-      type="button"
-      className="mc-ads-insight-card"
-      data-severity={severity}
-      onClick={() => onAsk(`Tell me more about this insight: ${insight.title}`)}
-      title={insight.title}
-    >
-      <div className="mc-ads-insight-head">
-        <span className="mc-ads-insight-eyebrow">{insight.category || 'Insight'}</span>
-        <span className="mc-ads-insight-severity" data-severity={severity}>
-          <span className="mc-ads-insight-severity-dot" />
-          {SEVERITY_LABEL[severity]}
-        </span>
-      </div>
-      <h4 className="mc-ads-insight-title">{insight.title}</h4>
-      <p className="mc-ads-insight-body">{insight.body}</p>
-    </button>
-  )
+function pickFeaturedInsight(insights: AdsInsight[]): AdsInsight | null {
+  if (insights.length === 0) return null
+  return [...insights].sort((a, b) => {
+    const ra = SEVERITY_RANK[(a.severity || 'info') as BriefSeverity] ?? 9
+    const rb = SEVERITY_RANK[(b.severity || 'info') as BriefSeverity] ?? 9
+    return ra - rb
+  })[0]
 }
 
-function ActionCard({
-  action,
-  onAsk,
-}: {
-  action: AdsRecommendedAction
-  onAsk: (q: string) => void
-}) {
-  const tone = priorityTone(action.priority)
-  return (
-    <button
-      type="button"
-      className="mc-ads-action-card"
-      data-tone={tone}
-      onClick={() => onAsk(`Walk me through how to: ${action.action}`)}
-      title={action.action}
-    >
-      <div className="mc-ads-action-head">
-        <span className="mc-ads-action-priority" data-tone={tone}>
-          {/* Pulsing dot — only on P1/urgent actions. CSS-only via the
-              [data-tone="urgent"]::before rule. */}
-          <span className="mc-ads-action-priority-dot" aria-hidden />
-          {priorityPill(action.priority)}
-        </span>
-        <span className="mc-ads-action-timeline">{action.timeline || ''}</span>
-      </div>
-      <div className="mc-ads-action-text">{action.action}</div>
-      {action.impact && <div className="mc-ads-action-impact">{action.impact}</div>}
-    </button>
-  )
+function pickFeaturedAction(actions: AdsRecommendedAction[]): AdsRecommendedAction | null {
+  if (actions.length === 0) return null
+  return [...actions].sort(
+    (a, b) => normalizePriority(a.priority) - normalizePriority(b.priority)
+  )[0]
 }
 
-function SkeletonCard() {
-  return <div className="mc-ads-skeleton-card" aria-hidden />
+function countBySeverity(insights: AdsInsight[]) {
+  const counts: Record<BriefSeverity, number> = { info: 0, watch: 0, urgent: 0 }
+  for (const i of insights) {
+    const s = (i.severity || 'info') as BriefSeverity
+    counts[s] = (counts[s] ?? 0) + 1
+  }
+  return counts
 }
 
 export function McAdsInsights({
@@ -154,128 +122,231 @@ export function McAdsInsights({
   loading,
   onAsk,
   onOpenSynth,
+  onOpenPulse,
 }: McAdsInsightsProps) {
   if (loading) {
     return (
-      <section className="mc-ads-insights" aria-busy aria-label="Clarion's ads insights">
-        <header className="mc-ads-insights-head">
-          <div className="mc-ads-insights-head-left">
-            <div className="mc-ads-insights-mark" aria-hidden>
+      <section className="mc-signal-preview" aria-busy aria-label="Clarion's signal — loading">
+        <header className="mc-signal-preview-head">
+          <div className="mc-signal-preview-head-left">
+            <div className="mc-signal-preview-mark" aria-hidden>
               <ClarionMark ink="var(--ink)" />
             </div>
             <div>
-              <div className="mc-ads-insights-eyebrow">Clarion's ads insights</div>
-              <h3 className="mc-ads-insights-title">Loading…</h3>
+              <div className="mc-signal-preview-eyebrow">Today's signal</div>
+              <h3 className="mc-signal-preview-title">Reading the business…</h3>
             </div>
           </div>
         </header>
-        <div className="mc-ads-insights-grid">
-          <div className="mc-ads-insights-col">
-            <SkeletonCard />
-            <SkeletonCard />
-            <SkeletonCard />
-          </div>
-          <div className="mc-ads-insights-col">
-            <SkeletonCard />
-            <SkeletonCard />
-            <SkeletonCard />
-          </div>
+        <div className="mc-signal-stats">
+          <div className="mc-signal-stat mc-signal-stat-skeleton" aria-hidden />
+          <div className="mc-signal-stat mc-signal-stat-skeleton" aria-hidden />
+          <div className="mc-signal-stat mc-signal-stat-skeleton" aria-hidden />
+        </div>
+        <div className="mc-signal-features">
+          <div className="mc-signal-feature mc-signal-feature-skeleton" aria-hidden />
+          <div className="mc-signal-feature mc-signal-feature-skeleton" aria-hidden />
         </div>
       </section>
     )
   }
 
-  if (!data || data.state !== 'ready' || (data.insights.length === 0 && data.recommended_actions.length === 0)) {
+  const isEmpty =
+    !data ||
+    data.state !== 'ready' ||
+    (data.insights.length === 0 && (data.recommended_actions || []).length === 0)
+
+  if (isEmpty) {
     return (
-      <section className="mc-ads-insights mc-ads-insights-empty" aria-label="Clarion's ads insights — empty">
-        <div className="mc-ads-empty-card">
-          <div className="mc-ads-empty-mark" aria-hidden>
+      <section
+        className="mc-signal-preview mc-signal-preview-empty"
+        aria-label="Clarion's signal — empty"
+      >
+        <div className="mc-signal-empty-card">
+          <div className="mc-signal-empty-mark" aria-hidden>
             <ClarionMark ink="var(--ink)" />
           </div>
-          <div className="mc-ads-empty-body">
-            <div className="mc-ads-insights-eyebrow">Clarion's ads insights</div>
-            <h3 className="mc-ads-empty-title">No fresh insights yet</h3>
-            <p className="mc-ads-empty-text">
-              Clarion produces ads insights every Monday from your last 30 days
-              of campaign data. Generate one now in SynthReport, or ask Clarion
-              directly above.
+          <div className="mc-signal-empty-body">
+            <div className="mc-signal-preview-eyebrow">Today's signal</div>
+            <h3 className="mc-signal-empty-title">No fresh signal yet</h3>
+            <p className="mc-signal-empty-text">
+              Clarion produces a fresh read every Monday from your last 30 days
+              of Google, Meta, and Salesforce activity. Open Pulse to check what's
+              there now, or generate a one-off in SynthReport.
             </p>
-            <button
-              type="button"
-              className="mc-ads-insights-cta"
-              onClick={onOpenSynth}
-            >
-              <McIcon name="sparkles" size={12} />
-              Generate now in SynthReport
-              <McIcon name="chevron-right" size={12} />
-            </button>
+            <div className="mc-signal-empty-ctas">
+              <button
+                type="button"
+                className="mc-signal-cta mc-signal-cta-primary"
+                onClick={onOpenPulse}
+              >
+                Open Pulse
+                <McIcon name="chevron-right" size={12} />
+              </button>
+              <button
+                type="button"
+                className="mc-signal-cta mc-signal-cta-ghost"
+                onClick={onOpenSynth}
+              >
+                <McIcon name="sparkles" size={12} />
+                Generate in SynthReport
+              </button>
+            </div>
           </div>
         </div>
       </section>
     )
   }
 
-  // Cap each column at 6 entries so a verbose week doesn't make the panel huge.
-  const insights = data.insights.slice(0, 6)
-  const actions = (data.recommended_actions || [])
-    .slice()
-    .sort((a, b) => normalizePriority(a.priority) - normalizePriority(b.priority))
-    .slice(0, 6)
+  // Narrow: data is the ready response below this point.
+  const insights = data!.insights
+  const actions = data!.recommended_actions || []
+  const sev = countBySeverity(insights)
+  const featuredInsight = pickFeaturedInsight(insights)
+  const featuredAction = pickFeaturedAction(actions)
+  const reportLabel = data!.report_type
+    ? REPORT_TYPE_LABEL[data!.report_type] || 'All ad platforms'
+    : 'All ad platforms'
 
-  const reportLabel = data.report_type ? REPORT_TYPE_LABEL[data.report_type] || 'Ads' : 'Ads'
+  // Header summary line — leads with urgent if any exist, else a calm read.
+  const summaryLine =
+    sev.urgent > 0
+      ? `${sev.urgent} urgent · ${insights.length} insights · ${actions.length} actions`
+      : `${insights.length} insights · ${actions.length} recommended actions`
 
   return (
-    <section className="mc-ads-insights" aria-label="Clarion's ads insights">
-      <header className="mc-ads-insights-head">
-        <div className="mc-ads-insights-head-left">
-          <div className="mc-ads-insights-mark" aria-hidden>
+    <section className="mc-signal-preview" aria-label="Clarion's signal — overview">
+      <header className="mc-signal-preview-head">
+        <div className="mc-signal-preview-head-left">
+          <div className="mc-signal-preview-mark" aria-hidden>
             <ClarionMark ink="var(--ink)" />
           </div>
           <div>
-            <div className="mc-ads-insights-eyebrow">
-              Clarion's ads insights · {reportLabel}
+            <div className="mc-signal-preview-eyebrow">
+              Today's signal · {reportLabel}
             </div>
-            <h3 className="mc-ads-insights-title">
-              {insights.length} insight{insights.length !== 1 ? 's' : ''} ·{' '}
-              {actions.length} recommended action{actions.length !== 1 ? 's' : ''}
-            </h3>
+            <h3 className="mc-signal-preview-title">{summaryLine}</h3>
           </div>
         </div>
-        <div className="mc-ads-insights-meta">
-          <span>{formatGeneratedAt(data.generated_at)}</span>
+        <div className="mc-signal-preview-meta">
+          <span className="mc-signal-preview-stamp">
+            {formatGeneratedAt(data!.generated_at)}
+          </span>
           <button
             type="button"
-            className="mc-ads-insights-open-synth"
-            onClick={onOpenSynth}
+            className="mc-signal-cta mc-signal-cta-pill"
+            onClick={onOpenPulse}
+            aria-label="Open Pulse — full signal"
           >
-            Open SynthReport
+            Open Pulse
             <McIcon name="chevron-right" size={11} />
           </button>
         </div>
       </header>
 
-      <div className="mc-ads-insights-grid">
-        <div className="mc-ads-insights-col">
-          <div className="mc-ads-insights-col-label">Insights</div>
-          {insights.length === 0 ? (
-            <div className="mc-ads-insights-col-empty">No insights this week.</div>
-          ) : (
-            insights.map((ins, i) => (
-              <InsightCard key={`ins-${i}`} insight={ins} onAsk={onAsk} />
-            ))
-          )}
-        </div>
-        <div className="mc-ads-insights-col">
-          <div className="mc-ads-insights-col-label">Recommended actions</div>
-          {actions.length === 0 ? (
-            <div className="mc-ads-insights-col-empty">No recommended actions this week.</div>
-          ) : (
-            actions.map((act, i) => (
-              <ActionCard key={`act-${i}`} action={act} onAsk={onAsk} />
-            ))
-          )}
-        </div>
+      <div className="mc-signal-stats" role="group" aria-label="Signal stats">
+        <button
+          type="button"
+          className="mc-signal-stat"
+          data-tone={sev.urgent > 0 ? 'urgent' : 'idle'}
+          onClick={onOpenPulse}
+        >
+          <span className="mc-signal-stat-num">{sev.urgent}</span>
+          <span className="mc-signal-stat-label">Urgent</span>
+        </button>
+        <button
+          type="button"
+          className="mc-signal-stat"
+          data-tone="info"
+          onClick={onOpenPulse}
+        >
+          <span className="mc-signal-stat-num">{insights.length}</span>
+          <span className="mc-signal-stat-label">Insights</span>
+        </button>
+        <button
+          type="button"
+          className="mc-signal-stat"
+          data-tone="watch"
+          onClick={onOpenPulse}
+        >
+          <span className="mc-signal-stat-num">{actions.length}</span>
+          <span className="mc-signal-stat-label">Recommended actions</span>
+        </button>
       </div>
+
+      <div className="mc-signal-features">
+        {featuredInsight ? (
+          <button
+            type="button"
+            className="mc-signal-feature"
+            data-kind="insight"
+            data-severity={(featuredInsight.severity || 'info') as BriefSeverity}
+            onClick={onOpenPulse}
+            onAuxClick={() =>
+              onAsk(`Tell me more about this insight: ${featuredInsight.title}`)
+            }
+            title="Open Pulse for the full insight (middle-click: ask Clarion instead)"
+          >
+            <div className="mc-signal-feature-head">
+              <span className="mc-signal-feature-eyebrow">
+                Top insight · {SEVERITY_LABEL[(featuredInsight.severity || 'info') as BriefSeverity]}
+              </span>
+              <McIcon name="arrow-right" size={11} />
+            </div>
+            <h4 className="mc-signal-feature-title">{featuredInsight.title}</h4>
+            <p className="mc-signal-feature-body">{featuredInsight.body}</p>
+          </button>
+        ) : (
+          <div className="mc-signal-feature mc-signal-feature-empty">
+            No insights this cycle.
+          </div>
+        )}
+
+        {featuredAction ? (
+          <button
+            type="button"
+            className="mc-signal-feature"
+            data-kind="action"
+            data-tone={priorityTone(featuredAction.priority)}
+            onClick={onOpenPulse}
+            onAuxClick={() =>
+              onAsk(`Walk me through how to: ${featuredAction.action}`)
+            }
+            title="Open Pulse for the full action plan (middle-click: ask Clarion instead)"
+          >
+            <div className="mc-signal-feature-head">
+              <span className="mc-signal-feature-eyebrow">
+                Top action · {priorityPill(featuredAction.priority)}
+                {featuredAction.timeline ? ` · ${featuredAction.timeline}` : ''}
+              </span>
+              <McIcon name="arrow-right" size={11} />
+            </div>
+            <div className="mc-signal-feature-title">{featuredAction.action}</div>
+            {featuredAction.impact && (
+              <p className="mc-signal-feature-body">{featuredAction.impact}</p>
+            )}
+          </button>
+        ) : (
+          <div className="mc-signal-feature mc-signal-feature-empty">
+            No recommended actions this cycle.
+          </div>
+        )}
+      </div>
+
+      <footer className="mc-signal-preview-foot">
+        <span className="mc-signal-preview-foot-text">
+          Pulse has the full picture — every insight, every recommended action,
+          today's daily briefings across Google Ads, Meta Ads, and Salesforce.
+        </span>
+        <button
+          type="button"
+          className="mc-signal-cta mc-signal-cta-block"
+          onClick={onOpenPulse}
+        >
+          Open Pulse · See everything
+          <McIcon name="chevron-right" size={12} />
+        </button>
+      </footer>
     </section>
   )
 }

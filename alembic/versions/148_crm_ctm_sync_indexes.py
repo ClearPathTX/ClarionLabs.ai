@@ -4,15 +4,15 @@
 - Composite index on (organization_id, status, created_at) for VOB queue queries
 - Add vob_record_id column to crm_lead_files for VOB-specific file attachments
 
-Revision ID: 143_crm_ctm_sync_indexes
-Revises: 142_crm_lead_insurance
+Revision ID: 148_crm_ctm_sync_indexes
+Revises: 147_crm_lead_insurance
 """
 
 from alembic import op
 import sqlalchemy as sa
 
-revision = '143_crm_ctm_sync_indexes'
-down_revision = '142_crm_lead_insurance'
+revision = '148_crm_ctm_sync_indexes'
+down_revision = '147_crm_lead_insurance'
 branch_labels = None
 depends_on = None
 

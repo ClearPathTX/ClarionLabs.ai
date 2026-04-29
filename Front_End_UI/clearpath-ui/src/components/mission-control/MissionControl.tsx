@@ -5,6 +5,7 @@ import { McHeader, type McHeaderTab } from './McHeader'
 import { McStatusStrip } from './McStatusStrip'
 import { McHeroV2 } from './McHeroV2'
 import { McPulseView } from './McPulseView'
+import { SynthReport } from '../../pages/SynthReport'
 import {
   McModulesGrid,
   type McCategorySection,
@@ -63,8 +64,8 @@ export interface MissionControlProps {
   /** Optional: override demo weather state (defaults to 'calm'). */
   weather?: Weather
   /** Optional: which view to mount at first paint. Default 'command'.
-   *  Set to 'pulse' when this is rendered for the /pulse route so the
-   *  URL-driven entrypoint lands on the Pulse tab. */
+   *  Set to 'pulse' / 'synth' when this is rendered for the /pulse or
+   *  /synth-report route so the URL-driven entrypoint lands on that tab. */
   initialView?: McHeaderTab
   /** Optional: extra content rendered AFTER the main page (e.g. SaaS overlays). */
   children?: React.ReactNode
@@ -111,9 +112,10 @@ export function MissionControl({
 }: MissionControlProps) {
   const navigate = useNavigate()
 
-  // Inline view state. Pulse is rendered as a sibling content block, NOT
-  // a separate page — keeps the dashboard chrome (header, status strip,
-  // footer) put while the body swaps between Command and Pulse.
+  // Inline view state. Pulse + SynthReport render as sibling content
+  // blocks inside the MC shell — the header/status strip/footer stay
+  // mounted while the body swaps. Keeps URL deep-links honest without
+  // remounting the dashboard chrome on every tab click.
   const [activeView, setActiveView] = useState<McHeaderTab>(initialView)
 
   // Weather attribute on body — the rest of the mode-dark/mode-light
@@ -230,25 +232,30 @@ export function MissionControl({
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  // Tab clicks. Command and Pulse are real views (state swap, no nav).
-  // Modules scrolls within the Command view. Team is a placeholder.
-  const handleTabClick = (tab: McHeaderTab) => {
-    if (tab === 'command' || tab === 'pulse') {
-      setActiveView(tab)
-      // Sync the URL so /pulse and /home stay correct as the user
-      // tabs around — keeps deep-links honest without unmounting MC.
-      const targetPath =
-        tab === 'pulse'
-          ? (analystPath.startsWith('/saas/') ? '/saas/pulse' : '/pulse')
-          : (analystPath.startsWith('/saas/') ? '/saas/dashboard' : '/home')
-      if (window.location.pathname !== targetPath) {
-        navigate(targetPath, { replace: true })
-      }
-      return
+  // Switch between Command / Pulse / SynthReport without unmounting MC.
+  // Path sync keeps the URL honest as the user tabs around so deep-links
+  // continue to work and the help widget allowlist matches.
+  const isSaaS = analystPath.startsWith('/saas/')
+  const PATH_FOR_VIEW: Record<'command' | 'pulse' | 'synth', string> = {
+    command: isSaaS ? '/saas/dashboard'    : '/home',
+    pulse:   isSaaS ? '/saas/pulse'        : '/pulse',
+    synth:   isSaaS ? '/saas/synth-report' : '/synth-report',
+  }
+
+  const switchView = (tab: 'command' | 'pulse' | 'synth') => {
+    setActiveView(tab)
+    const targetPath = PATH_FOR_VIEW[tab]
+    if (window.location.pathname !== targetPath) {
+      navigate(targetPath, { replace: true })
     }
-    if (tab === 'modules') {
-      const el = document.getElementById('mc-modules')
-      el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  // Tab clicks. Command / Pulse / SynthReport are real views (state swap,
+  // no nav). Team is a placeholder.
+  const handleTabClick = (tab: McHeaderTab) => {
+    if (tab === 'command' || tab === 'pulse' || tab === 'synth') {
+      switchView(tab)
+      return
     }
     // team — placeholder no-op.
   }
@@ -281,9 +288,13 @@ export function MissionControl({
         clientCount={1}
       />
 
-      <main className="mc-page">
+      <main
+        className={`mc-page${activeView === 'pulse' ? ' mc-page--wide' : ''}`}
+      >
         {activeView === 'pulse' ? (
           <McPulseView analystPath={analystPath} />
+        ) : activeView === 'synth' ? (
+          <SynthReport embedded />
         ) : (
           <>
             <McHeroV2
@@ -298,6 +309,8 @@ export function MissionControl({
               sobLoading={sobLoading}
               insights={insights}
               insightsLoading={insightsLoading}
+              onOpenPulse={() => switchView('pulse')}
+              onOpenSynth={() => switchView('synth')}
             />
             <McModulesGrid
               sections={sections}

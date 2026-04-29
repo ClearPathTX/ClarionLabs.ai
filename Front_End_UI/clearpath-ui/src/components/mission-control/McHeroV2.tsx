@@ -52,6 +52,13 @@ export interface McHeroV2Props {
    *  after this component mounts. */
   insights: AdsInsightsResponse | null
   insightsLoading: boolean
+  /** Switch the dashboard to the Pulse / Signal view. The signal preview
+   *  slab is a teaser — every CTA on it routes here. */
+  onOpenPulse: () => void
+  /** Switch the dashboard to the SynthReport tab. When provided, the
+   *  "Open SynthReport" CTA stays in-shell instead of navigating away
+   *  (avoids a re-mount of the MC chrome). */
+  onOpenSynth?: () => void
 }
 
 export function McHeroV2({
@@ -62,6 +69,8 @@ export function McHeroV2({
   sobLoading,
   insights,
   insightsLoading,
+  onOpenPulse,
+  onOpenSynth,
 }: McHeroV2Props) {
   const navigate = useNavigate()
 
@@ -82,6 +91,10 @@ export function McHeroV2({
   }
 
   const handleOpenSynth = () => {
+    if (onOpenSynth) {
+      onOpenSynth()
+      return
+    }
     navigate(synthReportPath)
   }
 
@@ -114,6 +127,7 @@ export function McHeroV2({
         loading={insightsLoading}
         onAsk={handleAsk}
         onOpenSynth={handleOpenSynth}
+        onOpenPulse={onOpenPulse}
       />
     </section>
   )

@@ -1,14 +1,14 @@
 """Add crm_lead_insurance table for lead insurance sub-records.
 
-Revision ID: 142_crm_lead_insurance
-Revises: 141_crm_workflow_rules
+Revision ID: 147_crm_lead_insurance
+Revises: 146_crm_workflow_rules
 """
 
 from alembic import op
 import sqlalchemy as sa
 
-revision = "142_crm_lead_insurance"
-down_revision = "141_crm_workflow_rules"
+revision = "147_crm_lead_insurance"
+down_revision = "146_crm_workflow_rules"
 branch_labels = None
 depends_on = None
 
