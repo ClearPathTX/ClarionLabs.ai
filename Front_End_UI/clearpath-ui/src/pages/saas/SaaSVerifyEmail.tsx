@@ -12,11 +12,35 @@ import { saasApi } from '../../services/saasApi'
  * — this is a one-off confirmation page, not part of a multi-
  * step flow. Minimal centered shell on var(--canvas). The mark
  * is shown on every state at 56px so the brand identity holds.
+ *
+ * When a SaaS session token is already present, we treat verify
+ * as inline confirmation and auto-redirect into /saas/dashboard
+ * after REDIRECT_DELAY_MS instead of asking the user to click
+ * through to sign-in.
  * ============================================================ */
+
+const REDIRECT_DELAY_MS = 1500
+
+const friendlyErrorCopy = (raw: string): string => {
+  // Backend returns "Invalid or expired verification token" for the truly-invalid
+  // case and "Verification token has expired..." for the actually-expired case.
+  // Both contain "expired", so check for "invalid" first to distinguish them.
+  const lowered = (raw ?? '').toLowerCase()
+  if (lowered.includes('invalid')) {
+    return 'This verification link is invalid. It may have already been used or copied incorrectly.'
+  }
+  if (lowered.includes('expired')) {
+    return 'This verification link has expired. Request a new one from the login page.'
+  }
+  return raw || 'Verification failed. The link may have expired.'
+}
+
 export const SaaSVerifyEmail = () => {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const token = searchParams.get('token')
+  const hasSession =
+    typeof window !== 'undefined' && !!window.localStorage.getItem('saas_token')
 
   const [status, setStatus] = useState<'verifying' | 'success' | 'error'>('verifying')
   const [message, setMessage] = useState('')
@@ -44,17 +68,33 @@ export const SaaSVerifyEmail = () => {
       return
     }
 
+    let redirectTimer: ReturnType<typeof setTimeout> | undefined
+    let cancelled = false
+
     saasApi
       .verifyEmail(token)
       .then((result) => {
+        if (cancelled) return
         setStatus('success')
         setMessage(result.message || 'Your email has been verified!')
+        if (hasSession) {
+          redirectTimer = setTimeout(
+            () => navigate('/saas/dashboard'),
+            REDIRECT_DELAY_MS,
+          )
+        }
       })
       .catch((err) => {
+        if (cancelled) return
         setStatus('error')
-        setMessage(err.message || 'Verification failed. The link may have expired.')
+        setMessage(friendlyErrorCopy(err?.message ?? ''))
       })
-  }, [token])
+
+    return () => {
+      cancelled = true
+      if (redirectTimer) clearTimeout(redirectTimer)
+    }
+  }, [token, hasSession, navigate])
 
   return (
     <div
@@ -122,19 +162,21 @@ export const SaaSVerifyEmail = () => {
                 lineHeight: 1.55,
               }}
             >
-              {message}
+              {hasSession ? 'Taking you to your dashboard...' : message}
             </p>
-            <div style={{ width: '100%', marginTop: 6 }}>
-              <Btn
-                kind="primary"
-                full
-                accent={ROLE.primaryCta}
-                iconRight="arrow-right"
-                onClick={() => navigate('/login')}
-              >
-                Continue to sign-in
-              </Btn>
-            </div>
+            {!hasSession && (
+              <div style={{ width: '100%', marginTop: 6 }}>
+                <Btn
+                  kind="primary"
+                  full
+                  accent={ROLE.primaryCta}
+                  iconRight="arrow-right"
+                  onClick={() => navigate('/login')}
+                >
+                  Continue to sign-in
+                </Btn>
+              </div>
+            )}
           </>
         )}
 

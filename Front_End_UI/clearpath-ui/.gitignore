@@ -33,3 +33,9 @@ test-results
 test-results/
 playwright-report/
 blob-report/
+
+# OS-specific Playwright visual-regression snapshots — only the Linux baselines
+# committed by CI are authoritative; ignore Windows/macOS variants generated
+# locally to prevent noise in `git status`.
+e2e/tests/visual/**/*-win32.png
+e2e/tests/visual/**/*-darwin.png
