@@ -1555,13 +1555,12 @@ async def submit_lead_decision(
     # ==========================================================================
     salesforce_synced = False
     # Per-field sync results are returned in the response so the frontend
-    # can surface partial failures (most importantly: notes too long).
+    # can surface partial failures.
     # Default state: every field skipped — overwritten as we sync.
     sync_results: dict = {
         "keep_in_dialer": "skipped",
         "status": "skipped",
         "disposition": "skipped",
-        "notes": "skipped",
         "task": "skipped",
         "owner": "skipped",
     }
@@ -1644,24 +1643,6 @@ async def submit_lead_decision(
                             sync_tasks.append("disposition")
                             logger.info(f"Updated Salesforce Lead {sf_lead_id} disposition to: {request.salesforce_disposition}")
 
-                    if request.call_notes:
-                        notes_result = await salesforce_service.append_to_lead_description(
-                            sf_lead_id, request.call_notes, access_token, instance_url
-                        )
-                        if notes_result.get("success"):
-                            sync_results["notes"] = "ok"
-                            sync_tasks.append("notes")
-                            logger.info(f"Appended call notes to Salesforce Lead {sf_lead_id}")
-                        else:
-                            sync_results["notes"] = "failed"
-                        # Always carry detail so the frontend can render
-                        # truncation warnings even on success.
-                        notes_detail = {
-                            "truncated": bool(notes_result.get("truncated")),
-                            "chars_dropped": int(notes_result.get("chars_dropped") or 0),
-                            "error": notes_result.get("error"),
-                        }
-
                     if request.call_log_notes:
                         success = await salesforce_service.create_task_with_notes(
                             sf_lead_id, request.call_log_notes, access_token, instance_url
@@ -1671,17 +1652,11 @@ async def submit_lead_decision(
                             sync_tasks.append("task")
                             logger.info(f"Created Salesforce Task for Lead {sf_lead_id}")
 
-                    # Reassign Lead.OwnerId to the rep when they substantively
-                    # engaged with the lead — submitting a status, disposition,
-                    # call note, or activity log note. A bare keep-in-dialer
-                    # decision with no other fields doesn't change ownership.
-                    rep_engaged = bool(
-                        request.salesforce_status
-                        or request.salesforce_disposition
-                        or request.call_notes
-                        or request.call_log_notes
-                    )
-                    if rep_engaged:
+                    # Reassign Lead.OwnerId only when the rep explicitly opted
+                    # in via the modal checkbox. Previously we inferred intent
+                    # from whether they filled any field; that surprised reps
+                    # who just wanted to log a status without taking ownership.
+                    if request.assign_owner:
                         rep_email = (current_user.email or "").strip()
                         sf_user_id = await salesforce_service.resolve_sf_user_id_by_email(
                             rep_email, access_token, instance_url
@@ -1734,8 +1709,8 @@ async def submit_lead_decision(
         # Per-field results: each is "ok", "failed", or "skipped" (field
         # wasn't requested or no SF lead found / SF not configured).
         "sync_results": sync_results,
-        # Detail about the call-note write — the rep needs to see if their
-        # note was truncated to fit the 255-char Salesforce field.
+        # Reserved for future per-field detail (kept in the response shape
+        # for backward compatibility with frontends that still read it).
         "notes_detail": notes_detail,
     }
 
