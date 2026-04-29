@@ -9,6 +9,7 @@
 @import "./styles/auth.css";
 @import "./styles/mission-control.css";
 @import "./styles/clarion-widget.css";
+@import "./styles/clarion-profile.css";
 
 @plugin "@tailwindcss/typography";
 @plugin "daisyui" {

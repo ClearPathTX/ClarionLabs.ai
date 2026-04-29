@@ -5,10 +5,7 @@ import { Button } from '../components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
-import { ProfileButton } from '../components/ProfileButton'
-import { BackButton } from '../components/navigation/BackButton'
-import { HomeLogo } from '../components/navigation/HomeLogo'
-import { ModuleHeader } from '../components/navigation/ModuleHeader'
+import { GlobalNav } from '../components/navigation/GlobalNav'
 import { crmApi } from '../services/crmApi'
 import { formatNumber } from '../lib/utils'
 import type { LeadDetail as LeadDetailType, CallRecord, LeadListItem, LeadUpdateRequest } from '../services/crmApi'
@@ -527,14 +524,15 @@ export const LeadDetail = () => {
   return (
     <div className="min-h-screen bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900">
       {/* Header */}
-      <header className="bg-navy-900/80 border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-40 backdrop-blur-xl">
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <BackButton fallback={crmBase} />
-            <HomeLogo />
-            <ModuleHeader title="Lead Details" subtitle={lead.lead_id} size="sm" showIcon={false} />
-            {/* Status Badge */}
-            <span className={`ml-4 px-3 py-1 text-xs font-bold rounded-full border ${
+      <GlobalNav
+        module={{ title: 'CRM', path: crmBase }}
+        trailing={[
+          { label: 'Leads', path: `${crmBase}/leads` },
+          { label: lead.lead_id ?? 'Lead' },
+        ]}
+        actions={
+          <>
+            <span className={`px-3 py-1 text-xs font-bold rounded-full border ${
               lead.admitted
                 ? 'bg-green-500/20 text-green-400 border-green-500/30'
                 : lead.vob_verified
@@ -545,9 +543,6 @@ export const LeadDetail = () => {
             }`}>
               {lead.admitted ? 'ADMITTED' : lead.vob_verified ? 'VOB VERIFIED' : (lead.status || 'NEW').toUpperCase()}
             </span>
-          </div>
-
-          <div className="flex items-center gap-2">
             <button
               onClick={() => navigate(`${crmBase}/leads`)}
               className="flex items-center gap-2 px-3 py-2 bg-navy-700/50 hover:bg-navy-600/50 text-gray-300 rounded-lg transition-colors border border-navy-600/50"
@@ -555,10 +550,9 @@ export const LeadDetail = () => {
               <List className="w-4 h-4" />
               <span className="text-sm font-medium">Back to Leads</span>
             </button>
-            <ProfileButton />
-          </div>
-        </div>
-      </header>
+          </>
+        }
+      />
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-6 py-6">

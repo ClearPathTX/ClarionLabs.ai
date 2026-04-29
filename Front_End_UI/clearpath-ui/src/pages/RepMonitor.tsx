@@ -8,9 +8,7 @@ import {
   Clock,
   RefreshCw,
 } from 'lucide-react'
-import { BackButton } from '../components/navigation/BackButton'
-import { HomeLogo } from '../components/navigation/HomeLogo'
-import { ModuleHeader } from '../components/navigation/ModuleHeader'
+import { GlobalNav } from '../components/navigation/GlobalNav'
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip } from 'recharts'
 import { getAllRepsStatus } from '../services/dialerAdminApi'
 import type { AdminDashboardResponse, RepSessionStatus } from '../services/dialerAdminApi'
@@ -427,47 +425,38 @@ export const RepMonitor = () => {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-navy-900 via-navy-800 to-black text-white">
-      {/* Header */}
-      <div className="border-b border-navy-600/30">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-3 min-w-0">
-              <BackButton />
-              <HomeLogo />
-              <ModuleHeader title="Rep Monitor" />
+      <GlobalNav
+        actions={
+          <>
+            {/* Last Updated */}
+            <div className="flex items-center gap-2 text-sm text-gray-400">
+              <Clock className="w-4 h-4" />
+              <span>Updated: {lastUpdated.toLocaleTimeString()}</span>
             </div>
 
-            <div className="flex items-center gap-4">
-              {/* Last Updated */}
-              <div className="flex items-center gap-2 text-sm text-gray-400">
-                <Clock className="w-4 h-4" />
-                <span>Updated: {lastUpdated.toLocaleTimeString()}</span>
-              </div>
+            {/* Auto-refresh Toggle */}
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoRefresh}
+                onChange={(e) => setAutoRefresh(e.target.checked)}
+                className="w-4 h-4 rounded border-gray-600 bg-navy-700"
+              />
+              <span className="text-sm text-gray-300">Auto-refresh</span>
+            </label>
 
-              {/* Auto-refresh Toggle */}
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={autoRefresh}
-                  onChange={(e) => setAutoRefresh(e.target.checked)}
-                  className="w-4 h-4 rounded border-gray-600 bg-navy-700"
-                />
-                <span className="text-sm text-gray-300">Auto-refresh</span>
-              </label>
-
-              {/* Manual Refresh Button */}
-              <button
-                onClick={fetchData}
-                disabled={loading}
-                className="p-2 hover:bg-navy-700/50 rounded-lg transition-colors disabled:opacity-50"
-                title="Refresh data"
-              >
-                <RefreshCw className={`w-5 h-5 ${loading ? 'animate-spin' : ''}`} />
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
+            {/* Manual Refresh Button */}
+            <button
+              onClick={fetchData}
+              disabled={loading}
+              className="p-2 hover:bg-navy-700/50 rounded-lg transition-colors disabled:opacity-50"
+              title="Refresh data"
+            >
+              <RefreshCw className={`w-5 h-5 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+          </>
+        }
+      />
 
       {/* Error Message */}
       {error && (

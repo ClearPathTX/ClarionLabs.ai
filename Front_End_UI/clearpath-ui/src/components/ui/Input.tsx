@@ -20,7 +20,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
             htmlFor={id}
             className={cn(
               'block text-sm font-medium mb-2',
-              isClarion ? 'text-clarion-ink' : 'text-gray-300'
+              isClarion ? 'text-clarion-ink' : 'text-(--ink-soft)'
             )}
           >
             {label}
@@ -39,11 +39,16 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
                   error && 'border-clarion-rose focus:shadow-[0_0_0_4px_var(--accent-2-soft)]'
                 )
               : cn(
-                  'w-full px-4 py-2.5 border rounded-brand transition-base focus-ring',
-                  'bg-background text-white placeholder:text-gray-500',
+                  // Default variant — theme-aware via Clarion tokens. Light
+                  // mode lands on a near-white card surface; dark mode lands
+                  // on a navy surface. Same token names, opposite resolved
+                  // values via the .mode-light / .mode-dark cascade.
+                  'w-full px-4 py-2.5 border rounded-xl transition-all duration-150',
+                  'bg-(--surface-2) text-(--ink) placeholder:text-(--ink-mute)',
+                  'disabled:opacity-60 disabled:cursor-not-allowed',
                   error
-                    ? 'border-red-500 focus:border-red-400'
-                    : 'border-navy-500/50 focus:border-primary-500 hover:border-navy-400'
+                    ? 'border-(--crit-line) focus:border-(--crit) focus:outline-none focus:shadow-[0_0_0_3px_var(--crit-soft)]'
+                    : 'border-(--hairline) hover:border-(--hairline-2) focus:border-(--accent) focus:outline-none focus:shadow-[0_0_0_3px_var(--accent-soft)]'
                 ),
             className
           )}
@@ -51,12 +56,12 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
           {...props}
         />
         {error && (
-          <p className="mt-1.5 text-sm text-red-400" role="alert">
+          <p className="mt-1.5 text-sm text-(--crit)" role="alert">
             {error}
           </p>
         )}
         {helperText && !error && (
-          <p className="mt-1.5 text-sm text-gray-400">
+          <p className="mt-1.5 text-sm text-(--ink-mute)">
             {helperText}
           </p>
         )}

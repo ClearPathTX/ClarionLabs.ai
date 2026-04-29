@@ -51,14 +51,14 @@ export const DataExportButton = ({ authMode }: DataExportButtonProps) => {
   }
 
   return (
-    <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+    <div className="rounded-3xl p-6 bg-(--surface) border border-(--hairline)">
       <div className="flex items-center gap-3 mb-3">
-        <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center shadow-lg shadow-emerald-500/20">
-          <Download className="w-5 h-5 text-white" />
+        <div className="w-10 h-10 rounded-2xl flex items-center justify-center bg-(--ok-soft) border border-(--ok-line)">
+          <Download className="w-5 h-5 text-(--ok)" />
         </div>
-        <h3 className="text-lg font-semibold text-white">Your data</h3>
+        <h3 className="text-lg font-semibold text-(--ink)">Your data</h3>
       </div>
-      <p className="text-sm text-gray-400 mb-4">
+      <p className="text-sm text-(--ink-mute) mb-4">
         Download a copy of your account data — profile, conversations, notifications, alerts,
         tasks, and audit log summary — in JSON format (GDPR Article 15 / CCPA right to know).
       </p>
@@ -81,7 +81,7 @@ export const DataExportButton = ({ authMode }: DataExportButtonProps) => {
         )}
       </Button>
       {error && (
-        <p className="text-xs text-red-400 mt-3" role="alert">
+        <p className="text-xs text-(--crit) mt-3" role="alert">
           {error}
         </p>
       )}

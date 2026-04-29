@@ -2,10 +2,7 @@ import { useState, useEffect } from 'react'
 import { FileText, Sparkles, Download, Copy, Check, AlertCircle, Loader2, Upload, Save, FolderOpen, Globe } from 'lucide-react'
 import DOMPurify from 'dompurify'
 import { Button } from '../components/ui/Button'
-import { ProfileButton } from '../components/ProfileButton'
-import { BackButton } from '../components/navigation/BackButton'
-import { HomeLogo } from '../components/navigation/HomeLogo'
-import { ModuleHeader } from '../components/navigation/ModuleHeader'
+import { GlobalNav } from '../components/navigation/GlobalNav'
 import { API_URL } from '../config'
 
 interface CSVAnalysis {
@@ -467,23 +464,7 @@ ${generatedBlog}
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900">
-      {/* Header */}
-      <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-50 relative shadow-lg shadow-cyan-500/5">
-        <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/30 to-transparent"></div>
-
-        <div className="max-w-7xl mx-auto">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3 min-w-0">
-              <BackButton />
-              <HomeLogo />
-              <ModuleHeader title="Blog Writer" subtitle="AI-Powered Content Generation" />
-            </div>
-            <ProfileButton />
-          </div>
-        </div>
-
-        <div className="absolute bottom-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/20 to-transparent"></div>
-      </header>
+      <GlobalNav />
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-6 py-6">

@@ -32,6 +32,7 @@ from sqlalchemy import text
 
 from app.core.config import settings
 from app.db.session import get_org_scoped_session, get_unscoped_session
+from app.llm.prompts import CLARION_PERSONA_PREAMBLE
 from app.workers.celery_app import celery_app
 
 
@@ -53,9 +54,7 @@ _MODULE_PATHS: dict[str, str] = {
 
 # Each module gets its own short prompt focused on what an operator
 # would care about for that surface. Same JSON output schema.
-_BRIEF_SYSTEM_PROMPT = """You are Clarion, an AI analyst for behavioral-health marketing teams.
-
-Your job: review a single organization's last 7 days of {module_label} data
+_BRIEF_SYSTEM_PROMPT = CLARION_PERSONA_PREAMBLE + """Your job: review a single organization's last 7 days of {module_label} data
 and surface ONE key finding the operator should know about tomorrow morning.
 
 Reply with ONE JSON object, nothing else. No markdown, no preamble. Schema:

@@ -34,10 +34,7 @@ import {
   RotateCcw,
   ExternalLink,
 } from 'lucide-react'
-import { SaaSProfileButton } from '../../components/saas/SaaSProfileButton'
-import { BackButton } from '../../components/navigation/BackButton'
-import { HomeLogo } from '../../components/navigation/HomeLogo'
-import { ModuleHeader } from '../../components/navigation/ModuleHeader'
+import { GlobalNav } from '../../components/navigation/GlobalNav'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -595,32 +592,22 @@ export const SaaSSyncDashboard = () => {
       {/* ================================================================= */}
       {/* Section 1: Sticky Header                                          */}
       {/* ================================================================= */}
-      <div className="border-b border-navy-700 bg-surface/50 backdrop-blur-sm sticky top-0 z-10">
-        <div className="max-w-6xl mx-auto px-6 py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3 min-w-0">
-              <BackButton />
-              <HomeLogo />
-              <ModuleHeader title="Data Sync" subtitle="Monitor sync health & manage jobs" />
-            </div>
-            <div className="flex items-center gap-3">
-              <Button
-                variant="tertiary"
-                size="sm"
-                onClick={handleRefresh}
-                disabled={refreshing}
-                className="flex items-center gap-2"
-              >
-                <RefreshCw
-                  className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`}
-                />
-                Refresh
-              </Button>
-              <SaaSProfileButton />
-            </div>
-          </div>
-        </div>
-      </div>
+      <GlobalNav
+        actions={
+          <Button
+            variant="tertiary"
+            size="sm"
+            onClick={handleRefresh}
+            disabled={refreshing}
+            className="flex items-center gap-2"
+          >
+            <RefreshCw
+              className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`}
+            />
+            Refresh
+          </Button>
+        }
+      />
 
       {/* Content */}
       <div className="max-w-6xl mx-auto px-6 py-8 space-y-8">

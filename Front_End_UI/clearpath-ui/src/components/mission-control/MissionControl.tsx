@@ -250,14 +250,10 @@ export function MissionControl({
     }
   }
 
-  // Tab clicks. Command / Pulse / SynthReport are real views (state swap,
-  // no nav). Team is a placeholder.
+  // Tab clicks. Command / Pulse / SynthReport are real views — state swap,
+  // no nav. URL syncs through switchView so deep-links stay honest.
   const handleTabClick = (tab: McHeaderTab) => {
-    if (tab === 'command' || tab === 'pulse' || tab === 'synth') {
-      switchView(tab)
-      return
-    }
-    // team — placeholder no-op.
+    switchView(tab)
   }
 
   // Module card click → navigate.
@@ -300,17 +296,11 @@ export function MissionControl({
             <McHeroV2
               userFirstName={userFirstName}
               analystPath={analystPath}
-              // SaaS users land at /saas/* paths; mirror the analyst's prefix
-              // for the SynthReport CTA so the deep-link stays in-tenant.
-              synthReportPath={
-                analystPath.startsWith('/saas/') ? '/saas/synth-report' : '/synth-report'
-              }
               sob={sob}
               sobLoading={sobLoading}
               insights={insights}
               insightsLoading={insightsLoading}
               onOpenPulse={() => switchView('pulse')}
-              onOpenSynth={() => switchView('synth')}
             />
             <McModulesGrid
               sections={sections}

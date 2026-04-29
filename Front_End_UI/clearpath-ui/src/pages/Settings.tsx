@@ -1,15 +1,12 @@
 import { useState, useEffect } from 'react'
-import { User, Lock, Bell, Database, Save, AlertCircle, Mail, Plus, Trash2, Check, X, TrendingUp, Building2, Shield, DollarSign, Calendar, Edit2, Coins, Zap, BarChart3, Clock, Settings as SettingsIcon, ArrowRightLeft, Play, Power, RefreshCw, UserCog, Webhook } from 'lucide-react'
+import { User, Lock, Bell, Database, Save, AlertCircle, Mail, Plus, Trash2, Check, X, TrendingUp, Building2, Shield, DollarSign, Calendar, Edit2, Coins, Zap, BarChart3, Clock, ArrowRightLeft, Play, Power, RefreshCw, UserCog, Webhook } from 'lucide-react'
 import { MetaFormsSettings } from './MetaFormsSettings'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 // Card components removed - using styled divs for new UI
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
-import { ProfileButton } from '../components/ProfileButton'
-import { BackButton } from '../components/navigation/BackButton'
-import { HomeLogo } from '../components/navigation/HomeLogo'
-import { ModuleHeader } from '../components/navigation/ModuleHeader'
+import { GlobalNav } from '../components/navigation/GlobalNav'
 import { authApi } from '../services/authApi'
 import { PasswordStrengthMeter } from '../components/ui/PasswordStrengthMeter'
 import { validatePassword } from '../lib/passwordValidation'
@@ -727,37 +724,21 @@ export const Settings = () => {
   ]
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900">
-      {/* Header */}
-      <header className="bg-navy-900/80 border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-40 backdrop-blur-xl">
-        <div className="max-w-6xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-3 min-w-0">
-            <BackButton />
-            <HomeLogo size="sm" />
-            <ModuleHeader
-              title="Settings"
-              subtitle="Manage your account & preferences"
-              size="sm"
-              icon={SettingsIcon}
-            />
-          </div>
-
-          <ProfileButton />
-        </div>
-      </header>
+    <div className="min-h-screen bg-(--canvas)">
+      <GlobalNav />
 
       {/* Main Content */}
       <main className="max-w-6xl mx-auto px-6 py-6">
         {/* Success/Error Messages */}
         {successMessage && (
-          <div className="mb-4 p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-emerald-400 flex items-center gap-2 text-sm">
+          <div className="mb-4 p-3 bg-(--ok-soft) border border-(--ok-line) rounded-xl text-(--ok) flex items-center gap-2 text-sm">
             <Check className="w-4 h-4" />
             {successMessage}
           </div>
         )}
 
         {errorMessage && (
-          <div className="mb-4 p-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-400 flex items-center gap-2 text-sm">
+          <div className="mb-4 p-3 bg-(--crit-soft) border border-(--crit-line) rounded-xl text-(--crit) flex items-center gap-2 text-sm">
             <AlertCircle className="w-4 h-4" />
             {errorMessage}
           </div>
@@ -779,8 +760,8 @@ export const Settings = () => {
                       }}
                       className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl transition-all ${
                         activeTab === tab.id
-                          ? 'bg-gradient-to-r from-cyan-500/20 to-blue-500/10 text-cyan-400'
-                          : 'text-gray-400 hover:text-white hover:bg-white/5'
+                          ? 'bg-(--accent-soft) text-(--accent)'
+                          : 'text-(--ink-mute) hover:text-(--ink) hover:bg-(--ink)/5'
                       }`}
                     >
                       <Icon className="w-5 h-5" />
@@ -800,12 +781,12 @@ export const Settings = () => {
                 {isEmailVerified === false && (
                   <EmailVerificationBanner email={email} isVerified={isEmailVerified} />
                 )}
-                <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+                <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
                   <div className="flex items-center gap-3 mb-5">
-                    <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20">
-                      <User className="w-5 h-5 text-white" />
+                    <div className="w-10 h-10 rounded-2xl bg-(--accent) flex items-center justify-center shadow-(--shadow-md)">
+                      <User className="w-5 h-5 text-(--ink)" />
                     </div>
-                    <h3 className="text-lg font-semibold text-white">Profile Information</h3>
+                    <h3 className="text-lg font-semibold text-(--ink)">Profile Information</h3>
                   </div>
                   <div className="space-y-4">
                     <Input
@@ -822,7 +803,7 @@ export const Settings = () => {
                       placeholder="your@email.com"
                       disabled
                     />
-                    <p className="text-xs text-gray-500">
+                    <p className="text-xs text-(--ink-mute)">
                       Email changes require contacting support
                     </p>
                     <TimezoneSelect
@@ -843,12 +824,12 @@ export const Settings = () => {
 
                 <DataExportButton authMode="internal" />
 
-                <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+                <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
                   <div className="flex items-center gap-3 mb-5">
-                    <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center shadow-lg shadow-amber-500/20">
-                      <Lock className="w-5 h-5 text-white" />
+                    <div className="w-10 h-10 rounded-2xl bg-(--warn) flex items-center justify-center shadow-(--shadow-md)">
+                      <Lock className="w-5 h-5 text-(--ink)" />
                     </div>
-                    <h3 className="text-lg font-semibold text-white">Change Password</h3>
+                    <h3 className="text-lg font-semibold text-(--ink)">Change Password</h3>
                   </div>
                   <div className="space-y-4">
                     <Input
@@ -890,14 +871,14 @@ export const Settings = () => {
             {/* Facility Settings (for B.E.N. Insurance Eligibility) */}
             {activeTab === 'facility' && (
               <>
-                <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+                <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
                   <div className="flex items-center gap-3 mb-6">
-                    <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-purple-500 to-pink-600 flex items-center justify-center shadow-lg shadow-purple-500/20">
-                      <Building2 className="w-6 h-6 text-white" />
+                    <div className="w-12 h-12 rounded-2xl bg-(--accent-2) flex items-center justify-center shadow-(--shadow-md)">
+                      <Building2 className="w-6 h-6 text-(--ink)" />
                     </div>
                     <div>
-                      <h3 className="text-lg font-semibold text-white">Facility Configuration</h3>
-                      <p className="text-sm text-gray-400">
+                      <h3 className="text-lg font-semibold text-(--ink)">Facility Configuration</h3>
+                      <p className="text-sm text-(--ink-mute)">
                         Configure your facility's information for insurance eligibility checks (B.E.N.)
                       </p>
                     </div>
@@ -905,31 +886,31 @@ export const Settings = () => {
                   <div className="space-y-6">
                     {/* Status Banner */}
                     {facilitySettings.is_configured ? (
-                      <div className="p-4 bg-emerald-500/10 rounded-2xl flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-xl bg-emerald-500/20 flex items-center justify-center">
-                          <Shield className="w-5 h-5 text-emerald-400" />
+                      <div className="p-4 bg-(--ok-soft) rounded-2xl flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-(--ok-soft) flex items-center justify-center">
+                          <Shield className="w-5 h-5 text-(--ok)" />
                         </div>
                         <div>
-                          <p className="text-emerald-400 font-medium">Facility Configured</p>
-                          <p className="text-sm text-gray-400">Your facility information is set up for insurance eligibility checks.</p>
+                          <p className="text-(--ok) font-medium">Facility Configured</p>
+                          <p className="text-sm text-(--ink-mute)">Your facility information is set up for insurance eligibility checks.</p>
                         </div>
                       </div>
                     ) : (
-                      <div className="p-4 bg-amber-500/10 rounded-2xl flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-xl bg-amber-500/20 flex items-center justify-center">
-                          <AlertCircle className="w-5 h-5 text-amber-400" />
+                      <div className="p-4 bg-(--warn-soft) rounded-2xl flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-(--warn-soft) flex items-center justify-center">
+                          <AlertCircle className="w-5 h-5 text-(--warn)" />
                         </div>
                         <div>
-                          <p className="text-amber-400 font-medium">Configuration Required</p>
-                          <p className="text-sm text-gray-400">Enter your facility's NPI and details to enable accurate insurance eligibility checks.</p>
+                          <p className="text-(--warn) font-medium">Configuration Required</p>
+                          <p className="text-sm text-(--ink-mute)">Enter your facility's NPI and details to enable accurate insurance eligibility checks.</p>
                         </div>
                       </div>
                     )}
 
                     {/* NPI Field */}
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-2">
-                        National Provider Identifier (NPI) <span className="text-red-400">*</span>
+                      <label className="block text-sm font-medium text-(--ink-soft) mb-2">
+                        National Provider Identifier (NPI) <span className="text-(--crit)">*</span>
                       </label>
                       <Input
                         value={facilitySettings.facility_npi || ''}
@@ -940,9 +921,9 @@ export const Settings = () => {
                         placeholder="10-digit NPI (e.g., 1234567890)"
                         maxLength={10}
                       />
-                      <p className="text-xs text-gray-400 mt-1">
+                      <p className="text-xs text-(--ink-mute) mt-1">
                         Your facility's 10-digit NPI number. Find it at{' '}
-                        <a href="https://npiregistry.cms.hhs.gov/" target="_blank" rel="noopener noreferrer" className="text-primary-400 hover:underline">
+                        <a href="https://npiregistry.cms.hhs.gov/" target="_blank" rel="noopener noreferrer" className="text-(--accent) hover:underline">
                           NPI Registry
                         </a>
                       </p>
@@ -961,7 +942,7 @@ export const Settings = () => {
 
                     {/* Taxonomy Code */}
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-2">
+                      <label className="block text-sm font-medium text-(--ink-soft) mb-2">
                         Provider Taxonomy Code
                       </label>
                       <Input
@@ -972,14 +953,14 @@ export const Settings = () => {
                         })}
                         placeholder="e.g., 261QR0405X (Residential Substance Abuse)"
                       />
-                      <p className="text-xs text-gray-400 mt-1">
+                      <p className="text-xs text-(--ink-mute) mt-1">
                         Common codes: 261QR0405X (Residential Substance Abuse), 324500000X (Substance Abuse Rehab)
                       </p>
                     </div>
 
                     {/* Facility Address */}
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-2">
+                      <label className="block text-sm font-medium text-(--ink-soft) mb-2">
                         Facility Address
                       </label>
                       <textarea
@@ -990,7 +971,7 @@ export const Settings = () => {
                         })}
                         placeholder="123 Main Street&#10;Suite 100&#10;City, State 12345"
                         rows={3}
-                        className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring resize-none"
+                        className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring resize-none"
                       />
                     </div>
 
@@ -1017,18 +998,18 @@ export const Settings = () => {
                     </div>
 
                     {/* Services Offered */}
-                    <div className="pt-4 border-t border-navy-500/30">
-                      <label className="block text-sm font-medium text-gray-300 mb-3">
+                    <div className="pt-4 border-t border-(--hairline)">
+                      <label className="block text-sm font-medium text-(--ink-soft) mb-3">
                         Services Offered
                       </label>
-                      <p className="text-xs text-gray-400 mb-4">
+                      <p className="text-xs text-(--ink-mute) mb-4">
                         Select the services your facility provides. B.E.N. will only check coverage for these services.
                       </p>
 
                       {/* Group by category */}
                       {['Residential', 'Inpatient', 'Outpatient', 'PHP/IOP', 'General'].map(category => (
                         <div key={category} className="mb-4">
-                          <p className="text-xs font-medium text-gray-500 uppercase tracking-wider mb-2">{category}</p>
+                          <p className="text-xs font-medium text-(--ink-mute) uppercase tracking-wider mb-2">{category}</p>
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                             {SERVICE_OPTIONS.filter(s => s.category === category).map(service => {
                               const isSelected = facilitySettings.facility_service_codes?.includes(service.code) || false
@@ -1037,8 +1018,8 @@ export const Settings = () => {
                                   key={service.code}
                                   className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-all ${
                                     isSelected
-                                      ? 'bg-primary-500/10 border-primary-500/50 text-white'
-                                      : 'bg-navy-800/50 border-navy-500/30 text-gray-400 hover:border-navy-400/50'
+                                      ? 'bg-(--accent-soft) border-(--accent-line) text-(--ink)'
+                                      : 'bg-(--surface-2) border-(--hairline) text-(--ink-mute) hover:border-(--hairline-2)'
                                   }`}
                                 >
                                   <input
@@ -1058,11 +1039,11 @@ export const Settings = () => {
                                         })
                                       }
                                     }}
-                                    className="w-4 h-4 rounded border-gray-500 bg-navy-700 text-primary-500 focus:ring-primary-500 focus:ring-offset-0"
+                                    className="w-4 h-4 rounded border-(--hairline-2) bg-(--surface-3) text-(--accent) focus:ring-(--accent) focus:ring-offset-0"
                                   />
                                   <div className="flex-1">
                                     <span className="text-sm">{service.label}</span>
-                                    <span className="text-xs text-gray-500 ml-2">({service.code})</span>
+                                    <span className="text-xs text-(--ink-mute) ml-2">({service.code})</span>
                                   </div>
                                 </label>
                               )
@@ -1072,7 +1053,7 @@ export const Settings = () => {
                       ))}
 
                       {/* Selected count */}
-                      <p className="text-xs text-gray-400 mt-2">
+                      <p className="text-xs text-(--ink-mute) mt-2">
                         {facilitySettings.facility_service_codes?.length || 0} service(s) selected
                       </p>
                     </div>
@@ -1089,15 +1070,15 @@ export const Settings = () => {
                 </div>
 
                 {/* Service Rates Card */}
-                <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+                <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
                   <div className="flex items-center justify-between mb-6">
                     <div className="flex items-center gap-3">
-                      <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-500 to-green-600 flex items-center justify-center shadow-lg shadow-emerald-500/20">
-                        <DollarSign className="w-6 h-6 text-white" />
+                      <div className="w-12 h-12 rounded-2xl bg-(--ok) flex items-center justify-center shadow-(--shadow-md)">
+                        <DollarSign className="w-6 h-6 text-(--ink)" />
                       </div>
                       <div>
-                        <h3 className="text-lg font-semibold text-white">Service Rates</h3>
-                        <p className="text-sm text-gray-400">
+                        <h3 className="text-lg font-semibold text-(--ink)">Service Rates</h3>
+                        <p className="text-sm text-(--ink-mute)">
                           Set your daily rates to calculate patient cost estimates
                         </p>
                       </div>
@@ -1115,12 +1096,12 @@ export const Settings = () => {
                     </div>
                   <div className="mt-5">
                     {isServiceRatesLoading ? (
-                      <div className="text-center py-8 text-gray-400">
-                        <div className="animate-spin w-8 h-8 border-2 border-primary-500 border-t-transparent rounded-full mx-auto mb-3"></div>
+                      <div className="text-center py-8 text-(--ink-mute)">
+                        <div className="animate-spin w-8 h-8 border-2 border-(--accent) border-t-transparent rounded-full mx-auto mb-3"></div>
                         <p>Loading service rates...</p>
                       </div>
                     ) : serviceRates.length === 0 ? (
-                      <div className="text-center py-8 text-gray-400">
+                      <div className="text-center py-8 text-(--ink-mute)">
                         <DollarSign className="w-12 h-12 mx-auto mb-3 opacity-50" />
                         <p>No service rates configured</p>
                         <p className="text-sm mt-1">Click "Add Default Services" to get started with common rehab services</p>
@@ -1132,59 +1113,59 @@ export const Settings = () => {
                             key={service.id}
                             className={`p-4 rounded-lg border transition-all ${
                               service.is_active
-                                ? 'bg-navy-800/50 border-navy-500/30'
-                                : 'bg-navy-800/30 border-navy-500/20 opacity-60'
+                                ? 'bg-(--surface-2) border-(--hairline)'
+                                : 'bg-(--surface-2) border-(--hairline) opacity-60'
                             }`}
                           >
                             <div className="flex items-center justify-between">
                               <div className="flex-1">
                                 <div className="flex items-center gap-2 mb-1">
-                                  <span className="font-medium text-white">{service.service_name}</span>
-                                  <span className="px-2 py-0.5 text-xs bg-primary-500/20 text-primary-400 rounded">
+                                  <span className="font-medium text-(--ink)">{service.service_name}</span>
+                                  <span className="px-2 py-0.5 text-xs bg-(--accent-soft) text-(--accent) rounded">
                                     {service.service_code}
                                   </span>
-                                  <span className="px-2 py-0.5 text-xs bg-navy-600 text-gray-300 rounded">
+                                  <span className="px-2 py-0.5 text-xs bg-(--surface-3) text-(--ink-soft) rounded">
                                     {service.service_category}
                                   </span>
                                 </div>
                                 {service.requires_prior_auth && (
-                                  <p className="text-xs text-yellow-400">Requires Prior Auth</p>
+                                  <p className="text-xs text-(--warn)">Requires Prior Auth</p>
                                 )}
                               </div>
 
                               {editingServiceId === service.id ? (
                                 <div className="flex items-center gap-3">
                                   <div className="flex items-center gap-2">
-                                    <span className="text-sm text-gray-400">$</span>
+                                    <span className="text-sm text-(--ink-mute)">$</span>
                                     <input
                                       type="number"
                                       value={editingRate}
                                       onChange={(e) => setEditingRate(parseFloat(e.target.value) || 0)}
-                                      className="w-24 px-2 py-1 bg-navy-700 border border-navy-500 rounded text-white text-right"
+                                      className="w-24 px-2 py-1 bg-(--surface-3) border border-(--hairline) rounded text-(--ink) text-right"
                                       placeholder="0.00"
                                     />
-                                    <span className="text-sm text-gray-400">/day</span>
+                                    <span className="text-sm text-(--ink-mute)">/day</span>
                                   </div>
                                   <div className="flex items-center gap-2">
-                                    <Calendar className="w-4 h-4 text-gray-400" />
+                                    <Calendar className="w-4 h-4 text-(--ink-mute)" />
                                     <input
                                       type="number"
                                       value={editingStayDays}
                                       onChange={(e) => setEditingStayDays(parseInt(e.target.value) || 0)}
-                                      className="w-16 px-2 py-1 bg-navy-700 border border-navy-500 rounded text-white text-right"
+                                      className="w-16 px-2 py-1 bg-(--surface-3) border border-(--hairline) rounded text-(--ink) text-right"
                                       placeholder="30"
                                     />
-                                    <span className="text-sm text-gray-400">days</span>
+                                    <span className="text-sm text-(--ink-mute)">days</span>
                                   </div>
                                   <button
                                     onClick={() => handleSaveServiceRate(service.id)}
-                                    className="p-1 text-green-400 hover:text-green-300"
+                                    className="p-1 text-(--ok) hover:text-(--ok)"
                                   >
                                     <Check className="w-5 h-5" />
                                   </button>
                                   <button
                                     onClick={() => setEditingServiceId(null)}
-                                    className="p-1 text-gray-400 hover:text-gray-300"
+                                    className="p-1 text-(--ink-mute) hover:text-(--ink-soft)"
                                   >
                                     <X className="w-5 h-5" />
                                   </button>
@@ -1192,11 +1173,11 @@ export const Settings = () => {
                               ) : (
                                 <div className="flex items-center gap-4">
                                   <div className="text-right">
-                                    <p className="text-lg font-semibold text-white">
-                                      ${service.daily_rate.toLocaleString()}<span className="text-sm text-gray-400">/day</span>
+                                    <p className="text-lg font-semibold text-(--ink)">
+                                      ${service.daily_rate.toLocaleString()}<span className="text-sm text-(--ink-mute)">/day</span>
                                     </p>
                                     {service.typical_stay_days && (
-                                      <p className="text-xs text-gray-400">
+                                      <p className="text-xs text-(--ink-mute)">
                                         ~{service.typical_stay_days} day stay = ${(service.daily_rate * service.typical_stay_days).toLocaleString()}
                                       </p>
                                     )}
@@ -1207,13 +1188,13 @@ export const Settings = () => {
                                       setEditingRate(service.daily_rate)
                                       setEditingStayDays(service.typical_stay_days || 30)
                                     }}
-                                    className="p-2 text-gray-400 hover:text-primary-400 hover:bg-primary-500/10 rounded transition-colors"
+                                    className="p-2 text-(--ink-mute) hover:text-(--accent) hover:bg-(--accent-soft) rounded transition-colors"
                                   >
                                     <Edit2 className="w-4 h-4" />
                                   </button>
                                   <button
                                     onClick={() => handleDeleteService(service.id)}
-                                    className="p-2 text-gray-400 hover:text-red-400 hover:bg-red-500/10 rounded transition-colors"
+                                    className="p-2 text-(--ink-mute) hover:text-(--crit) hover:bg-(--crit-soft) rounded transition-colors"
                                   >
                                     <Trash2 className="w-4 h-4" />
                                   </button>
@@ -1224,14 +1205,14 @@ export const Settings = () => {
                         ))}
 
                         {/* Summary */}
-                        <div className="mt-4 p-4 bg-emerald-500/10 rounded-2xl">
+                        <div className="mt-4 p-4 bg-(--ok-soft) rounded-2xl">
                           <div className="flex items-center gap-2 mb-2">
-                            <div className="w-8 h-8 rounded-xl bg-emerald-500/20 flex items-center justify-center">
-                              <DollarSign className="w-4 h-4 text-emerald-400" />
+                            <div className="w-8 h-8 rounded-xl bg-(--ok-soft) flex items-center justify-center">
+                              <DollarSign className="w-4 h-4 text-(--ok)" />
                             </div>
-                            <span className="font-medium text-emerald-400">Cost Estimation Ready</span>
+                            <span className="font-medium text-(--ok)">Cost Estimation Ready</span>
                           </div>
-                          <p className="text-sm text-gray-300">
+                          <p className="text-sm text-(--ink-soft)">
                             With rates configured, B.E.N. can now calculate estimated patient costs based on their
                             insurance benefits (deductibles, coinsurance, out-of-pocket max).
                           </p>
@@ -1242,20 +1223,20 @@ export const Settings = () => {
                 </div>
 
                 {/* Info Card */}
-                <div className="bg-gradient-to-br from-navy-800/60 to-navy-900/40 rounded-3xl p-6 backdrop-blur-sm">
-                  <h3 className="text-base font-semibold text-white mb-4">Why is this needed?</h3>
+                <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
+                  <h3 className="text-base font-semibold text-(--ink) mb-4">Why is this needed?</h3>
                   <div>
-                    <div className="space-y-3 text-sm text-gray-300">
+                    <div className="space-y-3 text-sm text-(--ink-soft)">
                       <p>
                         When checking insurance eligibility through B.E.N., insurance companies need to know which
                         provider is requesting the information. This determines:
                       </p>
-                      <ul className="list-disc list-inside space-y-1 text-gray-400">
-                        <li><strong className="text-white">In-Network Status:</strong> Whether your facility is in the patient's network</li>
-                        <li><strong className="text-white">Coverage Levels:</strong> Specific benefits for your facility type</li>
-                        <li><strong className="text-white">Authorization Requirements:</strong> Pre-auth requirements specific to your facility</li>
+                      <ul className="list-disc list-inside space-y-1 text-(--ink-mute)">
+                        <li><strong className="text-(--ink)">In-Network Status:</strong> Whether your facility is in the patient's network</li>
+                        <li><strong className="text-(--ink)">Coverage Levels:</strong> Specific benefits for your facility type</li>
+                        <li><strong className="text-(--ink)">Authorization Requirements:</strong> Pre-auth requirements specific to your facility</li>
                       </ul>
-                      <p className="text-gray-400 mt-4">
+                      <p className="text-(--ink-mute) mt-4">
                         Without your facility's NPI, eligibility checks will use placeholder data and won't show
                         accurate in-network/out-of-network information.
                       </p>
@@ -1268,26 +1249,26 @@ export const Settings = () => {
             {/* Preferences */}
             {activeTab === 'preferences' && (
               <div className="space-y-4">
-                <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+                <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
                 <div className="flex items-center gap-3 mb-6">
-                  <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-blue-500/20">
-                    <Database className="w-6 h-6 text-white" />
+                  <div className="w-12 h-12 rounded-2xl bg-(--accent) flex items-center justify-center shadow-(--shadow-md)">
+                    <Database className="w-6 h-6 text-(--ink)" />
                   </div>
                   <div>
-                    <h3 className="text-lg font-semibold text-white">Dashboard Preferences</h3>
-                    <p className="text-sm text-gray-400">Customize your dashboard experience</p>
+                    <h3 className="text-lg font-semibold text-(--ink)">Dashboard Preferences</h3>
+                    <p className="text-sm text-(--ink-mute)">Customize your dashboard experience</p>
                   </div>
                 </div>
                 <div className="space-y-6">
                   <div>
-                    <label className="block text-sm font-medium text-gray-300 mb-2">
+                    <label className="block text-sm font-medium text-(--ink-soft) mb-2">
                       Default Date Range
                     </label>
                     <Select
                       value={userPrefs?.default_date_range ?? '30'}
                       onValueChange={(v) => updatePrefs({ default_date_range: v })}
                     >
-                      <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
+                      <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring">
                         <SelectValue placeholder="Select date range" />
                       </SelectTrigger>
                       <SelectContent>
@@ -1300,14 +1281,14 @@ export const Settings = () => {
                   </div>
 
                   <div>
-                    <label className="block text-sm font-medium text-gray-300 mb-2">
+                    <label className="block text-sm font-medium text-(--ink-soft) mb-2">
                       Export Format
                     </label>
                     <Select
                       value={userPrefs?.export_format ?? 'csv'}
                       onValueChange={(v) => updatePrefs({ export_format: v })}
                     >
-                      <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
+                      <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring">
                         <SelectValue placeholder="Select format" />
                       </SelectTrigger>
                       <SelectContent>
@@ -1319,24 +1300,24 @@ export const Settings = () => {
                   </div>
 
                   <div>
-                    <label className="block text-sm font-medium text-gray-300 mb-2">
+                    <label className="block text-sm font-medium text-(--ink-soft) mb-2">
                       Language
                     </label>
                     <Select value={userPrefs?.locale ?? 'en-US'} disabled>
-                      <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
+                      <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="en-US">English (United States)</SelectItem>
                       </SelectContent>
                     </Select>
-                    <p className="text-xs text-gray-500 mt-2">More languages coming soon.</p>
+                    <p className="text-xs text-(--ink-mute) mt-2">More languages coming soon.</p>
                   </div>
 
-                  <div className="flex items-center justify-between p-4 bg-white/5 rounded-2xl">
+                  <div className="flex items-center justify-between p-4 bg-(--ink)/5 rounded-2xl">
                     <div>
-                      <div className="text-sm font-medium text-white">Auto-refresh Data</div>
-                      <div className="text-xs text-gray-400">Automatically refresh dashboard data every 5 minutes</div>
+                      <div className="text-sm font-medium text-(--ink)">Auto-refresh Data</div>
+                      <div className="text-xs text-(--ink-mute)">Automatically refresh dashboard data every 5 minutes</div>
                     </div>
                     <label className="relative inline-flex items-center cursor-pointer">
                       <input
@@ -1345,14 +1326,14 @@ export const Settings = () => {
                         onChange={(e) => updatePrefs({ auto_refresh: e.target.checked })}
                           className="sr-only peer"
                       />
-                      <div className="w-11 h-6 bg-gray-700 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-primary-500 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-500"></div>
+                      <div className="w-11 h-6 bg-(--surface-3) peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-(--accent) rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-(--surface) after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-(--surface) after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-(--accent)"></div>
                     </label>
                   </div>
 
-                  <div className="flex items-center justify-between p-4 bg-white/5 rounded-2xl">
+                  <div className="flex items-center justify-between p-4 bg-(--ink)/5 rounded-2xl">
                     <div>
-                      <div className="text-sm font-medium text-white">Reduce motion</div>
-                      <div className="text-xs text-gray-400">Minimize animations and transitions app-wide</div>
+                      <div className="text-sm font-medium text-(--ink)">Reduce motion</div>
+                      <div className="text-xs text-(--ink-mute)">Minimize animations and transitions app-wide</div>
                     </div>
                     <label className="relative inline-flex items-center cursor-pointer">
                       <input
@@ -1361,11 +1342,11 @@ export const Settings = () => {
                         onChange={(e) => updatePrefs({ reduced_motion: e.target.checked })}
                           className="sr-only peer"
                       />
-                      <div className="w-11 h-6 bg-gray-700 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-primary-500 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-500"></div>
+                      <div className="w-11 h-6 bg-(--surface-3) peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-(--accent) rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-(--surface) after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-(--surface) after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-(--accent)"></div>
                     </label>
                   </div>
 
-                  <p className="text-xs text-gray-500">Preferences save automatically and follow you to other devices.</p>
+                  <p className="text-xs text-(--ink-mute)">Preferences save automatically and follow you to other devices.</p>
                 </div>
                 </div>
               </div>
@@ -1373,19 +1354,19 @@ export const Settings = () => {
 
             {/* Email Management */}
             {activeTab === 'emails' && (
-              <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+              <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
                 <div className="flex items-center gap-3 mb-6">
-                  <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-pink-500 to-rose-600 flex items-center justify-center shadow-lg shadow-pink-500/20">
-                    <Mail className="w-6 h-6 text-white" />
+                  <div className="w-12 h-12 rounded-2xl bg-(--accent-2) flex items-center justify-center shadow-(--shadow-md)">
+                    <Mail className="w-6 h-6 text-(--ink)" />
                   </div>
                   <div>
-                    <h3 className="text-lg font-semibold text-white">Email Management</h3>
-                    <p className="text-sm text-gray-400">Add and manage email addresses for receiving notifications</p>
+                    <h3 className="text-lg font-semibold text-(--ink)">Email Management</h3>
+                    <p className="text-sm text-(--ink-mute)">Add and manage email addresses for receiving notifications</p>
                   </div>
                 </div>
                 <div className="space-y-6">
                   {/* Add New Email */}
-                  <div className="p-4 bg-white/5 rounded-2xl">
+                  <div className="p-4 bg-(--ink)/5 rounded-2xl">
                     <div className="flex gap-2">
                       <Input
                         placeholder="Enter email address"
@@ -1408,7 +1389,7 @@ export const Settings = () => {
                   {/* Email List */}
                   <div className="space-y-3">
                     {emailPreferences.length === 0 ? (
-                      <div className="text-center py-8 text-gray-400">
+                      <div className="text-center py-8 text-(--ink-mute)">
                         <Mail className="w-12 h-12 mx-auto mb-3 opacity-50" />
                         <p>No email addresses added yet</p>
                         <p className="text-sm mt-1">Add an email address above to receive notifications</p>
@@ -1417,45 +1398,45 @@ export const Settings = () => {
                       emailPreferences.map((emailPref) => (
                         <div
                           key={emailPref.id}
-                          className="p-4 bg-white/5 rounded-2xl"
+                          className="p-4 bg-(--ink)/5 rounded-2xl"
                         >
                           <div className="flex items-start justify-between">
                             <div className="flex-1">
                               <div className="flex items-center gap-2 mb-2">
-                                <Mail className="w-4 h-4 text-pink-400" />
-                                <span className="font-medium text-white">{emailPref.email}</span>
+                                <Mail className="w-4 h-4 text-(--accent-2)" />
+                                <span className="font-medium text-(--ink)">{emailPref.email}</span>
                                 {emailPref.is_primary && (
-                                  <span className="px-2 py-0.5 text-xs bg-pink-500/20 text-pink-400 rounded">
+                                  <span className="px-2 py-0.5 text-xs bg-(--accent-2-soft) text-(--accent-2) rounded">
                                     Primary
                                   </span>
                                 )}
                               </div>
 
                               <div className="space-y-2 ml-6">
-                                  <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">
+                                  <label className="flex items-center gap-2 text-sm text-(--ink-soft) cursor-pointer">
                                     <input
                                       type="checkbox"
                                       checked={emailPref.email_notifications_enabled}
                                       onChange={(e) => handleToggleEmailPref(emailPref.id, 'email_notifications_enabled', e.target.checked)}
-                                      className="rounded text-primary-500 focus:ring-primary-500"
+                                      className="rounded text-(--accent) focus:ring-(--accent)"
                                     />
                                     Email Notifications
                                   </label>
-                                  <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">
+                                  <label className="flex items-center gap-2 text-sm text-(--ink-soft) cursor-pointer">
                                     <input
                                       type="checkbox"
                                       checked={emailPref.campaign_alerts_enabled}
                                       onChange={(e) => handleToggleEmailPref(emailPref.id, 'campaign_alerts_enabled', e.target.checked)}
-                                      className="rounded text-primary-500 focus:ring-primary-500"
+                                      className="rounded text-(--accent) focus:ring-(--accent)"
                                     />
                                     Campaign Alerts
                                   </label>
-                                  <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">
+                                  <label className="flex items-center gap-2 text-sm text-(--ink-soft) cursor-pointer">
                                     <input
                                       type="checkbox"
                                       checked={emailPref.weekly_digest_enabled}
                                       onChange={(e) => handleToggleEmailPref(emailPref.id, 'weekly_digest_enabled', e.target.checked)}
-                                      className="rounded text-primary-500 focus:ring-primary-500"
+                                      className="rounded text-(--accent) focus:ring-(--accent)"
                                     />
                                     Weekly Digest
                                   </label>
@@ -1464,7 +1445,7 @@ export const Settings = () => {
 
                             <button
                               onClick={() => handleDeleteEmail(emailPref.id)}
-                              className="text-gray-400 hover:text-red-400 transition-colors"
+                              className="text-(--ink-mute) hover:text-(--crit) transition-colors"
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
@@ -1479,15 +1460,15 @@ export const Settings = () => {
 
             {/* Campaign Alerts */}
             {activeTab === 'alerts' && (
-              <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+              <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
                 <div className="flex items-center justify-between mb-6">
                   <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center shadow-lg shadow-amber-500/20">
-                      <Bell className="w-6 h-6 text-white" />
+                    <div className="w-12 h-12 rounded-2xl bg-(--warn) flex items-center justify-center shadow-(--shadow-md)">
+                      <Bell className="w-6 h-6 text-(--ink)" />
                     </div>
                     <div>
-                      <h3 className="text-lg font-semibold text-white">Campaign Alerts</h3>
-                      <p className="text-sm text-gray-400">Set up alerts for campaign performance thresholds</p>
+                      <h3 className="text-lg font-semibold text-(--ink)">Campaign Alerts</h3>
+                      <p className="text-sm text-(--ink-mute)">Set up alerts for campaign performance thresholds</p>
                     </div>
                   </div>
                   <Button
@@ -1501,12 +1482,12 @@ export const Settings = () => {
                 <div className="space-y-6">
                   {/* Alert Creation Form */}
                   {showAlertForm && (
-                    <div className="p-5 bg-white/5 rounded-2xl space-y-4">
-                      <h4 className="font-medium text-white">Create New Alert</h4>
+                    <div className="p-5 bg-(--ink)/5 rounded-2xl space-y-4">
+                      <h4 className="font-medium text-(--ink)">Create New Alert</h4>
 
                       <div>
-                        <label className="block text-sm font-medium text-gray-300 mb-2">
-                          Campaign <span className="text-red-400">*</span>
+                        <label className="block text-sm font-medium text-(--ink-soft) mb-2">
+                          Campaign <span className="text-(--crit)">*</span>
                         </label>
                         <Select
                           value={newAlert.campaign_id === 0 ? '__none__' : newAlert.campaign_id.toString()}
@@ -1520,7 +1501,7 @@ export const Settings = () => {
                             })
                           }}
                         >
-                          <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
+                          <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring">
                             <SelectValue placeholder="Select a campaign" />
                           </SelectTrigger>
                           <SelectContent>
@@ -1532,18 +1513,18 @@ export const Settings = () => {
                             ))}
                           </SelectContent>
                         </Select>
-                        <p className="text-xs text-gray-400 mt-1">
+                        <p className="text-xs text-(--ink-mute) mt-1">
                           Select the campaign you want to monitor
                         </p>
                       </div>
 
                       <div className="grid grid-cols-2 gap-4">
                         <div>
-                          <label className="block text-sm font-medium text-gray-300 mb-2">
+                          <label className="block text-sm font-medium text-(--ink-soft) mb-2">
                             Metric
                           </label>
                           <Select value={newAlert.alert_type} onValueChange={(val) => setNewAlert({ ...newAlert, alert_type: val })}>
-                            <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
+                            <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring">
                               <SelectValue placeholder="Select metric" />
                             </SelectTrigger>
                             <SelectContent>
@@ -1559,11 +1540,11 @@ export const Settings = () => {
                         </div>
 
                         <div>
-                          <label className="block text-sm font-medium text-gray-300 mb-2">
+                          <label className="block text-sm font-medium text-(--ink-soft) mb-2">
                             Condition
                           </label>
                           <Select value={newAlert.comparison_operator} onValueChange={(val) => setNewAlert({ ...newAlert, comparison_operator: val })}>
-                            <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
+                            <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring">
                               <SelectValue placeholder="Select condition" />
                             </SelectTrigger>
                             <SelectContent>
@@ -1585,11 +1566,11 @@ export const Settings = () => {
                       />
 
                       <div>
-                        <label className="block text-sm font-medium text-gray-300 mb-2">
+                        <label className="block text-sm font-medium text-(--ink-soft) mb-2">
                           Notification Method
                         </label>
                         <Select value={newAlert.notification_method} onValueChange={(val) => setNewAlert({ ...newAlert, notification_method: val })}>
-                          <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
+                          <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring">
                             <SelectValue placeholder="Select method" />
                           </SelectTrigger>
                           <SelectContent>
@@ -1619,7 +1600,7 @@ export const Settings = () => {
                   {/* Alerts List */}
                   <div className="space-y-3">
                     {campaignAlerts.length === 0 ? (
-                      <div className="text-center py-8 text-gray-400">
+                      <div className="text-center py-8 text-(--ink-mute)">
                         <Bell className="w-12 h-12 mx-auto mb-3 opacity-50" />
                         <p>No campaign alerts configured</p>
                         <p className="text-sm mt-1">Create an alert to get notified about campaign performance</p>
@@ -1630,31 +1611,31 @@ export const Settings = () => {
                           key={alert.id}
                           className={`p-4 rounded-lg border transition-all ${
                             alert.is_active
-                              ? 'bg-navy-800/50 border-navy-500/30'
-                              : 'bg-navy-800/30 border-navy-500/20 opacity-60'
+                              ? 'bg-(--surface-2) border-(--hairline)'
+                              : 'bg-(--surface-2) border-(--hairline) opacity-60'
                           }`}
                         >
                           <div className="flex items-start justify-between">
                             <div className="flex-1">
                               <div className="flex items-center gap-2 mb-2">
-                                <TrendingUp className="w-4 h-4 text-primary-400" />
-                                <span className="font-medium text-white">
+                                <TrendingUp className="w-4 h-4 text-(--accent)" />
+                                <span className="font-medium text-(--ink)">
                                   {alert.campaign_name || 'All Campaigns'}
                                 </span>
-                                <span className="px-2 py-0.5 text-xs bg-primary-500/20 text-primary-400 rounded">
+                                <span className="px-2 py-0.5 text-xs bg-(--accent-soft) text-(--accent) rounded">
                                   {alert.alert_type.toUpperCase()}
                                 </span>
                               </div>
 
-                              <p className="text-sm text-gray-300 ml-6">
+                              <p className="text-sm text-(--ink-soft) ml-6">
                                 Alert when {alert.alert_type} is {alert.comparison_operator} {alert.threshold_value}
                               </p>
 
                               <div className="flex items-center gap-4 ml-6 mt-2">
-                                <span className="text-xs text-gray-400">
+                                <span className="text-xs text-(--ink-mute)">
                                   Method: {alert.notification_method}
                                 </span>
-                                <span className="text-xs text-gray-400">
+                                <span className="text-xs text-(--ink-mute)">
                                   Created: {new Date(alert.created_at).toLocaleDateString()}
                                 </span>
                               </div>
@@ -1668,11 +1649,11 @@ export const Settings = () => {
                                   onChange={() => handleToggleAlert(alert.id, alert.is_active)}
                                   className="sr-only peer"
                                 />
-                                <div className="w-9 h-5 bg-gray-700 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-primary-500 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-primary-500"></div>
+                                <div className="w-9 h-5 bg-(--surface-3) peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-(--accent) rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-(--surface) after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-(--surface) after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-(--accent)"></div>
                               </label>
                               <button
                                 onClick={() => handleDeleteAlert(alert.id)}
-                                className="text-gray-400 hover:text-red-400 transition-colors"
+                                className="text-(--ink-mute) hover:text-(--crit) transition-colors"
                               >
                                 <Trash2 className="w-4 h-4" />
                               </button>
@@ -1691,56 +1672,56 @@ export const Settings = () => {
               <>
                 {/* Summary Cards */}
                 <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-4">
-                  <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-5 backdrop-blur-sm">
+                  <div className="bg-(--surface) rounded-3xl p-5 backdrop-blur-sm">
                     <div className="flex items-center gap-3">
-                      <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20">
-                        <Zap className="w-6 h-6 text-white" />
+                      <div className="w-12 h-12 rounded-2xl bg-(--accent) flex items-center justify-center shadow-(--shadow-md)">
+                        <Zap className="w-6 h-6 text-(--ink)" />
                       </div>
                       <div>
-                        <p className="text-xs text-gray-400">Total Tokens</p>
-                        <p className="text-xl font-bold text-white">
+                        <p className="text-xs text-(--ink-mute)">Total Tokens</p>
+                        <p className="text-xl font-bold text-(--ink)">
                           {isUsageLoading ? '...' : tokenUsageApi.formatTokens(usageSummary?.total_tokens || 0)}
                         </p>
                       </div>
                     </div>
                   </div>
 
-                  <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-5 backdrop-blur-sm">
+                  <div className="bg-(--surface) rounded-3xl p-5 backdrop-blur-sm">
                     <div className="flex items-center gap-3">
-                      <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-500 to-green-600 flex items-center justify-center shadow-lg shadow-emerald-500/20">
-                        <DollarSign className="w-6 h-6 text-white" />
+                      <div className="w-12 h-12 rounded-2xl bg-(--ok) flex items-center justify-center shadow-(--shadow-md)">
+                        <DollarSign className="w-6 h-6 text-(--ink)" />
                       </div>
                       <div>
-                        <p className="text-xs text-gray-400">Total Cost</p>
-                        <p className="text-xl font-bold text-white">
+                        <p className="text-xs text-(--ink-mute)">Total Cost</p>
+                        <p className="text-xl font-bold text-(--ink)">
                           {isUsageLoading ? '...' : usageSummary?.total_cost_usd || '$0.00'}
                         </p>
                       </div>
                     </div>
                   </div>
 
-                  <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-5 backdrop-blur-sm">
+                  <div className="bg-(--surface) rounded-3xl p-5 backdrop-blur-sm">
                     <div className="flex items-center gap-3">
-                      <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-violet-500 to-purple-600 flex items-center justify-center shadow-lg shadow-violet-500/20">
-                        <BarChart3 className="w-6 h-6 text-white" />
+                      <div className="w-12 h-12 rounded-2xl bg-(--accent-2) flex items-center justify-center shadow-(--shadow-md)">
+                        <BarChart3 className="w-6 h-6 text-(--ink)" />
                       </div>
                       <div>
-                        <p className="text-xs text-gray-400">API Calls</p>
-                        <p className="text-xl font-bold text-white">
+                        <p className="text-xs text-(--ink-mute)">API Calls</p>
+                        <p className="text-xl font-bold text-(--ink)">
                           {isUsageLoading ? '...' : usageSummary?.total_api_calls?.toLocaleString() || '0'}
                         </p>
                       </div>
                     </div>
                   </div>
 
-                  <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-5 backdrop-blur-sm">
+                  <div className="bg-(--surface) rounded-3xl p-5 backdrop-blur-sm">
                     <div className="flex items-center gap-3">
-                      <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center shadow-lg shadow-amber-500/20">
-                        <Clock className="w-6 h-6 text-white" />
+                      <div className="w-12 h-12 rounded-2xl bg-(--warn) flex items-center justify-center shadow-(--shadow-md)">
+                        <Clock className="w-6 h-6 text-(--ink)" />
                       </div>
                       <div>
-                        <p className="text-xs text-gray-400">Avg Cost/Call</p>
-                        <p className="text-xl font-bold text-white">
+                        <p className="text-xs text-(--ink-mute)">Avg Cost/Call</p>
+                        <p className="text-xl font-bold text-(--ink)">
                           {isUsageLoading ? '...' : tokenUsageApi.formatCost(usageSummary?.avg_cost_per_call_cents || 0)}
                         </p>
                       </div>
@@ -1749,9 +1730,9 @@ export const Settings = () => {
                 </div>
 
                 {/* Date Range Selector */}
-                <div className="bg-gradient-to-br from-navy-800/60 to-navy-900/40 rounded-3xl p-5 mb-4 backdrop-blur-sm">
+                <div className="bg-(--surface) rounded-3xl p-5 mb-4 backdrop-blur-sm">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-white font-medium">Time Period</h3>
+                    <h3 className="text-(--ink) font-medium">Time Period</h3>
                     <div className="flex gap-2">
                       {[7, 14, 30, 90].map((days) => (
                         <button
@@ -1759,8 +1740,8 @@ export const Settings = () => {
                           onClick={() => setUsageDays(days)}
                           className={`px-4 py-2 rounded-xl text-sm font-medium transition-all ${
                             usageDays === days
-                              ? 'bg-gradient-to-r from-cyan-500 to-blue-500 text-white shadow-lg shadow-cyan-500/25'
-                              : 'bg-white/5 text-gray-400 hover:text-white hover:bg-white/10'
+                              ? 'bg-(--accent) text-(--accent-ink) shadow-(--shadow-md)'
+                              : 'bg-(--ink)/5 text-(--ink-mute) hover:text-(--ink) hover:bg-(--ink)/10'
                           }`}
                         >
                           {days}d
@@ -1771,20 +1752,20 @@ export const Settings = () => {
                 </div>
 
                 {/* Daily Trend Chart */}
-                <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 mb-4 backdrop-blur-sm">
+                <div className="bg-(--surface) rounded-3xl p-6 mb-4 backdrop-blur-sm">
                   <div className="flex items-center gap-3 mb-5">
-                    <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20">
-                      <TrendingUp className="w-5 h-5 text-white" />
+                    <div className="w-10 h-10 rounded-2xl bg-(--accent) flex items-center justify-center shadow-(--shadow-md)">
+                      <TrendingUp className="w-5 h-5 text-(--ink)" />
                     </div>
-                    <h3 className="text-lg font-semibold text-white">Daily Token Usage</h3>
+                    <h3 className="text-lg font-semibold text-(--ink)">Daily Token Usage</h3>
                   </div>
                   <div>
                     {isUsageLoading ? (
-                      <div className="h-64 flex items-center justify-center text-gray-400">
-                        <div className="animate-spin w-8 h-8 border-2 border-cyan-500 border-t-transparent rounded-full"></div>
+                      <div className="h-64 flex items-center justify-center text-(--ink-mute)">
+                        <div className="animate-spin w-8 h-8 border-2 border-(--accent) border-t-transparent rounded-full"></div>
                       </div>
                     ) : dailyTrend.length === 0 ? (
-                      <div className="h-64 flex items-center justify-center text-gray-400">
+                      <div className="h-64 flex items-center justify-center text-(--ink-mute)">
                         <div className="text-center">
                           <BarChart3 className="w-12 h-12 mx-auto mb-3 opacity-50" />
                           <p>No usage data available</p>
@@ -1795,25 +1776,25 @@ export const Settings = () => {
                       <div className="h-64">
                         <ResponsiveContainer width="100%" height="100%">
                           <LineChart data={dailyTrend}>
-                            <CartesianGrid strokeDasharray="3 3" stroke="#374151" />
+                            <CartesianGrid strokeDasharray="3 3" stroke="var(--hairline-2)" />
                             <XAxis
                               dataKey="date"
-                              stroke="#9CA3AF"
-                              tick={{ fill: '#9CA3AF', fontSize: 12 }}
+                              stroke="var(--ink-mute)"
+                              tick={{ fill: 'var(--ink-mute)', fontSize: 12 }}
                               tickFormatter={(value: string) => new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                             />
                             <YAxis
-                              stroke="#9CA3AF"
-                              tick={{ fill: '#9CA3AF', fontSize: 12 }}
+                              stroke="var(--ink-mute)"
+                              tick={{ fill: 'var(--ink-mute)', fontSize: 12 }}
                               tickFormatter={(value: number) => tokenUsageApi.formatTokens(value)}
                             />
                             <Tooltip
                               contentStyle={{
-                                backgroundColor: '#1F2937',
-                                border: '1px solid #374151',
+                                backgroundColor: 'var(--surface-2)',
+                                border: '1px solid var(--hairline-2)',
                                 borderRadius: '8px'
                               }}
-                              labelStyle={{ color: '#9CA3AF' }}
+                              labelStyle={{ color: 'var(--ink-mute)' }}
                               formatter={(value: number, name: string) => [
                                 name === 'total_tokens' ? tokenUsageApi.formatTokens(value) : tokenUsageApi.formatCost(value),
                                 name === 'total_tokens' ? 'Tokens' : 'Cost'
@@ -1824,17 +1805,17 @@ export const Settings = () => {
                               type="monotone"
                               dataKey="total_tokens"
                               name="Tokens"
-                              stroke="#06B6D4"
+                              stroke="var(--accent)"
                               strokeWidth={2}
-                              dot={{ fill: '#06B6D4', strokeWidth: 2 }}
+                              dot={{ fill: 'var(--accent)', strokeWidth: 2 }}
                             />
                             <Line
                               type="monotone"
                               dataKey="total_cost_cents"
                               name="Cost (cents)"
-                              stroke="#10B981"
+                              stroke="var(--ok)"
                               strokeWidth={2}
-                              dot={{ fill: '#10B981', strokeWidth: 2 }}
+                              dot={{ fill: 'var(--ok)', strokeWidth: 2 }}
                             />
                           </LineChart>
                         </ResponsiveContainer>
@@ -1844,20 +1825,20 @@ export const Settings = () => {
                 </div>
 
                 {/* Usage by Feature */}
-                <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+                <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
                   <div className="flex items-center gap-3 mb-5">
-                    <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-purple-500 to-pink-600 flex items-center justify-center shadow-lg shadow-purple-500/20">
-                      <Coins className="w-5 h-5 text-white" />
+                    <div className="w-10 h-10 rounded-2xl bg-(--accent-2) flex items-center justify-center shadow-(--shadow-md)">
+                      <Coins className="w-5 h-5 text-(--ink)" />
                     </div>
-                    <h3 className="text-lg font-semibold text-white">Usage by Feature</h3>
+                    <h3 className="text-lg font-semibold text-(--ink)">Usage by Feature</h3>
                   </div>
                   <div>
                     {isUsageLoading ? (
-                      <div className="py-8 text-center text-gray-400">
-                        <div className="animate-spin w-8 h-8 border-2 border-purple-500 border-t-transparent rounded-full mx-auto"></div>
+                      <div className="py-8 text-center text-(--ink-mute)">
+                        <div className="animate-spin w-8 h-8 border-2 border-(--accent-2) border-t-transparent rounded-full mx-auto"></div>
                       </div>
                     ) : usageByEndpoint.length === 0 ? (
-                      <div className="py-8 text-center text-gray-400">
+                      <div className="py-8 text-center text-(--ink-mute)">
                         <Coins className="w-12 h-12 mx-auto mb-3 opacity-50" />
                         <p>No usage data yet</p>
                       </div>
@@ -1867,23 +1848,23 @@ export const Settings = () => {
                           const maxTokens = Math.max(...usageByEndpoint.map(e => e.total_tokens))
                           const percentage = (endpoint.total_tokens / maxTokens) * 100
                           return (
-                            <div key={index} className="p-4 bg-white/5 rounded-2xl">
+                            <div key={index} className="p-4 bg-(--ink)/5 rounded-2xl">
                               <div className="flex items-center justify-between mb-2">
-                                <span className="text-white font-medium">
+                                <span className="text-(--ink) font-medium">
                                   {tokenUsageApi.getEndpointName(endpoint.endpoint)}
                                 </span>
-                                <span className="text-emerald-400 font-semibold">
+                                <span className="text-(--ok) font-semibold">
                                   {endpoint.total_cost_usd}
                                 </span>
                               </div>
-                              <div className="flex items-center gap-4 text-sm text-gray-400">
+                              <div className="flex items-center gap-4 text-sm text-(--ink-mute)">
                                 <span>{endpoint.total_calls} calls</span>
                                 <span>{tokenUsageApi.formatTokens(endpoint.total_tokens)} tokens</span>
                                 <span>{Math.round(endpoint.avg_tokens_per_call)} avg/call</span>
                               </div>
-                              <div className="mt-3 h-2 bg-navy-700 rounded-full overflow-hidden">
+                              <div className="mt-3 h-2 bg-(--surface-3) rounded-full overflow-hidden">
                                 <div
-                                  className="h-full bg-gradient-to-r from-cyan-500 to-purple-500 rounded-full transition-all"
+                                  className="h-full bg-(--accent) rounded-full transition-all"
                                   style={{ width: `${percentage}%` }}
                                 />
                               </div>
@@ -1904,15 +1885,15 @@ export const Settings = () => {
             {activeTab === 'lead-transfer' && (
               <>
                 {/* Header Card */}
-                <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+                <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
                   <div className="flex items-center justify-between mb-6">
                     <div className="flex items-center gap-3">
-                      <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-orange-500 to-amber-600 flex items-center justify-center shadow-lg shadow-orange-500/20">
-                        <ArrowRightLeft className="w-6 h-6 text-white" />
+                      <div className="w-12 h-12 rounded-2xl bg-(--warn) flex items-center justify-center shadow-(--shadow-md)">
+                        <ArrowRightLeft className="w-6 h-6 text-(--ink)" />
                       </div>
                       <div>
-                        <h3 className="text-lg font-semibold text-white">SF Lead Transfer</h3>
-                        <p className="text-sm text-gray-400">
+                        <h3 className="text-lg font-semibold text-(--ink)">SF Lead Transfer</h3>
+                        <p className="text-sm text-(--ink-mute)">
                           Transfer Meta-originated Salesforce leads to external tenant orgs
                         </p>
                       </div>
@@ -1920,7 +1901,7 @@ export const Settings = () => {
                     <div className="flex items-center gap-2">
                       <button
                         onClick={() => fetchTransferData()}
-                        className="px-3 py-2 rounded-xl text-sm text-gray-400 hover:text-white hover:bg-white/5 transition-all"
+                        className="px-3 py-2 rounded-xl text-sm text-(--ink-mute) hover:text-(--ink) hover:bg-(--ink)/5 transition-all"
                         title="Refresh"
                       >
                         <RefreshCw className="w-4 h-4" />
@@ -1928,13 +1909,13 @@ export const Settings = () => {
                       <button
                         onClick={() => handleTriggerTransfer(undefined, false)}
                         disabled={triggeringOrgId === 'all'}
-                        className="px-4 py-2 rounded-xl text-sm bg-gradient-to-r from-cyan-500/20 to-blue-500/10 text-cyan-400 hover:from-cyan-500/30 hover:to-blue-500/20 transition-all disabled:opacity-50"
+                        className="px-4 py-2 rounded-xl text-sm bg-(--accent-soft) text-(--accent) transition-all disabled:opacity-50"
                       >
                         {triggeringOrgId === 'all' ? 'Running...' : 'Run All Now'}
                       </button>
                       <button
                         onClick={() => { setShowAddTransferForm(true); setNewTransferOrgId(''); setNewTransferSources([]) }}
-                        className="px-4 py-2 rounded-xl text-sm bg-gradient-to-r from-emerald-500 to-green-600 text-white hover:from-emerald-600 hover:to-green-700 transition-all flex items-center gap-2"
+                        className="px-4 py-2 rounded-xl text-sm bg-(--ok) text-white hover:brightness-110 transition-all flex items-center gap-2"
                       >
                         <Plus className="w-4 h-4" />
                         Add Configuration
@@ -1943,12 +1924,12 @@ export const Settings = () => {
                   </div>
 
                   {isTransferLoading ? (
-                    <div className="py-8 text-center text-gray-400">
-                      <div className="animate-spin w-8 h-8 border-2 border-orange-500 border-t-transparent rounded-full mx-auto"></div>
+                    <div className="py-8 text-center text-(--ink-mute)">
+                      <div className="animate-spin w-8 h-8 border-2 border-(--warn) border-t-transparent rounded-full mx-auto"></div>
                       <p className="mt-3 text-sm">Loading transfer configurations...</p>
                     </div>
                   ) : transferConfigs.length === 0 && !showAddTransferForm ? (
-                    <div className="py-8 text-center text-gray-400">
+                    <div className="py-8 text-center text-(--ink-mute)">
                       <ArrowRightLeft className="w-10 h-10 mx-auto mb-3 opacity-30" />
                       <p className="text-sm">No transfer configurations yet</p>
                       <p className="text-xs mt-1">Click "Add Configuration" to set up lead transfers for a tenant org</p>
@@ -1959,19 +1940,19 @@ export const Settings = () => {
                         const status = transferStatuses.find((s: any) => s.org_id === config.org_id)
                         const isEditing = editingTransferOrgId === config.org_id
                         return (
-                          <div key={config.org_id} className="bg-navy-700/50 rounded-2xl p-4">
+                          <div key={config.org_id} className="bg-(--surface-3) rounded-2xl p-4">
                             <div className="flex items-center justify-between">
                               <div className="flex-1">
                                 <div className="flex items-center gap-3">
-                                  <h4 className="text-white font-medium">{config.org_name}</h4>
-                                  <span className={`px-2 py-0.5 rounded-full text-xs ${config.enabled ? 'bg-emerald-500/20 text-emerald-400' : 'bg-gray-500/20 text-gray-400'}`}>
+                                  <h4 className="text-(--ink) font-medium">{config.org_name}</h4>
+                                  <span className={`px-2 py-0.5 rounded-full text-xs ${config.enabled ? 'bg-(--ok-soft) text-(--ok)' : 'bg-(--surface-3) text-(--ink-mute)'}`}>
                                     {config.enabled ? 'Active' : 'Disabled'}
                                   </span>
                                 </div>
                                 {!isEditing && (
                                   <div className="mt-2 flex flex-wrap gap-1.5">
                                     {config.source_lead_sources?.map((src: string) => (
-                                      <span key={src} className="px-2 py-1 rounded-lg text-xs bg-orange-500/10 text-orange-300 border border-orange-500/20">
+                                      <span key={src} className="px-2 py-1 rounded-lg text-xs bg-(--warn-soft) text-(--warn) border border-(--warn-line)">
                                         {src}
                                       </span>
                                     ))}
@@ -1979,7 +1960,7 @@ export const Settings = () => {
                                 )}
                                 {isEditing && (
                                   <div className="mt-3 space-y-2">
-                                    <p className="text-xs text-gray-400">Select lead sources:</p>
+                                    <p className="text-xs text-(--ink-mute)">Select lead sources:</p>
                                     <div className="flex flex-wrap gap-1.5">
                                       {availableLeadSources.map(source => (
                                         <button
@@ -1987,8 +1968,8 @@ export const Settings = () => {
                                           onClick={() => toggleLeadSource(source, editingTransferSources, setEditingTransferSources)}
                                           className={`px-2 py-1 rounded-lg text-xs border transition-all ${
                                             editingTransferSources.includes(source)
-                                              ? 'bg-orange-500/20 text-orange-300 border-orange-500/40'
-                                              : 'bg-navy-600/50 text-gray-400 border-gray-600/30 hover:border-gray-500/50'
+                                              ? 'bg-(--warn-soft) text-(--warn) border-(--warn-line)'
+                                              : 'bg-(--surface-3) text-(--ink-mute) border-(--hairline) hover:border-(--hairline-2)/50'
                                           }`}
                                         >
                                           {source}
@@ -1998,13 +1979,13 @@ export const Settings = () => {
                                     <div className="flex gap-2 mt-2">
                                       <button
                                         onClick={() => { handleUpdateTransferConfig(config.org_id, editingTransferSources); }}
-                                        className="px-3 py-1.5 rounded-lg text-xs bg-cyan-500/20 text-cyan-400 hover:bg-cyan-500/30"
+                                        className="px-3 py-1.5 rounded-lg text-xs bg-(--accent-soft) text-(--accent) hover:bg-(--accent-soft)"
                                       >
                                         Save
                                       </button>
                                       <button
                                         onClick={() => setEditingTransferOrgId(null)}
-                                        className="px-3 py-1.5 rounded-lg text-xs text-gray-400 hover:text-white hover:bg-white/5"
+                                        className="px-3 py-1.5 rounded-lg text-xs text-(--ink-mute) hover:text-(--ink) hover:bg-(--ink)/5"
                                       >
                                         Cancel
                                       </button>
@@ -2013,12 +1994,12 @@ export const Settings = () => {
                                 )}
                                 {/* Stats row */}
                                 {status?.last_run && (
-                                  <div className="mt-2 flex items-center gap-4 text-xs text-gray-500">
+                                  <div className="mt-2 flex items-center gap-4 text-xs text-(--ink-mute)">
                                     <span>Last run: {new Date(status.last_run.ran_at).toLocaleString()}</span>
                                     <span>Transferred: {status.last_run.transferred}</span>
                                     <span>Skipped: {status.last_run.skipped_dup}</span>
                                     {status.pending_count > 0 && (
-                                      <span className="text-amber-400">{status.pending_count} pending</span>
+                                      <span className="text-(--warn)">{status.pending_count} pending</span>
                                     )}
                                   </div>
                                 )}
@@ -2026,14 +2007,14 @@ export const Settings = () => {
                               <div className="flex items-center gap-1 ml-4">
                                 <button
                                   onClick={() => handleUpdateTransferConfig(config.org_id, config.source_lead_sources, !config.enabled)}
-                                  className={`p-2 rounded-xl transition-all ${config.enabled ? 'text-emerald-400 hover:bg-emerald-500/10' : 'text-gray-500 hover:bg-white/5'}`}
+                                  className={`p-2 rounded-xl transition-all ${config.enabled ? 'text-(--ok) hover:bg-(--ok-soft)' : 'text-(--ink-mute) hover:bg-(--ink)/5'}`}
                                   title={config.enabled ? 'Disable' : 'Enable'}
                                 >
                                   <Power className="w-4 h-4" />
                                 </button>
                                 <button
                                   onClick={() => { setEditingTransferOrgId(config.org_id); setEditingTransferSources(config.source_lead_sources || []) }}
-                                  className="p-2 rounded-xl text-gray-400 hover:text-white hover:bg-white/5 transition-all"
+                                  className="p-2 rounded-xl text-(--ink-mute) hover:text-(--ink) hover:bg-(--ink)/5 transition-all"
                                   title="Edit lead sources"
                                 >
                                   <Edit2 className="w-4 h-4" />
@@ -2041,14 +2022,14 @@ export const Settings = () => {
                                 <button
                                   onClick={() => handleTriggerTransfer(config.org_id, false)}
                                   disabled={triggeringOrgId === config.org_id}
-                                  className="p-2 rounded-xl text-cyan-400 hover:bg-cyan-500/10 transition-all disabled:opacity-50"
+                                  className="p-2 rounded-xl text-(--accent) hover:bg-(--accent-soft) transition-all disabled:opacity-50"
                                   title="Trigger transfer now"
                                 >
                                   <Play className="w-4 h-4" />
                                 </button>
                                 <button
                                   onClick={() => handleDeleteTransferConfig(config.org_id)}
-                                  className="p-2 rounded-xl text-red-400 hover:bg-red-500/10 transition-all"
+                                  className="p-2 rounded-xl text-(--crit) hover:bg-(--crit-soft) transition-all"
                                   title="Remove configuration"
                                 >
                                   <Trash2 className="w-4 h-4" />
@@ -2064,22 +2045,22 @@ export const Settings = () => {
 
                 {/* Add Configuration Form */}
                 {showAddTransferForm && (
-                  <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm mt-4">
+                  <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm mt-4">
                     <div className="flex items-center gap-3 mb-5">
-                      <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-emerald-500 to-green-600 flex items-center justify-center shadow-lg shadow-emerald-500/20">
-                        <Plus className="w-5 h-5 text-white" />
+                      <div className="w-10 h-10 rounded-2xl bg-(--ok) flex items-center justify-center shadow-(--shadow-md)">
+                        <Plus className="w-5 h-5 text-(--ink)" />
                       </div>
-                      <h3 className="text-lg font-semibold text-white">New Transfer Configuration</h3>
+                      <h3 className="text-lg font-semibold text-(--ink)">New Transfer Configuration</h3>
                     </div>
 
                     <div className="space-y-4">
                       {/* Target Org Selector */}
                       <div>
-                        <label className="block text-sm text-gray-400 mb-2">Target Organization</label>
+                        <label className="block text-sm text-(--ink-mute) mb-2">Target Organization</label>
                         <select
                           value={newTransferOrgId}
                           onChange={(e) => setNewTransferOrgId(e.target.value)}
-                          className="w-full bg-navy-700/50 border border-gray-600/30 rounded-xl px-4 py-2.5 text-white text-sm focus:outline-none focus:border-cyan-500/50"
+                          className="w-full bg-(--surface-3) border border-(--hairline) rounded-xl px-4 py-2.5 text-(--ink) text-sm focus:outline-none focus:border-(--accent)"
                         >
                           <option value="">Select an organization...</option>
                           {availableOrgs
@@ -2093,7 +2074,7 @@ export const Settings = () => {
 
                       {/* Lead Sources Multi-select */}
                       <div>
-                        <label className="block text-sm text-gray-400 mb-2">Lead Sources to Transfer</label>
+                        <label className="block text-sm text-(--ink-mute) mb-2">Lead Sources to Transfer</label>
                         <div className="flex flex-wrap gap-2">
                           {availableLeadSources.map(source => (
                             <button
@@ -2101,19 +2082,19 @@ export const Settings = () => {
                               onClick={() => toggleLeadSource(source, newTransferSources, setNewTransferSources)}
                               className={`px-3 py-1.5 rounded-xl text-sm border transition-all ${
                                 newTransferSources.includes(source)
-                                  ? 'bg-orange-500/20 text-orange-300 border-orange-500/40'
-                                  : 'bg-navy-600/50 text-gray-400 border-gray-600/30 hover:border-gray-500/50'
+                                  ? 'bg-(--warn-soft) text-(--warn) border-(--warn-line)'
+                                  : 'bg-(--surface-3) text-(--ink-mute) border-(--hairline) hover:border-(--hairline-2)/50'
                               }`}
                             >
                               {source}
                             </button>
                           ))}
                           {availableLeadSources.length === 0 && (
-                            <p className="text-xs text-gray-500">No lead sources found in ClearPath's Salesforce leads</p>
+                            <p className="text-xs text-(--ink-mute)">No lead sources found in ClearPath's Salesforce leads</p>
                           )}
                         </div>
                         {newTransferSources.length > 0 && (
-                          <p className="mt-2 text-xs text-gray-500">{newTransferSources.length} source{newTransferSources.length !== 1 ? 's' : ''} selected</p>
+                          <p className="mt-2 text-xs text-(--ink-mute)">{newTransferSources.length} source{newTransferSources.length !== 1 ? 's' : ''} selected</p>
                         )}
                       </div>
 
@@ -2122,13 +2103,13 @@ export const Settings = () => {
                         <button
                           onClick={handleCreateTransferConfig}
                           disabled={!newTransferOrgId || newTransferSources.length === 0}
-                          className="px-5 py-2.5 rounded-xl text-sm bg-gradient-to-r from-emerald-500 to-green-600 text-white hover:from-emerald-600 hover:to-green-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                          className="px-5 py-2.5 rounded-xl text-sm bg-(--ok) text-white hover:brightness-110 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           Create Configuration
                         </button>
                         <button
                           onClick={() => setShowAddTransferForm(false)}
-                          className="px-5 py-2.5 rounded-xl text-sm text-gray-400 hover:text-white hover:bg-white/5 transition-all"
+                          className="px-5 py-2.5 rounded-xl text-sm text-(--ink-mute) hover:text-(--ink) hover:bg-(--ink)/5 transition-all"
                         >
                           Cancel
                         </button>

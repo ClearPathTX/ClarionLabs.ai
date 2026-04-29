@@ -70,12 +70,12 @@ export const TimezoneSelect = ({ authMode, initialTimezone, onChange }: Timezone
 
   return (
     <div>
-      <label className="block text-sm font-medium text-gray-300 mb-2">
+      <label className="block text-sm font-medium text-(--ink-soft) mb-2">
         <Clock className="inline w-4 h-4 mr-1.5 -mt-0.5" />
         Time zone
       </label>
       <Select value={value} onValueChange={handleChange} disabled={isSaving}>
-        <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
+        <SelectTrigger className="w-full px-4 py-2 bg-(--surface) border border-(--hairline) text-(--ink) rounded-lg focus-ring">
           <SelectValue placeholder="Select time zone" />
         </SelectTrigger>
         <SelectContent>
@@ -88,20 +88,20 @@ export const TimezoneSelect = ({ authMode, initialTimezone, onChange }: Timezone
       </Select>
       <div className="mt-2 min-h-[1.25rem] text-xs">
         {isSaving && (
-          <span className="text-gray-400 inline-flex items-center gap-1">
+          <span className="text-(--ink-mute) inline-flex items-center gap-1">
             <Loader2 className="w-3 h-3 animate-spin" /> Saving…
           </span>
         )}
         {!isSaving && recentlySaved && !error && (
-          <span className="text-emerald-400 inline-flex items-center gap-1">
+          <span className="text-(--ok) inline-flex items-center gap-1">
             <Check className="w-3 h-3" /> Saved
           </span>
         )}
         {!isSaving && error && (
-          <span className="text-red-400" role="alert">{error}</span>
+          <span className="text-(--crit)" role="alert">{error}</span>
         )}
         {!isSaving && !error && !recentlySaved && (
-          <span className="text-gray-500">Used for date ranges and scheduled reports.</span>
+          <span className="text-(--ink-mute)">Used for date ranges and scheduled reports.</span>
         )}
       </div>
     </div>

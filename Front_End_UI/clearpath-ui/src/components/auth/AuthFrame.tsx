@@ -1,5 +1,5 @@
 import React from 'react';
-import { COLOR_AUTH as COLOR, FONT, ROLE_AUTH as ROLE, LAYOUT } from '../../lib/clarion-tokens';
+import { FONT, LAYOUT, useAuthPalette } from '../../lib/clarion-tokens';
 import { AuthLockup } from './AuthLockup';
 import { LiveProductStage } from './LiveProductStage';
 
@@ -33,27 +33,10 @@ export interface AuthFrameProps {
 export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFrameProps) {
   const h = tall ? LAYOUT.heightTall : LAYOUT.heightShort;
 
-  // Auth surface is locked to light mode. Force the design-system body
-  // class for the duration of the mount so var(--canvas)/var(--ink)/etc.
-  // resolve to the light palette regardless of the user's saved theme.
-  //
-  // On unmount, snapshot whichever mode class was on the body BEFORE we
-  // touched it and put exactly that back — never leave the body with no
-  // mode class, or every CSS var falls back to undefined and the whole
-  // dashboard renders unstyled (the "glitched login → light dashboard"
-  // bug). If the prior state had no class either, leave it alone.
-  React.useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const body = document.body;
-    const hadLight = body.classList.contains('mode-light');
-    const hadDark = body.classList.contains('mode-dark');
-    body.classList.add('mode-light');
-    body.classList.remove('mode-dark');
-    return () => {
-      if (!hadLight) body.classList.remove('mode-light');
-      if (hadDark) body.classList.add('mode-dark');
-    };
-  }, []);
+  // Theme is now global — ThemeContext owns the body class and the auth
+  // surface follows along. The auth palette (COLOR/ROLE) is wired through
+  // useAuthPalette() inside the components below so colors flip with the
+  // user's saved theme.
 
   // Mobile-first SSR-safe: assume narrow until mount confirms otherwise.
   const [isWide, setIsWide] = React.useState<boolean>(false);

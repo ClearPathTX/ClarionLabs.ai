@@ -5,22 +5,28 @@ type Theme = 'light' | 'dark';
 interface ThemeContextType {
   theme: Theme;
   toggleTheme: () => void;
+  /** Explicit setter — used by segmented Light/Dark controls where
+   *  clicking the already-active option should be a no-op. */
+  setTheme: (next: Theme) => void;
 }
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [theme, setTheme] = useState<Theme>(() => {
-    // Light mode is unlocked for the Mission Control dashboard surface only.
-    // Inner pages still hardcode navy-* in ~127 files — see Epic 12 ticket
-    // for the broader light-mode audit. The toggle persists per-user in
-    // localStorage and defaults to dark for first-time visits so the demo
-    // looks right out of the box.
+    // Theme is global across the entire app — dashboard, auth pages, and
+    // every inner surface — and persists per-device in localStorage. Once
+    // the user is authenticated, ThemeContext also syncs the choice to
+    // their server profile so it follows them across devices (see the
+    // useEffect below that PATCHes /auth/me on changes).
+    //
+    // First-time visitors land on light mode; the moon/sun toggle in the
+    // McHeader and the profile dropdown lets them flip whenever they want.
     if (typeof localStorage !== 'undefined') {
       const stored = localStorage.getItem('theme');
       if (stored === 'light' || stored === 'dark') return stored;
     }
-    return 'dark';
+    return 'light';
   });
 
   useEffect(() => {
@@ -48,8 +54,12 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setTheme(prevTheme => prevTheme === 'light' ? 'dark' : 'light');
   };
 
+  const setThemeExplicit = (next: Theme) => {
+    setTheme(next);
+  };
+
   return (
-    <ThemeContext.Provider value={{ theme, toggleTheme }}>
+    <ThemeContext.Provider value={{ theme, toggleTheme, setTheme: setThemeExplicit }}>
       {children}
     </ThemeContext.Provider>
   );

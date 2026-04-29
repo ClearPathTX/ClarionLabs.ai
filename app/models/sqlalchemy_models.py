@@ -3920,6 +3920,8 @@ class OrganizationGoogleAdsAccount(Base):
     last_sync_error = Column(Text, nullable=True)
     historical_sync_status = Column(String(50), default='pending')  # pending, running, completed, failed
     historical_sync_completed_at = Column(DateTime, nullable=True)
+    initial_sync_status = Column(String(50), nullable=False, server_default='pending')  # pending, in_progress, completed, failed
+    initial_sync_completed_at = Column(DateTime, nullable=True)
     consecutive_failures = Column(Integer, default=0)
 
     # Relationships
@@ -3959,6 +3961,11 @@ class OrganizationMetaAdsAccount(Base):
     last_sync_error = Column(Text, nullable=True)
     historical_sync_status = Column(String(50), default='pending')  # pending, running, completed, failed
     historical_sync_completed_at = Column(DateTime, nullable=True)
+    # Phase 1 of two-phase backfill (structure + last 30d insights). Flips to
+    # 'completed' once the user can start using the app; historical_sync_*
+    # continues running in the background for the full date range.
+    initial_sync_status = Column(String(20), nullable=False, server_default='pending')  # pending, in_progress, completed, failed
+    initial_sync_completed_at = Column(DateTime, nullable=True)
     consecutive_failures = Column(Integer, default=0)
 
     # Relationships
@@ -3999,6 +4006,8 @@ class OrganizationGA4Account(Base):
     last_sync_error = Column(Text, nullable=True)
     historical_sync_status = Column(String(50), default='pending')
     historical_sync_completed_at = Column(DateTime, nullable=True)
+    initial_sync_status = Column(String(50), nullable=False, server_default='pending')  # pending, in_progress, completed, failed
+    initial_sync_completed_at = Column(DateTime, nullable=True)
     consecutive_failures = Column(Integer, default=0)
 
     # Relationships
@@ -4791,6 +4800,8 @@ class OrganizationSalesforceObject(Base):
     # Historical backfill tracking
     historical_sync_status = Column(String(50))
     historical_sync_completed_at = Column(DateTime(timezone=True))
+    initial_sync_status = Column(String(50), nullable=False, server_default='pending')  # pending, in_progress, completed, failed
+    initial_sync_completed_at = Column(DateTime(timezone=True))
 
     # Metadata
     discovered_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))

@@ -4,10 +4,7 @@ import { TrendingUp, TrendingDown, Download, AlertCircle, ArrowUp, ArrowDown, Gl
 import { LineChart, Line, ResponsiveContainer } from 'recharts'
 import { Button } from '../components/ui/Button'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
-import { ProfileButton } from '../components/ProfileButton'
-import { BackButton } from '../components/navigation/BackButton'
-import { HomeLogo } from '../components/navigation/HomeLogo'
-import { ModuleHeader } from '../components/navigation/ModuleHeader'
+import { GlobalNav } from '../components/navigation/GlobalNav'
 import { formatCurrency, formatNumber, formatPercent } from '../lib/utils'
 import { analyticsApi } from '../services/analyticsApi'
 import { authApi } from '../services/authApi'
@@ -210,23 +207,10 @@ export const Dashboard = () => {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900">
-      {/* Header */}
-      <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-50 relative shadow-lg shadow-cyan-500/5">
-        {/* Subtle top glow line */}
-        <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/30 to-transparent"></div>
-
+      <GlobalNav module={{ title: 'Google Analytics' }} />
+      {/* Date range controls */}
+      <div className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4">
         <div className="max-w-7xl mx-auto">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-3 min-w-0">
-              <BackButton />
-              <HomeLogo />
-              <ModuleHeader title="Google Analytics" subtitle="Real-time KPIs & metrics" />
-            </div>
-            <div className="flex items-center gap-3">
-              <ProfileButton />
-            </div>
-          </div>
-
           <div className="flex items-center gap-4 flex-wrap" key="date-picker-v2">
             <Select
               value={isCustomDateRange ? 'custom' : String(dateRange)}
@@ -402,10 +386,7 @@ export const Dashboard = () => {
             </div>
           </div>
         </div>
-
-        {/* Bottom subtle glow line */}
-        <div className="absolute bottom-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/20 to-transparent"></div>
-      </header>
+      </div>
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-6 py-6">

@@ -41,26 +41,9 @@ export const LoginSplash: React.FC<LoginSplashProps> = ({
   subtitle = 'Loading your briefing…',
   replayKey = 0,
 }) => {
-  // Splash is part of the auth surface — keep light mode for the
-  // ~2.4s lifetime so var(--canvas) inside the lens mark resolves
-  // to the light palette and the chrome stays consistent with the
-  // form pages the user just left.
-  //
-  // Snapshot the prior mode class and restore it exactly on unmount
-  // — never leave the body with no class (would unstyle the whole
-  // dashboard on the way out).
-  React.useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const body = document.body;
-    const hadLight = body.classList.contains('mode-light');
-    const hadDark = body.classList.contains('mode-dark');
-    body.classList.add('mode-light');
-    body.classList.remove('mode-dark');
-    return () => {
-      if (!hadLight) body.classList.remove('mode-light');
-      if (hadDark) body.classList.add('mode-dark');
-    };
-  }, []);
+  // Splash now follows the user's chosen theme. ThemeContext owns the
+  // body class and the auth palette flips via useAuthPalette() in the
+  // child components.
 
   return (
     <div

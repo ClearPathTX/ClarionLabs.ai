@@ -19,7 +19,7 @@ import { useTheme } from '../../context/ThemeContext'
  * can be reused unchanged.
  * ============================================================ */
 
-export type McHeaderTab = 'command' | 'pulse' | 'synth' | 'team'
+export type McHeaderTab = 'command' | 'pulse' | 'synth'
 
 export interface McHeaderProps {
   /** Active tab slug. Defaults to 'command'. */
@@ -76,13 +76,6 @@ export function McHeader({
           onClick={() => onTabClick?.('synth')}
         >
           SynthReport
-        </button>
-        <button
-          className={tabClass('team')}
-          title="Coming soon"
-          onClick={() => onTabClick?.('team')}
-        >
-          Team
         </button>
       </div>
 

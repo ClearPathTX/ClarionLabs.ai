@@ -73,13 +73,33 @@
   --accent-2-line: rgba(255, 71, 137, 0.34);
 
   /* Lines */
-  --hairline: rgba(255, 255, 255, 0.08);
-  --divider:  rgba(255, 255, 255, 0.14);
+  --hairline:   rgba(255, 255, 255, 0.08);
+  --hairline-2: rgba(255, 255, 255, 0.14);
+  --divider:    rgba(255, 255, 255, 0.14);
+
+  /* Status — promoted out of .mc-shell scope so settings pages,
+   * dropdowns, and any non-dashboard surface can use them. The
+   * .mc-shell block in mission-control.css still overrides these
+   * with its own dashboard-tuned values for the Pulse cards etc. */
+  --ok:        #34d29a;
+  --ok-soft:   rgba(52, 210, 154, 0.13);
+  --ok-line:   rgba(52, 210, 154, 0.32);
+
+  --warn:      #ffb047;
+  --warn-soft: rgba(255, 176, 71, 0.12);
+  --warn-line: rgba(255, 176, 71, 0.32);
+
+  --crit:      #ff3b3b;
+  --crit-soft: rgba(255, 59, 59, 0.14);
+  --crit-line: rgba(255, 59, 59, 0.40);
 
   /* Shadows */
   --shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.25);
   --shadow-md: 0 12px 36px rgba(0, 0, 0, 0.35);
   --shadow-lg: 0 24px 72px rgba(0, 0, 0, 0.45);
+  /* Heavier elevation for floating panels (dropdown, popover) where
+   * --shadow-lg alone leaves the panel feeling glued to the surface. */
+  --shadow-overlay: 0 20px 56px rgba(0, 0, 0, 0.55), 0 4px 12px rgba(0, 0, 0, 0.30);
 
   color-scheme: dark;
 }
@@ -109,12 +129,27 @@
   --accent-2-soft: rgba(224, 23, 102, 0.10);
   --accent-2-line: rgba(224, 23, 102, 0.26);
 
-  --hairline: rgba(12, 26, 42, 0.08);
-  --divider:  rgba(12, 26, 42, 0.14);
+  --hairline:   rgba(12, 26, 42, 0.08);
+  --hairline-2: rgba(12, 26, 42, 0.18);
+  --divider:    rgba(12, 26, 42, 0.14);
+
+  /* Status — light variants, picked for AA contrast on #ffffff cards. */
+  --ok:        #0e8c52;
+  --ok-soft:   rgba(14, 140, 82, 0.08);
+  --ok-line:   rgba(14, 140, 82, 0.30);
+
+  --warn:      #b86a00;
+  --warn-soft: rgba(184, 106, 0, 0.10);
+  --warn-line: rgba(184, 106, 0, 0.32);
+
+  --crit:      #d61f1f;
+  --crit-soft: rgba(214, 31, 31, 0.08);
+  --crit-line: rgba(214, 31, 31, 0.32);
 
   --shadow-sm: 0 4px 12px rgba(12, 26, 42, 0.06);
   --shadow-md: 0 12px 36px rgba(12, 26, 42, 0.10);
   --shadow-lg: 0 24px 72px rgba(12, 26, 42, 0.14);
+  --shadow-overlay: 0 20px 56px rgba(12, 26, 42, 0.18), 0 4px 12px rgba(12, 26, 42, 0.10);
 
   color-scheme: light;
 }

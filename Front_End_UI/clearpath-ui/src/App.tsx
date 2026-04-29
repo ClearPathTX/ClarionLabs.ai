@@ -49,12 +49,13 @@ import { MessengerInbox } from './pages/MessengerInbox'
 import { LiveCallCoach } from './pages/LiveCallCoach'
 import { CTMDashboard } from './pages/CTMDashboard'
 import { CTMAgentProfile } from './pages/CTMAgentProfile'
-import { SynthReport } from './pages/SynthReport'
+// SynthReport is mounted via MissionControl (Home initialView="synth"),
+// not as a top-level route — direct import was leftover from earlier
+// routing and was failing the build with TS6133 (unused).
 import { CtmPhoneWidget } from './components/CtmPhoneWidget'
 import { TwilioDeviceProvider } from './contexts/TwilioDeviceContext'
 import { HelpWidget } from './components/saas/HelpWidget'
 import { AnalystWidgetProvider } from './contexts/AnalystWidgetContext'
-import { NavHistoryProvider } from './contexts/NavHistoryContext'
 import { AnalystWidgetGlobal } from './components/AnalystWidgetGlobal'
 import { MLVersioning } from './pages/MLVersioning'
 import { authApi } from './services/authApi'
@@ -147,7 +148,6 @@ function App() {
     <ErrorBoundary>
       <ToastProvider>
         <BrowserRouter>
-          <NavHistoryProvider>
           <AnalystWidgetProvider>
           <Routes>
         {/* Public routes - no authentication required */}
@@ -326,7 +326,6 @@ function App() {
           <AnalystWidgetGlobal />
           <CookieConsentBanner />
           </AnalystWidgetProvider>
-          </NavHistoryProvider>
         </BrowserRouter>
       </ToastProvider>
     </ErrorBoundary>

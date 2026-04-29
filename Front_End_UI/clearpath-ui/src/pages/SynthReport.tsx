@@ -11,10 +11,7 @@ import {
   ArrowUpDown, X, Activity, Percent, Sparkles,
 } from 'lucide-react'
 // BarChart, Bar imported when needed for Meta/Google phases
-import { ProfileButton } from '../components/ProfileButton'
-import { BackButton } from '../components/navigation/BackButton'
-import { HomeLogo } from '../components/navigation/HomeLogo'
-import { ModuleHeader } from '../components/navigation/ModuleHeader'
+import { GlobalNav } from '../components/navigation/GlobalNav'
 import { INSIGHT_STYLES, PRIORITY_STYLES } from '../components/pulse/takeawayStyles'
 import { formatCurrency, formatNumber } from '../lib/utils'
 import {
@@ -3172,32 +3169,18 @@ export function SynthReport({ embedded = false }: SynthReportProps = {}) {
       </div>
 
       {/* Header */}
-      <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-50 shadow-lg shadow-cyan-500/5">
-        <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/30 to-transparent" />
-        <div className="max-w-screen-2xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-3 min-w-0">
-            <BackButton />
-            <HomeLogo size="sm" />
-            <ModuleHeader
-              title="SynthReport"
-              subtitle="Executive Performance Dashboard"
-              size="sm"
-            />
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={downloadPdf}
-              disabled={downloadingPdf || loadingTabs}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-cyan-300 hover:text-white bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 hover:border-cyan-400/60 rounded-xl transition-all duration-200 disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              {downloadingPdf ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-              {downloadingPdf ? 'Generating...' : 'PDF'}
-            </button>
-            <ProfileButton />
-          </div>
-        </div>
-        <div className="absolute bottom-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/20 to-transparent" />
-      </header>
+      <GlobalNav
+        actions={
+          <button
+            onClick={downloadPdf}
+            disabled={downloadingPdf || loadingTabs}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-cyan-300 hover:text-white bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 hover:border-cyan-400/60 rounded-xl transition-all duration-200 disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            {downloadingPdf ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+            {downloadingPdf ? 'Generating...' : 'PDF'}
+          </button>
+        }
+      />
 
       {body}
     </div>

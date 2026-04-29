@@ -40,9 +40,6 @@ export interface McHeroV2Props {
   /** Where the analyst lives — Console + chip + insight CTAs route here.
    *  Path receives a `?q=<encoded prompt>` query string. */
   analystPath: string
-  /** Where the SynthReport lives — defaults to /synth-report for internal,
-   *  /saas/synth-report for SaaS users. Caller chooses. */
-  synthReportPath?: string
   /** State-of-business payload — passed in from MissionControl so the
    *  ribbon and the module-card metrics share a single fetch. */
   sob: StateOfBusinessResponse | null
@@ -55,32 +52,35 @@ export interface McHeroV2Props {
   /** Switch the dashboard to the Pulse / Signal view. The signal preview
    *  slab is a teaser — every CTA on it routes here. */
   onOpenPulse: () => void
-  /** Switch the dashboard to the SynthReport tab. When provided, the
-   *  "Open SynthReport" CTA stays in-shell instead of navigating away
-   *  (avoids a re-mount of the MC chrome). */
-  onOpenSynth?: () => void
 }
 
 export function McHeroV2({
   userFirstName,
   analystPath,
-  synthReportPath = '/synth-report',
   sob,
   sobLoading,
   insights,
   insightsLoading,
   onOpenPulse,
-  onOpenSynth,
 }: McHeroV2Props) {
   const navigate = useNavigate()
 
   // Single shared seed-Clarion handler — every chip / starter / insight /
-  // action ends up here. Builds the analyst URL and navigates.
+  // action ends up here. Builds the analyst URL and navigates. Optional
+  // context ids (briefId / takeawayId) are forwarded as URL params so the
+  // analyst page can pass them to the chat backend, which prepends the
+  // referenced artifact to the system prompt for grounding.
   const handleAsk = useMemo(
-    () => (query: string) => {
+    () => (
+      query: string,
+      ctx?: { briefId?: number | null; takeawayId?: number | null }
+    ) => {
       const q = query.trim()
       if (!q) return
-      navigate(`${analystPath}?q=${encodeURIComponent(q)}`)
+      const params = new URLSearchParams({ q })
+      if (ctx?.briefId)    params.set('context_brief_id',    String(ctx.briefId))
+      if (ctx?.takeawayId) params.set('context_takeaway_id', String(ctx.takeawayId))
+      navigate(`${analystPath}?${params.toString()}`)
     },
     [analystPath, navigate]
   )
@@ -88,14 +88,6 @@ export function McHeroV2({
   const handleNavigate = (path: string) => {
     if (!path) return
     navigate(path)
-  }
-
-  const handleOpenSynth = () => {
-    if (onOpenSynth) {
-      onOpenSynth()
-      return
-    }
-    navigate(synthReportPath)
   }
 
   // v2.3 secondary CTA — routes to the analyst page with no prefilled
@@ -126,7 +118,6 @@ export function McHeroV2({
         data={insights}
         loading={insightsLoading}
         onAsk={handleAsk}
-        onOpenSynth={handleOpenSynth}
         onOpenPulse={onOpenPulse}
       />
     </section>
