@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { COLOR_AUTH as COLOR, ROLE_AUTH as ROLE, TYPE } from '../lib/clarion-tokens'
+import { TYPE, useAuthPalette } from '../lib/clarion-tokens'
 import { AuthFrame } from '../components/auth/AuthFrame'
 import { Field, Input, Btn, Eyebrow, Icon } from '../components/auth/AuthPrimitives'
 import { LoginSplash } from '../components/auth/LoginSplash'
@@ -9,6 +9,7 @@ import { authApi } from '../services/authApi'
 import { saasApi } from '../services/saasApi'
 
 export const Login = () => {
+  const { COLOR, ROLE } = useAuthPalette()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const redirectPath = searchParams.get('redirect')

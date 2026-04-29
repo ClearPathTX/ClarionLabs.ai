@@ -8,12 +8,9 @@ import {
   ChevronDown,
   HelpCircle,
   FileText,
-  Moon,
-  Sun,
 } from 'lucide-react'
 import { authApi } from '../../services/authApi'
 import { saasApi, type SaaSUser } from '../../services/saasApi'
-import { useTheme } from '../../context/ThemeContext'
 
 /* ============================================================
  * ProfileDropdown — unified avatar + menu used by both the
@@ -57,7 +54,6 @@ export function ProfileDropdown({
   const [dropdownPosition, setDropdownPosition] = useState({ top: 0, right: 0 })
   const buttonRef = useRef<HTMLButtonElement>(null)
   const dropdownRef = useRef<HTMLDivElement>(null)
-  const { theme, setTheme } = useTheme()
 
   /* ── Identity load ─────────────────────────────────────────
    * Staff: synchronous read from localStorage via authApi.
@@ -234,34 +230,6 @@ export function ProfileDropdown({
             <span>Take a Tour</span>
           </button>
         )}
-
-        {/* Theme — segmented Light/Dark control. Lives next to the
-            other persistent prefs (Settings); choice persists per
-            device via localStorage and is synced to the user's
-            server profile when authenticated. */}
-        <div className="clarion-pf-theme" role="group" aria-label="Theme">
-          <span className="clarion-pf-theme-label">Theme</span>
-          <div className="clarion-pf-theme-seg">
-            <button
-              type="button"
-              className={`clarion-pf-theme-btn${theme === 'light' ? ' on' : ''}`}
-              aria-pressed={theme === 'light'}
-              onClick={() => setTheme('light')}
-            >
-              <Sun size={13} />
-              <span>Light</span>
-            </button>
-            <button
-              type="button"
-              className={`clarion-pf-theme-btn${theme === 'dark' ? ' on' : ''}`}
-              aria-pressed={theme === 'dark'}
-              onClick={() => setTheme('dark')}
-            >
-              <Moon size={13} />
-              <span>Dark</span>
-            </button>
-          </div>
-        </div>
 
         <div className="clarion-pf-divider" role="separator" />
 

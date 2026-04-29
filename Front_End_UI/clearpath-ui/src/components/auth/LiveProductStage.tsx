@@ -1,4 +1,5 @@
 import { FONT, MOTION, useAuthPalette } from '../../lib/clarion-tokens';
+import { useTheme } from '../../context/ThemeContext';
 import { Icon } from './AuthPrimitives';
 
 /* ============================================================
@@ -75,15 +76,25 @@ interface BriefingCardProps {
 /* Briefing card — redacted Command Center insight pattern. */
 function BriefingCard({ accent: accentProp, indicator: indicatorProp }: BriefingCardProps) {
   const { COLOR, ROLE } = useAuthPalette();
+  const { theme } = useTheme();
+  const isDark = theme === 'dark';
   const accent = accentProp ?? ROLE.eyebrow;
   const indicator = indicatorProp ?? ROLE.indicator;
+  // Skeleton shimmer alpha — invert polarity so it reads as a faint
+  // dark blob on light card / faint light blob on dark card.
+  const skeletonRgb = isDark ? '255,255,255' : '12,26,42';
   const blur = (w: number, h: number, mute: number = 0.20) => (
     <span style={{
       display: 'inline-block', width: w, height: h, borderRadius: 4,
-      background: `rgba(12,26,42,${mute})`,
+      background: `rgba(${skeletonRgb},${mute})`,
       filter: 'blur(2px)', verticalAlign: 'middle',
     }} />
   );
+  // Card shadow — use the design-system tokens which already flip per
+  // theme via the .mode-light / .mode-dark cascade on body.
+  const cardShadow = isDark
+    ? '0 1px 2px rgba(0,0,0,0.30), 0 32px 64px -20px rgba(0,0,0,0.55)'
+    : '0 1px 2px rgba(12,26,42,0.04), 0 32px 64px -20px rgba(12,26,42,0.18)';
   return (
     <div style={{
       width: '100%', maxWidth: 720,
@@ -92,7 +103,7 @@ function BriefingCard({ accent: accentProp, indicator: indicatorProp }: Briefing
       border: `1px solid ${COLOR.cardBorder}`,
       borderRadius: 16,
       padding: '40px 28px 44px',
-      boxShadow: '0 1px 2px rgba(12,26,42,0.04), 0 32px 64px -20px rgba(12,26,42,0.18)',
+      boxShadow: cardShadow,
       animation: `auth-fade-in ${MOTION.fadeIn}`,
     }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
@@ -164,8 +175,14 @@ interface ModuleStripProps {
 /* Module health strip — six channels, deterministic state. */
 function ModuleStrip({ accent: accentProp, indicator: indicatorProp }: ModuleStripProps) {
   const { COLOR, ROLE } = useAuthPalette();
+  const { theme } = useTheme();
+  const isDark = theme === 'dark';
   const accent = accentProp ?? ROLE.primaryCta;
   const indicator = indicatorProp ?? ROLE.indicator;
+  // Frosted-glass panel — translucent white on light canvas, very
+  // faint translucent light on dark canvas so it reads as a glass
+  // tint rather than a forgotten light-mode element.
+  const panelBg = isDark ? 'rgba(255,255,255,0.04)' : 'rgba(255,255,255,0.6)';
   const modules = [
     { name: 'Meta',   status: 'live', tone: indicator },
     { name: 'Google', status: 'live', tone: indicator },
@@ -179,7 +196,7 @@ function ModuleStrip({ accent: accentProp, indicator: indicatorProp }: ModuleStr
       display: 'flex', alignItems: 'stretch',
       border: `1px solid ${COLOR.hairline}`,
       borderRadius: 10, overflow: 'hidden',
-      background: 'rgba(255,255,255,0.6)',
+      background: panelBg,
       backdropFilter: 'blur(10px)', WebkitBackdropFilter: 'blur(10px)',
       width: '100%', maxWidth: 720,
       animation: `auth-fade-in 800ms ease-out 120ms both`,
@@ -217,13 +234,18 @@ interface StageDemoCtaProps {
 /* Promoted demo CTA — pill, lives at the foot of the stage. */
 function StageDemoCta({ accent: accentProp, onClick }: StageDemoCtaProps) {
   const { COLOR, ROLE } = useAuthPalette();
+  const { theme } = useTheme();
+  const isDark = theme === 'dark';
   const accent = accentProp ?? ROLE.primaryCta;
   const inkOnAccent = accent === COLOR.rose ? COLOR.inkOnRose : COLOR.inkOnTeal;
+  // Same frosted-glass treatment as ModuleStrip — flips polarity per
+  // theme so it doesn't render as a chunk of white sitting on dark.
+  const pillBg = isDark ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.7)';
   return (
     <a href="#" onClick={(e) => { e.preventDefault(); onClick && onClick(); }} style={{
       display: 'inline-flex', alignItems: 'center', gap: 12,
       padding: '10px 14px 10px 12px',
-      background: 'rgba(255,255,255,0.7)',
+      background: pillBg,
       border: `1px solid ${COLOR.divider}`,
       borderRadius: 999, textDecoration: 'none',
       color: COLOR.ink, fontFamily: FONT.sans,

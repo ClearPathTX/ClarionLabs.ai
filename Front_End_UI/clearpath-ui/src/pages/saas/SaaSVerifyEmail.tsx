@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { COLOR_AUTH as COLOR, ROLE_AUTH as ROLE, TYPE } from '../../lib/clarion-tokens'
+import { TYPE, useAuthPalette } from '../../lib/clarion-tokens'
 import { Btn, Eyebrow } from '../../components/auth/AuthPrimitives'
 import { ClarionMark, ClarionMarkSpin } from '../../components/brand/ClarionMark'
 import { saasApi } from '../../services/saasApi'
@@ -14,6 +14,7 @@ import { saasApi } from '../../services/saasApi'
  * is shown on every state at 56px so the brand identity holds.
  * ============================================================ */
 export const SaaSVerifyEmail = () => {
+  const { COLOR, ROLE } = useAuthPalette()
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const token = searchParams.get('token')

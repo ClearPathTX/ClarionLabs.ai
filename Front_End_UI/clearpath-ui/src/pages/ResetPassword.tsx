@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { COLOR_AUTH as COLOR, ROLE_AUTH as ROLE, TYPE } from '../lib/clarion-tokens'
+import { TYPE, useAuthPalette } from '../lib/clarion-tokens'
 import { AuthFrame } from '../components/auth/AuthFrame'
 import { Field, Input as AuthInput, Btn, Eyebrow, PasswordRules } from '../components/auth/AuthPrimitives'
 import { ClarionMarkSpin } from '../components/brand/ClarionMark'
@@ -21,6 +21,7 @@ type PageState = 'loading' | 'valid' | 'invalid' | 'success'
  * one, so we build the update form by hand here).
  * ============================================================ */
 export const ResetPassword = () => {
+  const { COLOR, ROLE } = useAuthPalette()
   const navigate = useNavigate()
   const toast = useToast()
   const [searchParams] = useSearchParams()

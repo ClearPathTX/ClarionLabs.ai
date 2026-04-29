@@ -7,7 +7,7 @@ import {
   useElements,
 } from '@stripe/react-stripe-js'
 import { loadStripe } from '@stripe/stripe-js'
-import { COLOR_AUTH as COLOR, FONT, ROLE_AUTH as ROLE, TYPE } from '../../lib/clarion-tokens'
+import { FONT, TYPE, useAuthPalette } from '../../lib/clarion-tokens'
 import { SignUpAccount } from '../../components/auth/SignUpAccount'
 import { SignUpConnect } from '../../components/auth/SignUpConnect'
 import { AuthFrame } from '../../components/auth/AuthFrame'
@@ -40,6 +40,7 @@ interface PaymentStepProps {
 }
 
 const PaymentStep = ({ onBack, onSuccess }: PaymentStepProps) => {
+  const { COLOR, ROLE } = useAuthPalette()
   const stripe = useStripe()
   const elements = useElements()
   const [isLoading, setIsLoading] = useState(false)
@@ -226,6 +227,7 @@ const PaymentStep = ({ onBack, onSuccess }: PaymentStepProps) => {
  *   Step 3 — Payment (Stripe Elements, preserved from prior impl)
  * ============================================================ */
 export const SaaSRegister = () => {
+  const { COLOR } = useAuthPalette()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const invitationToken = searchParams.get('invitation_token')
