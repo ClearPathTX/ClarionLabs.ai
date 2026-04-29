@@ -852,21 +852,22 @@ export const AutoDialer = () => {
   const [salesforceConnected, setSalesforceConnected] = useState(false)
   const [selectedSalesforceStatus, setSelectedSalesforceStatus] = useState<string>('')
   const [selectedSalesforceDisposition, setSelectedSalesforceDisposition] = useState<string>('')
-  const [callNotes, setCallNotes] = useState<string>('')
   const [callLogNotes, setCallLogNotes] = useState<string>('')
+  // Whether the rep wants Salesforce Lead.OwnerId reassigned to them when
+  // they submit their decision. Off by default — opt-in only.
+  const [assignOwner, setAssignOwner] = useState<boolean>(false)
 
   // Claim-modal submission flow.
   //   isSubmittingDecision blocks the buttons + shows a spinner.
-  //   submissionResult holds the per-field SF sync results and any
-  //   notes-truncation detail returned from the backend so the modal
-  //   can warn the rep before closing.
+  //   submissionResult holds the per-field SF sync results returned from
+  //   the backend so the modal can warn the rep about partial failures
+  //   before closing.
   // Flow:
   //   1. Rep clicks Claim Lead / Keep in Dialer
   //   2. We POST and *wait*
-  //   3. If notes failed, surface a banner and stop auto-close
-  //   4. If notes were truncated but otherwise OK, show a yellow warning
-  //      and let the rep choose to close or edit
-  //   5. Anything else → close as before
+  //   3. If any SF field sync failed, surface a banner and stop auto-close
+  //      so the rep can choose to retry or close anyway.
+  //   4. Otherwise → close as before
   const [isSubmittingDecision, setIsSubmittingDecision] = useState(false)
   const [submissionResult, setSubmissionResult] = useState<{
     decision: 'claim' | 'keep_in_dialer'
@@ -874,15 +875,12 @@ export const AutoDialer = () => {
       keep_in_dialer: 'ok' | 'failed' | 'skipped'
       status: 'ok' | 'failed' | 'skipped'
       disposition: 'ok' | 'failed' | 'skipped'
-      notes: 'ok' | 'failed' | 'skipped'
       task: 'ok' | 'failed' | 'skipped'
       owner: 'ok' | 'failed' | 'skipped'
     }
-    notes_detail: {
-      truncated?: boolean
-      chars_dropped?: number
-      error?: string | null
-    }
+    // Reserved for future per-field detail; kept in shape so the backend
+    // response can deserialize cleanly even if unused by the modal today.
+    notes_detail: Record<string, unknown>
   } | null>(null)
 
   // Reports Tab State (rep_admin only)
@@ -1075,8 +1073,8 @@ export const AutoDialer = () => {
       setDisconnectReason(null)
       setSelectedSalesforceStatus('')
       setSelectedSalesforceDisposition('')
-      setCallNotes('')
       setCallLogNotes('')
+      setAssignOwner(false)
       setSubmissionResult(null)
       setIsSubmittingDecision(false)
     } catch (err) {
@@ -1774,8 +1772,8 @@ export const AutoDialer = () => {
           decision: decision,
           salesforce_status: selectedSalesforceStatus || undefined,
           salesforce_disposition: selectedSalesforceDisposition || undefined,
-          call_notes: callNotes || undefined,
-          call_log_notes: callLogNotes || undefined
+          call_log_notes: callLogNotes || undefined,
+          assign_owner: assignOwner,
         })
       })
     } catch (err) {
@@ -1805,29 +1803,16 @@ export const AutoDialer = () => {
     const syncResults = body?.sync_results ?? {}
     const notesDetail = body?.notes_detail ?? {}
 
-    const notesFailed = syncResults.notes === 'failed'
-    const notesTruncated = syncResults.notes === 'ok' && notesDetail?.truncated === true
-    const otherFieldFailed =
+    const anyFieldFailed =
       syncResults.status === 'failed' ||
       syncResults.disposition === 'failed' ||
       syncResults.task === 'failed' ||
       syncResults.owner === 'failed'
 
-    // If the rep submitted call notes and SF rejected them, keep the modal
-    // open so they can shorten and retry. Their lead status/disposition
-    // updates already landed — no need to re-send on retry.
-    if (notesFailed || otherFieldFailed) {
-      setSubmissionResult({
-        decision,
-        sync_results: syncResults,
-        notes_detail: notesDetail,
-      })
-      return
-    }
-
-    // Truncation is a soft warning — surface it but don't block the close.
-    // The rep can review the warning, then close or edit if they want.
-    if (notesTruncated) {
+    // Surface partial Salesforce failures so the rep knows what didn't sync
+    // (status/disposition/task/owner). Fields that did sync stay in SF —
+    // we don't re-send on retry.
+    if (anyFieldFailed) {
       setSubmissionResult({
         decision,
         sync_results: syncResults,
@@ -1849,9 +1834,9 @@ export const AutoDialer = () => {
     }, 1500)
   }
 
-  // Rep chose "Close anyway" on the partial-failure banner — accept that the
-  // notes didn't land and close the modal. Status/disposition/owner updates
-  // that DID succeed remain in Salesforce.
+  // Rep chose "Close anyway" on the partial-failure banner — accept that
+  // some sync(s) didn't land and close the modal. Fields that DID succeed
+  // remain in Salesforce.
   const handleCloseAfterPartialFailure = () => {
     if (!submissionResult) return
     const decision = submissionResult.decision
@@ -1866,11 +1851,11 @@ export const AutoDialer = () => {
     }, 500)
   }
 
-  // Rep chose "Edit notes and retry" — return to the form so they can shorten
-  // their note. We don't re-send fields that already landed in Salesforce.
+  // Rep chose "Edit and retry" — return to the form. Fields that already
+  // landed in Salesforce won't be re-sent (the modal renders them read-only
+  // when they're already "ok" in sync_results).
   const handleEditNotesAndRetry = () => {
     setSubmissionResult(null)
-    // Note: callNotes is preserved so the rep can edit, not retype.
   }
 
   // =========================================================================
@@ -2350,8 +2335,8 @@ export const AutoDialer = () => {
           // Reset Salesforce form fields
           setSelectedSalesforceStatus('')
           setSelectedSalesforceDisposition('')
-          setCallNotes('')
           setCallLogNotes('')
+          setAssignOwner(false)
           setSubmissionResult(null)
           setIsSubmittingDecision(false)
           // Play sound for connected call
@@ -8131,26 +8116,8 @@ export const AutoDialer = () => {
                     </div>
                   )}
 
-                  {/* Call Notes */}
+                  {/* Activity Log Notes — saved as a Salesforce Task */}
                   <div className="mb-4">
-                    <label className="block text-gray-400 text-sm mb-2">
-                      Call Notes (saved to Lead Description)
-                    </label>
-                    <textarea
-                      value={callNotes}
-                      onChange={(e) => setCallNotes(e.target.value)}
-                      maxLength={5000}
-                      rows={3}
-                      placeholder="General notes about the conversation..."
-                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500 transition-colors resize-none"
-                    />
-                    <div className="text-gray-500 text-xs mt-1 text-right">
-                      {callNotes.length} / 5000 characters
-                    </div>
-                  </div>
-
-                  {/* Call Log Notes */}
-                  <div>
                     <label className="block text-gray-400 text-sm mb-2">
                       Activity Log Notes (saved as Task)
                     </label>
@@ -8166,6 +8133,21 @@ export const AutoDialer = () => {
                       {callLogNotes.length} / 5000 characters
                     </div>
                   </div>
+
+                  {/* Assign-as-owner toggle. Defaults off — reps opt in only
+                      when they actually want to take ownership of the lead
+                      in Salesforce. */}
+                  <label className="flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={assignOwner}
+                      onChange={(e) => setAssignOwner(e.target.checked)}
+                      className="w-4 h-4 accent-cyan-500"
+                    />
+                    <span className="text-gray-300 text-sm">
+                      Assign me as the owner of this lead in Salesforce
+                    </span>
+                  </label>
                 </div>
               )}
               {/* Warm Transfer Active — Complete/Cancel buttons */}
@@ -8466,72 +8448,34 @@ export const AutoDialer = () => {
                   from auto-closing so the rep can decide what to do. */}
               {submissionResult && (() => {
                 const sr = submissionResult.sync_results
-                const nd = submissionResult.notes_detail
-                const notesFailed = sr.notes === 'failed'
-                const notesTruncated = sr.notes === 'ok' && nd?.truncated === true
-                const otherFailed =
+                const anyFailed =
                   sr.status === 'failed' ||
                   sr.disposition === 'failed' ||
                   sr.task === 'failed' ||
                   sr.owner === 'failed'
-                const isError = notesFailed || otherFailed
-                const tone = isError
-                  ? 'bg-red-500/10 border-red-500/40 text-red-200'
-                  : 'bg-amber-500/10 border-amber-500/40 text-amber-200'
-                const headingTone = isError ? 'text-red-300' : 'text-amber-300'
 
                 return (
-                  <div className={`mb-3 p-4 rounded-xl border ${tone}`}>
+                  <div className="mb-3 p-4 rounded-xl border bg-red-500/10 border-red-500/40 text-red-200">
                     <div className="flex items-start gap-3">
-                      <AlertCircle className={`w-5 h-5 flex-shrink-0 mt-0.5 ${headingTone}`} />
+                      <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5 text-red-300" />
                       <div className="flex-1 min-w-0">
-                        <div className={`font-semibold ${headingTone} mb-1`}>
-                          {notesFailed
-                            ? 'Call note didn\'t save to Salesforce'
-                            : notesTruncated
-                              ? 'Call note was shortened'
-                              : 'Some Salesforce updates failed'}
+                        <div className="font-semibold text-red-300 mb-1">
+                          Some Salesforce updates failed
                         </div>
                         <ul className="text-sm space-y-0.5 leading-snug">
                           {sr.status === 'ok' && <li>✓ Status updated</li>}
                           {sr.status === 'failed' && <li>✗ Status update failed</li>}
                           {sr.disposition === 'ok' && <li>✓ Disposition updated</li>}
                           {sr.disposition === 'failed' && <li>✗ Disposition update failed</li>}
-                          {sr.notes === 'ok' && !notesTruncated && <li>✓ Call note saved</li>}
-                          {notesTruncated && (
-                            <li>
-                              ⚠ Call note saved but trimmed by {nd.chars_dropped ?? 0} characters
-                              to fit Salesforce's 255-character limit.
-                            </li>
-                          )}
-                          {notesFailed && (
-                            <li>
-                              ✗ Call note rejected: {nd?.error || 'unknown error'}
-                            </li>
-                          )}
                           {sr.task === 'ok' && <li>✓ Activity log task created</li>}
                           {sr.task === 'failed' && <li>✗ Activity log task failed</li>}
                           {sr.owner === 'ok' && <li>✓ You're now the Salesforce owner</li>}
                           {sr.owner === 'failed' && <li>✗ Owner reassignment failed</li>}
                         </ul>
-                        {notesFailed && (() => {
-                          const okFields: string[] = []
-                          if (sr.status === 'ok') okFields.push('status')
-                          if (sr.disposition === 'ok') okFields.push('disposition')
-                          if (sr.owner === 'ok') okFields.push('ownership')
-                          if (sr.task === 'ok') okFields.push('activity log')
-                          return (
-                            <p className="text-xs mt-2 text-gray-300">
-                              {okFields.length > 0
-                                ? `Your ${okFields.join(', ')} update${okFields.length === 1 ? '' : 's'} already saved. Shorten your note and submit again, or close anyway to skip the note.`
-                                : 'Shorten your note and submit again, or close anyway to skip the note.'}
-                            </p>
-                          )
-                        })()}
                       </div>
                     </div>
                     <div className="flex gap-2 mt-3">
-                      {(notesFailed || otherFailed) && (
+                      {anyFailed && (
                         <button
                           onClick={handleEditNotesAndRetry}
                           className="flex-1 px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg text-sm font-semibold transition-colors"

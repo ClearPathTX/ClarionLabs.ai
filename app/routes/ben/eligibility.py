@@ -1844,7 +1844,7 @@ async def refresh_eligibility(
     # Create eligibility request
     request = EligibilityCheckRequest(
         patient_id=patient_id,
-        policy_id=policy.id,
+        policy_id=str(policy.id),
     )
 
     # Perform check (reuse existing endpoint logic)

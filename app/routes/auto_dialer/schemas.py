@@ -27,5 +27,9 @@ class LeadDecisionRequest(BaseModel):
     # Salesforce integration fields (all optional)
     salesforce_status: Optional[str] = None
     salesforce_disposition: Optional[str] = None  # writes to custom Lead.Disposition__c
-    call_notes: Optional[str] = Field(None, max_length=5000)
     call_log_notes: Optional[str] = Field(None, max_length=5000)
+    # Whether to reassign Salesforce Lead.OwnerId to this rep. The modal lets
+    # the rep choose explicitly — we no longer auto-assign based on whether
+    # they filled in any field. Default False so a missing field never
+    # silently changes ownership.
+    assign_owner: bool = False
