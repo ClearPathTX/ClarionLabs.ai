@@ -1,5 +1,5 @@
 import React from 'react';
-import { COLOR_AUTH as COLOR, FONT, ROLE_AUTH as ROLE, TYPE } from '../../lib/clarion-tokens';
+import { FONT, TYPE, useAuthPalette } from '../../lib/clarion-tokens';
 import { AuthFrame } from './AuthFrame';
 import { Field, Input, Btn, Eyebrow, PasswordRules } from './AuthPrimitives';
 
@@ -23,6 +23,7 @@ export interface SignUpAccountProps {
 }
 
 export function SignUpAccount({ onContinue, onSignInLink }: SignUpAccountProps) {
+  const { COLOR, ROLE } = useAuthPalette();
   const [pwd, setPwd] = React.useState('');
   return (
     <AuthFrame label="Sign up · Step 1" tall>

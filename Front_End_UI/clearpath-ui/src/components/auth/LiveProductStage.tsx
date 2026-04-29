@@ -1,4 +1,4 @@
-import { COLOR_AUTH as COLOR, FONT, ROLE_AUTH as ROLE, MOTION } from '../../lib/clarion-tokens';
+import { FONT, MOTION, useAuthPalette } from '../../lib/clarion-tokens';
 import { Icon } from './AuthPrimitives';
 
 /* ============================================================
@@ -27,6 +27,7 @@ interface TrajectoryChartProps {
 
 /* Trajectory chart — fixed-seed series, draws in on a 7s loop. */
 function TrajectoryChart({ width = 478, height = 88, accent }: TrajectoryChartProps) {
+  const { COLOR } = useAuthPalette();
   const series = [42, 38, 44, 41, 46, 52, 49, 55, 58, 54, 61, 65, 62, 68, 72, 69, 74, 78, 75, 81, 84, 80, 86, 90];
   const min = 30, max = 95;
   const stepX = width / (series.length - 1);
@@ -72,7 +73,10 @@ interface BriefingCardProps {
 }
 
 /* Briefing card — redacted Command Center insight pattern. */
-function BriefingCard({ accent = ROLE.eyebrow, indicator = ROLE.indicator }: BriefingCardProps) {
+function BriefingCard({ accent: accentProp, indicator: indicatorProp }: BriefingCardProps) {
+  const { COLOR, ROLE } = useAuthPalette();
+  const accent = accentProp ?? ROLE.eyebrow;
+  const indicator = indicatorProp ?? ROLE.indicator;
   const blur = (w: number, h: number, mute: number = 0.20) => (
     <span style={{
       display: 'inline-block', width: w, height: h, borderRadius: 4,
@@ -158,7 +162,10 @@ interface ModuleStripProps {
 }
 
 /* Module health strip — six channels, deterministic state. */
-function ModuleStrip({ accent = ROLE.primaryCta, indicator = ROLE.indicator }: ModuleStripProps) {
+function ModuleStrip({ accent: accentProp, indicator: indicatorProp }: ModuleStripProps) {
+  const { COLOR, ROLE } = useAuthPalette();
+  const accent = accentProp ?? ROLE.primaryCta;
+  const indicator = indicatorProp ?? ROLE.indicator;
   const modules = [
     { name: 'Meta',   status: 'live', tone: indicator },
     { name: 'Google', status: 'live', tone: indicator },
@@ -208,7 +215,9 @@ interface StageDemoCtaProps {
 }
 
 /* Promoted demo CTA — pill, lives at the foot of the stage. */
-function StageDemoCta({ accent = ROLE.primaryCta, onClick }: StageDemoCtaProps) {
+function StageDemoCta({ accent: accentProp, onClick }: StageDemoCtaProps) {
+  const { COLOR, ROLE } = useAuthPalette();
+  const accent = accentProp ?? ROLE.primaryCta;
   const inkOnAccent = accent === COLOR.rose ? COLOR.inkOnRose : COLOR.inkOnTeal;
   return (
     <a href="#" onClick={(e) => { e.preventDefault(); onClick && onClick(); }} style={{
@@ -249,11 +258,14 @@ export interface LiveProductStageProps {
 }
 
 export function LiveProductStage({
-  accent = ROLE.eyebrow,
-  indicator = ROLE.indicator,
+  accent: accentProp,
+  indicator: indicatorProp,
   showDemo = true,
   onDemoClick,
 }: LiveProductStageProps) {
+  const { ROLE } = useAuthPalette();
+  const accent = accentProp ?? ROLE.eyebrow;
+  const indicator = indicatorProp ?? ROLE.indicator;
   return (
     <div style={{
       position: 'relative', zIndex: 1, width: '100%',

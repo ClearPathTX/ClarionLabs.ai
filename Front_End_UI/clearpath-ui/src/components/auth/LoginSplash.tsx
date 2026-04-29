@@ -1,6 +1,6 @@
 import React from 'react'
 import { ClarionMarkReveal } from '../brand/ClarionMark'
-import { COLOR_AUTH as COLOR, FONT, ROLE_AUTH as ROLE, MOTION } from '../../lib/clarion-tokens'
+import { FONT, MOTION, useAuthPalette } from '../../lib/clarion-tokens'
 
 /* ============================================================
  * LoginSplash — full-screen post-login transition
@@ -41,6 +41,7 @@ export const LoginSplash: React.FC<LoginSplashProps> = ({
   subtitle = 'Loading your briefing…',
   replayKey = 0,
 }) => {
+  const { COLOR, ROLE } = useAuthPalette();
   // Splash now follows the user's chosen theme. ThemeContext owns the
   // body class and the auth palette flips via useAuthPalette() in the
   // child components.

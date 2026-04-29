@@ -1,5 +1,5 @@
 import React from 'react';
-import { COLOR_AUTH as COLOR, FONT, ROLE_AUTH as ROLE } from '../../lib/clarion-tokens';
+import { FONT, useAuthPalette } from '../../lib/clarion-tokens';
 
 /* ============================================================
  * ClarionLabs Auth · Form Primitives
@@ -58,6 +58,7 @@ export interface FieldProps {
 }
 
 export function Field({ label, hint, children, side }: FieldProps) {
+  const { COLOR } = useAuthPalette();
   return (
     <label style={{ display: 'flex', flexDirection: 'column', gap: 9, width: '100%' }}>
       <span style={{
@@ -80,7 +81,9 @@ export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> 
   accent?: string;
 }
 
-export function Input({ icon, accent = ROLE.focus, ...rest }: InputProps) {
+export function Input({ icon, accent: accentProp, ...rest }: InputProps) {
+  const { COLOR, ROLE } = useAuthPalette();
+  const accent = accentProp ?? ROLE.focus;
   const [focused, setFocused] = React.useState(false);
   const padY = 13, padX = 14, padL = icon ? padX + 22 : padX;
   return (
@@ -127,9 +130,11 @@ export interface BtnProps {
 }
 
 export function Btn({
-  kind = 'primary', children, accent = ROLE.primaryCta,
+  kind = 'primary', children, accent: accentProp,
   iconRight, full, type = 'button', onClick,
 }: BtnProps) {
+  const { COLOR, ROLE } = useAuthPalette();
+  const accent = accentProp ?? ROLE.primaryCta;
   const padY = 14, padX = 22;
   const inkOnAccent = accent === COLOR.rose ? COLOR.inkOnRose : COLOR.inkOnTeal;
   const base: React.CSSProperties = {
@@ -161,7 +166,9 @@ export interface EyebrowProps {
   dot?: boolean;
 }
 
-export function Eyebrow({ accent = ROLE.eyebrow, children, dot = true }: EyebrowProps) {
+export function Eyebrow({ accent: accentProp, children, dot = true }: EyebrowProps) {
+  const { ROLE } = useAuthPalette();
+  const accent = accentProp ?? ROLE.eyebrow;
   return (
     <div style={{
       display: 'inline-flex', alignItems: 'center', gap: 10,
@@ -185,7 +192,9 @@ export interface PasswordRulesProps {
 }
 
 /* Live password rules — checkmarks fill as each rule is met. */
-export function PasswordRules({ value = '', accent = ROLE.primaryCta }: PasswordRulesProps) {
+export function PasswordRules({ value = '', accent: accentProp }: PasswordRulesProps) {
+  const { COLOR, ROLE } = useAuthPalette();
+  const accent = accentProp ?? ROLE.primaryCta;
   const rules = [
     { id: 'len', label: '12+ characters', pass: value.length >= 12 },
     { id: 'sym', label: 'One symbol',     pass: /[^A-Za-z0-9]/.test(value) },

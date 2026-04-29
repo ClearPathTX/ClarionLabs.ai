@@ -12,7 +12,7 @@ import re as _re
 import secrets
 import urllib.parse
 from datetime import datetime, timedelta
-from typing import Optional, List
+from typing import Optional, List, Literal
 
 import base64
 
@@ -223,6 +223,9 @@ class SaaSProfileResponse(BaseModel):
     role: str = "member"
     is_email_verified: bool = False
     timezone: str = "America/New_York"
+    # Server-persisted UI theme. ``None`` means the user has not picked one
+    # and the client should fall back to its own default.
+    theme: Optional[Literal["light", "dark"]] = None
     deletion_status: Optional[str] = None
     deletion_scheduled_for: Optional[datetime] = None
     subscription_tier: str
@@ -231,6 +234,20 @@ class SaaSProfileResponse(BaseModel):
     trial_days_remaining: Optional[int] = None
     is_trial_expired: bool = False
     created_at: datetime
+
+
+class SaaSProfileUpdateRequest(BaseModel):
+    """Partial update for SaaS user profile.
+
+    Currently scoped to fields the SaaS dashboard surfaces (theme). New
+    user-editable profile fields should be added here rather than via a new
+    endpoint.
+    """
+    model_config = {"extra": "forbid"}
+
+    # Sending ``null`` explicitly clears the stored preference. A missing key
+    # leaves it untouched (handler checks ``model_fields_set``).
+    theme: Optional[Literal["light", "dark"]] = None
 
 
 class SaaSRefreshRequest(BaseModel):
@@ -864,6 +881,7 @@ async def get_profile(
         role=user_role,
         is_email_verified=current_user.is_email_verified,
         timezone=current_user.timezone or "America/New_York",
+        theme=current_user.theme,
         deletion_status=current_user.deletion_status,
         deletion_scheduled_for=current_user.deletion_scheduled_for,
         subscription_tier=org.subscription_tier if org else 'free',
@@ -873,6 +891,32 @@ async def get_profile(
         is_trial_expired=is_trial_expired,
         created_at=current_user.created_at
     )
+
+
+@router.patch("/profile", response_model=SaaSProfileResponse)
+async def update_profile(
+    body: SaaSProfileUpdateRequest,
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """Update partial profile fields for the current SaaS user.
+
+    Currently supports updating ``theme`` (light/dark/null). Returns the same
+    shape as ``GET /saas/profile`` so the client can refresh its cached user.
+    """
+    changes: dict = {}
+    if "theme" in body.model_fields_set and body.theme != current_user.theme:
+        current_user.theme = body.theme
+        changes["theme"] = body.theme
+
+    if changes:
+        current_user.updated_at = datetime.utcnow()
+        db.commit()
+        db.refresh(current_user)
+        logger.info(f"SaaS user profile updated: user_id={current_user.id} fields={list(changes.keys())}")
+
+    # Reuse the existing builder so subscription/org info stays consistent.
+    return await get_profile(current_user=current_user, db=db)
 
 
 class ChangePasswordRequest(BaseModel):

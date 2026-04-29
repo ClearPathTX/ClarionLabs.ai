@@ -1,5 +1,5 @@
 import React from 'react';
-import { COLOR_AUTH as COLOR, ROLE_AUTH as ROLE, TYPE } from '../../lib/clarion-tokens';
+import { TYPE, useAuthPalette } from '../../lib/clarion-tokens';
 import { AuthFrame } from './AuthFrame';
 import { Field, Input, Btn, Eyebrow } from './AuthPrimitives';
 
@@ -19,6 +19,7 @@ export interface SignInProps {
 }
 
 export function SignIn({ onForgotClick, onSubmit, onCreateAccount, onDemoClick }: SignInProps) {
+  const { COLOR, ROLE } = useAuthPalette();
   return (
     <AuthFrame label="Sign in" tall={false} onDemoClick={onDemoClick}>
       <div style={{ width: '100%', maxWidth: 420, display: 'flex', flexDirection: 'column', gap: 28 }}>

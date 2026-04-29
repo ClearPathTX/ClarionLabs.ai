@@ -1,5 +1,5 @@
 import React from 'react';
-import { COLOR_AUTH as COLOR, FONT, ROLE_AUTH as ROLE, TYPE } from '../../lib/clarion-tokens';
+import { FONT, TYPE, useAuthPalette } from '../../lib/clarion-tokens';
 import { AuthFrame } from './AuthFrame';
 import { Field, Input, Btn, Eyebrow } from './AuthPrimitives';
 
@@ -62,6 +62,7 @@ interface SourceTileProps {
 }
 
 function SourceTile({ source, active, onClick }: SourceTileProps) {
+  const { COLOR, ROLE } = useAuthPalette();
   const inkOnAccent = ROLE.primaryCta === COLOR.rose ? COLOR.inkOnRose : COLOR.inkOnTeal;
   const tintBg = ROLE.primaryCta === COLOR.rose
     ? 'rgba(224,23,102,0.08)' : 'rgba(0,139,130,0.08)';
@@ -125,6 +126,7 @@ export interface SignUpConnectProps {
 }
 
 export function SignUpConnect({ onLaunch, onBack, defaultPicked = 'meta' }: SignUpConnectProps) {
+  const { COLOR, ROLE } = useAuthPalette();
   const [picked, setPicked] = React.useState<SourceId>(defaultPicked);
   const [invites, setInvites] = React.useState('');
   return (

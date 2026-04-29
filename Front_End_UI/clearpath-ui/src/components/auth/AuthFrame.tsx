@@ -31,6 +31,7 @@ export interface AuthFrameProps {
 }
 
 export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFrameProps) {
+  const { COLOR, ROLE } = useAuthPalette();
   const h = tall ? LAYOUT.heightTall : LAYOUT.heightShort;
 
   // Theme is now global — ThemeContext owns the body class and the auth

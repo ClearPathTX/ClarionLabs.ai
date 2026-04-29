@@ -1,5 +1,5 @@
 import React from 'react';
-import { COLOR_AUTH as COLOR, ROLE_AUTH as ROLE, TYPE } from '../../lib/clarion-tokens';
+import { TYPE, useAuthPalette } from '../../lib/clarion-tokens';
 import { AuthFrame } from './AuthFrame';
 import { Field, Input, Btn, Eyebrow, Icon } from './AuthPrimitives';
 
@@ -22,6 +22,7 @@ export interface PasswordResetProps {
 }
 
 export function PasswordReset({ onSubmit, onCancel }: PasswordResetProps) {
+  const { COLOR, ROLE } = useAuthPalette();
   // Tinted halo behind the keyhole — derived from the eyebrow
   // accent so it stays visually grouped with the page chrome.
   const ringTint = ROLE.eyebrow === COLOR.rose

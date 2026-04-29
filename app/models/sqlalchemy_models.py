@@ -61,6 +61,12 @@ class User(Base):
     # Timezone preference for date range calculations in AI Analyst
     timezone = Column(String(50), default="America/New_York", nullable=False)
 
+    # UI theme preference (light/dark) — server-persisted so it follows the
+    # user across devices. NULL means "not set, client falls back to its own
+    # default (localStorage or 'light')." Constrained to {'light','dark'} via
+    # CHECK constraint (see migration 153_add_user_theme_preference).
+    theme = Column(String(8), nullable=True)
+
     # CTM agent ID override — set when the rep's CTM account email differs from their Clarion login.
     # When set, the Live Call Coach uses this directly and skips the email→agent_id lookup entirely.
     ctm_agent_id = Column(String(64), nullable=True)
