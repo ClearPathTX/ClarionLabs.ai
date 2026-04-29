@@ -57,11 +57,13 @@ FILENAME_TO_OBJECT = {
     "contacts": "contact",
     "account": "account",
     "accounts": "account",
+    "opportunity": "opportunity",
+    "opportunities": "opportunity",
 }
 
 # Objects we recognize but skip (with a warning)
 SKIPPABLE_OBJECTS = {
-    "opportunity", "opportunities", "case", "cases",
+    "case", "cases",
     "campaign", "campaigns", "campaignmember", "campaignmembers",
     "task", "tasks", "event", "events", "note", "notes",
     "user", "users", "group", "groups",
@@ -300,10 +302,70 @@ SF_ACCOUNT_FIELD_MAP: Dict[str, Optional[str]] = {
     "NumberofLocations__c": None,
 }
 
+SF_OPPORTUNITY_FIELD_MAP: Dict[str, Optional[str]] = {
+    # SF internals — skip
+    "Id": "_sf_id",  # Kept for dedup by salesforce_id
+    "OwnerId": None,
+    "IsDeleted": None,
+    "MasterRecordId": None,
+    "SystemModstamp": None,
+    "LastViewedDate": None,
+    "LastReferencedDate": None,
+    "CreatedById": None,
+    "LastModifiedById": None,
+    "IsPrivate": None,
+    "HasOpenActivity": None,
+    "HasOverdueTask": None,
+    "HasOpportunityLineItem": None,
+    "IsClosed": "is_closed",
+    "IsWon": "is_won",
+    "FiscalYear": None,
+    "FiscalQuarter": None,
+    "StageSortOrder": None,
+
+    # Core fields
+    "Name": "name",
+    "AccountId": "_account_ref",
+    "StageName": "stage_name",
+    "Amount": "amount",
+    "Probability": "probability",
+    "ExpectedRevenue": "expected_revenue",
+    "CloseDate": "close_date",
+    "Type": "opportunity_type",
+    "LeadSource": "lead_source",
+    "NextStep": "next_step",
+    "Description": "description",
+    "CampaignId": None,
+    "ForecastCategory": None,
+    "ForecastCategoryName": None,
+    "TotalOpportunityQuantity": None,
+
+    # Timestamps
+    "CreatedDate": "created_date",
+    "LastModifiedDate": "last_modified_date",
+    "LastActivityDate": "last_activity_date",
+    "LastStageChangeDate": None,
+
+    # Common behavioral health custom fields on Opportunities
+    "Facility__c": "facility_name",
+    "Facility_Name__c": "facility_name",
+    "Insurance__c": "insurance_name",
+    "Insurance_Name__c": "insurance_name",
+    "Disposition__c": "disposition",
+    "Contact_Name__c": "contact_name",
+    "Contact_Phone__c": "contact_phone",
+    "Contact_Email__c": "contact_email",
+    "GCLID__c": "gclid",
+    "UTM_Source__c": "utm_source",
+    "UTM_Medium__c": "utm_medium",
+    "UTM_Campaign__c": "utm_campaign",
+}
+
 SF_FIELD_MAPS = {
     "lead": SF_LEAD_FIELD_MAP,
     "contact": SF_CONTACT_FIELD_MAP,
     "account": SF_ACCOUNT_FIELD_MAP,
+    "opportunity": SF_OPPORTUNITY_FIELD_MAP,
 }
 
 
@@ -379,10 +441,39 @@ CLARION_ACCOUNT_FIELDS = {
     "billing_zip": {"label": "Billing Zip", "type": "text"},
 }
 
+CLARION_OPPORTUNITY_FIELDS = {
+    "name": {"label": "Opportunity Name", "type": "text"},
+    "stage_name": {"label": "Stage", "type": "text"},
+    "amount": {"label": "Amount", "type": "currency"},
+    "probability": {"label": "Probability (%)", "type": "number"},
+    "expected_revenue": {"label": "Expected Revenue", "type": "currency"},
+    "close_date": {"label": "Close Date", "type": "date"},
+    "opportunity_type": {"label": "Type", "type": "text"},
+    "lead_source": {"label": "Lead Source", "type": "text"},
+    "next_step": {"label": "Next Step", "type": "text"},
+    "description": {"label": "Description", "type": "text"},
+    "is_closed": {"label": "Closed", "type": "checkbox"},
+    "is_won": {"label": "Won", "type": "checkbox"},
+    "facility_name": {"label": "Facility", "type": "text"},
+    "insurance_name": {"label": "Insurance", "type": "text"},
+    "disposition": {"label": "Disposition", "type": "text"},
+    "contact_name": {"label": "Contact Name", "type": "text"},
+    "contact_phone": {"label": "Contact Phone", "type": "text"},
+    "contact_email": {"label": "Contact Email", "type": "text"},
+    "gclid": {"label": "GCLID", "type": "text"},
+    "utm_source": {"label": "UTM Source", "type": "text"},
+    "utm_medium": {"label": "UTM Medium", "type": "text"},
+    "utm_campaign": {"label": "UTM Campaign", "type": "text"},
+    "created_date": {"label": "Created Date", "type": "date"},
+    "last_modified_date": {"label": "Last Modified Date", "type": "date"},
+    "last_activity_date": {"label": "Last Activity Date", "type": "date"},
+}
+
 CLARION_FIELDS = {
     "lead": CLARION_LEAD_FIELDS,
     "contact": CLARION_CONTACT_FIELDS,
     "account": CLARION_ACCOUNT_FIELDS,
+    "opportunity": CLARION_OPPORTUNITY_FIELDS,
 }
 
 

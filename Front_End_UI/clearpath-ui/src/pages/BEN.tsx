@@ -543,20 +543,44 @@ export const filterBehavioralHealthBenefits = (
   )
 }
 
-// Tri-state coverage status for the UI. ClickUp 86e12jq67: when the 271 returns
-// multiple planStatus entries and we can't pin the entered policy to a specific
-// one, coverage_status carries "Mixed — please verify manually" and the UI
-// should render amber rather than binary green/red. coverage_status is the source
-// of truth for Mixed/Unknown; is_active falls back to Active/Inactive otherwise.
+// Tri-state coverage status for the UI. Three end-states the agent acts on:
+//   ACTIVE          — matcher pinned the entered policy to an Active plan; benefits apply.
+//   INACTIVE        — matcher pinned it to an Inactive plan; no usable coverage.
+//   NEEDS FOLLOW-UP — matcher couldn't confidently attribute the response to the entered
+//                     policy. Covers backend "Mixed" (multiple plans, none matched the
+//                     entered one) and "Unknown" (no usable plan-status data). From the
+//                     agent's perspective these collapse to one actionable state.
+// coverage_status is authoritative for the follow-up cases; is_active otherwise.
+// ClickUp 86e12jq67 + follow-up.
 export const getCoverageStatusUI = (
   check: { is_active?: boolean | null; coverage_status?: string | null },
 ): { label: string; textColor: string } => {
   const cs = (check.coverage_status || '').toLowerCase()
-  if (cs.startsWith('mixed')) return { label: 'MIXED', textColor: 'text-amber-400' }
-  if (cs === 'unknown') return { label: 'UNKNOWN', textColor: 'text-amber-400' }
+  if (cs.startsWith('mixed') || cs === 'unknown') {
+    return { label: 'NEEDS FOLLOW-UP', textColor: 'text-amber-400' }
+  }
   return check.is_active
     ? { label: 'ACTIVE', textColor: 'text-emerald-400' }
     : { label: 'INACTIVE', textColor: 'text-red-400' }
+}
+
+// True when the matcher couldn't confidently say the 271's benefits belong to the
+// *entered* policy. Three cases qualify:
+//   - Inactive: the entered policy was matched but is terminated — benefits in the
+//     271 belong to a different plan the payer also returned.
+//   - Mixed:    the matcher couldn't pin any planStatus entry to the entered
+//     policy (group_number didn't substring-match, plan_name was too generic to
+//     fuzzy-match). Benefits could be from any of the returned plans — quoting
+//     them risks treating another plan's benefits as the entered plan's.
+//   - Unknown:  matcher saw no usable plan-status data at all.
+// In all three, callers hide benefit detail panels and rely on the Other Active
+// Coverage alert + status pill to direct the agent to re-verify.
+// Active and null (legacy/pre-matcher rows) keep the normal benefit-detail view.
+export const shouldSuppressBenefitDetails = (
+  check: { matched_plan_status?: string | null },
+): boolean => {
+  const s = check.matched_plan_status
+  return s === 'Inactive' || s === 'Mixed' || s === 'Unknown'
 }
 
 // Parse user-entered DOB in a variety of formats → ISO YYYY-MM-DD.
@@ -4266,6 +4290,53 @@ export const BEN = () => {
     '30': 'Health Benefit Plan Coverage',
   }
 
+  // ClickUp 86e12jq67 follow-up: when the matcher can't confidently attribute the
+  // 271's benefits to the entered policy (Inactive, Mixed, or Unknown), quoting
+  // those benefits on the entered-policy view misleads agents into thinking they
+  // apply. Tabs that show benefit detail render this state instead. Copy varies
+  // by status so agents understand *why* the data is hidden.
+  const renderInactivePolicyState = () => {
+    const status = currentCheck?.matched_plan_status
+    const hasOther = (currentCheck?.other_active_plans?.length || 0) > 0
+    const isInactive = status === 'Inactive'
+    const isMixed = status === 'Mixed'
+
+    const palette = isInactive
+      ? { border: 'border-red-500/30', bg: 'bg-red-500/10', icon: 'text-red-400', iconBg: 'bg-red-500/20', heading: 'text-red-400', Icon: XCircle }
+      : { border: 'border-amber-500/30', bg: 'bg-amber-500/10', icon: 'text-amber-400', iconBg: 'bg-amber-500/20', heading: 'text-amber-400', Icon: AlertCircle }
+
+    const heading = isInactive
+      ? 'Entered Policy is Inactive'
+      : isMixed
+        ? 'Could Not Match Entered Policy'
+        : 'Coverage Status Unknown'
+
+    const body = isInactive
+      ? 'The payer returned this policy as inactive. No benefits were returned for the policy that was verified, so no copay, deductible, or network details are shown.'
+      : isMixed
+        ? 'The payer returned multiple plans for this member, but we could not confidently match any of them to the policy you entered (group number did not match, and plan name was too generic to fuzzy-match). Benefits in the response may belong to a different plan — they are hidden to avoid quoting non-applicable coverage.'
+        : 'The payer did not return usable plan-status data, so we cannot confirm whether the benefits in this response apply to the policy you entered.'
+
+    return (
+      <div className="p-6">
+        <div className={`${palette.bg} border-2 ${palette.border} rounded-xl p-6 flex items-start gap-4`}>
+          <div className={`p-3 ${palette.iconBg} rounded-full flex-shrink-0`}>
+            <palette.Icon className={`w-8 h-8 ${palette.icon}`} />
+          </div>
+          <div className="flex-1">
+            <h3 className={`text-xl font-bold ${palette.heading}`}>{heading}</h3>
+            <p className="text-sm text-gray-300 mt-2">{body}</p>
+            <p className="text-sm text-gray-400 mt-2">
+              {hasOther
+                ? 'See the Coverage tab — the payer returned other active plans for this member that may be usable. Re-verify with the new policy details to pull benefits for that plan.'
+                : 'Re-verify with the patient\'s current policy details if they have alternate coverage.'}
+            </p>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   const renderYourCoverageTab = () => {
     if (!currentCheck) return null
 
@@ -4300,61 +4371,81 @@ export const BEN = () => {
 
     return (
       <div className="p-6 space-y-6">
-        {/* Main Coverage Status Banner */}
-        <div className={`p-6 rounded-xl border-2 ${
-          noCoverageFound
-            ? 'bg-gray-500/10 border-gray-500/30'
-            : hasInNetworkCoverage
-              ? 'bg-emerald-500/10 border-emerald-500/30'
-              : 'bg-amber-500/10 border-amber-500/30'
-        }`}>
-          <div className="flex items-center gap-4">
-            <div className={`p-4 rounded-full ${
-              noCoverageFound
-                ? 'bg-gray-500/20'
-                : hasInNetworkCoverage
-                  ? 'bg-emerald-500/20'
-                  : 'bg-amber-500/20'
-            }`}>
-              {noCoverageFound ? (
-                <AlertCircle className="w-10 h-10 text-gray-400" />
-              ) : hasInNetworkCoverage ? (
-                <CheckCircle className="w-10 h-10 text-emerald-400" />
-              ) : (
-                <AlertCircle className="w-10 h-10 text-amber-400" />
-              )}
+        {/* Main Coverage Status Banner.
+            When the matcher couldn't confidently attribute benefits to the entered
+            policy (Inactive/Mixed/Unknown), the network-status headline is gated
+            off — those benefits belong to a different plan and labeling them as
+            this patient's coverage misleads agents (ClickUp 86e12jq67 follow-up).
+            Three end-states drive the banner: Active (matched + valid → show the
+            in/out-of-network message), Inactive (red + no benefits), Needs
+            Follow-Up (amber, covers Mixed and Unknown). */}
+        {(() => {
+          const status = currentCheck.matched_plan_status
+          const isInactive = status === 'Inactive'
+          const isNeedsFollowUp = status === 'Mixed' || status === 'Unknown'
+          const isMatchedActive = !isInactive && !isNeedsFollowUp
+
+          // Default (Active path) keeps existing in/out-of-network logic.
+          let bg = 'bg-emerald-500/10 border-emerald-500/30'
+          let iconBg = 'bg-emerald-500/20'
+          let textColor = 'text-emerald-400'
+          let Icon: typeof AlertCircle = CheckCircle
+          let heading = 'YES - Insurance Covers Your Services'
+          let body = 'This patient has IN-NETWORK benefits for substance abuse and residential treatment at your facility.'
+
+          if (isInactive) {
+            bg = 'bg-red-500/10 border-red-500/30'
+            iconBg = 'bg-red-500/20'
+            textColor = 'text-red-400'
+            Icon = XCircle
+            heading = 'Entered Policy is Inactive'
+            body = 'The payer returned the verified policy as inactive. No benefits are shown for this policy.'
+          } else if (isNeedsFollowUp) {
+            bg = 'bg-amber-500/10 border-amber-500/30'
+            iconBg = 'bg-amber-500/20'
+            textColor = 'text-amber-400'
+            Icon = AlertCircle
+            heading = 'Coverage Needs Follow-Up'
+            body = status === 'Mixed'
+              ? 'The payer returned multiple plans for this member, but we could not match any of them to the policy you entered. Verify the patient\'s policy details and re-run, or call the payer directly.'
+              : 'The payer did not return usable plan-status data. Verify with the payer directly.'
+          } else if (isMatchedActive && noCoverageFound) {
+            bg = 'bg-gray-500/10 border-gray-500/30'
+            iconBg = 'bg-gray-500/20'
+            textColor = 'text-gray-300'
+            Icon = AlertCircle
+            heading = 'Coverage Status Unknown'
+            body = 'Unable to determine coverage for substance abuse/rehab services. Contact the payer directly.'
+          } else if (isMatchedActive && !hasInNetworkCoverage) {
+            bg = 'bg-amber-500/10 border-amber-500/30'
+            iconBg = 'bg-amber-500/20'
+            textColor = 'text-amber-400'
+            Icon = AlertCircle
+            heading = 'OUT-OF-NETWORK Coverage Only'
+            body = 'This patient only has OUT-OF-NETWORK coverage. Higher patient costs will apply.'
+          }
+
+          return (
+            <div className={`p-6 rounded-xl border-2 ${bg}`}>
+              <div className="flex items-center gap-4">
+                <div className={`p-4 rounded-full ${iconBg}`}>
+                  <Icon className={`w-10 h-10 ${textColor}`} />
+                </div>
+                <div className="flex-1">
+                  <h2 className={`text-2xl font-bold ${textColor}`}>{heading}</h2>
+                  <p className="text-gray-400 mt-1">{body}</p>
+                </div>
+                <div className="text-right">
+                  {(() => {
+                    const { label, textColor: lblColor } = getCoverageStatusUI(currentCheck)
+                    return <div className={`text-3xl font-bold ${lblColor}`}>{label}</div>
+                  })()}
+                  <div className="text-sm text-gray-400">Coverage Status</div>
+                </div>
+              </div>
             </div>
-            <div className="flex-1">
-              <h2 className={`text-2xl font-bold ${
-                noCoverageFound
-                  ? 'text-gray-300'
-                  : hasInNetworkCoverage
-                    ? 'text-emerald-400'
-                    : 'text-amber-400'
-              }`}>
-                {noCoverageFound
-                  ? 'Coverage Status Unknown'
-                  : hasInNetworkCoverage
-                    ? 'YES - Insurance Covers Your Services'
-                    : 'OUT-OF-NETWORK Coverage Only'}
-              </h2>
-              <p className="text-gray-400 mt-1">
-                {noCoverageFound
-                  ? 'Unable to determine coverage for substance abuse/rehab services. Contact the payer directly.'
-                  : hasInNetworkCoverage
-                    ? 'This patient has IN-NETWORK benefits for substance abuse and residential treatment at your facility.'
-                    : 'This patient only has OUT-OF-NETWORK coverage. Higher patient costs will apply.'}
-              </p>
-            </div>
-            <div className="text-right">
-              {(() => {
-                const { label, textColor } = getCoverageStatusUI(currentCheck)
-                return <div className={`text-3xl font-bold ${textColor}`}>{label}</div>
-              })()}
-              <div className="text-sm text-gray-400">Coverage Status</div>
-            </div>
-          </div>
-        </div>
+          )
+        })()}
 
         {/* NPI Warning/Indicator */}
         {!currentCheck.provider_npi_used ? (
@@ -4460,8 +4551,54 @@ export const BEN = () => {
           </div>
         </div>
 
+        {/* When the matcher can't confidently attribute benefits to the entered
+            policy (Inactive / Mixed / Unknown), skip the financial rollup, cost
+            calculator, and rehab-benefit list below — they belong to a different
+            plan or can't be attributed. The Other Active Coverage alert above
+            still points agents at any alternative plans on file.
+            See ClickUp 86e12jq67 follow-up. */}
+        {shouldSuppressBenefitDetails(currentCheck) && (() => {
+          const status = currentCheck.matched_plan_status
+          const isInactive = status === 'Inactive'
+          const isMixed = status === 'Mixed'
+          const palette = isInactive
+            ? { border: 'border-red-500/30', bg: 'bg-red-500/10', icon: 'text-red-400', iconBg: 'bg-red-500/20', heading: 'text-red-400', Icon: XCircle }
+            : { border: 'border-amber-500/30', bg: 'bg-amber-500/10', icon: 'text-amber-400', iconBg: 'bg-amber-500/20', heading: 'text-amber-400', Icon: AlertCircle }
+          const heading = isInactive
+            ? 'No Benefits — Entered Policy is Inactive'
+            : isMixed
+              ? 'Benefits Hidden — Could Not Match Entered Policy'
+              : 'Benefits Hidden — Coverage Status Unknown'
+          const body = isInactive
+            ? 'The payer returned the verified policy as inactive. Any benefits, deductibles, or copays in the 271 belong to a different plan on file, not the policy that was verified, so they are hidden here to avoid quoting non-applicable coverage.'
+            : isMixed
+              ? 'The payer returned multiple plans for this member, but we could not match any of them to the policy you entered (group number did not match, and plan name was too generic to fuzzy-match). Benefits in the response may belong to a different plan, so they are hidden to avoid quoting non-applicable coverage.'
+              : 'The payer did not return usable plan-status data, so we cannot confirm the benefits in this response apply to the policy you entered.'
+          return (
+            <div className={`${palette.bg} border-2 ${palette.border} rounded-xl p-6 flex items-start gap-4`}>
+              <div className={`p-3 ${palette.iconBg} rounded-full flex-shrink-0`}>
+                <palette.Icon className={`w-8 h-8 ${palette.icon}`} />
+              </div>
+              <div className="flex-1">
+                <h3 className={`text-xl font-bold ${palette.heading}`}>{heading}</h3>
+                <p className="text-sm text-gray-300 mt-2">{body}</p>
+                {(currentCheck.other_active_plans?.length || 0) > 0 ? (
+                  <p className="text-sm text-gray-400 mt-2">
+                    See the <strong className="text-emerald-400">Other Active Coverage on File</strong> alert
+                    above. Re-verify with the new policy details to pull benefits for that plan.
+                  </p>
+                ) : (
+                  <p className="text-sm text-gray-400 mt-2">
+                    Re-verify with the patient's current policy details if they have alternate coverage.
+                  </p>
+                )}
+              </div>
+            </div>
+          )
+        })()}
+
         {/* Financial Summary for YOUR Facility */}
-        {!noCoverageFound && (
+        {!shouldSuppressBenefitDetails(currentCheck) && !noCoverageFound && (
           <>
             <div className="bg-navy-800/30 rounded-xl border border-navy-700 p-6">
               <div className="flex items-center gap-3 mb-6">
@@ -4727,7 +4864,9 @@ export const BEN = () => {
           </>
         )}
 
-        {/* Rehab-Specific Benefits Found */}
+        {/* Rehab-Specific Benefits Found — suppressed when entered policy is
+            inactive; those benefits belong to a different plan. */}
+        {!shouldSuppressBenefitDetails(currentCheck) && (
         <div className="bg-navy-800/30 rounded-xl border border-navy-700 overflow-hidden">
           <div className="px-4 py-3 border-b border-navy-700 bg-navy-800/50 flex items-center justify-between">
             <h4 className="text-sm font-medium text-gray-300">
@@ -4793,8 +4932,11 @@ export const BEN = () => {
             </div>
           )}
         </div>
+        )}
 
-        {/* Quick Actions */}
+        {/* Quick Actions — also suppressed when entered policy is inactive,
+            since the destinations show benefit detail that doesn't apply. */}
+        {!shouldSuppressBenefitDetails(currentCheck) && (
         <div className="flex flex-wrap gap-3">
           <button
             onClick={() => setActiveTab('in_network')}
@@ -4815,6 +4957,7 @@ export const BEN = () => {
             View Full VOB Details
           </button>
         </div>
+        )}
       </div>
     )
   }
@@ -4822,6 +4965,10 @@ export const BEN = () => {
   // VOB Details Tab Content
   const renderVOBDetailsTab = () => {
     if (!currentCheck) return null
+
+    // Entered policy matched as Inactive — see ClickUp 86e12jq67 follow-up.
+    // The benefits in the 271 belong to a different plan; don't show them here.
+    if (shouldSuppressBenefitDetails(currentCheck)) return renderInactivePolicyState()
 
     // Determine facility network status from benefits. Use the same filter as the
     // Summary tab so a BCBS BlueCard response with MH-tagged OON benefits is counted.
@@ -5061,12 +5208,17 @@ export const BEN = () => {
                 <div className="flex justify-between items-center py-3 border-b border-navy-700">
                   <span className="text-gray-400">Coverage</span>
                   <div className="flex items-center gap-2">
-                    <span className={`font-medium ${getCoverageStatusUI(currentCheck).textColor}`}>
-                      {currentCheck.coverage_status || (currentCheck.is_active ? 'Active Coverage' : 'Inactive')}
-                    </span>
-                    <button onClick={() => copyField('coverage', currentCheck.coverage_status || (currentCheck.is_active ? 'Active Coverage' : 'Inactive'))} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
-                      {copiedField === 'coverage' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                    </button>
+                    {(() => {
+                      const { label, textColor } = getCoverageStatusUI(currentCheck)
+                      return (
+                        <>
+                          <span className={`font-medium ${textColor}`}>{label}</span>
+                          <button onClick={() => copyField('coverage', label)} className="text-gray-500 hover:text-gray-300 transition-colors shrink-0">
+                            {copiedField === 'coverage' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                          </button>
+                        </>
+                      )
+                    })()}
                   </div>
                 </div>
                 <div className="flex justify-between items-center py-3 border-b border-navy-700">
@@ -5877,6 +6029,7 @@ export const BEN = () => {
 
   // In Network Tab Content
   const renderInNetworkTab = () => {
+    if (currentCheck && shouldSuppressBenefitDetails(currentCheck)) return renderInactivePolicyState()
     const benefits = getInNetworkBenefits()
 
     return (
@@ -6082,6 +6235,7 @@ export const BEN = () => {
 
   // Out of Network Tab Content
   const renderOutOfNetworkTab = () => {
+    if (currentCheck && shouldSuppressBenefitDetails(currentCheck)) return renderInactivePolicyState()
     const benefits = getOutOfNetworkBenefits()
 
     return (
@@ -6306,9 +6460,10 @@ export const BEN = () => {
                     </div>
                   </div>
                   <div className="text-right">
-                    <p className={`text-sm font-medium ${check.is_active ? 'text-emerald-400' : 'text-red-400'}`}>
-                      {check.coverage_status}
-                    </p>
+                    {(() => {
+                      const { label, textColor } = getCoverageStatusUI(check)
+                      return <p className={`text-sm font-medium ${textColor}`}>{label}</p>
+                    })()}
                     <p className="text-xs text-gray-500">{formatDate(check.created_at)}</p>
                   </div>
                 </div>
@@ -6430,17 +6585,18 @@ export const BEN = () => {
                     <div className="flex items-center gap-3 mt-1">
                       {(() => {
                         const cs = (currentCheck.coverage_status || '').toLowerCase()
-                        const isMixed = cs.startsWith('mixed') || cs === 'unknown'
-                        const pillClass = isMixed
+                        const isFollowUp = cs.startsWith('mixed') || cs === 'unknown'
+                        const pillClass = isFollowUp
                           ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
                           : currentCheck.is_active
                             ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
                             : 'bg-red-500/20 text-red-400 border border-red-500/30'
-                        const Icon = isMixed ? AlertCircle : currentCheck.is_active ? CheckCircle : XCircle
+                        const Icon = isFollowUp ? AlertCircle : currentCheck.is_active ? CheckCircle : XCircle
+                        const { label } = getCoverageStatusUI(currentCheck)
                         return (
                           <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium ${pillClass}`}>
                             <Icon className="w-3 h-3" />
-                            {currentCheck.coverage_status || (currentCheck.is_active ? 'Active' : 'Inactive')}
+                            {label}
                           </span>
                         )
                       })()}

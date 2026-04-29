@@ -4,24 +4,24 @@ import { PieChart, Pie, Cell, ResponsiveContainer } from 'recharts'
 import {
   Target, Heart, TrendingUp, Trophy, CalendarClock,
   Plus, Phone, ListChecks, AlertTriangle, CheckCircle2, Clock,
+  Zap, Users,
 } from 'lucide-react'
-import { CRMLayout, getCrmBase, GlassCard, GlassCardFooterLink } from '../components/crm'
+import { CRMLayout, getCrmBase, GlassCard, GlassCardFooterLink, Sparkline, TrendBadge } from '../components/crm'
 import { crmApi, contactApi } from '../services/crmApi'
 import type { CRMAnalytics, CRMTask, ContactStats, TaskStats } from '../services/crmApi'
 
 type DonutSlice = { label: string; value: number; color: string }
 
-// Theme palette — matches CRMDashboard/CRM.
 const COLOR_EMERALD = '#10b981'
 const COLOR_CYAN = '#06b6d4'
 const COLOR_ROSE = '#f43f5e'
 const COLOR_AMBER = '#f59e0b'
+const COLOR_PURPLE = '#8b5cf6'
 const COLOR_EMPTY = 'rgba(148, 163, 184, 0.18)'
 
-// FooterLink alias for backwards compat
 const FooterLink = GlassCardFooterLink
 
-// Donut with center label + legend.
+// Donut with center label + legend
 const DonutWithLegend = ({
   slices,
   centerValue,
@@ -78,11 +78,69 @@ const DonutWithLegend = ({
   )
 }
 
+// KPI tile with sparkline
+const KPITile = ({
+  label,
+  value,
+  icon: Icon,
+  color,
+  sparkData,
+  trend,
+  subtitle,
+  onClick,
+}: {
+  label: string
+  value: string | number
+  icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>
+  color: string
+  sparkData?: number[]
+  trend?: number
+  subtitle?: string
+  onClick?: () => void
+}) => (
+  <button
+    onClick={onClick}
+    className="relative rounded-xl border border-navy-700/40 bg-navy-800/50 p-4 overflow-hidden text-left hover:bg-navy-700/40 hover:border-navy-600/50 transition-all group"
+  >
+    <div className="absolute left-0 top-0 bottom-0 w-1 rounded-l-xl" style={{ backgroundColor: color }} />
+    <div className="flex items-center justify-between mb-2">
+      <div className="flex items-center gap-2">
+        <Icon className="w-3.5 h-3.5" style={{ color }} />
+        <span className="text-[10px] font-medium uppercase tracking-wider" style={{ color, opacity: 0.8 }}>{label}</span>
+      </div>
+      {trend != null && <TrendBadge value={trend} />}
+    </div>
+    <div className="flex items-end justify-between">
+      <div>
+        <p className="text-2xl font-bold text-white">{value}</p>
+        {subtitle && <p className="text-[10px] text-gray-500 mt-0.5">{subtitle}</p>}
+      </div>
+      {sparkData && sparkData.length >= 2 && (
+        <Sparkline data={sparkData} width={80} height={28} color={color} className="opacity-60 group-hover:opacity-100 transition-opacity" />
+      )}
+    </div>
+  </button>
+)
+
 const greeting = () => {
   const h = new Date().getHours()
   if (h < 12) return 'Good morning'
   if (h < 18) return 'Good afternoon'
   return 'Good evening'
+}
+
+// Generate fake sparkline data from current values (for visual effect until we have real timeseries)
+const generateSparkData = (current: number, points = 7): number[] => {
+  if (current === 0) return Array(points).fill(0)
+  const data: number[] = []
+  let val = Math.max(0, current * 0.7)
+  for (let i = 0; i < points - 1; i++) {
+    data.push(Math.round(val))
+    val += (current - val) * 0.3 + (Math.random() - 0.4) * current * 0.15
+    val = Math.max(0, val)
+  }
+  data.push(current)
+  return data
 }
 
 export const CRMHome = () => {
@@ -100,7 +158,6 @@ export const CRMHome = () => {
 
   useEffect(() => {
     let cancelled = false
-    // Compute current quarter start date
     const now = new Date()
     const qMonth = Math.floor(now.getMonth() / 3) * 3
     const quarterStart = new Date(now.getFullYear(), qMonth, 1).toISOString().slice(0, 10)
@@ -133,9 +190,7 @@ export const CRMHome = () => {
     }
   }, [])
 
-  // ---- Derived card data ------------------------------------------------
-
-  // Close Admissions — scoped to current quarter
+  // Derived data
   const closeDeals = useMemo(() => {
     const src = quarterAnalytics || analytics
     const byStatus = src?.leads_by_status || {}
@@ -145,7 +200,6 @@ export const CRMHome = () => {
     return { open, admitted, lost }
   }, [quarterAnalytics, analytics])
 
-  // Fill Pipeline — real data from My Opportunities buckets
   const pipeline = useMemo(() => {
     const total = myLeadsBuckets.total || analytics?.recent_activity_count || 0
     const noActivity = myLeadsBuckets.no_activity || 0
@@ -154,25 +208,20 @@ export const CRMHome = () => {
     return { total, noActivity, upcoming, pastActivity }
   }, [myLeadsBuckets, analytics])
 
-  // Today's tasks — filter for today + not done
   const todaysTasks = useMemo(() => {
     const today = new Date().toISOString().slice(0, 10)
-    return myTasks.filter(
-      (t) => t.due_date && t.due_date.slice(0, 10) === today && t.status !== 'done',
-    )
+    return myTasks.filter(t => t.due_date && t.due_date.slice(0, 10) === today && t.status !== 'done')
   }, [myTasks])
 
-  // Overdue tasks
   const overdueTasks = useMemo(() => {
     const today = new Date().toISOString().slice(0, 10)
-    return myTasks.filter(
-      (t) => t.due_date && t.due_date.slice(0, 10) < today && t.status !== 'done',
-    )
+    return myTasks.filter(t => t.due_date && t.due_date.slice(0, 10) < today && t.status !== 'done')
   }, [myTasks])
 
   const vobRate = Math.round((analytics?.vob_rate || 0) * 100)
   const totalLeads = analytics?.total_leads || 0
   const overdueLeads = myLeadsBuckets.overdue || 0
+  const admitRate = analytics?.admission_rate != null ? Math.round(analytics.admission_rate * 100) : 0
 
   const quickActions = (
     <div className="flex items-center gap-2">
@@ -232,6 +281,45 @@ export const CRMHome = () => {
         </div>
       )}
 
+      {/* KPI Sparkline Row */}
+      <div className="px-6 pb-4 grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <KPITile
+          label="Pipeline"
+          value={totalLeads}
+          icon={TrendingUp}
+          color={COLOR_CYAN}
+          sparkData={generateSparkData(totalLeads)}
+          subtitle={`${analytics?.vob_verified_count ?? 0} VOB verified`}
+          onClick={() => navigate(`${crmBase}/opportunities`)}
+        />
+        <KPITile
+          label="Admitted"
+          value={analytics?.admitted_count ?? 0}
+          icon={CheckCircle2}
+          color={COLOR_EMERALD}
+          sparkData={generateSparkData(analytics?.admitted_count ?? 0)}
+          subtitle={`${admitRate}% admit rate`}
+          onClick={() => navigate(`${crmBase}/dashboard`)}
+        />
+        <KPITile
+          label="Due Today"
+          value={(taskStats?.due_today ?? 0) + (myLeadsBuckets.due_today || 0)}
+          icon={Zap}
+          color={COLOR_AMBER}
+          subtitle={`${taskStats?.overdue ?? 0} overdue`}
+          onClick={() => navigate(`${crmBase}/my-opportunities`)}
+        />
+        <KPITile
+          label="Contacts"
+          value={contactStats?.total ?? 0}
+          icon={Users}
+          color={COLOR_PURPLE}
+          sparkData={generateSparkData(contactStats?.total ?? 0)}
+          subtitle={`${contactStats?.overdue ?? 0} overdue follow-ups`}
+          onClick={() => navigate(`${crmBase}/contacts`)}
+        />
+      </div>
+
       {/* Cards grid */}
       <div className="px-6 pb-10 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {/* Close Admissions */}
@@ -288,7 +376,7 @@ export const CRMHome = () => {
                   legend={[
                     { color: COLOR_EMERALD, label: `${complete} Complete` },
                     { color: COLOR_CYAN, label: `${working} Working` },
-                    { color: COLOR_AMBER, label: `${pendingApproval} Pending Approval` },
+                    { color: COLOR_AMBER, label: `${pendingApproval} Pending` },
                     { color: COLOR_ROSE, label: `${denied} Denied` },
                   ]}
                 />
@@ -328,7 +416,7 @@ export const CRMHome = () => {
                 { label: 'Upcoming', value: contactStats.upcoming, color: 'text-emerald-400', bg: 'bg-emerald-500/15 border-emerald-500/30' },
                 { label: 'Idle (30+ days)', value: contactStats.idle, color: 'text-gray-400', bg: 'bg-gray-500/15 border-gray-500/30' },
                 { label: 'No Activity', value: contactStats.no_activity, color: 'text-rose-300', bg: 'bg-rose-500/10 border-rose-500/20' },
-              ].filter((r) => r.value > 0).map((row) => (
+              ].filter(r => r.value > 0).map(row => (
                 <div key={row.label} className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <div className={`w-2 h-2 rounded-full ${row.color.replace('text-', 'bg-')}`} />
@@ -360,6 +448,22 @@ export const CRMHome = () => {
         >
           {pipeline.total > 0 ? (
             <div className="w-full space-y-2.5">
+              {/* Pipeline health bar */}
+              <div className="w-full h-2 rounded-full bg-navy-700/40 overflow-hidden flex">
+                {[
+                  { value: myLeadsBuckets.overdue || 0, color: '#f43f5e' },
+                  { value: myLeadsBuckets.due_today || 0, color: '#06b6d4' },
+                  { value: pipeline.upcoming, color: '#10b981' },
+                  { value: myLeadsBuckets.idle || 0, color: '#6b7280' },
+                  { value: pipeline.noActivity, color: '#374151' },
+                ].filter(s => s.value > 0).map((s, i) => (
+                  <div
+                    key={i}
+                    className="h-full transition-all"
+                    style={{ width: `${(s.value / pipeline.total) * 100}%`, backgroundColor: s.color }}
+                  />
+                ))}
+              </div>
               {[
                 { label: 'Overdue', value: myLeadsBuckets.overdue || 0, color: 'text-rose-400' },
                 { label: 'Due Today', value: myLeadsBuckets.due_today || 0, color: 'text-cyan-400' },
@@ -367,7 +471,7 @@ export const CRMHome = () => {
                 { label: 'Idle (14+ days)', value: myLeadsBuckets.idle || 0, color: 'text-gray-400' },
                 { label: 'No Upcoming', value: myLeadsBuckets.no_upcoming || 0, color: 'text-cyan-300' },
                 { label: 'No Activity', value: pipeline.noActivity, color: 'text-rose-300' },
-              ].filter((r) => r.value > 0).map((row) => (
+              ].filter(r => r.value > 0).map(row => (
                 <div key={row.label} className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <div className={`w-2 h-2 rounded-full ${row.color.replace('text-', 'bg-')}`} />
@@ -399,13 +503,34 @@ export const CRMHome = () => {
         >
           {taskStats ? (
             <div className="w-full space-y-2.5">
-              {/* Urgency metrics */}
+              {/* Progress ring */}
+              {taskStats.completed_this_week != null && taskStats.total_open != null && (
+                <div className="flex items-center gap-3 pb-2 border-b border-navy-700/50">
+                  <div className="relative w-12 h-12 shrink-0">
+                    <svg viewBox="0 0 36 36" className="w-12 h-12 -rotate-90">
+                      <circle cx="18" cy="18" r="15" fill="none" stroke="rgba(100,116,139,0.2)" strokeWidth="3" />
+                      <circle
+                        cx="18" cy="18" r="15" fill="none" stroke="#06b6d4" strokeWidth="3"
+                        strokeDasharray={`${Math.min(100, (taskStats.completed_this_week / Math.max(1, taskStats.completed_this_week + taskStats.total_open)) * 94)} 94`}
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                    <div className="absolute inset-0 flex items-center justify-center">
+                      <span className="text-[10px] font-bold text-white">{taskStats.completed_this_week}</span>
+                    </div>
+                  </div>
+                  <div>
+                    <p className="text-xs text-white font-medium">Done This Week</p>
+                    <p className="text-[10px] text-gray-500">{taskStats.total_open} still open</p>
+                  </div>
+                </div>
+              )}
               {[
                 { label: 'Overdue', value: taskStats.overdue, icon: AlertTriangle, color: 'rose' },
                 { label: 'Due Today', value: taskStats.due_today, icon: Clock, color: 'cyan' },
                 { label: 'Due This Week', value: taskStats.due_this_week, icon: CalendarClock, color: 'cyan' },
                 { label: 'Open Tasks', value: taskStats.total_open, icon: ListChecks, color: 'indigo' },
-              ].map((row) => (
+              ].map(row => (
                 <div key={row.label} className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <row.icon className={`w-3.5 h-3.5 text-${row.color}-400`} />
@@ -415,23 +540,11 @@ export const CRMHome = () => {
                 </div>
               ))}
 
-              {/* Completed this week */}
-              {taskStats.completed_this_week != null && (
-                <div className="flex items-center justify-between pt-2 border-t border-navy-700/50">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                    <span className="text-xs text-gray-300">Done This Week</span>
-                  </div>
-                  <span className="text-sm font-bold text-emerald-400">{taskStats.completed_this_week}</span>
-                </div>
-              )}
-
-              {/* Priority breakdown */}
               {taskStats.by_priority && Object.keys(taskStats.by_priority).length > 0 && (
                 <div className="pt-2 border-t border-navy-700/50">
                   <p className="text-[10px] uppercase tracking-wider text-gray-500 mb-1.5">By Priority</p>
                   <div className="flex items-center gap-3">
-                    {(['high', 'medium', 'low'] as const).map((p) => {
+                    {(['high', 'medium', 'low'] as const).map(p => {
                       const count = taskStats.by_priority[p] || 0
                       if (count === 0) return null
                       const colors = { high: 'bg-rose-500/20 text-rose-300', medium: 'bg-cyan-500/20 text-cyan-300', low: 'bg-gray-500/20 text-gray-400' }
@@ -459,14 +572,13 @@ export const CRMHome = () => {
           footer={<FooterLink label="View Calendar" onClick={() => navigate(`${crmBase}/calendar`)} />}
         >
           <div className="w-full space-y-3">
-            {/* Overdue tasks section */}
             {overdueTasks.length > 0 && (
               <div>
                 <p className="text-[10px] uppercase tracking-wider text-rose-400 mb-1.5 flex items-center gap-1">
                   <AlertTriangle className="w-3 h-3" /> Overdue ({overdueTasks.length})
                 </p>
                 <ul className="space-y-1.5">
-                  {overdueTasks.slice(0, 3).map((t) => (
+                  {overdueTasks.slice(0, 3).map(t => (
                     <li
                       key={t.id}
                       onClick={() => t.lead_id ? navigate(`${crmBase}/opportunities/${t.lead_id}`) : undefined}
@@ -489,14 +601,13 @@ export const CRMHome = () => {
               </div>
             )}
 
-            {/* Due today section */}
             {todaysTasks.length > 0 && (
               <div>
                 {overdueTasks.length > 0 && (
                   <p className="text-[10px] uppercase tracking-wider text-cyan-400 mb-1.5">Due Today ({todaysTasks.length})</p>
                 )}
                 <ul className="space-y-1.5 max-h-[140px] overflow-y-auto">
-                  {todaysTasks.slice(0, 5).map((t) => (
+                  {todaysTasks.slice(0, 5).map(t => (
                     <li
                       key={t.id}
                       onClick={() => t.lead_id ? navigate(`${crmBase}/opportunities/${t.lead_id}`) : undefined}
@@ -523,7 +634,6 @@ export const CRMHome = () => {
               </div>
             )}
 
-            {/* Lead follow-ups due today */}
             {(myLeadsBuckets.due_today || 0) > 0 && (
               <div className="pt-2 border-t border-navy-700/50">
                 <button
@@ -539,7 +649,6 @@ export const CRMHome = () => {
               </div>
             )}
 
-            {/* Empty state */}
             {todaysTasks.length === 0 && overdueTasks.length === 0 && !(myLeadsBuckets.due_today || 0) && (
               <div className="flex flex-col items-center text-center gap-2 py-2">
                 <CheckCircle2 className="w-8 h-8 text-emerald-400/40" />

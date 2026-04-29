@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Search,
@@ -8,17 +8,32 @@ import {
   Upload,
   RefreshCw,
   X,
+  Phone,
+  ArrowRightLeft,
+  ChevronRight,
+  User,
+  Clock,
+  Calendar,
+  Building2,
+  ExternalLink,
 } from 'lucide-react'
 import { CRMLayout, getCrmBase } from '../components/crm'
 import { contactApi, crmApi } from '../services/crmApi'
 import type {
   ContactListItem,
+  ContactDetail,
   ContactStats,
   ContactActivityFilter,
   NurtureStage,
   CRMAccount,
   TeamMember,
+  LeadNote,
 } from '../services/crmApi'
+import { apiFetch } from '../services/apiFetch'
+import { authApi } from '../services/authApi'
+import { API_URL } from '../config'
+
+/* ── Stage colours ────────────────────────────────────────────── */
 
 const STAGE_PILL: Record<NurtureStage, string> = {
   cold: 'bg-slate-500/15 text-slate-300 border-slate-500/30',
@@ -36,10 +51,12 @@ const STAGE_LABEL: Record<NurtureStage, string> = {
   do_not_contact: 'Do Not Contact',
 }
 
+/* ── Activity filter widgets ──────────────────────────────────── */
+
 type WidgetKey = 'total' | ContactActivityFilter
 
 const WIDGETS: { key: WidgetKey; label: string; tooltip: string }[] = [
-  { key: 'total', label: 'Total Contacts', tooltip: 'All nurture contacts in this organization' },
+  { key: 'total', label: 'Total', tooltip: 'All nurture contacts in this organization' },
   { key: 'no_activity', label: 'No Activity', tooltip: 'Never had a logged activity' },
   { key: 'idle', label: 'Idle', tooltip: 'Last activity > 30 days ago' },
   { key: 'no_upcoming', label: 'No Upcoming', tooltip: 'No scheduled next activity' },
@@ -48,7 +65,8 @@ const WIDGETS: { key: WidgetKey; label: string; tooltip: string }[] = [
   { key: 'upcoming', label: 'Upcoming', tooltip: 'Next activity within 7 days' },
 ]
 
-// Salesforce-style "Created" date range presets.
+/* ── Date range presets ───────────────────────────────────────── */
+
 type DateRangeKey = 'all' | 'today' | 'this_week' | 'this_month' | 'this_quarter' | 'this_year'
 const DATE_RANGES: { key: DateRangeKey; label: string }[] = [
   { key: 'all', label: 'All Time' },
@@ -71,7 +89,7 @@ const dateRangeBounds = (key: DateRangeKey): { from?: string; to?: string } => {
   }
   if (key === 'this_week') {
     const day = start.getDay()
-    start.setDate(start.getDate() - day) // Sunday start
+    start.setDate(start.getDate() - day)
   } else if (key === 'this_month') {
     start.setDate(1)
   } else if (key === 'this_quarter') {
@@ -83,7 +101,8 @@ const dateRangeBounds = (key: DateRangeKey): { from?: string; to?: string } => {
   return { from: start.toISOString() }
 }
 
-// Saved list views — for now static; can be persisted later.
+/* ── List views ───────────────────────────────────────────────── */
+
 type ListView = { key: string; label: string; ownerScope: 'me' | 'all' }
 const DEFAULT_VIEWS: ListView[] = [
   { key: 'recently_viewed', label: 'Recently Viewed', ownerScope: 'all' },
@@ -91,10 +110,38 @@ const DEFAULT_VIEWS: ListView[] = [
   { key: 'all_contacts', label: 'All Contacts', ownerScope: 'all' },
 ]
 
+/* ── Helpers ──────────────────────────────────────────────────── */
+
 const formatDate = (v: string | null) => {
   if (!v) return '—'
   const d = new Date(v)
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+}
+
+const formatDateShort = (v: string | null) => {
+  if (!v) return '—'
+  const d = new Date(v)
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+}
+
+const relativeDate = (v: string | null) => {
+  if (!v) return 'Never'
+  const d = new Date(v)
+  const now = new Date()
+  const diffMs = now.getTime() - d.getTime()
+  const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24))
+  if (diffDays === 0) return 'Today'
+  if (diffDays === 1) return 'Yesterday'
+  if (diffDays < 7) return `${diffDays}d ago`
+  if (diffDays < 30) return `${Math.floor(diffDays / 7)}w ago`
+  return formatDateShort(v)
+}
+
+const getInitials = (name: string) => {
+  const parts = name.trim().split(/\s+/)
+  if (parts.length === 0) return '?'
+  if (parts.length === 1) return parts[0][0]?.toUpperCase() || '?'
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
 }
 
 const blankForm = () => ({
@@ -121,11 +168,35 @@ const blankForm = () => ({
   nurture_stage: 'cold' as NurtureStage,
 })
 
+/* ── Contact notes helper (backend endpoint exists at /crm/contacts/{id}/notes) ── */
+
+const fetchContactNotes = async (contactId: string): Promise<LeadNote[]> => {
+  const token = authApi.getToken()
+  const headers: HeadersInit = {
+    'Content-Type': 'application/json',
+    Authorization: token ? `Bearer ${token}` : '',
+    'X-Requested-With': 'XMLHttpRequest',
+  }
+  try {
+    const r = await apiFetch(`${API_URL}/crm/contacts/${contactId}/notes?page_size=5`, { headers })
+    if (!r.ok) return []
+    const data = await r.json()
+    return data.notes || []
+  } catch {
+    return []
+  }
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   CONTACTS PAGE — Split-pane layout
+   ══════════════════════════════════════════════════════════════════ */
+
 export const Contacts = () => {
   const navigate = useNavigate()
   const crmBase = getCrmBase()
   const currentUserId = Number(localStorage.getItem('user_id') || 0) || null
 
+  /* ── Contact list state ─────────────────────────────────────── */
   const [contacts, setContacts] = useState<ContactListItem[]>([])
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -134,25 +205,42 @@ export const Contacts = () => {
   const [search, setSearch] = useState('')
   const [stageFilter, setStageFilter] = useState<NurtureStage | ''>('')
   const [dateRange, setDateRange] = useState<DateRangeKey>('all')
-  const [view, setView] = useState<ListView>(DEFAULT_VIEWS[1]) // My Contacts by default
+  const [view, setView] = useState<ListView>(DEFAULT_VIEWS[1])
   const [selected, setSelected] = useState<Set<string>>(new Set())
 
+  /* ── Aux data ───────────────────────────────────────────────── */
   const [team, setTeam] = useState<TeamMember[]>([])
   const [accounts, setAccounts] = useState<CRMAccount[]>([])
 
+  /* ── Create modal ───────────────────────────────────────────── */
   const [showCreate, setShowCreate] = useState(false)
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
   const [form, setForm] = useState(blankForm())
 
+  /* ── Bulk-label modal ───────────────────────────────────────── */
   const [showLabel, setShowLabel] = useState(false)
   const [labelText, setLabelText] = useState('')
+
+  /* ── Preview pane state ─────────────────────────────────────── */
+  const [selectedIdx, setSelectedIdx] = useState<number>(-1)
+  const [preview, setPreview] = useState<ContactDetail | null>(null)
+  const [previewNotes, setPreviewNotes] = useState<LeadNote[]>([])
+  const [loadingPreview, setLoadingPreview] = useState(false)
+  const [editingStage, setEditingStage] = useState(false)
+
+  /* ── Keyboard nav ───────────────────────────────────────────── */
+  const listRef = useRef<HTMLDivElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
+
+  /* ── Data loading ───────────────────────────────────────────── */
 
   const loadStats = async () => {
     try {
       setStats(await contactApi.getStats())
     } catch (e) {
-      // ignore
+      console.error('Failed to load contact stats:', e)
+      setStats({ total: 0, no_activity: 0, idle: 0, no_upcoming: 0, overdue: 0, due_today: 0, upcoming: 0 } as ContactStats)
     }
   }
 
@@ -179,6 +267,12 @@ export const Contacts = () => {
       setContacts(res.contacts)
       setTotal(res.total)
       setSelected(new Set())
+      // Reset preview if selected contact is no longer in the list
+      if (preview && !res.contacts.find((c) => c.id === preview.id)) {
+        setSelectedIdx(-1)
+        setPreview(null)
+        setPreviewNotes([])
+      }
     } catch (e) {
       console.error(e)
       setContacts([])
@@ -201,6 +295,27 @@ export const Contacts = () => {
     }
   }
 
+  const loadPreview = useCallback(async (contactId: string) => {
+    setLoadingPreview(true)
+    setEditingStage(false)
+    try {
+      const [detail, notes] = await Promise.all([
+        contactApi.get(contactId),
+        fetchContactNotes(contactId),
+      ])
+      setPreview(detail)
+      setPreviewNotes(notes)
+    } catch (e) {
+      console.error('Failed to load contact preview:', e)
+      setPreview(null)
+      setPreviewNotes([])
+    } finally {
+      setLoadingPreview(false)
+    }
+  }, [])
+
+  /* ── Effects ────────────────────────────────────────────────── */
+
   useEffect(() => {
     loadStats()
     loadAuxData()
@@ -210,6 +325,61 @@ export const Contacts = () => {
     loadContacts()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeWidget, stageFilter, dateRange, view])
+
+  /* ── Select a contact from the list ─────────────────────────── */
+
+  const selectContact = useCallback(
+    (idx: number) => {
+      if (idx < 0 || idx >= contacts.length) return
+      setSelectedIdx(idx)
+      loadPreview(contacts[idx].id)
+    },
+    [contacts, loadPreview],
+  )
+
+  const clearSelection = useCallback(() => {
+    setSelectedIdx(-1)
+    setPreview(null)
+    setPreviewNotes([])
+    setEditingStage(false)
+  }, [])
+
+  /* ── Keyboard navigation ────────────────────────────────────── */
+
+  const handleListKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      if (contacts.length === 0) return
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        const next = selectedIdx < contacts.length - 1 ? selectedIdx + 1 : 0
+        selectContact(next)
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        const prev = selectedIdx > 0 ? selectedIdx - 1 : contacts.length - 1
+        selectContact(prev)
+      } else if (e.key === 'Enter' && selectedIdx >= 0) {
+        e.preventDefault()
+        navigate(`${crmBase}/contacts/${contacts[selectedIdx].id}`)
+      } else if (e.key === 'Escape') {
+        e.preventDefault()
+        clearSelection()
+        searchRef.current?.focus()
+      }
+    },
+    [contacts, selectedIdx, selectContact, clearSelection, navigate, crmBase],
+  )
+
+  /* ── Scroll selected item into view ─────────────────────────── */
+
+  useEffect(() => {
+    if (selectedIdx < 0 || !listRef.current) return
+    const items = listRef.current.querySelectorAll('[data-contact-row]')
+    if (items[selectedIdx]) {
+      items[selectedIdx].scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    }
+  }, [selectedIdx])
+
+  /* ── Helpers ────────────────────────────────────────────────── */
 
   const widgetCount = (key: WidgetKey): number => {
     if (!stats) return 0
@@ -287,6 +457,38 @@ export const Contacts = () => {
     setSelected(next)
   }
 
+  const handleConvertToLead = async () => {
+    if (!preview) return
+    const source = prompt('Lead source? (e.g., referral, web)')
+    if (source === null) return
+    try {
+      const res = await contactApi.convertToLead(preview.id, source || undefined)
+      alert(`Converted! Lead ID: ${res.lead_id}`)
+      loadContacts()
+      loadStats()
+      loadPreview(preview.id)
+    } catch (e: any) {
+      alert(e?.message || 'Failed to convert')
+    }
+  }
+
+  const handleStageChange = async (newStage: NurtureStage) => {
+    if (!preview) return
+    try {
+      await contactApi.update(preview.id, { nurture_stage: newStage })
+      setPreview({ ...preview, nurture_stage: newStage })
+      setEditingStage(false)
+      // Update the contact in the list
+      setContacts((prev) =>
+        prev.map((c) => (c.id === preview.id ? { ...c, nurture_stage: newStage } : c)),
+      )
+    } catch (e: any) {
+      alert(e?.message || 'Failed to update stage')
+    }
+  }
+
+  /* ── Header actions ─────────────────────────────────────────── */
+
   const headerActions = (
     <>
       <button
@@ -325,10 +527,14 @@ export const Contacts = () => {
     </>
   )
 
+  /* ══════════════════════════════════════════════════════════════
+     RENDER
+     ══════════════════════════════════════════════════════════════ */
+
   return (
     <CRMLayout title="Nurture Prospects" subtitle={view.label} headerActions={headerActions}>
-      <div className="max-w-7xl mx-auto px-6 py-6 space-y-5">
-        {/* Top filter bar — Created + Owner */}
+      <div className="max-w-[1600px] mx-auto px-4 py-4 space-y-3">
+        {/* Top filter bar */}
         <div className="flex flex-wrap items-center gap-3 text-xs text-gray-400">
           <span>Created</span>
           <select
@@ -356,8 +562,8 @@ export const Contacts = () => {
           </select>
         </div>
 
-        {/* Activity widgets row */}
-        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-2">
+        {/* Activity widgets row — compact single row */}
+        <div className="flex gap-1.5 overflow-x-auto pb-1">
           {WIDGETS.map((w) => {
             const count = w.key === 'total' ? (stats?.total ?? total) : widgetCount(w.key)
             const active = activeWidget === w.key
@@ -366,28 +572,34 @@ export const Contacts = () => {
                 key={w.key}
                 title={w.tooltip}
                 onClick={() => setActiveWidget(w.key)}
-                className={`px-3 py-3 rounded-xl border text-left transition ${
+                className={`flex-shrink-0 px-3 py-2 rounded-lg border text-left transition ${
                   active
                     ? 'border-cyan-400/50 bg-cyan-500/10 shadow-cyan-500/5 shadow-lg'
                     : 'border-navy-700/50 bg-navy-800/50 hover:bg-navy-700/50'
                 }`}
               >
-                <div className="text-2xl font-semibold text-white">{count}</div>
-                <div className="text-[11px] uppercase tracking-wide text-gray-400 mt-0.5">{w.label}</div>
+                <div className="text-lg font-semibold text-white leading-tight">{count}</div>
+                <div className="text-[10px] uppercase tracking-wide text-gray-400 whitespace-nowrap">{w.label}</div>
               </button>
             )
           })}
         </div>
 
-        {/* Search + stage */}
+        {/* Search + stage filter row */}
         <div className="flex items-center gap-2">
           <div className="relative flex-1 max-w-md">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
             <input
+              ref={searchRef}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') loadContacts()
+                if (e.key === 'ArrowDown' && contacts.length > 0) {
+                  e.preventDefault()
+                  selectContact(0)
+                  listRef.current?.focus()
+                }
               }}
               placeholder="Search this list..."
               className="w-full pl-9 pr-3 py-2 rounded-md bg-navy-800/60 border border-navy-700/50 text-sm focus:outline-none focus:border-cyan-500/50"
@@ -414,84 +626,376 @@ export const Contacts = () => {
           </button>
         </div>
 
-        {/* List */}
-        <div className="rounded-xl border border-navy-700/50 bg-navy-800/30 overflow-hidden">
-          {loading ? (
-            <div className="p-12 text-center text-gray-400">Loading…</div>
-          ) : contacts.length === 0 ? (
-            <div className="p-16 text-center">
-              <div className="text-lg text-gray-300">Nothing to see here</div>
-              <p className="text-sm text-gray-500 mt-1">
-                There's nothing in your list yet. Try adding a new record or adjusting the filter.
-              </p>
+        {/* ═══════════ Split Pane ═══════════ */}
+        <div className="flex gap-3" style={{ minHeight: 'calc(100vh - 340px)' }}>
+          {/* ── LEFT: Contact List (~40%) ──────────────────────── */}
+          <div
+            ref={listRef}
+            tabIndex={0}
+            onKeyDown={handleListKeyDown}
+            className="w-[40%] min-w-[320px] flex-shrink-0 rounded-xl border border-navy-700/50 bg-navy-800/30 overflow-hidden flex flex-col focus:outline-none"
+          >
+            {/* Select-all header */}
+            <div className="flex items-center gap-2 px-3 py-2 bg-navy-900/60 border-b border-navy-700/30 text-xs text-gray-400">
+              <input
+                type="checkbox"
+                checked={selected.size === contacts.length && contacts.length > 0}
+                onChange={toggleAll}
+                className="accent-cyan-500"
+              />
+              <span>{total} contact{total === 1 ? '' : 's'}</span>
             </div>
-          ) : (
-            <table className="w-full text-sm">
-              <thead className="bg-navy-900/60 text-xs uppercase tracking-wide text-gray-400">
-                <tr>
-                  <th className="p-3 w-8">
-                    <input
-                      type="checkbox"
-                      checked={selected.size === contacts.length && contacts.length > 0}
-                      onChange={toggleAll}
-                    />
-                  </th>
-                  <th className="p-3 text-left">Name</th>
-                  <th className="p-3 text-left">Title</th>
-                  <th className="p-3 text-left">Account</th>
-                  <th className="p-3 text-left">Phone</th>
-                  <th className="p-3 text-left">Email</th>
-                  <th className="p-3 text-left">Stage</th>
-                  <th className="p-3 text-left">Last Activity</th>
-                  <th className="p-3 text-left">Next Activity</th>
-                  <th className="p-3 text-left">Created</th>
-                </tr>
-              </thead>
-              <tbody>
-                {contacts.map((c) => (
-                  <tr
-                    key={c.id}
-                    className="border-t border-navy-700/30 hover:bg-navy-700/30 cursor-pointer"
-                    onClick={() => navigate(`${crmBase}/contacts/${c.id}`)}
-                  >
-                    <td className="p-3" onClick={(e) => e.stopPropagation()}>
+
+            {/* List body */}
+            <div className="flex-1 overflow-y-auto">
+              {loading ? (
+                <div className="p-12 text-center text-gray-400">Loading...</div>
+              ) : contacts.length === 0 ? (
+                <div className="p-12 text-center">
+                  <div className="text-sm text-gray-300">No contacts found</div>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Try adjusting filters or adding a new record.
+                  </p>
+                </div>
+              ) : (
+                contacts.map((c, idx) => {
+                  const isActive = idx === selectedIdx
+                  return (
+                    <div
+                      key={c.id}
+                      data-contact-row
+                      onClick={() => selectContact(idx)}
+                      className={`relative flex items-center gap-3 px-3 py-2.5 cursor-pointer border-b border-navy-700/20 transition-colors ${
+                        isActive
+                          ? 'bg-cyan-500/10 border-l-[3px] border-l-cyan-400'
+                          : 'hover:bg-navy-700/30 border-l-[3px] border-l-transparent'
+                      }`}
+                    >
+                      {/* Checkbox */}
                       <input
                         type="checkbox"
                         checked={selected.has(c.id)}
-                        onChange={() => toggleOne(c.id)}
+                        onChange={(e) => {
+                          e.stopPropagation()
+                          toggleOne(c.id)
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                        className="accent-cyan-500 flex-shrink-0"
                       />
-                    </td>
-                    <td className="p-3 font-medium text-white">{c.full_name}</td>
-                    <td className="p-3 text-gray-300">{c.title || '—'}</td>
-                    <td className="p-3 text-gray-300">{c.account_name || '—'}</td>
-                    <td className="p-3 text-gray-300">{c.phone || c.mobile || '—'}</td>
-                    <td className="p-3 text-gray-300">{c.email || '—'}</td>
-                    <td className="p-3">
-                      <span
-                        className={`text-xs px-2 py-0.5 rounded-full border ${STAGE_PILL[c.nurture_stage]}`}
-                      >
-                        {STAGE_LABEL[c.nurture_stage]}
+
+                      {/* Avatar */}
+                      <div className="w-9 h-9 rounded-full bg-navy-700/80 flex items-center justify-center text-xs font-semibold text-cyan-300 flex-shrink-0">
+                        {getInitials(c.full_name)}
+                      </div>
+
+                      {/* Name + meta */}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-medium text-white truncate">{c.full_name}</span>
+                          <span
+                            className={`text-[10px] px-1.5 py-0.5 rounded-full border flex-shrink-0 ${STAGE_PILL[c.nurture_stage]}`}
+                          >
+                            {STAGE_LABEL[c.nurture_stage]}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 text-[11px] text-gray-500 mt-0.5">
+                          {c.account_name && (
+                            <span className="truncate">{c.account_name}</span>
+                          )}
+                          {c.last_activity_at && (
+                            <>
+                              {c.account_name && <span>·</span>}
+                              <span className="whitespace-nowrap">{relativeDate(c.last_activity_at)}</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Chevron for active */}
+                      {isActive && (
+                        <ChevronRight className="w-4 h-4 text-cyan-400 flex-shrink-0" />
+                      )}
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          </div>
+
+          {/* ── RIGHT: Preview Panel (~60%) ────────────────────── */}
+          <div className="flex-1 min-w-0 rounded-xl border border-navy-700/50 bg-navy-800/30 overflow-hidden">
+            {loadingPreview ? (
+              <div className="h-full flex items-center justify-center text-gray-400">
+                <RefreshCw className="w-5 h-5 animate-spin mr-2" />
+                Loading...
+              </div>
+            ) : preview ? (
+              <div className="h-full overflow-y-auto">
+                {/* Header */}
+                <div className="px-5 py-4 border-b border-navy-700/30 bg-navy-900/40">
+                  <div className="flex items-start gap-4">
+                    {/* Large avatar */}
+                    <div className="w-14 h-14 rounded-full bg-navy-700/80 flex items-center justify-center text-lg font-semibold text-cyan-300 flex-shrink-0">
+                      {getInitials(preview.full_name)}
+                    </div>
+
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-3">
+                        <h2 className="text-xl font-semibold text-white truncate">{preview.full_name}</h2>
+                        {/* Stage badge / editor */}
+                        {editingStage ? (
+                          <select
+                            autoFocus
+                            value={preview.nurture_stage}
+                            onChange={(e) => handleStageChange(e.target.value as NurtureStage)}
+                            onBlur={() => setEditingStage(false)}
+                            className="text-xs px-2 py-1 rounded-full bg-navy-900/60 border border-navy-700/50 text-gray-200 focus:outline-none focus:border-cyan-500/50"
+                          >
+                            {(Object.keys(STAGE_LABEL) as NurtureStage[]).map((s) => (
+                              <option key={s} value={s}>
+                                {STAGE_LABEL[s]}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <button
+                            onClick={() => setEditingStage(true)}
+                            className={`text-xs px-2.5 py-0.5 rounded-full border cursor-pointer hover:opacity-80 ${STAGE_PILL[preview.nurture_stage]}`}
+                            title="Click to edit stage"
+                          >
+                            {STAGE_LABEL[preview.nurture_stage]}
+                          </button>
+                        )}
+                      </div>
+
+                      {preview.title && (
+                        <p className="text-sm text-gray-400 mt-0.5">{preview.title}</p>
+                      )}
+                      {preview.account_name && (
+                        <p className="text-xs text-gray-500 mt-0.5 flex items-center gap-1">
+                          <Building2 className="w-3 h-3" />
+                          {preview.account_name}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Open full detail */}
+                    <button
+                      onClick={() => navigate(`${crmBase}/contacts/${preview.id}`)}
+                      className="p-2 rounded-md border border-navy-700/50 text-gray-400 hover:text-white hover:bg-navy-700/50 flex-shrink-0"
+                      title="Open full detail"
+                    >
+                      <ExternalLink className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Quick action buttons */}
+                  <div className="flex items-center gap-2 mt-4">
+                    <button
+                      onClick={() => {
+                        if (preview.phone || preview.mobile) {
+                          window.open(`tel:${preview.phone || preview.mobile}`)
+                        } else {
+                          alert('No phone number on file')
+                        }
+                      }}
+                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-md border border-navy-700/50 text-gray-200 hover:bg-navy-700/50 hover:text-white transition"
+                    >
+                      <Phone className="w-3.5 h-3.5" /> Call
+                    </button>
+                    <button
+                      onClick={() => {
+                        if (preview.email) {
+                          window.open(`mailto:${preview.email}`)
+                        } else {
+                          alert('No email on file')
+                        }
+                      }}
+                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-md border border-navy-700/50 text-gray-200 hover:bg-navy-700/50 hover:text-white transition"
+                    >
+                      <Mail className="w-3.5 h-3.5" /> Email
+                    </button>
+                    <button
+                      onClick={handleConvertToLead}
+                      disabled={!!preview.converted_to_lead_id}
+                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-md border border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                    >
+                      <ArrowRightLeft className="w-3.5 h-3.5" />
+                      {preview.converted_to_lead_id ? 'Already Converted' : 'Convert to Opportunity'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Details grid */}
+                <div className="px-5 py-4 space-y-5">
+                  {/* Contact Info */}
+                  <div>
+                    <h3 className="text-xs uppercase tracking-wide text-gray-400 mb-2.5">Contact Information</h3>
+                    <div className="grid grid-cols-2 gap-x-6 gap-y-2">
+                      <DetailRow icon={<Mail className="w-3.5 h-3.5" />} label="Email" value={preview.email} />
+                      <DetailRow icon={<Phone className="w-3.5 h-3.5" />} label="Phone" value={preview.phone} />
+                      <DetailRow icon={<Phone className="w-3.5 h-3.5" />} label="Mobile" value={preview.mobile} />
+                      <DetailRow icon={<Building2 className="w-3.5 h-3.5" />} label="Account" value={preview.account_name} />
+                      <DetailRow icon={<User className="w-3.5 h-3.5" />} label="Title" value={preview.title} />
+                      <DetailRow icon={<User className="w-3.5 h-3.5" />} label="Department" value={preview.department} />
+                    </div>
+                  </div>
+
+                  {/* Tags */}
+                  {preview.tags && preview.tags.length > 0 && (
+                    <div>
+                      <h3 className="text-xs uppercase tracking-wide text-gray-400 mb-2">Tags</h3>
+                      <div className="flex flex-wrap gap-1.5">
+                        {preview.tags.map((tag) => (
+                          <span
+                            key={tag}
+                            className="text-[11px] px-2 py-0.5 rounded-full bg-navy-700/60 border border-navy-600/40 text-gray-300"
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Activity summary */}
+                  <div>
+                    <h3 className="text-xs uppercase tracking-wide text-gray-400 mb-2.5">Activity</h3>
+                    <div className="grid grid-cols-3 gap-3">
+                      <div className="px-3 py-2.5 rounded-lg bg-navy-900/40 border border-navy-700/30">
+                        <div className="text-lg font-semibold text-white">{preview.activity_count}</div>
+                        <div className="text-[10px] uppercase tracking-wide text-gray-500">Total Activities</div>
+                      </div>
+                      <div className="px-3 py-2.5 rounded-lg bg-navy-900/40 border border-navy-700/30">
+                        <div className="flex items-center gap-1.5">
+                          <Clock className="w-3.5 h-3.5 text-gray-500" />
+                          <span className="text-sm text-white">{relativeDate(preview.last_activity_at)}</span>
+                        </div>
+                        <div className="text-[10px] uppercase tracking-wide text-gray-500 mt-1">Last Activity</div>
+                      </div>
+                      <div className="px-3 py-2.5 rounded-lg bg-navy-900/40 border border-navy-700/30">
+                        <div className="flex items-center gap-1.5">
+                          <Calendar className="w-3.5 h-3.5 text-gray-500" />
+                          <span className="text-sm text-white">{formatDateShort(preview.next_activity_at)}</span>
+                        </div>
+                        <div className="text-[10px] uppercase tracking-wide text-gray-500 mt-1">Next Activity</div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Address */}
+                  {(preview.mailing_street || preview.mailing_city || preview.mailing_state) && (
+                    <div>
+                      <h3 className="text-xs uppercase tracking-wide text-gray-400 mb-2">Address</h3>
+                      <p className="text-sm text-gray-300">
+                        {[
+                          preview.mailing_street,
+                          [preview.mailing_city, preview.mailing_state].filter(Boolean).join(', '),
+                          preview.mailing_zip,
+                          preview.mailing_country,
+                        ]
+                          .filter(Boolean)
+                          .join(', ')}
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Mini Activity Timeline (last 5 notes) */}
+                  <div>
+                    <h3 className="text-xs uppercase tracking-wide text-gray-400 mb-2.5">Recent Notes</h3>
+                    {previewNotes.length === 0 ? (
+                      <p className="text-xs text-gray-500 italic">No notes yet.</p>
+                    ) : (
+                      <div className="space-y-0">
+                        {previewNotes.map((note, i) => (
+                          <div key={note.id} className="flex gap-3 relative">
+                            {/* Timeline connector */}
+                            <div className="flex flex-col items-center">
+                              <div className="w-2 h-2 rounded-full bg-cyan-500/60 mt-1.5 flex-shrink-0" />
+                              {i < previewNotes.length - 1 && (
+                                <div className="w-px flex-1 bg-navy-700/50" />
+                              )}
+                            </div>
+                            {/* Note content */}
+                            <div className="pb-3 flex-1 min-w-0">
+                              <div className="flex items-center gap-2 text-[11px] text-gray-500">
+                                <span className="font-medium text-gray-400">
+                                  {note.user_name || note.user_email || 'System'}
+                                </span>
+                                <span>·</span>
+                                <span>{relativeDate(note.created_at)}</span>
+                                {note.note_type && note.note_type !== 'general' && (
+                                  <>
+                                    <span>·</span>
+                                    <span className="text-cyan-400/70">{note.note_type}</span>
+                                  </>
+                                )}
+                              </div>
+                              <p className="text-xs text-gray-300 mt-0.5 line-clamp-2">
+                                {note.content}
+                              </p>
+                            </div>
+                          </div>
+                        ))}
+                        {preview.activity_count > 5 && (
+                          <button
+                            onClick={() => navigate(`${crmBase}/contacts/${preview.id}`)}
+                            className="text-xs text-cyan-400 hover:text-cyan-300 flex items-center gap-1 ml-5"
+                          >
+                            View all activity <ChevronRight className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Description */}
+                  {preview.description && (
+                    <div>
+                      <h3 className="text-xs uppercase tracking-wide text-gray-400 mb-2">Description</h3>
+                      <p className="text-sm text-gray-300 whitespace-pre-wrap">{preview.description}</p>
+                    </div>
+                  )}
+
+                  {/* Metadata row */}
+                  <div className="flex items-center gap-4 text-[11px] text-gray-500 pt-2 border-t border-navy-700/30">
+                    <span>Created {formatDate(preview.created_at)}</span>
+                    {preview.updated_at && <span>Updated {formatDate(preview.updated_at)}</span>}
+                    {preview.source && <span>Source: {preview.source}</span>}
+                    {preview.converted_to_lead_id && (
+                      <span className="text-emerald-400">
+                        Converted to Lead #{preview.converted_to_lead_id}
                       </span>
-                    </td>
-                    <td className="p-3 text-gray-400">{formatDate(c.last_activity_at)}</td>
-                    <td className="p-3 text-gray-400">{formatDate(c.next_activity_at)}</td>
-                    <td className="p-3 text-gray-400">{formatDate(c.created_at)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
+                    )}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              /* Empty selection state */
+              <div className="h-full flex flex-col items-center justify-center text-gray-500">
+                <div className="w-16 h-16 rounded-full bg-navy-700/40 flex items-center justify-center mb-4">
+                  <User className="w-8 h-8 text-gray-600" />
+                </div>
+                <p className="text-sm text-gray-400">Select a contact to view details</p>
+                <p className="text-xs text-gray-600 mt-1">
+                  Use arrow keys to navigate, Enter to open full detail
+                </p>
+              </div>
+            )}
+          </div>
         </div>
+
+        {/* Footer stats */}
         <div className="text-xs text-gray-500">
-          {total} item{total === 1 ? '' : 's'} • Filtered by{' '}
+          {total} item{total === 1 ? '' : 's'} · Filtered by{' '}
           {WIDGETS.find((w) => w.key === activeWidget)?.label}
-          {stageFilter ? ` • ${STAGE_LABEL[stageFilter]}` : ''}
-          {dateRange !== 'all' ? ` • ${DATE_RANGES.find((d) => d.key === dateRange)?.label}` : ''}
-          {view.ownerScope === 'me' ? ' • Owner: Me' : ''}
+          {stageFilter ? ` · ${STAGE_LABEL[stageFilter]}` : ''}
+          {dateRange !== 'all' ? ` · ${DATE_RANGES.find((d) => d.key === dateRange)?.label}` : ''}
+          {view.ownerScope === 'me' ? ' · Owner: Me' : ''}
         </div>
       </div>
 
-      {/* Create modal */}
+      {/* ═══════════ Create Modal ═══════════ */}
       {showCreate && (
         <div className="fixed inset-0 z-30 bg-black/60 flex items-center justify-center p-4">
           <div className="w-full max-w-3xl max-h-[92vh] flex flex-col rounded-xl bg-navy-800/50 border border-navy-700/50 shadow-2xl">
@@ -703,21 +1207,21 @@ export const Contacts = () => {
                 onClick={() => submitCreate(true)}
                 className="px-4 py-1.5 text-sm rounded-md border border-cyan-500/40 text-cyan-100 hover:bg-cyan-500/20 disabled:opacity-50"
               >
-                {creating ? '…' : 'Save & New'}
+                {creating ? '...' : 'Save & New'}
               </button>
               <button
                 disabled={creating}
                 onClick={() => submitCreate(false)}
                 className="px-4 py-1.5 text-sm rounded-md bg-cyan-500/20 border border-cyan-400/50 text-cyan-100 hover:bg-cyan-500/20 disabled:opacity-50"
               >
-                {creating ? 'Saving…' : 'Save'}
+                {creating ? 'Saving...' : 'Save'}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Bulk-label modal */}
+      {/* ═══════════ Bulk-label Modal ═══════════ */}
       {showLabel && (
         <div className="fixed inset-0 z-30 bg-black/60 flex items-center justify-center p-4">
           <div className="w-full max-w-sm rounded-xl bg-navy-800/50 border border-navy-700/50 shadow-2xl p-5">
@@ -754,8 +1258,34 @@ export const Contacts = () => {
   )
 }
 
+/* ══════════════════════════════════════════════════════════════════
+   SHARED SUB-COMPONENTS
+   ══════════════════════════════════════════════════════════════════ */
+
 const inputCls =
   'w-full px-3 py-1.5 rounded-md bg-navy-900/60 border border-navy-700/50 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500/50'
+
+/* ── Detail row for preview panel ─────────────────────────────── */
+
+const DetailRow = ({
+  icon,
+  label,
+  value,
+}: {
+  icon: React.ReactNode
+  label: string
+  value: string | null | undefined
+}) => (
+  <div className="flex items-start gap-2 py-1">
+    <span className="text-gray-500 mt-0.5 flex-shrink-0">{icon}</span>
+    <div className="min-w-0">
+      <div className="text-[10px] uppercase tracking-wide text-gray-500">{label}</div>
+      <div className="text-sm text-gray-300 truncate">{value || '—'}</div>
+    </div>
+  </div>
+)
+
+/* ── Form field + group ───────────────────────────────────────── */
 
 const Field = ({
   label,
@@ -786,7 +1316,8 @@ const FieldGroup = ({ title, children }: { title: string; children: React.ReactN
   </div>
 )
 
-// Searchable account picker. Falls back to "+ create new" when no match.
+/* ── Account picker ───────────────────────────────────────────── */
+
 const AccountPicker = ({
   accounts,
   value,
@@ -894,7 +1425,8 @@ const AccountPicker = ({
   )
 }
 
-// Searchable contact picker (for "Reports To"). Searches the existing list endpoint.
+/* ── Contact picker (Reports To) ──────────────────────────────── */
+
 const ContactPicker = ({
   value,
   onChange,
@@ -917,7 +1449,6 @@ const ContactPicker = ({
     return () => document.removeEventListener('mousedown', onClick)
   }, [])
 
-  // Lazy load the selected contact's name on first render if a value is preset.
   useEffect(() => {
     if (value && !selected) {
       contactApi.get(value).then((c) =>

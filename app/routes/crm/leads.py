@@ -17,6 +17,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Path, Request
 from loguru import logger
+import sqlalchemy as sa
 from sqlalchemy import or_, func
 from sqlalchemy.orm import Session
 
@@ -34,7 +35,7 @@ from .schemas import (
     CallDetail,
     DataCompleteness,
 )
-from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403
+from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, require_role
 from app.core.security import get_api_key, get_current_user
 from app.db.session import get_db
 from app.db.crm_session import get_crm_db
@@ -370,6 +371,33 @@ _VALID_BUCKETS = {"no_activity", "idle", "no_upcoming", "overdue", "due_today", 
 _CREATED_RANGES = {"week": 7, "month": 30, "quarter": 90, "year": 365, "all": None}
 
 
+def _sql_bucket_expr():
+    """SQL CASE expression mirroring _compute_activity_bucket.
+
+    Pushes bucket derivation into the database so we can COUNT/filter without
+    materializing every row into Python — critical for orgs with 400K+ leads.
+    """
+    from sqlalchemy import case, func as sa_func, cast, Date
+    now = sa_func.now()
+    today = cast(now, Date)
+    idle_cutoff = now - sa.text(f"INTERVAL '{_IDLE_DAYS} days'")
+
+    return case(
+        # 1. no_activity — neither column set
+        (sa.and_(CRMLead.last_activity_at.is_(None), CRMLead.next_follow_up_at.is_(None)), sa.literal("no_activity")),
+        # 2. overdue — follow-up in the past
+        (CRMLead.next_follow_up_at < now, sa.literal("overdue")),
+        # 3. due_today
+        (cast(CRMLead.next_follow_up_at, Date) == today, sa.literal("due_today")),
+        # 4. upcoming — follow-up in the future
+        (CRMLead.next_follow_up_at.isnot(None), sa.literal("upcoming")),
+        # 5. idle — has activity but it's older than _IDLE_DAYS
+        (CRMLead.last_activity_at < idle_cutoff, sa.literal("idle")),
+        # 6. no_upcoming — recent activity but no follow-up scheduled
+        else_=sa.literal("no_upcoming"),
+    )
+
+
 @router.get("/leads/my", response_model=MyLeadsResponse)
 async def get_my_leads(
     request: Request,
@@ -385,62 +413,63 @@ async def get_my_leads(
     """Salesforce-parity "My Leads" dashboard endpoint.
 
     Returns counts per activity bucket + a paginated list of leads matching
-    the selected bucket / created-date range / owner filter. Buckets are derived
-    in Python from last_activity_at + next_follow_up_at (see _compute_activity_bucket).
+    the selected bucket / created-date range / owner filter. Bucket computation
+    is pushed into SQL so we never materialize all rows into Python.
     """
     try:
+        from sqlalchemy import func as sa_func
+        from datetime import timedelta
+
         org_id = get_org_id_for_user(user, app_db)
 
         if bucket and bucket not in _VALID_BUCKETS:
             raise HTTPException(status_code=400, detail=f"Invalid bucket: {bucket}")
 
-        # Base query — owner scoping + org scoping + exclude deleted
-        query = db.query(CRMLead).filter(
-            or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None))
-        )
+        # ── shared WHERE clause ──────────────────────────────────────
+        filters = [or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None))]
         if org_id:
-            query = query.filter(CRMLead.organization_id == org_id)
+            filters.append(CRMLead.organization_id == org_id)
         if owner == "me" and user:
-            query = query.filter(
-                or_(
-                    CRMLead.lead_owner_user_id == user.id,
-                    CRMLead.assigned_to_user_id == user.id,
-                    CRMLead.created_by_user_id == user.id,
-                )
-            )
-
-        # Created-date filter
+            filters.append(or_(
+                CRMLead.lead_owner_user_id == user.id,
+                CRMLead.assigned_to_user_id == user.id,
+                CRMLead.created_by_user_id == user.id,
+            ))
         days = _CREATED_RANGES.get(created, 90)
         if days is not None:
-            from datetime import timedelta
             cutoff = datetime.now() - timedelta(days=days)
-            query = query.filter(CRMLead.created_at >= cutoff)
+            filters.append(CRMLead.created_at >= cutoff)
 
-        # Materialize owner-scoped leads, derive buckets, then paginate.
-        # Bounded by date range + owner filter, so safe to materialize.
-        all_leads = query.all()
+        bucket_col = _sql_bucket_expr()
 
-        buckets_count = MyLeadsBucketCounts(total=len(all_leads))
-        bucketed = []
-        for lead in all_leads:
-            b = _compute_activity_bucket(lead.last_activity_at, lead.next_follow_up_at)
-            setattr(buckets_count, b, getattr(buckets_count, b) + 1)
-            bucketed.append((lead, b))
-
-        if bucket:
-            bucketed = [pair for pair in bucketed if pair[1] == bucket]
-
-        bucketed.sort(
-            key=lambda pair: pair[0].next_follow_up_at or pair[0].last_activity_at or pair[0].created_at or datetime.min,
-            reverse=False,
+        # ── 1. Bucket counts (single GROUP BY, no row materialisation) ───
+        count_rows = (
+            db.query(bucket_col.label("bucket"), sa_func.count().label("cnt"))
+            .filter(*filters)
+            .group_by(sa.literal_column("1"))
+            .all()
         )
+        buckets_count = MyLeadsBucketCounts()
+        for bname, cnt in count_rows:
+            if hasattr(buckets_count, bname):
+                setattr(buckets_count, bname, cnt)
+            buckets_count.total += cnt
 
-        total = len(bucketed)
+        # ── 2. Paginated leads for the selected bucket ───────────────
+        leads_q = db.query(CRMLead, bucket_col.label("bucket")).filter(*filters)
+        if bucket:
+            leads_q = leads_q.filter(bucket_col == bucket)
+
+        total = leads_q.count()
+
+        leads_q = leads_q.order_by(
+            sa.func.coalesce(CRMLead.next_follow_up_at, CRMLead.last_activity_at, CRMLead.created_at).asc()
+        )
         offset = (page - 1) * page_size
-        page_items = bucketed[offset:offset + page_size]
+        page_rows = leads_q.offset(offset).limit(page_size).all()
 
         lead_items = []
-        for lead, b in page_items:
+        for lead, b in page_rows:
             item = LeadListItem.model_validate(lead)
             item.activity_bucket = b
             lead_items.append(item)
@@ -834,12 +863,12 @@ async def get_lead_by_id(
         )
         has_call_data = False
         if lead.gclid:
-            has_call_data = db.query(
-                app_db.query(CallLevelData).filter(
+            has_call_data = bool(
+                app_db.query(CallLevelData.call_id).filter(
                     CallLevelData.gclid == lead.gclid,
                     CallLevelData.organization_id == org_id
-                ).exists()
-            ).scalar()
+                ).limit(1).first()
+            )
         completeness_score = sum([
             has_gclid, has_campaign_match, has_sf_lead_match,
             has_call_data, has_contact_info
@@ -1059,6 +1088,7 @@ async def bulk_delete_leads(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
+        require_role(user, org_id, app_db, 'admin')  # RBAC: bulk delete requires admin
 
         if len(bulk_data.lead_ids) > 100:
             raise HTTPException(status_code=400, detail="Maximum 100 leads per bulk delete")
@@ -1128,6 +1158,7 @@ async def delete_lead(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
+        require_role(user, org_id, app_db, 'member')  # RBAC: viewers cannot delete
         lead = get_lead_or_403(lead_id, org_id, db)
 
         if lead.is_deleted:
@@ -1306,6 +1337,20 @@ async def update_lead_status(
         if lead.is_deleted:
             raise HTTPException(status_code=400, detail="Cannot update a deleted lead")
 
+        # Pre-admit validation gate: block transition to "admitted" if readiness not met
+        if update_data.status and update_data.status.lower() == 'admitted':
+            readiness = _check_admit_readiness(lead, db)
+            if not readiness.all_met:
+                unmet = [item.label for item in readiness.required_docs if not item.met]
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "message": "Lead has not met all pre-admit requirements",
+                        "unmet": unmet,
+                        "readiness": readiness.model_dump(),
+                    },
+                )
+
         # Auto-log significant changes BEFORE applying updates (captures old values)
         _create_system_notes(db, lead, update_data, user)
 
@@ -1391,7 +1436,15 @@ async def update_lead_status(
             if value is not None and hasattr(lead, field_name):
                 setattr(lead, field_name, value)
 
-        # Update timestamp
+        # --- Workflow automation triggers (before timestamp so workflow-modified fields are included) ---
+        try:
+            from app.services.crm_workflow_engine import evaluate_rules
+            changed = {k: v for k, v in update_data.model_dump(exclude_unset=True).items()}
+            evaluate_rules(db, app_db, org_id, lead, changed, user.id if user else None)
+        except Exception as wf_err:
+            logger.warning(f"Workflow eval error (non-fatal): {wf_err}")
+
+        # Update timestamp (after workflow eval so all changes share the same timestamp)
         lead.updated_at = datetime.now()
 
         log_audit(db, org_id, user.id if user else None, ACTION_UPDATE, "CRMLead",
@@ -1472,3 +1525,131 @@ async def get_lead_calls(
     except Exception as e:
         logger.error(f"Error fetching calls for lead {lead_id}: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error fetching calls: {str(e)}")
+
+
+# =========================================================================
+# Single-Lead Email
+# =========================================================================
+
+class SendEmailRequest(BaseModel):
+    subject: str = Field(..., min_length=1, max_length=500)
+    body: str = Field(..., min_length=1, max_length=50000)
+
+
+class SendEmailResponse(BaseModel):
+    success: bool
+    note_id: Optional[str] = None
+    error: Optional[str] = None
+
+
+@router.post("/leads/{lead_id}/email", response_model=SendEmailResponse)
+async def send_lead_email(
+    request: Request,
+    lead_id: int = Path(...),
+    data: SendEmailRequest = ...,
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Send an email to a lead and log it as a note."""
+    org_id = get_org_id_for_user(user, app_db)
+    lead = get_lead_or_403(lead_id, org_id, db)
+
+    email = lead.contact_email
+    if not email:
+        raise HTTPException(status_code=400, detail="Lead has no email address")
+
+    try:
+        from app.services.email_service import EmailService
+        svc = EmailService()
+        # Wrap plain text body in minimal HTML
+        body_html = f"<div style='font-family:sans-serif;font-size:14px;line-height:1.6'>{data.body.replace(chr(10), '<br>')}</div>"
+        sent = svc.send_email(email, data.subject, body_html, data.body)
+        if not sent:
+            return SendEmailResponse(success=False, error="Email service returned failure")
+    except Exception as e:
+        logger.error(f"Email send failed for lead {lead_id}: {e}")
+        return SendEmailResponse(success=False, error=str(e))
+
+    # Log as note
+    note_id = str(uuid.uuid4())
+    note = CRMNote(
+        id=note_id,
+        organization_id=lead.organization_id,
+        lead_id=lead_id,
+        user_id=user.id if user else None,
+        content=f"Email sent — Subject: {data.subject}\n\n{data.body}",
+        note_type="follow_up",
+    )
+    db.add(note)
+    lead.last_activity_at = datetime.now()
+    db.commit()
+
+    return SendEmailResponse(success=True, note_id=note_id)
+
+
+# =============================================================================
+# ADMIT READINESS — Pre-admit validation gate
+# =============================================================================
+
+class AdmitReadinessItem(BaseModel):
+    label: str
+    met: bool
+
+class AdmitReadinessResponse(BaseModel):
+    vob_complete: bool
+    assessment_done: bool
+    required_docs: List[AdmitReadinessItem]
+    all_met: bool
+
+
+def _check_admit_readiness(lead, db: Session) -> AdmitReadinessResponse:
+    """Evaluate whether a lead has met all pre-admit requirements."""
+    from app.models.sqlalchemy_models import CRMVOBRecord, CRMLeadFile
+
+    # 1. VOB complete — at least one VOB record with status 'complete'
+    vob_complete = db.query(CRMVOBRecord).filter(
+        CRMVOBRecord.lead_id == lead.id,
+        CRMVOBRecord.organization_id == lead.organization_id,
+        CRMVOBRecord.status == 'complete',
+    ).first() is not None
+
+    # 2. Assessment done — lead.assessment_status in terminal states
+    assessment_done = (lead.assessment_status or '').lower() in (
+        'completed', 'cleared', 'done', 'approved',
+    )
+
+    # 3. Required docs — check if any files have been uploaded
+    file_count = db.query(func.count(CRMLeadFile.id)).filter(
+        CRMLeadFile.lead_id == lead.id,
+        CRMLeadFile.organization_id == lead.organization_id,
+    ).scalar() or 0
+
+    required_docs = [
+        AdmitReadinessItem(label="VOB verification complete", met=vob_complete),
+        AdmitReadinessItem(label="Clinical assessment complete", met=assessment_done),
+        AdmitReadinessItem(label="Documents uploaded", met=file_count > 0),
+    ]
+
+    all_met = all(item.met for item in required_docs)
+
+    return AdmitReadinessResponse(
+        vob_complete=vob_complete,
+        assessment_done=assessment_done,
+        required_docs=required_docs,
+        all_met=all_met,
+    )
+
+
+@router.get("/leads/{lead_id}/admit-readiness", response_model=AdmitReadinessResponse)
+async def get_admit_readiness(
+    request: Request,
+    lead_id: int = Path(..., description="Lead database ID"),
+    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_crm_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Return a checklist of pre-admit requirements and whether each is met."""
+    org_id = get_org_id_for_user(user, app_db)
+    lead = get_lead_or_403(lead_id, org_id, db)
+    return _check_admit_readiness(lead, db)
