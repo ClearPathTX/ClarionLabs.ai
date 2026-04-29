@@ -2222,9 +2222,11 @@ class AutoDialerService:
         _RECOVERY_TIMEOUT_SECONDS = 120  # Auto-clear stuck state after 2 minutes
         # Client-heartbeat timeout: stop the loop if /my/status hasn't been polled
         # for this long. Frontend polls every 10s while running; browser
-        # background-tab throttling can stretch that to ~60s, so 120s leaves
-        # margin for ~2 missed polls before declaring the tab gone.
-        _CLIENT_HEARTBEAT_TIMEOUT_SECONDS = 120
+        # background-tab throttling can stretch that to ~60s, so 75s leaves
+        # margin for one throttled poll before declaring the tab gone — short
+        # enough that a rep whose tab/network has died doesn't keep dialing
+        # leads they can't disposition for two full minutes.
+        _CLIENT_HEARTBEAT_TIMEOUT_SECONDS = 75
 
         while self._state.status != DialerStatus.STOPPED:
             try:
@@ -2677,20 +2679,23 @@ class AutoDialerService:
                 #   - speech_threshold=1800ms: a human "hello, this is Jane"
                 #     is usually <1.8s, voicemail greetings run longer and
                 #     are flagged as machine.
-                #   - silence_timeout=5000ms: if the callee is silent (didn't
-                #     say hello), wait 5s before returning. If Twilio can't
+                #   - silence_timeout=3500ms: if the callee is silent (didn't
+                #     say hello), wait 3.5s before returning. If Twilio can't
                 #     classify, it returns AnsweredBy=unknown, which we now
                 #     treat as a (silent) human rather than auto-hanging up.
-                #   - timeout=5000ms: overall AMD budget.
+                #   - timeout=3500ms: overall AMD budget. Aligns with the
+                #     ~2s TwiML pause + ~2s rep-leg ring so AMD typically
+                #     resolves before/just-as the rep audio bridges, cutting
+                #     the "rep hears voicemail before claim modal" window.
                 call_params.update({
                     "machine_detection": "Enable",
                     "async_amd": True,
                     "async_amd_status_callback": f"{webhook_base}/auto-dialer/webhook/async-amd-result",
                     "async_amd_status_callback_method": "POST",
-                    "machine_detection_timeout": 5000,
+                    "machine_detection_timeout": 3500,
                     "machine_detection_speech_threshold": 1800,
                     "machine_detection_speech_end_threshold": 1000,
-                    "machine_detection_silence_timeout": 5000,
+                    "machine_detection_silence_timeout": 3500,
                 })
             else:
                 # CTM MODE: SYNC AMD to filter voicemails before transferring to CTM
@@ -3479,15 +3484,15 @@ class AutoDialerService:
         if settings.DIALER_MODE == "standalone":
             # STANDALONE MODE: Bridge call directly to rep's browser via Twilio Client.
             # No CTM transfer — the rep's browser Device auto-accepts the call.
-            # 3-second pause covers fast voicemail detection (speech_threshold
+            # 2-second pause covers fast voicemail detection (speech_threshold
             # was tightened to 1800ms). Slower voicemails still get caught by
             # the async-amd-result webhook which hangs up the call mid-bridge.
-            # Total time-to-audio: ~3s pause + ~2s Twilio Client ring ≈ 5s.
+            # Total time-to-audio: ~2s pause + ~2s Twilio Client ring ≈ 4s.
             client_identity = f"rep_{self._rep_id}"
-            sys.stderr.write(f"[ANSWERED] STANDALONE: Bridging to Client {client_identity} with callerId={caller_id_for_dial} (3s AMD window)\n")
+            sys.stderr.write(f"[ANSWERED] STANDALONE: Bridging to Client {client_identity} with callerId={caller_id_for_dial} (2s AMD window)\n")
             sys.stderr.flush()
 
-            response.pause(length=3)
+            response.pause(length=2)
 
             dial = Dial(
                 caller_id=caller_id_for_dial,
