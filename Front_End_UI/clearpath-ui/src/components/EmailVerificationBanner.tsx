@@ -21,7 +21,7 @@ export const EmailVerificationBanner = ({ email, isVerified }: EmailVerification
     setStatus('idle')
     setErrorMessage(null)
     try {
-      const res = await apiFetch(`${API_URL}/auth/resend-verification`, {
+      const res = await apiFetch(`${API_URL}/saas/resend-verification`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email }),
