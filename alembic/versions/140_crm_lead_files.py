@@ -1,14 +1,14 @@
 """Add crm_lead_files table for file attachments on CRM leads.
 
-Revision ID: 135_crm_lead_files
-Revises: 134_crm_salesforce_parity_fields
+Revision ID: 140_crm_lead_files
+Revises: 139_crm_salesforce_parity_fields
 """
 
 from alembic import op
 import sqlalchemy as sa
 
-revision = '135_crm_lead_files'
-down_revision = '134_crm_salesforce_parity_fields'
+revision = '140_crm_lead_files'
+down_revision = '139_crm_salesforce_parity_fields'
 branch_labels = None
 depends_on = None
 

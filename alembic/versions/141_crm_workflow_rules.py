@@ -1,15 +1,15 @@
 """Add crm_workflow_rules table for workflow automation.
 
-Revision ID: 136_crm_workflow_rules
-Revises: 135_crm_lead_files
+Revision ID: 141_crm_workflow_rules
+Revises: 140_crm_lead_files
 """
 
 from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision = '136_crm_workflow_rules'
-down_revision = '135_crm_lead_files'
+revision = '141_crm_workflow_rules'
+down_revision = '140_crm_lead_files'
 branch_labels = None
 depends_on = None
 

@@ -21,7 +21,7 @@ New columns on crm_vob_records (8):
 from alembic import op
 import sqlalchemy as sa
 
-revision = '134_crm_salesforce_parity_fields'
+revision = '139_crm_salesforce_parity_fields'
 down_revision = '138_ben_plan_matching'
 branch_labels = None
 depends_on = None

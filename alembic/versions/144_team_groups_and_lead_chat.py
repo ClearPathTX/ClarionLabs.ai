@@ -4,15 +4,15 @@
 - crm_team_group_members: Group membership (user ↔ group)
 - crm_lead_chat_rooms: Links a ChatRoom to a CRM lead for collaboration threads
 
-Revision ID: 138_team_groups_and_lead_chat
-Revises: 137_crm_ctm_sync_indexes
+Revision ID: 144_team_groups_and_lead_chat
+Revises: 143_crm_ctm_sync_indexes
 """
 
 from alembic import op
 import sqlalchemy as sa
 
-revision = '138_team_groups_and_lead_chat'
-down_revision = '137_crm_ctm_sync_indexes'
+revision = '144_team_groups_and_lead_chat'
+down_revision = '143_crm_ctm_sync_indexes'
 branch_labels = None
 depends_on = None
 
