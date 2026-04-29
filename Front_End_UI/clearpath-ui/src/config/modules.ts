@@ -18,6 +18,7 @@ import {
   RefreshCw,
   Brain,
   TrendingUp,
+  Sparkles,
 } from 'lucide-react'
 import { authApi } from '../services/authApi'
 
@@ -105,6 +106,15 @@ export const moduleCategories: Record<ModuleCategoryKey, ModuleCategory> = {
         icon: TrendingUp,
         path: '/synth-report',
         gradient: 'from-violet-500 to-purple-700',
+        requiresAdmin: false,
+      },
+      {
+        id: 'pulse',
+        title: 'Pulse',
+        description: 'Daily briefings + 30d/7d insights & actions',
+        icon: Sparkles,
+        path: '/pulse',
+        gradient: 'from-rose-500 to-fuchsia-600',
         requiresAdmin: false,
       },
       {
@@ -360,6 +370,14 @@ export const saasModuleCategories: Record<string, ModuleCategory> = {
         icon: TrendingUp,
         path: '/saas/synth-report',
         gradient: 'from-violet-500 to-purple-700',
+      },
+      {
+        id: 'saas-pulse',
+        title: 'Pulse',
+        description: 'Daily briefings + 30d/7d insights & actions',
+        icon: Sparkles,
+        path: '/saas/pulse',
+        gradient: 'from-rose-500 to-fuchsia-600',
       },
       {
         id: 'saas-sync',

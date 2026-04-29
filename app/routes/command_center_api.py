@@ -36,7 +36,6 @@ from app.core.tenant import TenantContext, get_tenant_context
 from app.db.session import deactivate_rls_for_internal_user, get_db
 from app.models.sqlalchemy_models import User
 from app.services.cache_service import get_redis_client
-from app.workers.state_of_business_tasks import compute_state_of_business
 
 
 router = APIRouter()
@@ -54,9 +53,18 @@ async def state_of_business(
 ):
     """Return the ribbon chips + Console starters for the current org.
 
-    Reads from the Redis cache populated by the 15-min refresh task. On
-    cache miss, computes live (slower path, but the next refresh will
-    repopulate the cache so it self-heals).
+    Read order:
+      1. Redis (`state_of_business:{org_id}`, 20-min TTL) — hot cache.
+      2. Postgres `command_center_snapshots` — warm fallback written by
+         the same Celery refresh task. Lets us answer in <50ms even on
+         a cold Redis without ever recomputing live in the request path.
+      3. Empty payload + `state: warming` + a fire-and-forget refresh
+         enqueue. The endpoint never blocks on a recompute.
+
+    `state` field on the response:
+      - `ready`   — Redis or snapshot returned a real payload
+      - `warming` — nothing cached yet; refresh task was kicked, frontend
+                    can keep its last-known data and retry shortly
     """
     deactivate_rls_for_internal_user(db, current_user)
     org_id = _resolve_org_id(ctx, current_user)
@@ -64,17 +72,58 @@ async def state_of_business(
         return _empty_state_of_business()
 
     payload = _read_state_of_business_cache(org_id)
+    source = "redis"
     if payload is None:
-        logger.info(f"State-of-business cache miss for org {org_id}; computing live")
-        try:
-            payload = compute_state_of_business(org_id)
-            _write_state_of_business_cache(org_id, payload)
-        except Exception as e:
-            logger.error(f"Live state-of-business compute failed for org {org_id}: {e}")
-            payload = _empty_state_of_business()
+        payload = _read_state_of_business_snapshot(db, org_id)
+        source = "snapshot" if payload is not None else None
+
+    if payload is None:
+        logger.info(f"State-of-business cold for org {org_id}; enqueueing async refresh")
+        _enqueue_async_refresh(org_id)
+        payload = _empty_state_of_business()
+        payload["state"] = "warming"
+    else:
+        payload.setdefault("state", "ready")
+        payload["source"] = source
 
     payload["starters"] = _read_starters(db, org_id)
     return payload
+
+
+def _read_state_of_business_snapshot(db: Session, org_id: str) -> dict | None:
+    """Read the latest snapshot for the org from command_center_snapshots."""
+    try:
+        row = db.execute(text("""
+            SELECT payload FROM command_center_snapshots
+            WHERE organization_id = :org
+            LIMIT 1
+        """), {"org": org_id}).fetchone()
+    except Exception as e:
+        logger.warning(f"command_center_snapshots read failed for {org_id}: {e}")
+        return None
+    if not row:
+        return None
+    raw = row[0]
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str):
+        try:
+            return json.loads(raw)
+        except (json.JSONDecodeError, TypeError):
+            return None
+    return None
+
+
+def _enqueue_async_refresh(org_id: str) -> None:
+    """Best-effort fire-and-forget — kick the worker so the next request hits the cache.
+
+    Lazy-imports the task so a Celery import failure never breaks the API.
+    """
+    try:
+        from app.workers.state_of_business_tasks import refresh_state_of_business_cache
+        refresh_state_of_business_cache.apply_async()
+    except Exception as e:
+        logger.warning(f"Failed to enqueue async state-of-business refresh for {org_id}: {e}")
 
 
 def _read_state_of_business_cache(org_id: str) -> dict | None:

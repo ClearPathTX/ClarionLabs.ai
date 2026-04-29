@@ -15,6 +15,7 @@ import { ProfileButton } from '../components/ProfileButton'
 import { BackButton } from '../components/navigation/BackButton'
 import { HomeLogo } from '../components/navigation/HomeLogo'
 import { ModuleHeader } from '../components/navigation/ModuleHeader'
+import { INSIGHT_STYLES, PRIORITY_STYLES } from '../components/pulse/takeawayStyles'
 import { formatCurrency, formatNumber } from '../lib/utils'
 import {
   synthReportApi,
@@ -1780,19 +1781,6 @@ function SourceGroupDetailOpps({ groupName, startDate, endDate, onBack }: {
 // ---------------------------------------------------------------------------
 // Key Takeaways View — Clarion-generated weekly insights
 // ---------------------------------------------------------------------------
-
-const INSIGHT_STYLES: Record<string, { border: string; tagBg: string; tagText: string }> = {
-  CRITICAL: { border: 'border-red-500', tagBg: 'bg-red-500/15', tagText: 'text-red-400' },
-  TREND: { border: 'border-amber-500', tagBg: 'bg-amber-500/15', tagText: 'text-amber-400' },
-  STRONG: { border: 'border-green-500', tagBg: 'bg-green-500/15', tagText: 'text-green-400' },
-  OPPORTUNITY: { border: 'border-cyan-500', tagBg: 'bg-cyan-500/15', tagText: 'text-cyan-400' },
-}
-
-const PRIORITY_STYLES: Record<string, string> = {
-  HIGH: 'bg-red-500/15 text-red-400 border-red-500/20',
-  MEDIUM: 'bg-amber-500/15 text-amber-400 border-amber-500/20',
-  ONGOING: 'bg-cyan-500/15 text-cyan-400 border-cyan-500/20',
-}
 
 function KeyTakeawaysView({ reportType }: { reportType?: string }) {
   const [data, setData] = useState<TakeawaysResponse | null>(null)

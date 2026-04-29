@@ -2945,3 +2945,300 @@ body {
     flex-direction: column; align-items: stretch;
   }
 }
+
+/* ============================================================
+ * Pulse — inline tab on the Mission Control shell.
+ * ------------------------------------------------------------
+ * Pulse reuses .mc-ads-insights* and .mc-ads-insight-card* for
+ * the takeaway grid + briefings cards (visual parity with the
+ * existing dashboard hero strip). The styles here cover the
+ * Pulse-specific shell, header, segmented tabs, and empty state
+ * — anything not already handled by the shared classes.
+ * ============================================================ */
+
+.mc-pulse {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+/* ── Header strip (eyebrow + title + 30d/7d toggle) ── */
+
+.mc-pulse-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
+  padding: 24px 26px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 18px;
+  box-shadow:
+    0 1px 0 rgba(255,255,255,0.05) inset,
+    0 8px 22px -12px rgba(0,0,0,0.36);
+}
+.mode-light .mc-pulse-head {
+  background: #ffffff;
+  border-color: rgba(12, 26, 42, 0.08);
+  box-shadow:
+    0 1px 0 rgba(255,255,255,1) inset,
+    0 1px 2px rgba(12, 26, 42, 0.04),
+    0 8px 20px -10px rgba(12, 26, 42, 0.10);
+}
+
+.mc-pulse-head-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+
+.mc-pulse-mark {
+  width: 44px; height: 44px;
+  display: grid; place-items: center;
+  flex: 0 0 auto;
+}
+.mc-pulse-mark svg { width: 100%; height: 100%; }
+
+.mc-pulse-title {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.018em;
+  color: var(--ink);
+  margin: 4px 0 6px;
+  line-height: 1.2;
+}
+
+.mc-pulse-tagline {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+  letter-spacing: -0.004em;
+  margin: 0;
+  max-width: 64ch;
+}
+
+.mc-pulse-head-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+/* Segmented 30d / 7d toggle. Mirrors the rounded pill look but uses
+ * mc tokens so dark/light parity is automatic. */
+.mc-pulse-window {
+  display: inline-flex;
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  padding: 3px;
+  gap: 2px;
+}
+.mode-light .mc-pulse-window {
+  background: rgba(12, 26, 42, 0.04);
+}
+
+.mc-pulse-window-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--ink-soft);
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  padding: 7px 16px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 160ms ease, color 160ms ease;
+}
+.mc-pulse-window-btn:hover:not(.on) { color: var(--ink); }
+.mc-pulse-window-btn.on {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.mc-pulse-refreshed {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+/* ── Section headers (Daily briefings / Insights & actions) ── */
+
+.mc-pulse-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mc-pulse-section-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mc-pulse-section-title {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.014em;
+  color: var(--ink);
+  margin: 0;
+}
+
+.mc-pulse-section-sub {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink-mute);
+  letter-spacing: -0.004em;
+  margin: 0;
+  max-width: 76ch;
+}
+
+/* ── Daily briefings — three side-by-side cards ── */
+
+.mc-pulse-briefings {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+}
+
+@media (max-width: 960px) {
+  .mc-pulse-briefings { grid-template-columns: 1fr; }
+}
+
+/* Modifier on the shared card. The card itself uses .mc-ads-insight-card,
+ * which already handles the severity stripe + hover. */
+.mc-pulse-brief-card { min-height: 132px; }
+
+.mc-pulse-brief-empty {
+  cursor: default;
+  border-style: dashed;
+  opacity: 0.85;
+}
+.mc-pulse-brief-empty:hover {
+  border-color: var(--hairline);
+  background: var(--canvas);
+}
+.mode-light .mc-pulse-brief-empty:hover {
+  background: rgba(12, 26, 42, 0.03);
+}
+
+/* ── Source tabs (Google / Meta / SF Leads / SF Opps) ── */
+
+.mc-pulse-tabs {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--hairline);
+  margin-top: 4px;
+}
+
+.mc-pulse-tab {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--ink-soft);
+  font-family: 'Inter', sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  padding: 10px 14px;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  transition: color 160ms ease, border-color 160ms ease;
+}
+
+.mc-pulse-tab:hover:not(.on) { color: var(--ink); }
+.mc-pulse-tab.on {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+
+/* ── Body wrapper + meta line (counts + period) ── */
+
+.mc-pulse-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 16px;
+}
+
+.mc-pulse-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+/* ── Empty state for a (source, window) with no data yet ── */
+
+.mc-pulse-empty {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 24px 26px;
+  margin-top: 16px;
+  background: var(--surface);
+  border: 1px dashed var(--hairline-2);
+  border-radius: 14px;
+}
+
+.mc-pulse-empty-mark {
+  width: 44px; height: 44px;
+  display: grid; place-items: center;
+  flex: 0 0 auto;
+  opacity: 0.7;
+}
+.mc-pulse-empty-mark svg { width: 100%; height: 100%; }
+
+.mc-pulse-empty-title {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.010em;
+  color: var(--ink);
+  margin: 4px 0 4px;
+}
+
+.mc-pulse-empty-body {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+  letter-spacing: -0.004em;
+  margin: 0;
+  max-width: 64ch;
+}
+
+/* ── Mobile ── */
+
+@media (max-width: 640px) {
+  .mc-pulse-head {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 18px 20px;
+  }
+  .mc-pulse-head-right {
+    align-items: flex-start;
+  }
+  .mc-pulse-title { font-size: 19px; }
+  .mc-pulse-tabs {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+  }
+  .mc-pulse-empty {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

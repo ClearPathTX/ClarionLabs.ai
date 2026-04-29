@@ -27,7 +27,11 @@ import { getSaasVisibleCategories } from '../../config/modules'
  * mounted as children inside the MissionControl shell so they
  * keep their existing positioning + behavior.
  * ============================================================ */
-export const SaaSDashboard = () => {
+export interface SaaSDashboardProps {
+  initialView?: 'command' | 'pulse'
+}
+
+export const SaaSDashboard = ({ initialView = 'command' }: SaaSDashboardProps = {}) => {
   const navigate = useNavigate()
   const [user, setUser] = useState<SaaSUser | null>(null)
   const [showOnboarding, setShowOnboarding] = useState(false)
@@ -87,6 +91,7 @@ export const SaaSDashboard = () => {
         />
       }
       analystPath="/saas/analyst"
+      initialView={initialView}
     >
       {/* SaaS overlays — kept identical behavior to the legacy dashboard. */}
       {showOnboarding && (

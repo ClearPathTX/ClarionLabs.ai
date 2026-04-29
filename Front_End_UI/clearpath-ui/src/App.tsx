@@ -96,10 +96,15 @@ const PhoneWidgetGlobal = () => {
   return <CtmPhoneWidget />
 }
 
+/** HelpWidget renders ONLY on the Mission Control dashboards. Inner
+ *  pages (CRM, dialer, modules, etc.) have their own context and the
+ *  floating button was getting in the way of in-page UI. If we ever
+ *  want help across more pages, add them to this allowlist — explicit
+ *  beats spreading the widget everywhere again. */
+const HELP_WIDGET_PATHS = ['/home', '/saas/dashboard', '/pulse', '/saas/pulse']
 const HelpWidgetGlobal = () => {
   const location = useLocation()
-  // Already rendered by SaaSProtectedRoute on /saas/* routes
-  if (location.pathname.startsWith('/saas/')) return null
+  if (!HELP_WIDGET_PATHS.includes(location.pathname)) return null
   if (!authApi.isAuthenticated()) return null
   return <HelpWidget />
 }
@@ -215,6 +220,11 @@ function App() {
         {/* SynthReport - Unified Performance Dashboard (accessible to clients) */}
         <Route path="/synth-report" element={<ProtectedRoute><MediaGeneratorGuard><SynthReport /></MediaGeneratorGuard></ProtectedRoute>} />
 
+        {/* Pulse - inline tab on the Mission Control shell. Same component
+            as /home, just mounted with initialView="pulse" so deep-links
+            land on the Pulse view. Tab switching inside MC is state-only. */}
+        <Route path="/pulse" element={<ProtectedRoute><MediaGeneratorGuard><Home initialView="pulse" /></MediaGeneratorGuard></ProtectedRoute>} />
+
         {/* SMS Inbox - SendBlue messaging for Meta leads (accessible to all reps) */}
         <Route path="/sms-inbox" element={<ProtectedRoute><MediaGeneratorGuard><SMSInbox /></MediaGeneratorGuard></ProtectedRoute>} />
 
@@ -232,6 +242,11 @@ function App() {
 
         {/* ML Model Versioning - admin only */}
         <Route path="/ml-versioning" element={<ProtectedRoute><AdminOnlyGuard><MLVersioning /></AdminOnlyGuard></ProtectedRoute>} />
+
+        {/* Help center — accessible from both staff (/home) and SaaS (/saas/dashboard)
+            surfaces. SaaSHelpCenter is content-only (no SaaS-specific guards in
+            its body); it's wrapped in the matching auth route per surface. */}
+        <Route path="/help" element={<ProtectedRoute><SaaSHelpCenter /></ProtectedRoute>} />
 
         {/* SaaS Platform routes */}
         <Route path="/saas/register" element={<SaaSRegister />} />
@@ -260,6 +275,7 @@ function App() {
         <Route path="/saas/ctm-dashboard" element={<SaaSProtectedRoute><CTMDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/ctm-dashboard/agent/:agentName" element={<SaaSProtectedRoute><CTMAgentProfile /></SaaSProtectedRoute>} />
         <Route path="/saas/synth-report" element={<SaaSProtectedRoute><SynthReport /></SaaSProtectedRoute>} />
+        <Route path="/saas/pulse" element={<SaaSProtectedRoute><SaaSDashboard initialView="pulse" /></SaaSProtectedRoute>} />
         <Route path="/saas/crm" element={<SaaSProtectedRoute><CRMHome /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/opportunities" element={<SaaSProtectedRoute><Opportunities /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/opportunities/:leadId" element={<SaaSProtectedRoute><OpportunityDetail /></SaaSProtectedRoute>} />

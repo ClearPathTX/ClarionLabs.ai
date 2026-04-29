@@ -11,8 +11,16 @@ import { getVisibleCategories } from '../config/modules'
  * Thin wrapper around MissionControl. The internal config + the
  * legacy ProfileButton (which routes Settings → /settings,
  * Logout → /login) are bound here.
+ *
+ * `initialView` lets the /pulse route reuse this same shell with
+ * the Pulse tab active at first paint — no second page mount,
+ * just a different default for the inline view-switcher.
  * ============================================================ */
-export const Home = () => {
+export interface HomeProps {
+  initialView?: 'command' | 'pulse'
+}
+
+export const Home = ({ initialView = 'command' }: HomeProps = {}) => {
   const [user, setUser] = useState(authApi.getUser())
 
   // Refresh user data from backend on mount.
@@ -39,6 +47,7 @@ export const Home = () => {
       notificationSlot={<NotificationBell />}
       profileSlot={<ProfileButton />}
       analystPath="/analyst"
+      initialView={initialView}
     />
   )
 }

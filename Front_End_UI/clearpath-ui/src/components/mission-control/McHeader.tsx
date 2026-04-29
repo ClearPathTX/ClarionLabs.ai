@@ -19,7 +19,7 @@ import { useTheme } from '../../context/ThemeContext'
  * can be reused unchanged.
  * ============================================================ */
 
-export type McHeaderTab = 'command' | 'reports' | 'modules' | 'team'
+export type McHeaderTab = 'command' | 'pulse' | 'modules' | 'team'
 
 export interface McHeaderProps {
   /** Active tab slug. Defaults to 'command'. */
@@ -66,11 +66,10 @@ export function McHeader({
           Command
         </button>
         <button
-          className={tabClass('reports')}
-          title="Coming soon"
-          onClick={() => onTabClick?.('reports')}
+          className={tabClass('pulse')}
+          onClick={() => onTabClick?.('pulse')}
         >
-          Reports
+          Pulse
         </button>
         <button
           className={tabClass('modules')}

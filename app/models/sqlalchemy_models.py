@@ -1036,6 +1036,21 @@ class ClarionStarter(Base):
     expires_at = Column(DateTime(timezone=True), nullable=False)
 
 
+class CommandCenterSnapshot(Base):
+    """Postgres mirror of the State-of-Business payload for a fast Redis-miss fallback.
+
+    Redis stays the hot cache (`state_of_business:{org_id}`, 20-min TTL).
+    This row is the warm fallback the API endpoint reads when Redis is cold,
+    so cold loads no longer trigger a synchronous SQL recompute. The Celery
+    refresh task UPSERTs here every 15 min alongside its Redis write.
+    """
+    __tablename__ = "command_center_snapshots"
+
+    organization_id = Column(String(36), ForeignKey('organizations.id', ondelete='CASCADE'), primary_key=True)
+    payload = Column(JSONB, nullable=False)
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
 class SearchTermPerformance(Base):
     """Tracks actual user search terms and their performance"""
     __tablename__ = "search_term_performance"
@@ -4926,6 +4941,11 @@ class SynthReportTakeaway(Base):
     period_start = Column(DateTime(timezone=True), nullable=False)
     period_end = Column(DateTime(timezone=True), nullable=False)
     report_type = Column(String(50), nullable=False, default="combined")  # "sf_leads", "sf_opps", "combined"
+    # Time horizon the takeaway analyzes. '30d' = strategic / multi-week
+    # patterns; '7d' = this-week shifts and 24–72h actions. The Pulse page
+    # exposes both via a header toggle. Defaults to '30d' for backward
+    # compatibility with the existing Synth Report flow.
+    window = Column(String(8), nullable=False, server_default="30d")
     insights = Column(JSONB, nullable=True)            # [{category, title, body, severity}]
     recommended_actions = Column(JSONB, nullable=True)  # [{priority, action, impact, timeline}]
     model_used = Column(String(100), nullable=True)
@@ -4935,6 +4955,7 @@ class SynthReportTakeaway(Base):
 
     __table_args__ = (
         Index('ix_synth_takeaways_org_date', 'organization_id', 'generated_at'),
+        Index('ix_synth_takeaways_org_type_window', 'organization_id', 'report_type', 'window', 'generated_at'),
     )
 
 

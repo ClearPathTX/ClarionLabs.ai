@@ -146,6 +146,14 @@ export const INTERNAL_LAUNCHER_MAP: Record<string, LauncherIdentity> = {
     glyphIcon: 'trending-up',
     status: 'healthy',
   },
+  'pulse': {
+    state: 'default',
+    category: 'analytics',
+    subtitle: 'Daily briefings · 30d/7d insights',
+    identityColor: '#FF4789',
+    glyphIcon: 'sparkles',
+    status: 'healthy',
+  },
   'sync-monitor': {
     state: 'default',
     category: 'analytics',
@@ -287,6 +295,7 @@ export const SAAS_LAUNCHER_MAP: Record<string, LauncherIdentity> = {
   'saas-ctm':       INTERNAL_LAUNCHER_MAP['ctm-dashboard'],
   'saas-ben':       INTERNAL_LAUNCHER_MAP['ben'],
   'saas-synth':     INTERNAL_LAUNCHER_MAP['synth-report'],
+  'saas-pulse':     INTERNAL_LAUNCHER_MAP['pulse'],
   'saas-sync':      INTERNAL_LAUNCHER_MAP['sync-monitor'],
 };
 

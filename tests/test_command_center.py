@@ -492,3 +492,69 @@ def test_module_briefs_compute_headline_metric_per_module():
     assert _compute_headline_metric({}, "googleads") is None
     # Google with zero conversions → None (no CPL).
     assert _compute_headline_metric({"cpl": 0}, "googleads") is None
+
+
+# ---------------------------------------------------------------------------
+# v2.4 — non-blocking miss path + Postgres snapshot fallback
+# ---------------------------------------------------------------------------
+
+
+def test_state_of_business_snapshot_fallback_returns_dict_payload():
+    """When Redis is cold but command_center_snapshots has a row, the helper
+    returns the parsed payload."""
+    from app.routes.command_center_api import _read_state_of_business_snapshot
+
+    fake_db = MagicMock()
+    payload = {"chips": [], "module_metrics": {}, "computed_at": "2026-04-29T00:00:00Z"}
+    fake_db.execute.return_value.fetchone.return_value = (payload,)
+
+    out = _read_state_of_business_snapshot(fake_db, "org-1")
+    assert out == payload
+
+
+def test_state_of_business_snapshot_fallback_handles_string_jsonb():
+    """Some drivers return JSONB as a string; the helper should still parse it."""
+    from app.routes.command_center_api import _read_state_of_business_snapshot
+
+    fake_db = MagicMock()
+    payload = {"chips": [], "module_metrics": {}}
+    fake_db.execute.return_value.fetchone.return_value = (json.dumps(payload),)
+
+    out = _read_state_of_business_snapshot(fake_db, "org-1")
+    assert out == payload
+
+
+def test_state_of_business_snapshot_fallback_returns_none_when_empty():
+    """No row → None. The endpoint will fall through to the warming path."""
+    from app.routes.command_center_api import _read_state_of_business_snapshot
+
+    fake_db = MagicMock()
+    fake_db.execute.return_value.fetchone.return_value = None
+
+    assert _read_state_of_business_snapshot(fake_db, "org-1") is None
+
+
+def test_state_of_business_snapshot_fallback_swallows_db_errors():
+    """A failure reading the snapshot must never break the endpoint — return None
+    so the caller can fall through to the empty-warming payload."""
+    from app.routes.command_center_api import _read_state_of_business_snapshot
+
+    fake_db = MagicMock()
+    fake_db.execute.side_effect = Exception("connection blew up")
+
+    assert _read_state_of_business_snapshot(fake_db, "org-1") is None
+
+
+def test_enqueue_async_refresh_swallows_celery_failures():
+    """A Celery import or apply_async failure is non-fatal — the API endpoint
+    must never raise to the user just because the worker can't be queued."""
+    from app.routes.command_center_api import _enqueue_async_refresh
+
+    # If Celery isn't available, the import fails. The function should return
+    # cleanly without raising.
+    with patch(
+        "app.workers.state_of_business_tasks.refresh_state_of_business_cache",
+        new=MagicMock(side_effect=Exception("queue down")),
+    ):
+        # Should not raise.
+        _enqueue_async_refresh("org-1")

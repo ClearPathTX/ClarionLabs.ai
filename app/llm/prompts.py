@@ -958,6 +958,57 @@ RULES:
 """
 
 
+# ---------------------------------------------------------------------------
+# Horizon-aware addenda — appended on top of SYNTH_TAKEAWAYS_SYSTEM_ADDENDUM
+# so the same JSON shape is used but Clarion is told what time window it's
+# looking at. The Pulse page surfaces both windows side-by-side, so it's
+# critical that the 7d output isn't a watered-down 30d output.
+# ---------------------------------------------------------------------------
+
+SYNTH_TAKEAWAYS_30D_ADDENDUM = """
+HORIZON: You are analyzing the LAST 30 DAYS of marketing performance.
+
+Bias the analysis toward:
+- Strategic, structural patterns that persist across multiple weeks
+- Campaign-level efficiency and budget allocation problems
+- Multi-week trends with enough sample size to be stable
+- Recommended actions that take days-to-weeks to play out (creative
+  refresh cycles, audience retargeting overhauls, budget reallocations,
+  funnel-stage interventions)
+
+Avoid:
+- Calling out single-day spikes or one-off noise that won't matter next week
+- This-week-only language ("today", "yesterday", "right now") — those
+  belong in the 7-day analysis
+- Recommendations that should be implemented in the next 24 hours; those
+  belong in the 7-day analysis
+
+When you cite numbers, prefer 30-day totals and 30d-vs-prior-30d deltas.
+"""
+
+
+SYNTH_TAKEAWAYS_7D_ADDENDUM = """
+HORIZON: You are analyzing the LAST 7 DAYS of marketing performance.
+
+Bias the analysis toward:
+- This-week shifts vs the prior week (week-over-week deltas explicitly)
+- Recent anomalies that warrant action in the next 24–72 hours
+- Tactical, operator-level recommendations: pause this campaign, raise
+  this budget, swap this creative, follow up on this lead today
+- Findings that would be diluted or invisible in a 30-day average
+
+Avoid:
+- Repeating insights that would be obvious only in a 30-day view
+  (long-term structural campaign issues belong in the 30-day analysis)
+- Strategic recommendations measured in weeks-to-months
+- Citing 30-day totals as headline numbers — use 7-day totals and WoW deltas
+
+When you cite numbers, prefer 7-day totals and 7d-vs-prior-7d deltas. Use
+language like "this week", "last 7 days", "vs prior week" to ground the
+reader in the short horizon.
+"""
+
+
 # ==============================================================================
 # MODULE CONTEXT ADDENDA — appended to AGENTIC_ANALYST_SYSTEM_PROMPT when the
 # user is chatting from a specific UI module via the contextual widget.

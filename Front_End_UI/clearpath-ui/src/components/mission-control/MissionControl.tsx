@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { McHeader, type McHeaderTab } from './McHeader'
 import { McStatusStrip } from './McStatusStrip'
 import { McHeroV2 } from './McHeroV2'
+import { McPulseView } from './McPulseView'
 import {
   McModulesGrid,
   type McCategorySection,
@@ -15,9 +16,15 @@ import { type Weather } from './data/demoData'
 import { getLauncherIdentity, type LauncherIdentity } from './data/launcherMap'
 import {
   commandCenterApi,
+  type AdsInsightsResponse,
   type ModuleBriefsResponse,
   type StateOfBusinessResponse,
 } from '../../services/commandCenterApi'
+import {
+  MC_CACHE_SLOTS,
+  readCached,
+  writeCached,
+} from '../../services/missionControlCache'
 import type { Module, ModuleCategory } from '../../config/modules'
 
 /* ============================================================
@@ -55,6 +62,10 @@ export interface MissionControlProps {
   analystPath?: string
   /** Optional: override demo weather state (defaults to 'calm'). */
   weather?: Weather
+  /** Optional: which view to mount at first paint. Default 'command'.
+   *  Set to 'pulse' when this is rendered for the /pulse route so the
+   *  URL-driven entrypoint lands on the Pulse tab. */
+  initialView?: McHeaderTab
   /** Optional: extra content rendered AFTER the main page (e.g. SaaS overlays). */
   children?: React.ReactNode
 }
@@ -95,9 +106,15 @@ export function MissionControl({
   profileSlot,
   analystPath = '/analyst',
   weather = 'calm',
+  initialView = 'command',
   children,
 }: MissionControlProps) {
   const navigate = useNavigate()
+
+  // Inline view state. Pulse is rendered as a sibling content block, NOT
+  // a separate page — keeps the dashboard chrome (header, status strip,
+  // footer) put while the body swaps between Command and Pulse.
+  const [activeView, setActiveView] = useState<McHeaderTab>(initialView)
 
   // Weather attribute on body — the rest of the mode-dark/mode-light
   // class management lives in ThemeContext now (so the toggle works).
@@ -115,29 +132,65 @@ export function MissionControl({
     return () => clearInterval(id)
   }, [])
 
-  // Hero data — fetched once at the parent level so McHeroV2 (Console +
-  // ribbon) and McModulesGrid (launcher cards) read from a single source.
-  // State-of-business carries `module_metrics` for the supplemental
-  // metrics on B.E.N./Sync/CRM cards. Module briefs drive the status dot
-  // + headline metric on Meta/Google/CTM cards.
-  const [sob, setSob] = useState<StateOfBusinessResponse | null>(null)
-  const [sobLoading, setSobLoading] = useState(true)
-  const [briefs, setBriefs] = useState<ModuleBriefsResponse | null>(null)
+  // Hero data — fetched at the parent so McHeroV2 (Console + ribbon),
+  // McAdsInsights (the strip), and McModulesGrid (launcher cards) read
+  // from a single source. State-of-business carries `module_metrics` for
+  // the supplemental metrics on B.E.N./Sync/CRM cards. Module briefs drive
+  // the status dot + headline metric on Meta/Google/CTM cards.
+  //
+  // SWR pattern: hydrate from localStorage synchronously so the dashboard
+  // paints instantly with last-known data on every visit after the first,
+  // then fetch fresh in parallel and swap when responses land. Skeletons
+  // only show on the first-ever visit (no cached payload yet).
+  const [sob, setSob] = useState<StateOfBusinessResponse | null>(
+    () => readCached<StateOfBusinessResponse>(MC_CACHE_SLOTS.sob)
+  )
+  const [sobLoading, setSobLoading] = useState(() => sob === null)
+  const [briefs, setBriefs] = useState<ModuleBriefsResponse | null>(
+    () => readCached<ModuleBriefsResponse>(MC_CACHE_SLOTS.briefs)
+  )
+  const [insights, setInsights] = useState<AdsInsightsResponse | null>(
+    () => readCached<AdsInsightsResponse>(MC_CACHE_SLOTS.insights)
+  )
+  const [insightsLoading, setInsightsLoading] = useState(() => insights === null)
+
   useEffect(() => {
     const ctl = new AbortController()
+
+    // Three parallel fetches — none waits on another. Cached data stays
+    // visible until each fetch resolves. On error: keep the cached value.
     commandCenterApi
       .stateOfBusiness(ctl.signal)
-      .then((r) => setSob(r))
+      .then((r) => {
+        setSob(r)
+        writeCached(MC_CACHE_SLOTS.sob, r)
+      })
       .catch((e) => {
         if (e?.name !== 'AbortError') console.warn('state-of-business fetch failed', e)
       })
       .finally(() => setSobLoading(false))
+
     commandCenterApi
       .moduleBriefs(ctl.signal)
-      .then((r) => setBriefs(r))
+      .then((r) => {
+        setBriefs(r)
+        writeCached(MC_CACHE_SLOTS.briefs, r)
+      })
       .catch((e) => {
         if (e?.name !== 'AbortError') console.warn('module-briefs fetch failed', e)
       })
+
+    commandCenterApi
+      .adsInsights(ctl.signal)
+      .then((r) => {
+        setInsights(r)
+        writeCached(MC_CACHE_SLOTS.insights, r)
+      })
+      .catch((e) => {
+        if (e?.name !== 'AbortError') console.warn('ads-insights fetch failed', e)
+      })
+      .finally(() => setInsightsLoading(false))
+
     return () => ctl.abort()
   }, [])
 
@@ -177,13 +230,27 @@ export function MissionControl({
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  // Tab clicks: Modules scrolls, Reports/Team are placeholders.
+  // Tab clicks. Command and Pulse are real views (state swap, no nav).
+  // Modules scrolls within the Command view. Team is a placeholder.
   const handleTabClick = (tab: McHeaderTab) => {
+    if (tab === 'command' || tab === 'pulse') {
+      setActiveView(tab)
+      // Sync the URL so /pulse and /home stay correct as the user
+      // tabs around — keeps deep-links honest without unmounting MC.
+      const targetPath =
+        tab === 'pulse'
+          ? (analystPath.startsWith('/saas/') ? '/saas/pulse' : '/pulse')
+          : (analystPath.startsWith('/saas/') ? '/saas/dashboard' : '/home')
+      if (window.location.pathname !== targetPath) {
+        navigate(targetPath, { replace: true })
+      }
+      return
+    }
     if (tab === 'modules') {
       const el = document.getElementById('mc-modules')
       el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }
-    // command/reports/team — no-op for now
+    // team — placeholder no-op.
   }
 
   // Module card click → navigate.
@@ -200,7 +267,7 @@ export function MissionControl({
   return (
     <div className="mc-shell">
       <McHeader
-        activeTab="command"
+        activeTab={activeView}
         onTabClick={handleTabClick}
         onSearchClick={() => setPaletteOpen(true)}
         notificationSlot={notificationSlot}
@@ -215,23 +282,31 @@ export function MissionControl({
       />
 
       <main className="mc-page">
-        <McHeroV2
-          userFirstName={userFirstName}
-          analystPath={analystPath}
-          // SaaS users land at /saas/* paths; mirror the analyst's prefix
-          // for the SynthReport CTA so the deep-link stays in-tenant.
-          synthReportPath={
-            analystPath.startsWith('/saas/') ? '/saas/synth-report' : '/synth-report'
-          }
-          sob={sob}
-          sobLoading={sobLoading}
-        />
-        <McModulesGrid
-          sections={sections}
-          onModuleClick={handleModuleClick}
-          briefs={briefs}
-          moduleMetrics={sob?.module_metrics}
-        />
+        {activeView === 'pulse' ? (
+          <McPulseView analystPath={analystPath} />
+        ) : (
+          <>
+            <McHeroV2
+              userFirstName={userFirstName}
+              analystPath={analystPath}
+              // SaaS users land at /saas/* paths; mirror the analyst's prefix
+              // for the SynthReport CTA so the deep-link stays in-tenant.
+              synthReportPath={
+                analystPath.startsWith('/saas/') ? '/saas/synth-report' : '/synth-report'
+              }
+              sob={sob}
+              sobLoading={sobLoading}
+              insights={insights}
+              insightsLoading={insightsLoading}
+            />
+            <McModulesGrid
+              sections={sections}
+              onModuleClick={handleModuleClick}
+              briefs={briefs}
+              moduleMetrics={sob?.module_metrics}
+            />
+          </>
+        )}
       </main>
 
       <McFooter sourceCount={allModules.length} clientCount={1} />

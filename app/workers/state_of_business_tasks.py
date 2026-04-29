@@ -76,14 +76,49 @@ def refresh_state_of_business_cache(self):
 
 
 def _refresh_for_org(org_id: str, org_name: str) -> None:
-    """Compute and cache one org's State-of-Business payload."""
+    """Compute and cache one org's State-of-Business payload.
+
+    Writes to two places:
+      - Redis  (hot cache, 20-min TTL — primary read path)
+      - Postgres `command_center_snapshots` (warm fallback for Redis miss
+        so the API never has to recompute synchronously on cold loads)
+    """
     payload = compute_state_of_business(org_id)
+    serialized = json.dumps(payload)
+
     redis = get_redis_client()
-    if redis is None:
-        logger.warning(f"Redis unavailable; skipping cache for org {org_name}")
-        return
-    key = f"state_of_business:{org_id}"
-    redis.setex(key, _CACHE_TTL_SECONDS, json.dumps(payload))
+    if redis is not None:
+        try:
+            redis.setex(f"state_of_business:{org_id}", _CACHE_TTL_SECONDS, serialized)
+        except Exception as e:
+            logger.warning(f"Redis cache write failed for org {org_name}: {e}")
+    else:
+        logger.warning(f"Redis unavailable; relying on Postgres snapshot for org {org_name}")
+
+    _upsert_snapshot(org_id, payload)
+
+
+def _upsert_snapshot(org_id: str, payload: dict) -> None:
+    """UPSERT the latest State-of-Business payload into command_center_snapshots.
+
+    Best-effort — a failure here doesn't fail the refresh; it just means the
+    API endpoint will fall back to its empty payload on the next Redis miss.
+    """
+    db = get_unscoped_session()
+    try:
+        db.execute(text("""
+            INSERT INTO command_center_snapshots (organization_id, payload, updated_at)
+            VALUES (:org, CAST(:payload AS JSONB), NOW())
+            ON CONFLICT (organization_id) DO UPDATE
+              SET payload = EXCLUDED.payload,
+                  updated_at = NOW()
+        """), {"org": org_id, "payload": json.dumps(payload)})
+        db.commit()
+    except Exception as e:
+        logger.warning(f"command_center_snapshots upsert failed for {org_id}: {e}")
+        db.rollback()
+    finally:
+        db.close()
 
 
 def compute_state_of_business(org_id: str) -> dict:

@@ -5913,13 +5913,22 @@ async def get_sf_opps_admits(
 @router.get("/takeaways")
 async def get_takeaways(
     report_type: str = Query("combined", description="sf_leads, sf_opps, google_ads, meta_ads, or combined"),
+    window: str = Query("30d", description="Time horizon — '30d' (default) or '7d'"),
     tenant: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ):
-    """Return the most recent Key Takeaways for this org and report type."""
+    """Return the most recent Key Takeaways for this org, report type, and window.
+
+    `window` defaults to '30d' so the existing Synth Report flow is unchanged
+    when callers don't pass it. The new Pulse page passes '30d' or '7d' from
+    its toggle.
+    """
     org_id = tenant.org_id
 
-    q = db.query(SynthReportTakeaway).filter(SynthReportTakeaway.organization_id == org_id)
+    q = db.query(SynthReportTakeaway).filter(
+        SynthReportTakeaway.organization_id == org_id,
+        SynthReportTakeaway.window == window,
+    )
     if report_type != "combined":
         q = q.filter(SynthReportTakeaway.report_type == report_type)
     latest = q.order_by(SynthReportTakeaway.generated_at.desc()).first()
@@ -5934,6 +5943,7 @@ async def get_takeaways(
             "period_start": str(latest.period_start),
             "period_end": str(latest.period_end),
             "report_type": latest.report_type,
+            "window": latest.window,
             "insights": latest.insights or [],
             "recommended_actions": latest.recommended_actions or [],
         }

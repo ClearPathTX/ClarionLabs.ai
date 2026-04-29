@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import { McClarionConsole } from './McClarionConsole'
 import { McStateOfBusinessRibbon } from './McStateOfBusinessRibbon'
 import { McAdsInsights } from './McAdsInsights'
 import {
-  commandCenterApi,
   type StateOfBusinessResponse,
   type AdsInsightsResponse,
 } from '../../services/commandCenterApi'
@@ -48,6 +47,11 @@ export interface McHeroV2Props {
    *  ribbon and the module-card metrics share a single fetch. */
   sob: StateOfBusinessResponse | null
   sobLoading: boolean
+  /** Ads-insights payload — lifted up to MissionControl so all three
+   *  hero fetches fire in parallel from one place rather than serially
+   *  after this component mounts. */
+  insights: AdsInsightsResponse | null
+  insightsLoading: boolean
 }
 
 export function McHeroV2({
@@ -56,29 +60,10 @@ export function McHeroV2({
   synthReportPath = '/synth-report',
   sob,
   sobLoading,
+  insights,
+  insightsLoading,
 }: McHeroV2Props) {
   const navigate = useNavigate()
-
-  const [insights, setInsights] = useState<AdsInsightsResponse | null>(null)
-  const [insightsLoading, setInsightsLoading] = useState(true)
-
-  // Hero fetches only ads-insights now. State-of-business is fetched by
-  // the parent (MissionControl) and passed down as a prop so the modules
-  // grid can also read its `module_metrics` field without duplicating
-  // the request.
-  useEffect(() => {
-    const ctl = new AbortController()
-
-    commandCenterApi
-      .adsInsights(ctl.signal)
-      .then((r) => setInsights(r))
-      .catch((e) => {
-        if (e?.name !== 'AbortError') console.warn('ads-insights fetch failed', e)
-      })
-      .finally(() => setInsightsLoading(false))
-
-    return () => ctl.abort()
-  }, [])
 
   // Single shared seed-Clarion handler — every chip / starter / insight /
   // action ends up here. Builds the analyst URL and navigates.
