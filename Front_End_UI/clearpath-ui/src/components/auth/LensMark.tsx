@@ -30,8 +30,11 @@ export interface LensMarkProps {
 }
 
 export function LensMark({ ink = COLOR.ink, accent = COLOR.rose, size = 64, animated = false }: LensMarkProps) {
-  const isOnDark = /^#(f|e|d)/i.test(ink) || ink === '#ffffff' || ink === 'white';
-  const pupilFill = isOnDark ? COLOR.canvas : ink;
+  // Pupil reads as a physical hole in the aperture — always paints the
+  // current surface color so the open-center treatment works in both
+  // light and dark modes. Theme-aware callers pass ink="var(--ink)";
+  // var(--canvas) follows the same theme switch.
+  const pupilFill = 'var(--canvas)';
 
   const cx = 32, cy = 32, r = 21, n = 6;
   const blades: React.ReactNode[] = [];

@@ -92,8 +92,11 @@ export const ClarionMark: React.FC<ClarionMarkProps> = ({
   className,
   style,
 }) => {
-  const isOnDark = /^#(f|e|d)/i.test(ink) || ink === '#ffffff' || ink === 'white';
-  const pupilFill = isOnDark ? '#0a1628' : ink;
+  // Pupil reads as a physical hole in the aperture — always paints the
+  // current surface color so the open-center treatment matches the auth
+  // lockup in both light and dark modes. Theme-aware callers pass
+  // ink="var(--ink)"; the canvas token follows the same theme switch.
+  const pupilFill = 'var(--canvas)';
   return (
     <svg
       viewBox="0 0 64 64"
