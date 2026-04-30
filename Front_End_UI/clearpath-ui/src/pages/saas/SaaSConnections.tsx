@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Button } from '../../components/ui/Button'
+import { ConfirmationModal } from '../../components/ui/ConfirmationModal'
 import { saasApi } from '../../services/saasApi'
 import type { ConnectionStatus, ServiceConnectionDetail, DiscoveryPlatformStatus, DiscoveredGoogleAdsAccount, DiscoveredGA4Property } from '../../services/saasApi'
 import { ProductTour, getConnectionsTourSteps } from '../../components/saas/ProductTour'
@@ -125,6 +126,14 @@ export const ConnectionsPanel = () => {
   const [deactivatingAccountId, setDeactivatingAccountId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [expandedConnections, setExpandedConnections] = useState<Set<string>>(new Set())
+  const [confirmModal, setConfirmModal] = useState<{
+    title: string
+    message: string
+    confirmText: string
+    isDestructive: boolean
+    onConfirm: () => Promise<void>
+  } | null>(null)
+  const [confirmLoading, setConfirmLoading] = useState(false)
 
   // CTM credentials modal state
   const [showCTMModal, setShowCTMModal] = useState(false)
@@ -302,40 +311,61 @@ export const ConnectionsPanel = () => {
     }
   }
 
-  const handleDisconnect = async (service: string, connectionId: string, label?: string) => {
+  const handleDisconnect = (service: string, connectionId: string, label?: string) => {
     const meta = SERVICE_META[service]
     const displayName = label || meta?.name || service
-    if (!confirm(`Are you sure you want to disconnect "${displayName}"?`)) return
-
-    setDisconnectingId(connectionId)
-    setError(null)
-
-    try {
-      await saasApi.disconnectService(service, connectionId)
-      await loadStatus()
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to disconnect'
-      setError(message)
-    } finally {
-      setDisconnectingId(null)
-    }
+    setConfirmModal({
+      title: 'Disconnect connection',
+      message: `Are you sure you want to disconnect "${displayName}"?`,
+      confirmText: 'Disconnect',
+      isDestructive: true,
+      onConfirm: async () => {
+        setDisconnectingId(connectionId)
+        setError(null)
+        try {
+          await saasApi.disconnectService(service, connectionId)
+          await loadStatus()
+        } catch (err) {
+          const message = err instanceof Error ? err.message : 'Failed to disconnect'
+          setError(message)
+        } finally {
+          setDisconnectingId(null)
+        }
+      },
+    })
   }
 
-  const handleDeactivateAccount = async (service: string, accountId: string, accountName?: string) => {
+  const handleDeactivateAccount = (service: string, accountId: string, accountName?: string) => {
     const displayName = accountName || accountId
-    if (!confirm(`Disconnect "${displayName}"? Syncing will stop for this account.`)) return
+    setConfirmModal({
+      title: 'Disconnect account',
+      message: `Disconnect "${displayName}"? Syncing will stop for this account.`,
+      confirmText: 'Disconnect',
+      isDestructive: true,
+      onConfirm: async () => {
+        setDeactivatingAccountId(accountId)
+        setError(null)
+        try {
+          await saasApi.deactivateAccount(service, accountId)
+          await loadStatus()
+        } catch (err) {
+          const message = err instanceof Error ? err.message : 'Failed to deactivate account'
+          setError(message)
+        } finally {
+          setDeactivatingAccountId(null)
+        }
+      },
+    })
+  }
 
-    setDeactivatingAccountId(accountId)
-    setError(null)
-
+  const runConfirm = async () => {
+    if (!confirmModal) return
+    setConfirmLoading(true)
     try {
-      await saasApi.deactivateAccount(service, accountId)
-      await loadStatus()
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to deactivate account'
-      setError(message)
+      await confirmModal.onConfirm()
     } finally {
-      setDeactivatingAccountId(null)
+      setConfirmLoading(false)
+      setConfirmModal(null)
     }
   }
 
@@ -1763,6 +1793,19 @@ export const ConnectionsPanel = () => {
           </div>
         </div>
       )}
+
+      <ConfirmationModal
+        isOpen={confirmModal !== null}
+        onClose={() => {
+          if (!confirmLoading) setConfirmModal(null)
+        }}
+        onConfirm={runConfirm}
+        title={confirmModal?.title ?? ''}
+        message={confirmModal?.message ?? ''}
+        confirmText={confirmModal?.confirmText}
+        isDestructive={confirmModal?.isDestructive}
+        isLoading={confirmLoading}
+      />
     </>
   )
 }

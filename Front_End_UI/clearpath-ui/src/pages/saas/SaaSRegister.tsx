@@ -233,7 +233,12 @@ export const SaaSRegister = () => {
   const invitationToken = searchParams.get('invitation_token')
   const toast = useToast()
 
-  const [step, setStep] = useState<Step>(1)
+  // Dev/preview shortcut: ?step=2 jumps straight into SignUpConnect so the
+  // page can be viewed without filling step 1. Submitting from there will
+  // fail (no account data) — view-only.
+  const stepParam = searchParams.get('step')
+  const initialStep: Step = stepParam === '2' ? 2 : stepParam === '3' ? 3 : 1
+  const [step, setStep] = useState<Step>(initialStep)
   const [isLoading, setIsLoading] = useState(false)
   const [formData, setFormData] = useState<AccountFormData | null>(null)
   const [clientSecret, setClientSecret] = useState('')
