@@ -236,6 +236,12 @@ body {
   padding: 20px 40px;
   border-bottom: 1px solid var(--hairline);
   background: linear-gradient(to bottom, var(--canvas) 0%, transparent 100%);
+  /* Stack above sibling shell children (.mc-status, .mc-page, .mc-footer)
+   * so absolutely-positioned descendants like the mobile-nav popover
+   * aren't trapped under the status strip / page content. The base
+   * `.mc-shell > *` rule sets z-index: 1 for every shell child; this
+   * override keeps the header on top of the rest. */
+  z-index: 10;
 }
 .mc-brand { display: flex; align-items: center; gap: 14px; justify-self: start; }
 .mc-actions { justify-self: end; }
@@ -292,27 +298,54 @@ body {
 .mc-nav-toggle[aria-expanded="true"] { border-color: var(--accent-line); color: var(--accent); }
 
 /* Popover sheet anchored under the hamburger. Smaller, vertically-stacked
- * version of .mc-tabs — reuses .mc-tab/.on so active state stays consistent.
- * Card radius (not pill) since stacked pills inside a pill looks weird. */
+ * version of .mc-tabs. Reuses the .mc-tab class for hookability but the
+ * sheet-scoped rules override the desktop pill defaults — full-width
+ * menu rows with a soft accent active state instead of the "white pill
+ * inside a dark sheet" look the desktop styles would produce. The
+ * `.mc-nav-sheet .mc-tab.on` selector is intentionally as specific as
+ * `.mc-tab.on` so it wins on source order. */
 .mc-nav-sheet {
   position: absolute;
   top: calc(100% + 8px); left: 50%;
   transform: translateX(-50%);
   z-index: 9999;
   display: flex; flex-direction: column;
-  min-width: 200px;
+  min-width: 220px;
   padding: 6px;
+  gap: 2px;
   background: var(--surface);
   border: 1px solid var(--hairline);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-overlay);
   animation: mc-nav-fade-in 160ms var(--ease, ease-out) both;
 }
-.mc-nav-sheet .mc-tab {
+.mc-nav-sheet .mc-tab,
+.mc-nav-sheet .mc-tab.on {
+  /* Override desktop pill geometry. Listed together so the active state
+   * inherits the same shape — otherwise .mc-tab.on's bg/color combine
+   * with the desktop padding/radius and render as a small inline pill. */
+  width: 100%;
   text-align: left;
   border-radius: var(--r-md);
   padding: 9px 14px;
-  width: 100%;
+  font-size: 13px;
+}
+.mc-nav-sheet .mc-tab {
+  /* Brighter than desktop's --ink-mute so inactive items remain readable
+   * on the popover surface. */
+  color: var(--ink-soft);
+  background: transparent;
+}
+.mc-nav-sheet .mc-tab:hover:not(.on) {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+.mc-nav-sheet .mc-tab.on {
+  /* Soft accent fill (not the desktop white-on-ink pill) — appropriate
+   * for a vertical menu row instead of a horizontal pill bar. */
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
 }
 @keyframes mc-nav-fade-in {
   from { opacity: 0; transform: translate(-50%, -4px); }
