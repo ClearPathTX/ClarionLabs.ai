@@ -6,25 +6,37 @@ import { Field, Input, Btn, Eyebrow, PasswordRules } from './AuthPrimitives';
 /* ============================================================
  * ClarionLabs Auth · Sign Up · Step 1 (Account)
  * ------------------------------------------------------------
- * Two-step provisioning. Step 1 collects identity + credentials;
- * Step 2 (SignUpConnect) connects the first data source. The
- * progress strip is two segments: this screen lights segment 1.
- *
- * The "Provisioned in 60s · No card required" microline below
- * the CTA does double duty as a trust signal AND as buyer-grade
- * pressure release — it's pulled forward from a homepage promise.
+ * Two paths through this screen:
+ *   - Self-serve (no invitation): the user is creating a new
+ *     organization. The "Bring your facility online" headline
+ *     and the Company / facility input are shown.
+ *   - Team invitation (parent passes an `invitation` prop): the
+ *     user is joining an existing org. Headline becomes
+ *     "Join {orgName}", the company-input field is hidden, and
+ *     the email field is pre-filled and read-only because the
+ *     invitation is bound to that exact address (the backend
+ *     rejects mismatches via `app/routes/saas_api.py`).
  *
  * Live password rules update as the user types; meeting all
  * three flips the dots to teal.
  * ============================================================ */
+export interface InvitationContext {
+  orgName: string;
+  role: string;            // 'admin' | 'member' | 'viewer' | …
+  inviterName?: string | null;
+  lockedEmail: string;
+}
+
 export interface SignUpAccountProps {
   onContinue?: () => void;
   onSignInLink?: () => void;
+  invitation?: InvitationContext;
 }
 
-export function SignUpAccount({ onContinue, onSignInLink }: SignUpAccountProps) {
+export function SignUpAccount({ onContinue, onSignInLink, invitation }: SignUpAccountProps) {
   const { COLOR, ROLE } = useAuthPalette();
   const [pwd, setPwd] = React.useState('');
+  const isInvite = !!invitation;
   return (
     <AuthFrame label="Sign up · Step 1" tall>
       <div style={{ width: '100%', maxWidth: 460, display: 'flex', flexDirection: 'column', gap: 22 }}>
@@ -42,20 +54,22 @@ export function SignUpAccount({ onContinue, onSignInLink }: SignUpAccountProps) 
             }}>Step 1 · Account</span>
           </div>
 
-          <Eyebrow accent={ROLE.eyebrow}>New workspace</Eyebrow>
+          <Eyebrow accent={ROLE.eyebrow}>{isInvite ? 'Team invitation' : 'New workspace'}</Eyebrow>
           <h1 style={{
             margin: 0,
             fontSize: 'clamp(22px, 2.2vw, 36px)', fontWeight: TYPE.h1Compact.weight,
             letterSpacing: TYPE.h1Compact.tracking, lineHeight: TYPE.h1Compact.leading,
             color: COLOR.ink,
           }}>
-            Bring your facility online.
+            {isInvite ? `Join ${invitation!.orgName}.` : 'Bring your facility online.'}
           </h1>
           <p style={{
             margin: '4px 0 0',
             fontSize: TYPE.bodySm.size, color: COLOR.inkSoft, lineHeight: TYPE.bodySm.leading,
           }}>
-            Two short steps. The signal you saw on the left is yours after.
+            {isInvite
+              ? `${invitation!.inviterName ?? 'A team member'} invited you to join as ${invitation!.role}.`
+              : 'Two short steps. The signal you saw on the left is yours after.'}
           </p>
         </div>
 
@@ -74,14 +88,25 @@ export function SignUpAccount({ onContinue, onSignInLink }: SignUpAccountProps) 
             </Field>
           </div>
 
-          <Field label="Company / facility">
-            <Input icon="building" name="org" autoComplete="organization"
-              placeholder="ClearPath Behavioral Health" accent={ROLE.focus} />
-          </Field>
+          {!isInvite && (
+            <Field label="Company / facility">
+              <Input icon="building" name="org" autoComplete="organization"
+                placeholder="ClearPath Behavioral Health" accent={ROLE.focus} />
+            </Field>
+          )}
 
-          <Field label="Work email">
-            <Input icon="mail" type="email" name="email" autoComplete="email"
-              placeholder="kevin@clearpathtx.com" accent={ROLE.focus} />
+          <Field label={isInvite ? 'Work email (from invitation)' : 'Work email'}>
+            <Input
+              icon="mail"
+              type="email"
+              name="email"
+              autoComplete="email"
+              placeholder="kevin@clearpathtx.com"
+              accent={ROLE.focus}
+              defaultValue={isInvite ? invitation!.lockedEmail : undefined}
+              readOnly={isInvite}
+              aria-readonly={isInvite ? true : undefined}
+            />
           </Field>
 
           <Field label="Password">
@@ -104,7 +129,7 @@ export function SignUpAccount({ onContinue, onSignInLink }: SignUpAccountProps) 
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <Btn kind="primary" full accent={ROLE.primaryCta} type="submit" iconRight="arrow-right">
-              Continue
+              {isInvite ? 'Accept & continue' : 'Continue'}
             </Btn>
             <p style={{
               margin: 0, textAlign: 'center',
@@ -112,7 +137,9 @@ export function SignUpAccount({ onContinue, onSignInLink }: SignUpAccountProps) 
               fontFamily: FONT.mono,
               fontWeight: 600, letterSpacing: '0.14em', textTransform: 'uppercase',
             }}>
-              Provisioned in 60s · No card required
+              {isInvite
+                ? `${invitation!.role} access · invited by ${invitation!.inviterName ?? 'a teammate'}`
+                : 'Provisioned in 60s · No card required'}
             </p>
           </div>
         </form>
