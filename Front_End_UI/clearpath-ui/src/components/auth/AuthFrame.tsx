@@ -151,7 +151,7 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
           <div style={{ position: 'relative', zIndex: 2, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{
               fontFamily: FONT.sans,
-              fontSize: 22, fontWeight: 600, letterSpacing: '-0.015em',
+              fontSize: 'clamp(16px, 1.6vw, 22px)', fontWeight: 600, letterSpacing: '-0.015em',
               lineHeight: 1.3, color: COLOR.ink, maxWidth: 480,
             }}>
               One signal. Every channel. Every facility.
@@ -202,7 +202,7 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
         </svg>
         <div style={{
           flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
-          padding: `40px ${rightPaneFormPadX}px`, position: 'relative', zIndex: 2,
+          padding: `clamp(20px, 2.4vw, 40px) ${rightPaneFormPadX}px`, position: 'relative', zIndex: 2,
         }}>
           {children}
         </div>

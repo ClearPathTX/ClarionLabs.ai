@@ -27,7 +27,7 @@ export function SignIn({ onForgotClick, onSubmit, onCreateAccount, onDemoClick }
           <Eyebrow accent={ROLE.eyebrow}>Sign in</Eyebrow>
           <h1 style={{
             margin: 0,
-            fontSize: TYPE.h1.size, fontWeight: TYPE.h1.weight,
+            fontSize: 'clamp(24px, 2.4vw, 38px)', fontWeight: TYPE.h1.weight,
             letterSpacing: TYPE.h1.tracking, lineHeight: TYPE.h1.leading,
             color: COLOR.ink,
           }}>

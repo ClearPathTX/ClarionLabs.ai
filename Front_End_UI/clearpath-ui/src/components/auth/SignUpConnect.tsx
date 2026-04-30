@@ -149,7 +149,7 @@ export function SignUpConnect({ onLaunch, onBack, defaultPicked = 'meta' }: Sign
           <Eyebrow accent={ROLE.eyebrow}>Almost live</Eyebrow>
           <h1 style={{
             margin: 0,
-            fontSize: TYPE.h1Step2.size, fontWeight: TYPE.h1Step2.weight,
+            fontSize: 'clamp(20px, 2vw, 32px)', fontWeight: TYPE.h1Step2.weight,
             letterSpacing: TYPE.h1Step2.tracking, lineHeight: TYPE.h1Step2.leading,
             color: COLOR.ink,
           }}>

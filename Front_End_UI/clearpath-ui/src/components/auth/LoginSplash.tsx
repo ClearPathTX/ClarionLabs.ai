@@ -51,6 +51,23 @@ export const LoginSplash: React.FC<LoginSplashProps> = ({
   // track) need their own per-theme tuning — see the per-theme
   // constants below.
 
+  // Responsive mark size — mirror the AuthFrame `isWide` matchMedia
+  // pattern so the mark scales down on 13" laptops without a CSS sweep.
+  const [markSize, setMarkSize] = React.useState<number>(180);
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia('(min-width: 1366px)');
+    const handle = (e: MediaQueryListEvent | MediaQueryList) => setMarkSize(e.matches ? 180 : 120);
+    handle(mql);
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', handle as (e: MediaQueryListEvent) => void);
+      return () => mql.removeEventListener('change', handle as (e: MediaQueryListEvent) => void);
+    }
+    // Safari fallback
+    mql.addListener(handle as (e: MediaQueryListEvent) => void);
+    return () => mql.removeListener(handle as (e: MediaQueryListEvent) => void);
+  }, []);
+
   const halos = isDark
     ? `radial-gradient(900px 600px at 30% 35%, rgba(0,195,180,0.18), transparent 60%),
        radial-gradient(700px 500px at 70% 70%, rgba(255,71,137,0.12), transparent 65%),
@@ -125,14 +142,14 @@ export const LoginSplash: React.FC<LoginSplashProps> = ({
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
-          gap: 28,
-          padding: 24,
+          gap: 'clamp(16px, 2vw, 28px)',
+          padding: 'clamp(16px, 2vw, 24px)',
         }}
       >
         {/* The animated mark — one-shot reveal */}
         <ClarionMarkReveal
           replayKey={replayKey}
-          size={180}
+          size={markSize}
           ink={COLOR.ink}
           accent={ROLE.logo}
           className="pulse-glow-mark"
@@ -174,7 +191,7 @@ export const LoginSplash: React.FC<LoginSplashProps> = ({
           style={{
             margin: 0,
             fontFamily: FONT.sans,
-            fontSize: 56,
+            fontSize: 'clamp(28px, 3.6vw, 56px)',
             fontWeight: 700,
             letterSpacing: '-0.03em',
             lineHeight: 1.05,

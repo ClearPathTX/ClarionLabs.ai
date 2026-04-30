@@ -143,7 +143,7 @@ export const SaaSVerifyEmail = () => {
             <h1
               style={{
                 margin: 0,
-                fontSize: TYPE.h1Compact.size,
+                fontSize: 'clamp(22px, 2.2vw, 36px)',
                 fontWeight: TYPE.h1Compact.weight,
                 letterSpacing: TYPE.h1Compact.tracking,
                 lineHeight: TYPE.h1Compact.leading,
@@ -185,7 +185,7 @@ export const SaaSVerifyEmail = () => {
             <h1
               style={{
                 margin: 0,
-                fontSize: TYPE.h1Compact.size,
+                fontSize: 'clamp(22px, 2.2vw, 36px)',
                 fontWeight: TYPE.h1Compact.weight,
                 letterSpacing: TYPE.h1Compact.tracking,
                 lineHeight: TYPE.h1Compact.leading,

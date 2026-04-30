@@ -45,7 +45,7 @@ export function PasswordReset({ onSubmit, onCancel }: PasswordResetProps) {
           <Eyebrow accent={ROLE.eyebrow}>Recovery</Eyebrow>
           <h1 style={{
             margin: 0,
-            fontSize: TYPE.h1Compact.size, fontWeight: TYPE.h1Compact.weight,
+            fontSize: 'clamp(22px, 2.2vw, 36px)', fontWeight: TYPE.h1Compact.weight,
             letterSpacing: TYPE.h1Compact.tracking, lineHeight: TYPE.h1Compact.leading,
             color: COLOR.ink,
           }}>
