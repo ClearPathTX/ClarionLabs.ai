@@ -1322,12 +1322,14 @@ async def _handle_answered_via_redis(call_sid: str, answered_by: Optional[str], 
         # The pause gives async AMD time to classify voicemails before the
         # rep is bridged in — if AMD returns "machine" during the pause, the
         # async-amd-result webhook hangs up the call and the rep never hears
-        # the voicemail greeting. 5s matches the 6s machine_detection_timeout.
+        # the voicemail greeting. Aligned with the in-process path
+        # (auto_dialer_service.handle_call_answered): 2s pause + 3500ms AMD
+        # budget so AMD typically resolves before the rep audio bridges.
         client_identity = f"rep_{rep_id}"
-        sys.stderr.write(f"[AMD-REDIS] STANDALONE: Bridging {call_sid} to Client {client_identity} (5s AMD window)\n")
+        sys.stderr.write(f"[AMD-REDIS] STANDALONE: Bridging {call_sid} to Client {client_identity} (2s AMD window)\n")
         sys.stderr.flush()
 
-        response.pause(length=5)
+        response.pause(length=2)
 
         dial = response.dial(
             caller_id=call_record.from_number if call_record and call_record.from_number else None,

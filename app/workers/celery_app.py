@@ -75,6 +75,9 @@ celery_app = Celery(
         'app.workers.state_of_business_tasks',
         'app.workers.clarion_brief_tasks',
         'app.workers.clarion_starter_tasks',
+        # Dialer watchdog — hard-kills stuck calls when a rep's tab dies
+        # while awaiting_decision=True.
+        'app.workers.dialer_watchdog_tasks',
     ]
 )
 
@@ -117,6 +120,7 @@ celery_config['task_routes'] = {
     'app.workers.meta_leads_webhook_tasks.*':       {'queue': 'critical'},
     'app.workers.meta_lead_transfer_tasks.*':       {'queue': 'critical'},
     'app.workers.mac_mini_polling_tasks.*':         {'queue': 'critical'},
+    'app.workers.dialer_watchdog_tasks.*':          {'queue': 'critical'},
     # --- batch: long-running background work ---
     'app.workers.ml_training_tasks.*':              {'queue': 'batch'},
     'app.workers.meta_ml_tasks.*':                  {'queue': 'batch'},
@@ -540,6 +544,17 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.clarion_starter_tasks.generate_clarion_starters',
         'schedule': crontab(hour=4, minute=0),
         'options': {'expires': 7200},
+    },
+    # =========================================================================
+    # DIALER WATCHDOG — hard-kills calls when the rep's browser stalls
+    # while `awaiting_decision=True`. Loops the dialer wake up at 75s, but the
+    # in-flight Twilio leg keeps ringing/voicemailing until then; this fires
+    # every 15s so the call is dropped within ~30-45s of the tab dying.
+    # =========================================================================
+    'dialer-watchdog-kill-stuck-calls': {
+        'task': 'app.workers.dialer_watchdog_tasks.kill_stuck_calls',
+        'schedule': _jitter(15.0),
+        'options': {'expires': 14},
     },
 }
 

@@ -468,6 +468,9 @@ export const AutoDialer = () => {
   const [config, setConfig] = useState<DialerConfig | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [connectionLost, setConnectionLost] = useState(false)
+  const consecutiveStatusFailuresRef = useRef(0)
+  const dialerStateRef = useRef<DialerState | null>(null)
 
   // Filter state
   const [searchTerm, setSearchTerm] = useState('')
@@ -841,6 +844,10 @@ export const AutoDialer = () => {
     claimModalDataRef.current = claimModalData
   }, [claimModalData])
 
+  useEffect(() => {
+    dialerStateRef.current = dialerState
+  }, [dialerState])
+
   // Stall detection — tracks if dialer stopped unexpectedly
   const [dialerStalled, setDialerStalled] = useState(false)
   const prevDialerStatusRef = useRef<string | null>(null)
@@ -1102,6 +1109,18 @@ export const AutoDialer = () => {
       if (stateRes.ok) {
         const state = await stateRes.json()
         setDialerState(state)
+        // /my/status round-tripped — connection is healthy, reset failure tracker
+        consecutiveStatusFailuresRef.current = 0
+        if (connectionLost) setConnectionLost(false)
+      } else {
+        // Non-2xx counts as a failure (auth lapsed, 5xx, etc). The backend
+        // CLIENT_STALL recovery only fires after 75s of no /my/status hits;
+        // surface a banner so the rep knows the dialer state on screen is
+        // stale and the stop button won't reach the server.
+        consecutiveStatusFailuresRef.current += 1
+        if (consecutiveStatusFailuresRef.current >= 2 && dialerStateRef.current?.status === 'running') {
+          setConnectionLost(true)
+        }
       }
       // Leads are fetched separately via fetchLeads() on a slower interval
       if (callsRes.ok) {
@@ -1207,6 +1226,12 @@ export const AutoDialer = () => {
         console.error('Error fetching dialer status:', err)
       }
       setError('Failed to connect to dialer service')
+      // Network/abort during a running session: count as a failure so the
+      // banner surfaces if the connection actually stays down.
+      consecutiveStatusFailuresRef.current += 1
+      if (consecutiveStatusFailuresRef.current >= 2 && dialerStateRef.current?.status === 'running') {
+        setConnectionLost(true)
+      }
     } finally {
       setLoading(false)
       isFetchingRef.current = false
@@ -3350,6 +3375,26 @@ export const AutoDialer = () => {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900">
+      {/* Connection-lost banner — surfaces when /my/status has failed twice
+          while running. The dialer keeps placing calls server-side until
+          the 75s CLIENT_STALL recovery fires; meanwhile the rep can't see
+          claim modals or trust the stop button. */}
+      {connectionLost && (
+        <div className="sticky top-0 z-50 bg-red-600 text-white px-6 py-3 flex items-center justify-between shadow-lg">
+          <div className="flex items-center gap-3">
+            <span className="font-semibold">Connection lost</span>
+            <span className="text-red-100 text-sm">
+              The dialer can't reach the server. Active calls may not show in the UI and the stop button may not respond — reload to reconnect.
+            </span>
+          </div>
+          <button
+            onClick={() => window.location.reload()}
+            className="px-4 py-1.5 bg-white text-red-700 rounded-lg font-semibold hover:bg-red-50 transition-colors"
+          >
+            Reload
+          </button>
+        </div>
+      )}
       {/* Header */}
       <header className="bg-navy-900/80 border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-40 backdrop-blur-xl">
         <div className="max-w-[1800px] mx-auto flex items-center justify-between">
