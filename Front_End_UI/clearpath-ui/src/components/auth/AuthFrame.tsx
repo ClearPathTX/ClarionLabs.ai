@@ -35,7 +35,11 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
   const { COLOR, ROLE } = useAuthPalette();
   const { theme } = useTheme();
   const isDark = theme === 'dark';
-  const h = tall ? LAYOUT.heightTall : LAYOUT.heightShort;
+  // `tall` is retained for caller compatibility; LAYOUT.heightShort/Tall
+  // are no longer applied as `min-height` because that forced page-level
+  // scroll on 13" laptops (762px viewport vs. 820/920 floor). Inner panes
+  // get `overflow: auto` instead so content can scroll within if needed.
+  void tall;
 
   // Per-theme atmospheric values. Halos are tuned a bit hotter on dark
   // canvas (the absorbing navy needs more lift than the bright canvas
@@ -64,38 +68,54 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
 
   // Mobile-first SSR-safe: assume narrow until mount confirms otherwise.
   const [isWide, setIsWide] = React.useState<boolean>(false);
+  // Compact = stage IS visible (≥1100) but viewport is tight (≤1280 wide
+  // OR ≤800 tall). Tightens internal padding, font sizes, and chart heights
+  // so the split-screen comfortably fits on a 13" laptop without scroll.
+  const [isCompact, setIsCompact] = React.useState<boolean>(false);
 
   React.useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mql = window.matchMedia('(min-width: 1100px)');
-    const handle = (e: MediaQueryListEvent | MediaQueryList) => setIsWide(e.matches);
-    handle(mql);
-    if (typeof mql.addEventListener === 'function') {
-      mql.addEventListener('change', handle as (e: MediaQueryListEvent) => void);
-      return () => mql.removeEventListener('change', handle as (e: MediaQueryListEvent) => void);
-    }
-    // Safari fallback
-    mql.addListener(handle as (e: MediaQueryListEvent) => void);
-    return () => mql.removeListener(handle as (e: MediaQueryListEvent) => void);
+    const mqlWide = window.matchMedia('(min-width: 1100px)');
+    const mqlCompact = window.matchMedia('(max-width: 1280px), (max-height: 800px)');
+    const handleWide = (e: MediaQueryListEvent | MediaQueryList) => setIsWide(e.matches);
+    const handleCompact = (e: MediaQueryListEvent | MediaQueryList) => setIsCompact(e.matches);
+    handleWide(mqlWide);
+    handleCompact(mqlCompact);
+    const add = (mql: MediaQueryList, fn: (e: MediaQueryListEvent) => void) => {
+      if (typeof mql.addEventListener === 'function') mql.addEventListener('change', fn);
+      else mql.addListener(fn);
+    };
+    const rm = (mql: MediaQueryList, fn: (e: MediaQueryListEvent) => void) => {
+      if (typeof mql.removeEventListener === 'function') mql.removeEventListener('change', fn);
+      else mql.removeListener(fn);
+    };
+    add(mqlWide, handleWide as (e: MediaQueryListEvent) => void);
+    add(mqlCompact, handleCompact as (e: MediaQueryListEvent) => void);
+    return () => {
+      rm(mqlWide, handleWide as (e: MediaQueryListEvent) => void);
+      rm(mqlCompact, handleCompact as (e: MediaQueryListEvent) => void);
+    };
   }, []);
 
-  // Wide: fill the viewport, keep the locked column ratio.
-  // Narrow: form-only fallback per the handoff spec.
+  // Wide: split-screen. Narrow: form-only fallback. minHeight removed —
+  // the inner panes get overflow:auto instead so they scroll independently
+  // if a particular form happens to exceed the viewport.
   const outerStyle: React.CSSProperties = isWide
     ? {
-        position: 'relative', width: '100%', height: '100vh', minHeight: h, overflow: 'hidden',
+        position: 'relative', width: '100%', height: '100vh', overflow: 'hidden',
         background: COLOR.canvas, color: COLOR.ink,
         fontFamily: FONT.sans,
         display: 'grid', gridTemplateColumns: LAYOUT.splitColumns,
       }
     : {
-        position: 'relative', width: '100%', height: '100vh', minHeight: h, overflow: 'hidden',
+        position: 'relative', width: '100%', minHeight: '100vh', overflow: 'visible',
         background: COLOR.canvas, color: COLOR.ink,
         fontFamily: FONT.sans,
         display: 'grid', gridTemplateColumns: '1fr',
       };
 
-  const rightPaneFormPadX = isWide ? LAYOUT.formPadX : 24;
+  const framePad = isCompact ? 20 : LAYOUT.framePad;
+  const rightPaneFormPadX = isWide ? (isCompact ? 32 : LAYOUT.formPadX) : 24;
 
   return (
     <div data-screen-label={label} style={outerStyle}>
@@ -107,12 +127,13 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
        */}
       {isWide ? (
         <div style={{
-          position: 'relative', overflow: 'hidden',
+          position: 'relative', overflow: 'auto',
           borderRight: `1px solid ${COLOR.hairline}`,
           background: COLOR.stageGrad,
           display: 'grid',
           gridTemplateRows: 'auto 1fr auto',
-          padding: LAYOUT.framePad,
+          padding: framePad,
+          gap: isCompact ? 12 : 0,
         }}>
           {/* Ambient glow background — three radial halos along a
               diagonal. Tuned per-theme so warmth reads correctly on
@@ -123,12 +144,10 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
             background: stageHalos,
           }} />
 
-          {/* Top — lockup, left-aligned. Animated so the brand reads as
-              the hero of the stage, layered on top of the existing ambient
-              glows. Size 'md' (was 'lg') — lg was too dominant on 13"
-              laptops; md still reads as hero against the ambient halos. */}
+          {/* Top — lockup, left-aligned. `sm` size in compact mode so the
+              brand doesn't dominate cramped 13" stages. */}
           <div style={{ position: 'relative', zIndex: 2 }}>
-            <AuthLockup accent={ROLE.logo} size="md" animated />
+            <AuthLockup accent={ROLE.logo} size={isCompact ? 'sm' : 'md'} animated />
           </div>
 
           {/* Middle — briefing card + module strip + demo CTA, centered. */}
@@ -136,13 +155,15 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
             position: 'relative', zIndex: 2,
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             width: '100%',
+            minHeight: 0,
           }}>
-            <div style={{ width: '100%', maxWidth: 720 }}>
+            <div style={{ width: '100%', maxWidth: isCompact ? 560 : 720 }}>
               <LiveProductStage
                 accent={ROLE.eyebrow}
                 indicator={ROLE.indicator}
                 showDemo
                 onDemoClick={onDemoClick}
+                compact={isCompact}
               />
             </div>
           </div>
@@ -171,9 +192,11 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
 
       {/* RIGHT — Form pane. Gradient + tint flip per theme; grain
           polarity flips too (black/multiply on light → white/screen
-          on dark) so the texture stays visible in both modes. */}
+          on dark) so the texture stays visible in both modes.
+          overflow:auto so a tall form scrolls inside the pane rather
+          than pushing the page below the fold. */}
       <div style={{
-        position: 'relative', overflow: 'hidden',
+        position: 'relative', overflow: 'auto',
         width: isWide ? undefined : '100%',
         display: 'flex', flexDirection: 'column', justifyContent: 'center',
         background: formPaneBg,
@@ -202,7 +225,7 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
         </svg>
         <div style={{
           flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
-          padding: `clamp(20px, 2.4vw, 40px) ${rightPaneFormPadX}px`, position: 'relative', zIndex: 2,
+          padding: `clamp(16px, 2vw, 36px) ${rightPaneFormPadX}px`, position: 'relative', zIndex: 2,
         }}>
           {children}
         </div>
