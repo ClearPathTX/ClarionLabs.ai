@@ -471,6 +471,20 @@ def report_send_result(
             msg.error_message = payload.error or "AppleScript execution failed"
             logger.warning(f"Message {payload.message_id} failed on device {msg.mac_mini_device_id}: {payload.error}")
 
+            # Reset welcome_message_sent_at on the lead so the catchup beat task
+            # will re-queue the welcome via a different (healthy) device.
+            if msg.lead_id:
+                lead = db.query(PowerDialerLead).filter(
+                    PowerDialerLead.id == msg.lead_id
+                ).first()
+                if lead and lead.welcome_message_status in ("queued", "failed", None):
+                    lead.welcome_message_sent_at = None
+                    lead.welcome_message_status = None
+                    logger.info(
+                        f"Reset welcome_message_sent_at for lead {msg.lead_id} "
+                        f"after device {msg.mac_mini_device_id} failure — will retry via catchup"
+                    )
+
         db.commit()
         return {"status": "ok"}
 
@@ -535,6 +549,85 @@ def device_heartbeat(
 
     except Exception as e:
         logger.error(f"Error processing heartbeat from device {payload.device_id}: {e}", exc_info=True)
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        db.close()
+
+
+# --- Admin: Deactivate a device and reassign its queued messages ---
+
+@router.post("/admin/deactivate/{device_id}")
+def admin_deactivate_device(
+    device_id: int,
+    _key: str = Depends(verify_device_key),
+):
+    """
+    Permanently deactivate a device (is_active=False, is_healthy=False) and
+    re-assign any queued messages destined for it to other active devices.
+
+    Uses the same X-Device-Key auth as other device endpoints.
+    """
+    db = get_unscoped_session()
+    try:
+        device = db.query(MacMiniDeviceModel).filter(MacMiniDeviceModel.id == device_id).first()
+        if not device:
+            raise HTTPException(status_code=404, detail=f"Device {device_id} not found")
+
+        device.is_active = False
+        device.is_healthy = False
+        device.updated_at = datetime.now(timezone.utc)
+
+        # Reset welcome_message_sent_at for leads with queued messages on this device
+        # so catchup_welcome_messages will re-queue them via a healthy device.
+        stuck_messages = (
+            db.query(LeadMessage)
+            .filter(
+                LeadMessage.mac_mini_device_id == device_id,
+                LeadMessage.status == "queued",
+            )
+            .all()
+        )
+        reassigned = 0
+        for msg in stuck_messages:
+            msg.status = "failed"
+            msg.error_message = f"Device {device_id} deactivated"
+            if msg.lead_id:
+                lead = db.query(PowerDialerLead).filter(
+                    PowerDialerLead.id == msg.lead_id
+                ).first()
+                if lead and lead.welcome_message_status in ("queued", "failed", None):
+                    lead.welcome_message_sent_at = None
+                    lead.welcome_message_status = None
+                    reassigned += 1
+
+        db.commit()
+
+        # Update in-memory fleet manager
+        try:
+            from app.services.mac_mini_fleet_service import get_mac_mini_fleet_manager
+            fleet = get_mac_mini_fleet_manager()
+            mem_device = fleet._devices.get(device_id)
+            if mem_device:
+                mem_device.is_healthy = False
+        except Exception:
+            pass
+
+        logger.info(
+            f"Device {device_id} deactivated. {len(stuck_messages)} stuck messages reset; "
+            f"{reassigned} lead welcome timestamps cleared for retry."
+        )
+        return {
+            "status": "ok",
+            "device_id": device_id,
+            "stuck_messages_reset": len(stuck_messages),
+            "leads_reset_for_retry": reassigned,
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error deactivating device {device_id}: {e}", exc_info=True)
         db.rollback()
         raise HTTPException(status_code=500, detail=str(e))
     finally:
