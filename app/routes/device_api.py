@@ -555,6 +555,53 @@ def device_heartbeat(
         db.close()
 
 
+# --- Admin: Debug lead welcome status ---
+
+@router.get("/admin/lead-debug")
+def admin_lead_debug(
+    hours: int = 48,
+    _key: str = Depends(verify_device_key),
+):
+    """
+    Return counts of PowerDialerLeads by welcome_message_status for the last N hours.
+    Used to diagnose why the catchup task is / isn't queueing messages.
+    """
+    from sqlalchemy import func as sqlfunc
+    db = get_unscoped_session()
+    try:
+        cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=hours)
+
+        total = db.query(sqlfunc.count(PowerDialerLead.id)).filter(
+            PowerDialerLead.created_at >= cutoff,
+        ).scalar() or 0
+
+        null_welcome = db.query(sqlfunc.count(PowerDialerLead.id)).filter(
+            PowerDialerLead.created_at >= cutoff,
+            PowerDialerLead.welcome_message_sent_at.is_(None),
+        ).scalar() or 0
+
+        by_status = db.execute(
+            text("""
+                SELECT welcome_message_status, COUNT(*) as cnt
+                FROM power_dialer_leads
+                WHERE created_at >= :cutoff
+                GROUP BY welcome_message_status
+                ORDER BY cnt DESC
+            """),
+            {"cutoff": cutoff},
+        ).fetchall()
+
+        return {
+            "hours_back": hours,
+            "cutoff_utc": cutoff.isoformat(),
+            "total_leads": total,
+            "null_welcome_timestamp": null_welcome,
+            "by_status": [{"status": r[0], "count": r[1]} for r in by_status],
+        }
+    finally:
+        db.close()
+
+
 # --- Admin: Deactivate a device and reassign its queued messages ---
 
 @router.post("/admin/deactivate/{device_id}")
