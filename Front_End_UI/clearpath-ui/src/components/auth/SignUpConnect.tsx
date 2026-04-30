@@ -1,6 +1,6 @@
 import React from 'react';
 import { FONT, TYPE, useAuthPalette } from '../../lib/clarion-tokens';
-import { AuthFrame } from './AuthFrame';
+import { AuthFrame, useAuthCompact } from './AuthFrame';
 import { Field, Input, Btn, Eyebrow } from './AuthPrimitives';
 
 /* ============================================================
@@ -59,9 +59,10 @@ interface SourceTileProps {
   source: Source;
   active: boolean;
   onClick: () => void;
+  compact?: boolean;
 }
 
-function SourceTile({ source, active, onClick }: SourceTileProps) {
+function SourceTile({ source, active, onClick, compact = false }: SourceTileProps) {
   const { COLOR, ROLE } = useAuthPalette();
   const inkOnAccent = ROLE.primaryCta === COLOR.rose ? COLOR.inkOnRose : COLOR.inkOnTeal;
   const tintBg = ROLE.primaryCta === COLOR.rose
@@ -69,12 +70,12 @@ function SourceTile({ source, active, onClick }: SourceTileProps) {
   return (
     <button type="button" onClick={onClick} style={{
       textAlign: 'left',
-      padding: '14px 14px',
+      padding: compact ? '10px 12px' : '14px 14px',
       borderRadius: 12,
       background: active ? tintBg : COLOR.surface,
       border: `1.5px solid ${active ? ROLE.primaryCta : COLOR.hairline}`,
       cursor: 'pointer',
-      display: 'flex', flexDirection: 'column', gap: 8,
+      display: 'flex', flexDirection: 'column', gap: compact ? 5 : 8,
       transition: '160ms ease',
       fontFamily: 'inherit',
     }}>
@@ -127,12 +128,13 @@ export interface SignUpConnectProps {
 
 export function SignUpConnect({ onLaunch, onBack, defaultPicked = 'meta' }: SignUpConnectProps) {
   const { COLOR, ROLE } = useAuthPalette();
+  const compact = useAuthCompact();
   const [picked, setPicked] = React.useState<SourceId>(defaultPicked);
   const [invites, setInvites] = React.useState('');
   return (
     <AuthFrame label="Sign up · Step 2" tall>
-      <div style={{ width: '100%', maxWidth: 480, display: 'flex', flexDirection: 'column', gap: 22 }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ width: '100%', maxWidth: 480, display: 'flex', flexDirection: 'column', gap: compact ? 14 : 22 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: compact ? 6 : 10 }}>
           {/* Progress — both segments active */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <div style={{ display: 'flex', gap: 6, flex: 1 }}>
@@ -149,7 +151,8 @@ export function SignUpConnect({ onLaunch, onBack, defaultPicked = 'meta' }: Sign
           <Eyebrow accent={ROLE.eyebrow}>Almost live</Eyebrow>
           <h1 style={{
             margin: 0,
-            fontSize: TYPE.h1Step2.size, fontWeight: TYPE.h1Step2.weight,
+            fontSize: compact ? 'clamp(18px, 1.8vw, 24px)' : 'clamp(20px, 2vw, 32px)',
+            fontWeight: TYPE.h1Step2.weight,
             letterSpacing: TYPE.h1Step2.tracking, lineHeight: TYPE.h1Step2.leading,
             color: COLOR.ink,
           }}>
@@ -163,11 +166,12 @@ export function SignUpConnect({ onLaunch, onBack, defaultPicked = 'meta' }: Sign
           </p>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: compact ? 10 : 16 }}>
           {SOURCES.map((s) => (
             <SourceTile key={s.id} source={s}
               active={picked === s.id}
-              onClick={() => setPicked(s.id)} />
+              onClick={() => setPicked(s.id)}
+              compact={compact} />
           ))}
         </div>
 

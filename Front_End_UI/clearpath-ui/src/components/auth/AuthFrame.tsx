@@ -5,6 +5,29 @@ import { AuthLockup } from './AuthLockup';
 import { LiveProductStage } from './LiveProductStage';
 
 /* ============================================================
+ * useAuthCompact — viewport detector shared by AuthFrame and its
+ * form children (SignIn / SignUpAccount / SignUpConnect / PasswordReset).
+ * Returns `true` when the viewport is narrow OR short enough that
+ * fixed-pixel typography and gaps would overflow without scroll.
+ * ============================================================ */
+export function useAuthCompact(): boolean {
+  const [compact, setCompact] = React.useState<boolean>(false);
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia('(max-width: 1280px), (max-height: 800px)');
+    const handle = (e: MediaQueryListEvent | MediaQueryList) => setCompact(e.matches);
+    handle(mql);
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', handle as (e: MediaQueryListEvent) => void);
+      return () => mql.removeEventListener('change', handle as (e: MediaQueryListEvent) => void);
+    }
+    mql.addListener(handle as (e: MediaQueryListEvent) => void);
+    return () => mql.removeListener(handle as (e: MediaQueryListEvent) => void);
+  }, []);
+  return compact;
+}
+
+/* ============================================================
  * ClarionLabs Auth · Frame
  * ------------------------------------------------------------
  * Locked split-screen frame:
@@ -64,19 +87,22 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
 
   // Mobile-first SSR-safe: assume narrow until mount confirms otherwise.
   const [isWide, setIsWide] = React.useState<boolean>(false);
+  // Compact = viewport is tight (≤1280 wide OR ≤800 tall). Tightens internal
+  // padding, font sizes, and chart heights so the auth surface fits on 13"
+  // laptops without scroll. Same hook that form children use.
+  const isCompact = useAuthCompact();
 
   React.useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mql = window.matchMedia('(min-width: 1100px)');
-    const handle = (e: MediaQueryListEvent | MediaQueryList) => setIsWide(e.matches);
-    handle(mql);
-    if (typeof mql.addEventListener === 'function') {
-      mql.addEventListener('change', handle as (e: MediaQueryListEvent) => void);
-      return () => mql.removeEventListener('change', handle as (e: MediaQueryListEvent) => void);
+    const mqlWide = window.matchMedia('(min-width: 1100px)');
+    const handleWide = (e: MediaQueryListEvent | MediaQueryList) => setIsWide(e.matches);
+    handleWide(mqlWide);
+    if (typeof mqlWide.addEventListener === 'function') {
+      mqlWide.addEventListener('change', handleWide as (e: MediaQueryListEvent) => void);
+      return () => mqlWide.removeEventListener('change', handleWide as (e: MediaQueryListEvent) => void);
     }
-    // Safari fallback
-    mql.addListener(handle as (e: MediaQueryListEvent) => void);
-    return () => mql.removeListener(handle as (e: MediaQueryListEvent) => void);
+    mqlWide.addListener(handleWide as (e: MediaQueryListEvent) => void);
+    return () => mqlWide.removeListener(handleWide as (e: MediaQueryListEvent) => void);
   }, []);
 
   // Wide: fill the viewport, keep the locked column ratio.

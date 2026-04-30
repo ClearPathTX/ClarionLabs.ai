@@ -1,6 +1,6 @@
 import React from 'react';
 import { TYPE, useAuthPalette } from '../../lib/clarion-tokens';
-import { AuthFrame } from './AuthFrame';
+import { AuthFrame, useAuthCompact } from './AuthFrame';
 import { Field, Input, Btn, Eyebrow } from './AuthPrimitives';
 
 /* ============================================================
@@ -20,14 +20,16 @@ export interface SignInProps {
 
 export function SignIn({ onForgotClick, onSubmit, onCreateAccount, onDemoClick }: SignInProps) {
   const { COLOR, ROLE } = useAuthPalette();
+  const compact = useAuthCompact();
   return (
     <AuthFrame label="Sign in" tall={false} onDemoClick={onDemoClick}>
-      <div style={{ width: '100%', maxWidth: 420, display: 'flex', flexDirection: 'column', gap: 28 }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div style={{ width: '100%', maxWidth: 420, display: 'flex', flexDirection: 'column', gap: compact ? 18 : 28 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: compact ? 4 : 8 }}>
           <Eyebrow accent={ROLE.eyebrow}>Sign in</Eyebrow>
           <h1 style={{
             margin: 0,
-            fontSize: TYPE.h1.size, fontWeight: TYPE.h1.weight,
+            fontSize: compact ? 'clamp(22px, 2.2vw, 28px)' : 'clamp(24px, 2.4vw, 38px)',
+            fontWeight: TYPE.h1.weight,
             letterSpacing: TYPE.h1.tracking, lineHeight: TYPE.h1.leading,
             color: COLOR.ink,
           }}>
@@ -43,7 +45,7 @@ export function SignIn({ onForgotClick, onSubmit, onCreateAccount, onDemoClick }
 
         <form
           onSubmit={(e: React.FormEvent<HTMLFormElement>) => { e.preventDefault(); onSubmit && onSubmit(); }}
-          style={{ display: 'flex', flexDirection: 'column', gap: 18 }}
+          style={{ display: 'flex', flexDirection: 'column', gap: compact ? 12 : 18 }}
         >
           <Field label="Work email">
             <Input icon="mail" type="email" name="email" autoComplete="email"
@@ -70,7 +72,7 @@ export function SignIn({ onForgotClick, onSubmit, onCreateAccount, onDemoClick }
 
         <div style={{
           fontSize: 13, color: COLOR.inkMute,
-          paddingTop: 14, borderTop: `1px solid ${COLOR.hairline}`,
+          paddingTop: compact ? 8 : 14, borderTop: `1px solid ${COLOR.hairline}`,
         }}>
           New to ClarionLabs?{' '}
           <a onClick={(e: React.MouseEvent<HTMLAnchorElement>) => { e.preventDefault(); onCreateAccount && onCreateAccount(); }}
