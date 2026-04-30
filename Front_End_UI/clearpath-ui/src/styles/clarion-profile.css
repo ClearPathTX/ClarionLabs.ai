@@ -90,6 +90,15 @@
   color: var(--accent);
 }
 
+/* Laptop range (≤1440px): drop the email row from the trigger so the
+ * actions cluster fits without squeezing the centered tabs. The
+ * dropdown menu still shows the full email in its header. */
+@media (max-width: 1440px) {
+  .clarion-pf-email { display: none; }
+  .clarion-pf-name { max-width: 120px; }
+  .clarion-pf-button { padding: 5px 8px 5px 5px; gap: 8px; }
+}
+
 /* Compact (sm-) variant: button collapses to just the avatar. */
 @media (max-width: 1023px) {
   .clarion-pf-id,
@@ -105,7 +114,7 @@
 /* ---- Dropdown panel (rendered via portal) ---- */
 
 .clarion-pf-menu {
-  width: 264px;
+  width: min(264px, calc(100vw - 24px));
   border-radius: var(--r-lg);
   background: var(--surface);
   border: 1px solid var(--hairline);

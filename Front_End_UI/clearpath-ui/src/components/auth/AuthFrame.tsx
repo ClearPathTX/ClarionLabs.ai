@@ -123,11 +123,12 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
             background: stageHalos,
           }} />
 
-          {/* Top — lockup, left-aligned. Sized up + animated so the brand
-              reads as the hero of the stage, layered on top of the existing
-              ambient glows (not replacing them). */}
+          {/* Top — lockup, left-aligned. Animated so the brand reads as
+              the hero of the stage, layered on top of the existing ambient
+              glows. Size 'md' (was 'lg') — lg was too dominant on 13"
+              laptops; md still reads as hero against the ambient halos. */}
           <div style={{ position: 'relative', zIndex: 2 }}>
-            <AuthLockup accent={ROLE.logo} size="lg" animated />
+            <AuthLockup accent={ROLE.logo} size="md" animated />
           </div>
 
           {/* Middle — briefing card + module strip + demo CTA, centered. */}

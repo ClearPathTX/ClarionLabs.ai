@@ -744,11 +744,15 @@ export const Settings = () => {
           </div>
         )}
 
+        <style>{`
+          .settings-nav-scroll::-webkit-scrollbar { display: none; }
+          .settings-nav-scroll { scrollbar-width: none; }
+        `}</style>
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-          {/* Sidebar Navigation */}
+          {/* Sidebar Navigation (vertical at lg+, horizontal scroll strip below lg) */}
           <div className="lg:col-span-1">
-            <div className="sticky top-24">
-              <nav className="space-y-1">
+            <div className="lg:sticky lg:top-24">
+              <nav className="settings-nav-scroll flex flex-row overflow-x-auto -mx-4 px-4 gap-2 lg:flex-col lg:overflow-visible lg:mx-0 lg:px-0 lg:gap-0 lg:space-y-1">
                 {tabs.map((tab) => {
                   const Icon = tab.icon
                   return (
@@ -758,13 +762,13 @@ export const Settings = () => {
                         setActiveTab(tab.id)
                         clearMessages()
                       }}
-                      className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl transition-all ${
+                      className={`flex items-center gap-3 px-4 py-3 rounded-2xl whitespace-nowrap shrink-0 transition-all lg:w-full lg:shrink ${
                         activeTab === tab.id
                           ? 'bg-(--accent-soft) text-(--accent)'
                           : 'text-(--ink-mute) hover:text-(--ink) hover:bg-(--ink)/5'
                       }`}
                     >
-                      <Icon className="w-5 h-5" />
+                      <Icon className="w-5 h-5 shrink-0" />
                       <span className="text-sm font-medium">{tab.label}</span>
                     </button>
                   )

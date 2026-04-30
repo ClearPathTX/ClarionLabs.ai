@@ -245,11 +245,20 @@ body {
 }
 .mc-brand-name span { color: var(--ink-mute); font-weight: 500; }
 
+/* Wrapper around the desktop tabs pill + mobile hamburger toggle.
+ * Lives in the auto middle grid column. position:relative so the
+ * popover sheet can anchor to it. */
+.mc-nav {
+  position: relative;
+  justify-self: center;
+  display: flex;
+  align-items: center;
+}
+
 .mc-tabs {
   display: inline-flex; gap: 2px; padding: 4px;
   border: 1px solid var(--hairline); border-radius: 999px;
   background: rgba(255,255,255,0.02);
-  justify-self: center;
 }
 .mode-light .mc-tabs { background: rgba(12,26,42,0.02); }
 .mc-tab {
@@ -263,6 +272,51 @@ body {
 .mc-tab:hover:not(.on) { color: var(--ink-soft); }
 .mc-tab.on {
   background: var(--ink); color: var(--canvas); font-weight: 600;
+}
+
+/* Mobile nav hamburger — hidden at desktop, shown ≤980px (see media block).
+ * Matches the .mc-icon-btn 34×34/9px shape so it sits comfortably with the
+ * actions row visually. */
+.mc-nav-toggle {
+  display: none;
+  width: 34px; height: 34px; border-radius: 9px;
+  background: rgba(255,255,255,0.03);
+  border: 1px solid var(--hairline);
+  color: var(--ink-soft); cursor: pointer;
+  align-items: center; justify-content: center;
+  position: relative;
+  transition: 150ms;
+}
+.mode-light .mc-nav-toggle { background: rgba(12,26,42,0.03); }
+.mc-nav-toggle:hover { border-color: var(--accent-line); color: var(--accent); }
+.mc-nav-toggle[aria-expanded="true"] { border-color: var(--accent-line); color: var(--accent); }
+
+/* Popover sheet anchored under the hamburger. Smaller, vertically-stacked
+ * version of .mc-tabs — reuses .mc-tab/.on so active state stays consistent.
+ * Card radius (not pill) since stacked pills inside a pill looks weird. */
+.mc-nav-sheet {
+  position: absolute;
+  top: calc(100% + 8px); left: 50%;
+  transform: translateX(-50%);
+  z-index: 9999;
+  display: flex; flex-direction: column;
+  min-width: 200px;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-overlay);
+  animation: mc-nav-fade-in 160ms var(--ease, ease-out) both;
+}
+.mc-nav-sheet .mc-tab {
+  text-align: left;
+  border-radius: var(--r-md);
+  padding: 9px 14px;
+  width: 100%;
+}
+@keyframes mc-nav-fade-in {
+  from { opacity: 0; transform: translate(-50%, -4px); }
+  to   { opacity: 1; transform: translate(-50%, 0); }
 }
 
 .mc-actions { display: flex; align-items: center; gap: 10px; }
@@ -1856,6 +1910,81 @@ body {
 /* ------------------------------------------------------------ */
 /* Responsiveness                                                 */
 /* ------------------------------------------------------------ */
+
+/* 13–14" laptop range (≈1280–1440 CSS px). Wide-screen layout reads
+ * "zoomed in" at this width — hero greeting clamps near 56px, KPI
+ * metric values are 36–42px, and clamp-based titles bump close to
+ * their max ceilings since the formula uses vw. This block dials
+ * the typography + paddings down so dashboards fit a laptop fold
+ * without changing the structural grid (still 4-col modules).
+ * Stops firing above 1440px so external monitors are untouched. */
+@media (max-width: 1440px) {
+  /* ---- Header ----
+   * Tabs stay centered, search pulls in, kbd hint drops, brand gap
+   * tightens so the three grid columns stop fighting for space. */
+  .mc-head { gap: 22px; padding: 16px 32px; }
+  .mc-search { min-width: 180px; }
+  .mc-search-kbd { display: none; }
+  .mc-page { padding: 28px 32px 48px; }
+  .mc-status, .mc-footer { padding-left: 32px; padding-right: 32px; }
+
+  /* ---- Command Center hero ----
+   * The "Good evening, [name]" greeting was clamping near 34px; here
+   * it's pulled back to ≤28px so the console doesn't eat half the
+   * fold. Legacy .mc-greet (used by older hero variants) gets a
+   * matching reduction. */
+  .mc-console-greet { font-size: clamp(22px, 2.2vw, 28px); }
+  .mc-greet         { font-size: clamp(28px, 3.4vw, 42px); }
+
+  /* Console block — reclaim ~80–100px of vertical space by tightening
+   * outer padding, the gap stack between greeting/input/buttons, and
+   * the empty-state textarea height. The Asker is still inviting and
+   * still the page's gravity center; it just stops being a banner. */
+  .mc-console        { padding: 22px 24px 20px; gap: 16px; }
+  .mc-console-input  { min-height: 88px; font-size: 15px; }
+  .mc-console-starters { gap: 10px; }
+
+  /* ---- Modules grid ----
+   * KPI metric values shrink so the launcher cards don't look like
+   * scoreboard tiles. Featured/alert variants stay proportionally
+   * larger than the base. */
+  .mc-mod-metric-value { font-size: 28px; }
+  .mc-mod[data-featured="1"] .mc-mod-metric-value { font-size: 26px; }
+  .mc-mod[data-state="alert"] .mc-mod-metric-value { font-size: 32px; }
+  .mc-mod[data-featured="1"][data-state="alert"] .mc-mod-metric-value { font-size: 30px; }
+  .mc-mod-status-figure { font-size: 28px; }
+  .mc-mod-action-title { font-size: 18px; }
+
+  /* ---- Launcher cards (legacy/alt grid) ---- */
+  .mc-launcher[data-tile-size="2x1"] .mc-launcher-metric-value { font-size: 22px; }
+  .mc-launcher[data-tile-size="3x1"] .mc-launcher-metric-value { font-size: 30px; }
+
+  /* ---- Signal-preview slab ----
+   * Stat numbers in the McAdsInsights "Urgent · Insights · Actions"
+   * row + the briefing-modal headline/metric pair. */
+  .mc-signal-stat-num         { font-size: 22px; }
+  .brief-modal-headline       { font-size: clamp(18px, 1.8vw, 24px); }
+  .brief-modal-metric-value   { font-size: 22px; }
+
+  /* ---- Section titles (briefings, ads-insights, mod sections) ----
+   * 22px headers across the dashboard step to 18px. */
+  .mc-brief-title,
+  .mc-ads-insights-title,
+  .mc-mod-section-title { font-size: 18px; }
+
+  /* ---- Pulse ----
+   * Top-of-fold density. Page H1, hero H2, and the hero/card paddings
+   * all step down so the insight grid is reachable without a scroll. */
+  .pulse-section-title  { font-size: 26px; }
+  .pulse-hero-title     { font-size: clamp(22px, 2vw, 30px); }
+  .pulse-hero-head      { padding: 18px 22px 0; gap: 18px; }
+  .pulse-hero-controls  { padding: 14px 22px 0; margin-top: 14px; }
+  .pulse-col            { padding: 18px 22px 20px; gap: 12px; }
+  .pulse-card           { padding: 14px 16px 14px 20px; }
+  .pulse-briefs-title   { font-size: 18px; }
+  .pulse-briefs-head    { padding-bottom: 10px; margin-bottom: 12px; }
+}
+
 @media (max-width: 1280px) {
   .mc-mods,
   .mc-mod-section .mc-mods,
@@ -1863,6 +1992,12 @@ body {
   .mc-mod[data-state="alert"] { grid-column: span 2; }
   /* 3x1 tiles take the whole row at 3-col; 2x1 stays span 2. */
   .mc-launcher[data-tile-size="3x1"] { grid-column: span 3; }
+
+  /* Header tightens further at the modules-grid breakpoint. */
+  .mc-head { gap: 18px; padding: 14px 24px; }
+  .mc-search { min-width: 170px; }
+  .mc-page { padding: 24px 24px 48px; }
+  .mc-status, .mc-footer { padding-left: 24px; padding-right: 24px; }
 }
 @media (max-width: 980px) {
   .mc-hero { grid-template-columns: 1fr; }
@@ -1877,7 +2012,15 @@ body {
   .mc-launcher[data-tile-size="3x1"] { grid-column: span 2; }
   .mc-head { grid-template-columns: auto auto auto; gap: 16px; padding: 16px 20px; }
   .mc-tabs { display: none; }
-  .mc-search { min-width: 0; width: 160px; }
+  /* Hamburger replaces the tabs pill in the same .mc-nav grid cell. */
+  .mc-nav-toggle { display: inline-flex; }
+  /* Search collapses to icon-only — drop placeholder + ⌘K hint, square it
+   * up so it visually matches .mc-icon-btn. Click still opens the palette. */
+  .mc-search {
+    width: 34px; min-width: 0; padding: 0;
+    justify-content: center; gap: 0;
+  }
+  .mc-search > span { display: none; }
   .mc-page { padding: 24px 20px 40px; }
   .mc-status, .mc-footer { padding-left: 20px; padding-right: 20px; }
   .mc-status-l, .mc-status-r { gap: 16px; }
@@ -3574,6 +3717,10 @@ body {
 @media (max-width: 1100px) {
   .pulse-split { grid-template-columns: 1fr; }
   .pulse-col + .pulse-col { border-left: 0; border-top: 1px solid var(--hairline); }
+  .pulse-briefs-grid { grid-template-columns: repeat(2, 1fr); }
+}
+
+@media (max-width: 720px) {
   .pulse-briefs-grid { grid-template-columns: 1fr; }
 }
 

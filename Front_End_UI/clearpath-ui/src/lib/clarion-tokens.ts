@@ -289,8 +289,8 @@ export default tokens;
  *   // ... style={{ color: COLOR.ink }}, etc.
  * ------------------------------------------------------------ */
 export interface AuthPalette {
-  COLOR: typeof COLOR_LIGHT;
-  ROLE: typeof ROLE_AUTH_LIGHT;
+  COLOR: typeof COLOR_LIGHT | typeof COLOR_DARK;
+  ROLE: typeof ROLE_AUTH_LIGHT | typeof ROLE_AUTH_DARK;
 }
 
 const PALETTE_LIGHT: AuthPalette = { COLOR: COLOR_LIGHT, ROLE: ROLE_AUTH_LIGHT };

@@ -285,12 +285,12 @@ export function MissionControl({
       />
 
       <main
-        className={`mc-page${activeView === 'pulse' ? ' mc-page--wide' : ''}`}
+        className={`mc-page${activeView === 'pulse' || activeView === 'synth' ? ' mc-page--wide' : ''}`}
       >
         {activeView === 'pulse' ? (
           <McPulseView analystPath={analystPath} />
         ) : activeView === 'synth' ? (
-          <SynthReport embedded />
+          <SynthReport />
         ) : (
           <>
             <McHeroV2
