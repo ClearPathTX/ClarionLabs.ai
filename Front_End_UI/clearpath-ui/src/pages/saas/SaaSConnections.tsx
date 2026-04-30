@@ -46,9 +46,9 @@ const SERVICE_META: Record<string, {
   google_ads: {
     name: 'Google Ads',
     icon: <BarChart3 className="w-5 h-5" />,
-    color: 'text-blue-400',
-    bgColor: 'bg-blue-500/10',
-    borderColor: 'border-blue-500/20',
+    color: 'text-(--accent)',
+    bgColor: 'bg-(--accent-soft)',
+    borderColor: 'border-(--accent-line)',
     description: 'MCC & individual accounts',
     connectionType: 'oauth',
     oauthService: 'google-ads',
@@ -56,9 +56,9 @@ const SERVICE_META: Record<string, {
   ga4: {
     name: 'Google Analytics 4',
     icon: <TrendingUp className="w-5 h-5" />,
-    color: 'text-orange-400',
-    bgColor: 'bg-orange-500/10',
-    borderColor: 'border-orange-500/20',
+    color: 'text-(--warn)',
+    bgColor: 'bg-(--warn-soft)',
+    borderColor: 'border-(--warn-line)',
     description: 'Web analytics & properties',
     connectionType: 'oauth',
     oauthService: 'ga4',
@@ -66,9 +66,9 @@ const SERVICE_META: Record<string, {
   meta_ads: {
     name: 'Meta Ads',
     icon: <LineChart className="w-5 h-5" />,
-    color: 'text-indigo-400',
-    bgColor: 'bg-indigo-500/10',
-    borderColor: 'border-indigo-500/20',
+    color: 'text-(--accent-2)',
+    bgColor: 'bg-(--accent-2-soft)',
+    borderColor: 'border-(--accent-2-line)',
     description: 'Facebook & Instagram Ads',
     connectionType: 'oauth',
     oauthService: 'meta-ads',
@@ -76,18 +76,18 @@ const SERVICE_META: Record<string, {
   ctm: {
     name: 'Call Tracking Metrics',
     icon: <Phone className="w-5 h-5" />,
-    color: 'text-emerald-400',
-    bgColor: 'bg-emerald-500/10',
-    borderColor: 'border-emerald-500/20',
+    color: 'text-(--ok)',
+    bgColor: 'bg-(--ok-soft)',
+    borderColor: 'border-(--ok-line)',
     description: 'Call tracking & attribution',
     connectionType: 'api_key',
   },
   salesforce: {
     name: 'Salesforce',
     icon: <Cloud className="w-5 h-5" />,
-    color: 'text-cyan-400',
-    bgColor: 'bg-cyan-500/10',
-    borderColor: 'border-cyan-500/20',
+    color: 'text-(--accent)',
+    bgColor: 'bg-(--accent-soft)',
+    borderColor: 'border-(--accent-line)',
     description: 'CRM, leads & opportunities',
     connectionType: 'oauth',
     oauthService: 'salesforce',
@@ -511,7 +511,7 @@ export const ConnectionsPanel = () => {
   if (loading) {
     return (
       <div className="flex items-center justify-center py-16">
-        <div className="w-10 h-10 border-4 border-cyan-500 border-t-transparent rounded-full animate-spin" />
+        <div className="w-10 h-10 border-4 border-(--accent) border-t-transparent rounded-full animate-spin" />
       </div>
     )
   }
@@ -520,11 +520,11 @@ export const ConnectionsPanel = () => {
     <>
       {/* Error */}
       {error && (
-        <div className="mb-6 flex items-start gap-3 p-4 rounded-xl bg-red-500/5 border border-red-500/20">
-          <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
+        <div className="mb-6 flex items-start gap-3 p-4 rounded-xl bg-(--crit-soft) border border-(--crit-line)">
+          <AlertCircle className="w-4 h-4 text-(--crit) flex-shrink-0 mt-0.5" />
           <div>
-            <p className="text-sm text-red-400 font-medium">Connection Error</p>
-            <p className="text-xs text-red-400/70 mt-0.5">{error}</p>
+            <p className="text-sm text-(--crit) font-medium">Connection Error</p>
+            <p className="text-xs text-(--crit)/70 mt-0.5">{error}</p>
           </div>
         </div>
       )}
@@ -537,7 +537,7 @@ export const ConnectionsPanel = () => {
           const hasConnections = connections.length > 0
 
           return (
-            <div key={serviceKey} className="rounded-xl border border-navy-700/40 bg-navy-800/20 overflow-hidden" {...(serviceIdx === 0 && hasConnections ? { 'data-tour': 'connections-health' } : {})}>
+            <div key={serviceKey} className="rounded-xl border border-(--hairline) bg-(--surface) shadow-(--shadow-card) overflow-hidden" {...(serviceIdx === 0 && hasConnections ? { 'data-tour': 'connections-health' } : {})}>
 
               {/* Service Row */}
               <div className="flex items-center gap-4 px-5 py-4">
@@ -546,15 +546,15 @@ export const ConnectionsPanel = () => {
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2">
-                    <h3 className="font-medium text-white text-[15px]">{meta.name}</h3>
+                    <h3 className="font-medium text-(--ink) text-[15px]">{meta.name}</h3>
                     {hasConnections && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-green-500/10 text-green-400 border border-green-500/20">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-(--ok-soft) text-(--ok) border border-(--ok-line)">
                         <Circle className="w-1.5 h-1.5 fill-green-400" />
                         Active
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-gray-500 mt-0.5">{meta.description}</p>
+                  <p className="text-xs text-(--ink-mute) mt-0.5">{meta.description}</p>
                 </div>
                 {!hasConnections && (
                   <Button
@@ -577,37 +577,37 @@ export const ConnectionsPanel = () => {
 
               {/* Discovery status banner */}
               {discoveryStatus[serviceKey] && discoveryStatus[serviceKey].status !== 'idle' && (
-                <div className="border-t border-navy-700/30">
+                <div className="border-t border-(--hairline)">
                   <div className={`mx-5 my-3 flex items-center gap-3 px-4 py-3 rounded-xl border ${
                     discoveryStatus[serviceKey].status === 'discovering'
-                      ? 'bg-cyan-500/5 border-cyan-500/20'
+                      ? 'bg-(--accent-soft) border-(--accent-line)'
                       : discoveryStatus[serviceKey].status === 'completed'
-                        ? 'bg-green-500/5 border-green-500/20'
+                        ? 'bg-(--ok-soft) border-(--ok-line)'
                         : discoveryStatus[serviceKey].status === 'pending_selection'
-                          ? 'bg-blue-500/5 border-blue-500/20'
-                          : 'bg-red-500/5 border-red-500/20'
+                          ? 'bg-(--accent-soft) border-(--accent-line)'
+                          : 'bg-(--crit-soft) border-(--crit-line)'
                   }`}>
                     {discoveryStatus[serviceKey].status === 'discovering' && (
                       <>
-                        <Loader2 className="w-4 h-4 text-cyan-400 animate-spin flex-shrink-0" />
+                        <Loader2 className="w-4 h-4 text-(--accent) animate-spin flex-shrink-0" />
                         <div>
-                          <p className="text-sm text-cyan-300 font-medium">Discovering accounts...</p>
-                          <p className="text-xs text-cyan-400/60 mt-0.5">Scanning for available accounts to sync</p>
+                          <p className="text-sm text-(--accent) font-medium">Discovering accounts...</p>
+                          <p className="text-xs text-(--accent)/60 mt-0.5">Scanning for available accounts to sync</p>
                         </div>
                       </>
                     )}
                     {discoveryStatus[serviceKey].status === 'pending_selection' && (
                       <>
-                        <BarChart3 className="w-4 h-4 text-blue-400 flex-shrink-0" />
+                        <BarChart3 className="w-4 h-4 text-(--accent) flex-shrink-0" />
                         <div className="flex-1">
-                          <p className="text-sm text-blue-300 font-medium">
+                          <p className="text-sm text-(--accent) font-medium">
                             {discoveryStatus[serviceKey].accounts_found || 0} {serviceKey === 'ga4' ? 'propert' : 'account'}{discoveryStatus[serviceKey].accounts_found !== 1 ? (serviceKey === 'ga4' ? 'ies' : 's') : (serviceKey === 'ga4' ? 'y' : '')} found — select which to sync
                           </p>
-                          <p className="text-xs text-blue-400/60 mt-0.5">Choose the {serviceKey === 'ga4' ? 'properties' : 'accounts'} you want to connect</p>
+                          <p className="text-xs text-(--accent)/60 mt-0.5">Choose the {serviceKey === 'ga4' ? 'properties' : 'accounts'} you want to connect</p>
                         </div>
                         <button
                           onClick={() => serviceKey === 'ga4' ? openGA4Picker(discoveryStatus[serviceKey].connection_id) : openAccountPicker(discoveryStatus[serviceKey].connection_id)}
-                          className="px-3 py-1.5 text-xs font-medium text-blue-300 bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/30 rounded-lg transition-colors"
+                          className="px-3 py-1.5 text-xs font-medium text-(--accent) bg-(--accent-soft) hover:bg-(--accent-soft) border border-(--accent-line) rounded-lg transition-colors"
                         >
                           {serviceKey === 'ga4' ? 'Select Properties' : 'Select Accounts'}
                         </button>
@@ -615,9 +615,9 @@ export const ConnectionsPanel = () => {
                     )}
                     {discoveryStatus[serviceKey].status === 'completed' && (
                       <>
-                        <CheckCircle2 className="w-4 h-4 text-green-400 flex-shrink-0" />
+                        <CheckCircle2 className="w-4 h-4 text-(--ok) flex-shrink-0" />
                         <div>
-                          <p className="text-sm text-green-300 font-medium">
+                          <p className="text-sm text-(--ok) font-medium">
                             Discovery complete — {discoveryStatus[serviceKey].accounts_found || 0} account{discoveryStatus[serviceKey].accounts_found !== 1 ? 's' : ''} found
                           </p>
                         </div>
@@ -625,11 +625,11 @@ export const ConnectionsPanel = () => {
                     )}
                     {discoveryStatus[serviceKey].status === 'failed' && (
                       <>
-                        <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0" />
+                        <AlertCircle className="w-4 h-4 text-(--crit) flex-shrink-0" />
                         <div>
-                          <p className="text-sm text-red-300 font-medium">Account discovery failed</p>
+                          <p className="text-sm text-(--crit) font-medium">Account discovery failed</p>
                           {discoveryStatus[serviceKey].error && (
-                            <p className="text-xs text-red-400/70 mt-0.5">{discoveryStatus[serviceKey].error}</p>
+                            <p className="text-xs text-(--crit)/70 mt-0.5">{discoveryStatus[serviceKey].error}</p>
                           )}
                         </div>
                       </>
@@ -640,36 +640,36 @@ export const ConnectionsPanel = () => {
 
               {/* Salesforce setup instructions (shown when not connected) */}
               {serviceKey === 'salesforce' && !hasConnections && (
-                <div className="border-t border-navy-700/30">
-                  <div className="mx-5 my-3 rounded-xl border border-navy-600/40 overflow-hidden">
+                <div className="border-t border-(--hairline)">
+                  <div className="mx-5 my-3 rounded-xl border border-(--hairline) overflow-hidden">
                     <button
                       onClick={() => setShowSalesforceInstructions(showSalesforceInstructions === 'salesforce' ? null : 'salesforce')}
-                      className="w-full flex items-center justify-between p-3 bg-navy-800/70 hover:bg-navy-700/50 transition-colors"
+                      className="w-full flex items-center justify-between p-3 bg-(--surface-2) hover:bg-(--surface-3) transition-colors"
                     >
                       <div className="flex items-center gap-2.5">
-                        <HelpCircle className="w-4 h-4 text-cyan-500" />
-                        <span className="text-sm font-medium text-gray-300">What you'll need before connecting</span>
+                        <HelpCircle className="w-4 h-4 text-(--accent)" />
+                        <span className="text-sm font-medium text-(--ink-soft)">What you'll need before connecting</span>
                       </div>
-                      <ChevronDown className={`w-4 h-4 text-gray-500 transition-transform ${showSalesforceInstructions === 'salesforce' ? 'rotate-180' : ''}`} />
+                      <ChevronDown className={`w-4 h-4 text-(--ink-mute) transition-transform ${showSalesforceInstructions === 'salesforce' ? 'rotate-180' : ''}`} />
                     </button>
 
                     {showSalesforceInstructions === 'salesforce' && (
-                      <div className="p-4 bg-navy-900/30 space-y-4">
+                      <div className="p-4 bg-(--surface) space-y-4">
                         <div className="space-y-1.5">
-                          <p className="text-[10px] uppercase tracking-wider text-cyan-400/70 font-semibold">Before You Click Connect</p>
+                          <p className="text-[10px] uppercase tracking-wider text-(--accent)/70 font-semibold">Before You Click Connect</p>
                           <div className="space-y-2.5">
                             {[
-                              { step: 1, title: 'You need a Salesforce admin account', desc: <>OAuth connection requires <span className="text-white">System Administrator</span> or a profile with <span className="text-white">API Enabled</span> and <span className="text-white">Manage Connected Apps</span> permissions.</> },
-                              { step: 2, title: 'Check your Salesforce edition', desc: <>API access is available on <span className="text-white">Enterprise</span>, <span className="text-white">Unlimited</span>, <span className="text-white">Developer</span>, and <span className="text-white">Performance</span> editions. Professional edition requires an API add-on.</> },
-                              { step: 3, title: 'Know your environment', desc: <>We'll connect to your <span className="text-white">production</span> Salesforce org. If you use a sandbox, contact support for custom setup.</> },
+                              { step: 1, title: 'You need a Salesforce admin account', desc: <>OAuth connection requires <span className="text-(--ink)">System Administrator</span> or a profile with <span className="text-(--ink)">API Enabled</span> and <span className="text-(--ink)">Manage Connected Apps</span> permissions.</> },
+                              { step: 2, title: 'Check your Salesforce edition', desc: <>API access is available on <span className="text-(--ink)">Enterprise</span>, <span className="text-(--ink)">Unlimited</span>, <span className="text-(--ink)">Developer</span>, and <span className="text-(--ink)">Performance</span> editions. Professional edition requires an API add-on.</> },
+                              { step: 3, title: 'Know your environment', desc: <>We'll connect to your <span className="text-(--ink)">production</span> Salesforce org. If you use a sandbox, contact support for custom setup.</> },
                             ].map(({ step, title, desc }) => (
                               <div key={step} className="flex gap-2.5">
-                                <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
-                                  <span className="text-[10px] font-bold text-gray-400">{step}</span>
+                                <div className="flex-shrink-0 w-6 h-6 rounded-full bg-(--surface-3) flex items-center justify-center">
+                                  <span className="text-[10px] font-bold text-(--ink-mute)">{step}</span>
                                 </div>
                                 <div className="flex-1 pt-0.5">
-                                  <p className="text-xs text-white font-medium">{title}</p>
-                                  <p className="text-xs text-gray-500 mt-0.5">{desc}</p>
+                                  <p className="text-xs text-(--ink) font-medium">{title}</p>
+                                  <p className="text-xs text-(--ink-mute) mt-0.5">{desc}</p>
                                 </div>
                               </div>
                             ))}
@@ -677,28 +677,28 @@ export const ConnectionsPanel = () => {
                         </div>
 
                         <div className="space-y-1.5">
-                          <p className="text-[10px] uppercase tracking-wider text-cyan-400/70 font-semibold">How It Works</p>
+                          <p className="text-[10px] uppercase tracking-wider text-(--accent)/70 font-semibold">How It Works</p>
                           <div className="space-y-2.5">
                             {[
                               { step: 4, title: 'Click Connect above', desc: <>You'll be redirected to Salesforce's login page to authorize ClarionLabs.</> },
-                              { step: 5, title: 'Log in & approve access', desc: <>Sign in with your Salesforce admin credentials and click <span className="text-cyan-400">Allow</span> to grant read access to your leads, contacts, and opportunities.</> },
+                              { step: 5, title: 'Log in & approve access', desc: <>Sign in with your Salesforce admin credentials and click <span className="text-(--accent)">Allow</span> to grant read access to your leads, contacts, and opportunities.</> },
                               { step: 6, title: 'Automatic sync begins', desc: <>Once authorized, we'll automatically sync your Salesforce data. Tokens refresh automatically &mdash; no manual maintenance needed.</> },
                             ].map(({ step, title, desc }) => (
                               <div key={step} className="flex gap-2.5">
-                                <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
-                                  <span className="text-[10px] font-bold text-gray-400">{step}</span>
+                                <div className="flex-shrink-0 w-6 h-6 rounded-full bg-(--surface-3) flex items-center justify-center">
+                                  <span className="text-[10px] font-bold text-(--ink-mute)">{step}</span>
                                 </div>
                                 <div className="flex-1 pt-0.5">
-                                  <p className="text-xs text-white font-medium">{title}</p>
-                                  <p className="text-xs text-gray-500 mt-0.5">{desc}</p>
+                                  <p className="text-xs text-(--ink) font-medium">{title}</p>
+                                  <p className="text-xs text-(--ink-mute) mt-0.5">{desc}</p>
                                 </div>
                               </div>
                             ))}
                           </div>
                         </div>
 
-                        <div className="p-2.5 bg-cyan-500/5 rounded-lg border border-cyan-500/20">
-                          <p className="text-[11px] text-cyan-400/80">
+                        <div className="p-2.5 bg-(--accent-soft) rounded-lg border border-(--accent-line)">
+                          <p className="text-[11px] text-(--accent)/80">
                             <span className="font-medium">Note:</span> We only request read access to your Salesforce data. ClarionLabs will never create, modify, or delete records in your Salesforce org.
                           </p>
                         </div>
@@ -715,7 +715,7 @@ export const ConnectionsPanel = () => {
 
               {/* Connected accounts */}
               {hasConnections && (
-                <div className="border-t border-navy-700/30">
+                <div className="border-t border-(--hairline)">
                   {connections.map((conn, idx) => {
                     const isExpanded = expandedConnections.has(conn.id)
                     const hasAccounts = conn.discovered_accounts && conn.discovered_accounts.length > 0
@@ -723,16 +723,16 @@ export const ConnectionsPanel = () => {
 
                     return (
                       <div key={conn.id}>
-                        {idx > 0 && <div className="mx-5 border-t border-navy-700/20" />}
+                        {idx > 0 && <div className="mx-5 border-t border-(--hairline)" />}
                         <div className="px-5 py-3.5">
                           <div className="flex items-start justify-between gap-3">
                             <div className="min-w-0 flex-1">
                               {/* Connection name + health */}
                               <div className="flex items-center gap-2 mb-1">
                                 <div className={`w-2 h-2 rounded-full flex-shrink-0 ${
-                                  conn.healthy ? 'bg-green-400' : conn.connected ? 'bg-yellow-400' : 'bg-red-400'
+                                  conn.healthy ? 'bg-(--ok)' : conn.connected ? 'bg-(--warn)' : 'bg-(--crit)'
                                 }`} />
-                                <span className="text-sm font-medium text-white truncate">
+                                <span className="text-sm font-medium text-(--ink) truncate">
                                   {connLabel}
                                 </span>
                               </div>
@@ -740,19 +740,19 @@ export const ConnectionsPanel = () => {
                               {/* Account ID + metadata row */}
                               <div className="flex items-center gap-2 ml-4 flex-wrap">
                                 {conn.account_id && (
-                                  <span className="text-[11px] font-mono text-gray-500 bg-navy-700/40 px-1.5 py-0.5 rounded">
+                                  <span className="text-[11px] font-mono text-(--ink-soft) bg-(--ink)/8 px-1.5 py-0.5 rounded border border-(--hairline)">
                                     {conn.account_id}
                                   </span>
                                 )}
                                 {conn.connected_at && (
-                                  <span className="text-[11px] text-gray-600">
+                                  <span className="text-[11px] text-(--ink-mute)">
                                     {timeAgo(conn.connected_at)}
                                   </span>
                                 )}
                                 {hasAccounts && (
                                   <button
                                     onClick={() => toggleExpanded(conn.id)}
-                                    className="inline-flex items-center gap-0.5 text-[11px] text-cyan-500 hover:text-cyan-400 transition-colors"
+                                    className="inline-flex items-center gap-0.5 text-[11px] text-(--accent) hover:text-(--accent) transition-colors"
                                   >
                                     {conn.discovered_accounts_count} account{conn.discovered_accounts_count !== 1 ? 's' : ''}
                                     {isExpanded ? (
@@ -763,7 +763,7 @@ export const ConnectionsPanel = () => {
                                   </button>
                                 )}
                                 {conn.error_message && (
-                                  <span className="text-[11px] text-red-400 truncate max-w-[200px]">
+                                  <span className="text-[11px] text-(--crit) truncate max-w-[200px]">
                                     {conn.error_message}
                                   </span>
                                 )}
@@ -776,7 +776,7 @@ export const ConnectionsPanel = () => {
                                 <button
                                   onClick={() => handleConnect(serviceKey, conn.id)}
                                   disabled={connectingService === serviceKey}
-                                  className="p-1.5 rounded-lg text-gray-600 hover:text-gray-300 hover:bg-navy-700/50 transition-colors disabled:opacity-40"
+                                  className="p-1.5 rounded-lg text-(--ink-mute) hover:text-(--ink-soft) hover:bg-(--surface-3) transition-colors disabled:opacity-40"
                                   title="Reconnect"
                                 >
                                   {connectingService === serviceKey ? (
@@ -788,7 +788,7 @@ export const ConnectionsPanel = () => {
                                 <button
                                   onClick={() => handleDisconnect(serviceKey, conn.id, conn.label || conn.account_name)}
                                   disabled={disconnectingId === conn.id}
-                                  className="p-1.5 rounded-lg text-gray-600 hover:text-red-400 hover:bg-red-500/10 transition-colors disabled:opacity-40"
+                                  className="p-1.5 rounded-lg text-(--ink-mute) hover:text-(--crit) hover:bg-(--crit-soft) transition-colors disabled:opacity-40"
                                   title="Disconnect"
                                 >
                                   {disconnectingId === conn.id ? (
@@ -831,13 +831,13 @@ export const ConnectionsPanel = () => {
 
                             const renderAccount = (acct: typeof accounts[0], indented = false) => (
                               <div key={acct.id} className={`flex items-center gap-2 py-1.5 text-xs group ${indented ? 'ml-4' : ''}`}>
-                                <div className="w-1.5 h-1.5 rounded-full bg-green-500/60 flex-shrink-0" />
-                                <span className="text-gray-300 truncate">{acct.name || `Account ${acct.id}`}</span>
-                                <span className="text-gray-600 font-mono text-[10px] ml-auto flex-shrink-0">{formatId(acct.id)}</span>
+                                <div className="w-1.5 h-1.5 rounded-full bg-(--ok)/60 flex-shrink-0" />
+                                <span className="text-(--ink-soft) truncate">{acct.name || `Account ${acct.id}`}</span>
+                                <span className="text-(--ink-mute) font-mono text-[10px] ml-auto flex-shrink-0">{formatId(acct.id)}</span>
                                 <button
                                   onClick={() => handleDeactivateAccount(conn.service, acct.id, acct.name)}
                                   disabled={deactivatingAccountId === acct.id}
-                                  className="p-0.5 rounded text-gray-700 hover:text-red-400 hover:bg-red-500/10 transition-colors opacity-0 group-hover:opacity-100 disabled:opacity-40 flex-shrink-0"
+                                  className="p-0.5 rounded text-(--ink-mute) hover:text-(--crit) hover:bg-(--crit-soft) transition-colors opacity-0 group-hover:opacity-100 disabled:opacity-40 flex-shrink-0"
                                   title="Disconnect account"
                                 >
                                   {deactivatingAccountId === acct.id ? (
@@ -850,14 +850,14 @@ export const ConnectionsPanel = () => {
                             )
 
                             return (
-                              <div className="mt-3 ml-4 pl-3 border-l-2 border-navy-700/30 space-y-0.5">
+                              <div className="mt-3 ml-4 pl-3 border-l-2 border-(--hairline) space-y-0.5">
                                 {/* MCC groups */}
                                 {Object.entries(mccGroups).map(([mccId, group]) => (
                                   <div key={mccId}>
                                     <div className="flex items-center gap-2 py-1.5 text-xs">
-                                      <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-indigo-500/20 text-indigo-400">MCC</span>
-                                      <span className="text-gray-400 font-medium">{group.name}</span>
-                                      <span className="text-gray-600 font-mono text-[10px]">{formatId(mccId)}</span>
+                                      <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-(--accent-2-soft) text-(--accent-2)">MCC</span>
+                                      <span className="text-(--ink-mute) font-medium">{group.name}</span>
+                                      <span className="text-(--ink-mute) font-mono text-[10px]">{formatId(mccId)}</span>
                                     </div>
                                     {group.accounts.map(acct => renderAccount(acct, true))}
                                   </div>
@@ -874,17 +874,17 @@ export const ConnectionsPanel = () => {
 
                   {/* Meta Ads: Manage Pages + View Leads links */}
                   {serviceKey === 'meta_ads' && (
-                    <div className="border-t border-navy-700/20 px-5 py-2.5 flex items-center gap-4">
+                    <div className="border-t border-(--hairline) px-5 py-2.5 flex items-center gap-4">
                       <button
                         onClick={() => navigate('/saas/meta-pages')}
-                        className="flex items-center gap-1.5 text-xs text-indigo-400 hover:text-indigo-300 transition-colors"
+                        className="flex items-center gap-1.5 text-xs text-(--accent-2) hover:text-(--accent-2) transition-colors"
                       >
                         <Settings className="w-3 h-3" />
                         Manage Pages
                       </button>
                       <button
                         onClick={() => navigate('/saas/meta?tab=leads')}
-                        className="flex items-center gap-1.5 text-xs text-cyan-500 hover:text-cyan-400 transition-colors"
+                        className="flex items-center gap-1.5 text-xs text-(--accent) hover:text-(--accent) transition-colors"
                       >
                         <Users className="w-3 h-3" />
                         View Leads
@@ -894,11 +894,11 @@ export const ConnectionsPanel = () => {
 
                   {/* Add another connection */}
                   {(
-                    <div className="border-t border-navy-700/20 px-5 py-2.5">
+                    <div className="border-t border-(--hairline) px-5 py-2.5">
                       <button
                         onClick={() => handleConnect(serviceKey)}
                         disabled={connectingService === serviceKey}
-                        className="flex items-center gap-1.5 text-xs text-gray-500 hover:text-cyan-400 transition-colors disabled:opacity-40"
+                        className="flex items-center gap-1.5 text-xs text-(--ink-mute) hover:text-(--accent) transition-colors disabled:opacity-40"
                       >
                         <Plus className="w-3 h-3" />
                         Add connection
@@ -913,8 +913,8 @@ export const ConnectionsPanel = () => {
       </div>
 
       {/* Help */}
-      <div className="mt-8 px-5 py-4 rounded-xl bg-navy-800/20 border border-navy-700/20">
-        <p className="text-xs text-gray-500 leading-relaxed">
+      <div className="mt-8 px-5 py-4 rounded-xl bg-(--surface-2) border border-(--hairline)">
+        <p className="text-xs text-(--ink-mute) leading-relaxed">
           Connect multiple accounts per service. Meta Ads, Salesforce, and Google Ads use OAuth
           with auto-refreshing tokens. Meta Ads also supports System User tokens for advanced setups.
           Each connection can be reconnected or removed independently.
@@ -924,58 +924,58 @@ export const ConnectionsPanel = () => {
       {/* CTM Credentials Modal */}
       {showCTMModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-          <div className="w-full max-w-md mx-4 p-6 rounded-2xl bg-navy-800 border border-navy-700/50 shadow-2xl">
+          <div className="w-full max-w-md mx-4 p-6 rounded-2xl bg-(--surface-2) border border-(--hairline) shadow-2xl">
             <div className="flex items-center gap-3 mb-5">
-              <div className="p-2.5 rounded-xl bg-emerald-500/10">
-                <Phone className="w-5 h-5 text-emerald-400" />
+              <div className="p-2.5 rounded-xl bg-(--ok-soft)">
+                <Phone className="w-5 h-5 text-(--ok)" />
               </div>
               <div>
-                <h3 className="text-base font-semibold text-white">
+                <h3 className="text-base font-semibold text-(--ink)">
                   {ctmReconnectId ? 'Reconnect' : 'Connect'} CTM
                 </h3>
-                <p className="text-xs text-gray-500">Enter your API credentials</p>
+                <p className="text-xs text-(--ink-mute)">Enter your API credentials</p>
               </div>
             </div>
 
             {/* Collapsible Instructions */}
-            <div className="mb-5 rounded-xl border border-navy-600/40 overflow-hidden">
+            <div className="mb-5 rounded-xl border border-(--hairline) overflow-hidden">
               <button
                 onClick={() => setShowCTMInstructions(!showCTMInstructions)}
-                className="w-full flex items-center justify-between p-3.5 bg-navy-800/70 hover:bg-navy-700/50 transition-colors"
+                className="w-full flex items-center justify-between p-3.5 bg-(--surface-2) hover:bg-(--surface-3) transition-colors"
               >
                 <div className="flex items-center gap-2.5">
-                  <HelpCircle className="w-4 h-4 text-emerald-500" />
-                  <span className="text-sm font-medium text-gray-300">How to get your API credentials</span>
+                  <HelpCircle className="w-4 h-4 text-(--ok)" />
+                  <span className="text-sm font-medium text-(--ink-soft)">How to get your API credentials</span>
                 </div>
-                <ChevronDown className={`w-4 h-4 text-gray-500 transition-transform ${showCTMInstructions ? 'rotate-180' : ''}`} />
+                <ChevronDown className={`w-4 h-4 text-(--ink-mute) transition-transform ${showCTMInstructions ? 'rotate-180' : ''}`} />
               </button>
 
               {showCTMInstructions && (
-                <div className="p-4 bg-navy-900/30 space-y-4">
+                <div className="p-4 bg-(--surface) space-y-4">
                   <a
                     href="https://app.calltrackingmetrics.com/accounts/edit#api"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex items-center gap-2 px-4 py-2.5 bg-emerald-500/10 hover:bg-emerald-500/15 rounded-lg border border-emerald-500/20 transition-colors text-sm"
+                    className="flex items-center gap-2 px-4 py-2.5 bg-(--ok-soft) hover:bg-(--ok-soft) rounded-lg border border-(--ok-line) transition-colors text-sm"
                   >
-                    <ExternalLink className="w-4 h-4 text-emerald-400" />
-                    <span className="text-emerald-300 font-medium">Open CTM API Settings</span>
+                    <ExternalLink className="w-4 h-4 text-(--ok)" />
+                    <span className="text-(--ok) font-medium">Open CTM API Settings</span>
                   </a>
 
                   <div className="space-y-1.5">
-                    <p className="text-[10px] uppercase tracking-wider text-emerald-400/70 font-semibold">Step 1 &mdash; Access API Settings</p>
+                    <p className="text-[10px] uppercase tracking-wider text-(--ok)/70 font-semibold">Step 1 &mdash; Access API Settings</p>
                     <div className="space-y-2.5">
                       {[
-                        { step: 1, title: 'Log in to CallTrackingMetrics', desc: <>Go to <span className="text-white">app.calltrackingmetrics.com</span> and sign in with your admin account</> },
-                        { step: 2, title: 'Open Account Settings', desc: <>Click your account name (top-right) &rarr; <span className="text-white">Settings</span> &rarr; <span className="text-emerald-400">API Integration</span></> },
+                        { step: 1, title: 'Log in to CallTrackingMetrics', desc: <>Go to <span className="text-(--ink)">app.calltrackingmetrics.com</span> and sign in with your admin account</> },
+                        { step: 2, title: 'Open Account Settings', desc: <>Click your account name (top-right) &rarr; <span className="text-(--ink)">Settings</span> &rarr; <span className="text-(--ok)">API Integration</span></> },
                       ].map(({ step, title, desc }) => (
                         <div key={step} className="flex gap-2.5">
-                          <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
-                            <span className="text-[10px] font-bold text-gray-400">{step}</span>
+                          <div className="flex-shrink-0 w-6 h-6 rounded-full bg-(--surface-3) flex items-center justify-center">
+                            <span className="text-[10px] font-bold text-(--ink-mute)">{step}</span>
                           </div>
                           <div className="flex-1 pt-0.5">
-                            <p className="text-xs text-white font-medium">{title}</p>
-                            <p className="text-xs text-gray-500 mt-0.5">{desc}</p>
+                            <p className="text-xs text-(--ink) font-medium">{title}</p>
+                            <p className="text-xs text-(--ink-mute) mt-0.5">{desc}</p>
                           </div>
                         </div>
                       ))}
@@ -983,28 +983,28 @@ export const ConnectionsPanel = () => {
                   </div>
 
                   <div className="space-y-1.5">
-                    <p className="text-[10px] uppercase tracking-wider text-emerald-400/70 font-semibold">Step 2 &mdash; Get Your Credentials</p>
+                    <p className="text-[10px] uppercase tracking-wider text-(--ok)/70 font-semibold">Step 2 &mdash; Get Your Credentials</p>
                     <div className="space-y-2.5">
                       {[
-                        { step: 3, title: 'Find or generate API key & secret', desc: <>Your <span className="text-white">Access Key</span> and <span className="text-white">Secret Key</span> are shown on the API Integration page. If you don't see them, click <span className="text-emerald-400">Generate New API Key</span>.</> },
+                        { step: 3, title: 'Find or generate API key & secret', desc: <>Your <span className="text-(--ink)">Access Key</span> and <span className="text-(--ink)">Secret Key</span> are shown on the API Integration page. If you don't see them, click <span className="text-(--ok)">Generate New API Key</span>.</> },
                         { step: 4, title: 'Copy your Account ID (optional)', desc: <>Your Account ID is shown at the top of the settings page. We'll auto-detect it if you leave it blank.</> },
-                        { step: 5, title: 'Paste credentials below', desc: <>Copy the <span className="text-white">Access Key</span> into the API Key field and the <span className="text-white">Secret Key</span> into the API Secret field below.</> },
+                        { step: 5, title: 'Paste credentials below', desc: <>Copy the <span className="text-(--ink)">Access Key</span> into the API Key field and the <span className="text-(--ink)">Secret Key</span> into the API Secret field below.</> },
                       ].map(({ step, title, desc }) => (
                         <div key={step} className="flex gap-2.5">
-                          <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
-                            <span className="text-[10px] font-bold text-gray-400">{step}</span>
+                          <div className="flex-shrink-0 w-6 h-6 rounded-full bg-(--surface-3) flex items-center justify-center">
+                            <span className="text-[10px] font-bold text-(--ink-mute)">{step}</span>
                           </div>
                           <div className="flex-1 pt-0.5">
-                            <p className="text-xs text-white font-medium">{title}</p>
-                            <p className="text-xs text-gray-500 mt-0.5">{desc}</p>
+                            <p className="text-xs text-(--ink) font-medium">{title}</p>
+                            <p className="text-xs text-(--ink-mute) mt-0.5">{desc}</p>
                           </div>
                         </div>
                       ))}
                     </div>
                   </div>
 
-                  <div className="p-2.5 bg-amber-500/5 rounded-lg border border-amber-500/20">
-                    <p className="text-[11px] text-amber-400/80">
+                  <div className="p-2.5 bg-(--warn-soft) rounded-lg border border-(--warn-line)">
+                    <p className="text-[11px] text-(--warn)/80">
                       <span className="font-medium">Important:</span> You need an admin-level CTM account to access API settings. If you don't see the API tab, contact your CTM account administrator.
                     </p>
                   </div>
@@ -1014,42 +1014,42 @@ export const ConnectionsPanel = () => {
 
             <div className="space-y-3">
               <div>
-                <label className="block text-xs font-medium text-gray-400 mb-1.5">API Key</label>
+                <label className="block text-xs font-medium text-(--ink-mute) mb-1.5">API Key</label>
                 <input
                   type="text"
                   value={ctmApiKey}
                   onChange={e => setCtmApiKey(e.target.value)}
                   placeholder="Your CTM API key"
-                  className="w-full px-3 py-2.5 bg-navy-900/50 border border-navy-600/50 rounded-lg text-sm text-white placeholder-gray-600 focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/20 transition-colors"
+                  className="w-full px-3 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-sm text-(--ink) placeholder:text-(--ink-mute) focus:border-(--accent) focus:ring-1 focus:ring-(--accent-line) transition-colors"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-gray-400 mb-1.5">API Secret</label>
+                <label className="block text-xs font-medium text-(--ink-mute) mb-1.5">API Secret</label>
                 <input
                   type="password"
                   value={ctmApiSecret}
                   onChange={e => setCtmApiSecret(e.target.value)}
                   placeholder="Your CTM API secret"
-                  className="w-full px-3 py-2.5 bg-navy-900/50 border border-navy-600/50 rounded-lg text-sm text-white placeholder-gray-600 focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/20 transition-colors"
+                  className="w-full px-3 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-sm text-(--ink) placeholder:text-(--ink-mute) focus:border-(--accent) focus:ring-1 focus:ring-(--accent-line) transition-colors"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-gray-400 mb-1.5">
-                  Account ID <span className="text-gray-600">(optional — auto-detected if blank)</span>
+                <label className="block text-xs font-medium text-(--ink-mute) mb-1.5">
+                  Account ID <span className="text-(--ink-mute)">(optional — auto-detected if blank)</span>
                 </label>
                 <input
                   type="text"
                   value={ctmAccountId}
                   onChange={e => setCtmAccountId(e.target.value)}
                   placeholder="e.g. 12345"
-                  className="w-full px-3 py-2.5 bg-navy-900/50 border border-navy-600/50 rounded-lg text-sm text-white placeholder-gray-600 focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/20 transition-colors"
+                  className="w-full px-3 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-sm text-(--ink) placeholder:text-(--ink-mute) focus:border-(--accent) focus:ring-1 focus:ring-(--accent-line) transition-colors"
                 />
               </div>
             </div>
 
             <div className="flex gap-2.5 mt-5">
               <button
-                className="flex-1 px-4 py-2.5 text-sm text-gray-400 hover:text-white rounded-lg hover:bg-navy-700/50 transition-colors"
+                className="flex-1 px-4 py-2.5 text-sm text-(--ink-mute) hover:text-(--ink) rounded-lg hover:bg-(--surface-3) transition-colors"
                 onClick={() => {
                   setShowCTMModal(false)
                   setCtmApiKey('')
@@ -1078,17 +1078,17 @@ export const ConnectionsPanel = () => {
       {/* Meta Ads Connection Modal */}
       {showMetaModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 rounded-2xl bg-navy-800 border border-navy-700/50 shadow-2xl">
+          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 rounded-2xl bg-(--surface-2) border border-(--hairline) shadow-2xl">
             {/* Header */}
             <div className="flex items-center gap-3 mb-6">
-              <div className="p-2.5 rounded-xl bg-indigo-500/10">
-                <LineChart className="w-6 h-6 text-indigo-400" />
+              <div className="p-2.5 rounded-xl bg-(--accent-2-soft)">
+                <LineChart className="w-6 h-6 text-(--accent-2)" />
               </div>
               <div>
-                <h3 className="text-base font-semibold text-white">
+                <h3 className="text-base font-semibold text-(--ink)">
                   {metaReconnectId ? 'Reconnect' : 'Connect'} Meta Ads
                 </h3>
-                <p className="text-xs text-gray-500">Choose how to connect your Meta ad accounts</p>
+                <p className="text-xs text-(--ink-mute)">Choose how to connect your Meta ad accounts</p>
               </div>
             </div>
 
@@ -1099,34 +1099,34 @@ export const ConnectionsPanel = () => {
                 onClick={() => { setMetaConnectionMethod('oauth'); setShowMetaInstructions(false) }}
                 className={`w-full text-left p-4 rounded-xl border-2 transition-all ${
                   metaConnectionMethod === 'oauth'
-                    ? 'border-indigo-500/60 bg-indigo-500/5'
-                    : 'border-navy-600/40 bg-navy-900/20 hover:border-navy-500/40'
+                    ? 'border-(--accent-2-line) bg-(--accent-2-soft)'
+                    : 'border-(--hairline) bg-(--surface) hover:border-(--hairline-2)'
                 }`}
               >
                 <div className="flex items-start gap-3">
                   <div className={`mt-0.5 w-4 h-4 rounded-full border-2 flex items-center justify-center flex-shrink-0 ${
-                    metaConnectionMethod === 'oauth' ? 'border-indigo-400' : 'border-gray-600'
+                    metaConnectionMethod === 'oauth' ? 'border-(--accent-2)' : 'border-(--hairline-2)'
                   }`}>
                     {metaConnectionMethod === 'oauth' && (
-                      <div className="w-2 h-2 rounded-full bg-indigo-400" />
+                      <div className="w-2 h-2 rounded-full bg-(--accent-2)" />
                     )}
                   </div>
                   <div className="flex-1">
                     <div className="flex items-center gap-2">
-                      <span className="text-sm font-medium text-white">Sign in with Meta</span>
-                      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">Recommended</span>
+                      <span className="text-sm font-medium text-(--ink)">Sign in with Meta</span>
+                      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-(--accent-2-soft) text-(--accent-2) border border-(--accent-2-line)">Recommended</span>
                     </div>
-                    <p className="text-xs text-gray-500 mt-1">
+                    <p className="text-xs text-(--ink-mute) mt-1">
                       Authorize with your Meta account in one click. We'll automatically detect your ad accounts and keep the connection active. No manual setup required.
                     </p>
                     <div className="flex items-center gap-3 mt-2">
-                      <span className="inline-flex items-center gap-1 text-[10px] text-green-400/80">
+                      <span className="inline-flex items-center gap-1 text-[10px] text-(--ok)/80">
                         <CheckCircle2 className="w-3 h-3" /> Instant setup
                       </span>
-                      <span className="inline-flex items-center gap-1 text-[10px] text-green-400/80">
+                      <span className="inline-flex items-center gap-1 text-[10px] text-(--ok)/80">
                         <CheckCircle2 className="w-3 h-3" /> Auto-refreshing
                       </span>
-                      <span className="inline-flex items-center gap-1 text-[10px] text-green-400/80">
+                      <span className="inline-flex items-center gap-1 text-[10px] text-(--ok)/80">
                         <CheckCircle2 className="w-3 h-3" /> Self-service
                       </span>
                     </div>
@@ -1139,31 +1139,31 @@ export const ConnectionsPanel = () => {
                 onClick={() => setMetaConnectionMethod('token')}
                 className={`w-full text-left p-4 rounded-xl border-2 transition-all ${
                   metaConnectionMethod === 'token'
-                    ? 'border-indigo-500/60 bg-indigo-500/5'
-                    : 'border-navy-600/40 bg-navy-900/20 hover:border-navy-500/40'
+                    ? 'border-(--accent-2-line) bg-(--accent-2-soft)'
+                    : 'border-(--hairline) bg-(--surface) hover:border-(--hairline-2)'
                 }`}
               >
                 <div className="flex items-start gap-3">
                   <div className={`mt-0.5 w-4 h-4 rounded-full border-2 flex items-center justify-center flex-shrink-0 ${
-                    metaConnectionMethod === 'token' ? 'border-indigo-400' : 'border-gray-600'
+                    metaConnectionMethod === 'token' ? 'border-(--accent-2)' : 'border-(--hairline-2)'
                   }`}>
                     {metaConnectionMethod === 'token' && (
-                      <div className="w-2 h-2 rounded-full bg-indigo-400" />
+                      <div className="w-2 h-2 rounded-full bg-(--accent-2)" />
                     )}
                   </div>
                   <div className="flex-1">
                     <div className="flex items-center gap-2">
-                      <span className="text-sm font-medium text-white">System User Token</span>
-                      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-navy-600/50 text-gray-400 border border-navy-500/30">Advanced</span>
+                      <span className="text-sm font-medium text-(--ink)">System User Token</span>
+                      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-(--surface-3) text-(--ink-mute) border border-(--hairline)">Advanced</span>
                     </div>
-                    <p className="text-xs text-gray-500 mt-1">
+                    <p className="text-xs text-(--ink-mute) mt-1">
                       For organizations that need server-to-server access independent of any individual user account. Requires creating a Meta App, a System User in Business Manager, assigning ad accounts, and generating a permanent token manually.
                     </p>
                     <div className="flex items-center gap-3 mt-2">
-                      <span className="inline-flex items-center gap-1 text-[10px] text-gray-500">
+                      <span className="inline-flex items-center gap-1 text-[10px] text-(--ink-mute)">
                         <Shield className="w-3 h-3" /> Non-expiring token
                       </span>
-                      <span className="inline-flex items-center gap-1 text-[10px] text-gray-500">
+                      <span className="inline-flex items-center gap-1 text-[10px] text-(--ink-mute)">
                         <Users className="w-3 h-3" /> Not tied to a user
                       </span>
                     </div>
@@ -1175,8 +1175,8 @@ export const ConnectionsPanel = () => {
             {/* OAuth Flow Content */}
             {metaConnectionMethod === 'oauth' && (
               <div className="space-y-4">
-                <div className="p-3.5 bg-navy-900/30 rounded-xl border border-navy-600/30">
-                  <p className="text-xs text-gray-400 leading-relaxed">
+                <div className="p-3.5 bg-(--surface) rounded-xl border border-(--hairline)">
+                  <p className="text-xs text-(--ink-mute) leading-relaxed">
                     You'll be redirected to Meta to sign in and grant ClarionLabs access to your ad accounts.
                     After authorizing, you'll select which accounts to sync. Your connection stays active automatically &mdash;
                     no token management needed.
@@ -1184,15 +1184,15 @@ export const ConnectionsPanel = () => {
                 </div>
 
                 {error && (
-                  <div className="flex items-start gap-2 p-3 rounded-lg bg-red-500/5 border border-red-500/20">
-                    <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0" />
-                    <p className="text-xs text-red-400">{error}</p>
+                  <div className="flex items-start gap-2 p-3 rounded-lg bg-(--crit-soft) border border-(--crit-line)">
+                    <AlertCircle className="w-4 h-4 text-(--crit) flex-shrink-0" />
+                    <p className="text-xs text-(--crit)">{error}</p>
                   </div>
                 )}
 
                 <div className="flex gap-2.5">
                   <button
-                    className="flex-1 px-4 py-2.5 text-sm text-gray-400 hover:text-white rounded-lg hover:bg-navy-700/50 transition-colors"
+                    className="flex-1 px-4 py-2.5 text-sm text-(--ink-mute) hover:text-(--ink) rounded-lg hover:bg-(--surface-3) transition-colors"
                     onClick={() => {
                       setShowMetaModal(false)
                       setMetaReconnectId(null)
@@ -1219,14 +1219,14 @@ export const ConnectionsPanel = () => {
             {metaConnectionMethod === 'token' && (
               <div className="space-y-4">
                 {/* Support recommendation */}
-                <div className="p-3.5 bg-indigo-500/5 rounded-xl border border-indigo-500/20">
+                <div className="p-3.5 bg-(--accent-2-soft) rounded-xl border border-(--accent-2-line)">
                   <div className="flex items-start gap-2.5">
-                    <HelpCircle className="w-4 h-4 text-indigo-400 flex-shrink-0 mt-0.5" />
+                    <HelpCircle className="w-4 h-4 text-(--accent-2) flex-shrink-0 mt-0.5" />
                     <div>
-                      <p className="text-xs text-indigo-300 font-medium">Need help with this setup?</p>
-                      <p className="text-xs text-gray-400 mt-1 leading-relaxed">
+                      <p className="text-xs text-(--accent-2) font-medium">Need help with this setup?</p>
+                      <p className="text-xs text-(--ink-mute) mt-1 leading-relaxed">
                         The System User setup involves multiple steps in Meta Business Manager. We highly recommend reaching out to{' '}
-                        <a href="mailto:support@clearpathtx.com" className="text-indigo-400 hover:text-indigo-300 underline underline-offset-2">
+                        <a href="mailto:support@clearpathtx.com" className="text-(--accent-2) hover:text-(--accent-2) underline underline-offset-2">
                           support@clearpathtx.com
                         </a>{' '}
                         to schedule an onboarding meeting where we'll walk you through each step.
@@ -1236,60 +1236,60 @@ export const ConnectionsPanel = () => {
                 </div>
 
                 {/* Why use System User */}
-                <div className="p-3.5 bg-navy-900/30 rounded-xl border border-navy-600/30">
-                  <p className="text-[10px] uppercase tracking-wider text-cyan-400/70 font-semibold mb-2">Why choose a System User?</p>
+                <div className="p-3.5 bg-(--surface) rounded-xl border border-(--hairline)">
+                  <p className="text-[10px] uppercase tracking-wider text-(--accent)/70 font-semibold mb-2">Why choose a System User?</p>
                   <ul className="space-y-1.5">
-                    <li className="text-xs text-gray-400 flex items-start gap-2">
-                      <span className="text-gray-600 mt-0.5">&#8226;</span>
+                    <li className="text-xs text-(--ink-mute) flex items-start gap-2">
+                      <span className="text-(--ink-mute) mt-0.5">&#8226;</span>
                       Token is not tied to any individual's Meta account &mdash; no disruption if someone leaves the organization
                     </li>
-                    <li className="text-xs text-gray-400 flex items-start gap-2">
-                      <span className="text-gray-600 mt-0.5">&#8226;</span>
+                    <li className="text-xs text-(--ink-mute) flex items-start gap-2">
+                      <span className="text-(--ink-mute) mt-0.5">&#8226;</span>
                       Non-expiring token eliminates any need for periodic re-authorization
                     </li>
-                    <li className="text-xs text-gray-400 flex items-start gap-2">
-                      <span className="text-gray-600 mt-0.5">&#8226;</span>
+                    <li className="text-xs text-(--ink-mute) flex items-start gap-2">
+                      <span className="text-(--ink-mute) mt-0.5">&#8226;</span>
                       Granular control over exactly which ad accounts and permissions are assigned
                     </li>
-                    <li className="text-xs text-gray-400 flex items-start gap-2">
-                      <span className="text-gray-600 mt-0.5">&#8226;</span>
+                    <li className="text-xs text-(--ink-mute) flex items-start gap-2">
+                      <span className="text-(--ink-mute) mt-0.5">&#8226;</span>
                       Preferred for organizations with strict security policies around service accounts
                     </li>
                   </ul>
                 </div>
 
                 {/* Collapsible Instructions */}
-                <div className="rounded-xl border border-navy-600/40 overflow-hidden">
+                <div className="rounded-xl border border-(--hairline) overflow-hidden">
                   <button
                     onClick={() => setShowMetaInstructions(!showMetaInstructions)}
-                    className="w-full flex items-center justify-between p-3.5 bg-navy-800/70 hover:bg-navy-700/50 transition-colors"
+                    className="w-full flex items-center justify-between p-3.5 bg-(--surface-2) hover:bg-(--surface-3) transition-colors"
                   >
                     <div className="flex items-center gap-2.5">
-                      <HelpCircle className="w-4 h-4 text-cyan-500" />
-                      <span className="text-sm font-medium text-gray-300">Step-by-step setup guide</span>
+                      <HelpCircle className="w-4 h-4 text-(--accent)" />
+                      <span className="text-sm font-medium text-(--ink-soft)">Step-by-step setup guide</span>
                     </div>
-                    <ChevronDown className={`w-4 h-4 text-gray-500 transition-transform ${showMetaInstructions ? 'rotate-180' : ''}`} />
+                    <ChevronDown className={`w-4 h-4 text-(--ink-mute) transition-transform ${showMetaInstructions ? 'rotate-180' : ''}`} />
                   </button>
 
                   {showMetaInstructions && (
-                    <div className="p-4 bg-navy-900/30 space-y-4">
+                    <div className="p-4 bg-(--surface) space-y-4">
                       {/* Prerequisite: Create a Meta App */}
                       <div className="space-y-1.5">
-                        <p className="text-[10px] uppercase tracking-wider text-cyan-400/70 font-semibold">Prerequisite &mdash; Create a Meta App</p>
+                        <p className="text-[10px] uppercase tracking-wider text-(--accent)/70 font-semibold">Prerequisite &mdash; Create a Meta App</p>
                         <div className="space-y-2.5">
                           {[
-                            { step: 1, icon: <ExternalLink className="w-3.5 h-3.5 text-gray-500" />, title: 'Create a Meta App', desc: <>Go to <a href="https://developers.facebook.com/apps/" target="_blank" rel="noopener noreferrer" className="text-cyan-400 hover:text-cyan-300 underline underline-offset-2">developers.facebook.com/apps</a>, click <span className="text-cyan-400">Create App</span>, and select all <span className="text-white">Marketing API</span> use cases during setup.</> },
-                            { step: 2, icon: <Settings className="w-3.5 h-3.5 text-gray-500" />, title: 'Complete all required actions', desc: <>After the app is created, go to the app <span className="text-white">Homepage</span>. Complete all required actions listed there before proceeding.</> },
-                            { step: 3, icon: <ExternalLink className="w-3.5 h-3.5 text-gray-500" />, title: 'Add a Privacy Policy URL', desc: <>Go to <span className="text-white">Settings &rarr; Basic</span>. Add your website's privacy policy URL in the <span className="text-white">Privacy Policy URL</span> field. This is required before publishing.</> },
-                            { step: 4, icon: <CheckCircle2 className="w-3.5 h-3.5 text-gray-500" />, title: 'Publish the app', desc: <>Once all required actions are complete and the privacy policy is set, publish the app to make it <span className="text-green-400 font-medium">Live</span>.</> },
+                            { step: 1, icon: <ExternalLink className="w-3.5 h-3.5 text-(--ink-mute)" />, title: 'Create a Meta App', desc: <>Go to <a href="https://developers.facebook.com/apps/" target="_blank" rel="noopener noreferrer" className="text-(--accent) hover:text-(--accent) underline underline-offset-2">developers.facebook.com/apps</a>, click <span className="text-(--accent)">Create App</span>, and select all <span className="text-(--ink)">Marketing API</span> use cases during setup.</> },
+                            { step: 2, icon: <Settings className="w-3.5 h-3.5 text-(--ink-mute)" />, title: 'Complete all required actions', desc: <>After the app is created, go to the app <span className="text-(--ink)">Homepage</span>. Complete all required actions listed there before proceeding.</> },
+                            { step: 3, icon: <ExternalLink className="w-3.5 h-3.5 text-(--ink-mute)" />, title: 'Add a Privacy Policy URL', desc: <>Go to <span className="text-(--ink)">Settings &rarr; Basic</span>. Add your website's privacy policy URL in the <span className="text-(--ink)">Privacy Policy URL</span> field. This is required before publishing.</> },
+                            { step: 4, icon: <CheckCircle2 className="w-3.5 h-3.5 text-(--ink-mute)" />, title: 'Publish the app', desc: <>Once all required actions are complete and the privacy policy is set, publish the app to make it <span className="text-(--ok) font-medium">Live</span>.</> },
                           ].map(({ step, icon, title, desc }) => (
                             <div key={step} className="flex gap-2.5">
-                              <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
-                                <span className="text-[10px] font-bold text-gray-400">{step}</span>
+                              <div className="flex-shrink-0 w-6 h-6 rounded-full bg-(--surface-3) flex items-center justify-center">
+                                <span className="text-[10px] font-bold text-(--ink-mute)">{step}</span>
                               </div>
                               <div className="flex-1 pt-0.5">
-                                <div className="flex items-center gap-1.5">{icon}<p className="text-xs text-white font-medium">{title}</p></div>
-                                <p className="text-xs text-gray-500 mt-0.5">{desc}</p>
+                                <div className="flex items-center gap-1.5">{icon}<p className="text-xs text-(--ink) font-medium">{title}</p></div>
+                                <p className="text-xs text-(--ink-mute) mt-0.5">{desc}</p>
                               </div>
                             </div>
                           ))}
@@ -1298,29 +1298,29 @@ export const ConnectionsPanel = () => {
 
                       {/* Section 1: Create System User */}
                       <div className="space-y-1.5">
-                        <p className="text-[10px] uppercase tracking-wider text-cyan-400/70 font-semibold">Step 1 &mdash; Create a System User</p>
+                        <p className="text-[10px] uppercase tracking-wider text-(--accent)/70 font-semibold">Step 1 &mdash; Create a System User</p>
                         <a
                           href="https://business.facebook.com/settings/system-users"
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="flex items-center gap-2 px-4 py-2.5 bg-indigo-500/10 hover:bg-indigo-500/15 rounded-lg border border-indigo-500/20 transition-colors text-sm"
+                          className="flex items-center gap-2 px-4 py-2.5 bg-(--accent-2-soft) hover:bg-(--accent-2-soft) rounded-lg border border-(--accent-2-line) transition-colors text-sm"
                         >
-                          <ExternalLink className="w-4 h-4 text-indigo-400" />
-                          <span className="text-indigo-300 font-medium">Open Meta Business Settings &rarr; System Users</span>
+                          <ExternalLink className="w-4 h-4 text-(--accent-2)" />
+                          <span className="text-(--accent-2) font-medium">Open Meta Business Settings &rarr; System Users</span>
                         </a>
                         <div className="space-y-2.5 mt-2">
                           {[
-                            { step: 5, icon: <Settings className="w-3.5 h-3.5 text-gray-500" />, title: 'Go to Business Settings', desc: <>In Meta Business Suite, click <span className="text-white">Settings</span> (gear icon) &rarr; <span className="text-white">Business Settings</span></> },
-                            { step: 6, icon: <Users className="w-3.5 h-3.5 text-gray-500" />, title: 'Open System Users', desc: <>In the left sidebar under <span className="text-white">Users</span>, click <span className="text-cyan-400">System Users</span></> },
-                            { step: 7, icon: <Key className="w-3.5 h-3.5 text-gray-500" />, title: 'Create a new System User', desc: <>Click <span className="text-cyan-400">Add</span>. Name it <span className="text-white">"ClarionLabs"</span> and set the role to <span className="text-white">Admin</span>. Click <span className="text-cyan-400">Create System User</span>.</> },
+                            { step: 5, icon: <Settings className="w-3.5 h-3.5 text-(--ink-mute)" />, title: 'Go to Business Settings', desc: <>In Meta Business Suite, click <span className="text-(--ink)">Settings</span> (gear icon) &rarr; <span className="text-(--ink)">Business Settings</span></> },
+                            { step: 6, icon: <Users className="w-3.5 h-3.5 text-(--ink-mute)" />, title: 'Open System Users', desc: <>In the left sidebar under <span className="text-(--ink)">Users</span>, click <span className="text-(--accent)">System Users</span></> },
+                            { step: 7, icon: <Key className="w-3.5 h-3.5 text-(--ink-mute)" />, title: 'Create a new System User', desc: <>Click <span className="text-(--accent)">Add</span>. Name it <span className="text-(--ink)">"ClarionLabs"</span> and set the role to <span className="text-(--ink)">Admin</span>. Click <span className="text-(--accent)">Create System User</span>.</> },
                           ].map(({ step, icon, title, desc }) => (
                             <div key={step} className="flex gap-2.5">
-                              <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
-                                <span className="text-[10px] font-bold text-gray-400">{step}</span>
+                              <div className="flex-shrink-0 w-6 h-6 rounded-full bg-(--surface-3) flex items-center justify-center">
+                                <span className="text-[10px] font-bold text-(--ink-mute)">{step}</span>
                               </div>
                               <div className="flex-1 pt-0.5">
-                                <div className="flex items-center gap-1.5">{icon}<p className="text-xs text-white font-medium">{title}</p></div>
-                                <p className="text-xs text-gray-500 mt-0.5">{desc}</p>
+                                <div className="flex items-center gap-1.5">{icon}<p className="text-xs text-(--ink) font-medium">{title}</p></div>
+                                <p className="text-xs text-(--ink-mute) mt-0.5">{desc}</p>
                               </div>
                             </div>
                           ))}
@@ -1329,20 +1329,20 @@ export const ConnectionsPanel = () => {
 
                       {/* Section 2: Assign Ad Accounts */}
                       <div className="space-y-1.5">
-                        <p className="text-[10px] uppercase tracking-wider text-cyan-400/70 font-semibold">Step 2 &mdash; Assign Ad Accounts & Request Access</p>
+                        <p className="text-[10px] uppercase tracking-wider text-(--accent)/70 font-semibold">Step 2 &mdash; Assign Ad Accounts & Request Access</p>
                         <div className="space-y-2.5">
                           {[
-                            { step: 8, icon: <Shield className="w-3.5 h-3.5 text-gray-500" />, title: 'Add Assets to System User', desc: <>Click the <span className="text-cyan-400">Add Assets</span> button on your new System User.</> },
-                            { step: 9, icon: <Users className="w-3.5 h-3.5 text-gray-500" />, title: 'Select all Ad Accounts', desc: <>Choose <span className="text-white">Ad Accounts</span> from the asset type list. Select <span className="text-white">every ad account</span> you want to track, then toggle on <span className="text-white">Full Control</span> for each.</> },
-                            { step: 10, icon: <CheckCircle2 className="w-3.5 h-3.5 text-gray-500" />, title: 'Save & request approval', desc: <>Click <span className="text-cyan-400">Save Changes</span>. If your Business Manager requires approval, another admin will need to accept the System User's access request.</> },
+                            { step: 8, icon: <Shield className="w-3.5 h-3.5 text-(--ink-mute)" />, title: 'Add Assets to System User', desc: <>Click the <span className="text-(--accent)">Add Assets</span> button on your new System User.</> },
+                            { step: 9, icon: <Users className="w-3.5 h-3.5 text-(--ink-mute)" />, title: 'Select all Ad Accounts', desc: <>Choose <span className="text-(--ink)">Ad Accounts</span> from the asset type list. Select <span className="text-(--ink)">every ad account</span> you want to track, then toggle on <span className="text-(--ink)">Full Control</span> for each.</> },
+                            { step: 10, icon: <CheckCircle2 className="w-3.5 h-3.5 text-(--ink-mute)" />, title: 'Save & request approval', desc: <>Click <span className="text-(--accent)">Save Changes</span>. If your Business Manager requires approval, another admin will need to accept the System User's access request.</> },
                           ].map(({ step, icon, title, desc }) => (
                             <div key={step} className="flex gap-2.5">
-                              <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
-                                <span className="text-[10px] font-bold text-gray-400">{step}</span>
+                              <div className="flex-shrink-0 w-6 h-6 rounded-full bg-(--surface-3) flex items-center justify-center">
+                                <span className="text-[10px] font-bold text-(--ink-mute)">{step}</span>
                               </div>
                               <div className="flex-1 pt-0.5">
-                                <div className="flex items-center gap-1.5">{icon}<p className="text-xs text-white font-medium">{title}</p></div>
-                                <p className="text-xs text-gray-500 mt-0.5">{desc}</p>
+                                <div className="flex items-center gap-1.5">{icon}<p className="text-xs text-(--ink) font-medium">{title}</p></div>
+                                <p className="text-xs text-(--ink-mute) mt-0.5">{desc}</p>
                               </div>
                             </div>
                           ))}
@@ -1351,58 +1351,58 @@ export const ConnectionsPanel = () => {
 
                       {/* Section 3: Generate Token */}
                       <div className="space-y-1.5">
-                        <p className="text-[10px] uppercase tracking-wider text-cyan-400/70 font-semibold">Step 3 &mdash; Generate a Permanent Token</p>
+                        <p className="text-[10px] uppercase tracking-wider text-(--accent)/70 font-semibold">Step 3 &mdash; Generate a Permanent Token</p>
                         <div className="space-y-2.5">
                           {[
-                            { step: 11, icon: <Key className="w-3.5 h-3.5 text-gray-500" />, title: 'Generate token', desc: <>Click <span className="text-cyan-400">Generate New Token</span> on the System User page. Select the app you created in the prerequisite step from the dropdown.</> },
-                            { step: 12, icon: <Shield className="w-3.5 h-3.5 text-gray-500" />, title: 'Select permissions', desc: <>Check these permissions: <span className="text-white">ads_read</span>, <span className="text-white">ads_management</span>, <span className="text-white">business_management</span>, and <span className="text-white">read_insights</span>.</> },
+                            { step: 11, icon: <Key className="w-3.5 h-3.5 text-(--ink-mute)" />, title: 'Generate token', desc: <>Click <span className="text-(--accent)">Generate New Token</span> on the System User page. Select the app you created in the prerequisite step from the dropdown.</> },
+                            { step: 12, icon: <Shield className="w-3.5 h-3.5 text-(--ink-mute)" />, title: 'Select permissions', desc: <>Check these permissions: <span className="text-(--ink)">ads_read</span>, <span className="text-(--ink)">ads_management</span>, <span className="text-(--ink)">business_management</span>, and <span className="text-(--ink)">read_insights</span>.</> },
                           ].map(({ step, icon, title, desc }) => (
                             <div key={step} className="flex gap-2.5">
-                              <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
-                                <span className="text-[10px] font-bold text-gray-400">{step}</span>
+                              <div className="flex-shrink-0 w-6 h-6 rounded-full bg-(--surface-3) flex items-center justify-center">
+                                <span className="text-[10px] font-bold text-(--ink-mute)">{step}</span>
                               </div>
                               <div className="flex-1 pt-0.5">
-                                <div className="flex items-center gap-1.5">{icon}<p className="text-xs text-white font-medium">{title}</p></div>
-                                <p className="text-xs text-gray-500 mt-0.5">{desc}</p>
+                                <div className="flex items-center gap-1.5">{icon}<p className="text-xs text-(--ink) font-medium">{title}</p></div>
+                                <p className="text-xs text-(--ink-mute) mt-0.5">{desc}</p>
                               </div>
                             </div>
                           ))}
 
                           <div className="flex gap-2.5">
-                            <div className="flex-shrink-0 w-6 h-6 rounded-full bg-green-500/10 flex items-center justify-center">
-                              <span className="text-[10px] font-bold text-green-400">13</span>
+                            <div className="flex-shrink-0 w-6 h-6 rounded-full bg-(--ok-soft) flex items-center justify-center">
+                              <span className="text-[10px] font-bold text-(--ok)">13</span>
                             </div>
                             <div className="flex-1 pt-0.5">
                               <div className="flex items-center gap-1.5">
-                                <Clock className="w-3.5 h-3.5 text-green-400" />
-                                <p className="text-xs text-green-400 font-medium">Set expiration to "Never"</p>
+                                <Clock className="w-3.5 h-3.5 text-(--ok)" />
+                                <p className="text-xs text-(--ok) font-medium">Set expiration to "Never"</p>
                               </div>
-                              <p className="text-xs text-gray-500 mt-0.5">
-                                In the token expiration dropdown, select <span className="text-green-400 font-medium">"Never"</span>. This ensures your connection stays active permanently.
+                              <p className="text-xs text-(--ink-mute) mt-0.5">
+                                In the token expiration dropdown, select <span className="text-(--ok) font-medium">"Never"</span>. This ensures your connection stays active permanently.
                               </p>
                             </div>
                           </div>
 
                           <div className="flex gap-2.5">
-                            <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
-                              <span className="text-[10px] font-bold text-gray-400">14</span>
+                            <div className="flex-shrink-0 w-6 h-6 rounded-full bg-(--surface-3) flex items-center justify-center">
+                              <span className="text-[10px] font-bold text-(--ink-mute)">14</span>
                             </div>
                             <div className="flex-1 pt-0.5">
                               <div className="flex items-center gap-1.5">
-                                <Copy className="w-3.5 h-3.5 text-gray-500" />
-                                <p className="text-xs text-white font-medium">Copy token & paste below</p>
+                                <Copy className="w-3.5 h-3.5 text-(--ink-mute)" />
+                                <p className="text-xs text-(--ink) font-medium">Copy token & paste below</p>
                               </div>
-                              <p className="text-xs text-gray-500 mt-0.5">
-                                Click <span className="text-cyan-400">Generate Token</span>, then copy the token immediately &mdash; you won't be able to see it again.
+                              <p className="text-xs text-(--ink-mute) mt-0.5">
+                                Click <span className="text-(--accent)">Generate Token</span>, then copy the token immediately &mdash; you won't be able to see it again.
                               </p>
                             </div>
                           </div>
                         </div>
                       </div>
 
-                      <div className="p-2.5 bg-amber-500/5 rounded-lg border border-amber-500/20">
-                        <p className="text-[11px] text-amber-400/80">
-                          <span className="font-medium">Important:</span> Make sure you assign <span className="text-white">all</span> the ad accounts you want to track before generating the token. The token only has access to accounts assigned to the System User.
+                      <div className="p-2.5 bg-(--warn-soft) rounded-lg border border-(--warn-line)">
+                        <p className="text-[11px] text-(--warn)/80">
+                          <span className="font-medium">Important:</span> Make sure you assign <span className="text-(--ink)">all</span> the ad accounts you want to track before generating the token. The token only has access to accounts assigned to the System User.
                         </p>
                       </div>
                     </div>
@@ -1411,16 +1411,16 @@ export const ConnectionsPanel = () => {
 
                 {/* Token Input */}
                 <div>
-                  <label className="block text-xs font-medium text-gray-400 mb-1.5">System User Token</label>
+                  <label className="block text-xs font-medium text-(--ink-mute) mb-1.5">System User Token</label>
                   <textarea
                     value={metaToken}
                     onChange={e => setMetaToken(e.target.value)}
                     placeholder="Paste your System User access token..."
                     rows={3}
-                    className="w-full px-3 py-2.5 bg-navy-900/50 border border-navy-600/50 rounded-lg text-sm text-white placeholder-gray-600 focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/20 font-mono transition-colors"
+                    className="w-full px-3 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-sm text-(--ink) placeholder:text-(--ink-mute) focus:border-(--accent) focus:ring-1 focus:ring-(--accent-line) font-mono transition-colors"
                   />
                   {metaToken && (
-                    <p className="text-[11px] text-green-400/80 mt-1 flex items-center gap-1">
+                    <p className="text-[11px] text-(--ok)/80 mt-1 flex items-center gap-1">
                       <CheckCircle2 className="w-3 h-3" />
                       Token entered ({metaToken.length} chars)
                     </p>
@@ -1428,15 +1428,15 @@ export const ConnectionsPanel = () => {
                 </div>
 
                 {error && (
-                  <div className="flex items-start gap-2 p-3 rounded-lg bg-red-500/5 border border-red-500/20">
-                    <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0" />
-                    <p className="text-xs text-red-400">{error}</p>
+                  <div className="flex items-start gap-2 p-3 rounded-lg bg-(--crit-soft) border border-(--crit-line)">
+                    <AlertCircle className="w-4 h-4 text-(--crit) flex-shrink-0" />
+                    <p className="text-xs text-(--crit)">{error}</p>
                   </div>
                 )}
 
                 <div className="flex gap-2.5">
                   <button
-                    className="flex-1 px-4 py-2.5 text-sm text-gray-400 hover:text-white rounded-lg hover:bg-navy-700/50 transition-colors"
+                    className="flex-1 px-4 py-2.5 text-sm text-(--ink-mute) hover:text-(--ink) rounded-lg hover:bg-(--surface-3) transition-colors"
                     onClick={() => {
                       setShowMetaModal(false)
                       setMetaToken('')
@@ -1467,15 +1467,15 @@ export const ConnectionsPanel = () => {
       {/* Google Ads Account Picker Modal */}
       {showAccountPicker && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="w-full max-w-lg max-h-[80vh] flex flex-col p-6 rounded-2xl bg-navy-800 border border-navy-700/50 shadow-2xl">
+          <div className="w-full max-w-lg max-h-[80vh] flex flex-col p-6 rounded-2xl bg-(--surface-2) border border-(--hairline) shadow-2xl">
             {/* Header */}
             <div className="flex items-center gap-3 mb-5">
-              <div className="p-2.5 rounded-xl bg-blue-500/10">
-                <BarChart3 className="w-5 h-5 text-blue-400" />
+              <div className="p-2.5 rounded-xl bg-(--accent-soft)">
+                <BarChart3 className="w-5 h-5 text-(--accent)" />
               </div>
               <div>
-                <h3 className="text-base font-semibold text-white">Select Google Ads Accounts</h3>
-                <p className="text-xs text-gray-500">Choose which accounts to sync data from</p>
+                <h3 className="text-base font-semibold text-(--ink)">Select Google Ads Accounts</h3>
+                <p className="text-xs text-(--ink-mute)">Choose which accounts to sync data from</p>
               </div>
             </div>
 
@@ -1483,7 +1483,7 @@ export const ConnectionsPanel = () => {
             <div className="flex-1 overflow-y-auto space-y-1.5 mb-5">
               {discoveredGoogleAdsAccounts.length === 0 ? (
                 <div className="text-center py-8">
-                  <p className="text-sm text-gray-500">No accounts discovered</p>
+                  <p className="text-sm text-(--ink-mute)">No accounts discovered</p>
                 </div>
               ) : (() => {
                 // Group accounts: MCC headers + their children, then standalone
@@ -1501,20 +1501,20 @@ export const ConnectionsPanel = () => {
                       onClick={() => toggleAccountSelection(acct.customer_id)}
                       className={`w-full flex items-center gap-3 p-3 rounded-xl border-2 transition-all text-left ${indent ? 'ml-4' : ''} ${
                         isSelected
-                          ? 'border-blue-500/50 bg-blue-500/5'
-                          : 'border-navy-600/30 bg-navy-900/20 hover:border-navy-500/40'
+                          ? 'border-(--accent-line) bg-(--accent-soft)'
+                          : 'border-(--hairline) bg-(--surface) hover:border-(--hairline-2)'
                       }`}
                     >
                       <div className={`w-5 h-5 rounded flex-shrink-0 flex items-center justify-center border-2 transition-colors ${
-                        isSelected ? 'bg-blue-500 border-blue-500' : 'border-gray-600 bg-transparent'
+                        isSelected ? 'bg-(--accent) border-(--accent)' : 'border-(--hairline-2) bg-transparent'
                       }`}>
-                        {isSelected && <CheckCircle2 className="w-3.5 h-3.5 text-white" />}
+                        {isSelected && <CheckCircle2 className="w-3.5 h-3.5 text-(--ink)" />}
                       </div>
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-white truncate">
+                        <p className="text-sm font-medium text-(--ink) truncate">
                           {acct.customer_name || `Account ${acct.customer_id}`}
                         </p>
-                        <p className="text-[11px] font-mono text-gray-500 mt-0.5">
+                        <p className="text-[11px] font-mono text-(--ink-mute) mt-0.5">
                           {String(acct.customer_id).replace(/(\d{3})(\d{3})(\d{4})/, '$1-$2-$3')}
                         </p>
                       </div>
@@ -1525,21 +1525,21 @@ export const ConnectionsPanel = () => {
                 return (
                   <>
                     {/* Select all / none */}
-                    <div className="flex items-center justify-between mb-3 pb-3 border-b border-navy-700/30">
-                      <span className="text-xs text-gray-500">
+                    <div className="flex items-center justify-between mb-3 pb-3 border-b border-(--hairline)">
+                      <span className="text-xs text-(--ink-mute)">
                         {selectedAccountIds.size} of {selectableAccounts.length} selected
                       </span>
                       <div className="flex items-center gap-2">
                         <button
                           onClick={() => setSelectedAccountIds(new Set(selectableAccounts.map(a => a.customer_id)))}
-                          className="text-xs text-cyan-500 hover:text-cyan-400 transition-colors"
+                          className="text-xs text-(--accent) hover:text-(--accent) transition-colors"
                         >
                           Select all
                         </button>
-                        <span className="text-gray-700">|</span>
+                        <span className="text-(--ink-mute)">|</span>
                         <button
                           onClick={() => setSelectedAccountIds(new Set())}
-                          className="text-xs text-gray-500 hover:text-gray-400 transition-colors"
+                          className="text-xs text-(--ink-mute) hover:text-(--ink-mute) transition-colors"
                         >
                           Clear
                         </button>
@@ -1553,23 +1553,23 @@ export const ConnectionsPanel = () => {
                         <div key={mcc.customer_id} className="space-y-1.5">
                           {/* MCC header */}
                           <div className="flex items-center gap-2 px-3 py-2">
-                            <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-purple-500/10 text-purple-400 border border-purple-500/20">
+                            <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-(--accent-2-soft) text-(--accent-2) border border-(--accent-2-line)">
                               MCC
                             </span>
-                            <span className="text-xs font-medium text-gray-300">
+                            <span className="text-xs font-medium text-(--ink-soft)">
                               {mcc.customer_name || `Manager ${mcc.customer_id}`}
                             </span>
-                            <span className="text-[10px] font-mono text-gray-600">
+                            <span className="text-[10px] font-mono text-(--ink-mute)">
                               {String(mcc.customer_id).replace(/(\d{3})(\d{3})(\d{4})/, '$1-$2-$3')}
                             </span>
-                            <span className="text-[10px] text-gray-600 ml-auto">
+                            <span className="text-[10px] text-(--ink-mute) ml-auto">
                               {children.length} account{children.length !== 1 ? 's' : ''}
                             </span>
                           </div>
                           {/* Child accounts */}
                           {children.map(acct => renderAccountRow(acct, true))}
                           {children.length === 0 && (
-                            <p className="text-xs text-gray-600 ml-7 py-1">No child accounts found</p>
+                            <p className="text-xs text-(--ink-mute) ml-7 py-1">No child accounts found</p>
                           )}
                         </div>
                       )
@@ -1580,13 +1580,13 @@ export const ConnectionsPanel = () => {
                       <div className="space-y-1.5">
                         {mccAccounts.length > 0 && (
                           <div className="flex items-center gap-2 px-3 py-2 mt-2">
-                            <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                            <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-(--ok-soft) text-(--ok) border border-(--ok-line)">
                               Standalone
                             </span>
-                            <span className="text-xs font-medium text-gray-300">
+                            <span className="text-xs font-medium text-(--ink-soft)">
                               Direct access accounts
                             </span>
-                            <span className="text-[10px] text-gray-600 ml-auto">
+                            <span className="text-[10px] text-(--ink-mute) ml-auto">
                               {standaloneAccounts.length} account{standaloneAccounts.length !== 1 ? 's' : ''}
                             </span>
                           </div>
@@ -1602,7 +1602,7 @@ export const ConnectionsPanel = () => {
             {/* Actions */}
             <div className="flex gap-2.5">
               <button
-                className="flex-1 px-4 py-2.5 text-sm text-gray-400 hover:text-white rounded-lg hover:bg-navy-700/50 transition-colors"
+                className="flex-1 px-4 py-2.5 text-sm text-(--ink-mute) hover:text-(--ink) rounded-lg hover:bg-(--surface-3) transition-colors"
                 onClick={() => {
                   setShowAccountPicker(false)
                   setDiscoveredGoogleAdsAccounts([])
@@ -1629,15 +1629,15 @@ export const ConnectionsPanel = () => {
       {/* GA4 Property Picker Modal */}
       {showGA4Picker && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="w-full max-w-lg max-h-[80vh] flex flex-col p-6 rounded-2xl bg-navy-800 border border-navy-700/50 shadow-2xl">
+          <div className="w-full max-w-lg max-h-[80vh] flex flex-col p-6 rounded-2xl bg-(--surface-2) border border-(--hairline) shadow-2xl">
             {/* Header */}
             <div className="flex items-center gap-3 mb-5">
-              <div className="p-2.5 rounded-xl bg-blue-500/10">
-                <BarChart3 className="w-5 h-5 text-blue-400" />
+              <div className="p-2.5 rounded-xl bg-(--accent-soft)">
+                <BarChart3 className="w-5 h-5 text-(--accent)" />
               </div>
               <div>
-                <h3 className="text-base font-semibold text-white">Select GA4 Properties</h3>
-                <p className="text-xs text-gray-500">Choose which properties to sync data from</p>
+                <h3 className="text-base font-semibold text-(--ink)">Select GA4 Properties</h3>
+                <p className="text-xs text-(--ink-mute)">Choose which properties to sync data from</p>
               </div>
             </div>
 
@@ -1645,7 +1645,7 @@ export const ConnectionsPanel = () => {
             <div className="flex-1 overflow-y-auto space-y-1.5 mb-5">
               {discoveredGA4Properties.length === 0 ? (
                 <div className="text-center py-8">
-                  <p className="text-sm text-gray-500">No properties discovered</p>
+                  <p className="text-sm text-(--ink-mute)">No properties discovered</p>
                 </div>
               ) : (() => {
                 // Group properties by account_id
@@ -1664,20 +1664,20 @@ export const ConnectionsPanel = () => {
                       onClick={() => toggleGA4PropertySelection(prop.property_id)}
                       className={`w-full flex items-center gap-3 p-3 rounded-xl border-2 transition-all text-left ${indent ? 'ml-4' : ''} ${
                         isSelected
-                          ? 'border-blue-500/50 bg-blue-500/5'
-                          : 'border-navy-600/30 bg-navy-900/20 hover:border-navy-500/40'
+                          ? 'border-(--accent-line) bg-(--accent-soft)'
+                          : 'border-(--hairline) bg-(--surface) hover:border-(--hairline-2)'
                       }`}
                     >
                       <div className={`w-5 h-5 rounded flex-shrink-0 flex items-center justify-center border-2 transition-colors ${
-                        isSelected ? 'bg-blue-500 border-blue-500' : 'border-gray-600 bg-transparent'
+                        isSelected ? 'bg-(--accent) border-(--accent)' : 'border-(--hairline-2) bg-transparent'
                       }`}>
-                        {isSelected && <CheckCircle2 className="w-3.5 h-3.5 text-white" />}
+                        {isSelected && <CheckCircle2 className="w-3.5 h-3.5 text-(--ink)" />}
                       </div>
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-white truncate">
+                        <p className="text-sm font-medium text-(--ink) truncate">
                           {prop.property_name || `Property ${prop.property_id}`}
                         </p>
-                        <p className="text-[11px] font-mono text-gray-500 mt-0.5">
+                        <p className="text-[11px] font-mono text-(--ink-mute) mt-0.5">
                           {prop.property_id}
                         </p>
                       </div>
@@ -1688,21 +1688,21 @@ export const ConnectionsPanel = () => {
                 return (
                   <>
                     {/* Select all / none */}
-                    <div className="flex items-center justify-between mb-3 pb-3 border-b border-navy-700/30">
-                      <span className="text-xs text-gray-500">
+                    <div className="flex items-center justify-between mb-3 pb-3 border-b border-(--hairline)">
+                      <span className="text-xs text-(--ink-mute)">
                         {selectedGA4PropertyIds.size} of {discoveredGA4Properties.length} selected
                       </span>
                       <div className="flex items-center gap-2">
                         <button
                           onClick={() => setSelectedGA4PropertyIds(new Set(discoveredGA4Properties.map(p => p.property_id)))}
-                          className="text-xs text-cyan-500 hover:text-cyan-400 transition-colors"
+                          className="text-xs text-(--accent) hover:text-(--accent) transition-colors"
                         >
                           Select all
                         </button>
-                        <span className="text-gray-700">|</span>
+                        <span className="text-(--ink-mute)">|</span>
                         <button
                           onClick={() => setSelectedGA4PropertyIds(new Set())}
-                          className="text-xs text-gray-500 hover:text-gray-400 transition-colors"
+                          className="text-xs text-(--ink-mute) hover:text-(--ink-mute) transition-colors"
                         >
                           Clear
                         </button>
@@ -1717,13 +1717,13 @@ export const ConnectionsPanel = () => {
                         <div key={accountId} className="space-y-1.5">
                           {showGroupHeader && (
                             <div className="flex items-center gap-2 px-3 py-2">
-                              <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
+                              <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-(--accent-soft) text-(--accent) border border-(--accent-line)">
                                 Account
                               </span>
-                              <span className="text-xs font-medium text-gray-300">
+                              <span className="text-xs font-medium text-(--ink-soft)">
                                 {accountName}
                               </span>
-                              <span className="text-[10px] text-gray-600 ml-auto">
+                              <span className="text-[10px] text-(--ink-mute) ml-auto">
                                 {properties.length} propert{properties.length !== 1 ? 'ies' : 'y'}
                               </span>
                             </div>
@@ -1740,7 +1740,7 @@ export const ConnectionsPanel = () => {
             {/* Actions */}
             <div className="flex gap-2.5">
               <button
-                className="flex-1 px-4 py-2.5 text-sm text-gray-400 hover:text-white rounded-lg hover:bg-navy-700/50 transition-colors"
+                className="flex-1 px-4 py-2.5 text-sm text-(--ink-mute) hover:text-(--ink) rounded-lg hover:bg-(--surface-3) transition-colors"
                 onClick={() => {
                   setShowGA4Picker(false)
                   setDiscoveredGA4Properties([])
@@ -1782,32 +1782,32 @@ const SalesforceMappingBanner = () => {
   const isComplete = status.completed_at !== null
 
   return (
-    <div className="border-t border-navy-700/30 px-5 py-3">
+    <div className="border-t border-(--hairline) px-5 py-3">
       {isComplete ? (
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 text-xs text-gray-500">
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+          <div className="flex items-center gap-2 text-xs text-(--ink-mute)">
+            <CheckCircle2 className="w-3.5 h-3.5 text-(--ok)" />
             <span>Field mapping configured</span>
           </div>
           <button
             onClick={() => navigate('/saas/settings?tab=mappings')}
-            className="text-xs text-cyan-400 hover:text-cyan-300 transition-colors"
+            className="text-xs text-(--accent) hover:text-(--accent) transition-colors"
           >
             Reconfigure
           </button>
         </div>
       ) : (
-        <div className="flex items-start gap-3 p-3 rounded-lg bg-amber-500/5 border border-amber-500/15">
-          <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+        <div className="flex items-start gap-3 p-3 rounded-lg bg-(--warn-soft) border border-(--warn-line)">
+          <AlertCircle className="w-4 h-4 text-(--warn) shrink-0 mt-0.5" />
           <div className="flex-1 min-w-0">
-            <p className="text-xs font-medium text-amber-300">Field mapping required</p>
-            <p className="text-[11px] text-amber-200/50 mt-0.5">
+            <p className="text-xs font-medium text-(--warn)">Field mapping required</p>
+            <p className="text-[11px] text-(--warn)/50 mt-0.5">
               Map your Salesforce fields to enable accurate call matching and lead tracking.
             </p>
           </div>
           <button
             onClick={() => navigate('/saas/settings?tab=mappings')}
-            className="shrink-0 px-2.5 py-1 text-xs font-medium bg-amber-500/15 text-amber-300 rounded-lg border border-amber-500/20 hover:bg-amber-500/25 transition-colors"
+            className="shrink-0 px-2.5 py-1 text-xs font-medium bg-(--warn-soft) text-(--warn) rounded-lg border border-(--warn-line) hover:bg-(--warn-soft) transition-colors"
           >
             Configure
           </button>
@@ -1829,7 +1829,7 @@ export const SaaSConnections = () => {
   }, [])
 
   return (
-    <div className="min-h-screen bg-navy-900">
+    <div className="min-h-screen bg-(--surface)">
       {/* Product Tour */}
       {showTour && (
         <ProductTour
@@ -1841,19 +1841,19 @@ export const SaaSConnections = () => {
         />
       )}
 
-      <div className="border-b border-navy-700/50 bg-navy-900/80 backdrop-blur-md sticky top-0 z-10">
+      <div className="border-b border-(--hairline) bg-(--surface) backdrop-blur-md sticky top-0 z-10">
         <div className="max-w-3xl mx-auto px-6 py-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <button
                 onClick={() => navigate('/saas/dashboard')}
-                className="p-1.5 rounded-lg hover:bg-navy-800 transition-colors"
+                className="p-1.5 rounded-lg hover:bg-(--surface-2) transition-colors"
               >
-                <ArrowLeft className="w-5 h-5 text-gray-500" />
+                <ArrowLeft className="w-5 h-5 text-(--ink-mute)" />
               </button>
               <div>
-                <h1 className="text-lg font-semibold text-white">Connections</h1>
-                <p className="text-xs text-gray-500">Manage your marketing platform connections</p>
+                <h1 className="text-lg font-semibold text-(--ink)">Connections</h1>
+                <p className="text-xs text-(--ink-mute)">Manage your marketing platform connections</p>
               </div>
             </div>
             <SaaSProfileButton onStartTour={() => setShowTour(true)} />

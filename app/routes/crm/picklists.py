@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from .helpers import get_user_or_api_key, get_org_id_for_user
+from .helpers import get_user_or_api_key, get_org_id_for_user, require_role
 from app.db.session import get_db
 from app.db.crm_session import get_crm_db
 from app.models.crm_models import CRMPicklistValue
@@ -315,6 +315,7 @@ async def create_picklist_value(
     org_id = get_org_id_for_user(user, app_db)
     if not org_id:
         raise HTTPException(status_code=403, detail="Organization required")
+    require_role(user, org_id, app_db, 'admin')  # RBAC: picklist changes require admin
 
     existing = db.query(CRMPicklistValue).filter(
         CRMPicklistValue.organization_id == org_id,

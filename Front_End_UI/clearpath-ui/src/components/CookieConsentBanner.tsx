@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Cookie, Settings, Check, X } from 'lucide-react'
+import { Settings, Check, X } from 'lucide-react'
+import { COLOR, FONT, ROLE } from '../lib/clarion-tokens'
 
 const STORAGE_KEY = 'cookie_consent'
 const API_BASE = import.meta.env.VITE_API_URL || ''
@@ -39,7 +40,6 @@ function saveConsent(consent: CookieConsent) {
     headers: {
       'Content-Type': 'application/json',
       'X-Requested-With': 'XMLHttpRequest',
-      // Include auth token if available (works for both auth states)
       ...(localStorage.getItem('saas_token')
         ? { Authorization: `Bearer ${localStorage.getItem('saas_token')}` }
         : localStorage.getItem('auth_token')
@@ -96,37 +96,34 @@ export function CookieConsentBanner({ forceOpen, onClose }: CookieConsentBannerP
   }, [forceOpen])
 
   const handleAcceptAll = () => {
-    const consent: CookieConsent = {
+    saveConsent({
       necessary: true,
       analytics: true,
       marketing: true,
       consented_at: new Date().toISOString(),
-    }
-    saveConsent(consent)
+    })
     setVisible(false)
     onClose?.()
   }
 
   const handleRejectNonEssential = () => {
-    const consent: CookieConsent = {
+    saveConsent({
       necessary: true,
       analytics: false,
       marketing: false,
       consented_at: new Date().toISOString(),
-    }
-    saveConsent(consent)
+    })
     setVisible(false)
     onClose?.()
   }
 
   const handleSavePreferences = () => {
-    const consent: CookieConsent = {
+    saveConsent({
       necessary: true,
       analytics,
       marketing,
       consented_at: new Date().toISOString(),
-    }
-    saveConsent(consent)
+    })
     setShowPreferences(false)
     setVisible(false)
     onClose?.()
@@ -134,60 +131,173 @@ export function CookieConsentBanner({ forceOpen, onClose }: CookieConsentBannerP
 
   if (!visible) return null
 
+  // Inline styles for Clarion tokens (no Tailwind clarion- utilities for these
+  // surfaces because the color values come from CSS vars driven by mode-dark).
+  const card: React.CSSProperties = {
+    background: COLOR.cardBg,
+    border: `1px solid ${COLOR.cardBorder}`,
+    borderRadius: 16,
+    boxShadow: '0 1px 2px rgba(0,0,0,0.4), 0 32px 64px -20px rgba(0,0,0,0.55)',
+    backdropFilter: 'blur(14px)',
+    WebkitBackdropFilter: 'blur(14px)',
+    fontFamily: FONT.sans,
+  }
+
+  const eyebrow: React.CSSProperties = {
+    fontFamily: FONT.mono,
+    fontSize: 10,
+    fontWeight: 700,
+    letterSpacing: '0.22em',
+    textTransform: 'uppercase',
+    color: ROLE.eyebrow,
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 8,
+  }
+
+  const eyebrowDot: React.CSSProperties = {
+    width: 6,
+    height: 6,
+    borderRadius: '50%',
+    background: ROLE.eyebrow,
+    boxShadow: `0 0 10px ${ROLE.eyebrow}`,
+    animation: 'auth-pulse 2.4s ease-in-out infinite',
+  }
+
+  const primaryBtn: React.CSSProperties = {
+    background: ROLE.primaryCta,
+    color: COLOR.inkOnTeal,
+    border: 'none',
+    borderRadius: 10,
+    padding: '10px 16px',
+    fontFamily: FONT.sans,
+    fontSize: 13,
+    fontWeight: 600,
+    letterSpacing: '-0.005em',
+    cursor: 'pointer',
+    transition: '160ms ease',
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 6,
+  }
+
+  const secondaryBtn: React.CSSProperties = {
+    background: 'transparent',
+    color: COLOR.ink,
+    border: `1px solid ${COLOR.divider}`,
+    borderRadius: 10,
+    padding: '10px 16px',
+    fontFamily: FONT.sans,
+    fontSize: 13,
+    fontWeight: 600,
+    letterSpacing: '-0.005em',
+    cursor: 'pointer',
+    transition: '160ms ease',
+  }
+
+  const ghostBtn: React.CSSProperties = {
+    background: 'transparent',
+    color: COLOR.inkSoft,
+    border: 'none',
+    borderRadius: 10,
+    padding: '10px 12px',
+    fontFamily: FONT.sans,
+    fontSize: 13,
+    fontWeight: 600,
+    cursor: 'pointer',
+    transition: '160ms ease',
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 6,
+  }
+
+  const linkStyle: React.CSSProperties = {
+    color: ROLE.link,
+    textDecoration: 'none',
+    fontWeight: 600,
+    cursor: 'pointer',
+    background: 'none',
+    border: 'none',
+    padding: 0,
+    fontSize: 'inherit',
+  }
+
   return (
     <div className="fixed bottom-0 left-0 right-0 z-[9999] p-4 pointer-events-none">
-      <div className="max-w-4xl mx-auto pointer-events-auto">
-        <div className="bg-navy-900 border border-navy-700/50 rounded-xl shadow-2xl shadow-black/40 backdrop-blur-sm">
+      <div className="max-w-3xl mx-auto pointer-events-auto">
+        <div style={card}>
           {!showPreferences ? (
             /* ── Simple banner ── */
-            <div className="p-5">
-              <div className="flex items-start gap-4">
-                <div className="flex-shrink-0 w-10 h-10 rounded-lg bg-cyan-500/10 flex items-center justify-center mt-0.5">
-                  <Cookie className="w-5 h-5 text-cyan-400" />
+            <div style={{ padding: '20px 22px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div style={eyebrow}>
+                  <span style={eyebrowDot} />
+                  Cookie preferences
                 </div>
-                <div className="flex-1 min-w-0">
-                  <h3 className="text-white font-semibold text-sm mb-1">Cookie Preferences</h3>
-                  <p className="text-slate-400 text-sm leading-relaxed">
-                    We use cookies to ensure essential functionality and, with your consent, for analytics
-                    and marketing purposes.{' '}
-                    <button
-                      onClick={() => navigate('/cookie-policy')}
-                      className="text-cyan-400 hover:text-cyan-300 underline underline-offset-2"
-                    >
-                      Cookie Policy
-                    </button>
-                  </p>
+                <p style={{
+                  margin: 0,
+                  color: COLOR.inkSoft,
+                  fontSize: 14,
+                  lineHeight: 1.5,
+                }}>
+                  We use cookies to keep the platform secure and, with your consent, to measure
+                  performance and ad attribution.{' '}
+                  <button
+                    onClick={() => navigate('/cookie-policy')}
+                    style={linkStyle}
+                    onMouseEnter={(e) => { e.currentTarget.style.opacity = '0.8' }}
+                    onMouseLeave={(e) => { e.currentTarget.style.opacity = '1' }}
+                  >
+                    Cookie policy
+                  </button>
+                </p>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  <button
+                    onClick={handleAcceptAll}
+                    style={primaryBtn}
+                    onMouseEnter={(e) => { e.currentTarget.style.filter = 'brightness(1.08)' }}
+                    onMouseLeave={(e) => { e.currentTarget.style.filter = 'none' }}
+                  >
+                    Accept all
+                  </button>
+                  <button
+                    onClick={handleRejectNonEssential}
+                    style={secondaryBtn}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.borderColor = ROLE.primaryCta
+                      e.currentTarget.style.background = 'var(--accent-soft)'
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.borderColor = COLOR.divider
+                      e.currentTarget.style.background = 'transparent'
+                    }}
+                  >
+                    Reject non-essential
+                  </button>
+                  <button
+                    onClick={() => setShowPreferences(true)}
+                    style={ghostBtn}
+                    onMouseEnter={(e) => { e.currentTarget.style.color = COLOR.ink }}
+                    onMouseLeave={(e) => { e.currentTarget.style.color = COLOR.inkSoft }}
+                  >
+                    <Settings className="w-3.5 h-3.5" />
+                    Customize
+                  </button>
                 </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 mt-4 ml-14">
-                <button
-                  onClick={handleAcceptAll}
-                  className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-medium rounded-lg transition-colors"
-                >
-                  Accept All
-                </button>
-                <button
-                  onClick={handleRejectNonEssential}
-                  className="px-4 py-2 bg-navy-800 hover:bg-navy-700 text-slate-300 text-sm font-medium rounded-lg border border-navy-600/50 transition-colors"
-                >
-                  Reject Non-Essential
-                </button>
-                <button
-                  onClick={() => setShowPreferences(true)}
-                  className="px-4 py-2 text-slate-400 hover:text-white text-sm font-medium transition-colors flex items-center gap-1.5"
-                >
-                  <Settings className="w-3.5 h-3.5" />
-                  Customize
-                </button>
               </div>
             </div>
           ) : (
             /* ── Preferences panel ── */
-            <div className="p-5">
-              <div className="flex items-center justify-between mb-4">
-                <div className="flex items-center gap-3">
-                  <Settings className="w-5 h-5 text-cyan-400" />
-                  <h3 className="text-white font-semibold">Cookie Preferences</h3>
+            <div style={{ padding: '20px 22px' }}>
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginBottom: 16,
+              }}>
+                <div style={eyebrow}>
+                  <span style={eyebrowDot} />
+                  Customize cookies
                 </div>
                 <button
                   onClick={() => {
@@ -197,83 +307,195 @@ export function CookieConsentBanner({ forceOpen, onClose }: CookieConsentBannerP
                       onClose?.()
                     }
                   }}
-                  className="text-slate-500 hover:text-white transition-colors"
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: COLOR.inkMute,
+                    cursor: 'pointer',
+                    padding: 4,
+                    transition: '160ms ease',
+                    display: 'inline-flex',
+                  }}
+                  onMouseEnter={(e) => { e.currentTarget.style.color = COLOR.ink }}
+                  onMouseLeave={(e) => { e.currentTarget.style.color = COLOR.inkMute }}
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              <div className="space-y-3 mb-5">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 18 }}>
                 {/* Necessary — always on */}
-                <div className="flex items-center justify-between p-3 bg-navy-800/50 rounded-lg border border-navy-700/30">
+                <div style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: 14,
+                  borderRadius: 10,
+                  background: 'rgba(255,255,255,0.025)',
+                  border: `1px solid ${COLOR.hairline}`,
+                }}>
                   <div>
-                    <p className="text-white text-sm font-medium">Necessary</p>
-                    <p className="text-slate-500 text-xs mt-0.5">Authentication, security, and core functionality</p>
+                    <p style={{ margin: 0, color: COLOR.ink, fontSize: 14, fontWeight: 600 }}>
+                      Necessary
+                    </p>
+                    <p style={{ margin: '2px 0 0', color: COLOR.inkMute, fontSize: 12, lineHeight: 1.4 }}>
+                      Authentication, security, and core functionality.
+                    </p>
                   </div>
-                  <div className="px-3 py-1 bg-cyan-500/10 text-cyan-400 text-xs font-medium rounded-full">
-                    Always On
-                  </div>
+                  <span style={{
+                    fontFamily: FONT.mono,
+                    fontSize: 9.5,
+                    fontWeight: 700,
+                    letterSpacing: '0.20em',
+                    textTransform: 'uppercase',
+                    color: ROLE.indicator,
+                    padding: '4px 10px',
+                    borderRadius: 999,
+                    background: 'var(--accent-soft)',
+                    border: `1px solid var(--accent-line)`,
+                  }}>
+                    Always on
+                  </span>
                 </div>
 
                 {/* Analytics */}
-                <label className="flex items-center justify-between p-3 bg-navy-800/50 rounded-lg border border-navy-700/30 cursor-pointer hover:border-navy-600/50 transition-colors">
-                  <div>
-                    <p className="text-white text-sm font-medium">Analytics</p>
-                    <p className="text-slate-500 text-xs mt-0.5">Usage patterns, error tracking, performance metrics</p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={analytics}
-                    onChange={(e) => setAnalytics(e.target.checked)}
-                    className="toggle toggle-sm toggle-info"
-                  />
-                </label>
+                <ToggleRow
+                  label="Analytics"
+                  description="Usage patterns, error tracking, performance metrics."
+                  checked={analytics}
+                  onChange={setAnalytics}
+                />
 
                 {/* Marketing */}
-                <label className="flex items-center justify-between p-3 bg-navy-800/50 rounded-lg border border-navy-700/30 cursor-pointer hover:border-navy-600/50 transition-colors">
-                  <div>
-                    <p className="text-white text-sm font-medium">Marketing</p>
-                    <p className="text-slate-500 text-xs mt-0.5">Ad conversion tracking (Meta Pixel, Google Ads)</p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={marketing}
-                    onChange={(e) => setMarketing(e.target.checked)}
-                    className="toggle toggle-sm toggle-info"
-                  />
-                </label>
+                <ToggleRow
+                  label="Marketing"
+                  description="Ad conversion tracking (Meta Pixel, Google Ads)."
+                  checked={marketing}
+                  onChange={setMarketing}
+                />
               </div>
 
-              <div className="flex items-center gap-2">
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                 <button
                   onClick={handleSavePreferences}
-                  className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-medium rounded-lg transition-colors flex items-center gap-1.5"
+                  style={primaryBtn}
+                  onMouseEnter={(e) => { e.currentTarget.style.filter = 'brightness(1.08)' }}
+                  onMouseLeave={(e) => { e.currentTarget.style.filter = 'none' }}
                 >
                   <Check className="w-3.5 h-3.5" />
-                  Save Preferences
+                  Save preferences
                 </button>
                 <button
                   onClick={handleAcceptAll}
-                  className="px-4 py-2 bg-navy-800 hover:bg-navy-700 text-slate-300 text-sm font-medium rounded-lg border border-navy-600/50 transition-colors"
+                  style={secondaryBtn}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.borderColor = ROLE.primaryCta
+                    e.currentTarget.style.background = 'var(--accent-soft)'
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.borderColor = COLOR.divider
+                    e.currentTarget.style.background = 'transparent'
+                  }}
                 >
-                  Accept All
+                  Accept all
                 </button>
               </div>
 
-              <p className="text-slate-500 text-xs mt-3">
+              <p style={{
+                margin: '14px 0 0',
+                color: COLOR.inkMute,
+                fontSize: 12,
+                lineHeight: 1.5,
+              }}>
                 Read our full{' '}
                 <button
                   onClick={() => navigate('/cookie-policy')}
-                  className="text-cyan-400 hover:text-cyan-300 underline underline-offset-2"
+                  style={linkStyle}
+                  onMouseEnter={(e) => { e.currentTarget.style.opacity = '0.8' }}
+                  onMouseLeave={(e) => { e.currentTarget.style.opacity = '1' }}
                 >
-                  Cookie Policy
+                  cookie policy
                 </button>{' '}
-                for more details.
+                for detail on each cookie we set.
               </p>
             </div>
           )}
         </div>
       </div>
     </div>
+  )
+}
+
+/* ──────────────────────────────────────────────────────────────
+ * ToggleRow — labeled cookie-category toggle. Custom switch so
+ * we can hit the Clarion teal accent without DaisyUI utilities.
+ * ────────────────────────────────────────────────────────────── */
+interface ToggleRowProps {
+  label: string
+  description: string
+  checked: boolean
+  onChange: (next: boolean) => void
+}
+
+function ToggleRow({ label, description, checked, onChange }: ToggleRowProps) {
+  return (
+    <label style={{
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      padding: 14,
+      borderRadius: 10,
+      background: 'rgba(255,255,255,0.025)',
+      border: `1px solid ${COLOR.hairline}`,
+      cursor: 'pointer',
+      transition: '160ms ease',
+    }}>
+      <div>
+        <p style={{ margin: 0, color: COLOR.ink, fontSize: 14, fontWeight: 600 }}>
+          {label}
+        </p>
+        <p style={{ margin: '2px 0 0', color: COLOR.inkMute, fontSize: 12, lineHeight: 1.4 }}>
+          {description}
+        </p>
+      </div>
+      <span style={{
+        position: 'relative',
+        width: 38,
+        height: 22,
+        flexShrink: 0,
+        marginLeft: 12,
+      }}>
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={(e) => onChange(e.target.checked)}
+          style={{ position: 'absolute', opacity: 0, width: '100%', height: '100%', cursor: 'pointer', margin: 0 }}
+        />
+        <span
+          aria-hidden
+          style={{
+            position: 'absolute',
+            inset: 0,
+            borderRadius: 999,
+            background: checked ? ROLE.primaryCta : COLOR.surface3,
+            transition: '160ms ease',
+          }}
+        />
+        <span
+          aria-hidden
+          style={{
+            position: 'absolute',
+            top: 3,
+            left: checked ? 19 : 3,
+            width: 16,
+            height: 16,
+            borderRadius: '50%',
+            background: checked ? COLOR.inkOnTeal : COLOR.ink,
+            transition: '160ms ease',
+            boxShadow: '0 1px 3px rgba(0,0,0,0.3)',
+          }}
+        />
+      </span>
+    </label>
   )
 }

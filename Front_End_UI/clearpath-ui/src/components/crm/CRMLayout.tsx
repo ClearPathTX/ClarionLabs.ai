@@ -8,11 +8,12 @@ import {
   BarChart3,
   Upload,
   RefreshCw,
+  Settings,
+  FileBarChart,
+  ClipboardCheck,
 } from 'lucide-react'
-import { ProfileButton } from '../ProfileButton'
-import { BackButton } from '../navigation/BackButton'
-import { HomeLogo } from '../navigation/HomeLogo'
-import { ModuleHeader } from '../navigation/ModuleHeader'
+import { GlobalNav } from '../navigation/GlobalNav'
+import { CRMProvider } from '../../contexts/CRMContext'
 
 /* ── helpers ─────────────────────────────────────────────────────── */
 
@@ -32,10 +33,13 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Opportunities', path: '/opportunities', icon: Trophy },
   { label: 'My Opportunities', path: '/my-opportunities', icon: UserCircle2 },
   { label: 'Contacts', path: '/contacts', icon: Users },
+  { label: 'VOB Queue', path: '/vob-dashboard', icon: ClipboardCheck },
   { label: 'Calendar', path: '/calendar', icon: CalendarDays },
   { label: 'Dashboards', path: '/dashboard', icon: BarChart3 },
+  { label: 'Reports', path: '/reports', icon: FileBarChart },
   { label: 'Activity', path: '/activity-insights', icon: BarChart3 },
   { label: 'Import', path: '/import', icon: Upload },
+  { label: 'Settings', path: '/settings', icon: Settings },
 ]
 
 /* ── breadcrumb type ─────────────────────────────────────────────── */
@@ -112,80 +116,46 @@ export const CRMLayout = ({
   const isDetailPage = !!breadcrumbs
 
   return (
+    <CRMProvider>
     <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950 text-white">
       {/* ── Header ──────────────────────────────────────────────── */}
       {!hideNav && (
-        <header className="sticky top-0 z-50 bg-navy-900/95 backdrop-blur-xl border-b border-navy-700/50 shadow-md">
-          {/* Top accent line */}
-          <div className="h-0.5 bg-gradient-to-r from-cyan-500 via-blue-500 to-purple-500 opacity-60" />
+        <>
+          <GlobalNav
+            module={{ title: 'CRM', path: crmBase }}
+            trailing={breadcrumbs}
+            actions={headerActions}
+          />
 
-          <div className="px-6 py-3">
-            <div className="flex items-center justify-between">
-              {/* Left side */}
-              <div className="flex items-center gap-3">
-                <BackButton fallback={crmBase} />
-                <HomeLogo />
-
-                {isDetailPage ? (
-                  /* ── Breadcrumb mode (detail pages) ──────────── */
-                  <nav className="flex items-center gap-1.5 text-sm">
-                    {breadcrumbs!.map((crumb, i) => {
-                      const isLast = i === breadcrumbs!.length - 1
-                      return (
-                        <span key={i} className="flex items-center gap-1.5">
-                          {i > 0 && <span className="text-gray-600">/</span>}
-                          {isLast ? (
-                            <span className="text-white font-medium">{crumb.label}</span>
-                          ) : (
-                            <button
-                              onClick={() => crumb.path && navigate(crumb.path)}
-                              className="text-gray-400 hover:text-cyan-400 transition-colors"
-                            >
-                              {crumb.label}
-                            </button>
-                          )}
-                        </span>
-                      )
-                    })}
-                  </nav>
-                ) : (
-                  /* ── Nav bar mode (list/dashboard pages) ─────── */
-                  <>
-                    <ModuleHeader title="Sales Hub" size="sm" showIcon={false} />
-                    <nav className="flex items-center gap-1 text-sm">
-                      {NAV_ITEMS.map((item) => {
-                        const active = isActive(item.path)
-                        const Icon = item.icon
-                        return (
-                          <button
-                            key={item.path}
-                            onClick={() => navigate(crmBase + item.path)}
-                            className={`px-3 py-1.5 rounded-full transition-all flex items-center gap-1.5 text-xs ${
-                              active
-                                ? 'text-white bg-cyan-500/20 border border-cyan-500/40 font-medium'
-                                : 'text-gray-400 hover:text-white hover:bg-navy-700/40'
-                            }`}
-                          >
-                            <Icon className="w-3.5 h-3.5" />
-                            {item.label}
-                          </button>
-                        )
-                      })}
-                    </nav>
-                  </>
-                )}
-              </div>
-
-              {/* Right side */}
-              <div className="flex items-center gap-2">
-                {headerActions}
-                <ProfileButton />
-              </div>
+          {/* Row 2: Nav tabs (list/dashboard pages only) */}
+          {!isDetailPage && (
+            <div className="sticky top-14 z-40 bg-navy-900/95 backdrop-blur-xl border-b border-navy-700/50 px-6 overflow-x-auto scrollbar-hide">
+              <nav className="flex items-center gap-0.5 pb-0 -mb-px">
+                {NAV_ITEMS.map((item) => {
+                  const active = isActive(item.path)
+                  const Icon = item.icon
+                  return (
+                    <button
+                      key={item.path}
+                      onClick={() => navigate(crmBase + item.path)}
+                      className={`relative px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors flex items-center gap-1.5 ${
+                        active
+                          ? 'text-cyan-400'
+                          : 'text-gray-400 hover:text-white'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      {item.label}
+                      {active && (
+                        <span className="absolute bottom-0 left-2 right-2 h-0.5 bg-cyan-400 rounded-full" />
+                      )}
+                    </button>
+                  )
+                })}
+              </nav>
             </div>
-          </div>
-
-          {/* Bottom accent line (removed — clean edge) */}
-        </header>
+          )}
+        </>
       )}
 
       {/* ── Page title bar (optional — shown when title is provided) ── */}
@@ -210,6 +180,7 @@ export const CRMLayout = ({
         {children}
       </main>
     </div>
+    </CRMProvider>
   )
 }
 

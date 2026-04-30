@@ -1,10 +1,12 @@
-import { useEffect, Suspense, lazy } from 'react'
+import { useEffect } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import { Eye } from 'lucide-react'
 import { saasApi } from '../../services/saasApi'
 import { DemoModeBanner } from './DemoModeBanner'
 
-const HelpWidget = lazy(() => import('./HelpWidget').then(m => ({ default: m.HelpWidget })))
+/* HelpWidget mounts globally via App.tsx (HelpWidgetGlobal) and gates
+ * itself to the dashboard route(s) only — keeps it from getting in the
+ * way on inner pages. Don't re-mount it here. */
 
 interface SaaSProtectedRouteProps {
   children: React.ReactNode
@@ -72,9 +74,6 @@ export const SaaSProtectedRoute = ({ children }: SaaSProtectedRouteProps) => {
         </div>
       )}
       {children}
-      <Suspense fallback={null}>
-        <HelpWidget />
-      </Suspense>
     </>
   )
 }

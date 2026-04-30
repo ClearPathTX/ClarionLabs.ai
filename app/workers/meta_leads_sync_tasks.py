@@ -279,6 +279,8 @@ def sync_single_form_task(self, form_id: str, facility_name: str, days_back: int
         synced = 0
         duplicates = 0
         errors = 0
+        new_lead_ids: list[int] = []
+        observed_ads: dict[str, dict] = {}
 
         for lead_data in leads:
             lead_id = lead_data.get("id")
@@ -352,6 +354,14 @@ def sync_single_form_task(self, form_id: str, facility_name: str, days_back: int
                     continue
 
                 synced += 1
+                new_lead_ids.append(new_lead.id)
+                ad_key = new_lead.ad_id or ""
+                if ad_key and ad_key not in observed_ads:
+                    observed_ads[ad_key] = {
+                        "ad_id": new_lead.ad_id,
+                        "ad_name": new_lead.ad_name,
+                        "campaign_name": new_lead.campaign_name,
+                    }
 
             except Exception as e:
                 logger.error(f"Error creating lead {lead_id}: {e}")
@@ -359,18 +369,51 @@ def sync_single_form_task(self, form_id: str, facility_name: str, days_back: int
 
         db.commit()
 
-        # Queue welcome messages for newly synced leads
+        # Update the MetaLeadForm row's linked_ads + enqueue CTM forwarding for
+        # each freshly-inserted lead. Non-fatal: failures here don't roll back
+        # the lead inserts.
         if synced > 0:
             try:
+                from app.models.sqlalchemy_models import MetaLeadForm
+                from app.workers.ctm_forward_tasks import forward_lead_to_ctm
+
+                form_row = db.query(MetaLeadForm).filter(
+                    MetaLeadForm.organization_id == sync_org_id,
+                    MetaLeadForm.form_id == form_id,
+                ).first()
+
+                if form_row and observed_ads:
+                    now_iso = datetime.utcnow().isoformat()
+                    existing = list(form_row.linked_ads or [])
+                    by_ad_id = {entry.get("ad_id"): entry for entry in existing if entry.get("ad_id")}
+                    for ad_id_key, info in observed_ads.items():
+                        by_ad_id[ad_id_key] = {
+                            "ad_id": info.get("ad_id"),
+                            "ad_name": info.get("ad_name"),
+                            "campaign_name": info.get("campaign_name"),
+                            "last_seen_at": now_iso,
+                        }
+                    merged = list(by_ad_id.values())
+                    merged.sort(key=lambda e: e.get("last_seen_at") or "", reverse=True)
+                    form_row.linked_ads = merged[:50]
+                    db.commit()
+
+                for lid in new_lead_ids:
+                    try:
+                        forward_lead_to_ctm.delay(lead_id=lid)
+                    except Exception as enq_err:
+                        logger.warning(f"CTM forward enqueue failed for lead {lid}: {enq_err}")
+            except Exception as e:
+                logger.warning(f"CTM forward bookkeeping failed (non-fatal): {e}")
+
+        # Queue welcome messages for leads created in THIS sync run only.
+        # Using new_lead_ids (not a broad NULL query) prevents re-queuing old leads.
+        if new_lead_ids:
+            try:
                 from app.workers.mac_mini_polling_tasks import send_welcome_message
-                new_leads = db.query(PowerDialerLead).filter(
-                    PowerDialerLead.form_id == form_id,
-                    PowerDialerLead.organization_id == sync_org_id,
-                    PowerDialerLead.welcome_message_sent_at.is_(None),
-                ).all()
-                for lead in new_leads:
+                for lead_id in new_lead_ids:
                     send_welcome_message.delay(
-                        lead_id=lead.id,
+                        lead_id=lead_id,
                         organization_id=sync_org_id,
                     )
             except Exception as e:

@@ -61,6 +61,12 @@ class User(Base):
     # Timezone preference for date range calculations in AI Analyst
     timezone = Column(String(50), default="America/New_York", nullable=False)
 
+    # UI theme preference (light/dark) — server-persisted so it follows the
+    # user across devices. NULL means "not set, client falls back to its own
+    # default (localStorage or 'light')." Constrained to {'light','dark'} via
+    # CHECK constraint (see migration 153_add_user_theme_preference).
+    theme = Column(String(8), nullable=True)
+
     # CTM agent ID override — set when the rep's CTM account email differs from their Clarion login.
     # When set, the Live Call Coach uses this directly and skips the email→agent_id lookup entirely.
     ctm_agent_id = Column(String(64), nullable=True)
@@ -353,6 +359,19 @@ class CRMEnhancement(Base):
     funds_collected = Column(Numeric(12, 2))
     financial_notes = Column(Text)
 
+    # HFA / Finance
+    total_amount_collected = Column(Numeric(12, 2))
+    billing_account_number = Column(String(100))
+    amount_collected = Column(Numeric(12, 2))
+    date_processed = Column(DateTime)
+    type_of_payment = Column(String(50))  # cash, credit_card, insurance, check, wire, other
+    processed_by_user_id = Column(Integer)
+    additional_funds_collected = Column(Numeric(12, 2))
+    hfa_discussed_for_travel = Column(Boolean)
+    additional_funds_date = Column(DateTime)
+    additional_funds_by_user_id = Column(Integer)
+    cost_hfa_travel = Column(Numeric(12, 2))
+
     # Travel Information
     travel_type = Column(String(50))  # Pick-Up, Drop-Off
     airport_location = Column(String(255))
@@ -371,7 +390,11 @@ class CRMEnhancement(Base):
 
     # Admit Alert
     first_name_last_initial = Column(String(100))
+    admit_alert_facility = Column(String(255))  # Specific facility for handoff
+    date_of_commitment = Column(DateTime)  # DOC
     projected_admit_datetime = Column(DateTime)
+    projected_loc = Column(String(100))  # Projected Length of Care
+    committed_length_of_stay = Column(String(100))  # Committed LOS
     projected_discharge_plan = Column(String(100))
     discussed_treatment_plan = Column(String(255))
     how_pt_remaining_insured = Column(String(100))
@@ -405,7 +428,26 @@ class CRMEnhancement(Base):
     admit_alert_mindfree = Column(Boolean, default=False)
     admit_alert_bright_mission = Column(Boolean, default=False)
 
-    # Business Development
+    # Refer Out / INN Transfer
+    refer_out_insurance_type = Column(String(100))
+    willing_to_travel = Column(String(20))  # yes, no, unknown
+    sa_or_mh = Column(String(20))  # sa, mh, both
+    desired_loc = Column(String(100))  # Desired Level of Care
+    transferred_to = Column(String(255))
+    refer_out_note = Column(Text)
+    is_refer_out = Column(Boolean)
+
+    # Outbound Referral Detail
+    outbound_referral_org = Column(String(255))
+    outbound_representative = Column(String(255))
+    outbound_referral_contact = Column(String(255))
+    step_down_referral_status = Column(String(50))
+    discharge_date = Column(DateTime)
+    discharge_location = Column(String(255))
+    discharge_type = Column(String(50))
+    alumni_discharge_notes = Column(Text)
+
+    # Business Development (legacy)
     reason_for_refer_out = Column(Text)
     referred_to = Column(String(255))
     facility_buckets = Column(String(500))
@@ -450,7 +492,7 @@ class CRMEnhancement(Base):
     last_modified_at = Column(DateTime)
 
     # RAG/Embedding Support (Phase 2 Feature)
-    call_note_embedding = Column(Vector(1536), nullable=True)  # OpenAI text-embedding-3-small
+    call_note_embedding = Column(Vector(1536), nullable=True, server_default=sa.text("NULL"))  # OpenAI text-embedding-3-small — server_default prevents insertmanyvalues TEXT cast
     embedding_generated_at = Column(DateTime, nullable=True)  # When embedding was generated
     embedding_model = Column(String(50), default='text-embedding-3-small', nullable=True)  # Model used
 
@@ -919,6 +961,39 @@ class UserEmailPreference(Base):
     )
 
 
+class UserPreferences(Base):
+    """One-row-per-user preferences (sync across devices).
+
+    Phase-2 fields (locale, reduced_motion, default_date_range, auto_refresh,
+    export_format) are wired to UI today. Phase-3 fields (digest_frequency,
+    quiet_hours, muted_notification_types) are stored write-only here and
+    consumed by the Notifications work in Phase 3.
+    """
+    __tablename__ = "user_preferences"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'),
+                     nullable=False, unique=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'),
+                             nullable=False,
+                             server_default='00000000-0000-4000-a000-000000000001',
+                             index=True)
+
+    locale = Column(String(10), nullable=False, server_default='en-US')
+    reduced_motion = Column(Boolean, nullable=False, server_default=sa.text('false'))
+    default_date_range = Column(String(10), nullable=False, server_default='30')
+    auto_refresh = Column(Boolean, nullable=False, server_default=sa.text('false'))
+    export_format = Column(String(10), nullable=False, server_default='csv')
+
+    digest_frequency = Column(String(10), nullable=False, server_default='weekly')
+    quiet_hours = Column(JSONB, nullable=True)
+    muted_notification_types = Column(JSONB, nullable=False, server_default='[]')
+
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow,
+                        onupdate=datetime.utcnow, nullable=False)
+
+
 class CampaignAlert(Base):
     """Stores campaign alert rules and thresholds"""
     __tablename__ = "campaign_alerts"
@@ -964,6 +1039,114 @@ class Notification(Base):
         Index('ix_notification_user_read', 'user_id', 'is_read', 'created_at'),
         Index('ix_notification_type_created', 'notification_type', 'created_at'),
     )
+
+
+# ---------------------------------------------------------------------------
+# Command Center hero — Clarion-driven dashboard surface
+# ---------------------------------------------------------------------------
+# Three small tables back the redesigned Command Center:
+#   - ClarionBrief       → overnight LLM finding, one row per org per day
+#   - UserSessionDelta   → "since last login" rollup, one row per user
+#   - ClarionStarter     → org-scoped Console suggested prompts
+# Backed by migration 139_command_center_tables.py with RLS via tenant_isolation
+# policy (same pattern as 81 other tenant-scoped tables; see 042_enable_rls).
+
+
+class ClarionBrief(Base):
+    """Daily Clarion brief — one row per (org, module, day) in v2.3.
+
+    Originally a single-finding-per-org daily row in v2.0 (powered the
+    right-rail "Overnight Brief" panel that we later removed). v2.3
+    repurposes the table for module-scoped briefs:
+
+      - `module`         — 'meta' | 'googleads' | 'ctm' (extensible). NULL
+                           for legacy v2.0 rows. The launcher card on the
+                           Command Center reads its module's row to drive
+                           its dot color (green/amber/red) and inline metric.
+      - `headline_metric` — { value, prefix?, suffix?, label } JSONB; the
+                           one key number to surface inline on the launcher.
+
+    Generated daily at 03:30 UTC by
+    app.workers.clarion_brief_tasks.generate_module_briefs and read by
+    GET /api/v1/command-center/module-briefs (returns a map keyed by module).
+    """
+    __tablename__ = "clarion_briefs"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id', ondelete='CASCADE'), nullable=False)
+    generated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    severity = Column(String(20), nullable=False)  # 'info' | 'watch' | 'urgent'
+    headline = Column(String(255), nullable=False)
+    body = Column(Text, nullable=False)
+    seed_question = Column(Text, nullable=False)
+    related_module = Column(String(50), nullable=True)
+    related_module_path = Column(String(255), nullable=True)
+    supporting_data = Column(JSONB, nullable=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+
+    # v2.3 columns — see migration 141_module_briefs.
+    module = Column(String(32), nullable=True, index=True)
+    headline_metric = Column(JSONB, nullable=True)
+
+
+class UserSessionDelta(Base):
+    """Pre-computed "since you were last here" rollup, one row per user.
+
+    Generated by app.workers.session_delta_tasks.compute_since_last_login_deltas
+    every 30 min. Upserted (user_id is PK). Read by the Since-Last-Login strip
+    via GET /api/v1/command-center/since-last-login.
+
+    The `deltas` JSONB shape is a list of:
+      { icon: str, sentence: str, seed_question: str, module_path: str }
+    """
+    __tablename__ = "user_session_deltas"
+
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id', ondelete='CASCADE'), nullable=False)
+    since_timestamp = Column(DateTime(timezone=True), nullable=False)
+    computed_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    deltas = Column(JSONB, nullable=False)
+
+
+class ClarionStarter(Base):
+    """Org-scoped suggested prompt for the Clarion Console.
+
+    Up to six rows per active org (v2.2 bumped from 3). Generated daily by
+    app.workers.clarion_starter_tasks.generate_clarion_starters off the day's
+    overnight brief + recent state-of-business movers. Read by the Console
+    via GET /api/v1/command-center/state-of-business (bundled into that
+    response so the hero needs only one API roundtrip per visit).
+
+    The `source` column carries a short attribution tag the Console renders
+    as a small badge inside each chip — META, GOOGLE, BRIEF, PIPELINE, OPS.
+    Tells the user *why* Clarion picked this question.
+    """
+    __tablename__ = "clarion_starters"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id', ondelete='CASCADE'), nullable=False)
+    label = Column(String(120), nullable=False)
+    prompt = Column(Text, nullable=False)
+    icon = Column(String(50), nullable=True)
+    rank = Column(Integer, nullable=False, server_default='0')
+    source = Column(String(32), nullable=True)  # v2.2 attribution badge
+    generated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+
+
+class CommandCenterSnapshot(Base):
+    """Postgres mirror of the State-of-Business payload for a fast Redis-miss fallback.
+
+    Redis stays the hot cache (`state_of_business:{org_id}`, 20-min TTL).
+    This row is the warm fallback the API endpoint reads when Redis is cold,
+    so cold loads no longer trigger a synchronous SQL recompute. The Celery
+    refresh task UPSERTs here every 15 min alongside its Redis write.
+    """
+    __tablename__ = "command_center_snapshots"
+
+    organization_id = Column(String(36), ForeignKey('organizations.id', ondelete='CASCADE'), primary_key=True)
+    payload = Column(JSONB, nullable=False)
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
 class SearchTermPerformance(Base):
@@ -1846,6 +2029,8 @@ class GeneratedMedia(Base):
     video_length = Column(Integer, nullable=True)  # Duration in seconds (for videos)
     file_size_bytes = Column(BigInteger, nullable=True)  # Size of downloaded file
     source_ad_id = Column(String(50), nullable=True, index=True)  # Meta ad ID this was inspired by
+    placement = Column(String(50), nullable=True)  # Meta ad placement (feed, stories_reels, right_column, carousel)
+    primary_text = Column(Text, nullable=True)  # Body copy text above the ad image in Feed
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     downloaded_at = Column(DateTime, nullable=True)  # When file was downloaded
 
@@ -1853,6 +2038,7 @@ class GeneratedMedia(Base):
         Index('ix_generated_media_type', 'media_type'),
         Index('ix_generated_media_created', 'created_at'),
         Index('ix_generated_media_filename', 'filename'),
+        Index('ix_generated_media_org_placement', 'organization_id', 'placement', 'created_at'),
     )
 
 
@@ -2967,7 +3153,14 @@ class BenEligibilityCheck(Base):
 
     # Coverage status
     is_active = Column(Boolean, nullable=True)  # Is coverage currently active?
-    coverage_status = Column(String(50), nullable=True)  # Active, Inactive, Unknown
+    coverage_status = Column(String(50), nullable=True)  # Active, Inactive, Unknown, Mixed
+    # Plan-status matcher outcome (ClickUp 86e12jq67) — resolves which planStatus[]
+    # entry in the 271 corresponds to the *entered* policy, so multi-plan 271s don't
+    # silently report Active when the entered plan is actually Inactive. Null on rows
+    # parsed before the matcher shipped.
+    matched_plan_status = Column(String(20), nullable=True)  # Active, Inactive, Mixed, Unknown
+    matched_plan_details = Column(String(255), nullable=True)  # planDetails string of the matched entry
+    other_active_plans = Column(JSONB, nullable=True)  # list of {plan_details, status, status_code, service_type_codes} for other Actives
     plan_name = Column(String(255), nullable=True)  # Plan name from response
     plan_type = Column(String(50), nullable=True)  # PPO, HMO, etc.
     plan_begin_date = Column(Date, nullable=True)
@@ -3685,6 +3878,63 @@ class OrganizationMember(Base):
         return f"<OrganizationMember(org={self.organization_id}, user={self.user_id}, role='{self.role}')>"
 
 
+class OrganizationUserGroup(Base):
+    """
+    Named user groups within an organization (e.g. "Sales Reps", "Managers").
+
+    Admins/owners create and manage groups; any org member can view which
+    groups they belong to.
+    """
+    __tablename__ = "organization_user_groups"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(120), nullable=False)
+    description = Column(Text, nullable=True)
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    organization = relationship("Organization")
+    members = relationship(
+        "OrganizationUserGroupMember",
+        back_populates="group",
+        cascade="all, delete-orphan",
+    )
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'name', name='uq_org_user_group_name'),
+        Index('ix_org_user_group_org', 'organization_id'),
+    )
+
+    def __repr__(self):
+        return f"<OrganizationUserGroup(id={self.id}, org={self.organization_id}, name='{self.name}')>"
+
+
+class OrganizationUserGroupMember(Base):
+    """Join table: users ↔ organization user groups."""
+    __tablename__ = "organization_user_group_members"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    group_id = Column(String(36), ForeignKey("organization_user_groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    added_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    added_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    group = relationship("OrganizationUserGroup", back_populates="members")
+    user = relationship("User", foreign_keys=[user_id], backref="user_group_memberships")
+
+    __table_args__ = (
+        UniqueConstraint('group_id', 'user_id', name='uq_user_group_member'),
+        Index('ix_user_group_member_user', 'user_id'),
+        Index('ix_user_group_member_org', 'organization_id'),
+    )
+
+    def __repr__(self):
+        return f"<OrganizationUserGroupMember(group={self.group_id}, user={self.user_id})>"
+
+
 class OrganizationGoogleAdsAccount(Base):
     """
     Google Ads account connections per organization.
@@ -3732,6 +3982,8 @@ class OrganizationGoogleAdsAccount(Base):
     last_sync_error = Column(Text, nullable=True)
     historical_sync_status = Column(String(50), default='pending')  # pending, running, completed, failed
     historical_sync_completed_at = Column(DateTime, nullable=True)
+    initial_sync_status = Column(String(50), nullable=False, server_default='pending')  # pending, in_progress, completed, failed
+    initial_sync_completed_at = Column(DateTime, nullable=True)
     consecutive_failures = Column(Integer, default=0)
 
     # Relationships
@@ -3771,6 +4023,11 @@ class OrganizationMetaAdsAccount(Base):
     last_sync_error = Column(Text, nullable=True)
     historical_sync_status = Column(String(50), default='pending')  # pending, running, completed, failed
     historical_sync_completed_at = Column(DateTime, nullable=True)
+    # Phase 1 of two-phase backfill (structure + last 30d insights). Flips to
+    # 'completed' once the user can start using the app; historical_sync_*
+    # continues running in the background for the full date range.
+    initial_sync_status = Column(String(20), nullable=False, server_default='pending')  # pending, in_progress, completed, failed
+    initial_sync_completed_at = Column(DateTime, nullable=True)
     consecutive_failures = Column(Integer, default=0)
 
     # Relationships
@@ -3811,6 +4068,8 @@ class OrganizationGA4Account(Base):
     last_sync_error = Column(Text, nullable=True)
     historical_sync_status = Column(String(50), default='pending')
     historical_sync_completed_at = Column(DateTime, nullable=True)
+    initial_sync_status = Column(String(50), nullable=False, server_default='pending')  # pending, in_progress, completed, failed
+    initial_sync_completed_at = Column(DateTime, nullable=True)
     consecutive_failures = Column(Integer, default=0)
 
     # Relationships
@@ -4603,6 +4862,8 @@ class OrganizationSalesforceObject(Base):
     # Historical backfill tracking
     historical_sync_status = Column(String(50))
     historical_sync_completed_at = Column(DateTime(timezone=True))
+    initial_sync_status = Column(String(50), nullable=False, server_default='pending')  # pending, in_progress, completed, failed
+    initial_sync_completed_at = Column(DateTime(timezone=True))
 
     # Metadata
     discovered_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
@@ -4789,6 +5050,11 @@ class SynthReportTakeaway(Base):
     period_start = Column(DateTime(timezone=True), nullable=False)
     period_end = Column(DateTime(timezone=True), nullable=False)
     report_type = Column(String(50), nullable=False, default="combined")  # "sf_leads", "sf_opps", "combined"
+    # Time horizon the takeaway analyzes. '30d' = strategic / multi-week
+    # patterns; '7d' = this-week shifts and 24–72h actions. The Pulse page
+    # exposes both via a header toggle. Defaults to '30d' for backward
+    # compatibility with the existing Synth Report flow.
+    window = Column(String(8), nullable=False, server_default="30d")
     insights = Column(JSONB, nullable=True)            # [{category, title, body, severity}]
     recommended_actions = Column(JSONB, nullable=True)  # [{priority, action, impact, timeline}]
     model_used = Column(String(100), nullable=True)
@@ -4798,6 +5064,7 @@ class SynthReportTakeaway(Base):
 
     __table_args__ = (
         Index('ix_synth_takeaways_org_date', 'organization_id', 'generated_at'),
+        Index('ix_synth_takeaways_org_type_window', 'organization_id', 'report_type', 'window', 'generated_at'),
     )
 
 
@@ -5261,6 +5528,117 @@ class OrganizationMetaLead(Base):
         return f"<OrganizationMetaLead(id={self.id}, org={self.organization_id}, meta_lead_id={self.meta_lead_id}, status={self.status})>"
 
 
+# =============================================================================
+# META LEAD FORMS (per-form config: CTM forwarding URL + enable toggle)
+# =============================================================================
+
+class MetaLeadForm(Base):
+    """
+    One row per (organization, Meta lead form). Populated by a periodic
+    discovery task that calls /{page_id}/leadgen_forms on Meta Graph and
+    upserts here. Hosts per-form config used to forward each new Meta lead
+    to a CallTrackingMetrics FormReactor URL (replacing the old Zapier path).
+    """
+    __tablename__ = "meta_lead_forms"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    page_id_ref = Column(String(36), ForeignKey("organization_meta_pages.id", ondelete="SET NULL"), nullable=True, index=True)
+
+    # Meta identifiers
+    page_id = Column(String(50), nullable=True, index=True)
+    form_id = Column(String(50), nullable=False, index=True)
+    form_name = Column(String(500), nullable=True)
+
+    # Discovery bookkeeping
+    first_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    # CTM forwarding config
+    ctm_receiver_url = Column(Text, nullable=True)
+    # Optional FK to a cached CTM FormReactor. When set, ctm_receiver_url is
+    # mirrored from the reactor's receiver_url (and kept in sync on cascade).
+    # Nulled out when an admin overrides the URL manually per-form.
+    ctm_form_reactor_id = Column(
+        String(36),
+        ForeignKey("ctm_form_reactors.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    forwarding_enabled = Column(Boolean, default=False, nullable=False)
+
+    # Forwarding health
+    last_forwarded_at = Column(DateTime, nullable=True)
+    last_forward_error = Column(Text, nullable=True)
+    last_forward_status_code = Column(Integer, nullable=True)
+    forward_error_count = Column(Integer, default=0, nullable=False)
+
+    # Ads observed for this form (accumulated from lead insert path).
+    # Shape: [{"ad_id": str, "ad_name": str, "campaign_name": str, "last_seen_at": ISO8601}]
+    linked_ads = Column(JSONB, nullable=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'form_id', name='uq_meta_lead_form_org_form'),
+        Index('ix_meta_lead_forms_org_enabled', 'organization_id', 'forwarding_enabled'),
+    )
+
+    def __repr__(self):
+        return f"<MetaLeadForm(org={self.organization_id}, form_id={self.form_id}, enabled={self.forwarding_enabled})>"
+
+
+# =============================================================================
+# CTM FORM REACTORS (cache of CallTrackingMetrics FormReactor endpoints)
+# =============================================================================
+
+class CtmFormReactor(Base):
+    """
+    One row per (organization, CTM FormReactor). Synced daily from CTM's
+    /api/v1/accounts/{account_id}/form_reactors.json endpoint. Holds the full
+    receiver URL (with the per-reactor ?key=... query param) so many Meta forms
+    can be mapped to one reactor and share the same destination.
+
+    A CTM key rotation is handled by re-syncing + cascading the new URL to every
+    MetaLeadForm linked via ctm_form_reactor_id.
+    """
+    __tablename__ = "ctm_form_reactors"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(
+        String(36),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    # CTM identifiers
+    ctm_reactor_id = Column(String(255), nullable=False)  # e.g. FRT472ABB...
+    name = Column(String(500), nullable=True)
+    tracking_source = Column(String(255), nullable=True)
+
+    # Full POST URL including ?key=...  — the source of truth for forwarding
+    receiver_url = Column(Text, nullable=True)
+
+    # False once CTM stops returning it; we keep the row so linked meta forms
+    # don't lose their FK.
+    is_active = Column(Boolean, default=True, nullable=False)
+
+    first_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_synced_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'ctm_reactor_id', name='uq_ctm_form_reactor_org_id'),
+        Index('ix_ctm_form_reactors_org_active', 'organization_id', 'is_active'),
+    )
+
+    def __repr__(self):
+        return f"<CtmFormReactor(org={self.organization_id}, ctm_reactor_id={self.ctm_reactor_id}, active={self.is_active})>"
+
+
 class GoodCallChunk(Base):
     """
     Chunked windows of high-quality CTM call transcripts for RAG-based live coaching.
@@ -5363,17 +5741,58 @@ class CRMVOBRecord(Base):
     submit_to_google = Column(Boolean, default=False, nullable=False)
     facility_name = Column(String(255), nullable=True)
 
+    # Manager / Approval Chain (Salesforce-parity)
+    pa_approval_status = Column(String(50), nullable=True)  # pending, approved, denied
+    pa_reviewed_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    pa_approval_notes = Column(Text, nullable=True)
+    program = Column(String(100), nullable=True)
+    minimum_amount_needed = Column(Numeric(12, 2), nullable=True)
+    file_priority = Column(String(20), nullable=True)  # low, medium, high, urgent
+    loss_qa = Column(Boolean, nullable=True)
+    loss_review_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     pulled_by = relationship("User", foreign_keys=[pulled_by_user_id])
     approved_by = relationship("User", foreign_keys=[approved_by_user_id])
+    pa_reviewed_by = relationship("User", foreign_keys=[pa_reviewed_by_user_id])
+    loss_reviewed_by = relationship("User", foreign_keys=[loss_review_by_user_id])
     lead = relationship("CRMEnhancement", backref="vob_records")
 
     __table_args__ = (
         Index("ix_crm_vob_records_org_lead", "organization_id", "lead_id"),
         Index("ix_crm_vob_records_status", "status"),
         Index("ix_crm_vob_records_lead_created", "lead_id", "created_at"),
+    )
+
+
+class CRMLeadFile(Base):
+    """File attachments for CRM leads — documents, images, PDFs, etc."""
+    __tablename__ = "crm_lead_files"
+
+    id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
+    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=False, index=True)
+    uploaded_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+
+    file_name = Column(String(500), nullable=False)  # Original filename
+    file_key = Column(String(1000), nullable=False)   # S3 key / storage path
+    file_size = Column(Integer, nullable=True)         # Bytes
+    content_type = Column(String(200), nullable=True)  # MIME type
+    description = Column(Text, nullable=True)
+
+    # Optional link to a VOB record (for VOB-specific file attachments like verification PDFs)
+    vob_record_id = Column(String(36), ForeignKey('crm_vob_records.id', ondelete='CASCADE'), nullable=True, index=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    uploaded_by = relationship("User", foreign_keys=[uploaded_by_user_id])
+    lead = relationship("CRMEnhancement", backref="files")
+    vob_record = relationship("CRMVOBRecord", backref="files")
+
+    __table_args__ = (
+        Index("ix_crm_lead_files_org_lead", "organization_id", "lead_id"),
     )
 
 
@@ -5622,4 +6041,144 @@ class CRMPicklistValue(Base):
         UniqueConstraint('organization_id', 'picklist_name', 'value', name='uq_picklist_org_name_value'),
         Index('ix_picklist_org_name', 'organization_id', 'picklist_name'),
         Index('ix_picklist_org_name_active', 'organization_id', 'picklist_name', 'is_active'),
+    )
+
+
+class CRMWorkflowRule(Base):
+    """
+    Org-configurable workflow automation rules.
+
+    When a lead field changes to a specific value, execute an action:
+    - create_task: auto-create a task on the lead
+    - send_notification: send an in-app notification to a user/role
+    - change_field: set another field to a value
+    """
+    __tablename__ = "crm_workflow_rules"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
+    created_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+
+    name = Column(String(255), nullable=False)
+    description = Column(Text, nullable=True)
+    is_active = Column(Boolean, default=True, nullable=False)
+
+    # Trigger: when this field changes to this value
+    trigger_field = Column(String(100), nullable=False)       # e.g. "status"
+    trigger_operator = Column(String(20), nullable=False, default='equals')  # equals, not_equals, changed, any_change
+    trigger_value = Column(String(500), nullable=True)        # e.g. "vob_verified" (None for "any_change")
+
+    # Action to execute
+    action_type = Column(String(50), nullable=False)          # create_task, send_notification, change_field
+    action_config = Column(JSONB, nullable=False, default=dict)
+    # create_task: {"task_text": "...", "priority": "high", "due_days": 1, "assignee_field": "assigned_to_user_id"}
+    # send_notification: {"title": "...", "message": "...", "target_role": "admin" | "target_user_field": "assigned_to_user_id"}
+    # change_field: {"field": "...", "value": "..."}
+
+    # Execution tracking
+    execution_count = Column(Integer, default=0, nullable=False)
+    last_executed_at = Column(DateTime, nullable=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        Index("ix_crm_workflow_rules_org_active", "organization_id", "is_active"),
+    )
+
+
+# =============================================================================
+# CRM TEAM GROUPS — @Closers, @Clinical, @Billing, etc.
+# =============================================================================
+
+class CRMTeamGroup(Base):
+    """Named team group within an org for @mention-based notification routing."""
+    __tablename__ = "crm_team_groups"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
+    name = Column(String(100), nullable=False)
+    description = Column(Text, nullable=True)
+    created_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, onupdate=datetime.utcnow)
+
+    creator = relationship("User", foreign_keys=[created_by_user_id])
+    members = relationship("CRMTeamGroupMember", back_populates="group", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'name', name='uq_team_group_org_name'),
+    )
+
+
+class CRMTeamGroupMember(Base):
+    """Membership in a CRM team group."""
+    __tablename__ = "crm_team_group_members"
+
+    id = Column(Integer, primary_key=True, index=True)
+    group_id = Column(Integer, ForeignKey('crm_team_groups.id', ondelete='CASCADE'), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    added_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    group = relationship("CRMTeamGroup", back_populates="members")
+    user = relationship("User")
+
+    __table_args__ = (
+        UniqueConstraint('group_id', 'user_id', name='uq_team_group_member'),
+    )
+
+
+class CRMLeadChatRoom(Base):
+    """Links a ChatRoom to a CRM lead for lead-specific collaboration threads."""
+    __tablename__ = "crm_lead_chat_rooms"
+
+    id = Column(Integer, primary_key=True, index=True)
+    room_id = Column(Integer, ForeignKey('chat_rooms.id', ondelete='CASCADE'), nullable=False, unique=True)
+    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=False, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    room = relationship("ChatRoom")
+    lead = relationship("CRMEnhancement")
+
+
+class CRMPreScreenRecord(Base):
+    """Structured clinical pre-screen form — replaces free-text prescreen notes."""
+    __tablename__ = "crm_pre_screen_records"
+
+    id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
+    lead_id = Column(Integer, ForeignKey('crm_enhancement.id', ondelete='CASCADE'), nullable=False, index=True)
+
+    submitted_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    assigned_clinical_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+
+    # Workflow status: draft → submitted → in_review → cleared | rejected
+    status = Column(String(30), default='draft', nullable=False)
+
+    # Structured clinical fields
+    substance_history = Column(Text, nullable=True)
+    mental_health_history = Column(Text, nullable=True)
+    current_medications = Column(Text, nullable=True)
+    medical_conditions = Column(Text, nullable=True)
+    prior_treatment = Column(Text, nullable=True)
+    suicide_risk_level = Column(String(30), nullable=True)  # none, low, moderate, high
+    clinical_notes = Column(Text, nullable=True)
+
+    # Clearance tracking
+    cleared_at = Column(DateTime, nullable=True)
+    cleared_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    submitted_by = relationship("User", foreign_keys=[submitted_by_user_id])
+    assigned_clinical = relationship("User", foreign_keys=[assigned_clinical_user_id])
+    cleared_by = relationship("User", foreign_keys=[cleared_by_user_id])
+    lead = relationship("CRMEnhancement", backref="pre_screens")
+
+    __table_args__ = (
+        Index("ix_crm_pre_screen_org_lead", "organization_id", "lead_id"),
+        Index("ix_crm_pre_screen_status", "organization_id", "status"),
     )

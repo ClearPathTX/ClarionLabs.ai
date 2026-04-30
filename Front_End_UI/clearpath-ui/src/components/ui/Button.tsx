@@ -2,7 +2,7 @@ import React from 'react'
 import { cn } from '../../lib/utils'
 
 interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: 'primary' | 'secondary' | 'tertiary' | 'glow'
+  variant?: 'primary' | 'secondary' | 'tertiary' | 'glow' | 'clarion'
   size?: 'sm' | 'md' | 'lg'
   isLoading?: boolean
 }
@@ -16,6 +16,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       secondary: 'bg-surface border border-navy-500/50 text-gray-200 hover:border-primary-500/50 hover:bg-surface-light active:scale-95',
       tertiary: 'bg-transparent text-gray-300 hover:bg-surface hover:text-white active:scale-95',
       glow: 'bg-gradient-to-r from-primary-500 to-cyan-500 text-white shadow-[0_0_20px_rgba(6,182,212,0.5)] hover:shadow-[0_0_40px_rgba(6,182,212,0.8)] active:scale-95 border-2 border-cyan-400/60',
+      clarion: 'bg-clarion-teal text-clarion-teal-ink hover:brightness-110 active:scale-[0.98] rounded-r-lg font-semibold tracking-tight border-0',
     }
 
     const sizes = {

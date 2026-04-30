@@ -243,7 +243,11 @@ export interface LeadDetail {
 
   // Admit Alert
   first_name_last_initial: string | null
+  admit_alert_facility: string | null
+  date_of_commitment: string | null
   projected_admit_datetime: string | null
+  projected_loc: string | null
+  committed_length_of_stay: string | null
   projected_discharge_plan: string | null
   discussed_treatment_plan: string | null
   how_pt_remaining_insured: string | null
@@ -289,7 +293,39 @@ export interface LeadDetail {
     completeness_score: number
   } | null
 
-  // Business Development
+  // HFA / Finance
+  total_amount_collected: number | null
+  billing_account_number: string | null
+  amount_collected: number | null
+  date_processed: string | null
+  type_of_payment: string | null
+  processed_by_user_id: number | null
+  additional_funds_collected: number | null
+  hfa_discussed_for_travel: boolean | null
+  additional_funds_date: string | null
+  additional_funds_by_user_id: number | null
+  cost_hfa_travel: number | null
+
+  // Refer Out / INN Transfer
+  refer_out_insurance_type: string | null
+  willing_to_travel: string | null
+  sa_or_mh: string | null
+  desired_loc: string | null
+  transferred_to: string | null
+  refer_out_note: string | null
+  is_refer_out: boolean | null
+
+  // Outbound Referral Detail
+  outbound_referral_org: string | null
+  outbound_representative: string | null
+  outbound_referral_contact: string | null
+  step_down_referral_status: string | null
+  discharge_date: string | null
+  discharge_location: string | null
+  discharge_type: string | null
+  alumni_discharge_notes: string | null
+
+  // Business Development (legacy)
   reason_for_refer_out: string | null
   referred_to: string | null
   facility_buckets: string | null
@@ -739,7 +775,11 @@ export interface LeadUpdateRequest {
 
   // Admit Alert
   first_name_last_initial?: string
+  admit_alert_facility?: string
+  date_of_commitment?: string
   projected_admit_datetime?: string
+  projected_loc?: string
+  committed_length_of_stay?: string
   projected_discharge_plan?: string
   discussed_treatment_plan?: string
   how_pt_remaining_insured?: string
@@ -773,7 +813,39 @@ export interface LeadUpdateRequest {
   admit_alert_mindfree?: boolean
   admit_alert_bright_mission?: boolean
 
-  // Business Development
+  // HFA / Finance
+  total_amount_collected?: number
+  billing_account_number?: string
+  amount_collected?: number
+  date_processed?: string
+  type_of_payment?: string
+  processed_by_user_id?: number
+  additional_funds_collected?: number
+  hfa_discussed_for_travel?: boolean
+  additional_funds_date?: string
+  additional_funds_by_user_id?: number
+  cost_hfa_travel?: number
+
+  // Refer Out / INN Transfer
+  refer_out_insurance_type?: string
+  willing_to_travel?: string
+  sa_or_mh?: string
+  desired_loc?: string
+  transferred_to?: string
+  refer_out_note?: string
+  is_refer_out?: boolean
+
+  // Outbound Referral Detail
+  outbound_referral_org?: string
+  outbound_representative?: string
+  outbound_referral_contact?: string
+  step_down_referral_status?: string
+  discharge_date?: string
+  discharge_location?: string
+  discharge_type?: string
+  alumni_discharge_notes?: string
+
+  // Business Development (legacy)
   reason_for_refer_out?: string
   referred_to?: string
   facility_buckets?: string
@@ -1387,6 +1459,70 @@ class CRMApiService {
     return response.json()
   }
 
+  // Workflow Rules CRUD
+  async getWorkflowRules(): Promise<WorkflowRule[]> {
+    const r = await apiFetch(`${this.baseUrl}/workflows`, { headers: this.getHeaders() })
+    if (!r.ok) return []
+    return r.json()
+  }
+
+  async createWorkflowRule(data: Omit<WorkflowRule, 'id' | 'execution_count' | 'last_executed_at' | 'created_at'>): Promise<WorkflowRule> {
+    const r = await apiFetch(`${this.baseUrl}/workflows`, { method: 'POST', headers: this.getHeaders(), body: JSON.stringify(data) })
+    if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.detail || 'Failed') }
+    return r.json()
+  }
+
+  async updateWorkflowRule(id: string, data: Partial<WorkflowRule>): Promise<WorkflowRule> {
+    const r = await apiFetch(`${this.baseUrl}/workflows/${id}`, { method: 'PATCH', headers: this.getHeaders(), body: JSON.stringify(data) })
+    if (!r.ok) throw new Error('Failed to update rule')
+    return r.json()
+  }
+
+  async deleteWorkflowRule(id: string): Promise<void> {
+    await apiFetch(`${this.baseUrl}/workflows/${id}`, { method: 'DELETE', headers: this.getHeaders() })
+  }
+
+  // Picklist CRUD
+  async createPicklistValue(data: { name: string; value: string; label: string; display_order?: number; color?: string; is_default?: boolean }): Promise<PicklistValue> {
+    const r = await apiFetch(`${this.baseUrl}/picklists`, { method: 'POST', headers: this.getHeaders(), body: JSON.stringify(data) })
+    if (!r.ok) throw new Error('Failed to create picklist value')
+    return r.json()
+  }
+
+  async updatePicklistValue(id: string, data: Partial<{ value: string; label: string; display_order: number; color: string; is_default: boolean; is_active: boolean }>): Promise<PicklistValue> {
+    const r = await apiFetch(`${this.baseUrl}/picklists/${id}`, { method: 'PATCH', headers: this.getHeaders(), body: JSON.stringify(data) })
+    if (!r.ok) throw new Error('Failed to update picklist value')
+    return r.json()
+  }
+
+  async deletePicklistValue(id: string): Promise<void> {
+    await apiFetch(`${this.baseUrl}/picklists/${id}`, { method: 'DELETE', headers: this.getHeaders() })
+  }
+
+  async getPicklistNames(): Promise<string[]> {
+    const r = await apiFetch(`${this.baseUrl}/picklists/names`, { headers: this.getHeaders() })
+    if (!r.ok) return []
+    return r.json()
+  }
+
+  // Custom Field Definition CRUD
+  async getCustomFieldDefs(objectType?: string): Promise<CustomFieldDef[]> {
+    const params = objectType ? `?object_type=${objectType}` : ''
+    const r = await apiFetch(`${this.baseUrl}/custom-fields${params}`, { headers: this.getHeaders() })
+    if (!r.ok) return []
+    return r.json()
+  }
+
+  async createCustomFieldDef(data: { object_type: string; field_name: string; field_type: string; field_label: string; options?: string[]; section_name?: string; display_order?: number; is_required?: boolean }): Promise<CustomFieldDef> {
+    const r = await apiFetch(`${this.baseUrl}/custom-fields`, { method: 'POST', headers: this.getHeaders(), body: JSON.stringify(data) })
+    if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.detail || 'Failed') }
+    return r.json()
+  }
+
+  async deleteCustomFieldDef(id: string): Promise<void> {
+    await apiFetch(`${this.baseUrl}/custom-fields/${id}`, { method: 'DELETE', headers: this.getHeaders() })
+  }
+
   /**
    * Get call analytics (duration, answer rate, correlation)
    */
@@ -1467,6 +1603,12 @@ class CRMApiService {
     const response = await apiFetch(`${this.baseUrl}/analytics/stage-transitions?${params}`, { headers: this.getHeaders() })
     if (!response.ok) throw new Error('Failed to fetch stage transitions')
     return response.json()
+  }
+
+  async getPipelineForecast(): Promise<PipelineForecast> {
+    const r = await apiFetch(`${this.baseUrl}/analytics/pipeline-forecast`, { headers: this.getHeaders() })
+    if (!r.ok) throw new Error('Failed to fetch forecast')
+    return r.json()
   }
 
   /**
@@ -1648,6 +1790,164 @@ class CRMApiService {
   }
 
   // =========================================================================
+  // VOB QUEUE DASHBOARD
+  // =========================================================================
+
+  async getVOBQueue(filters?: {
+    status?: string
+    facility_name?: string
+    pulled_by_user_id?: number
+    file_priority?: string
+    date_from?: string
+    date_to?: string
+    page?: number
+    page_size?: number
+    sort_by?: string
+    sort_order?: string
+  }): Promise<VOBQueueResponse> {
+    const params = new URLSearchParams()
+    if (filters?.status) params.append('status', filters.status)
+    if (filters?.facility_name) params.append('facility_name', filters.facility_name)
+    if (filters?.pulled_by_user_id) params.append('pulled_by_user_id', String(filters.pulled_by_user_id))
+    if (filters?.file_priority) params.append('file_priority', filters.file_priority)
+    if (filters?.date_from) params.append('date_from', filters.date_from)
+    if (filters?.date_to) params.append('date_to', filters.date_to)
+    params.append('page', String(filters?.page || 1))
+    params.append('page_size', String(filters?.page_size || 50))
+    if (filters?.sort_by) params.append('sort_by', filters.sort_by)
+    if (filters?.sort_order) params.append('sort_order', filters.sort_order)
+
+    const response = await apiFetch(`${this.baseUrl}/vob-queue?${params.toString()}`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to fetch VOB queue')
+    return response.json()
+  }
+
+  async getVOBQueueMetrics(): Promise<VOBQueueMetrics> {
+    const response = await apiFetch(`${this.baseUrl}/vob-queue/metrics`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to fetch VOB metrics')
+    return response.json()
+  }
+
+  // =========================================================================
+  // VOB FILE ATTACHMENTS
+  // =========================================================================
+
+  async getVOBFiles(leadId: number, vobId: string): Promise<FileRecord[]> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/vob-records/${vobId}/files`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) return []
+    return response.json()
+  }
+
+  async uploadVOBFile(leadId: number, vobId: string, file: File, description?: string): Promise<FileRecord> {
+    const formData = new FormData()
+    formData.append('file', file)
+    if (description) formData.append('description', description)
+
+    const token = localStorage.getItem('token') || localStorage.getItem('saas_token')
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/vob-records/${vobId}/files`, {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${token}` },
+      body: formData,
+    })
+    if (!response.ok) throw new Error('Failed to upload VOB file')
+    return response.json()
+  }
+
+  async deleteVOBFile(leadId: number, vobId: string, fileId: string): Promise<void> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/vob-records/${vobId}/files/${fileId}`, {
+      method: 'DELETE',
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to delete VOB file')
+  }
+
+  // =========================================================================
+  // TEAM GROUPS (@mention groups)
+  // =========================================================================
+
+  async getTeamGroups(includeInactive = false): Promise<TeamGroup[]> {
+    const params = includeInactive ? '?include_inactive=true' : ''
+    const response = await apiFetch(`${this.baseUrl}/team-groups${params}`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) return []
+    return response.json()
+  }
+
+  async createTeamGroup(data: { name: string; description?: string }): Promise<TeamGroup> {
+    const response = await apiFetch(`${this.baseUrl}/team-groups`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    })
+    if (!response.ok) {
+      const e = await response.json().catch(() => ({}))
+      throw new Error(e.detail || 'Failed to create team group')
+    }
+    return response.json()
+  }
+
+  async updateTeamGroup(id: number, data: { name?: string; description?: string; is_active?: boolean }): Promise<TeamGroup> {
+    const response = await apiFetch(`${this.baseUrl}/team-groups/${id}`, {
+      method: 'PATCH',
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    })
+    if (!response.ok) throw new Error('Failed to update team group')
+    return response.json()
+  }
+
+  async deleteTeamGroup(id: number): Promise<void> {
+    await apiFetch(`${this.baseUrl}/team-groups/${id}`, {
+      method: 'DELETE',
+      headers: this.getHeaders(),
+    })
+  }
+
+  async getTeamGroupMembers(groupId: number): Promise<TeamGroupMember[]> {
+    const response = await apiFetch(`${this.baseUrl}/team-groups/${groupId}/members`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) return []
+    return response.json()
+  }
+
+  async addTeamGroupMembers(groupId: number, userIds: number[]): Promise<{ added: number; skipped_invalid: number; skipped_duplicate: number }> {
+    const response = await apiFetch(`${this.baseUrl}/team-groups/${groupId}/members`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ user_ids: userIds }),
+    })
+    if (!response.ok) throw new Error('Failed to add members')
+    return response.json()
+  }
+
+  async removeTeamGroupMember(groupId: number, userId: number): Promise<void> {
+    await apiFetch(`${this.baseUrl}/team-groups/${groupId}/members/${userId}`, {
+      method: 'DELETE',
+      headers: this.getHeaders(),
+    })
+  }
+
+  // =========================================================================
+  // ADMIT READINESS
+  // =========================================================================
+
+  async getAdmitReadiness(leadId: number): Promise<AdmitReadiness> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/admit-readiness`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to fetch admit readiness')
+    return response.json()
+  }
+
+  // =========================================================================
   // TASKS
   // =========================================================================
 
@@ -1744,11 +2044,81 @@ class CRMApiService {
     return response.json()
   }
 
+  async sendLeadEmail(leadId: number, data: { subject: string; body: string }): Promise<{ success: boolean; note_id?: string; error?: string }> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/email`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error.detail || 'Failed to send email')
+    }
+    return response.json()
+  }
+
   async getTaskStats(): Promise<TaskStats> {
     const response = await apiFetch(`${this.baseUrl}/tasks/stats`, {
       headers: this.getHeaders(),
     })
     if (!response.ok) throw new Error('Failed to fetch task stats')
+    return response.json()
+  }
+
+  // =========================================================================
+  // FILE ATTACHMENTS
+  // =========================================================================
+
+  async getLeadFiles(leadId: number): Promise<LeadFile[]> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/files`, { headers: this.getHeaders() })
+    if (!response.ok) return []
+    return response.json()
+  }
+
+  async uploadLeadFile(leadId: number, file: File, description?: string): Promise<LeadFile> {
+    const formData = new FormData()
+    formData.append('file', file)
+    if (description) formData.append('description', description)
+    const headers = { ...this.getHeaders() }
+    delete (headers as any)['Content-Type'] // Let browser set multipart boundary
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/files`, {
+      method: 'POST',
+      headers,
+      body: formData,
+    })
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({}))
+      throw new Error(err.detail || 'Failed to upload file')
+    }
+    return response.json()
+  }
+
+  async deleteLeadFile(leadId: number, fileId: string): Promise<void> {
+    await apiFetch(`${this.baseUrl}/leads/${leadId}/files/${fileId}`, {
+      method: 'DELETE',
+      headers: this.getHeaders(),
+    })
+  }
+
+  // =========================================================================
+  // TIMELINE & FIELD HISTORY
+  // =========================================================================
+
+  async getLeadTimeline(leadId: number, page = 1, pageSize = 50): Promise<TimelineResponse> {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/timeline?page=${page}&page_size=${pageSize}`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to fetch timeline')
+    return response.json()
+  }
+
+  async getLeadFieldHistory(leadId: number, field?: string, page = 1, pageSize = 50): Promise<FieldHistoryResponse> {
+    const params = new URLSearchParams({ page: String(page), page_size: String(pageSize) })
+    if (field) params.append('field', field)
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/field-history?${params}`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error('Failed to fetch field history')
     return response.json()
   }
 
@@ -1861,6 +2231,108 @@ export interface SMSSendResponse {
   note_id: string | null
 }
 
+// Workflow Rules
+export interface WorkflowRule {
+  id: string
+  name: string
+  description: string | null
+  is_active: boolean
+  trigger_field: string
+  trigger_operator: string  // equals, not_equals, changed, any_change
+  trigger_value: string | null
+  action_type: string       // create_task, send_notification, change_field
+  action_config: Record<string, unknown>
+  execution_count: number
+  last_executed_at: string | null
+  created_at: string
+}
+
+// Pipeline Forecast
+export interface ForecastStage {
+  stage: string
+  count: number
+  probability: number
+  weighted_count: number
+}
+
+export interface ForecastByOwner {
+  user_id: number | null
+  user_name: string
+  stages: ForecastStage[]
+}
+
+export interface PipelineForecast {
+  total_leads: number
+  total_weighted: number
+  by_stage: ForecastStage[]
+  by_owner: ForecastByOwner[]
+}
+
+// Custom Field Definitions
+export interface CustomFieldDef {
+  id: string
+  organization_id: string
+  object_type: string  // lead, contact, account
+  field_name: string
+  field_type: string   // text, number, date, dropdown, multi_select, checkbox, currency
+  field_label: string
+  options: string[] | null
+  section_name: string | null
+  display_order: number
+  is_required: boolean
+  is_active: boolean
+  created_at: string
+}
+
+// File Attachments
+export interface LeadFile {
+  id: string
+  lead_id: number
+  file_name: string
+  file_size: number | null
+  content_type: string | null
+  description: string | null
+  uploaded_by_user_id: number | null
+  uploaded_by_name: string | null
+  download_url: string | null
+  created_at: string
+}
+
+// Timeline & Field History
+export interface TimelineEntry {
+  id: string
+  entry_type: string  // "note", "task", "vob", "stage_change", "audit", "sms"
+  timestamp: string
+  summary: string
+  user_id: number | null
+  user_name: string | null
+  metadata: Record<string, unknown> | null
+}
+
+export interface TimelineResponse {
+  entries: TimelineEntry[]
+  total: number
+  has_more: boolean
+}
+
+export interface FieldChangeEntry {
+  timestamp: string
+  user_id: number | null
+  user_name: string | null
+  field: string
+  old_value: string | null
+  new_value: string | null
+  action: string
+}
+
+export interface FieldHistoryResponse {
+  field: string
+  resource_type: string
+  resource_id: string
+  changes: FieldChangeEntry[]
+  total: number
+}
+
 // Types for Tasks
 export interface VOBRecord {
   id: string
@@ -1885,6 +2357,15 @@ export interface VOBRecord {
   notes: string | null
   submit_to_google: boolean
   facility_name: string | null
+  // Manager / Approval Chain
+  pa_approval_status: string | null
+  pa_reviewed_by_user_id: number | null
+  pa_approval_notes: string | null
+  program: string | null
+  minimum_amount_needed: number | null
+  file_priority: string | null
+  loss_qa: boolean | null
+  loss_review_by_user_id: number | null
   created_at: string
   updated_at: string | null
 }
@@ -1908,6 +2389,12 @@ export interface VOBCreateRequest {
   copay?: number
   notes?: string
   facility_name?: string
+  // Manager / Approval Chain
+  pa_approval_status?: string
+  pa_approval_notes?: string
+  program?: string
+  minimum_amount_needed?: number
+  file_priority?: string
 }
 
 export interface VOBUpdateRequest extends Partial<VOBCreateRequest> {
@@ -1915,6 +2402,94 @@ export interface VOBUpdateRequest extends Partial<VOBCreateRequest> {
   approval_notes?: string
   submit_to_google?: boolean
   approved?: boolean  // convenience flag — backend sets approved_by + approved_at
+  // Manager / Approval Chain (additional update-only fields)
+  pa_reviewed_by_user_id?: number
+  loss_qa?: boolean
+  loss_review_by_user_id?: number
+}
+
+// VOB Queue Dashboard types
+export interface VOBQueueItem {
+  id: string
+  lead_id: number
+  lead_name: string | null
+  lead_phone: string | null
+  lead_status: string | null
+  insurance_provider: string | null
+  member_id: string | null
+  status: string
+  priority: string | null
+  facility_name: string | null
+  pulled_by_user_id: number | null
+  pulled_at: string | null
+  approved_at: string | null
+  file_priority: string | null
+  pa_approval_status: string | null
+  program: string | null
+  notes: string | null
+  created_at: string
+  updated_at: string | null
+}
+
+export interface VOBQueueMetrics {
+  total: number
+  by_status: Record<string, number>
+  by_facility: Record<string, number>
+  avg_completion_hours: number | null
+}
+
+export interface VOBQueueResponse {
+  vobs: VOBQueueItem[]
+  total: number
+  page: number
+  page_size: number
+  metrics: VOBQueueMetrics
+}
+
+// File attachment types
+export interface FileRecord {
+  id: string
+  lead_id: number
+  file_name: string
+  file_size: number | null
+  content_type: string | null
+  description: string | null
+  uploaded_by_user_id: number | null
+  uploaded_by_name: string | null
+  download_url: string | null
+  created_at: string
+}
+
+// Admit Readiness
+export interface AdmitReadinessItem {
+  label: string
+  met: boolean
+}
+
+export interface AdmitReadiness {
+  vob_complete: boolean
+  assessment_done: boolean
+  required_docs: AdmitReadinessItem[]
+  all_met: boolean
+}
+
+// Team Group types (@mention groups)
+export interface TeamGroup {
+  id: number
+  name: string
+  description: string | null
+  is_active: boolean
+  member_count: number
+  created_by_user_id: number | null
+  created_at: string
+  updated_at: string | null
+}
+
+export interface TeamGroupMember {
+  user_id: number
+  user_name: string | null
+  user_email: string | null
+  added_at: string
 }
 
 export interface CRMTask {
@@ -2405,7 +2980,7 @@ export interface ImportTargetField {
 
 export interface ImportDetectedObject {
   filename: string
-  object_type: 'lead' | 'contact' | 'account'
+  object_type: 'lead' | 'contact' | 'account' | 'opportunity'
   row_count: number
   columns: string[]
   mappings: ImportFieldMapping[]
@@ -2428,7 +3003,7 @@ export interface ConfirmedFieldMapping {
 }
 
 export interface ObjectImportConfig {
-  object_type: 'lead' | 'contact' | 'account'
+  object_type: 'lead' | 'contact' | 'account' | 'opportunity' | 'opportunity'
   filename: string
   mode: 'insert' | 'upsert'
   mappings: ConfirmedFieldMapping[]
@@ -2452,6 +3027,22 @@ export interface ImportExecuteResponse {
   results: ObjectImportResult[]
   total_created: number
   total_errors: number
+}
+
+export interface ImportJobStartResponse {
+  job_id: string
+  status: string
+}
+
+export interface ImportJobStatus {
+  status: 'queued' | 'running' | 'completed' | 'failed'
+  current_object: string | null
+  rows_processed: number
+  rows_total: number
+  objects_completed: ObjectImportResult[]
+  started_at: string | null
+  error_message: string | null
+  results: ImportExecuteResponse | null
 }
 
 export const importWizardApi = {
@@ -2511,8 +3102,8 @@ export const importWizardApi = {
     })
   },
 
-  async execute(data: ImportExecuteRequest): Promise<ImportExecuteResponse> {
-    const r = await fetch(`${API_BASE_URL}/crm/import-wizard/execute`, {
+  async execute(data: ImportExecuteRequest): Promise<{ job_id: string; status: string }> {
+    const r = await apiFetch(`${API_BASE_URL}/crm/import-wizard/execute`, {
       method: 'POST',
       headers: _authHeaders(),
       body: JSON.stringify(data),
@@ -2524,8 +3115,19 @@ export const importWizardApi = {
     return r.json()
   },
 
+  async status(jobId: string): Promise<ImportJobStatus> {
+    const r = await apiFetch(`${API_BASE_URL}/crm/import-wizard/status/${jobId}`, {
+      headers: _authHeaders(),
+    })
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}))
+      throw new Error(err.detail || 'Failed to fetch import status')
+    }
+    return r.json()
+  },
+
   async getTargetFields(objectType: string): Promise<ImportTargetField[]> {
-    const r = await fetch(`${API_BASE_URL}/crm/import-wizard/target-fields/${objectType}`, {
+    const r = await apiFetch(`${API_BASE_URL}/crm/import-wizard/target-fields/${objectType}`, {
       headers: _authHeaders(),
     })
     if (!r.ok) return []

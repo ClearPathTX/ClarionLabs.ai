@@ -21,6 +21,7 @@ import {
 import { Button } from '../components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
 import { ProfileButton } from '../components/ProfileButton'
+import { ClarionMark } from '../components/brand/ClarionMark'
 import { Badge } from '../components/ui/Badge'
 import { formatCurrency, formatNumber, formatPercent } from '../lib/utils'
 import { analyticsApi } from '../services/analyticsApi'
@@ -159,8 +160,8 @@ export const CampaignDetail = () => {
           <div className="flex items-center gap-6">
             {/* Logo */}
             <div className="relative group">
-              <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300"></div>
-              <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-11 w-11 object-contain" />
+              <div className="absolute -inset-1 bg-clarion-rose-soft rounded-xl opacity-40 group-hover:opacity-70 blur transition duration-300"></div>
+              <span className="relative inline-flex"><ClarionMark size={44} /></span>
             </div>
 
             {/* Back Button */}

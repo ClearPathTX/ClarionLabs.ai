@@ -21,6 +21,14 @@ export interface SaaSUser {
   last_name?: string
   full_name?: string
   role?: 'owner' | 'admin' | 'member' | 'viewer'
+  is_email_verified?: boolean
+  timezone?: string
+  /** Server-persisted UI theme preference. ``null`` (or absent) means the
+   *  user has not picked one and the client should fall back to localStorage
+   *  / its default. */
+  theme?: 'light' | 'dark' | null
+  deletion_status?: 'pending' | 'cancelled' | 'completed' | 'anonymized' | null
+  deletion_scheduled_for?: string | null
   subscription_tier: 'free' | 'standard' | 'internal'
   subscription_status: 'trialing' | 'active' | 'canceled' | 'past_due' | 'trial_expired'
   trial_ends_at?: string
@@ -391,6 +399,32 @@ export interface OnboardingDashboardStatus {
   dismissed: boolean
 }
 
+export interface UserGroup {
+  id: string
+  name: string
+  description: string | null
+  member_count: number
+  created_by_user_id: number | null
+  created_at: string | null
+  updated_at: string | null
+}
+
+export interface UserGroupMember {
+  id: string
+  user_id: number
+  email: string | null
+  full_name: string | null
+  added_at: string | null
+}
+
+export interface MyUserGroup {
+  id: string
+  name: string
+  description: string | null
+  added_at: string | null
+  members: UserGroupMember[]
+}
+
 // =============================================================================
 // SaaS API Service
 // =============================================================================
@@ -466,6 +500,29 @@ class SaaSApiService {
 
     if (!response.ok) {
       throw new Error('Failed to fetch profile')
+    }
+
+    const user = await response.json()
+    this.setUser(user)
+    return user
+  }
+
+  /**
+   * Partial-update current SaaS user profile.
+   *
+   * Currently supports ``theme`` (light/dark/null). Pass ``null`` to clear
+   * the server-side preference back to "not set" (client falls back to
+   * localStorage / its default).
+   */
+  async updateProfile(updates: { theme?: 'light' | 'dark' | null }): Promise<SaaSUser> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/profile`, {
+      method: 'PATCH',
+      body: JSON.stringify(updates),
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to update profile' }))
+      throw new Error(error.detail || 'Failed to update profile')
     }
 
     const user = await response.json()
@@ -1378,6 +1435,93 @@ class SaaSApiService {
       const error = await response.json().catch(() => ({ detail: 'Failed to remove member' }))
       throw new Error(error.detail || 'Failed to remove member')
     }
+    return response.json()
+  }
+
+  // ===========================================================================
+  // User Groups
+  // ===========================================================================
+
+  async getUserGroups(): Promise<{ groups: UserGroup[] }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/user-groups/`)
+    if (!response.ok) throw new Error('Failed to fetch user groups')
+    return response.json()
+  }
+
+  async createUserGroup(name: string, description?: string | null): Promise<UserGroup> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/user-groups/`, {
+      method: 'POST',
+      body: JSON.stringify({ name, description: description ?? null }),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to create group' }))
+      throw new Error(error.detail || 'Failed to create group')
+    }
+    return response.json()
+  }
+
+  async updateUserGroup(
+    groupId: string,
+    updates: { name?: string; description?: string | null },
+  ): Promise<UserGroup> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/user-groups/${groupId}`, {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to update group' }))
+      throw new Error(error.detail || 'Failed to update group')
+    }
+    return response.json()
+  }
+
+  async deleteUserGroup(groupId: string): Promise<void> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/user-groups/${groupId}`, {
+      method: 'DELETE',
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to delete group' }))
+      throw new Error(error.detail || 'Failed to delete group')
+    }
+  }
+
+  async getUserGroupMembers(groupId: string): Promise<{ members: UserGroupMember[] }> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/user-groups/${groupId}/members`,
+    )
+    if (!response.ok) throw new Error('Failed to fetch group members')
+    return response.json()
+  }
+
+  async addUserGroupMember(groupId: string, userId: number): Promise<UserGroupMember> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/user-groups/${groupId}/members`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ user_id: userId }),
+      },
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to add member' }))
+      throw new Error(error.detail || 'Failed to add member')
+    }
+    return response.json()
+  }
+
+  async removeUserGroupMember(groupId: string, userId: number): Promise<void> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/user-groups/${groupId}/members/${userId}`,
+      { method: 'DELETE' },
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to remove member' }))
+      throw new Error(error.detail || 'Failed to remove member')
+    }
+  }
+
+  async getMyUserGroups(): Promise<{ groups: MyUserGroup[] }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/user-groups/me`)
+    if (!response.ok) throw new Error('Failed to fetch your groups')
     return response.json()
   }
 

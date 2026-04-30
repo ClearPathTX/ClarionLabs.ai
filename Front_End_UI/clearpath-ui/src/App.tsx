@@ -37,6 +37,9 @@ import { LeadDetail } from './pages/LeadDetail'
 import { MetaLeadDetail } from './pages/MetaLeadDetail'
 import { ActivityInsights } from './pages/ActivityInsights'
 import { CRMCalendar } from './pages/CRMCalendar'
+import { CRMSettings } from './pages/CRMSettings'
+import { CRMReportBuilder } from './pages/CRMReportBuilder'
+import { VOBDashboard } from './pages/VOBDashboard'
 import DataImportWizard from './pages/DataImportWizard'
 import Recommendations from './pages/Recommendations'
 import OutcomesDashboard from './pages/OutcomesDashboard'
@@ -61,12 +64,13 @@ import { MessengerInbox } from './pages/MessengerInbox'
 import { LiveCallCoach } from './pages/LiveCallCoach'
 import { CTMDashboard } from './pages/CTMDashboard'
 import { CTMAgentProfile } from './pages/CTMAgentProfile'
-import { SynthReport } from './pages/SynthReport'
+// SynthReport is mounted via MissionControl (Home initialView="synth"),
+// not as a top-level route — direct import was leftover from earlier
+// routing and was failing the build with TS6133 (unused).
 import { CtmPhoneWidget } from './components/CtmPhoneWidget'
 import { TwilioDeviceProvider } from './contexts/TwilioDeviceContext'
 import { HelpWidget } from './components/saas/HelpWidget'
 import { AnalystWidgetProvider } from './contexts/AnalystWidgetContext'
-import { NavHistoryProvider } from './contexts/NavHistoryContext'
 import { AnalystWidgetGlobal } from './components/AnalystWidgetGlobal'
 import { MLVersioning } from './pages/MLVersioning'
 import { authApi } from './services/authApi'
@@ -94,6 +98,7 @@ import { SSOCallback } from './pages/saas/SSOCallback'
 import { PrivacyPolicy } from './pages/PrivacyPolicy'
 import { CookiePolicy } from './pages/CookiePolicy'
 import { CookieConsentBanner } from './components/CookieConsentBanner'
+import { PendingDeletionBannerGlobal } from './components/PendingDeletionBannerGlobal'
 import { AuditLog } from './pages/AuditLog'
 import { SaaSProtectedRoute } from './components/saas/SaaSProtectedRoute'
 import { SaaSAdminRoute } from './components/saas/SaaSAdminRoute'
@@ -111,10 +116,19 @@ const PhoneWidgetGlobal = () => {
   return <CtmPhoneWidget />
 }
 
+/** HelpWidget renders ONLY on the Mission Control dashboards. Inner
+ *  pages (CRM, dialer, modules, etc.) have their own context and the
+ *  floating button was getting in the way of in-page UI. If we ever
+ *  want help across more pages, add them to this allowlist — explicit
+ *  beats spreading the widget everywhere again. */
+const HELP_WIDGET_PATHS = [
+  '/home', '/saas/dashboard',
+  '/pulse', '/saas/pulse',
+  '/synth-report', '/saas/synth-report',
+]
 const HelpWidgetGlobal = () => {
   const location = useLocation()
-  // Already rendered by SaaSProtectedRoute on /saas/* routes
-  if (location.pathname.startsWith('/saas/')) return null
+  if (!HELP_WIDGET_PATHS.includes(location.pathname)) return null
   if (!authApi.isAuthenticated()) return null
   return <HelpWidget />
 }
@@ -150,7 +164,6 @@ function App() {
     <ErrorBoundary>
       <ToastProvider>
         <BrowserRouter>
-          <NavHistoryProvider>
           <AnalystWidgetProvider>
           <Routes>
         {/* Public routes - no authentication required */}
@@ -180,7 +193,10 @@ function App() {
         <Route path="/crm/contacts" element={<ProtectedRoute><MediaGeneratorGuard><Contacts /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/contacts/import" element={<ProtectedRoute><MediaGeneratorGuard><ContactImport /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/contacts/:contactId" element={<ProtectedRoute><MediaGeneratorGuard><ContactDetail /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/vob-dashboard" element={<ProtectedRoute><MediaGeneratorGuard><VOBDashboard /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/calendar" element={<ProtectedRoute><MediaGeneratorGuard><CRMCalendar /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/settings" element={<ProtectedRoute><MediaGeneratorGuard><CRMSettings /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/reports" element={<ProtectedRoute><MediaGeneratorGuard><CRMReportBuilder /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/import" element={<ProtectedRoute><MediaGeneratorGuard><DataImportWizard /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/dashboard" element={<ProtectedRoute><MediaGeneratorGuard><CRMDashboard /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/activity-insights" element={<ProtectedRoute><MediaGeneratorGuard><ActivityInsights /></MediaGeneratorGuard></ProtectedRoute>} />
@@ -231,8 +247,15 @@ function App() {
         {/* Live Call Coach - real-time AI coaching during CTM calls */}
         <Route path="/live-coach" element={<ProtectedRoute><MediaGeneratorGuard><LiveCallCoach /></MediaGeneratorGuard></ProtectedRoute>} />
 
-        {/* SynthReport - Unified Performance Dashboard (accessible to clients) */}
-        <Route path="/synth-report" element={<ProtectedRoute><MediaGeneratorGuard><SynthReport /></MediaGeneratorGuard></ProtectedRoute>} />
+        {/* SynthReport - inline tab on the Mission Control shell. Same
+            component as /home, just mounted with initialView="synth" so
+            deep-links and the McHeader tab share one mount. */}
+        <Route path="/synth-report" element={<ProtectedRoute><MediaGeneratorGuard><Home initialView="synth" /></MediaGeneratorGuard></ProtectedRoute>} />
+
+        {/* Pulse - inline tab on the Mission Control shell. Same component
+            as /home, just mounted with initialView="pulse" so deep-links
+            land on the Pulse view. Tab switching inside MC is state-only. */}
+        <Route path="/pulse" element={<ProtectedRoute><MediaGeneratorGuard><Home initialView="pulse" /></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* SMS Inbox - SendBlue messaging for Meta leads (accessible to all reps) */}
         <Route path="/sms-inbox" element={<ProtectedRoute><MediaGeneratorGuard><SMSInbox /></MediaGeneratorGuard></ProtectedRoute>} />
@@ -251,6 +274,11 @@ function App() {
 
         {/* ML Model Versioning - admin only */}
         <Route path="/ml-versioning" element={<ProtectedRoute><AdminOnlyGuard><MLVersioning /></AdminOnlyGuard></ProtectedRoute>} />
+
+        {/* Help center — accessible from both staff (/home) and SaaS (/saas/dashboard)
+            surfaces. SaaSHelpCenter is content-only (no SaaS-specific guards in
+            its body); it's wrapped in the matching auth route per surface. */}
+        <Route path="/help" element={<ProtectedRoute><SaaSHelpCenter /></ProtectedRoute>} />
 
         {/* SaaS Platform routes */}
         <Route path="/saas/register" element={<SaaSRegister />} />
@@ -278,7 +306,8 @@ function App() {
         <Route path="/saas/sync" element={<SaaSProtectedRoute><SaaSSyncDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/ctm-dashboard" element={<SaaSProtectedRoute><CTMDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/ctm-dashboard/agent/:agentName" element={<SaaSProtectedRoute><CTMAgentProfile /></SaaSProtectedRoute>} />
-        <Route path="/saas/synth-report" element={<SaaSProtectedRoute><SynthReport /></SaaSProtectedRoute>} />
+        <Route path="/saas/synth-report" element={<SaaSProtectedRoute><SaaSDashboard initialView="synth" /></SaaSProtectedRoute>} />
+        <Route path="/saas/pulse" element={<SaaSProtectedRoute><SaaSDashboard initialView="pulse" /></SaaSProtectedRoute>} />
         <Route path="/saas/crm" element={<SaaSProtectedRoute><CRMHome /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/opportunities" element={<SaaSProtectedRoute><Opportunities /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/opportunities/:leadId" element={<SaaSProtectedRoute><OpportunityDetail /></SaaSProtectedRoute>} />
@@ -286,7 +315,10 @@ function App() {
         <Route path="/saas/crm/contacts" element={<SaaSProtectedRoute><Contacts /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/contacts/import" element={<SaaSProtectedRoute><ContactImport /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/contacts/:contactId" element={<SaaSProtectedRoute><ContactDetail /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/vob-dashboard" element={<SaaSProtectedRoute><VOBDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/calendar" element={<SaaSProtectedRoute><CRMCalendar /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/settings" element={<SaaSProtectedRoute><CRMSettings /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/reports" element={<SaaSProtectedRoute><CRMReportBuilder /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/import" element={<SaaSProtectedRoute><DataImportWizard /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/dashboard" element={<SaaSProtectedRoute><CRMDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/activity-insights" element={<SaaSProtectedRoute><ActivityInsights /></SaaSProtectedRoute>} />
@@ -308,12 +340,12 @@ function App() {
         {/* Fallback - redirect to login */}
         <Route path="*" element={<Navigate to="/login" replace />} />
           </Routes>
+          <PendingDeletionBannerGlobal />
           <PhoneWidgetGlobal />
           <HelpWidgetGlobal />
           <AnalystWidgetGlobal />
           <CookieConsentBanner />
           </AnalystWidgetProvider>
-          </NavHistoryProvider>
         </BrowserRouter>
       </ToastProvider>
     </ErrorBoundary>

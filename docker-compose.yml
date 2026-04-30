@@ -38,10 +38,10 @@ services:
       - DB_POOL_PRE_PING=${DB_POOL_PRE_PING:-1}
 
       # CRM Database (standalone)
-      - CRM_POSTGRES_SERVER=${CRM_POSTGRES_SERVER:-clarion-crm-postgres-local}
+      - CRM_POSTGRES_SERVER=${CRM_POSTGRES_SERVER:-clearpath-postgres-local}
       - CRM_POSTGRES_USER=${CRM_POSTGRES_USER:-postgres}
       - CRM_POSTGRES_PASSWORD=${CRM_POSTGRES_PASSWORD:-clarionontop2026}
-      - CRM_POSTGRES_DB=${CRM_POSTGRES_DB:-clarion_crm}
+      - CRM_POSTGRES_DB=${CRM_POSTGRES_DB:-clarion_postgres}
       - CRM_POSTGRES_PORT=${CRM_POSTGRES_PORT:-5432}
 
       # Security
@@ -215,6 +215,13 @@ services:
       - POSTGRES_PORT=${POSTGRES_PORT}
       - DB_POOL_PRE_PING=${DB_POOL_PRE_PING:-1}
 
+      # CRM Database
+      - CRM_POSTGRES_SERVER=${CRM_POSTGRES_SERVER:-clearpath-postgres-local}
+      - CRM_POSTGRES_USER=${CRM_POSTGRES_USER:-postgres}
+      - CRM_POSTGRES_PASSWORD=${CRM_POSTGRES_PASSWORD:-clarionontop2026}
+      - CRM_POSTGRES_DB=${CRM_POSTGRES_DB:-clarion_postgres}
+      - CRM_POSTGRES_PORT=${CRM_POSTGRES_PORT:-5432}
+
       # Security
       - SECRET_KEY=${SECRET_KEY:-please-change-this-secret-key-in-production}
       - API_KEY=${API_KEY}
@@ -332,6 +339,13 @@ services:
       - POSTGRES_PORT=${POSTGRES_PORT}
       - DB_POOL_PRE_PING=${DB_POOL_PRE_PING:-1}
 
+      # CRM Database
+      - CRM_POSTGRES_SERVER=${CRM_POSTGRES_SERVER:-clearpath-postgres-local}
+      - CRM_POSTGRES_USER=${CRM_POSTGRES_USER:-postgres}
+      - CRM_POSTGRES_PASSWORD=${CRM_POSTGRES_PASSWORD:-clarionontop2026}
+      - CRM_POSTGRES_DB=${CRM_POSTGRES_DB:-clarion_postgres}
+      - CRM_POSTGRES_PORT=${CRM_POSTGRES_PORT:-5432}
+
       # Security
       - SECRET_KEY=${SECRET_KEY:-please-change-this-secret-key-in-production}
       - API_KEY=${API_KEY}
@@ -374,7 +388,7 @@ services:
       context: ./Front_End_UI/clearpath-ui
       dockerfile: Dockerfile
       args:
-        VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
+        VITE_API_URL: ${VITE_API_URL:-}
         VITE_API_KEY: ${VITE_API_KEY:-clearpath-ml-dev-key-2024}
         VITE_STRIPE_PUBLISHABLE_KEY: ${VITE_STRIPE_PUBLISHABLE_KEY}
     container_name: clearpath-frontend

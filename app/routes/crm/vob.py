@@ -309,8 +309,17 @@ async def run_vob_check_from_lead(
                 provider_taxonomy=provider_taxonomy,
             )
 
-            # Parse response
-            parsed = stedi_service.parse_response(response_payload)
+            # Parse response. Thread policy_context so the matcher can resolve
+            # the entered policy's honest status when Stedi returns multiple
+            # planStatus[] entries. ClickUp 86e12jq67.
+            parsed = stedi_service.parse_response(
+                response_payload,
+                policy_context={
+                    "group_number": policy.group_number,
+                    "plan_name": policy.plan_name,
+                    "payer_name": policy.payer_name,
+                },
+            )
 
             # Update check record with results
             db_check.request_payload = request_payload
@@ -319,6 +328,9 @@ async def run_vob_check_from_lead(
             db_check.response_received_at = datetime.utcnow()
             db_check.is_active = parsed.get("is_active")
             db_check.coverage_status = parsed.get("coverage_status")
+            db_check.matched_plan_status = parsed.get("matched_plan_status")
+            db_check.matched_plan_details = parsed.get("matched_plan_details")
+            db_check.other_active_plans = parsed.get("other_active_plans")
             db_check.plan_name = parsed.get("plan_name")
             db_check.plan_type = parsed.get("plan_type")
             db_check.ind_deductible_remaining = parsed.get("ind_deductible_remaining")

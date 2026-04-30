@@ -63,18 +63,6 @@ def _safe_rate(numerator: int, denominator: int) -> float:
     return round((numerator / denominator) * 100, 1)
 
 
-def _is_dead_air_case():
-    return case(
-        (DCA.outcome == 'screening_detected', 1),
-        (
-            DCA.outcome.in_(ANSWERED_OUTCOMES) &
-            ((DCA.talk_time == None) | (DCA.talk_time < MIN_TALK_SECONDS)),
-            1,
-        ),
-        else_=0,
-    )
-
-
 def _is_connected_case():
     return case(
         (
@@ -103,7 +91,6 @@ def get_summary(
         func.sum(case((DCA.outcome.in_(TRANSFERRED_OUTCOMES), 1), else_=0)).label('calls_transferred'),
         func.sum(case((DCA.outcome == 'completed', 1), else_=0)).label('calls_completed'),
         func.sum(_is_connected_case()).label('truly_connected'),
-        func.sum(_is_dead_air_case()).label('dead_air'),
         func.sum(case((DCA.outcome == 'no_answer', 1), else_=0)).label('no_answers'),
         func.sum(case((DCA.outcome == 'busy', 1), else_=0)).label('busy_signals'),
         func.sum(case((DCA.outcome == 'voicemail', 1), else_=0)).label('voicemails'),
@@ -142,7 +129,6 @@ def get_summary(
     total = row.total_calls or 0
     answered = row.calls_answered or 0
     connected = row.truly_connected or 0
-    dead_air = row.dead_air or 0
     days = max((d_end - d_start).days + 1, 1)
     reps = max(row.active_reps or 0, 1)
     unique_leads = row.unique_leads or 0
@@ -156,7 +142,6 @@ def get_summary(
         "calls_transferred": row.calls_transferred or 0,
         "calls_completed": row.calls_completed or 0,
         "truly_connected_calls": connected,
-        "dead_air_calls": dead_air,
         "no_answers": row.no_answers or 0,
         "busy_signals": row.busy_signals or 0,
         "voicemails": row.voicemails or 0,
@@ -197,7 +182,6 @@ def get_daily_trends(
         day_col,
         func.count(DCA.id).label('total'),
         func.sum(_is_connected_case()).label('connected'),
-        func.sum(_is_dead_air_case()).label('dead_air'),
         func.sum(case((DCA.outcome == 'no_answer', 1), else_=0)).label('no_answers'),
         func.sum(case((DCA.outcome == 'voicemail', 1), else_=0)).label('voicemails'),
         func.sum(case((DCA.outcome == 'screening_detected', 1), else_=0)).label('screening'),
@@ -212,7 +196,6 @@ def get_daily_trends(
             "date": r.day.isoformat() if hasattr(r.day, 'isoformat') else str(r.day),
             "total_calls": r.total or 0,
             "connected": r.connected or 0,
-            "dead_air": r.dead_air or 0,
             "no_answers": r.no_answers or 0,
             "voicemails": r.voicemails or 0,
             "screening": r.screening or 0,
@@ -244,7 +227,6 @@ def get_rep_leaderboard(
         func.count(DCA.id).label('total_calls'),
         func.sum(case((DCA.outcome.in_(ANSWERED_OUTCOMES), 1), else_=0)).label('answered'),
         func.sum(_is_connected_case()).label('connected'),
-        func.sum(_is_dead_air_case()).label('dead_air'),
         func.sum(case((DCA.outcome.in_(TRANSFERRED_OUTCOMES), 1), else_=0)).label('transfers'),
         func.sum(case((DCA.outcome == 'no_answer', 1), else_=0)).label('no_answers'),
         func.sum(case((DCA.outcome == 'voicemail', 1), else_=0)).label('voicemails'),
@@ -303,7 +285,6 @@ def get_rep_leaderboard(
             "rep_name": name_map.get(r.rep_id, f"Rep #{r.rep_id}"),
             "total_calls": total,
             "connected_calls": connected,
-            "dead_air_calls": r.dead_air or 0,
             "transfers": r.transfers or 0,
             "no_answers": r.no_answers or 0,
             "voicemails": r.voicemails or 0,
@@ -391,7 +372,6 @@ def get_hourly_heatmap(
         hour_col,
         func.count(DCA.id).label('total'),
         func.sum(_is_connected_case()).label('connected'),
-        func.sum(_is_dead_air_case()).label('dead_air'),
     ).filter(*filters).group_by(hour_col).order_by(hour_col).all()
 
     hour_map = {int(r.hour): r for r in rows}
@@ -400,12 +380,10 @@ def get_hourly_heatmap(
         r = hour_map.get(h)
         total = r.total if r else 0
         connected = (r.connected or 0) if r else 0
-        dead_air = (r.dead_air or 0) if r else 0
         result.append({
             "hour": h,
             "total_calls": total,
             "connected_calls": connected,
-            "dead_air_calls": dead_air,
             "connection_rate": _safe_rate(connected, total),
         })
     return result
@@ -485,7 +463,6 @@ def get_outcome_distribution(
     row = db.query(
         func.count(DCA.id).label('total'),
         func.sum(_is_connected_case()).label('connected'),
-        func.sum(_is_dead_air_case()).label('dead_air'),
         func.sum(case((DCA.outcome == 'no_answer', 1), else_=0)).label('no_answer'),
         func.sum(case((DCA.outcome == 'busy', 1), else_=0)).label('busy'),
         func.sum(case((DCA.outcome == 'voicemail', 1), else_=0)).label('voicemail'),
@@ -496,11 +473,9 @@ def get_outcome_distribution(
 
     total = row.total or 0
     connected = row.connected or 0
-    dead_air = row.dead_air or 0
 
     outcomes_raw = [
         ("Connected", connected),
-        ("Dead Air", dead_air),
         ("No Answer", row.no_answer or 0),
         ("Voicemail", row.voicemail or 0),
         ("Busy", row.busy or 0),
@@ -517,7 +492,6 @@ def get_outcome_distribution(
     return {
         "total_calls": total,
         "truly_connected": connected,
-        "dead_air": dead_air,
         "outcomes": outcomes,
     }
 
@@ -531,7 +505,6 @@ def get_state_breakdown(
         DCA.lead_state,
         func.count(DCA.id).label('total'),
         func.sum(_is_connected_case()).label('connected'),
-        func.sum(_is_dead_air_case()).label('dead_air'),
     ).filter(
         *filters,
         DCA.lead_state != None,
@@ -544,7 +517,6 @@ def get_state_breakdown(
             "state": r.lead_state,
             "total_calls": r.total or 0,
             "connected": r.connected or 0,
-            "dead_air": r.dead_air or 0,
             "connection_rate": _safe_rate(r.connected or 0, r.total or 0),
         }
         for r in rows

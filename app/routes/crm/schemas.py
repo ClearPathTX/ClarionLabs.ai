@@ -8,7 +8,7 @@ extracted from crm_api.py for better organization and reusability.
 from datetime import datetime
 from typing import List, Optional, Dict, Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 # =============================================================================
@@ -68,6 +68,13 @@ class LeadListItem(BaseModel):
     activity_bucket: Optional[str] = None  # no_activity|idle|no_upcoming|overdue|due_today|upcoming
     # Data completeness (lightweight — no call data check to avoid N+1)
     completeness_score: Optional[int] = None
+
+    @field_validator("qualifying_factors", "labels", mode="before")
+    @classmethod
+    def _coerce_str_to_list(cls, v):
+        if isinstance(v, str):
+            return [s.strip() for s in v.split(";") if s.strip()] if v else []
+        return v
 
     class Config:
         from_attributes = True
@@ -221,7 +228,11 @@ class LeadDetail(BaseModel):
 
     # Admit Alert
     first_name_last_initial: Optional[str] = None
+    admit_alert_facility: Optional[str] = None
+    date_of_commitment: Optional[datetime] = None
     projected_admit_datetime: Optional[datetime] = None
+    projected_loc: Optional[str] = None
+    committed_length_of_stay: Optional[str] = None
     projected_discharge_plan: Optional[str] = None
     discussed_treatment_plan: Optional[str] = None
     how_pt_remaining_insured: Optional[str] = None
@@ -260,7 +271,39 @@ class LeadDetail(BaseModel):
     # Data completeness indicators
     data_completeness: Optional[DataCompleteness] = None
 
-    # Business Development
+    # HFA / Finance
+    total_amount_collected: Optional[float] = None
+    billing_account_number: Optional[str] = None
+    amount_collected: Optional[float] = None
+    date_processed: Optional[datetime] = None
+    type_of_payment: Optional[str] = None
+    processed_by_user_id: Optional[int] = None
+    additional_funds_collected: Optional[float] = None
+    hfa_discussed_for_travel: Optional[bool] = None
+    additional_funds_date: Optional[datetime] = None
+    additional_funds_by_user_id: Optional[int] = None
+    cost_hfa_travel: Optional[float] = None
+
+    # Refer Out / INN Transfer
+    refer_out_insurance_type: Optional[str] = None
+    willing_to_travel: Optional[str] = None
+    sa_or_mh: Optional[str] = None
+    desired_loc: Optional[str] = None
+    transferred_to: Optional[str] = None
+    refer_out_note: Optional[str] = None
+    is_refer_out: Optional[bool] = None
+
+    # Outbound Referral Detail
+    outbound_referral_org: Optional[str] = None
+    outbound_representative: Optional[str] = None
+    outbound_referral_contact: Optional[str] = None
+    step_down_referral_status: Optional[str] = None
+    discharge_date: Optional[datetime] = None
+    discharge_location: Optional[str] = None
+    discharge_type: Optional[str] = None
+    alumni_discharge_notes: Optional[str] = None
+
+    # Business Development (legacy)
     reason_for_refer_out: Optional[str] = None
     referred_to: Optional[str] = None
     facility_buckets: Optional[str] = None
@@ -299,6 +342,13 @@ class LeadDetail(BaseModel):
     ad_group_assignment: Optional[str] = None
     last_modified_by_user_id: Optional[int] = None
     last_modified_at: Optional[datetime] = None
+
+    @field_validator("qualifying_factors", "labels", mode="before")
+    @classmethod
+    def _coerce_str_to_list(cls, v):
+        if isinstance(v, str):
+            return [s.strip() for s in v.split(";") if s.strip()] if v else []
+        return v
 
     class Config:
         from_attributes = True
@@ -427,7 +477,11 @@ class LeadUpdateRequest(BaseModel):
 
     # Admit Alert
     first_name_last_initial: Optional[str] = None
+    admit_alert_facility: Optional[str] = None
+    date_of_commitment: Optional[datetime] = None
     projected_admit_datetime: Optional[datetime] = None
+    projected_loc: Optional[str] = None
+    committed_length_of_stay: Optional[str] = None
     projected_discharge_plan: Optional[str] = None
     discussed_treatment_plan: Optional[str] = None
     how_pt_remaining_insured: Optional[str] = None
@@ -463,7 +517,39 @@ class LeadUpdateRequest(BaseModel):
     # Multi-org facility admit alert flags (JSONB)
     facility_admit_alerts: Optional[Dict[str, bool]] = None
 
-    # Business Development
+    # HFA / Finance
+    total_amount_collected: Optional[float] = None
+    billing_account_number: Optional[str] = None
+    amount_collected: Optional[float] = None
+    date_processed: Optional[datetime] = None
+    type_of_payment: Optional[str] = None
+    processed_by_user_id: Optional[int] = None
+    additional_funds_collected: Optional[float] = None
+    hfa_discussed_for_travel: Optional[bool] = None
+    additional_funds_date: Optional[datetime] = None
+    additional_funds_by_user_id: Optional[int] = None
+    cost_hfa_travel: Optional[float] = None
+
+    # Refer Out / INN Transfer
+    refer_out_insurance_type: Optional[str] = None
+    willing_to_travel: Optional[str] = None
+    sa_or_mh: Optional[str] = None
+    desired_loc: Optional[str] = None
+    transferred_to: Optional[str] = None
+    refer_out_note: Optional[str] = None
+    is_refer_out: Optional[bool] = None
+
+    # Outbound Referral Detail
+    outbound_referral_org: Optional[str] = None
+    outbound_representative: Optional[str] = None
+    outbound_referral_contact: Optional[str] = None
+    step_down_referral_status: Optional[str] = None
+    discharge_date: Optional[datetime] = None
+    discharge_location: Optional[str] = None
+    discharge_type: Optional[str] = None
+    alumni_discharge_notes: Optional[str] = None
+
+    # Business Development (legacy)
     reason_for_refer_out: Optional[str] = None
     referred_to: Optional[str] = None
     facility_buckets: Optional[str] = None

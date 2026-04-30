@@ -515,9 +515,16 @@ export interface TakeawayAction {
   action: string; impact: string; timeline: string
 }
 
+/** Time horizon a takeaway analyzes — '30d' = strategic / multi-week,
+ *  '7d' = this-week shifts and 24–72h actions. New in the Pulse rollout;
+ *  pre-rollout responses omit the field, so callers should treat it as
+ *  optional and default to '30d' when missing. */
+export type TakeawayWindow = '30d' | '7d'
+
 export interface TakeawaysData {
   id: number; generated_at: string; period_start: string; period_end: string
   report_type: string
+  window?: TakeawayWindow
   insights: TakeawayInsight[]
   recommended_actions: TakeawayAction[]
 }
@@ -843,7 +850,10 @@ export const synthReportApi = {
   async getSFOppsAdmits(opts: { startDate?: string; endDate?: string }): Promise<OppAdmitsResponse> {
     return get<OppAdmitsResponse>('sf-opps/admits', { start_date: opts.startDate, end_date: opts.endDate })
   },
-  async getTakeaways(reportType?: string): Promise<TakeawaysResponse> {
-    return get<TakeawaysResponse>('takeaways', { report_type: reportType || undefined })
+  async getTakeaways(reportType?: string, window?: TakeawayWindow): Promise<TakeawaysResponse> {
+    return get<TakeawaysResponse>('takeaways', {
+      report_type: reportType || undefined,
+      window: window || undefined,
+    })
   },
 }

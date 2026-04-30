@@ -8,8 +8,13 @@ CloudWatch metric:
   Namespace: ClarionLabs/Infrastructure
   MetricName: DBPoolExhaustionPct, DBPoolCheckedOut
   Dimensions: Cluster=clearpath-prod
+
+Also publishes dialer analytics write failure counts from the Redis
+counter populated by webhook handlers in
+app/routes/auto_dialer/webhooks.py::_record_analytics_write_failure.
 """
 
+from datetime import datetime, timezone
 import os
 
 import boto3
@@ -93,11 +98,38 @@ def publish_db_pool_metrics():
             },
         ])
 
+    # Dialer analytics write-failure counter (webhook silent-exception path).
+    # Each failed RepAnalyticsService.complete_call_attempt call in webhooks.py
+    # increments this counter; we drain it to CloudWatch once per publish cycle.
+    failures = _read_dialer_analytics_failures()
+    if failures is not None:
+        for dim in (cluster_dim, service_dim):
+            metric_data.append({
+                "MetricName": "DialerAnalyticsWriteFailures",
+                "Value": float(failures),
+                "Unit": "Count",
+                "Dimensions": dim,
+            })
+
     try:
         cw.put_metric_data(Namespace="ClarionLabs/Infrastructure", MetricData=metric_data)
         logger.debug(
             f"db_pool_metrics: service={SERVICE_NAME} exhaustion={exhaustion_pct:.1f}% "
-            f"checked_out={checked_out}/{max_total}"
+            f"checked_out={checked_out}/{max_total} analytics_failures={failures}"
         )
     except Exception as e:
         logger.warning(f"db_pool_metrics: Failed to publish metrics: {e}")
+
+
+def _read_dialer_analytics_failures():
+    """Return the current hour's dialer analytics write-failure count, or None."""
+    try:
+        from app.services.cache_service import get_redis_client
+        r = get_redis_client()
+        if not r:
+            return None
+        hour_key = datetime.now(timezone.utc).strftime('%Y%m%d_%H')
+        val = r.get(f"dialer:analytics_write_failures:{hour_key}")
+        return int(val) if val else 0
+    except Exception:
+        return None

@@ -332,8 +332,9 @@ class TestFeatureFlagGuarantee:
     def test_blocks_enabled_respects_env_flag(self, monkeypatch):
         from app.routes import analyst_api
 
+        # Default is now ON since V3 is the live frontend.
         monkeypatch.delenv("ANALYST_V3_EMIT_BLOCKS", raising=False)
-        assert analyst_api._blocks_enabled() is False
+        assert analyst_api._blocks_enabled() is True
 
         monkeypatch.setenv("ANALYST_V3_EMIT_BLOCKS", "false")
         assert analyst_api._blocks_enabled() is False
@@ -343,6 +344,9 @@ class TestFeatureFlagGuarantee:
 
         monkeypatch.setenv("ANALYST_V3_EMIT_BLOCKS", "1")
         assert analyst_api._blocks_enabled() is True
+
+        monkeypatch.setenv("ANALYST_V3_EMIT_BLOCKS", "0")
+        assert analyst_api._blocks_enabled() is False
 
     def test_legacy_event_builder_unchanged(self):
         """_build_data_summary must produce the same dict shape the legacy

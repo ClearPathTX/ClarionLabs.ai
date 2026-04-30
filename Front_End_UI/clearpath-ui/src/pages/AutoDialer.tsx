@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { ClarionMark } from '../components/brand/ClarionMark'
 import {
   Phone,
   PhoneOff,
@@ -467,6 +468,9 @@ export const AutoDialer = () => {
   const [config, setConfig] = useState<DialerConfig | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [connectionLost, setConnectionLost] = useState(false)
+  const consecutiveStatusFailuresRef = useRef(0)
+  const dialerStateRef = useRef<DialerState | null>(null)
 
   // Filter state
   const [searchTerm, setSearchTerm] = useState('')
@@ -760,6 +764,16 @@ export const AutoDialer = () => {
   const wsReconnectAttempts = useRef(0)
   const wsIntentionalClose = useRef(false)
   const wsReconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Throttle repeated claim-state recovery calls triggered from polling.
+  const lastClaimRecoveryAtRef = useRef<number>(0)
+  // Watchdog: last time we received ANY message (including server heartbeats).
+  // If this goes stale, the socket is zombied and we force a reconnect — the
+  // browser's onclose does not fire reliably when a connection dies silently
+  // (corporate firewall, ALB idle timeout, NAT timeout), which is what caused
+  // reps on long sessions to stop receiving call_transferred events and miss
+  // the claim modal. Server heartbeats every 30s, so 45s without any message
+  // is the zombie threshold.
+  const lastWsMessageAtRef = useRef<number>(Date.now())
   const isTabVisibleRef = useRef(!document.hidden)
 
   // Admin Tab State (rep_admin only)
@@ -821,6 +835,18 @@ export const AutoDialer = () => {
   const [decisionSubmitted, setDecisionSubmitted] = useState(false)
   const [lastDecisionType, setLastDecisionType] = useState<'claim' | 'keep_in_dialer' | null>(null)
   const [disconnectReason, setDisconnectReason] = useState<string | null>(null)
+  // Ref mirror of claimModalData so long-lived WebSocket handlers can read
+  // the current value without being subject to stale-closure bugs (the
+  // ws.onmessage handler is set up once at mount and would otherwise read
+  // whatever claimModalData was at that time — always null).
+  const claimModalDataRef = useRef<ClaimModalData | null>(null)
+  useEffect(() => {
+    claimModalDataRef.current = claimModalData
+  }, [claimModalData])
+
+  useEffect(() => {
+    dialerStateRef.current = dialerState
+  }, [dialerState])
 
   // Stall detection — tracks if dialer stopped unexpectedly
   const [dialerStalled, setDialerStalled] = useState(false)
@@ -833,8 +859,36 @@ export const AutoDialer = () => {
   const [salesforceConnected, setSalesforceConnected] = useState(false)
   const [selectedSalesforceStatus, setSelectedSalesforceStatus] = useState<string>('')
   const [selectedSalesforceDisposition, setSelectedSalesforceDisposition] = useState<string>('')
-  const [callNotes, setCallNotes] = useState<string>('')
   const [callLogNotes, setCallLogNotes] = useState<string>('')
+  // Whether the rep wants Salesforce Lead.OwnerId reassigned to them when
+  // they submit their decision. Off by default — opt-in only.
+  const [assignOwner, setAssignOwner] = useState<boolean>(false)
+
+  // Claim-modal submission flow.
+  //   isSubmittingDecision blocks the buttons + shows a spinner.
+  //   submissionResult holds the per-field SF sync results returned from
+  //   the backend so the modal can warn the rep about partial failures
+  //   before closing.
+  // Flow:
+  //   1. Rep clicks Claim Lead / Keep in Dialer
+  //   2. We POST and *wait*
+  //   3. If any SF field sync failed, surface a banner and stop auto-close
+  //      so the rep can choose to retry or close anyway.
+  //   4. Otherwise → close as before
+  const [isSubmittingDecision, setIsSubmittingDecision] = useState(false)
+  const [submissionResult, setSubmissionResult] = useState<{
+    decision: 'claim' | 'keep_in_dialer'
+    sync_results: {
+      keep_in_dialer: 'ok' | 'failed' | 'skipped'
+      status: 'ok' | 'failed' | 'skipped'
+      disposition: 'ok' | 'failed' | 'skipped'
+      task: 'ok' | 'failed' | 'skipped'
+      owner: 'ok' | 'failed' | 'skipped'
+    }
+    // Reserved for future per-field detail; kept in shape so the backend
+    // response can deserialize cleanly even if unused by the modal today.
+    notes_detail: Record<string, unknown>
+  } | null>(null)
 
   // Reports Tab State (rep_admin only)
   const [reportSubTab, setReportSubTab] = useState<ReportsSubTab>('overview')
@@ -974,6 +1028,67 @@ export const AutoDialer = () => {
   // Separate ref for leads fetching to allow independent polling
   const isFetchingLeadsRef = useRef(false)
 
+  // Self-healing state recovery for the claim modal.
+  // Fired on WS open (first connect + every reconnect) and whenever the
+  // status poll sees a bridged call without an open modal. If the server
+  // thinks the rep has a bridged call awaiting decision, open the modal —
+  // even if the original call_transferred WS event was never delivered
+  // (zombie socket, pub/sub drop, cross-instance race).
+  // No-op when a modal is already open so we don't clobber rep input.
+  const recoverClaimStateIfPending = useCallback(async () => {
+    try {
+      const token = authApi.getToken()
+      if (!token) return
+      const resp = await fetch(`${API_BASE_URL}/auto-dialer/my/claim-state`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      if (!resp.ok) return
+      const payload = await resp.json()
+      if (!payload.pending || !payload.claim_modal_data) return
+
+      // Guard: don't overwrite a modal the rep is already working in.
+      if (claimModalDataRef.current) {
+        console.log('[claim-state] Recovery: modal already open, skipping')
+        return
+      }
+
+      const data = payload.claim_modal_data
+      console.log('[claim-state] Recovery: restoring missed claim modal', data)
+      setClaimModalData({
+        lead_id: data.lead_id,
+        call_sid: data.call_sid,
+        lead_name: data.lead_name,
+        lead_phone: data.lead_phone,
+        lead_state: data.lead_state,
+        facility_name: data.facility_name,
+        campaign_name: data.campaign_name,
+        ad_name: data.ad_name,
+        form_name: data.form_name,
+        form_responses: data.form_responses,
+        attempts: data.attempts || 0,
+        last_outcome: data.last_outcome,
+        agent_id: data.agent_id,
+        agent_name: data.agent_name,
+        transfer_to_number: data.transfer_to_number,
+        timestamp: new Date().toISOString(),
+        salesforce_lead_id: data.salesforce_lead_id || null,
+        salesforce_instance_url: data.salesforce_instance_url || null,
+        from_number: data.from_number || null,
+      })
+      setIsCallActive(true)
+      setDecisionSubmitted(false)
+      setDisconnectReason(null)
+      setSelectedSalesforceStatus('')
+      setSelectedSalesforceDisposition('')
+      setCallLogNotes('')
+      setAssignOwner(false)
+      setSubmissionResult(null)
+      setIsSubmittingDecision(false)
+    } catch (err) {
+      console.warn('[claim-state] Recovery failed:', err)
+    }
+  }, [])
+
   // Fast poll: status + calls (every 5 seconds)
   const fetchStatus = useCallback(async () => {
     // Skip polling when tab is hidden — no point updating invisible UI
@@ -994,6 +1109,18 @@ export const AutoDialer = () => {
       if (stateRes.ok) {
         const state = await stateRes.json()
         setDialerState(state)
+        // /my/status round-tripped — connection is healthy, reset failure tracker
+        consecutiveStatusFailuresRef.current = 0
+        if (connectionLost) setConnectionLost(false)
+      } else {
+        // Non-2xx counts as a failure (auth lapsed, 5xx, etc). The backend
+        // CLIENT_STALL recovery only fires after 75s of no /my/status hits;
+        // surface a banner so the rep knows the dialer state on screen is
+        // stale and the stop button won't reach the server.
+        consecutiveStatusFailuresRef.current += 1
+        if (consecutiveStatusFailuresRef.current >= 2 && dialerStateRef.current?.status === 'running') {
+          setConnectionLost(true)
+        }
       }
       // Leads are fetched separately via fetchLeads() on a slower interval
       if (callsRes.ok) {
@@ -1050,6 +1177,21 @@ export const AutoDialer = () => {
         )
         setActiveCalls(activeCallsList)
 
+        // Safety net: if the poll shows a bridged call but the claim modal
+        // isn't open, the live call_transferred WS event was missed. Ask the
+        // server for the recovery payload. Throttled to once per 10s so we
+        // don't hammer the endpoint during a long-lived bridged call.
+        const hasBridgedCall = activeCallsList.some(
+          (c: DialerCall) => c.status === 'answered' || c.status === 'in-progress'
+        )
+        if (hasBridgedCall && !claimModalDataRef.current) {
+          const now = Date.now()
+          if (now - lastClaimRecoveryAtRef.current > 10_000) {
+            lastClaimRecoveryAtRef.current = now
+            recoverClaimStateIfPending()
+          }
+        }
+
         // Keep currentCall logic for backward compatibility / fallback
         const activeCall = activeCallsList[0] || null
         if (activeCall && activeCall.id !== currentCall?.id) {
@@ -1084,6 +1226,12 @@ export const AutoDialer = () => {
         console.error('Error fetching dialer status:', err)
       }
       setError('Failed to connect to dialer service')
+      // Network/abort during a running session: count as a failure so the
+      // banner surfaces if the connection actually stays down.
+      consecutiveStatusFailuresRef.current += 1
+      if (consecutiveStatusFailuresRef.current >= 2 && dialerStateRef.current?.status === 'running') {
+        setConnectionLost(true)
+      }
     } finally {
       setLoading(false)
       isFetchingRef.current = false
@@ -1129,6 +1277,30 @@ export const AutoDialer = () => {
       if (statusIntervalRef.current) clearInterval(statusIntervalRef.current)
     }
   }, [fetchStatus, dialerState?.status])
+
+  // Send a best-effort stop signal when the tab is being torn down. The
+  // backend also has a 120s client-heartbeat watchdog as a safety net, but
+  // pagehide gives us an instant clean shutdown when the user closes the tab,
+  // closes the browser, or navigates away. Only fires when the dialer is
+  // actually running — pagehide on a stopped session is a no-op.
+  useEffect(() => {
+    const handler = () => {
+      if (dialerState?.status !== 'running') return
+      const token = authApi.getToken()
+      if (!token) return
+      // fetch with keepalive lets the request survive page teardown and
+      // (unlike navigator.sendBeacon) supports the Authorization header.
+      try {
+        fetch(`${API_BASE_URL}/auto-dialer/my/stop`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          keepalive: true,
+        })
+      } catch {}
+    }
+    window.addEventListener('pagehide', handler)
+    return () => window.removeEventListener('pagehide', handler)
+  }, [dialerState?.status])
 
   // Slow poll: leads from database (every 15 seconds - leads don't change often)
   // Fetches leads for the selected age group to ensure we get the right leads
@@ -1591,55 +1763,124 @@ export const AutoDialer = () => {
     }
   }
 
-  // Handle claim decision from comprehensive Claim Modal
-  // ALWAYS closes modal and cleans up state — even if backend call fails.
-  // This prevents reps from getting stuck on stale modals.
+  // Handle claim decision from comprehensive Claim Modal.
+  //
+  // Behavior change (2026-04-27): we now wait for the backend response and
+  // inspect per-field SF sync results before auto-closing the modal. If any
+  // user-submitted field failed (notes too long is the common one), show a
+  // banner and keep the modal open so the rep can fix it. Status/disposition
+  // updates that already succeeded are not re-sent on retry.
   const handleClaimDecision = async (decision: 'claim' | 'keep_in_dialer') => {
     console.log('handleClaimDecision called with:', decision, 'claimModalData:', claimModalData)
 
-    // Immediately disconnect audio and update UI — don't wait for backend
-    if (twilioDevice?.activeCall) twilioDevice.disconnectCall()
-    setIsCallActive(false)
-    setDecisionSubmitted(true)
-    setLastDecisionType(decision)
-    toast.success(decision === 'claim' ? 'Lead claimed - removed from dialer' : 'Lead kept in dialer for future calls')
-
-    // Auto-close modal after 1.5s regardless of backend result
-    setTimeout(() => {
+    if (!claimModalData?.lead_id) {
+      // No lead context — close immediately. This is the stale-modal path.
       setClaimModalData(null)
-      setDecisionSubmitted(false)
-      setLastDecisionType(null)
       setTransferPanelOpen(false)
-    }, 1500)
-
-    // Submit decision to backend (best-effort — modal closes regardless)
-    if (claimModalData?.lead_id) {
-      try {
-        await apiFetch(`${API_BASE_URL}/auto-dialer/my/lead-decision`, {
-          method: 'POST',
-          headers: getAuthHeaders(),
-          body: JSON.stringify({
-            lead_id: claimModalData.lead_id,
-            decision: decision,
-            salesforce_status: selectedSalesforceStatus || undefined,
-            salesforce_disposition: selectedSalesforceDisposition || undefined,
-            call_notes: callNotes || undefined,
-            call_log_notes: callLogNotes || undefined
-          })
-        })
-      } catch (err) {
-        console.error('Decision submission failed (modal already closed):', err)
-      }
+      return
     }
 
-    // Also call hangup to ensure Redis state is cleaned up
-    // (handles stale modals where the call already ended)
+    // Disconnect audio immediately — the call should always end when the rep
+    // commits a decision, even if the SF sync ends up partial.
+    if (twilioDevice?.activeCall) twilioDevice.disconnectCall()
+    setIsCallActive(false)
+    setIsSubmittingDecision(true)
+    setSubmissionResult(null)
+
+    let response: Response | null = null
+    try {
+      response = await apiFetch(`${API_BASE_URL}/auto-dialer/my/lead-decision`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          lead_id: claimModalData.lead_id,
+          decision: decision,
+          salesforce_status: selectedSalesforceStatus || undefined,
+          salesforce_disposition: selectedSalesforceDisposition || undefined,
+          call_log_notes: callLogNotes || undefined,
+          assign_owner: assignOwner,
+        })
+      })
+    } catch (err) {
+      console.error('Decision submission failed:', err)
+      setIsSubmittingDecision(false)
+      toast.error('Failed to reach the server. Try again.')
+      return
+    }
+
+    // Best-effort hangup so Redis state cleans up regardless of SF outcome.
     try {
       await apiFetch(`${API_BASE_URL}/auto-dialer/my/hangup`, {
         method: 'POST',
         headers: getAuthHeaders(),
       })
     } catch {}
+
+    if (!response.ok) {
+      setIsSubmittingDecision(false)
+      toast.error(`Decision failed (${response.status}). Try again.`)
+      return
+    }
+
+    const body = await response.json().catch(() => null)
+    setIsSubmittingDecision(false)
+
+    const syncResults = body?.sync_results ?? {}
+    const notesDetail = body?.notes_detail ?? {}
+
+    const anyFieldFailed =
+      syncResults.status === 'failed' ||
+      syncResults.disposition === 'failed' ||
+      syncResults.task === 'failed' ||
+      syncResults.owner === 'failed'
+
+    // Surface partial Salesforce failures so the rep knows what didn't sync
+    // (status/disposition/task/owner). Fields that did sync stay in SF —
+    // we don't re-send on retry.
+    if (anyFieldFailed) {
+      setSubmissionResult({
+        decision,
+        sync_results: syncResults,
+        notes_detail: notesDetail,
+      })
+      return
+    }
+
+    // Full success — close as before.
+    setDecisionSubmitted(true)
+    setLastDecisionType(decision)
+    toast.success(decision === 'claim' ? 'Lead claimed - removed from dialer' : 'Lead kept in dialer for future calls')
+    setTimeout(() => {
+      setClaimModalData(null)
+      setDecisionSubmitted(false)
+      setLastDecisionType(null)
+      setTransferPanelOpen(false)
+      setSubmissionResult(null)
+    }, 1500)
+  }
+
+  // Rep chose "Close anyway" on the partial-failure banner — accept that
+  // some sync(s) didn't land and close the modal. Fields that DID succeed
+  // remain in Salesforce.
+  const handleCloseAfterPartialFailure = () => {
+    if (!submissionResult) return
+    const decision = submissionResult.decision
+    setDecisionSubmitted(true)
+    setLastDecisionType(decision)
+    setSubmissionResult(null)
+    setTimeout(() => {
+      setClaimModalData(null)
+      setDecisionSubmitted(false)
+      setLastDecisionType(null)
+      setTransferPanelOpen(false)
+    }, 500)
+  }
+
+  // Rep chose "Edit and retry" — return to the form. Fields that already
+  // landed in Salesforce won't be re-sent (the modal renders them read-only
+  // when they're already "ok" in sync_results).
+  const handleEditNotesAndRetry = () => {
+    setSubmissionResult(null)
   }
 
   // =========================================================================
@@ -2075,9 +2316,18 @@ export const AutoDialer = () => {
       ws.onopen = () => {
         console.log('Rep WebSocket connected for call notifications')
         wsReconnectAttempts.current = 0
+        lastWsMessageAtRef.current = Date.now()
+        // Self-heal: if the server has a bridged call awaiting decision,
+        // pop the claim modal now. Covers the case where the call_transferred
+        // event fired while the WS was zombied or dropped by pub/sub.
+        // Runs on first connect AND every reconnect.
+        recoverClaimStateIfPending()
       }
 
       ws.onmessage = (event) => {
+        // Reset the watchdog on EVERY message (including heartbeats) so a
+        // healthy socket never trips the zombie check.
+        lastWsMessageAtRef.current = Date.now()
         const data = JSON.parse(event.data)
 
         if (data.type === 'call_transferred') {
@@ -2110,8 +2360,10 @@ export const AutoDialer = () => {
           // Reset Salesforce form fields
           setSelectedSalesforceStatus('')
           setSelectedSalesforceDisposition('')
-          setCallNotes('')
           setCallLogNotes('')
+          setAssignOwner(false)
+          setSubmissionResult(null)
+          setIsSubmittingDecision(false)
           // Play sound for connected call
           playSound('connect')
           // Add to activity feed
@@ -2148,8 +2400,11 @@ export const AutoDialer = () => {
           console.log('Call ended notification:', data)
           // Remove from activeCalls immediately
           setActiveCalls(prev => prev.filter(c => c.call_sid !== data.call_sid))
-          // If this is the call in the claim modal, mark it as ended
-          if (claimModalData && claimModalData.call_sid === data.call_sid) {
+          // If this is the call in the claim modal, mark it as ended.
+          // Read from ref (not closure) — this handler is set up once at mount
+          // so closure-captured state is stale after the first call.
+          const currentModal = claimModalDataRef.current
+          if (currentModal && currentModal.call_sid === data.call_sid) {
             setIsCallActive(false)
             // Show disconnect reason banner if provided
             if (data.reason) {
@@ -2236,7 +2491,31 @@ export const AutoDialer = () => {
   // covers redial, test calls, and any future ad-hoc dial paths.
   useEffect(() => {
     connectRepWebSocket()
+
+    // Zombie-socket watchdog. Server sends a heartbeat every 30s, so any
+    // gap longer than ~45s means the connection is silently dead (onclose
+    // does not always fire on zombie TCP connections). Force-close the
+    // socket to trigger our reconnect path — the onclose handler handles
+    // the backoff from there.
+    const WATCHDOG_INTERVAL_MS = 15_000
+    const ZOMBIE_THRESHOLD_MS = 45_000
+    const watchdog = setInterval(() => {
+      const ws = repWsRef.current
+      if (!ws || ws.readyState !== WebSocket.OPEN) return
+      const gapMs = Date.now() - lastWsMessageAtRef.current
+      if (gapMs > ZOMBIE_THRESHOLD_MS) {
+        console.warn(
+          `[RepWS] Watchdog: no message in ${gapMs}ms — forcing reconnect`
+        )
+        // Close the zombie — our onclose handler will reconnect with backoff.
+        // Do NOT null repWsRef here; the onclose stale-socket guard uses
+        // identity comparison to tell the new and old sockets apart.
+        try { ws.close() } catch (_) { /* already closed */ }
+      }
+    }, WATCHDOG_INTERVAL_MS)
+
     return () => {
+      clearInterval(watchdog)
       disconnectRepWebSocket()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3096,6 +3375,26 @@ export const AutoDialer = () => {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900">
+      {/* Connection-lost banner — surfaces when /my/status has failed twice
+          while running. The dialer keeps placing calls server-side until
+          the 75s CLIENT_STALL recovery fires; meanwhile the rep can't see
+          claim modals or trust the stop button. */}
+      {connectionLost && (
+        <div className="sticky top-0 z-50 bg-red-600 text-white px-6 py-3 flex items-center justify-between shadow-lg">
+          <div className="flex items-center gap-3">
+            <span className="font-semibold">Connection lost</span>
+            <span className="text-red-100 text-sm">
+              The dialer can't reach the server. Active calls may not show in the UI and the stop button may not respond — reload to reconnect.
+            </span>
+          </div>
+          <button
+            onClick={() => window.location.reload()}
+            className="px-4 py-1.5 bg-white text-red-700 rounded-lg font-semibold hover:bg-red-50 transition-colors"
+          >
+            Reload
+          </button>
+        </div>
+      )}
       {/* Header */}
       <header className="bg-navy-900/80 border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-40 backdrop-blur-xl">
         <div className="max-w-[1800px] mx-auto flex items-center justify-between">
@@ -3107,8 +3406,8 @@ export const AutoDialer = () => {
               title="Back to Command Center"
             >
               <div className="relative">
-                <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-20 group-hover:opacity-40 blur transition duration-300" />
-                <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-9 w-9 object-contain" />
+                <div className="absolute -inset-1 bg-clarion-rose-soft rounded-xl opacity-30 group-hover:opacity-60 blur transition duration-300" />
+                <span className="relative inline-flex"><ClarionMark size={36} /></span>
               </div>
               <ArrowLeft className="w-4 h-4 text-gray-400 group-hover:text-cyan-400 transition-colors" />
             </button>
@@ -6154,7 +6453,7 @@ export const AutoDialer = () => {
                   {[
                     { label: 'Total Calls', value: reportSummary.total_calls.toLocaleString(), icon: <Phone className="w-3.5 h-3.5" />, gradient: 'from-blue-500 to-cyan-600', sub: `${reportSummary.active_reps} reps active` },
                     { label: 'Truly Connected', value: reportSummary.truly_connected_calls.toLocaleString(), icon: <PhoneCall className="w-3.5 h-3.5" />, gradient: 'from-emerald-500 to-teal-600', sub: `${reportSummary.true_connection_rate}% rate` },
-                    { label: 'Dead Air', value: reportSummary.dead_air_calls.toLocaleString(), icon: <VolumeX className="w-3.5 h-3.5" />, gradient: 'from-red-500 to-rose-600', sub: `${reportSummary.screening_detected} screening` },
+                    { label: 'No Answer', value: reportSummary.no_answers.toLocaleString(), icon: <VolumeX className="w-3.5 h-3.5" />, gradient: 'from-slate-500 to-gray-600', sub: `${reportSummary.screening_detected} screening` },
                     { label: 'Transfer Rate', value: `${reportSummary.transfer_rate}%`, icon: <PhoneForwarded className="w-3.5 h-3.5" />, gradient: 'from-violet-500 to-purple-600', sub: `${reportSummary.calls_transferred.toLocaleString()} transfers` },
                   ].map(card => (
                     <div key={card.label} className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border border-cyan-500/15 hover:border-cyan-500/30 transition-all p-4">
@@ -6202,9 +6501,9 @@ export const AutoDialer = () => {
                             <stop offset="0%" stopColor="#22d3ee" stopOpacity={0.3} />
                             <stop offset="100%" stopColor="#22d3ee" stopOpacity={0.02} />
                           </linearGradient>
-                          <linearGradient id="gradDeadAir" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor="#f43f5e" stopOpacity={0.3} />
-                            <stop offset="100%" stopColor="#f43f5e" stopOpacity={0.02} />
+                          <linearGradient id="gradVoicemail" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="#f59e0b" stopOpacity={0.3} />
+                            <stop offset="100%" stopColor="#f59e0b" stopOpacity={0.02} />
                           </linearGradient>
                           <linearGradient id="gradNoAnswer" x1="0" y1="0" x2="0" y2="1">
                             <stop offset="0%" stopColor="#6b7280" stopOpacity={0.3} />
@@ -6220,7 +6519,7 @@ export const AutoDialer = () => {
                         />
                         <Legend wrapperStyle={{ fontSize: '11px' }} />
                         <Area type="monotone" dataKey="connected" name="Connected" stackId="1" stroke="#22d3ee" strokeWidth={2} fill="url(#gradConnected)" />
-                        <Area type="monotone" dataKey="dead_air" name="Dead Air" stackId="1" stroke="#f43f5e" strokeWidth={1.5} fill="url(#gradDeadAir)" />
+                        <Area type="monotone" dataKey="voicemails" name="Voicemail" stackId="1" stroke="#f59e0b" strokeWidth={1.5} fill="url(#gradVoicemail)" />
                         <Area type="monotone" dataKey="no_answers" name="No Answer" stackId="1" stroke="#6b7280" strokeWidth={1} fill="url(#gradNoAnswer)" />
                       </AreaChart>
                     </ResponsiveContainer>
@@ -6250,7 +6549,7 @@ export const AutoDialer = () => {
                             >
                               {outcomeDistribution.outcomes.map((entry, i) => {
                                 const colors: Record<string, string> = {
-                                  Connected: '#22d3ee', 'Dead Air': '#f43f5e', 'No Answer': '#6b7280',
+                                  Connected: '#22d3ee', 'No Answer': '#6b7280',
                                   Voicemail: '#f59e0b', Busy: '#a78bfa', Screening: '#fb923c', Failed: '#ef4444', Pending: '#475569',
                                 }
                                 return <Cell key={i} fill={colors[entry.outcome] || '#475569'} />
@@ -6262,7 +6561,7 @@ export const AutoDialer = () => {
                         <div className="flex-1 space-y-2">
                           {outcomeDistribution.outcomes.map(o => {
                             const colors: Record<string, string> = {
-                              Connected: '#22d3ee', 'Dead Air': '#f43f5e', 'No Answer': '#6b7280',
+                              Connected: '#22d3ee', 'No Answer': '#6b7280',
                               Voicemail: '#f59e0b', Busy: '#a78bfa', Screening: '#fb923c', Failed: '#ef4444',
                             }
                             return (
@@ -6302,8 +6601,7 @@ export const AutoDialer = () => {
                             contentStyle={{ background: '#0f172a', border: '1px solid #164e63', borderRadius: '8px', fontSize: '12px' }}
                             formatter={(val: number, name: string) => [val, name]}
                           />
-                          <Bar dataKey="connected_calls" name="Connected" fill="#22d3ee" radius={[4, 4, 0, 0]} stackId="a" />
-                          <Bar dataKey="dead_air_calls" name="Dead Air" fill="#f43f5e" radius={[4, 4, 0, 0]} stackId="a" />
+                          <Bar dataKey="connected_calls" name="Connected" fill="#22d3ee" radius={[4, 4, 0, 0]} />
                         </BarChart>
                       </ResponsiveContainer>
                     ) : (
@@ -6332,14 +6630,6 @@ export const AutoDialer = () => {
                                 >
                                   {s.connected > 0 && <span className="text-[10px] font-medium text-white whitespace-nowrap">{s.connected}</span>}
                                 </div>
-                                {s.dead_air > 0 && (
-                                  <div
-                                    className="h-full bg-rose-500/30 border-l border-rose-400 flex items-center px-1"
-                                    style={{ width: `${(s.dead_air / maxCalls) * 100}%` }}
-                                  >
-                                    <span className="text-[10px] text-rose-300 whitespace-nowrap">{s.dead_air}</span>
-                                  </div>
-                                )}
                               </div>
                             </div>
                             <div className="w-20 text-right flex items-center justify-end gap-2">
@@ -6368,7 +6658,7 @@ export const AutoDialer = () => {
                             { key: 'rep_name', label: 'Rep' },
                             { key: 'total_calls', label: 'Calls' },
                             { key: 'connected_calls', label: 'Connected' },
-                            { key: 'dead_air_calls', label: 'Dead Air' },
+                            { key: 'voicemails', label: 'Voicemail' },
                             { key: 'transfers', label: 'Transfers' },
                             { key: 'true_connection_rate', label: 'Conn %' },
                             { key: 'transfer_rate', label: 'Transfer %' },
@@ -6405,7 +6695,7 @@ export const AutoDialer = () => {
                               <span className="text-emerald-400 font-medium">{rep.connected_calls}</span>
                             </td>
                             <td className="py-2.5 pr-3">
-                              <span className={rep.dead_air_calls > 0 ? 'text-rose-400' : 'text-gray-500'}>{rep.dead_air_calls}</span>
+                              <span className={rep.voicemails > 0 ? 'text-amber-400' : 'text-gray-500'}>{rep.voicemails}</span>
                             </td>
                             <td className="py-2.5 pr-3 text-cyan-300">{rep.transfers}</td>
                             <td className="py-2.5 pr-3">
@@ -7871,26 +8161,8 @@ export const AutoDialer = () => {
                     </div>
                   )}
 
-                  {/* Call Notes */}
+                  {/* Activity Log Notes — saved as a Salesforce Task */}
                   <div className="mb-4">
-                    <label className="block text-gray-400 text-sm mb-2">
-                      Call Notes (saved to Lead Description)
-                    </label>
-                    <textarea
-                      value={callNotes}
-                      onChange={(e) => setCallNotes(e.target.value)}
-                      maxLength={5000}
-                      rows={3}
-                      placeholder="General notes about the conversation..."
-                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500 transition-colors resize-none"
-                    />
-                    <div className="text-gray-500 text-xs mt-1 text-right">
-                      {callNotes.length} / 5000 characters
-                    </div>
-                  </div>
-
-                  {/* Call Log Notes */}
-                  <div>
                     <label className="block text-gray-400 text-sm mb-2">
                       Activity Log Notes (saved as Task)
                     </label>
@@ -7906,6 +8178,21 @@ export const AutoDialer = () => {
                       {callLogNotes.length} / 5000 characters
                     </div>
                   </div>
+
+                  {/* Assign-as-owner toggle. Defaults off — reps opt in only
+                      when they actually want to take ownership of the lead
+                      in Salesforce. */}
+                  <label className="flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={assignOwner}
+                      onChange={(e) => setAssignOwner(e.target.checked)}
+                      className="w-4 h-4 accent-cyan-500"
+                    />
+                    <span className="text-gray-300 text-sm">
+                      Assign me as the owner of this lead in Salesforce
+                    </span>
+                  </label>
                 </div>
               )}
               {/* Warm Transfer Active — Complete/Cancel buttons */}
@@ -8201,22 +8488,93 @@ export const AutoDialer = () => {
                 </button>
               )}
 
+              {/* Salesforce sync banner — only shown when the backend reports
+                  a partial failure or a truncation warning. Blocks the modal
+                  from auto-closing so the rep can decide what to do. */}
+              {submissionResult && (() => {
+                const sr = submissionResult.sync_results
+                const anyFailed =
+                  sr.status === 'failed' ||
+                  sr.disposition === 'failed' ||
+                  sr.task === 'failed' ||
+                  sr.owner === 'failed'
+
+                return (
+                  <div className="mb-3 p-4 rounded-xl border bg-red-500/10 border-red-500/40 text-red-200">
+                    <div className="flex items-start gap-3">
+                      <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5 text-red-300" />
+                      <div className="flex-1 min-w-0">
+                        <div className="font-semibold text-red-300 mb-1">
+                          Some Salesforce updates failed
+                        </div>
+                        <ul className="text-sm space-y-0.5 leading-snug">
+                          {sr.status === 'ok' && <li>✓ Status updated</li>}
+                          {sr.status === 'failed' && <li>✗ Status update failed</li>}
+                          {sr.disposition === 'ok' && <li>✓ Disposition updated</li>}
+                          {sr.disposition === 'failed' && <li>✗ Disposition update failed</li>}
+                          {sr.task === 'ok' && <li>✓ Activity log task created</li>}
+                          {sr.task === 'failed' && <li>✗ Activity log task failed</li>}
+                          {sr.owner === 'ok' && <li>✓ You're now the Salesforce owner</li>}
+                          {sr.owner === 'failed' && <li>✗ Owner reassignment failed</li>}
+                        </ul>
+                      </div>
+                    </div>
+                    <div className="flex gap-2 mt-3">
+                      {anyFailed && (
+                        <button
+                          onClick={handleEditNotesAndRetry}
+                          className="flex-1 px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg text-sm font-semibold transition-colors"
+                        >
+                          Edit and try again
+                        </button>
+                      )}
+                      <button
+                        onClick={handleCloseAfterPartialFailure}
+                        className="flex-1 px-4 py-2 bg-white/5 hover:bg-white/10 border border-white/20 text-white rounded-lg text-sm font-semibold transition-colors"
+                      >
+                        Close anyway
+                      </button>
+                    </div>
+                  </div>
+                )
+              })()}
+
               {/* Action Buttons */}
-              {!decisionSubmitted ? (
+              {!decisionSubmitted && !submissionResult ? (
                 <div className="flex gap-4">
                   <button
                     onClick={() => handleClaimDecision('claim')}
-                    className="flex-1 bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 text-white py-4 px-6 rounded-xl font-bold text-lg transition-all shadow-lg shadow-purple-500/30 hover:shadow-purple-500/50 flex items-center justify-center gap-2"
+                    disabled={isSubmittingDecision}
+                    className="flex-1 bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 text-white py-4 px-6 rounded-xl font-bold text-lg transition-all shadow-lg shadow-purple-500/30 hover:shadow-purple-500/50 flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
                   >
-                    <UserCheck className="w-5 h-5" />
-                    Claim Lead
+                    {isSubmittingDecision ? (
+                      <>
+                        <RefreshCw className="w-5 h-5 animate-spin" />
+                        Saving...
+                      </>
+                    ) : (
+                      <>
+                        <UserCheck className="w-5 h-5" />
+                        Claim Lead
+                      </>
+                    )}
                   </button>
                   <button
                     onClick={() => handleClaimDecision('keep_in_dialer')}
-                    className="flex-1 bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-700 hover:to-cyan-700 text-white py-4 px-6 rounded-xl font-bold text-lg transition-all shadow-lg shadow-blue-500/30 hover:shadow-blue-500/50 flex items-center justify-center gap-2"
+                    disabled={isSubmittingDecision}
+                    className="flex-1 bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-700 hover:to-cyan-700 text-white py-4 px-6 rounded-xl font-bold text-lg transition-all shadow-lg shadow-blue-500/30 hover:shadow-blue-500/50 flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
                   >
-                    <RefreshCw className="w-5 h-5" />
-                    Keep in Dialer
+                    {isSubmittingDecision ? (
+                      <>
+                        <RefreshCw className="w-5 h-5 animate-spin" />
+                        Saving...
+                      </>
+                    ) : (
+                      <>
+                        <RefreshCw className="w-5 h-5" />
+                        Keep in Dialer
+                      </>
+                    )}
                   </button>
                 </div>
               ) : lastDecisionType === 'claim' ? (

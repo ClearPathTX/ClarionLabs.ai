@@ -2,7 +2,12 @@ import { useLocation } from 'react-router-dom'
 import { authApi } from '../services/authApi'
 import { AnalystWidget } from './AnalystWidget'
 
-/** Routes where the widget should NOT render (full analyst page, public pages) */
+/** Routes where the widget should NOT render.
+ *  - Public/auth pages: nothing to ask Clarion about
+ *  - Full Analyst page (and SaaS variant): the widget is redundant there
+ *  - Mission Control dashboards (/home, /saas/dashboard): the dashboards
+ *    have their own first-class "Ask Clarion" panel inline, so the
+ *    floating slide-out would compete with it. */
 const EXCLUDED_PATHS = [
   '/',
   '/login',
@@ -14,6 +19,8 @@ const EXCLUDED_PATHS = [
   '/saas/analyst',
   '/saas/register',
   '/verify-email',
+  '/home',
+  '/saas/dashboard',
 ]
 
 export function AnalystWidgetGlobal() {

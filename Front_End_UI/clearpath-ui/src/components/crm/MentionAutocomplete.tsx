@@ -1,0 +1,211 @@
+/**
+ * MentionAutocomplete — @ keystroke triggers dropdown of org users/groups.
+ *
+ * Usage:
+ *   <MentionAutocomplete
+ *     value={text}
+ *     onChange={setText}
+ *     placeholder="Share an update…"
+ *     rows={2}
+ *   />
+ *
+ * When the user types `@`, a dropdown appears with matching users and team groups.
+ * Selecting an item inserts `@Name` into the text.
+ */
+import { useState, useEffect, useRef, useCallback } from 'react'
+import { AtSign, Users, User } from 'lucide-react'
+import { crmApi } from '../../services/crmApi'
+import type { TeamMember, TeamGroup } from '../../services/crmApi'
+
+interface MentionAutocompleteProps {
+  value: string
+  onChange: (value: string) => void
+  placeholder?: string
+  rows?: number
+  className?: string
+  disabled?: boolean
+}
+
+interface MentionOption {
+  type: 'user' | 'group'
+  id: number
+  label: string
+  sublabel?: string
+}
+
+export default function MentionAutocomplete({
+  value,
+  onChange,
+  placeholder = 'Type a message…',
+  rows = 2,
+  className = '',
+  disabled = false,
+}: MentionAutocompleteProps) {
+  const [showDropdown, setShowDropdown] = useState(false)
+  const [query, setQuery] = useState('')
+  const [options, setOptions] = useState<MentionOption[]>([])
+  const [selectedIndex, setSelectedIndex] = useState(0)
+  const [users, setUsers] = useState<TeamMember[]>([])
+  const [groups, setGroups] = useState<TeamGroup[]>([])
+  const [cursorPos, setCursorPos] = useState(0)
+  const [mentionStart, setMentionStart] = useState(-1)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+
+  // Load users and groups once
+  useEffect(() => {
+    crmApi.getTeamMembers().then(setUsers).catch(() => {})
+    crmApi.getTeamGroups().then(setGroups).catch(() => {})
+  }, [])
+
+  // Filter options based on query
+  useEffect(() => {
+    if (!showDropdown || !query) {
+      setOptions([])
+      return
+    }
+    const q = query.toLowerCase()
+    const userOpts: MentionOption[] = users
+      .filter((u) => {
+        const name = [u.first_name, u.last_name].filter(Boolean).join(' ').toLowerCase()
+        return name.includes(q) || u.email.toLowerCase().includes(q)
+      })
+      .slice(0, 5)
+      .map((u) => ({
+        type: 'user' as const,
+        id: u.user_id,
+        label: [u.first_name, u.last_name].filter(Boolean).join(' ') || u.email,
+        sublabel: u.email,
+      }))
+
+    const groupOpts: MentionOption[] = groups
+      .filter((g) => g.is_active && g.name.toLowerCase().includes(q))
+      .slice(0, 3)
+      .map((g) => ({
+        type: 'group' as const,
+        id: g.id,
+        label: g.name,
+        sublabel: `${g.member_count} member${g.member_count !== 1 ? 's' : ''}`,
+      }))
+
+    setOptions([...userOpts, ...groupOpts])
+    setSelectedIndex(0)
+  }, [query, showDropdown, users, groups])
+
+  const handleInput = useCallback(
+    (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+      const text = e.target.value
+      const pos = e.target.selectionStart || 0
+      onChange(text)
+      setCursorPos(pos)
+
+      // Check if we're in a mention context.
+      // Require @ at start of text or after whitespace to avoid triggering on emails.
+      const beforeCursor = text.slice(0, pos)
+      const atMatch = beforeCursor.match(/(?:^|[\s(])(@[A-Za-z0-9._]*)$/)
+      if (atMatch) {
+        // atMatch[1] is the @query portion; atMatch[0] may include the leading space
+        setMentionStart(pos - atMatch[1].length)
+        setQuery(atMatch[1].slice(1)) // strip the @
+        setShowDropdown(true)
+      } else {
+        setShowDropdown(false)
+        setQuery('')
+      }
+    },
+    [onChange],
+  )
+
+  const insertMention = useCallback(
+    (option: MentionOption) => {
+      const before = value.slice(0, mentionStart)
+      const after = value.slice(cursorPos)
+      const mentionText = `@${option.label.replace(/\s+/g, '.')} `
+      const newValue = before + mentionText + after
+      onChange(newValue)
+      setShowDropdown(false)
+      setQuery('')
+
+      // Restore focus + cursor position
+      setTimeout(() => {
+        if (textareaRef.current) {
+          const newPos = before.length + mentionText.length
+          textareaRef.current.focus()
+          textareaRef.current.setSelectionRange(newPos, newPos)
+        }
+      }, 0)
+    },
+    [value, mentionStart, cursorPos, onChange],
+  )
+
+  const handleKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      if (!showDropdown || options.length === 0) return
+
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        setSelectedIndex((i) => Math.min(i + 1, options.length - 1))
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        setSelectedIndex((i) => Math.max(i - 1, 0))
+      } else if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault()
+        insertMention(options[selectedIndex])
+      } else if (e.key === 'Escape') {
+        setShowDropdown(false)
+      }
+    },
+    [showDropdown, options, selectedIndex, insertMention],
+  )
+
+  return (
+    <div className="relative">
+      <textarea
+        ref={textareaRef}
+        value={value}
+        onChange={handleInput}
+        onKeyDown={handleKeyDown}
+        placeholder={placeholder}
+        rows={rows}
+        disabled={disabled}
+        className={`w-full px-3 py-2 rounded-lg bg-navy-900/50 border border-navy-700/50 text-white text-sm placeholder-gray-500 focus:outline-none focus:border-cyan-500/40 focus:ring-2 focus:ring-cyan-500/50 transition-all resize-none ${className}`}
+      />
+
+      {showDropdown && options.length > 0 && (
+        <div className="absolute z-50 left-0 right-0 mt-1 max-h-64 rounded-lg border border-navy-700/60 bg-navy-800/95 backdrop-blur-sm shadow-xl overflow-y-auto">
+          {options.map((opt, i) => (
+            <button
+              key={`${opt.type}-${opt.id}`}
+              onMouseDown={(e) => {
+                e.preventDefault()
+                insertMention(opt)
+              }}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 text-left text-sm transition-colors ${
+                i === selectedIndex
+                  ? 'bg-cyan-500/15 text-white'
+                  : 'text-gray-300 hover:bg-navy-700/50'
+              }`}
+            >
+              <div className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
+                opt.type === 'group'
+                  ? 'bg-purple-500/20 border border-purple-500/30'
+                  : 'bg-cyan-500/20 border border-cyan-500/30'
+              }`}>
+                {opt.type === 'group'
+                  ? <Users className="w-3 h-3 text-purple-300" />
+                  : <User className="w-3 h-3 text-cyan-300" />
+                }
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="truncate font-medium text-[13px]">{opt.label}</div>
+                {opt.sublabel && (
+                  <div className="truncate text-[11px] text-gray-500">{opt.sublabel}</div>
+                )}
+              </div>
+              <AtSign className="w-3 h-3 text-gray-600 shrink-0" />
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}

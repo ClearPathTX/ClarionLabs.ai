@@ -25,6 +25,147 @@ def _webhook_ip_key(request: Request) -> str:
     return f"ip:{request.client.host if request.client else 'unknown'}"
 
 
+def _record_analytics_write_failure(source: str) -> None:
+    """
+    Increment a Redis counter when a webhook's analytics DB write fails.
+
+    The webhook still returns 200 (we can't fail the webhook) and the
+    finalize_pending_call_attempts Celery task recovers the NULL row within
+    15min. This counter feeds the CloudWatch metric published by
+    publish-db-pool-metrics so a spike in write failures can be alerted on.
+    """
+    from datetime import datetime, timezone
+    try:
+        from app.services.cache_service import get_redis_client
+        r = get_redis_client()
+        if not r:
+            return
+        hour_key = datetime.now(timezone.utc).strftime('%Y%m%d_%H')
+        key = f"dialer:analytics_write_failures:{hour_key}"
+        r.incr(key)
+        r.expire(key, 7200)  # 2h TTL
+        # Per-source breakdown for debugging
+        src_key = f"dialer:analytics_write_failures_by_source:{hour_key}:{source}"
+        r.incr(src_key)
+        r.expire(src_key, 7200)
+    except Exception:
+        # Best effort — must never raise
+        pass
+
+
+async def _finalize_status_via_db(call_sid: str, call_status: str, duration) -> None:
+    """
+    Fallback for /webhook/status when the call isn't in any Redis.
+
+    Writes the terminal outcome directly to dialer_call_attempts using the
+    webhook payload, mapping Twilio CallStatus → our outcome taxonomy.
+    """
+    # Only terminal statuses carry useful outcome info — ignore intermediates
+    # so we don't prematurely finalize a still-live call.
+    status_to_outcome = {
+        'completed': 'completed',  # refined below if rep-bridged + short talk
+        'busy': 'busy',
+        'failed': 'failed',
+        'no-answer': 'no_answer',
+        'canceled': 'no_answer',
+    }
+    outcome = status_to_outcome.get(call_status)
+    if not outcome:
+        return
+
+    try:
+        from datetime import datetime
+        from app.constants.dialer_outcomes import MIN_TALK_SECONDS
+        from app.models.sqlalchemy_models import DialerCallAttemptDB
+        from app.services.rep_analytics_service import RepAnalyticsService
+        from app.db.session import SessionLocal
+
+        with SessionLocal() as db:
+            row = db.query(DialerCallAttemptDB).filter_by(call_sid=call_sid).first()
+            if not row:
+                logger.warning(f"[DB-FALLBACK] No dialer_call_attempts row for {call_sid}")
+                return
+            if row.outcome is not None:
+                # Another path already finalized this row — nothing to do.
+                return
+
+            # If the row shows the rep was bridged (transferred_at set) and
+            # the full call duration is short, this is the "rep heard
+            # voicemail" case → outcome='voicemail'.
+            if (
+                outcome == 'completed'
+                and row.transferred_at is not None
+                and duration is not None
+                and duration < MIN_TALK_SECONDS
+            ):
+                outcome = 'voicemail'
+
+            RepAnalyticsService.complete_call_attempt(
+                call_sid=call_sid,
+                outcome=outcome,
+                ended_at=datetime.utcnow(),
+                total_duration=duration or 0,
+                transfer_success=(outcome == 'completed'),
+                organization_id=row.organization_id,
+                db=db,
+            )
+    except Exception as e:
+        logger.error(f"[DB-FALLBACK] status fallback failed for {call_sid}: {e}")
+        _record_analytics_write_failure("status_db_fallback")
+
+
+async def _finalize_dial_status_via_db(call_sid: str, dial_status, dial_duration) -> None:
+    """
+    Fallback for /webhook/dial-status when the call isn't in any Redis.
+
+    /dial-status reports whether the rep leg of the transfer answered. If the
+    rep never connected we record screening_detected; completed with short
+    talk is reclassified to voicemail.
+    """
+    if not dial_status:
+        return
+
+    duration = int(dial_duration) if dial_duration and str(dial_duration).isdigit() else 0
+
+    try:
+        from datetime import datetime
+        from app.constants.dialer_outcomes import MIN_TALK_SECONDS
+        from app.models.sqlalchemy_models import DialerCallAttemptDB
+        from app.services.rep_analytics_service import RepAnalyticsService
+        from app.db.session import SessionLocal
+
+        with SessionLocal() as db:
+            row = db.query(DialerCallAttemptDB).filter_by(call_sid=call_sid).first()
+            if not row:
+                logger.warning(f"[DB-FALLBACK] No dialer_call_attempts row for {call_sid}")
+                return
+            if row.outcome is not None:
+                return
+
+            if dial_status == "completed" and duration > 0:
+                outcome = 'voicemail' if duration < MIN_TALK_SECONDS else 'completed'
+                transfer_success = True
+            elif dial_status in ("no-answer", "busy", "canceled", "failed"):
+                # Rep leg didn't answer → iPhone screening or rep unavailable
+                outcome = 'screening_detected'
+                transfer_success = False
+            else:
+                return
+
+            RepAnalyticsService.complete_call_attempt(
+                call_sid=call_sid,
+                outcome=outcome,
+                ended_at=datetime.utcnow(),
+                total_duration=duration,
+                transfer_success=transfer_success,
+                organization_id=row.organization_id,
+                db=db,
+            )
+    except Exception as e:
+        logger.error(f"[DB-FALLBACK] dial-status fallback failed for {call_sid}: {e}")
+        _record_analytics_write_failure("dial_status_db_fallback")
+
+
 router = APIRouter(
     tags=["Auto-Dialer - Webhooks"],
     dependencies=[
@@ -51,7 +192,8 @@ async def webhook_call_answered(
     With sync AMD (Enable mode, 2.5s timeout), this fires after AMD decides
     whether the answerer is human or machine.
     - If human: Transfer to rep immediately
-    - If machine: Mark as voicemail, hang up, and schedule retry
+    - If machine: Record outcome=no_answer (rep was never bridged — lead did
+      not pick up, call went to voicemail machine), hang up, schedule retry.
     """
     from twilio.twiml.voice_response import VoiceResponse
     import sys
@@ -89,7 +231,11 @@ async def webhook_call_answered(
         sys.stderr.write(f"[AMD] Machine/voicemail detected ({AnsweredBy}) for {CallSid}\n")
         sys.stderr.flush()
 
-        # Update call record in Redis so UI shows "voicemail"
+        # Pre-bridge AMD machine detection = lead didn't answer; call went to
+        # their voicemail box. This writes outcome='no_answer' in the DB (the
+        # 'voicemail' outcome is reserved for calls where the rep was bridged
+        # in but talked <MIN_TALK_SECONDS). The in-memory "voicemail" status
+        # below is an internal signal to handle_call_status.
         from app.services.dialer_redis_store import get_dialer_store
         try:
             store = get_dialer_store()
@@ -99,14 +245,9 @@ async def webhook_call_answered(
                 call_record.status = "voicemail"
                 call_record.was_transferred = False
                 store.update_active_call(CallSid, call_record)
-                sys.stderr.write(f"[AMD] Updated call status to 'voicemail' in Redis\n")
-                sys.stderr.flush()
         except Exception as e:
-            logger.warning(f"[REDIS] Failed to update voicemail status for {CallSid}: {e}")
+            logger.warning(f"[REDIS] Failed to update AMD status for {CallSid}: {e}")
 
-        # Let handle_call_status handle cleanup (rep_available, clear_pending_decision)
-        # Pass "voicemail" so the lead's last_outcome is correctly set to VOICEMAIL
-        # and the frontend displays the correct status
         await service.handle_call_status(
             call_sid=CallSid,
             status="voicemail",
@@ -256,14 +397,15 @@ async def webhook_async_amd_result(
     except Exception as e:
         logger.error(f"[ASYNC-AMD] Failed to end call {CallSid}: {e}")
 
-    # Write analytics: voicemail outcome
+    # Pre-bridge AMD machine detection → outcome='no_answer'.
+    # ('voicemail' is reserved for rep-bridged + talk_time < MIN_TALK_SECONDS.)
     try:
         from app.services.rep_analytics_service import RepAnalyticsService
         from app.db.session import SessionLocal
         with SessionLocal() as analytics_db:
             RepAnalyticsService.complete_call_attempt(
                 call_sid=CallSid,
-                outcome='voicemail',
+                outcome='no_answer',
                 ended_at=datetime.utcnow(),
                 total_duration=0,
                 transfer_success=False,
@@ -272,6 +414,7 @@ async def webhook_async_amd_result(
             )
     except Exception as e:
         logger.error(f"[ASYNC-AMD] Analytics write failed for {CallSid}: {e}")
+        _record_analytics_write_failure("async_amd")
 
     # Clean up Redis state: make rep available, clear decision, remove active call
     store.update_state_fields(rep_id, rep_available=True)
@@ -331,7 +474,16 @@ async def webhook_call_status(
         # Try Redis — call may be on another instance
         redis_result = get_call_from_redis(CallSid)
         if redis_result is None:
-            logger.warning(f"Webhook: Call {CallSid} not found in any session or Redis - ignoring status {CallStatus}")
+            # Redis has no record either (instance died, Redis evicted, or
+            # the call is so old Redis expired it). Fall back to the DB —
+            # the dialer_call_attempts row is the durable cross-instance
+            # source of truth. Without this fallback a dropped webhook
+            # leaves outcome=NULL forever.
+            logger.warning(
+                f"Webhook: Call {CallSid} not in Redis — attempting DB fallback "
+                f"for status {CallStatus}"
+            )
+            await _finalize_status_via_db(CallSid, CallStatus, duration)
             return Response(content="", media_type="application/xml")
 
         # Call exists in Redis but belongs to another instance
@@ -818,8 +970,12 @@ async def webhook_transfer_complete(
             sys.stderr.write(f"[TRANSFER-COMPLETE] Rep connected for {call_sid}, duration={duration}s\n")
             sys.stderr.flush()
 
-            # Write analytics: call was answered and rep spoke to lead
-            # First set transferred_at (back-calculated from duration) so talk_time can be computed
+            # Rep was bridged. If they talked long enough, it was a real call
+            # (outcome='completed'). If they hung up within MIN_TALK_SECONDS,
+            # they heard a voicemail greeting and bailed — that's 'voicemail'.
+            from app.constants.dialer_outcomes import MIN_TALK_SECONDS
+            bridged_outcome = 'voicemail' if duration < MIN_TALK_SECONDS else 'completed'
+
             try:
                 from app.services.rep_analytics_service import RepAnalyticsService
                 from app.db.session import SessionLocal
@@ -828,6 +984,7 @@ async def webhook_transfer_complete(
                 org_id = call_record.organization_id if hasattr(call_record, 'organization_id') else None
                 with SessionLocal() as analytics_db:
                     # Set transferred_at = now - duration (approx when rep connected)
+                    # so talk_time can be computed in complete_call_attempt.
                     RepAnalyticsService.update_call_status(
                         call_sid=call_sid,
                         status='transferred',
@@ -837,7 +994,7 @@ async def webhook_transfer_complete(
                     )
                     RepAnalyticsService.complete_call_attempt(
                         call_sid=call_sid,
-                        outcome='completed',
+                        outcome=bridged_outcome,
                         ended_at=now,
                         total_duration=duration,
                         transfer_success=True,
@@ -846,6 +1003,7 @@ async def webhook_transfer_complete(
                     )
             except Exception as e:
                 logger.error(f"[TRANSFER-COMPLETE] Analytics write failed for {call_sid}: {e}")
+                _record_analytics_write_failure("transfer_complete")
 
         elif DialCallStatus in ["no-answer", "busy", "canceled", "failed"]:
             call_record.rep_connected = False
@@ -1041,7 +1199,10 @@ async def webhook_dial_status(
             logger.info(f"[DIAL-STATUS] Call {CallSid} found in Redis for rep {rep_id} (cross-instance)")
             await _handle_dial_status_via_redis(CallSid, DialCallStatus, DialCallDuration, rep_id, call_record)
         else:
-            logger.warning(f"[DIAL-STATUS] No service or Redis entry found for call {CallSid}")
+            # No local service, no Redis entry — fall back to the DB so we
+            # don't leak this webhook. Same rationale as /webhook/status.
+            logger.warning(f"[DIAL-STATUS] No service/Redis for {CallSid} — DB fallback")
+            await _finalize_dial_status_via_db(CallSid, DialCallStatus, DialCallDuration)
         return Response(content="", status_code=200)
 
     # Get the call record from Redis (single source of truth)
@@ -1116,12 +1277,14 @@ async def _handle_answered_via_redis(call_sid: str, answered_by: Optional[str], 
 
     if machine_detected:
         logger.info(f"[AMD-REDIS] Machine detected ({answered_by}) for {call_sid} rep {rep_id}")
-        # Update Redis state: mark call as voicemail, make rep available
+        # Update Redis state: free the rep, clear pending decision
         store.update_state_fields(rep_id, rep_available=True)
         store.set_meta(rep_id, awaiting_decision=False, pending_decision_lead_id="")
         store.remove_active_call(rep_id, call_sid)
 
-        # Write analytics to DB so voicemail calls appear in reports
+        # Pre-bridge AMD machine detection → outcome='no_answer' (lead didn't
+        # pick up; their voicemail answered). 'voicemail' outcome is reserved
+        # for rep-bridged + talk_time < MIN_TALK_SECONDS.
         try:
             from app.services.rep_analytics_service import RepAnalyticsService
             from app.db.session import SessionLocal
@@ -1130,7 +1293,7 @@ async def _handle_answered_via_redis(call_sid: str, answered_by: Optional[str], 
             with SessionLocal() as analytics_db:
                 RepAnalyticsService.complete_call_attempt(
                     call_sid=call_sid,
-                    outcome='voicemail',
+                    outcome='no_answer',
                     ended_at=datetime.utcnow(),
                     total_duration=0,
                     transfer_success=False,
@@ -1138,7 +1301,8 @@ async def _handle_answered_via_redis(call_sid: str, answered_by: Optional[str], 
                     db=analytics_db,
                 )
         except Exception as e:
-            logger.error(f"[AMD-REDIS] Analytics tracking failed for voicemail {call_sid}: {e}")
+            logger.error(f"[AMD-REDIS] Analytics tracking failed for {call_sid}: {e}")
+            _record_analytics_write_failure("amd_redis")
 
         response.hangup()
         return Response(content=str(response), media_type="application/xml")
@@ -1158,12 +1322,14 @@ async def _handle_answered_via_redis(call_sid: str, answered_by: Optional[str], 
         # The pause gives async AMD time to classify voicemails before the
         # rep is bridged in — if AMD returns "machine" during the pause, the
         # async-amd-result webhook hangs up the call and the rep never hears
-        # the voicemail greeting. 5s matches the 6s machine_detection_timeout.
+        # the voicemail greeting. Aligned with the in-process path
+        # (auto_dialer_service.handle_call_answered): 2s pause + 3500ms AMD
+        # budget so AMD typically resolves before the rep audio bridges.
         client_identity = f"rep_{rep_id}"
-        sys.stderr.write(f"[AMD-REDIS] STANDALONE: Bridging {call_sid} to Client {client_identity} (5s AMD window)\n")
+        sys.stderr.write(f"[AMD-REDIS] STANDALONE: Bridging {call_sid} to Client {client_identity} (2s AMD window)\n")
         sys.stderr.flush()
 
-        response.pause(length=5)
+        response.pause(length=2)
 
         dial = response.dial(
             caller_id=call_record.from_number if call_record and call_record.from_number else None,

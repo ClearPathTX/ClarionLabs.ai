@@ -41,10 +41,7 @@ import {
   Bell,
   BellRing
 } from 'lucide-react'
-import { ProfileButton } from '../components/ProfileButton'
-import { BackButton } from '../components/navigation/BackButton'
-import { HomeLogo } from '../components/navigation/HomeLogo'
-import { ModuleHeader } from '../components/navigation/ModuleHeader'
+import { GlobalNav } from '../components/navigation/GlobalNav'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
@@ -373,145 +370,132 @@ export const ActivityDashboard = () => {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950">
-      {/* Header */}
-      <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-50 relative shadow-lg shadow-cyan-500/5">
-        <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/30 to-transparent"></div>
+      <GlobalNav
+        module={{ title: 'Activity Monitor' }}
+        actions={
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={loadTabData}
+              disabled={isLoading}
+            >
+              <RefreshCw className={`w-4 h-4 mr-2 ${isLoading ? 'animate-spin' : ''}`} />
+              Refresh
+            </Button>
 
-        <div className="max-w-7xl mx-auto">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3 min-w-0">
-              <BackButton />
-              <HomeLogo />
-              <ModuleHeader title="Activity Monitor" subtitle="Real-time User Presence & Security" />
-            </div>
-            <div className="flex items-center gap-2">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={loadTabData}
-                disabled={isLoading}
+            {/* Notification Bell */}
+            <div className="relative">
+              <button
+                onClick={() => setIsNotificationOpen(!isNotificationOpen)}
+                className={`relative p-2 rounded-lg transition-all ${
+                  criticalAlertCount > 0
+                    ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30'
+                    : 'bg-navy-700/50 text-gray-400 hover:bg-navy-700 hover:text-white'
+                }`}
               >
-                <RefreshCw className={`w-4 h-4 mr-2 ${isLoading ? 'animate-spin' : ''}`} />
-                Refresh
-              </Button>
+                {criticalAlertCount > 0 ? (
+                  <BellRing className="w-5 h-5 animate-pulse" />
+                ) : (
+                  <Bell className="w-5 h-5" />
+                )}
+                {criticalAlertCount > 0 && (
+                  <span className="absolute -top-1 -right-1 w-5 h-5 bg-red-500 text-white text-xs font-bold rounded-full flex items-center justify-center">
+                    {criticalAlertCount > 9 ? '9+' : criticalAlertCount}
+                  </span>
+                )}
+              </button>
 
-              {/* Notification Bell */}
-              <div className="relative">
-                <button
-                  onClick={() => setIsNotificationOpen(!isNotificationOpen)}
-                  className={`relative p-2 rounded-lg transition-all ${
-                    criticalAlertCount > 0
-                      ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30'
-                      : 'bg-navy-700/50 text-gray-400 hover:bg-navy-700 hover:text-white'
-                  }`}
-                >
-                  {criticalAlertCount > 0 ? (
-                    <BellRing className="w-5 h-5 animate-pulse" />
-                  ) : (
-                    <Bell className="w-5 h-5" />
-                  )}
-                  {criticalAlertCount > 0 && (
-                    <span className="absolute -top-1 -right-1 w-5 h-5 bg-red-500 text-white text-xs font-bold rounded-full flex items-center justify-center">
-                      {criticalAlertCount > 9 ? '9+' : criticalAlertCount}
-                    </span>
-                  )}
-                </button>
+              {/* Notification Dropdown */}
+              {isNotificationOpen && (
+                <div className="absolute right-0 top-full mt-2 w-80 bg-navy-800 border border-navy-600 rounded-xl shadow-2xl shadow-black/50 z-50 overflow-hidden">
+                  <div className="px-4 py-3 bg-navy-700/50 border-b border-navy-600 flex items-center justify-between">
+                    <h3 className="font-semibold text-white flex items-center gap-2">
+                      <Shield className="w-4 h-4 text-cyan-400" />
+                      Security Alerts
+                    </h3>
+                    {criticalAlertCount > 0 && (
+                      <Badge variant="error" className="text-xs">
+                        {criticalAlertCount} unresolved
+                      </Badge>
+                    )}
+                  </div>
 
-                {/* Notification Dropdown */}
-                {isNotificationOpen && (
-                  <div className="absolute right-0 top-full mt-2 w-80 bg-navy-800 border border-navy-600 rounded-xl shadow-2xl shadow-black/50 z-50 overflow-hidden">
-                    <div className="px-4 py-3 bg-navy-700/50 border-b border-navy-600 flex items-center justify-between">
-                      <h3 className="font-semibold text-white flex items-center gap-2">
-                        <Shield className="w-4 h-4 text-cyan-400" />
-                        Security Alerts
-                      </h3>
-                      {criticalAlertCount > 0 && (
-                        <Badge variant="error" className="text-xs">
-                          {criticalAlertCount} unresolved
-                        </Badge>
-                      )}
-                    </div>
-
-                    <div className="max-h-80 overflow-y-auto">
-                      {recentAlerts.length === 0 ? (
-                        <div className="px-4 py-8 text-center">
-                          <CheckCircle className="w-10 h-10 text-green-400 mx-auto mb-2" />
-                          <p className="text-gray-400 text-sm">No critical alerts</p>
-                          <p className="text-gray-500 text-xs">All systems operating normally</p>
-                        </div>
-                      ) : (
-                        <div className="divide-y divide-navy-600">
-                          {recentAlerts.slice(0, 5).map((alert) => (
-                            <div
-                              key={alert.id}
-                              className="px-4 py-3 hover:bg-navy-700/30 transition-colors cursor-pointer"
-                              onClick={() => {
-                                setActiveTab('security')
-                                setIsNotificationOpen(false)
-                              }}
-                            >
-                              <div className="flex items-start gap-3">
-                                <div className={`p-1.5 rounded-lg ${
+                  <div className="max-h-80 overflow-y-auto">
+                    {recentAlerts.length === 0 ? (
+                      <div className="px-4 py-8 text-center">
+                        <CheckCircle className="w-10 h-10 text-green-400 mx-auto mb-2" />
+                        <p className="text-gray-400 text-sm">No critical alerts</p>
+                        <p className="text-gray-500 text-xs">All systems operating normally</p>
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-navy-600">
+                        {recentAlerts.slice(0, 5).map((alert) => (
+                          <div
+                            key={alert.id}
+                            className="px-4 py-3 hover:bg-navy-700/30 transition-colors cursor-pointer"
+                            onClick={() => {
+                              setActiveTab('security')
+                              setIsNotificationOpen(false)
+                            }}
+                          >
+                            <div className="flex items-start gap-3">
+                              <div className={`p-1.5 rounded-lg ${
+                                alert.severity === 'critical'
+                                  ? 'bg-red-500/20'
+                                  : 'bg-orange-500/20'
+                              }`}>
+                                <AlertTriangle className={`w-4 h-4 ${
                                   alert.severity === 'critical'
-                                    ? 'bg-red-500/20'
-                                    : 'bg-orange-500/20'
-                                }`}>
-                                  <AlertTriangle className={`w-4 h-4 ${
-                                    alert.severity === 'critical'
-                                      ? 'text-red-400'
-                                      : 'text-orange-400'
-                                  }`} />
+                                    ? 'text-red-400'
+                                    : 'text-orange-400'
+                                }`} />
+                              </div>
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <span className="text-sm font-medium text-white">
+                                    {alert.event_type.replace(/_/g, ' ')}
+                                  </span>
+                                  <Badge
+                                    variant={alert.severity === 'critical' ? 'error' : 'warning'}
+                                    className="text-[10px] px-1.5"
+                                  >
+                                    {alert.severity}
+                                  </Badge>
                                 </div>
-                                <div className="flex-1 min-w-0">
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-sm font-medium text-white">
-                                      {alert.event_type.replace(/_/g, ' ')}
-                                    </span>
-                                    <Badge
-                                      variant={alert.severity === 'critical' ? 'error' : 'warning'}
-                                      className="text-[10px] px-1.5"
-                                    >
-                                      {alert.severity}
-                                    </Badge>
-                                  </div>
-                                  <p className="text-xs text-gray-400 truncate mt-0.5">
-                                    {alert.description || `IP: ${alert.ip_address}`}
-                                  </p>
-                                  <p className="text-[10px] text-gray-500 mt-1">
-                                    {formatTimeAgo(alert.created_at)}
-                                  </p>
-                                </div>
+                                <p className="text-xs text-gray-400 truncate mt-0.5">
+                                  {alert.description || `IP: ${alert.ip_address}`}
+                                </p>
+                                <p className="text-[10px] text-gray-500 mt-1">
+                                  {formatTimeAgo(alert.created_at)}
+                                </p>
                               </div>
                             </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    {recentAlerts.length > 0 && (
-                      <div className="px-4 py-2 bg-navy-700/30 border-t border-navy-600">
-                        <button
-                          onClick={() => {
-                            setActiveTab('security')
-                            setIsNotificationOpen(false)
-                          }}
-                          className="w-full text-center text-sm text-cyan-400 hover:text-cyan-300 font-medium"
-                        >
-                          View all security events →
-                        </button>
+                          </div>
+                        ))}
                       </div>
                     )}
                   </div>
-                )}
-              </div>
 
-              <ProfileButton />
+                  {recentAlerts.length > 0 && (
+                    <div className="px-4 py-2 bg-navy-700/30 border-t border-navy-600">
+                      <button
+                        onClick={() => {
+                          setActiveTab('security')
+                          setIsNotificationOpen(false)
+                        }}
+                        className="w-full text-center text-sm text-cyan-400 hover:text-cyan-300 font-medium"
+                      >
+                        View all security events →
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
-          </div>
-        </div>
-
-        <div className="absolute bottom-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/20 to-transparent"></div>
-      </header>
+          </>
+        }
+      />
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-6 py-6">

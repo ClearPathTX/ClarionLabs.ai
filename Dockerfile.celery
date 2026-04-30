@@ -49,4 +49,7 @@ RUN useradd -m -u 1000 celeryuser && chown -R celeryuser:celeryuser /app \
 USER celeryuser
 
 # Run Celery worker
-CMD ["celery", "-A", "app.worker", "worker", "--loglevel=info", "--concurrency=4"]
+# -Q celery,critical: consume both the default queue and the critical queue (mac_mini,
+# dialer, webhook tasks). 'batch' tasks (ML, digests, embeddings) are intentionally
+# excluded here to prevent long-running jobs from starving real-time lead contact tasks.
+CMD ["celery", "-A", "app.worker", "worker", "--loglevel=info", "--concurrency=4", "-Q", "celery,critical"]

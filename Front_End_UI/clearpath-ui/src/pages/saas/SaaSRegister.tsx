@@ -1,55 +1,50 @@
-import { useState, useEffect } from 'react'
-import { useNavigate, Link, useSearchParams } from 'react-router-dom'
-import { Button } from '../../components/ui/Button'
-import { Input } from '../../components/ui/Input'
-import { Card } from '../../components/ui/Card'
-import {
-  Sparkles, Building2, User, Mail, Lock, ArrowRight, ArrowLeft,
-  Check, CreditCard
-} from 'lucide-react'
-import { saasApi } from '../../services/saasApi'
-import { PasswordStrengthMeter } from '../../components/ui/PasswordStrengthMeter'
-import { validatePassword } from '../../lib/passwordValidation'
-import { loadStripe } from '@stripe/stripe-js'
+import React, { useState, useEffect, useRef } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Elements,
-  CardNumberElement,
-  CardExpiryElement,
-  CardCvcElement,
+  PaymentElement,
   useStripe,
-  useElements
+  useElements,
 } from '@stripe/react-stripe-js'
+import { loadStripe } from '@stripe/stripe-js'
+import { FONT, TYPE, useAuthPalette } from '../../lib/clarion-tokens'
+import { SignUpAccount } from '../../components/auth/SignUpAccount'
+import { SignUpConnect } from '../../components/auth/SignUpConnect'
+import { AuthFrame } from '../../components/auth/AuthFrame'
+import { Btn, Eyebrow } from '../../components/auth/AuthPrimitives'
+import { LoginSplash } from '../../components/auth/LoginSplash'
+import { useToast } from '../../components/ui/Toast'
+import { saasApi } from '../../services/saasApi'
+import { validatePassword } from '../../lib/passwordValidation'
 
 const stripePromise = loadStripe(import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY || '')
 
-const CARD_ELEMENT_OPTIONS = {
-  style: {
-    base: {
-      color: '#e2e8f0',
-      fontFamily: 'ui-sans-serif, system-ui, sans-serif',
-      fontSize: '15px',
-      fontSmoothing: 'antialiased',
-      '::placeholder': { color: '#4a5568' },
-    },
-    invalid: { color: '#fc8181' },
-  },
+type Step = 1 | 2 | 3
+
+interface AccountFormData {
+  firstName: string
+  lastName: string
+  companyName: string
+  email: string
+  password: string
 }
 
-type Step = 'account' | 'pricing'
-
-// Inner component — must be rendered inside <Elements> to use useStripe/useElements
-interface PaymentFormProps {
-  clientSecret: string
-  onSuccess: () => void
+/* ============================================================
+ * Step 3 — Embedded Stripe payment
+ *  Reskinned to match the auth-redesign visual language while
+ *  preserving the original Stripe Elements + clientSecret flow.
+ * ============================================================ */
+interface PaymentStepProps {
   onBack: () => void
+  onSuccess: () => void
 }
 
-const PaymentForm = ({ onSuccess, onBack }: PaymentFormProps) => {
+const PaymentStep = ({ onBack, onSuccess }: PaymentStepProps) => {
+  const { COLOR, ROLE } = useAuthPalette()
   const stripe = useStripe()
   const elements = useElements()
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState('')
-  const [cardholderName, setCardholderName] = useState('')
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -58,19 +53,13 @@ const PaymentForm = ({ onSuccess, onBack }: PaymentFormProps) => {
     setIsLoading(true)
     setError('')
 
-    const cardNumber = elements.getElement(CardNumberElement)
-    if (!cardNumber) { setIsLoading(false); return }
-
-    const { error: stripeError, paymentIntent } = await stripe.confirmCardPayment(
-      // clientSecret is baked into the Elements provider above us
-      (elements as any)._commonOptions?.clientSecret || '',
-      {
-        payment_method: {
-          card: cardNumber,
-          billing_details: { name: cardholderName },
-        },
-      }
-    )
+    const { error: stripeError, paymentIntent } = await stripe.confirmPayment({
+      elements,
+      confirmParams: {
+        return_url: `${window.location.origin}/saas/dashboard`,
+      },
+      redirect: 'if_required',
+    })
 
     if (stripeError) {
       setError(stripeError.message || 'Payment failed')
@@ -78,7 +67,7 @@ const PaymentForm = ({ onSuccess, onBack }: PaymentFormProps) => {
       return
     }
 
-    if (paymentIntent?.status === 'succeeded') {
+    if (paymentIntent?.status === 'succeeded' || paymentIntent?.status === 'processing') {
       onSuccess()
     } else {
       setError('Payment could not be confirmed. Please try again.')
@@ -87,456 +76,428 @@ const PaymentForm = ({ onSuccess, onBack }: PaymentFormProps) => {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-5">
-      {/* Plan summary */}
-      <div className="flex justify-between items-center p-4 bg-navy-800/60 border border-navy-600 rounded-xl">
-        <div>
-          <p className="text-white font-semibold">ClarionLabs Pro</p>
-          <p className="text-xs text-gray-400">Billed monthly · cancel anytime</p>
+    <form
+      onSubmit={handleSubmit}
+      style={{ width: '100%', maxWidth: 460, display: 'flex', flexDirection: 'column', gap: 22 }}
+    >
+      {/* Progress strip — both segments active */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ display: 'flex', gap: 6, flex: 1 }}>
+            <span style={{ flex: 1, height: 3, background: ROLE.primaryCta, borderRadius: 2 }} />
+            <span style={{ flex: 1, height: 3, background: ROLE.primaryCta, borderRadius: 2 }} />
+          </div>
+          <span
+            style={{
+              fontFamily: FONT.mono,
+              fontSize: 10,
+              fontWeight: 700,
+              letterSpacing: '0.20em',
+              textTransform: 'uppercase',
+              color: COLOR.inkMute,
+            }}
+          >
+            Step 3 · Payment
+          </span>
         </div>
-        <div className="text-right">
-          <p className="text-2xl font-bold text-white">$500</p>
-          <p className="text-xs text-gray-400">/month</p>
+
+        <Eyebrow accent={ROLE.eyebrow}>Final step</Eyebrow>
+        <h1
+          style={{
+            margin: 0,
+            fontSize: 'clamp(22px, 2.2vw, 36px)',
+            fontWeight: TYPE.h1Compact.weight,
+            letterSpacing: TYPE.h1Compact.tracking,
+            lineHeight: TYPE.h1Compact.leading,
+            color: COLOR.ink,
+          }}
+        >
+          Confirm your subscription.
+        </h1>
+        <p
+          style={{
+            margin: '4px 0 0',
+            fontSize: TYPE.bodySm.size,
+            color: COLOR.inkSoft,
+            lineHeight: TYPE.bodySm.leading,
+          }}
+        >
+          $500/month · 14-day free trial · cancel anytime.
+        </p>
+      </div>
+
+      {/* Plan summary card */}
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          padding: '16px 18px',
+          background: COLOR.cardBg,
+          border: `1px solid ${COLOR.hairline}`,
+          borderRadius: 12,
+        }}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <span style={{ color: COLOR.ink, fontSize: 15, fontWeight: 600, letterSpacing: '-0.005em' }}>
+            ClarionLabs Pro
+          </span>
+          <span style={{ color: COLOR.inkMute, fontSize: 11.5 }}>
+            Billed monthly · cancel anytime
+          </span>
+        </div>
+        <div style={{ textAlign: 'right' }}>
+          <div style={{ color: COLOR.ink, fontSize: 22, fontWeight: 700, letterSpacing: '-0.02em' }}>
+            $500
+          </div>
+          <div style={{ color: COLOR.inkMute, fontSize: 11 }}>/month</div>
         </div>
       </div>
 
-      {/* Cardholder name */}
-      <div>
-        <label className="block text-sm text-gray-300 mb-1.5">Cardholder name</label>
-        <input
-          type="text"
-          value={cardholderName}
-          onChange={e => setCardholderName(e.target.value)}
-          placeholder="John Smith"
-          required
-          className="w-full bg-navy-800 border border-navy-600 rounded-lg px-4 py-3 text-white placeholder-gray-500 text-sm focus:outline-none focus:border-cyan-500 transition-colors"
+      {/* Stripe Payment Element — themed to match the dark auth surface */}
+      <div
+        style={{
+          padding: '14px 14px',
+          background: COLOR.inputBg,
+          border: `1px solid ${COLOR.hairline}`,
+          borderRadius: 10,
+        }}
+      >
+        <PaymentElement
+          options={{
+            layout: 'tabs',
+          }}
         />
       </div>
 
-      {/* Card number */}
-      <div>
-        <label className="block text-sm text-gray-300 mb-1.5">Card number</label>
-        <div className="bg-navy-800 border border-navy-600 rounded-lg px-4 py-3.5 focus-within:border-cyan-500 transition-colors">
-          <CardNumberElement options={CARD_ELEMENT_OPTIONS} />
-        </div>
-      </div>
-
-      {/* Expiry + CVC */}
-      <div className="grid grid-cols-2 gap-3">
-        <div>
-          <label className="block text-sm text-gray-300 mb-1.5">Expiry date</label>
-          <div className="bg-navy-800 border border-navy-600 rounded-lg px-4 py-3.5 focus-within:border-cyan-500 transition-colors">
-            <CardExpiryElement options={CARD_ELEMENT_OPTIONS} />
-          </div>
-        </div>
-        <div>
-          <label className="block text-sm text-gray-300 mb-1.5">CVC</label>
-          <div className="bg-navy-800 border border-navy-600 rounded-lg px-4 py-3.5 focus-within:border-cyan-500 transition-colors">
-            <CardCvcElement options={CARD_ELEMENT_OPTIONS} />
-          </div>
-        </div>
-      </div>
-
-      {error && (
-        <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-lg text-red-400 text-sm text-center">
+      {error ? (
+        <div
+          style={{
+            padding: '10px 12px',
+            background: 'rgba(224,23,102,0.08)',
+            border: '1px solid rgba(224,23,102,0.30)',
+            borderRadius: 10,
+            color: COLOR.rose,
+            fontSize: 13,
+            textAlign: 'center',
+          }}
+        >
           {error}
         </div>
-      )}
+      ) : null}
 
-      <Button type="submit" variant="glow" className="w-full !mt-2" isLoading={isLoading} disabled={!stripe}>
-        {isLoading ? 'Processing...' : (
-          <span className="flex items-center justify-center gap-2">
-            <CreditCard className="w-4 h-4" />
-            Subscribe — $500/month
-          </span>
-        )}
-      </Button>
+      <div style={{ display: 'flex', gap: 10 }}>
+        <Btn kind="secondary" onClick={onBack}>
+          Back
+        </Btn>
+        <Btn
+          kind="primary"
+          full
+          accent={ROLE.primaryCta}
+          iconRight="arrow-right"
+          type="submit"
+        >
+          {isLoading ? 'Processing…' : 'Start free trial'}
+        </Btn>
+      </div>
 
-      <p className="text-xs text-gray-500 text-center flex items-center justify-center gap-1">
-        <Check className="w-3 h-3 text-green-400" />
+      <p
+        style={{
+          margin: 0,
+          textAlign: 'center',
+          fontSize: 11.5,
+          color: COLOR.inkMute,
+          lineHeight: 1.5,
+          fontFamily: FONT.mono,
+          fontWeight: 600,
+          letterSpacing: '0.14em',
+          textTransform: 'uppercase',
+        }}
+      >
         Secured by Stripe · 256-bit encryption
       </p>
-
-      <button
-        type="button"
-        onClick={onBack}
-        className="flex items-center justify-center gap-2 w-full text-gray-400 hover:text-white transition-colors text-sm"
-      >
-        <ArrowLeft className="w-4 h-4" />
-        Back to account details
-      </button>
     </form>
   )
 }
 
+/* ============================================================
+ * SaaSRegister — Three-step provisioning
+ *   Step 1 — Account (SignUpAccount)
+ *   Step 2 — Connect first source (SignUpConnect)
+ *   Step 3 — Payment (Stripe Elements, preserved from prior impl)
+ * ============================================================ */
 export const SaaSRegister = () => {
+  const { COLOR } = useAuthPalette()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const canceled = searchParams.get('canceled') === 'true'
   const invitationToken = searchParams.get('invitation_token')
+  const toast = useToast()
 
-  const [step, setStep] = useState<Step>('account')
+  const [step, setStep] = useState<Step>(1)
+  const [isLoading, setIsLoading] = useState(false)
+  const [formData, setFormData] = useState<AccountFormData | null>(null)
+  const [clientSecret, setClientSecret] = useState('')
+  const [showSplash, setShowSplash] = useState(false)
 
-  // Clear any existing SaaS auth data on mount to ensure fresh registration
+  // Refs used to read uncontrolled values from the design components.
+  const step1Ref = useRef<HTMLDivElement>(null)
+  const step2Ref = useRef<HTMLDivElement>(null)
+
+  // Clear any existing SaaS auth data on mount so registration is fresh.
   useEffect(() => {
     localStorage.removeItem('saas_token')
     localStorage.removeItem('saas_refresh_token')
     localStorage.removeItem('saas_user')
   }, [])
-  const [formData, setFormData] = useState({
-    email: '',
-    password: '',
-    confirmPassword: '',
-    companyName: '',
-    firstName: '',
-    lastName: ''
-  })
-  const [errors, setErrors] = useState<Record<string, string>>({})
-  const [isLoading, setIsLoading] = useState(false)
-  const [showSplash, setShowSplash] = useState(false)
-  const [clientSecret, setClientSecret] = useState('')
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const { name, value } = e.target
-    setFormData(prev => ({ ...prev, [name]: value }))
-    if (errors[name]) {
-      setErrors(prev => ({ ...prev, [name]: '' }))
+  // ----- Step 1 submit: read fields from SignUpAccount's internal <form>
+  const handleStep1Continue = async () => {
+    const form = step1Ref.current?.querySelector('form') as HTMLFormElement | null
+    if (!form) {
+      toast.error('Could not read account form. Please refresh and try again.')
+      return
     }
+    const fd = new FormData(form)
+    const firstName = String(fd.get('firstName') || '').trim()
+    const lastName = String(fd.get('lastName') || '').trim()
+    const companyName = String(fd.get('org') || '').trim()
+    const email = String(fd.get('email') || '').trim()
+    const password = String(fd.get('password') || '')
+    const confirm = String(fd.get('passwordConfirm') || '')
+
+    // Validation — same rules the original page enforced.
+    if (!firstName) {
+      toast.error('First name is required')
+      return
+    }
+    if (!lastName) {
+      toast.error('Last name is required')
+      return
+    }
+    if (!invitationToken && !companyName) {
+      toast.error('Company name is required')
+      return
+    }
+    if (!email) {
+      toast.error('Email is required')
+      return
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      toast.error('Invalid email format')
+      return
+    }
+    if (!password) {
+      toast.error('Password is required')
+      return
+    }
+    if (!validatePassword(password).allMet) {
+      toast.error('Password does not meet all requirements')
+      return
+    }
+    if (password !== confirm) {
+      toast.error('Passwords do not match')
+      return
+    }
+
+    // Persist the account form so we can submit when the user reaches payment.
+    setFormData({ firstName, lastName, companyName, email, password })
+
+    // Invitation users skip both connect + payment — they join an existing org.
+    if (invitationToken) {
+      setIsLoading(true)
+      try {
+        await saasApi.register({
+          email,
+          password,
+          company_name: companyName,
+          first_name: firstName,
+          last_name: lastName,
+          invitation_token: invitationToken,
+        } as Parameters<typeof saasApi.register>[0])
+        toast.success('Welcome aboard!')
+        setShowSplash(true)
+        setTimeout(() => navigate('/saas/dashboard'), 2400)
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Registration failed'
+        toast.error(msg)
+      } finally {
+        setIsLoading(false)
+      }
+      return
+    }
+
+    // Move to step 2 — connect first source.
+    setStep(2)
   }
 
-  const validateAccount = (): boolean => {
-    const newErrors: Record<string, string> = {}
-
-    if (!formData.email) {
-      newErrors.email = 'Email is required'
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email)) {
-      newErrors.email = 'Invalid email format'
+  // ----- Step 2 submit: register the account, then create subscription, then advance to payment
+  // NOTE: The first-source picker inside SignUpConnect is internal state with no callback.
+  // We do not capture which source the user picked here; they will be prompted again
+  // post-registration via the standard OAuth-connect flow on the dashboard onboarding.
+  // TODO: Once SignUpConnect exposes the picked source via callback or hidden input,
+  //       wire it through to a saasApi method that records the preferred first source.
+  const handleStep2Launch = async () => {
+    if (!formData) {
+      toast.error('Account details missing — returning to step 1.')
+      setStep(1)
+      return
     }
 
-    if (!formData.password) {
-      newErrors.password = 'Password is required'
-    } else if (!validatePassword(formData.password).allMet) {
-      newErrors.password = 'Password does not meet all requirements'
+    // (Best-effort) capture invites textarea value for later — currently unused server-side.
+    // The invites field has no `name`, so we read by placeholder match.
+    const form2 = step2Ref.current
+    let invites = ''
+    if (form2) {
+      const inviteInput = form2.querySelector(
+        'input[placeholder*="@"]'
+      ) as HTMLInputElement | null
+      invites = inviteInput?.value?.trim() || ''
     }
-
-    if (formData.password !== formData.confirmPassword) {
-      newErrors.confirmPassword = 'Passwords do not match'
+    if (invites) {
+      // TODO: forward `invites` to a teammate-invitation endpoint once available.
     }
-
-    if (!invitationToken && !formData.companyName) {
-      newErrors.companyName = 'Company name is required'
-    }
-
-    if (!formData.firstName) {
-      newErrors.firstName = 'First name is required'
-    }
-
-    if (!formData.lastName) {
-      newErrors.lastName = 'Last name is required'
-    }
-
-    setErrors(newErrors)
-    return Object.keys(newErrors).length === 0
-  }
-
-  const handleAccountSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!validateAccount()) return
 
     setIsLoading(true)
     try {
-      // Register the user (no Stripe customer yet - only created when subscribing)
+      // Register the user (no Stripe customer yet — only created when subscribing).
       await saasApi.register({
         email: formData.email,
         password: formData.password,
         company_name: formData.companyName,
         first_name: formData.firstName,
         last_name: formData.lastName,
-        ...(invitationToken ? { invitation_token: invitationToken } : {})
-      })
+      } as Parameters<typeof saasApi.register>[0])
 
-      if (invitationToken) {
-        // Invitation users skip pricing — they join an existing org
-        setShowSplash(true)
-        setTimeout(() => navigate('/saas/dashboard'), 2500)
-        return
-      }
-
-      // Create subscription and get client_secret for embedded payment
+      // Create subscription and get client_secret for embedded payment.
       const { client_secret } = await saasApi.createSubscription()
       setClientSecret(client_secret)
-      setStep('pricing')
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Registration failed'
-      setErrors({ email: errorMessage })
+      setStep(3)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Registration failed'
+      toast.error(msg)
     } finally {
       setIsLoading(false)
     }
   }
 
-  const handleSkipToDashboard = () => {
-    // Allow users to skip payment and use free trial
+  // ----- Final success after Stripe confirms
+  const handlePaymentSuccess = () => {
+    toast.success('Welcome to ClarionLabs!')
     setShowSplash(true)
-    setTimeout(() => {
-      navigate('/saas/dashboard')
-    }, 2500)
+    setTimeout(() => navigate('/saas/dashboard'), 2400)
   }
 
+  // ============================================================
+  // Render — one step at a time. AuthFrame wraps each step.
+  // ============================================================
+  if (step === 1) {
+    return (
+      <>
+        <div ref={step1Ref}>
+          <SignUpAccount
+            onContinue={handleStep1Continue}
+            onSignInLink={() => navigate('/saas/login')}
+          />
+          {isLoading ? (
+            <div
+              style={{
+                position: 'fixed',
+                inset: 0,
+                background: 'rgba(10,22,40,0.55)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: COLOR.ink,
+                fontFamily: FONT.sans,
+                fontSize: 14,
+                zIndex: 50,
+              }}
+            >
+              Provisioning your workspace…
+            </div>
+          ) : null}
+        </div>
+        {showSplash && (
+          <LoginSplash
+            eyebrow="Workspace provisioned"
+            headline="You're in."
+            subtitle="Spinning up your dashboard…"
+          />
+        )}
+      </>
+    )
+  }
+
+  if (step === 2) {
+    return (
+      <div ref={step2Ref}>
+        <SignUpConnect
+          onLaunch={handleStep2Launch}
+          onBack={() => setStep(1)}
+        />
+        {isLoading ? (
+          <div
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(10,22,40,0.55)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: COLOR.ink,
+              fontFamily: FONT.sans,
+              fontSize: 14,
+              zIndex: 50,
+            }}
+          >
+            Setting up your subscription…
+          </div>
+        ) : null}
+      </div>
+    )
+  }
+
+  // step === 3
   return (
     <>
-      {/* Splash Screen Animation */}
+      <AuthFrame label="Sign up · Step 3" tall>
+        {clientSecret ? (
+          <Elements stripe={stripePromise} options={{ clientSecret }}>
+            <PaymentStep
+              onBack={() => setStep(2)}
+              onSuccess={handlePaymentSuccess}
+            />
+          </Elements>
+        ) : (
+          <div
+            style={{
+              width: '100%',
+              maxWidth: 460,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 16,
+              color: COLOR.inkSoft,
+              fontFamily: FONT.sans,
+              fontSize: 14,
+              textAlign: 'center',
+            }}
+          >
+            Setting up payment…
+            <Btn kind="secondary" onClick={handlePaymentSuccess}>
+              Start 14-day free trial instead
+            </Btn>
+          </div>
+        )}
+      </AuthFrame>
       {showSplash && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-gradient-to-br from-navy-900 via-black to-navy-900 animate-fadeIn">
-          <div className="absolute inset-0 overflow-hidden">
-            <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-cyan-500/20 rounded-full blur-3xl animate-pulse"></div>
-            <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-blue-500/20 rounded-full blur-3xl animate-pulse" style={{ animationDelay: '0.5s' }}></div>
-          </div>
-
-          <div className="relative z-10 text-center">
-            <div className="relative animate-scaleIn">
-              <img
-                src="/clearpath-logo.png"
-                alt="ClarionLabs.AI Logo"
-                className="h-40 w-40 mx-auto drop-shadow-[0_0_40px_rgba(6,182,212,0.8)] animate-float"
-              />
-            </div>
-
-            <div className="mt-8 animate-fadeInUp" style={{ animationDelay: '0.3s' }}>
-              <h2 className="text-4xl font-black text-transparent bg-gradient-to-r from-white via-cyan-200 to-blue-200 bg-clip-text mb-2">
-                Welcome to ClarionLabs
-              </h2>
-              <div className="flex items-center justify-center gap-2 text-cyan-400 animate-pulse">
-                <div className="w-2 h-2 bg-cyan-400 rounded-full"></div>
-                <p className="text-sm font-medium">Setting up your workspace</p>
-                <div className="w-2 h-2 bg-cyan-400 rounded-full"></div>
-              </div>
-            </div>
-
-            <div className="mt-6 w-64 mx-auto h-1 bg-navy-800 rounded-full overflow-hidden animate-fadeInUp" style={{ animationDelay: '0.5s' }}>
-              <div className="h-full bg-gradient-to-r from-cyan-500 via-blue-500 to-purple-500 rounded-full animate-loadingBar"></div>
-            </div>
-          </div>
-        </div>
+        <LoginSplash
+          eyebrow="Workspace ready"
+          headline="Welcome to ClarionLabs."
+          subtitle="Loading your dashboard…"
+        />
       )}
-
-      {/* Registration Page */}
-      <div className="min-h-screen flex items-center justify-center px-4 hexagon-bg relative overflow-hidden py-8">
-        {/* Animated background */}
-        <div className="absolute inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-primary-500/10 rounded-full blur-3xl animate-pulse-glow"></div>
-          <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-cyan-500/10 rounded-full blur-3xl animate-pulse-glow" style={{ animationDelay: '1s' }}></div>
-        </div>
-
-        <div className="w-full max-w-lg relative z-10">
-          {/* Logo and Title */}
-          <div className="text-center mb-6">
-            <div className="flex justify-center mb-4">
-              <img
-                src="/clearpath-logo.png"
-                alt="ClarionLabs.AI Logo"
-                className="h-16 w-auto drop-shadow-[0_0_20px_rgba(0,191,255,0.6)]"
-              />
-            </div>
-            <h1 className="text-3xl font-bold mb-2 gradient-text">
-              {step === 'account' && (invitationToken ? 'Join Your Team' : 'Create Your Account')}
-              {step === 'pricing' && 'Choose Your Plan'}
-            </h1>
-            <p className="text-gray-400 text-sm flex items-center justify-center gap-2">
-              <Sparkles className="w-4 h-4 text-cyan-500" />
-              ClarionLabs.AI
-              <Sparkles className="w-4 h-4 text-cyan-500" />
-            </p>
-          </div>
-
-          {/* Step Indicator — hidden for invitation flow */}
-          {!invitationToken && <div className="flex justify-center mb-8">
-            <div className="flex items-center gap-2">
-              <div className={`flex items-center justify-center w-10 h-10 rounded-full border-2 transition-all ${
-                step === 'account'
-                  ? 'border-cyan-500 bg-cyan-500/20 text-cyan-400'
-                  : 'border-green-500 bg-green-500/20 text-green-400'
-              }`}>
-                {step === 'pricing' ? <Check className="w-5 h-5" /> : <User className="w-5 h-5" />}
-              </div>
-              <div className={`w-12 h-0.5 mx-2 ${step === 'pricing' ? 'bg-green-500' : 'bg-navy-600'}`} />
-              <div className={`flex items-center justify-center w-10 h-10 rounded-full border-2 transition-all ${
-                step === 'pricing'
-                  ? 'border-cyan-500 bg-cyan-500/20 text-cyan-400'
-                  : 'border-navy-600 bg-navy-800 text-gray-500'
-              }`}>
-                <CreditCard className="w-5 h-5" />
-              </div>
-            </div>
-          </div>}
-
-          {/* Canceled notification */}
-          {canceled && step === 'account' && (
-            <div className="mb-4 p-3 bg-yellow-500/10 border border-yellow-500/30 rounded-lg text-yellow-400 text-sm text-center">
-              Payment was canceled. You can try again or continue with the free trial.
-            </div>
-          )}
-
-          {/* Step Content */}
-          <Card className="shadow-glow">
-            {/* STEP 1: Account Details */}
-            {step === 'account' && (
-              <form onSubmit={handleAccountSubmit} className="space-y-4">
-                {/* Name Row */}
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="relative">
-                    <User className="absolute left-3 top-9 h-4 w-4 text-gray-500" />
-                    <Input
-                      label="First Name"
-                      type="text"
-                      name="firstName"
-                      placeholder="John"
-                      value={formData.firstName}
-                      onChange={handleChange}
-                      error={errors.firstName}
-                      className="pl-9"
-                    />
-                  </div>
-                  <Input
-                    label="Last Name"
-                    type="text"
-                    name="lastName"
-                    placeholder="Smith"
-                    value={formData.lastName}
-                    onChange={handleChange}
-                    error={errors.lastName}
-                  />
-                </div>
-
-                {/* Company — hidden when joining via invitation */}
-                {!invitationToken && (
-                  <div className="relative">
-                    <Building2 className="absolute left-3 top-9 h-4 w-4 text-gray-500" />
-                    <Input
-                      label="Company Name"
-                      type="text"
-                      name="companyName"
-                      placeholder="Acme Marketing Inc"
-                      value={formData.companyName}
-                      onChange={handleChange}
-                      error={errors.companyName}
-                      className="pl-9"
-                    />
-                  </div>
-                )}
-
-                {/* Email */}
-                <div className="relative">
-                  <Mail className="absolute left-3 top-9 h-4 w-4 text-gray-500" />
-                  <Input
-                    label="Email"
-                    type="email"
-                    name="email"
-                    placeholder="you@company.com"
-                    value={formData.email}
-                    onChange={handleChange}
-                    error={errors.email}
-                    autoComplete="email"
-                    className="pl-9"
-                  />
-                </div>
-
-                {/* Password */}
-                <div className="relative">
-                  <Lock className="absolute left-3 top-9 h-4 w-4 text-gray-500" />
-                  <Input
-                    label="Password"
-                    type="password"
-                    name="password"
-                    placeholder="Create a strong password"
-                    value={formData.password}
-                    onChange={handleChange}
-                    error={errors.password}
-                    autoComplete="new-password"
-                    className="pl-9"
-                  />
-                  <PasswordStrengthMeter password={formData.password} />
-                </div>
-
-                {/* Confirm Password */}
-                <div className="relative">
-                  <Lock className="absolute left-3 top-9 h-4 w-4 text-gray-500" />
-                  <Input
-                    label="Confirm Password"
-                    type="password"
-                    name="confirmPassword"
-                    placeholder="Repeat your password"
-                    value={formData.confirmPassword}
-                    onChange={handleChange}
-                    error={errors.confirmPassword}
-                    autoComplete="new-password"
-                    className="pl-9"
-                  />
-                </div>
-
-                <Button type="submit" variant="glow" className="w-full !mt-6" isLoading={isLoading}>
-                  {isLoading ? 'Creating Account...' : (
-                    <span className="flex items-center justify-center gap-2">
-                      {invitationToken ? 'Join Team' : 'Continue'} <ArrowRight className="w-4 h-4" />
-                    </span>
-                  )}
-                </Button>
-
-                {/* Terms */}
-                <p className="mt-4 text-xs text-gray-500 text-center">
-                  By signing up, you agree to our{' '}
-                  <a href="#" className="text-primary-400 hover:underline">Terms of Service</a>
-                  {' '}and{' '}
-                  <a href="#" className="text-primary-400 hover:underline">Privacy Policy</a>
-                </p>
-              </form>
-            )}
-
-            {/* STEP 2: Embedded Payment */}
-            {step === 'pricing' && clientSecret && (
-              <Elements stripe={stripePromise} options={{ clientSecret }}>
-                <PaymentForm
-                  clientSecret={clientSecret}
-                  onSuccess={() => {
-                    setShowSplash(true)
-                    setTimeout(() => navigate('/saas/dashboard'), 2500)
-                  }}
-                  onBack={() => setStep('account')}
-                />
-              </Elements>
-            )}
-
-            {/* Free trial fallback while client secret loads */}
-            {step === 'pricing' && !clientSecret && (
-              <div className="space-y-4 text-center py-4">
-                <div className="text-gray-400 text-sm">Setting up payment...</div>
-                <Button onClick={handleSkipToDashboard} variant="tertiary" className="w-full">
-                  Start 14-day Free Trial instead
-                </Button>
-              </div>
-            )}
-          </Card>
-
-          {/* Login Link */}
-          {step === 'account' && (
-            <>
-              <div className="relative my-5">
-                <div className="absolute inset-0 flex items-center">
-                  <div className="w-full border-t border-navy-600/50"></div>
-                </div>
-                <div className="relative flex justify-center text-xs uppercase">
-                  <span className="bg-navy-900 px-3 text-gray-500">or</span>
-                </div>
-              </div>
-              <p className="text-center text-gray-400">
-                Already have an account?{' '}
-                <Link to="/saas/login" className="text-primary-400 hover:text-primary-300 font-medium transition-colors">
-                  Sign in
-                </Link>
-              </p>
-            </>
-          )}
-        </div>
-      </div>
     </>
   )
 }
+
+export default SaaSRegister

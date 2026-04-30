@@ -80,7 +80,7 @@ class TestGetSummary:
     def test_empty_dataset_yields_zero_rates_and_defaults(self):
         empty = _row(
             total_calls=0, calls_answered=0, calls_transferred=0,
-            calls_completed=0, truly_connected=0, dead_air=0,
+            calls_completed=0, truly_connected=0,
             no_answers=0, busy_signals=0, voicemails=0,
             screening_detected=0, failed_calls=0, outcome_null=0,
             total_talk_time=0, total_ring_time=0, total_wait_time=0,
@@ -104,7 +104,7 @@ class TestGetSummary:
     def test_rates_computed_correctly(self):
         row = _row(
             total_calls=100, calls_answered=40, calls_transferred=30,
-            calls_completed=25, truly_connected=35, dead_air=5,
+            calls_completed=25, truly_connected=35,
             no_answers=35, busy_signals=10, voicemails=12,
             screening_detected=3, failed_calls=0, outcome_null=0,
             total_talk_time=2400, total_ring_time=800, total_wait_time=300,
@@ -144,12 +144,12 @@ class TestRepLeaderboard:
 
     def test_sorts_descending_by_total_calls_and_falls_back_on_missing_name(self):
         rep1 = _row(
-            rep_id=1, total_calls=50, answered=20, connected=18, dead_air=2,
+            rep_id=1, total_calls=50, answered=20, connected=18,
             transfers=15, no_answers=20, voicemails=5, screening=0, busy=3,
             failed=2, avg_talk=45.0, avg_ring=6.0, unique_leads=30, days_active=5,
         )
         rep2 = _row(
-            rep_id=2, total_calls=120, answered=60, connected=55, dead_air=5,
+            rep_id=2, total_calls=120, answered=60, connected=55,
             transfers=40, no_answers=40, voicemails=10, screening=1, busy=5,
             failed=4, avg_talk=50.0, avg_ring=7.0, unique_leads=70, days_active=6,
         )
