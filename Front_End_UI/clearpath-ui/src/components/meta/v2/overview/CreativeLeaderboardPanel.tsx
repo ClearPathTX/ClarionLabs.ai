@@ -1,0 +1,111 @@
+import { useEffect, useState } from 'react'
+import { ArrowRight } from 'lucide-react'
+import { MACreative } from '../primitives'
+import {
+  metaAdsApi,
+  type MetaAd,
+} from '../../../../services/metaAdsApi'
+
+interface Props {
+  accountId?: string
+  days: number
+  refreshNonce?: number
+}
+
+const fmtCurrency = (n: number): string =>
+  n >= 10_000
+    ? `$${(n / 1000).toFixed(1)}K`
+    : `$${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}`
+
+export const CreativeLeaderboardPanel = ({ accountId, days, refreshNonce }: Props) => {
+  const [ads, setAds] = useState<MetaAd[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    setLoading(true)
+    setError(null)
+    metaAdsApi
+      .getTopAdsByEfficiency({ account_id: accountId || undefined, days }, 5)
+      .then(a => {
+        if (!cancelled) setAds(a)
+      })
+      .catch(err => {
+        if (cancelled) return
+        console.error('Meta top-ads load failed', err)
+        setError('Could not load creative leaderboard')
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [accountId, days, refreshNonce])
+
+  return (
+    <div className="ma-panel">
+      <div className="ma-panel-head">
+        <div>
+          <h3>Top creative</h3>
+          <p>By cost per lead · {days} days</p>
+        </div>
+        <button className="ma-linkbtn" type="button">
+          View all
+          <ArrowRight size={11} />
+        </button>
+      </div>
+
+      {loading && (
+        <div style={{ padding: '24px 0', color: '#8b95a5', fontSize: 13 }}>Loading…</div>
+      )}
+      {error && !loading && (
+        <div style={{ padding: '24px 0', color: '#ff8a8a', fontSize: 13 }}>{error}</div>
+      )}
+      {!loading && !error && ads.length === 0 && (
+        <div style={{ padding: '24px 0', color: '#8b95a5', fontSize: 13 }}>
+          No ads with leads in this window.
+        </div>
+      )}
+
+      {!loading && ads.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {ads.map((c, i) => {
+            const rank = i + 1
+            const isTopThree = rank <= 3
+            const rankClass = isTopThree ? `ma-rank-${rank}` : ''
+            return (
+              <div key={c.ad_id} className="ma-ad-card">
+                <div className={`ma-rank ${rankClass}`}>{rank}</div>
+                <MACreative
+                  imageUrl={c.thumbnail_url || null}
+                  seed={rank * 2}
+                  isVideo={c.media_type === 'video'}
+                />
+                <div className="ma-ad-card-body">
+                  <div className="ma-ad-card-title">{c.ad_name}</div>
+                  <div className="ma-ad-card-meta">
+                    <span>{c.campaign_name}</span>
+                    {c.media_type && (
+                      <>
+                        <span>·</span>
+                        <span style={{ textTransform: 'capitalize' }}>{c.media_type}</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+                <div className="ma-ad-card-value">
+                  <div className="ma-ad-card-big ma-ad-card-big-cpl">
+                    {fmtCurrency(c.cpl)}
+                  </div>
+                  <div className="ma-ad-card-sub">CTR {c.ctr.toFixed(2)}%</div>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}

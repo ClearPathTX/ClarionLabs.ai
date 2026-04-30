@@ -11,7 +11,18 @@ import { Dashboard } from './pages/Dashboard'
 import { ClientDashboard } from './pages/ClientDashboard'
 import { CampaignDetail } from './pages/CampaignDetail'
 import { Analyst } from './pages/Analyst'
+import AnalystV3 from './pages/analyst/AnalystV3'
 import { Settings } from './pages/Settings'
+
+// Feature flag: V3 is the default Analyst experience. Set
+// VITE_USE_ANALYST_V3=false to fall back to the legacy single-file page if a
+// regression surfaces. Read once at module load — flipping requires a page
+// reload, which is intentional.
+const USE_ANALYST_V3 = (() => {
+  const v = (import.meta.env.VITE_USE_ANALYST_V3 ?? 'true').toString().toLowerCase()
+  return v !== '0' && v !== 'false' && v !== 'no'
+})()
+const AnalystPage: React.ComponentType = USE_ANALYST_V3 ? AnalystV3 : Analyst
 import { BlogpostJournalist } from './pages/BlogpostJournalist'
 import { GoogleAdsGenerator } from './pages/GoogleAdsGenerator'
 import { CRMHome } from './pages/CRMHome'
@@ -39,6 +50,10 @@ import { WebsiteBuilder } from './pages/WebsiteBuilder'
 import { WebsitePreview } from './pages/WebsitePreview'
 import { MediaGenerator } from './pages/MediaGenerator'
 import { MetaDashboard } from './pages/MetaDashboard'
+import { GoogleAdsDashboard } from './pages/GoogleAdsDashboard'
+import { GoogleAdsCampaignDetail } from './pages/GoogleAdsCampaignDetail'
+import { GoogleAdsAdGroupDetail } from './pages/GoogleAdsAdGroupDetail'
+import { GoogleAdsAdDetail } from './pages/GoogleAdsAdDetail'
 import { BEN } from './pages/BEN'
 import { AutoDialer } from './pages/AutoDialer'
 import { ActivityDashboard } from './pages/ActivityDashboard'
@@ -70,6 +85,7 @@ import SaaSCheckoutSuccess from './pages/saas/SaaSCheckoutSuccess'
 import { MetaAccountPicker } from './pages/saas/MetaAccountPicker'
 import { MetaPagePicker } from './pages/saas/MetaPagePicker'
 import { SaaSMetaDashboard } from './pages/saas/SaaSMetaDashboard'
+import { SaaSGoogleAdsDashboard } from './pages/saas/SaaSGoogleAdsDashboard'
 import { SaaSSyncDashboard } from './pages/saas/SaaSSyncDashboard'
 // SaaSTeamManagement route now redirects to /saas/settings?tab=team
 import { SaaSAcceptInvitation } from './pages/saas/SaaSAcceptInvitation'
@@ -165,7 +181,7 @@ function App() {
         <Route path="/client-dashboard" element={<ProtectedRoute><MediaGeneratorGuard><ClientDashboard /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/dashboard/campaign/:campaignId" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><CampaignDetail /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
         {/* AI Analyst - accessible to media_generator role (no MediaGeneratorGuard here) */}
-        <Route path="/analyst" element={<ProtectedRoute><RepGuard><Analyst /></RepGuard></ProtectedRoute>} />
+        <Route path="/analyst" element={<ProtectedRoute><RepGuard><AnalystPage /></RepGuard></ProtectedRoute>} />
         <Route path="/blogpost" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><BlogpostJournalist /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/googleads" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><GoogleAdsGenerator /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
 
@@ -209,6 +225,10 @@ function App() {
         {/* Media Generator & Meta Dashboard - accessible to media_generator role (no MediaGeneratorGuard here) */}
         <Route path="/media-generator" element={<ProtectedRoute><RepGuard><ErrorBoundary><MediaGenerator /></ErrorBoundary></RepGuard></ProtectedRoute>} />
         <Route path="/meta-dashboard" element={<ProtectedRoute><RepGuard><MetaDashboard /></RepGuard></ProtectedRoute>} />
+        <Route path="/google-ads-dashboard" element={<ProtectedRoute><RepGuard><GoogleAdsDashboard /></RepGuard></ProtectedRoute>} />
+        <Route path="/google-ads-dashboard/campaign/:campaignId" element={<ProtectedRoute><RepGuard><GoogleAdsCampaignDetail /></RepGuard></ProtectedRoute>} />
+        <Route path="/google-ads-dashboard/campaign/:campaignId/ad-group/:adGroupId" element={<ProtectedRoute><RepGuard><GoogleAdsAdGroupDetail /></RepGuard></ProtectedRoute>} />
+        <Route path="/google-ads-dashboard/campaign/:campaignId/ad-group/:adGroupId/ad/:adId" element={<ProtectedRoute><RepGuard><GoogleAdsAdDetail /></RepGuard></ProtectedRoute>} />
         <Route path="/ctm-dashboard" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><CTMDashboard /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/ctm-dashboard/agent/:agentName" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><CTMAgentProfile /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
 
@@ -277,8 +297,8 @@ function App() {
         <Route path="/saas/meta-leads" element={<Navigate to="/saas/meta?tab=leads" replace />} />
 
         {/* SaaS App routes - same components but with SaaS auth */}
-        <Route path="/saas/analyst" element={<SaaSProtectedRoute><Analyst /></SaaSProtectedRoute>} />
-        <Route path="/saas/analytics" element={<SaaSProtectedRoute><Dashboard /></SaaSProtectedRoute>} />
+        <Route path="/saas/analyst" element={<SaaSProtectedRoute><AnalystPage /></SaaSProtectedRoute>} />
+        <Route path="/saas/analytics" element={<SaaSProtectedRoute><SaaSGoogleAdsDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/recommendations" element={<SaaSProtectedRoute><Recommendations /></SaaSProtectedRoute>} />
         <Route path="/saas/outcomes" element={<SaaSProtectedRoute><OutcomesDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/campaign/:campaignId" element={<SaaSProtectedRoute><CampaignDetail /></SaaSProtectedRoute>} />

@@ -1,0 +1,355 @@
+/* Variant 2B — Gradient hero + glow
+   Lean into ClearPath's gradient aesthetic. Big answer-hero at top of chat.
+   Pinned artifacts sit on subtle gradient surfaces with glowing borders.
+*/
+
+.cla-cp2b {
+  --hero-primary: #0080ff;
+  --hero-cyan: #00e6e6;
+  --hero-deep: #004d99;
+}
+
+/* ─── Hero banner — above the chat stream ───────────────────────── */
+.cla-cp2b .cla-hero {
+  margin: -20px -24px 24px;
+  padding: 32px 32px 28px;
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(135deg, rgba(0,128,255,0.15) 0%, rgba(0,230,230,0.08) 50%, rgba(107,157,62,0.06) 100%);
+  border-bottom: 1px solid var(--cp-border-cyan);
+}
+.cla-cp2b .cla-hero::before {
+  content: ''; position: absolute; inset: 0;
+  background: radial-gradient(ellipse 80% 120% at 20% -20%, rgba(0,128,255,0.4), transparent 60%),
+              radial-gradient(ellipse 60% 100% at 90% 120%, rgba(0,230,230,0.3), transparent 55%);
+  pointer-events: none; opacity: 0.8;
+}
+.cla-cp2b .cla-hero::after {
+  content: ''; position: absolute; inset: 0;
+  background:
+    linear-gradient(90deg, transparent 0%, transparent calc(100% - 1px), rgba(0,230,230,0.08) 100%) 0 0/48px 48px,
+    linear-gradient(0deg, transparent 0%, transparent calc(100% - 1px), rgba(0,230,230,0.08) 100%) 0 0/48px 48px;
+  mask-image: radial-gradient(ellipse at center, black 20%, transparent 70%);
+  pointer-events: none; opacity: 0.6;
+}
+.cla-cp2b .cla-hero-inner { position: relative; z-index: 1; }
+.cla-cp2b .cla-hero-eyebrow {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 5px 11px 5px 6px;
+  border-radius: 999px;
+  background: rgba(0,0,0,0.35);
+  border: 1px solid var(--cp-border-cyan);
+  color: var(--cp-cyan);
+  font: 500 11px 'Inter', sans-serif;
+  margin-bottom: 14px;
+  backdrop-filter: blur(4px);
+}
+.cla-cp2b .cla-hero-eyebrow-dot {
+  width: 16px; height: 16px; border-radius: 50%;
+  background: linear-gradient(135deg, var(--cp-primary), var(--cp-cyan));
+  display: grid; place-items: center;
+  box-shadow: 0 0 10px var(--cp-cyan);
+  color: #001a33;
+}
+.cla-cp2b .cla-hero-eyebrow b { color: var(--cp-text); font-weight: 500; }
+.cla-cp2b .cla-hero-title {
+  font: 700 30px 'Inter', sans-serif;
+  color: var(--cp-text);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  max-width: 720px;
+  margin: 0 0 6px;
+  text-wrap: balance;
+}
+.cla-cp2b .cla-hero-title .hl {
+  background: linear-gradient(90deg, var(--cp-cyan), var(--cp-primary));
+  background-clip: text; -webkit-background-clip: text;
+  color: transparent;
+  font-weight: 700;
+}
+.cla-cp2b .cla-hero-sub {
+  font: 400 14.5px 'Inter', sans-serif;
+  color: var(--cp-text-dim);
+  max-width: 640px;
+  margin: 0 0 16px;
+  line-height: 1.5;
+}
+.cla-cp2b .cla-hero-stats {
+  display: flex; gap: 8px; flex-wrap: wrap;
+}
+.cla-cp2b .cla-hero-stat {
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(10,14,20,0.5);
+  border: 1px solid var(--cp-border-strong);
+  backdrop-filter: blur(6px);
+  display: flex; flex-direction: column; gap: 2px;
+  min-width: 140px;
+}
+.cla-cp2b .cla-hero-stat-label {
+  font: 500 10px 'Inter', sans-serif;
+  letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--cp-text-mute);
+}
+.cla-cp2b .cla-hero-stat-value {
+  font: 600 19px 'JetBrains Mono', monospace;
+  color: var(--cp-text);
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+.cla-cp2b .cla-hero-stat-delta {
+  margin-top: 2px;
+  font: 500 11px 'JetBrains Mono', monospace;
+  display: inline-flex; align-items: center; gap: 3px;
+}
+
+/* ─── Pinned artifacts — with gradient glow borders ───────────── */
+.cla-cp2b .cla-pinned {
+  padding: 2px;
+  border-radius: 13px;
+  background: linear-gradient(135deg, rgba(0,128,255,0.3), rgba(0,230,230,0.2) 50%, transparent);
+  box-shadow: 0 0 24px rgba(0,128,255,0.15), 0 0 40px rgba(0,230,230,0.08);
+}
+.cla-cp2b .cla-pinned-inner {
+  background: var(--cp-surface);
+  border-radius: 11px;
+  padding: 16px;
+}
+.cla-cp2b .cla-pinned-label { color: var(--cp-cyan); margin-bottom: 12px; }
+.cla-cp2b .cla-pinned-label::before { background: var(--cp-cyan); box-shadow: 0 0 8px var(--cp-cyan); }
+
+/* Inline stub — vivid gradient */
+.cla-cp2b .cla-inline-stub {
+  background: linear-gradient(135deg, rgba(0,128,255,0.1), rgba(0,230,230,0.04) 50%, var(--cp-surface));
+  border-color: var(--cp-border-cyan);
+  box-shadow: 0 4px 20px rgba(0,128,255,0.1);
+}
+.cla-cp2b .cla-inline-stub::before {
+  background: linear-gradient(to bottom, var(--cp-primary), var(--cp-cyan), var(--cp-green-400));
+  box-shadow: 0 0 10px var(--cp-cyan);
+  opacity: 1;
+}
+.cla-cp2b .cla-inline-stub-icon {
+  background: linear-gradient(135deg, var(--cp-primary), var(--cp-cyan));
+  color: #001a33;
+  border: none;
+  box-shadow: 0 0 14px rgba(0,230,230,0.5);
+}
+.cla-cp2b .cla-inline-stub:hover {
+  transform: translateX(3px);
+  box-shadow: 0 8px 32px rgba(0,230,230,0.25);
+}
+.cla-cp2b .cla-inline-stub-go {
+  color: var(--cp-cyan);
+  font-weight: 600;
+}
+
+/* ─── Recommendations — impact-sized color fills ──────────────── */
+.cla-cp2b .cla-rec {
+  position: relative;
+  overflow: hidden;
+}
+.cla-cp2b .cla-rec-high {
+  background: linear-gradient(90deg, rgba(255,107,107,0.12), rgba(255,107,107,0.02) 50%, transparent);
+  border: 1px solid rgba(255,107,107,0.3);
+  box-shadow: 0 0 20px rgba(255,107,107,0.1);
+}
+.cla-cp2b .cla-rec-med {
+  background: linear-gradient(90deg, rgba(245,158,11,0.1), rgba(245,158,11,0.02) 50%, transparent);
+  border: 1px solid rgba(245,158,11,0.3);
+  box-shadow: 0 0 16px rgba(245,158,11,0.08);
+}
+.cla-cp2b .cla-rec-low, .cla-cp2b .cla-rec:not(.cla-rec-high):not(.cla-rec-med) {
+  background: linear-gradient(90deg, rgba(121,179,86,0.08), rgba(121,179,86,0.02) 50%, transparent);
+  border: 1px solid rgba(121,179,86,0.3);
+}
+.cla-cp2b .cla-rec-high .cla-rec-sev { box-shadow: 0 0 14px rgba(255,107,107,0.4); }
+.cla-cp2b .cla-rec-med .cla-rec-sev { box-shadow: 0 0 12px rgba(245,158,11,0.4); }
+
+/* ─── KPI cards — colored gradient fills by trend ─────────────── */
+.cla-cp2b .cla-kpi {
+  position: relative;
+  overflow: hidden;
+  transition: all .25s;
+}
+.cla-cp2b .cla-kpi::before {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(180deg, rgba(0,230,230,0.06), transparent 50%);
+}
+.cla-cp2b .cla-kpi:hover {
+  border-color: var(--cp-cyan);
+  box-shadow: 0 0 32px rgba(0,230,230,0.2);
+  transform: translateY(-1px);
+}
+.cla-cp2b .cla-kpi:nth-child(4n+1)::before { background: linear-gradient(180deg, rgba(255,107,107,0.08), transparent 60%); }
+.cla-cp2b .cla-kpi:nth-child(4n+2)::before { background: linear-gradient(180deg, rgba(245,158,11,0.08), transparent 60%); }
+.cla-cp2b .cla-kpi:nth-child(4n+3)::before { background: linear-gradient(180deg, rgba(168,85,247,0.08), transparent 60%); }
+.cla-cp2b .cla-kpi:nth-child(4n+4)::before { background: linear-gradient(180deg, rgba(121,179,86,0.08), transparent 60%); }
+
+.cla-cp2b .cla-kpi > * { position: relative; z-index: 1; }
+
+/* ─── Sidebar — gradient active row ──────────────────────── */
+.cla-cp2b .cla-proj-row.active {
+  background: linear-gradient(90deg, rgba(0,128,255,0.18), rgba(0,230,230,0.08) 50%, transparent);
+  box-shadow: inset 3px 0 0 var(--cp-cyan), 0 0 20px rgba(0,230,230,0.12);
+}
+.cla-cp2b .cla-proj-row.active .lucide { color: var(--cp-cyan); filter: drop-shadow(0 0 6px var(--cp-cyan)); }
+
+.cla-cp2b .cla-proj-thread.active {
+  background: linear-gradient(90deg, rgba(0,128,255,0.12), transparent);
+  border-left-color: var(--cp-cyan);
+  box-shadow: inset 0 0 12px rgba(0,230,230,0.04);
+}
+.cla-cp2b .cla-proj-thread.active .cla-dot {
+  background: var(--cp-cyan);
+  box-shadow: 0 0 10px var(--cp-cyan), 0 0 20px rgba(0,230,230,0.5);
+}
+
+/* ─── Knowledge drawer — gradient section headers ──────── */
+.cla-cp2b .cla-knowledge-head {
+  background: linear-gradient(90deg, rgba(0,128,255,0.18), rgba(0,230,230,0.08) 50%, transparent);
+  border-bottom: 1px solid var(--cp-border-cyan);
+  position: relative;
+  overflow: hidden;
+}
+.cla-cp2b .cla-knowledge-head::before {
+  content: ''; position: absolute; top: 0; left: 0; right: 0; height: 1px;
+  background: linear-gradient(90deg, transparent, var(--cp-cyan), transparent);
+  opacity: 0.6;
+}
+.cla-cp2b .cla-knowledge-head .cla-canvas-title-icon {
+  background: linear-gradient(135deg, var(--cp-primary), var(--cp-cyan));
+  color: #001a33;
+  border: none;
+  box-shadow: 0 0 14px rgba(0,230,230,0.5);
+}
+
+.cla-cp2b .cla-know-section-label {
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, rgba(0,230,230,0.04), transparent);
+  margin-left: -4px;
+  border-left: 2px solid var(--cp-cyan);
+}
+
+.cla-cp2b .cla-know-context {
+  background: linear-gradient(135deg, rgba(0,128,255,0.08), rgba(0,230,230,0.04) 50%, var(--cp-surface));
+  border: 1px solid var(--cp-border-cyan);
+  box-shadow: 0 0 24px rgba(0,128,255,0.08);
+}
+.cla-cp2b .cla-know-context::before {
+  background: linear-gradient(to bottom, var(--cp-primary), var(--cp-cyan), var(--cp-green-400));
+  box-shadow: 0 0 8px var(--cp-cyan);
+}
+
+.cla-cp2b .cla-know-asset {
+  transition: all .2s;
+  background: linear-gradient(90deg, rgba(0,230,230,0.02), transparent 50%), var(--cp-surface);
+}
+.cla-cp2b .cla-know-asset:hover {
+  border-color: var(--cp-cyan);
+  background: linear-gradient(90deg, rgba(0,128,255,0.08), transparent 50%), var(--cp-surface);
+  box-shadow: 0 0 24px rgba(0,230,230,0.15);
+  transform: translateX(2px);
+}
+.cla-cp2b .cla-know-asset-ic {
+  background: linear-gradient(135deg, var(--cp-primary), var(--cp-cyan));
+  color: #001a33;
+  border: none;
+  box-shadow: 0 0 10px rgba(0,230,230,0.3);
+}
+
+/* Connected sources — colored platform dots */
+.cla-cp2b .cla-know-src {
+  transition: all .2s;
+}
+.cla-cp2b .cla-know-src:hover {
+  border-color: var(--cp-border-cyan);
+  box-shadow: 0 0 16px rgba(0,230,230,0.08);
+}
+.cla-cp2b .cla-know-src-logo.g {
+  background: linear-gradient(135deg, #8ab4f8, #5e99e8);
+  color: #001a33; border: none;
+  box-shadow: 0 0 10px rgba(138,180,248,0.4);
+}
+.cla-cp2b .cla-know-src-logo.m {
+  background: linear-gradient(135deg, #66b3ff, #0080ff);
+  color: #fff; border: none;
+  box-shadow: 0 0 10px rgba(102,179,255,0.4);
+}
+.cla-cp2b .cla-know-src-logo.s {
+  background: linear-gradient(135deg, #a855f7, #c084fc);
+  color: #fff; border: none;
+  box-shadow: 0 0 10px rgba(168,85,247,0.4);
+}
+
+/* Sidebar header with gradient wash */
+.cla-cp2b .cla-sb-head {
+  background: linear-gradient(180deg, rgba(0,128,255,0.08), transparent);
+  border-bottom: 1px solid var(--cp-border-cyan);
+}
+.cla-cp2b .cla-brand-mark {
+  box-shadow: 0 0 16px rgba(0,230,230,0.5), 0 0 32px rgba(0,128,255,0.3);
+}
+
+/* New thread button — stronger gradient */
+.cla-cp2b .cla-newbtn {
+  background: linear-gradient(135deg, rgba(0,128,255,0.2), rgba(0,230,230,0.12));
+  border-color: var(--cp-cyan);
+  color: var(--cp-text);
+  box-shadow: 0 0 18px rgba(0,230,230,0.2);
+}
+.cla-cp2b .cla-newbtn:hover {
+  background: linear-gradient(135deg, rgba(0,128,255,0.3), rgba(0,230,230,0.2));
+  box-shadow: 0 0 28px rgba(0,230,230,0.4);
+}
+
+/* Chat header gradient bottom */
+.cla-cp2b .cla-chat-head {
+  background: linear-gradient(180deg, rgba(0,128,255,0.04), transparent);
+}
+
+/* User message — gradient bubble */
+.cla-cp2b .cla-msg-user .cla-msg-body {
+  background: linear-gradient(135deg, rgba(0,128,255,0.12), rgba(0,230,230,0.04) 70%);
+  border: 1px solid var(--cp-border-cyan);
+  box-shadow: 0 4px 16px rgba(0,128,255,0.08);
+}
+.cla-cp2b .cla-av-user {
+  background: linear-gradient(135deg, var(--cp-primary), var(--cp-cyan));
+  color: #001a33;
+  border: none;
+  box-shadow: 0 0 12px rgba(0,230,230,0.4);
+  font-weight: 700;
+}
+
+/* Headline — gradient glow bar */
+.cla-cp2b .cla-headline {
+  background: linear-gradient(90deg, rgba(0,128,255,0.12), rgba(0,230,230,0.04) 60%, transparent);
+  border-left: 3px solid;
+  border-image: linear-gradient(to bottom, var(--cp-primary), var(--cp-cyan), var(--cp-green-400)) 1;
+  box-shadow: 0 0 24px rgba(0,230,230,0.1);
+  font-weight: 600;
+}
+
+/* Composer — subtle gradient glow */
+.cla-cp2b .cla-composer {
+  background: linear-gradient(135deg, rgba(0,128,255,0.04), var(--cp-surface));
+  border: 1px solid var(--cp-border-cyan);
+}
+.cla-cp2b .cla-composer:focus-within {
+  border-color: var(--cp-cyan);
+  box-shadow: 0 0 0 3px rgba(0,230,230,0.1), 0 0 24px rgba(0,230,230,0.2);
+}
+.cla-cp2b .cla-composer-send {
+  background: linear-gradient(135deg, var(--cp-primary), var(--cp-cyan), var(--cp-green-400));
+  box-shadow: 0 0 16px rgba(0,230,230,0.5);
+}
+
+/* Follow-up chips — gradient hover */
+.cla-cp2b .cla-chip:hover {
+  background: linear-gradient(135deg, rgba(0,128,255,0.1), rgba(0,230,230,0.06));
+  border-color: var(--cp-cyan);
+  color: var(--cp-cyan);
+  box-shadow: 0 0 16px rgba(0,230,230,0.15);
+}

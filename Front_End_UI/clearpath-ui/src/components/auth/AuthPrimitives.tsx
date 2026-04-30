@@ -85,7 +85,9 @@ export function Input({ icon, accent: accentProp, ...rest }: InputProps) {
   const { COLOR, ROLE } = useAuthPalette();
   const accent = accentProp ?? ROLE.focus;
   const [focused, setFocused] = React.useState(false);
-  const padY = 13, padX = 14, padL = icon ? padX + 22 : padX;
+  const padY = 'clamp(9px, 0.95vw, 13px)';
+  const padX = 'clamp(11px, 1vw, 14px)';
+  const padL = icon ? `calc(${padX} + 22px)` : padX;
   return (
     <div style={{ position: 'relative', width: '100%' }}>
       {icon ? (
@@ -102,12 +104,12 @@ export function Input({ icon, accent: accentProp, ...rest }: InputProps) {
         {...rest}
         style={{
           width: '100%', boxSizing: 'border-box',
-          padding: `${padY}px ${padX}px ${padY}px ${padL}px`,
+          padding: `${padY} ${padX} ${padY} ${padL}`,
           background: COLOR.inputBg, color: COLOR.ink,
           border: `1px solid ${focused ? accent : COLOR.hairline}`,
           borderRadius: 10,
           fontFamily: FONT.sans,
-          fontSize: 14, fontWeight: 400, letterSpacing: '-0.005em',
+          fontSize: 'clamp(13px, 1vw, 14px)', fontWeight: 400, letterSpacing: '-0.005em',
           outline: 'none',
           boxShadow: focused
             ? `0 0 0 4px ${accent === COLOR.rose ? 'rgba(224,23,102,0.15)' : 'rgba(0,139,130,0.15)'}`
@@ -135,12 +137,13 @@ export function Btn({
 }: BtnProps) {
   const { COLOR, ROLE } = useAuthPalette();
   const accent = accentProp ?? ROLE.primaryCta;
-  const padY = 14, padX = 22;
+  const padY = 'clamp(10px, 1vw, 14px)';
+  const padX = 'clamp(14px, 1.6vw, 22px)';
   const inkOnAccent = accent === COLOR.rose ? COLOR.inkOnRose : COLOR.inkOnTeal;
   const base: React.CSSProperties = {
     display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 10,
-    padding: `${padY}px ${padX}px`, borderRadius: 10,
-    fontFamily: FONT.sans, fontSize: 14, fontWeight: 600,
+    padding: `${padY} ${padX}`, borderRadius: 10,
+    fontFamily: FONT.sans, fontSize: 'clamp(13px, 1vw, 14px)', fontWeight: 600,
     letterSpacing: '-0.005em', cursor: 'pointer', border: 'none', transition: '160ms ease',
     width: full ? '100%' : 'auto', boxSizing: 'border-box',
   };
