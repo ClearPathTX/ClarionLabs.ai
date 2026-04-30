@@ -17,12 +17,12 @@ Configuration (environment variables or config file):
   CLARION_DEVICE_ID     - This device's ID (1-4)
   POLL_INTERVAL         - Seconds between cycles (default: 15)
   CHAT_DB_PATH          - Path to chat.db mirror (default: ~/chat_db_mirror/chat.db)
+  LIVE_CHAT_DB_PATH     - Path to live Messages chat.db (default: ~/Library/Messages/chat.db)
   APPLESCRIPT_PATH      - Path to send_message.scpt (default: ~/Phone farm/send_message.scpt)
 
 Dependencies:
-  - Python 3 (pre-installed on macOS)
-  - requests (pip3 install requests)
-  - sqlite3 (built-in)
+  - Python 3 (pre-installed on macOS) — no third-party packages required
+  - sqlite3, urllib, ssl (all built-in)
 """
 
 import json
@@ -30,18 +30,17 @@ import logging
 import os
 import shutil
 import sqlite3
+import ssl
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
+import uuid
 from datetime import datetime, timedelta
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
-
-try:
-    import requests
-except ImportError:
-    print("ERROR: 'requests' library required. Install with: pip3 install requests")
-    sys.exit(1)
 
 # --- Configuration ---
 
@@ -66,6 +65,7 @@ def load_config():
         "device_id": int(os.environ.get("CLARION_DEVICE_ID", config.get("device_id", "1"))),
         "poll_interval": int(os.environ.get("POLL_INTERVAL", config.get("poll_interval", "15"))),
         "chat_db_path": os.environ.get("CHAT_DB_PATH", config.get("chat_db_path", os.path.expanduser("~/chat_db_mirror/chat.db"))),
+        "live_chat_db_path": os.environ.get("LIVE_CHAT_DB_PATH", config.get("live_chat_db_path", os.path.expanduser("~/Library/Messages/chat.db"))),
         "applescript_path": os.environ.get("APPLESCRIPT_PATH", config.get("applescript_path", os.path.expanduser("~/Phone farm/send_message.scpt"))),
     }
 
@@ -75,15 +75,61 @@ def load_config():
 LOG_DIR = os.path.expanduser("~/Library/Logs/ClarionAgent")
 os.makedirs(LOG_DIR, exist_ok=True)
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    handlers=[
-        logging.FileHandler(os.path.join(LOG_DIR, "agent.log")),
-        logging.StreamHandler(),
-    ],
+# Rotate at 10 MB, keep 5 backups — prevents unbounded growth and stale FDs
+_file_handler = RotatingFileHandler(
+    os.path.join(LOG_DIR, "agent.log"),
+    maxBytes=10 * 1024 * 1024,
+    backupCount=5,
 )
+_file_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
+
+_stream_handler = logging.StreamHandler()
+_stream_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
+
+logging.basicConfig(level=logging.INFO, handlers=[_file_handler, _stream_handler])
 logger = logging.getLogger("mac_mini_agent")
+
+
+# --- Single-instance lock ---
+
+LOCK_FILE = os.path.expanduser("~/.clarion_agent.lock")
+
+
+def acquire_lock():
+    """
+    Write a PID lock file and exit if another live instance is already running.
+
+    Prevents the launchd restart from spawning a second agent alongside a
+    zombie/stuck one. Stale lock files (process no longer exists) are silently
+    overwritten.
+    """
+    if os.path.exists(LOCK_FILE):
+        try:
+            with open(LOCK_FILE) as f:
+                existing_pid = int(f.read().strip())
+            os.kill(existing_pid, 0)  # signal 0 = check existence only
+            # Process is alive → another instance is running
+            logger.error(
+                f"Another agent instance is already running (PID {existing_pid}). "
+                "Exiting to avoid duplicate. If this is a stale lock, delete "
+                f"{LOCK_FILE} and restart."
+            )
+            sys.exit(1)
+        except (ValueError, ProcessLookupError, PermissionError):
+            pass  # Stale lock — process is gone; overwrite it
+
+
+    with open(LOCK_FILE, "w") as f:
+        f.write(str(os.getpid()))
+
+
+def release_lock():
+    """Remove the PID lock file on clean shutdown."""
+    try:
+        if os.path.exists(LOCK_FILE):
+            os.unlink(LOCK_FILE)
+    except OSError:
+        pass
 
 
 # --- State tracking ---
@@ -112,6 +158,32 @@ def save_last_seen_rowid(rowid: int):
         logger.warning(f"Could not save last seen rowid: {e}")
 
 
+# --- Chat.db mirror refresh ---
+
+def refresh_chat_db_mirror(live_db_path: str, mirror_path: str) -> bool:
+    """
+    Copy the live Messages chat.db to the mirror using Python's shutil.
+    Python inherits the FDA (Full Disk Access) grant from the user's Aqua session,
+    so this works where /bin/bash-based cron jobs fail under macOS TCC restrictions.
+
+    Uses an atomic tmp-then-rename pattern to avoid partial reads by the SQLite open.
+    Returns True if the mirror was refreshed, False if the copy failed.
+    """
+    if not os.path.exists(live_db_path):
+        logger.debug(f"Live chat.db not found at {live_db_path}, skipping mirror refresh")
+        return False
+    try:
+        mirror_dir = os.path.dirname(mirror_path)
+        os.makedirs(mirror_dir, exist_ok=True)
+        tmp_path = mirror_path + ".tmp"
+        shutil.copy2(live_db_path, tmp_path)
+        os.replace(tmp_path, mirror_path)
+        return True
+    except Exception as e:
+        logger.debug(f"chat.db mirror refresh failed (will use existing mirror): {e}")
+        return False
+
+
 # --- Chat.db reading ---
 
 def read_new_inbound_messages(db_path: str, since_rowid: int) -> list:
@@ -132,7 +204,38 @@ def read_new_inbound_messages(db_path: str, since_rowid: int) -> list:
 
     messages = []
     try:
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        # Open strategy (in order of preference):
+        #
+        # 1. immutable=1  — tells SQLite the db won't change; skips ALL -shm/-wal
+        #    coordination. Perfect for reading a point-in-time mirror copy. No
+        #    files are created in the mirror directory. Works in launchd contexts
+        #    where mmap on the -shm file is restricted.
+        #
+        # 2. mode=ro      — read-only URI mode; still creates the -shm file for
+        #    WAL coordination. Falls through if the mmap-based shm creation fails.
+        #
+        # 3. Regular mode — last resort; may do WAL recovery / checkpoint writes
+        #    to the mirror db, which is acceptable for our read-only use case.
+        conn = None
+        for uri_flag in (
+            f"file:{db_path}?immutable=1",
+            f"file:{db_path}?mode=ro",
+            None,  # regular mode
+        ):
+            try:
+                if uri_flag is not None:
+                    conn = sqlite3.connect(uri_flag, uri=True, timeout=5)
+                else:
+                    conn = sqlite3.connect(db_path, timeout=5)
+                break  # success
+            except sqlite3.OperationalError as e:
+                logger.debug(f"chat.db open failed ({uri_flag or 'regular'}): {e}")
+                continue
+
+        if conn is None:
+            logger.warning(f"chat.db read error: all open strategies failed for {db_path}")
+            return []
+
         cursor = conn.cursor()
 
         # Get messages — include those with attachments even if text is empty
@@ -201,10 +304,9 @@ def read_new_inbound_messages(db_path: str, since_rowid: int) -> list:
 
         conn.close()
     except sqlite3.OperationalError as e:
-        # Database may be locked by the mirror copy process
-        logger.warning(f"chat.db read error (may be locked): {e}")
+        logger.warning(f"chat.db read error (may be locked): {e}", exc_info=True)
     except Exception as e:
-        logger.error(f"Error reading chat.db: {e}")
+        logger.error(f"Error reading chat.db: {e}", exc_info=True)
 
     return messages
 
@@ -224,21 +326,29 @@ def send_via_applescript(script_path: str, phone_number: str, content: str) -> t
         (success: bool, error: str or None)
     """
     try:
-        result = subprocess.run(
+        # Use Popen + communicate(timeout) + explicit kill() instead of
+        # subprocess.run(timeout). On macOS, subprocess.run raises
+        # TimeoutExpired but does NOT reliably kill osascript — the child
+        # keeps running and holds a lock on Messages.app, freezing the agent.
+        proc = subprocess.Popen(
             ["osascript", script_path, phone_number, content],
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=30,
         )
+        try:
+            stdout, stderr = proc.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()  # drain pipes so the process cleans up
+            return False, "AppleScript execution timed out (30s)"
 
-        if result.returncode == 0:
+        if proc.returncode == 0:
             return True, None
         else:
-            error = result.stderr.strip() or f"Exit code {result.returncode}"
+            error = stderr.strip() or f"Exit code {proc.returncode}"
             return False, error
 
-    except subprocess.TimeoutExpired:
-        return False, "AppleScript execution timed out (30s)"
     except FileNotFoundError:
         return False, f"AppleScript not found at {script_path}"
     except Exception as e:
@@ -253,26 +363,27 @@ def download_image(url: str) -> tuple:
         (file_path: str or None, error: str or None)
     """
     try:
-        resp = requests.get(url, timeout=30, stream=True)
-        resp.raise_for_status()
+        ctx = ssl.create_default_context()
+        with urllib.request.urlopen(urllib.request.Request(url), timeout=30, context=ctx) as resp:
+            content_type = resp.headers.get("Content-Type", "image/jpeg")
+            ext_map = {
+                "image/jpeg": ".jpg", "image/png": ".png",
+                "image/gif": ".gif", "image/webp": ".webp",
+                "image/heic": ".heic",
+            }
+            ext = ext_map.get(content_type, ".jpg")
 
-        # Determine extension from content-type
-        content_type = resp.headers.get("Content-Type", "image/jpeg")
-        ext_map = {
-            "image/jpeg": ".jpg", "image/png": ".png",
-            "image/gif": ".gif", "image/webp": ".webp",
-            "image/heic": ".heic",
-        }
-        ext = ext_map.get(content_type, ".jpg")
-
-        # Use ~/Downloads instead of /tmp — macOS sandboxing prevents
-        # Messages.app from accessing files in /tmp (error 25)
-        download_dir = os.path.expanduser("~/Downloads/clarion_media")
-        os.makedirs(download_dir, exist_ok=True)
-        tmp = tempfile.NamedTemporaryFile(suffix=ext, delete=False, dir=download_dir)
-        for chunk in resp.iter_content(chunk_size=8192):
-            tmp.write(chunk)
-        tmp.close()
+            # Use ~/Downloads instead of /tmp — macOS sandboxing prevents
+            # Messages.app from accessing files in /tmp (error 25)
+            download_dir = os.path.expanduser("~/Downloads/clarion_media")
+            os.makedirs(download_dir, exist_ok=True)
+            tmp = tempfile.NamedTemporaryFile(suffix=ext, delete=False, dir=download_dir)
+            while True:
+                chunk = resp.read(8192)
+                if not chunk:
+                    break
+                tmp.write(chunk)
+            tmp.close()
 
         logger.info(f"Downloaded image to {tmp.name} ({os.path.getsize(tmp.name)} bytes)")
         return tmp.name, None
@@ -315,25 +426,30 @@ def send_image_via_applescript(phone_number: str, image_path: str) -> tuple:
             send POSIX file "{sandbox_path}" to targetBuddy
         end tell
         '''
-        result = subprocess.run(
+        # Use Popen + explicit kill() — same reason as send_via_applescript.
+        proc = subprocess.Popen(
             ["osascript", "-e", script],
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=30,
         )
+        try:
+            stdout, stderr = proc.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            return False, "Image send timed out (30s)"
 
         # DO NOT delete sandbox_path immediately — Messages.app needs time
         # to read and copy the file into its own Attachments folder.
         # Files are small and in a tmp dir; macOS will clean them up eventually.
 
-        if result.returncode == 0:
+        if proc.returncode == 0:
             return True, None
         else:
-            error = result.stderr.strip() or f"Exit code {result.returncode}"
+            error = stderr.strip() or f"Exit code {proc.returncode}"
             return False, error
 
-    except subprocess.TimeoutExpired:
-        return False, "Image send timed out (30s)"
     except Exception as e:
         return False, str(e)
 
@@ -346,21 +462,25 @@ def api_request(config: dict, method: str, path: str, json_data=None):
     headers = {"X-Device-Key": config["device_key"]}
 
     try:
-        if method == "GET":
-            resp = requests.get(url, headers=headers, timeout=15)
-        else:
-            resp = requests.post(url, headers=headers, json=json_data, timeout=15)
+        body = None
+        if json_data is not None:
+            body = json.dumps(json_data).encode("utf-8")
+            headers["Content-Type"] = "application/json"
 
-        resp.raise_for_status()
-        return resp.json()
-    except requests.exceptions.ConnectionError:
-        logger.warning(f"Cannot reach API at {config['api_url']}")
+        req = urllib.request.Request(url, data=body, headers=headers, method=method)
+        ctx = ssl.create_default_context()
+        with urllib.request.urlopen(req, timeout=15, context=ctx) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    except urllib.error.HTTPError as e:
+        logger.error(f"API error {e.code}: {e.read()[:200]}")
         return None
-    except requests.exceptions.Timeout:
-        logger.warning(f"API request timed out: {method} {path}")
-        return None
-    except requests.exceptions.HTTPError as e:
-        logger.error(f"API error {e.response.status_code}: {e.response.text[:200]}")
+    except urllib.error.URLError as e:
+        reason = str(e.reason)
+        if "timed out" in reason.lower():
+            logger.warning(f"API request timed out: {method} {path}")
+        else:
+            logger.warning(f"Cannot reach API at {config['api_url']}: {reason}")
         return None
     except Exception as e:
         logger.error(f"API request failed: {e}")
@@ -405,27 +525,38 @@ def upload_inbound_image(config: dict, filepath: str) -> str:
         The media_url from the backend, or empty string on failure.
     """
     url = f"{config['api_url']}/device/upload-inbound-image"
-    headers = {"X-Device-Key": config["device_key"]}
 
     try:
-        # Convert HEIC to JPEG for browser compatibility
-        upload_path = convert_heic_to_jpeg(filepath)
-
         import mimetypes
-        mime_type = mimetypes.guess_type(upload_path)[0] or "image/jpeg"
 
+        upload_path = convert_heic_to_jpeg(filepath)
+        mime_type = mimetypes.guess_type(upload_path)[0] or "image/jpeg"
+        filename = os.path.basename(upload_path)
+
+        # Build multipart form data manually (no requests library needed)
+        boundary = uuid.uuid4().hex
         with open(upload_path, "rb") as f:
-            resp = requests.post(
-                url,
-                headers=headers,
-                files={"file": (os.path.basename(upload_path), f, mime_type)},
-                timeout=30,
-            )
-        resp.raise_for_status()
-        data = resp.json()
+            file_data = f.read()
+
+        body = (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+            f"Content-Type: {mime_type}\r\n\r\n"
+        ).encode("utf-8") + file_data + f"\r\n--{boundary}--\r\n".encode("utf-8")
+
+        headers = {
+            "X-Device-Key": config["device_key"],
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "Content-Length": str(len(body)),
+        }
+
+        req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+        ctx = ssl.create_default_context()
+        with urllib.request.urlopen(req, timeout=30, context=ctx) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+
         logger.info(f"Uploaded inbound image: {filepath} -> {data.get('s3_key', '?')}")
 
-        # Clean up converted file if different from original
         if upload_path != filepath:
             try:
                 os.unlink(upload_path)
@@ -440,6 +571,10 @@ def upload_inbound_image(config: dict, filepath: str) -> str:
 
 def step_push_inbound(config: dict):
     """Step 1: Read chat.db for new messages and push to backend."""
+    # Refresh mirror from live Messages db using Python (which has FDA).
+    # Cron and bash-based LaunchAgents fail on macOS TCC; Python does not.
+    refresh_chat_db_mirror(config["live_chat_db_path"], config["chat_db_path"])
+
     last_rowid = get_last_seen_rowid()
     messages = read_new_inbound_messages(config["chat_db_path"], last_rowid)
 
@@ -727,6 +862,8 @@ def main():
         logger.error("CLARION_DEVICE_KEY not set. Set it via environment variable or ~/.clarion_agent.json")
         sys.exit(1)
 
+    acquire_lock()
+
     logger.info(
         f"ClarionLabs Mac Mini Agent starting\n"
         f"  Device ID:    {config['device_id']}\n"
@@ -737,29 +874,33 @@ def main():
     )
 
     cycle = 0
-    while True:
-        try:
-            cycle += 1
+    try:
+        while True:
+            try:
+                cycle += 1
 
-            # Step 1: Push inbound messages
-            step_push_inbound(config)
+                # Step 1: Push inbound messages
+                step_push_inbound(config)
 
-            # Step 2: Process outbound queue
-            step_process_outbound(config)
+                # Step 2: Process outbound queue
+                step_process_outbound(config)
 
-            # Step 3: Poll and execute remote commands
-            step_poll_commands(config)
+                # Step 3: Poll and execute remote commands
+                step_poll_commands(config)
 
-            # Step 4: Heartbeat (every cycle)
-            step_heartbeat(config)
+                # Step 4: Heartbeat (every cycle)
+                step_heartbeat(config)
 
-        except KeyboardInterrupt:
-            logger.info("Agent stopped by user")
-            break
-        except Exception as e:
-            logger.error(f"Unexpected error in cycle {cycle}: {e}", exc_info=True)
+            except KeyboardInterrupt:
+                raise
+            except Exception as e:
+                logger.error(f"Unexpected error in cycle {cycle}: {e}", exc_info=True)
 
-        time.sleep(config["poll_interval"])
+            time.sleep(config["poll_interval"])
+    except KeyboardInterrupt:
+        logger.info("Agent stopped by user")
+    finally:
+        release_lock()
 
 
 if __name__ == "__main__":
