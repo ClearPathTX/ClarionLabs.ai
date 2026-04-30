@@ -578,13 +578,14 @@ def admin_deactivate_device(
         device.is_healthy = False
         device.updated_at = datetime.now(timezone.utc)
 
-        # Reset welcome_message_sent_at for leads with queued messages on this device
-        # so catchup_welcome_messages will re-queue them via a healthy device.
+        # Reset welcome_message_sent_at for leads with queued OR recently failed
+        # messages on this device so catchup_welcome_messages re-queues via a
+        # healthy device.
         stuck_messages = (
             db.query(LeadMessage)
             .filter(
                 LeadMessage.mac_mini_device_id == device_id,
-                LeadMessage.status == "queued",
+                LeadMessage.status.in_(["queued", "failed"]),
             )
             .all()
         )
