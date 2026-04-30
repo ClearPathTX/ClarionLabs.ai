@@ -17,7 +17,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, UploadFile, File
 from pydantic import BaseModel
-from sqlalchemy import or_
+from sqlalchemy import func, or_, text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -358,6 +358,33 @@ def get_outbound_queue(
 
     db = get_unscoped_session()
     try:
+        # Check how many NEW leads this device has contacted in the last 24 hours.
+        # A "new lead" = a lead receiving their very first sent outbound message.
+        # Old leads and leads that have replied back are always unlimited.
+        NEW_LEAD_DAILY_LIMIT = 50
+        cutoff_24h = datetime.now(timezone.utc) - timedelta(hours=24)
+
+        new_leads_today = db.execute(text("""
+            SELECT COUNT(DISTINCT lm.lead_id)
+            FROM lead_messages lm
+            WHERE lm.mac_mini_device_id = :device_id
+            AND lm.direction = 'outbound'
+            AND lm.status = 'sent'
+            AND lm.sent_at >= :cutoff
+            AND NOT EXISTS (
+                SELECT 1 FROM lead_messages lm2
+                WHERE lm2.lead_id = lm.lead_id
+                AND lm2.direction = 'outbound'
+                AND lm2.status = 'sent'
+                AND lm2.id < lm.id
+            )
+        """), {"device_id": device_id, "cutoff": cutoff_24h}).scalar() or 0
+
+        device_at_new_lead_limit = new_leads_today >= NEW_LEAD_DAILY_LIMIT
+
+        if device_at_new_lead_limit:
+            logger.info(f"Device {device_id} has reached {NEW_LEAD_DAILY_LIMIT} new lead contacts in 24h — skipping first-contact messages")
+
         queued = (
             db.query(LeadMessage)
             .filter(
@@ -372,6 +399,17 @@ def get_outbound_queue(
 
         results = []
         for msg in queued:
+            # If device hit the daily new-lead limit, skip first-contact messages.
+            # A message is "first contact" if the lead has no prior sent outbound messages.
+            if device_at_new_lead_limit:
+                prior_sent = db.query(func.count(LeadMessage.id)).filter(
+                    LeadMessage.lead_id == msg.lead_id,
+                    LeadMessage.direction == "outbound",
+                    LeadMessage.status == "sent",
+                ).scalar() or 0
+                if prior_sent == 0:
+                    continue  # New lead — hold until 24h window resets
+
             phone = msg.to_phone
             if not phone:
                 # Try to get phone from lead
