@@ -633,6 +633,13 @@ celery_app.conf.beat_schedule = {
         'kwargs': {'days_to_keep': 7},
         'options': {'expires': 3600}  # 1 hour expiry
     },
+    # Catch up welcome messages for leads from any source every 15 minutes.
+    # Idempotent — only queues leads with welcome_message_sent_at IS NULL.
+    'mac-mini-catchup-welcome-messages': {
+        'task': 'app.workers.mac_mini_polling_tasks.catchup_welcome_messages',
+        'schedule': crontab(minute='*/15'),
+        'options': {'expires': 600},
+    },
     # =========================================================================
     # META ADS ML TASKS
     # =========================================================================

@@ -749,3 +749,61 @@ def send_messenger_welcome(
 
     finally:
         db.close()
+
+
+@celery_app.task(
+    name="app.workers.mac_mini_polling_tasks.catchup_welcome_messages",
+    time_limit=300,
+    soft_time_limit=270,
+)
+def catchup_welcome_messages(hours_back: int = 48):
+    """
+    Periodic beat task: queue send_welcome_message for any lead created in the
+    last `hours_back` hours that still has welcome_message_sent_at IS NULL.
+
+    Runs every 15 minutes so that leads from ANY source (Meta, Salesforce, CTM,
+    manual import, etc.) are automatically welcomed without needing source-specific
+    trigger hooks. Idempotent — send_welcome_message sets welcome_message_sent_at
+    on first success so the same lead is never re-queued.
+
+    Skipped entirely when SMS_SENDING_PAUSED=true (same guard as the task itself).
+    """
+    if settings.SMS_SENDING_PAUSED:
+        logger.info("SMS sending paused — skipping catchup_welcome_messages")
+        return {"status": "paused", "queued": 0}
+
+    db = get_unscoped_session()
+    try:
+        cutoff = datetime.utcnow() - timedelta(hours=hours_back)
+        leads = (
+            db.query(PowerDialerLead)
+            .filter(
+                PowerDialerLead.created_at >= cutoff,
+                PowerDialerLead.welcome_message_sent_at.is_(None),
+            )
+            .all()
+        )
+
+        if not leads:
+            return {"status": "ok", "queued": 0}
+
+        queued = 0
+        for lead in leads:
+            try:
+                send_welcome_message.delay(
+                    lead_id=lead.id,
+                    organization_id=str(lead.organization_id),
+                )
+                queued += 1
+            except Exception as e:
+                logger.warning(f"catchup_welcome_messages: failed to queue lead {lead.id}: {e}")
+
+        logger.info(f"catchup_welcome_messages: queued {queued} welcome message(s) (cutoff={cutoff.date()})")
+        return {"status": "ok", "queued": queued}
+
+    except Exception as e:
+        logger.error(f"catchup_welcome_messages failed: {e}", exc_info=True)
+        return {"status": "error", "error": str(e)}
+
+    finally:
+        db.close()
