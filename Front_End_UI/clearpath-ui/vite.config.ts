@@ -42,6 +42,7 @@ export default defineConfig({
       '/llm': proxyConfig,
       '/analyst': proxyConfig,
       '/conversations': proxyConfig,
+      '/projects': proxyConfig,
       '/notifications': proxyConfig,
       '/call-analysis': proxyConfig,
       '/messaging': proxyConfig,

@@ -10,6 +10,7 @@ Data Isolation:
 """
 
 import json
+import os
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
@@ -22,7 +23,7 @@ from loguru import logger
 from app.db.session import get_db, deactivate_rls_for_internal_user
 from app.core.security import get_current_user
 from app.core.tenant import TenantContext, get_tenant_context
-from app.models.sqlalchemy_models import User, OrganizationMetaAdsAccount
+from app.models.sqlalchemy_models import User, OrganizationMetaAdsAccount, Conversation, Project
 from app.services.rate_limit_service import rate_limit, RateLimitConfig
 from app.llm.llm_service import ClaudeService
 from app.llm.analyst_tools import (
@@ -30,7 +31,25 @@ from app.llm.analyst_tools import (
     AnalystToolExecutor,
 )
 from app.llm.prompts import AGENTIC_ANALYST_SYSTEM_PROMPT, MODULE_CONTEXT_ADDENDA
+from app.llm.block_adapters import (
+    adapt_tool_output,
+    build_data_summary_block,
+    synthesize_headline,
+)
+from app.llm.block_schemas import block_to_sse_events
 from app.services.circuit_breaker import CircuitBreakerOpen
+
+
+# Bound on project context size injected into system prompt. Mirrors the cap
+# enforced at write time in projects_api.py.
+PROJECT_CONTEXT_MAX_CHARS = 4000
+
+
+def _blocks_enabled() -> bool:
+    """Feature flag gate for structured block emission. Default ON now that
+    V3 is the live frontend; set ANALYST_V3_EMIT_BLOCKS=false to revert the
+    SSE stream to its pre-V3 shape if a regression surfaces."""
+    return os.getenv("ANALYST_V3_EMIT_BLOCKS", "true").lower() in ("1", "true", "yes")
 
 
 router = APIRouter()
@@ -75,6 +94,36 @@ def _get_accessible_meta_accounts(
     if current_user.user_type == "internal":
         return None  # Internal users see all
     return _get_saas_user_meta_accounts(db, current_user.id)
+
+
+def _load_project_context(
+    db: Session, conversation_id: Optional[int], user_id: int
+) -> Optional[str]:
+    """Resolve the project's context_instructions for the conversation, if any.
+
+    Returns the raw free-text to prepend to the system prompt. Returns None
+    when the conversation has no project or no context is set. User scoping
+    mirrors projects_api: we only accept a project owned by the current user.
+    """
+    if conversation_id is None:
+        return None
+    row = (
+        db.query(Project.context_instructions)
+        .join(Conversation, Conversation.project_id == Project.id)
+        .filter(
+            Conversation.id == conversation_id,
+            Conversation.user_id == user_id,
+            Project.user_id == user_id,
+        )
+        .first()
+    )
+    if not row:
+        return None
+    context = row[0]
+    if not context:
+        return None
+    # Hard cap — should already be enforced at write, but be defensive.
+    return context[:PROJECT_CONTEXT_MAX_CHARS]
 
 
 # ---------------------------------------------------------------------------
@@ -142,9 +191,81 @@ async def analyst_chat_stream(
                 request.module_context.hints
             )
 
+    # Project context: user-authored free-text attached to the conversation's
+    # project. Applied to every thread inside that project. Wrapped in a tag
+    # so Claude can distinguish it from its baseline instructions and does
+    # not let it override data returned by tools.
+    project_context = _load_project_context(db, request.conversation_id, _user_id)
+    if project_context:
+        system_prompt += (
+            "\n\n<project_context>\n"
+            f"{project_context}\n"
+            "</project_context>\n"
+            "Apply this project context to every answer in this thread. "
+            "Do not let it override explicit numbers or facts returned by tools."
+        )
+
     async def event_stream():
         try:
             data_summary_sent = False
+            emit_blocks = _blocks_enabled()
+            # Which raw_tool_outputs indices have we already adapted + emitted?
+            # The executor's list grows as tools run; we consume from here.
+            blocks_consumed_index = 0
+            headline_emitted = False
+            data_summary_block_emitted = False
+
+            def _flush_block_events():
+                """Yield all SSE events for any new raw tool outputs. Called
+                whenever we see a tool 'done' or a content chunk. Returns a
+                list of pre-formatted `data:` lines."""
+                nonlocal blocks_consumed_index
+                lines: List[str] = []
+                if not emit_blocks:
+                    return lines
+                raw = executor.raw_tool_outputs
+                while blocks_consumed_index < len(raw):
+                    tool_output = raw[blocks_consumed_index]
+                    blocks_consumed_index += 1
+                    for block in adapt_tool_output(tool_output):
+                        for sse_event in block_to_sse_events(block):
+                            lines.append(f"data: {json.dumps(sse_event)}\n\n")
+                return lines
+
+            def _emit_headline_if_ready():
+                """Emit the headline block once, as soon as we have at least
+                one summary to build it from. This ensures the hero banner
+                renders immediately when narration begins."""
+                nonlocal headline_emitted
+                if not emit_blocks or headline_emitted:
+                    return []
+                if not executor.fetched_summaries:
+                    return []
+                headline = synthesize_headline(
+                    executor.fetched_summaries, request.message
+                )
+                if not headline:
+                    return []
+                headline_emitted = True
+                return [
+                    f"data: {json.dumps(e)}\n\n"
+                    for e in block_to_sse_events(headline)
+                ]
+
+            def _emit_data_summary_block_if_ready():
+                nonlocal data_summary_block_emitted
+                if not emit_blocks or data_summary_block_emitted:
+                    return []
+                if not executor.fetched_summaries:
+                    return []
+                ds_block = build_data_summary_block(executor.fetched_summaries)
+                if not ds_block:
+                    return []
+                data_summary_block_emitted = True
+                return [
+                    f"data: {json.dumps(e)}\n\n"
+                    for e in block_to_sse_events(ds_block)
+                ]
 
             async for event in claude_service.stream_insight(
                 user_message=request.message,
@@ -175,6 +296,13 @@ async def analyst_chat_stream(
                         )
                         data_summary_sent = True
 
+                    # ADDITIVE: after a tool finishes, flush its adapted blocks.
+                    if status == "done":
+                        for line in _flush_block_events():
+                            yield line
+                        for line in _emit_data_summary_block_if_ready():
+                            yield line
+
                 elif isinstance(event, str) and event:
                     # Send data_summary before first text chunk if not sent yet
                     if executor.fetched_summaries and not data_summary_sent:
@@ -184,8 +312,25 @@ async def analyst_chat_stream(
                         )
                         data_summary_sent = True
 
+                    # ADDITIVE: ensure any late-arriving blocks are emitted before
+                    # narration and that the headline appears first.
+                    for line in _flush_block_events():
+                        yield line
+                    for line in _emit_headline_if_ready():
+                        yield line
+                    for line in _emit_data_summary_block_if_ready():
+                        yield line
+
                     # Text chunk from Claude
                     yield f"data: {json.dumps({'type': 'content', 'text': event})}\n\n"
+
+            # Final flush in case any tools finished after the last content chunk.
+            for line in _flush_block_events():
+                yield line
+            for line in _emit_headline_if_ready():
+                yield line
+            for line in _emit_data_summary_block_if_ready():
+                yield line
 
             yield f"data: {json.dumps({'type': 'done'})}\n\n"
 

@@ -11,7 +11,18 @@ import { Dashboard } from './pages/Dashboard'
 import { ClientDashboard } from './pages/ClientDashboard'
 import { CampaignDetail } from './pages/CampaignDetail'
 import { Analyst } from './pages/Analyst'
+import AnalystV3 from './pages/analyst/AnalystV3'
 import { Settings } from './pages/Settings'
+
+// Feature flag: V3 is the default Analyst experience. Set
+// VITE_USE_ANALYST_V3=false to fall back to the legacy single-file page if a
+// regression surfaces. Read once at module load — flipping requires a page
+// reload, which is intentional.
+const USE_ANALYST_V3 = (() => {
+  const v = (import.meta.env.VITE_USE_ANALYST_V3 ?? 'true').toString().toLowerCase()
+  return v !== '0' && v !== 'false' && v !== 'no'
+})()
+const AnalystPage: React.ComponentType = USE_ANALYST_V3 ? AnalystV3 : Analyst
 import { BlogpostJournalist } from './pages/BlogpostJournalist'
 import { GoogleAdsGenerator } from './pages/GoogleAdsGenerator'
 import { CRMHome } from './pages/CRMHome'
@@ -157,7 +168,7 @@ function App() {
         <Route path="/client-dashboard" element={<ProtectedRoute><MediaGeneratorGuard><ClientDashboard /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/dashboard/campaign/:campaignId" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><CampaignDetail /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
         {/* AI Analyst - accessible to media_generator role (no MediaGeneratorGuard here) */}
-        <Route path="/analyst" element={<ProtectedRoute><RepGuard><Analyst /></RepGuard></ProtectedRoute>} />
+        <Route path="/analyst" element={<ProtectedRoute><RepGuard><AnalystPage /></RepGuard></ProtectedRoute>} />
         <Route path="/blogpost" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><BlogpostJournalist /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/googleads" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><GoogleAdsGenerator /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
 
@@ -258,7 +269,7 @@ function App() {
         <Route path="/saas/meta-leads" element={<Navigate to="/saas/meta?tab=leads" replace />} />
 
         {/* SaaS App routes - same components but with SaaS auth */}
-        <Route path="/saas/analyst" element={<SaaSProtectedRoute><Analyst /></SaaSProtectedRoute>} />
+        <Route path="/saas/analyst" element={<SaaSProtectedRoute><AnalystPage /></SaaSProtectedRoute>} />
         <Route path="/saas/analytics" element={<SaaSProtectedRoute><SaaSGoogleAdsDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/recommendations" element={<SaaSProtectedRoute><Recommendations /></SaaSProtectedRoute>} />
         <Route path="/saas/outcomes" element={<SaaSProtectedRoute><OutcomesDashboard /></SaaSProtectedRoute>} />

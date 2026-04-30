@@ -17,7 +17,7 @@ from app.db.session import Base, engine, get_db, SessionLocal
 
 # Initialize Sentry before FastAPI app creation
 init_sentry()
-from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, auth_api, notification_api, data_validation, blogpost_api, googleads_api, call_analysis_api, crm_lead_response_metrics, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, change_history_api, tasks_api, media_api, job_status_api, meta_api, meta_analyst_api, meta_ml_api, ai_analytics_api, visual_patterns_api, power_dialer_leads_api, admin_ws_api, activity_api, saas_api, saas_billing_api, saas_meta_api, saas_sync_api, sync_monitor_api, meta_leads_api, meta_leads_webhook_api, message_templates_api, messenger_api, salesforce_webhook_api, salesforce_mapping_api, legal_api, token_usage_api, call_notes_analytics, fb_messenger_api, saas_invitation_api, saas_usage_api, saas_admin_api, saas_support_api, audit_api, admin_meta_transfer_api, sso_api
+from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, projects_api, auth_api, notification_api, data_validation, blogpost_api, googleads_api, call_analysis_api, crm_lead_response_metrics, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, change_history_api, tasks_api, media_api, job_status_api, meta_api, meta_analyst_api, meta_ml_api, ai_analytics_api, visual_patterns_api, power_dialer_leads_api, admin_ws_api, activity_api, saas_api, saas_billing_api, saas_meta_api, saas_sync_api, sync_monitor_api, meta_leads_api, meta_leads_webhook_api, message_templates_api, messenger_api, salesforce_webhook_api, salesforce_mapping_api, legal_api, token_usage_api, call_notes_analytics, fb_messenger_api, saas_invitation_api, saas_usage_api, saas_admin_api, saas_support_api, audit_api, admin_meta_transfer_api, sso_api
 from app.routes.website_builder import router as website_builder_router
 from app.routes.ben import router as ben_router
 from app.routes.prospector import router as prospector_router
@@ -149,6 +149,7 @@ app.include_router(llm_api.router)
 app.include_router(database_explorer.router)
 app.include_router(analytics_api.router)
 app.include_router(conversation_api.router)  # Protected routes (requires authentication)
+app.include_router(projects_api.router)  # Analyst V3 projects (folders) + pinned artifacts
 app.include_router(notification_api.router)  # Notification endpoints
 app.include_router(data_validation.router)  # Data validation and accuracy verification
 app.include_router(blogpost_api.router)  # Blogpost generation endpoints

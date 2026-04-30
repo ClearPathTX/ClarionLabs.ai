@@ -1,0 +1,689 @@
+"""
+Adapters that project already-fetched tool-output dicts into structured blocks.
+
+These are PURE functions. They do no DB work, no Claude calls, no data
+fetching, no mutation. The input is `executor.raw_tool_outputs` (populated by
+AnalystToolExecutor as a side-effect of normal tool execution); the output
+is a list of typed `Block` objects the route handler serializes into
+additive SSE events.
+
+If an adapter encounters a shape it doesn't recognize it returns an empty
+list rather than raising — blocks are optional enhancement and must never
+break the existing `content`/`data_summary`/`tool_call` stream.
+"""
+from __future__ import annotations
+
+import uuid
+from typing import Any, Dict, List, Optional
+
+from loguru import logger
+
+from app.llm.block_schemas import (
+    Block,
+    BlockEnvelope,
+    ChartBlock,
+    ChartSeries,
+    ChartSeriesPoint,
+    DataSummaryBlock,
+    HeadlineBlock,
+    KpiBlock,
+    KpiItem,
+    RecommendationItem,
+    RecommendationsBlock,
+    TableBlock,
+    TableColumn,
+)
+
+
+def _new_block_id() -> str:
+    return f"blk_{uuid.uuid4().hex[:12]}"
+
+
+def _fmt_currency(v: Optional[float]) -> str:
+    if v is None:
+        return "—"
+    try:
+        return f"${float(v):,.0f}" if float(v) >= 100 else f"${float(v):,.2f}"
+    except (TypeError, ValueError):
+        return "—"
+
+
+def _fmt_int(v: Optional[float]) -> str:
+    if v is None:
+        return "—"
+    try:
+        return f"{int(v):,}"
+    except (TypeError, ValueError):
+        return "—"
+
+
+def _fmt_pct(v: Optional[float]) -> str:
+    if v is None:
+        return "—"
+    try:
+        return f"{float(v):.2f}%"
+    except (TypeError, ValueError):
+        return "—"
+
+
+def _fmt_ratio(v: Optional[float]) -> str:
+    if v is None:
+        return "—"
+    try:
+        return f"{float(v):.2f}"
+    except (TypeError, ValueError):
+        return "—"
+
+
+def _provenance(tool: str, tool_input: Dict[str, Any]) -> Dict[str, Any]:
+    return {"tool_name": tool, "tool_input": tool_input}
+
+
+# ---------- Google Ads ----------
+
+def adapt_google_ads(tool_output: Dict[str, Any]) -> List[Block]:
+    """Build blocks from the Google Ads fetcher result.
+
+    Produces, when data is present:
+      - KpiBlock with cost/clicks/conversions/CTR/ROAS
+      - TableBlock of top campaigns by cost (up to 10 rows)
+      - TableBlock of top keywords by cost (up to 10 rows)
+    Safe on missing sections.
+    """
+    out: List[Block] = []
+    data = tool_output.get("data") or {}
+    summary = data.get("summary") or {}
+    prov = _provenance(tool_output["tool"], tool_output.get("tool_input") or {})
+    date_range = tool_output.get("tool_input", {}) or {}
+    date_hint = _date_hint(date_range)
+
+    kpi_items: List[KpiItem] = []
+    if "total_cost" in summary:
+        kpi_items.append(
+            KpiItem(label="Total spend", value=_fmt_currency(summary.get("total_cost")), format="currency")
+        )
+    if "total_clicks" in summary:
+        kpi_items.append(
+            KpiItem(label="Clicks", value=_fmt_int(summary.get("total_clicks")), format="number")
+        )
+    if "total_conversions" in summary:
+        kpi_items.append(
+            KpiItem(label="Conversions", value=_fmt_ratio(summary.get("total_conversions")), format="number")
+        )
+    if "overall_ctr" in summary:
+        kpi_items.append(
+            KpiItem(label="CTR", value=_fmt_pct(summary.get("overall_ctr")), format="percent")
+        )
+    if "overall_cpa" in summary:
+        kpi_items.append(
+            KpiItem(label="CPA", value=_fmt_currency(summary.get("overall_cpa")), format="currency")
+        )
+    if "overall_roas" in summary:
+        kpi_items.append(
+            KpiItem(label="ROAS", value=_fmt_ratio(summary.get("overall_roas")))
+        )
+    if kpi_items:
+        out.append(
+            KpiBlock(
+                block_id=_new_block_id(),
+                title="Google Ads — headline metrics",
+                subtitle=date_hint,
+                provenance=prov,
+                items=kpi_items,
+            )
+        )
+
+    campaigns = data.get("campaign_performance") or data.get("ad_group_performance") or []
+    if isinstance(campaigns, list) and campaigns:
+        rows = sorted(
+            campaigns,
+            key=lambda c: c.get("cost", 0) or 0,
+            reverse=True,
+        )[:10]
+        if rows:
+            out.append(
+                TableBlock(
+                    block_id=_new_block_id(),
+                    title="Top Google campaigns by spend",
+                    subtitle=f"{len(campaigns)} campaigns · {date_hint}" if date_hint else f"{len(campaigns)} campaigns",
+                    provenance=prov,
+                    columns=[
+                        TableColumn(key="campaign_name", label="Campaign", format="text"),
+                        TableColumn(key="cost", label="Spend", format="currency", align="right"),
+                        TableColumn(key="clicks", label="Clicks", format="number", align="right"),
+                        TableColumn(key="conversions", label="Conv.", format="number", align="right"),
+                        TableColumn(key="ctr", label="CTR", format="percent", align="right"),
+                    ],
+                    rows=[_project_campaign_row(r) for r in rows],
+                    total_rows=len(campaigns),
+                )
+            )
+
+    keywords = data.get("keyword_performance") or []
+    if isinstance(keywords, list) and keywords:
+        rows = sorted(keywords, key=lambda k: k.get("cost", 0) or 0, reverse=True)[:10]
+        if rows:
+            out.append(
+                TableBlock(
+                    block_id=_new_block_id(),
+                    title="Top keywords by spend",
+                    subtitle=f"{len(keywords)} keywords",
+                    provenance=prov,
+                    columns=[
+                        TableColumn(key="keyword_text", label="Keyword", format="text"),
+                        TableColumn(key="cost", label="Spend", format="currency", align="right"),
+                        TableColumn(key="clicks", label="Clicks", format="number", align="right"),
+                        TableColumn(key="conversions", label="Conv.", format="number", align="right"),
+                        TableColumn(key="quality_score", label="QS", format="number", align="right"),
+                    ],
+                    rows=[_project_keyword_row(r) for r in rows],
+                    total_rows=len(keywords),
+                )
+            )
+
+    return out
+
+
+def _project_campaign_row(c: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "campaign_name": c.get("campaign_name") or c.get("name") or c.get("ad_group_name") or "—",
+        "cost": c.get("cost"),
+        "clicks": c.get("clicks"),
+        "conversions": c.get("conversions"),
+        "ctr": c.get("ctr"),
+    }
+
+
+def _project_keyword_row(k: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "keyword_text": k.get("keyword_text") or k.get("text") or "—",
+        "cost": k.get("cost"),
+        "clicks": k.get("clicks"),
+        "conversions": k.get("conversions"),
+        "quality_score": k.get("quality_score"),
+    }
+
+
+# ---------- Meta Ads ----------
+
+def adapt_meta_ads(tool_output: Dict[str, Any]) -> List[Block]:
+    out: List[Block] = []
+    data = tool_output.get("data") or {}
+    summary = data.get("summary") or {}
+    prov = _provenance(tool_output["tool"], tool_output.get("tool_input") or {})
+    date_hint = _date_hint(tool_output.get("tool_input") or {})
+
+    kpi_items: List[KpiItem] = []
+    if "total_spend" in summary:
+        kpi_items.append(KpiItem(label="Spend", value=_fmt_currency(summary.get("total_spend")), format="currency"))
+    if "total_leads" in summary:
+        kpi_items.append(KpiItem(label="Leads", value=_fmt_int(summary.get("total_leads")), format="number"))
+    if summary.get("overall_cpl") is not None:
+        kpi_items.append(KpiItem(label="CPL", value=_fmt_currency(summary.get("overall_cpl")), format="currency"))
+    if "overall_ctr" in summary:
+        kpi_items.append(KpiItem(label="CTR", value=_fmt_pct(summary.get("overall_ctr")), format="percent"))
+    if "overall_frequency" in summary:
+        kpi_items.append(KpiItem(label="Frequency", value=_fmt_ratio(summary.get("overall_frequency"))))
+    if "total_impressions" in summary:
+        kpi_items.append(KpiItem(label="Impressions", value=_fmt_int(summary.get("total_impressions")), format="number"))
+    if kpi_items:
+        out.append(
+            KpiBlock(
+                block_id=_new_block_id(),
+                title="Meta Ads — headline metrics",
+                subtitle=date_hint,
+                provenance=prov,
+                items=kpi_items,
+            )
+        )
+
+    campaigns = data.get("campaigns") or []
+    if isinstance(campaigns, list) and campaigns:
+        rows = sorted(campaigns, key=lambda c: c.get("spend", 0) or 0, reverse=True)[:10]
+        if rows:
+            out.append(
+                TableBlock(
+                    block_id=_new_block_id(),
+                    title="Top Meta campaigns by spend",
+                    subtitle=f"{len(campaigns)} campaigns · {date_hint}" if date_hint else f"{len(campaigns)} campaigns",
+                    provenance=prov,
+                    columns=[
+                        TableColumn(key="name", label="Campaign", format="text"),
+                        TableColumn(key="spend", label="Spend", format="currency", align="right"),
+                        TableColumn(key="leads", label="Leads", format="number", align="right"),
+                        TableColumn(key="cpl", label="CPL", format="currency", align="right"),
+                        TableColumn(key="ctr", label="CTR", format="percent", align="right"),
+                    ],
+                    rows=[_project_meta_campaign_row(r) for r in rows],
+                    total_rows=len(campaigns),
+                )
+            )
+
+    daily_trends = data.get("daily_trends") or []
+    if isinstance(daily_trends, list) and len(daily_trends) >= 2:
+        spend_points = [
+            ChartSeriesPoint(x=row.get("date"), y=float(row.get("spend") or 0))
+            for row in daily_trends
+            if row.get("date") is not None
+        ]
+        leads_points = [
+            ChartSeriesPoint(x=row.get("date"), y=float(row.get("leads") or 0))
+            for row in daily_trends
+            if row.get("date") is not None
+        ]
+        if spend_points:
+            out.append(
+                ChartBlock(
+                    block_id=_new_block_id(),
+                    title="Meta daily trend",
+                    subtitle=f"{len(daily_trends)} days",
+                    provenance=prov,
+                    chart_type="line",
+                    series=[
+                        ChartSeries(name="Spend", data=spend_points),
+                        *(
+                            [ChartSeries(name="Leads", data=leads_points)]
+                            if leads_points
+                            else []
+                        ),
+                    ],
+                    x_label="Date",
+                    y_label="Value",
+                )
+            )
+
+    return out
+
+
+def _project_meta_campaign_row(c: Dict[str, Any]) -> Dict[str, Any]:
+    spend = c.get("spend") or 0
+    leads = c.get("leads") or 0
+    cpl = (spend / leads) if leads else None
+    return {
+        "name": c.get("name") or c.get("campaign_name") or "—",
+        "spend": spend,
+        "leads": leads,
+        "cpl": cpl,
+        "ctr": c.get("ctr"),
+    }
+
+
+# ---------- GA4 ----------
+
+def adapt_ga4(tool_output: Dict[str, Any]) -> List[Block]:
+    out: List[Block] = []
+    data = tool_output.get("data") or {}
+    prov = _provenance(tool_output["tool"], tool_output.get("tool_input") or {})
+    date_hint = _date_hint(tool_output.get("tool_input") or {})
+
+    # GA4 fetcher returns sections keyed by name; the "summary" section (if
+    # present) is the one we render as KPIs.
+    summary = data.get("summary") or {}
+    if isinstance(summary, dict) and summary:
+        items: List[KpiItem] = []
+        if "sessions" in summary:
+            items.append(KpiItem(label="Sessions", value=_fmt_int(summary.get("sessions")), format="number"))
+        if "users" in summary or "total_users" in summary:
+            items.append(
+                KpiItem(
+                    label="Users",
+                    value=_fmt_int(summary.get("users") or summary.get("total_users")),
+                    format="number",
+                )
+            )
+        if "bounce_rate" in summary:
+            items.append(KpiItem(label="Bounce rate", value=_fmt_pct(summary.get("bounce_rate")), format="percent"))
+        if "avg_session_duration" in summary:
+            items.append(
+                KpiItem(
+                    label="Avg session",
+                    value=_fmt_ratio(summary.get("avg_session_duration")),
+                    format="duration",
+                )
+            )
+        if items:
+            out.append(
+                KpiBlock(
+                    block_id=_new_block_id(),
+                    title="GA4 — website overview",
+                    subtitle=date_hint,
+                    provenance=prov,
+                    items=items,
+                )
+            )
+
+    return out
+
+
+# ---------- Salesforce ----------
+
+def adapt_salesforce(tool_output: Dict[str, Any]) -> List[Block]:
+    out: List[Block] = []
+    data = tool_output.get("data") or {}
+    prov = _provenance(tool_output["tool"], tool_output.get("tool_input") or {})
+    date_hint = _date_hint(tool_output.get("tool_input") or {})
+
+    funnel = data.get("funnel") or {}
+    if isinstance(funnel, dict) and funnel:
+        # funnel keys are stage names → counts
+        counts: Dict[str, Any] = {}
+        for k in ("new", "pending_vob", "viable_vob", "pitched", "admitted"):
+            if k in funnel:
+                counts[k] = funnel[k]
+        if counts:
+            items = [
+                KpiItem(label=k.replace("_", " ").title(), value=_fmt_int(v), format="number")
+                for k, v in counts.items()
+            ]
+            out.append(
+                KpiBlock(
+                    block_id=_new_block_id(),
+                    title="Salesforce funnel",
+                    subtitle=date_hint,
+                    provenance=prov,
+                    items=items,
+                )
+            )
+
+    source_breakdown = data.get("source_breakdown") or {}
+    groups = source_breakdown.get("groups") if isinstance(source_breakdown, dict) else None
+    if isinstance(groups, list) and groups:
+        rows = [
+            {
+                "group": g.get("group_label") or g.get("group") or "—",
+                "leads": g.get("total_leads") or g.get("leads"),
+                "admits": g.get("admitted"),
+                "admit_rate": g.get("admit_rate"),
+            }
+            for g in groups
+        ]
+        out.append(
+            TableBlock(
+                block_id=_new_block_id(),
+                title="Lead source groups",
+                subtitle=date_hint,
+                provenance=prov,
+                columns=[
+                    TableColumn(key="group", label="Source group", format="text"),
+                    TableColumn(key="leads", label="Leads", format="number", align="right"),
+                    TableColumn(key="admits", label="Admits", format="number", align="right"),
+                    TableColumn(key="admit_rate", label="Admit %", format="percent", align="right"),
+                ],
+                rows=rows,
+                total_rows=len(groups),
+            )
+        )
+
+    owners = data.get("owners") or {}
+    owners_list = owners.get("owners") if isinstance(owners, dict) else None
+    if isinstance(owners_list, list) and owners_list:
+        out.append(
+            TableBlock(
+                block_id=_new_block_id(),
+                title="Top owners by admit rate",
+                subtitle=f"{owners.get('total_owners', len(owners_list))} owners",
+                provenance=prov,
+                columns=[
+                    TableColumn(key="owner_name", label="Owner", format="text"),
+                    TableColumn(key="total_leads", label="Leads", format="number", align="right"),
+                    TableColumn(key="admitted", label="Admits", format="number", align="right"),
+                    TableColumn(key="admit_rate", label="Admit %", format="percent", align="right"),
+                ],
+                rows=owners_list[:15],
+                total_rows=len(owners_list),
+            )
+        )
+
+    return out
+
+
+# ---------- Call notes ----------
+
+def adapt_call_notes(tool_output: Dict[str, Any]) -> List[Block]:
+    out: List[Block] = []
+    data = tool_output.get("data") or {}
+    results = data.get("results") or []
+    if not isinstance(results, list) or not results:
+        return out
+
+    query = data.get("query") or "call notes"
+    prov = _provenance(tool_output["tool"], tool_output.get("tool_input") or {})
+    rows = []
+    for r in results[:20]:
+        rows.append(
+            {
+                "similarity": r.get("similarity"),
+                "admitted": bool(r.get("admitted")),
+                "call_note": (r.get("call_note") or "")[:300],
+                "campaign": r.get("campaign"),
+            }
+        )
+
+    out.append(
+        TableBlock(
+            block_id=_new_block_id(),
+            title=f"Call notes matching “{query}”",
+            subtitle=f"{len(results)} matches",
+            provenance=prov,
+            columns=[
+                TableColumn(key="admitted", label="Admit?", format="text"),
+                TableColumn(key="similarity", label="Sim.", format="number", align="right"),
+                TableColumn(key="call_note", label="Note", format="text"),
+                TableColumn(key="campaign", label="Campaign", format="text"),
+            ],
+            rows=rows,
+            total_rows=len(results),
+        )
+    )
+    return out
+
+
+# ---------- Dialer ----------
+
+def adapt_dialer(tool_output: Dict[str, Any]) -> List[Block]:
+    out: List[Block] = []
+    data = tool_output.get("data") or {}
+    prov = _provenance(tool_output["tool"], tool_output.get("tool_input") or {})
+    date_hint = _date_hint(tool_output.get("tool_input") or {})
+
+    summary = data.get("summary") or {}
+    if isinstance(summary, dict) and summary:
+        items = []
+        if "total_calls" in summary:
+            items.append(KpiItem(label="Total calls", value=_fmt_int(summary.get("total_calls")), format="number"))
+        if "answer_rate" in summary:
+            items.append(KpiItem(label="Answer rate", value=_fmt_pct(summary.get("answer_rate")), format="percent"))
+        if "transfer_rate" in summary:
+            items.append(KpiItem(label="Transfer rate", value=_fmt_pct(summary.get("transfer_rate")), format="percent"))
+        if "active_reps" in summary:
+            items.append(KpiItem(label="Active reps", value=_fmt_int(summary.get("active_reps")), format="number"))
+        if items:
+            out.append(
+                KpiBlock(
+                    block_id=_new_block_id(),
+                    title="Power Dialer — overview",
+                    subtitle=date_hint,
+                    provenance=prov,
+                    items=items,
+                )
+            )
+
+    rep_leaderboard = data.get("rep_leaderboard") or []
+    if isinstance(rep_leaderboard, list) and rep_leaderboard:
+        rows = rep_leaderboard[:15]
+        out.append(
+            TableBlock(
+                block_id=_new_block_id(),
+                title="Top reps",
+                subtitle=date_hint,
+                provenance=prov,
+                columns=[
+                    TableColumn(key="full_name", label="Rep", format="text"),
+                    TableColumn(key="total_calls", label="Calls", format="number", align="right"),
+                    TableColumn(key="answer_rate", label="Answer %", format="percent", align="right"),
+                    TableColumn(key="transfer_rate", label="Transfer %", format="percent", align="right"),
+                ],
+                rows=rows,
+                total_rows=len(rep_leaderboard),
+            )
+        )
+
+    return out
+
+
+# ---------- Dispatcher ----------
+
+ADAPTER_BY_TOOL = {
+    "fetch_google_ads_data": adapt_google_ads,
+    "fetch_meta_ads_data": adapt_meta_ads,
+    "fetch_ga4_website_data": adapt_ga4,
+    "fetch_salesforce_data": adapt_salesforce,
+    "search_call_notes": adapt_call_notes,
+    "fetch_dialer_analytics": adapt_dialer,
+}
+
+
+def adapt_tool_output(tool_output: Dict[str, Any]) -> List[Block]:
+    """Route a single tool output through its adapter. Returns [] on any error."""
+    adapter = ADAPTER_BY_TOOL.get(tool_output.get("tool", ""))
+    if not adapter:
+        return []
+    try:
+        return adapter(tool_output)
+    except Exception as e:  # defensive: blocks must never break the stream
+        logger.warning(
+            f"Block adapter for {tool_output.get('tool')} failed: {e}. "
+            f"Continuing without blocks for this tool."
+        )
+        return []
+
+
+# ---------- Aggregate data_summary block ----------
+
+def build_data_summary_block(
+    fetched_summaries: List[Dict[str, Any]],
+) -> Optional[DataSummaryBlock]:
+    """Translate the existing `fetched_summaries` breadcrumb (unchanged) into a
+    DataSummaryBlock. Produces a single block regardless of how many tools
+    ran."""
+    if not fetched_summaries:
+        return None
+
+    platforms: List[str] = []
+    seen_platforms: set = set()
+    date_ranges: List[dict] = []
+    tools: List[str] = []
+    warnings: List[str] = []
+
+    for s in fetched_summaries:
+        platform = s.get("platform") or s.get("tool") or "unknown"
+        if platform not in seen_platforms:
+            seen_platforms.add(platform)
+            platforms.append(platform)
+        tools.append(s.get("tool", "unknown"))
+        if "date_range" in s:
+            date_ranges.append(s["date_range"])
+
+    return DataSummaryBlock(
+        block_id=_new_block_id(),
+        title="Data sources",
+        subtitle=", ".join(platforms) if platforms else None,
+        platforms_queried=platforms,
+        date_ranges=date_ranges,
+        tools_executed=tools,
+        facilities=[],
+        warnings=warnings,
+        freshness=None,
+    )
+
+
+# ---------- Headline synthesis ----------
+
+def synthesize_headline(
+    fetched_summaries: List[Dict[str, Any]],
+    user_message: str,
+) -> Optional[HeadlineBlock]:
+    """
+    Build a deterministic headline block from the aggregated summaries.
+
+    This is intentionally simple: it pulls the biggest signal out of the
+    numbers the fetchers already computed and phrases it as a single-line
+    hook for the hero banner. We do NOT call Claude here — the prose narration
+    in `content` events is Claude's job. A deterministic headline keeps this
+    function cheap, testable, and impossible to hallucinate.
+    """
+    if not fetched_summaries:
+        return None
+
+    # Find the first meaningful summary dict.
+    body_parts: List[str] = []
+    highlight: Optional[str] = None
+    platforms: List[str] = []
+    date_range_label: Optional[str] = None
+
+    for s in fetched_summaries:
+        platform = s.get("platform") or s.get("tool") or "unknown"
+        if platform not in platforms:
+            platforms.append(platform)
+        if not date_range_label and isinstance(s.get("date_range"), dict):
+            dr = s["date_range"]
+            start, end = dr.get("start"), dr.get("end")
+            if start and end:
+                date_range_label = f"{start} → {end}"
+
+        summary = s.get("summary") or {}
+        if platform == "google" and not highlight:
+            cost = summary.get("total_cost")
+            convs = summary.get("total_conversions")
+            if cost is not None:
+                highlight = _fmt_currency(cost)
+                body_parts.append(
+                    f"Google Ads spent {_fmt_currency(cost)} with "
+                    f"{_fmt_ratio(convs) if convs is not None else '—'} conversions."
+                )
+        if platform == "meta" and not highlight:
+            spend = summary.get("total_spend")
+            leads = summary.get("total_leads")
+            cpl = summary.get("overall_cpl")
+            if spend is not None:
+                highlight = _fmt_currency(spend)
+                body_parts.append(
+                    f"Meta spent {_fmt_currency(spend)} on {_fmt_int(leads)} leads "
+                    f"at {_fmt_currency(cpl)} CPL."
+                )
+        if platform == "power_dialer" and not highlight:
+            total_calls = summary.get("total_calls")
+            answer_rate = summary.get("answer_rate")
+            if total_calls is not None:
+                highlight = _fmt_int(total_calls)
+                body_parts.append(
+                    f"Dialer made {_fmt_int(total_calls)} calls with "
+                    f"{_fmt_pct(answer_rate)} answered."
+                )
+
+    if not highlight:
+        highlight = ", ".join(platforms) if platforms else "Analysis"
+        body_parts.append(
+            f"Gathered data from {', '.join(platforms)}." if platforms else ""
+        )
+
+    return HeadlineBlock(
+        block_id=_new_block_id(),
+        title="Clarion's answer",
+        subtitle=date_range_label,
+        highlight=highlight,
+        body=" ".join(p for p in body_parts if p).strip(),
+        sentiment="neutral",
+        confidence="medium",
+        date_range=date_range_label,
+    )
+
+
+# ---------- Helpers ----------
+
+def _date_hint(tool_input: Dict[str, Any]) -> Optional[str]:
+    start = tool_input.get("start_date")
+    end = tool_input.get("end_date")
+    if start and end:
+        return f"{start} → {end}"
+    return None

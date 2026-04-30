@@ -679,12 +679,39 @@ class KeywordPerformance(Base):
     )
 
 
+class Project(Base):
+    """User-owned folder that groups chat conversations. Optional free-text
+    context_instructions is applied to every thread in the project (prepended
+    to the system prompt at stream time)."""
+    __tablename__ = "projects"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    name = Column(String(255), nullable=False)
+    color = Column(String(20), nullable=True)
+    icon = Column(String(50), nullable=True)
+    context_instructions = Column(Text, nullable=True)
+    is_archived = Column(Boolean, default=False, index=True)
+    sort_order = Column(Integer, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    conversations = relationship("Conversation", back_populates="project")
+    pinned_artifacts = relationship("PinnedArtifact", back_populates="project", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        Index('ix_project_org_user_archived', 'organization_id', 'user_id', 'is_archived'),
+    )
+
+
 class Conversation(Base):
     """Stores chat conversation sessions"""
     __tablename__ = "conversations"
 
     id = Column(Integer, primary_key=True, index=True)
     organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
+    project_id = Column(Integer, ForeignKey('projects.id', ondelete='SET NULL'), nullable=True, index=True)
     title = Column(String(500), nullable=False)
     user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
     is_pinned = Column(Boolean, default=False, index=True)
@@ -695,11 +722,40 @@ class Conversation(Base):
 
     # Relationships
     user = relationship("User", back_populates="conversations")
+    project = relationship("Project", back_populates="conversations")
     messages = relationship("Message", back_populates="conversation", cascade="all, delete-orphan")
 
     __table_args__ = (
         Index('ix_conversation_user_created', 'user_id', 'created_at'),
         Index('ix_conversation_pinned_created', 'is_pinned', 'created_at'),
+        Index('ix_conversation_project_created', 'project_id', 'created_at'),
+    )
+
+
+class PinnedArtifact(Base):
+    """A response block (kpi/table/chart/recommendations/data_summary/headline)
+    pinned to a project. Payload is the structured block data; provenance stores
+    the originating tool call so refresh can re-run it."""
+    __tablename__ = "pinned_artifacts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
+    project_id = Column(Integer, ForeignKey('projects.id', ondelete='CASCADE'), nullable=False, index=True)
+    source_message_id = Column(Integer, ForeignKey('messages.id', ondelete='SET NULL'), nullable=True)
+    source_conversation_id = Column(Integer, ForeignKey('conversations.id', ondelete='SET NULL'), nullable=True)
+    artifact_type = Column(String(30), nullable=False)  # kpi|table|chart|recommendations|data_summary|headline
+    title = Column(String(255), nullable=False)
+    subtitle = Column(String(500), nullable=True)
+    payload = Column(JSONB, nullable=False)
+    provenance = Column(JSONB, nullable=True)  # {tool_name, tool_input} for refresh
+    pinned_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    project = relationship("Project", back_populates="pinned_artifacts")
+
+    __table_args__ = (
+        Index('ix_pinned_artifact_project_type_created', 'project_id', 'artifact_type', 'created_at'),
     )
 
 
