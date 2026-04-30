@@ -560,11 +560,12 @@ def device_heartbeat(
 @router.get("/admin/lead-debug")
 def admin_lead_debug(
     hours: int = 48,
+    trigger: bool = False,
     _key: str = Depends(verify_device_key),
 ):
     """
     Return counts of PowerDialerLeads by welcome_message_status for the last N hours.
-    Used to diagnose why the catchup task is / isn't queueing messages.
+    Pass trigger=true to immediately queue send_welcome_message for all NULL leads.
     """
     from sqlalchemy import func as sqlfunc
     db = get_unscoped_session()
@@ -575,10 +576,10 @@ def admin_lead_debug(
             PowerDialerLead.created_at >= cutoff,
         ).scalar() or 0
 
-        null_welcome = db.query(sqlfunc.count(PowerDialerLead.id)).filter(
+        null_leads = db.query(PowerDialerLead).filter(
             PowerDialerLead.created_at >= cutoff,
             PowerDialerLead.welcome_message_sent_at.is_(None),
-        ).scalar() or 0
+        ).all()
 
         by_status = db.execute(
             text("""
@@ -591,12 +592,23 @@ def admin_lead_debug(
             {"cutoff": cutoff},
         ).fetchall()
 
+        triggered = 0
+        if trigger and null_leads:
+            from app.workers.mac_mini_polling_tasks import send_welcome_message
+            for lead in null_leads:
+                send_welcome_message.delay(
+                    lead_id=lead.id,
+                    organization_id=str(lead.organization_id),
+                )
+                triggered += 1
+
         return {
             "hours_back": hours,
             "cutoff_utc": cutoff.isoformat(),
             "total_leads": total,
-            "null_welcome_timestamp": null_welcome,
+            "null_welcome_timestamp": len(null_leads),
             "by_status": [{"status": r[0], "count": r[1]} for r in by_status],
+            "triggered": triggered,
         }
     finally:
         db.close()
