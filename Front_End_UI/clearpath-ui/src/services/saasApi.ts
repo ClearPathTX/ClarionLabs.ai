@@ -23,6 +23,10 @@ export interface SaaSUser {
   role?: 'owner' | 'admin' | 'member' | 'viewer'
   is_email_verified?: boolean
   timezone?: string
+  /** Server-persisted UI theme preference. ``null`` (or absent) means the
+   *  user has not picked one and the client should fall back to localStorage
+   *  / its default. */
+  theme?: 'light' | 'dark' | null
   deletion_status?: 'pending' | 'cancelled' | 'completed' | 'anonymized' | null
   deletion_scheduled_for?: string | null
   subscription_tier: 'free' | 'standard' | 'internal'
@@ -496,6 +500,29 @@ class SaaSApiService {
 
     if (!response.ok) {
       throw new Error('Failed to fetch profile')
+    }
+
+    const user = await response.json()
+    this.setUser(user)
+    return user
+  }
+
+  /**
+   * Partial-update current SaaS user profile.
+   *
+   * Currently supports ``theme`` (light/dark/null). Pass ``null`` to clear
+   * the server-side preference back to "not set" (client falls back to
+   * localStorage / its default).
+   */
+  async updateProfile(updates: { theme?: 'light' | 'dark' | null }): Promise<SaaSUser> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/profile`, {
+      method: 'PATCH',
+      body: JSON.stringify(updates),
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to update profile' }))
+      throw new Error(error.detail || 'Failed to update profile')
     }
 
     const user = await response.json()

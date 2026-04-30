@@ -35,10 +35,7 @@ import {
   Cell
 } from 'recharts'
 import { Button } from '../components/ui/Button'
-import { ProfileButton } from '../components/ProfileButton'
-import { BackButton } from '../components/navigation/BackButton'
-import { HomeLogo } from '../components/navigation/HomeLogo'
-import { ModuleHeader } from '../components/navigation/ModuleHeader'
+import { GlobalNav } from '../components/navigation/GlobalNav'
 import { formatCurrency, formatNumber } from '../lib/utils'
 import { metaAdsApi } from '../services/metaAdsApi'
 import type {
@@ -125,9 +122,6 @@ const COLORS = ['#06b6d4', '#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#10b981'
 export const MetaDashboard = ({
   apiService = metaAdsApi,
   title = 'Meta Ads Dashboard',
-  subtitle = 'Facebook & Instagram Performance',
-  showHomeNav = true,
-  headerRight,
   hiddenSections = [],
   extraTabs = [],
   renderExtraTab
@@ -353,20 +347,11 @@ export const MetaDashboard = ({
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900">
-      {/* Header */}
-      <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-50 relative shadow-lg shadow-cyan-500/5">
-        <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/30 to-transparent"></div>
+      <GlobalNav module={{ title }} />
 
+      {/* Sub-header — Tabs + Filters */}
+      <div className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 relative shadow-lg shadow-cyan-500/5">
         <div className="max-w-7xl mx-auto">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-3 min-w-0">
-              <BackButton />
-              {showHomeNav && <HomeLogo />}
-              <ModuleHeader title={title} subtitle={subtitle} />
-            </div>
-            {headerRight || <ProfileButton />}
-          </div>
-
           {/* Tabs */}
           <div className="flex gap-2 mb-4 bg-navy-800/50 p-1 rounded-2xl border border-cyan-500/20 w-fit">
             {tabs.map((tab) => (
@@ -588,7 +573,7 @@ export const MetaDashboard = ({
         </div>
 
         <div className="absolute bottom-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/20 to-transparent"></div>
-      </header>
+      </div>
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-6 py-6">

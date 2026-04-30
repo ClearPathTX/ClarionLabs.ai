@@ -17,10 +17,7 @@ import {
   Copy,
   Check,
 } from 'lucide-react'
-import { ProfileButton } from '../components/ProfileButton'
-import { BackButton } from '../components/navigation/BackButton'
-import { HomeLogo } from '../components/navigation/HomeLogo'
-import { ModuleHeader } from '../components/navigation/ModuleHeader'
+import { GlobalNav } from '../components/navigation/GlobalNav'
 import { API_BASE_URL } from '../config'
 import { authApi } from '../services/authApi'
 
@@ -368,16 +365,9 @@ export const MessengerInbox = () => {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950">
-      {/* Header */}
-      <header className="sticky top-0 z-50 bg-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20">
-        <div className="max-w-[1800px] mx-auto px-6 py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3 min-w-0">
-              <BackButton />
-              <HomeLogo size="sm" />
-              <ModuleHeader title="Messenger Inbox" subtitle="Facebook Messenger" size="sm" />
-            </div>
-
+      <GlobalNav
+        actions={
+          <>
             {/* Stats Bar */}
             {stats && (
               <div className="flex items-center gap-6">
@@ -395,20 +385,16 @@ export const MessengerInbox = () => {
                 </div>
               </div>
             )}
-
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => { setSkip(0); setHasMore(true); loadConversations(false); loadStats(); }}
-                className="p-2 rounded-xl bg-navy-800/50 hover:bg-navy-700/50 border border-cyan-500/20 hover:border-cyan-500/40 transition-all"
-                title="Refresh"
-              >
-                <RefreshCw className="w-5 h-5 text-cyan-400" />
-              </button>
-              <ProfileButton />
-            </div>
-          </div>
-        </div>
-      </header>
+            <button
+              onClick={() => { setSkip(0); setHasMore(true); loadConversations(false); loadStats(); }}
+              className="p-2 rounded-xl bg-navy-800/50 hover:bg-navy-700/50 border border-cyan-500/20 hover:border-cyan-500/40 transition-all"
+              title="Refresh"
+            >
+              <RefreshCw className="w-5 h-5 text-cyan-400" />
+            </button>
+          </>
+        }
+      />
 
       {/* Main Content */}
       <main className="max-w-[1800px] mx-auto px-6 py-6">

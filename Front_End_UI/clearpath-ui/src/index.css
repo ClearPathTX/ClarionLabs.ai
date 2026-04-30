@@ -1,4 +1,17 @@
 @import "tailwindcss";
+
+/* ──────────────────────────────────────────────────────────────
+ * Clarion design system — token + animation primitives.
+ * Imports must precede @plugin/@theme per CSS spec.
+ * ────────────────────────────────────────────────────────────── */
+@import "./styles/clarion-tokens.css";
+@import "./styles/clarion-anim.css";
+@import "./styles/auth.css";
+@import "./styles/mission-control.css";
+@import "./styles/synth-report.css";
+@import "./styles/clarion-widget.css";
+@import "./styles/clarion-profile.css";
+
 @plugin "@tailwindcss/typography";
 @plugin "daisyui" {
   themes: light --default, dark, cupcake, corporate, retro, cyberpunk,
@@ -64,6 +77,41 @@
   /* Border radius */
   --radius-brand: 12px;
   --radius-brand-lg: 20px;
+
+  /* ─── Clarion design-system tokens (additive — old palette stays) ─── */
+  /* Surfaces */
+  --color-clarion-canvas:   #0a1628;
+  --color-clarion-surface:  #111f33;
+  --color-clarion-surface2: #18293f;
+  --color-clarion-surface3: #1f3250;
+
+  /* Ink */
+  --color-clarion-ink:      #ffffff;
+  --color-clarion-ink-soft: rgba(240, 246, 255, 0.68);
+  --color-clarion-ink-mute: rgba(240, 246, 255, 0.38);
+
+  /* Accent — Teal (action) */
+  --color-clarion-teal:      #00c3b4;
+  --color-clarion-teal-ink:  #00302c;
+  --color-clarion-teal-soft: rgba(0, 195, 180, 0.14);
+  --color-clarion-teal-line: rgba(0, 195, 180, 0.30);
+
+  /* Accent — Rose (signal / brand mark) */
+  --color-clarion-rose:      #ff4789;
+  --color-clarion-rose-ink:  #4a0f26;
+  --color-clarion-rose-soft: rgba(255, 71, 137, 0.14);
+  --color-clarion-rose-line: rgba(255, 71, 137, 0.34);
+
+  /* Lines */
+  --color-clarion-hairline: rgba(255, 255, 255, 0.08);
+  --color-clarion-divider:  rgba(255, 255, 255, 0.14);
+
+  /* Clarion radii */
+  --radius-r-sm:   6px;
+  --radius-r-md:   10px;
+  --radius-r-lg:   12px;
+  --radius-r-card: 20px;
+  --radius-r-pill: 999px;
 
   /* Font families */
   --font-family-sans: Inter, system-ui, sans-serif;

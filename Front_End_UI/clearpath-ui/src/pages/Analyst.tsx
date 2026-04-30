@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Send, Trash2, AlertCircle, Copy, RefreshCw, Download, PanelLeft, PanelLeftClose, TrendingUp, Award, StopCircle, Paperclip, X, Check, Share2, Calendar, Building, BarChart3, Users, Phone, Key, AlertTriangle } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -7,10 +7,7 @@ import axios from 'axios'
 import { Button } from '../components/ui/Button'
 import { Badge } from '../components/ui/Badge'
 import { ChatHistorySidebar } from '../components/ChatHistorySidebar'
-import { ProfileButton } from '../components/ProfileButton'
-import { BackButton } from '../components/navigation/BackButton'
-import { HomeLogo } from '../components/navigation/HomeLogo'
-import { ModuleHeader } from '../components/navigation/ModuleHeader'
+import { GlobalNav } from '../components/navigation/GlobalNav'
 import { ChatRecommendationCard } from '../components/ChatRecommendationCard'
 import { ShareConversationModal } from '../components/messaging/ShareConversationModal'
 import { llmApi } from '../services/llmApi'
@@ -456,6 +453,7 @@ const extractDataFromText = (text: string): any => {
 
 export const Analyst = () => {
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
 
   // Check if user is media_generator (Meta-only access)
   const isMediaGenerator = authApi.isMediaGenerator()
@@ -479,6 +477,13 @@ export const Analyst = () => {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const lastMessageRef = useRef<HTMLDivElement>(null)
   const lastMessageCountRef = useRef(0)
+  // Holds context ids from the URL (?context_brief_id=, ?context_takeaway_id=)
+  // for the *first* send only — once attached to the initial chat call we
+  // clear it so subsequent messages in the same conversation don't keep
+  // re-injecting the grounding artifact.
+  const pendingGroundingRef = useRef<{ briefId?: number; takeawayId?: number } | null>(null)
+  // Guard so the auto-submit effect fires exactly once per page mount.
+  const didAutoSubmitRef = useRef(false)
 
   useEffect(() => {
     if (messages.length > lastMessageCountRef.current) {
@@ -498,6 +503,43 @@ export const Analyst = () => {
       loadConversation(parseInt(savedConvId))
     }
   }, [])
+
+  // ── Auto-seed from URL (?q=, ?context_brief_id=, ?context_takeaway_id=) ──
+  // Surfaces like the dashboard signal preview, Pulse cards, starter chips,
+  // and ribbon chips all build a URL of the form
+  //     /analyst?q=<encoded-question>[&context_brief_id=N][&context_takeaway_id=N]
+  // when the user clicks them. Until this effect existed, the param was
+  // silently dropped and the analyst landed on the welcome screen — making
+  // every "Ask Clarion" click feel broken. We now read the params on mount,
+  // capture the optional grounding ids into a ref, clear the URL (so a
+  // refresh doesn't re-fire), and submit the question through the same
+  // handleSend pipeline the textarea Submit button uses.
+  useEffect(() => {
+    if (didAutoSubmitRef.current) return
+    const q = (searchParams.get('q') || '').trim()
+    if (!q) return
+    didAutoSubmitRef.current = true
+
+    const briefIdRaw = searchParams.get('context_brief_id')
+    const takeawayIdRaw = searchParams.get('context_takeaway_id')
+    const briefId = briefIdRaw ? parseInt(briefIdRaw, 10) : NaN
+    const takeawayId = takeawayIdRaw ? parseInt(takeawayIdRaw, 10) : NaN
+    pendingGroundingRef.current = {
+      briefId: Number.isFinite(briefId) ? briefId : undefined,
+      takeawayId: Number.isFinite(takeawayId) ? takeawayId : undefined,
+    }
+
+    // Clear the URL params so a refresh doesn't re-submit the same question
+    // (replace, not push, to keep the back button useful).
+    setSearchParams({}, { replace: true })
+
+    // Send through the standard pipeline. Slight defer lets state settle
+    // (loadConversation effect, welcome message render) before the user
+    // message arrives.
+    setTimeout(() => {
+      handleSend(q)
+    }, 50)
+  }, [searchParams, setSearchParams])
 
   const saveConversationToDb = async (newMessages: Message[]) => {
     try {
@@ -781,11 +823,21 @@ export const Analyst = () => {
           timestamp: new Date(),
         }])
 
+        // First-message-only: attach any grounding ids captured from the
+        // URL (?context_brief_id=, ?context_takeaway_id=) so the backend
+        // injects the original Clarion artifact into the system prompt.
+        // Cleared after consumption so subsequent sends in the same
+        // conversation don't keep re-attaching it.
+        const grounding = pendingGroundingRef.current
+        pendingGroundingRef.current = null
+
         await analystApi.streamChat(
           {
             message: pendingQuery || messageText,
             conversation_history: conversationHistory,
             conversation_id: currentConversationId || undefined,
+            context_brief_id: grounding?.briefId,
+            context_takeaway_id: grounding?.takeawayId,
           },
           {
             onToolCall: (toolName, status, parallel) => {
@@ -1279,23 +1331,13 @@ export const Analyst = () => {
 
   return (
     <div className="h-screen flex flex-col hexagon-bg">
-      {/* Header */}
-      <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 flex-shrink-0 relative shadow-lg shadow-cyan-500/5">
-        {/* Subtle top glow line */}
-        <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/30 to-transparent"></div>
-
-        <div className="max-w-full flex items-center justify-between">
-          <div className="flex items-center gap-3 min-w-0">
-            <BackButton />
-            <HomeLogo size="sm" />
-            <ModuleHeader title="Clarion" size="sm" />
+      <GlobalNav
+        module={{ title: 'Clarion' }}
+        actions={
+          <>
             {isSaving && (
               <span className="text-xs text-gray-500 animate-pulse">Saving...</span>
             )}
-          </div>
-
-          <div className="flex items-center gap-2">
-            {/* Hide Recommendations and Outcomes for media_generator users */}
             {!isMediaGenerator && (
               <>
                 <Button
@@ -1347,13 +1389,9 @@ export const Analyst = () => {
               <Trash2 className="w-4 h-4 mr-2" />
               Clear Chat
             </Button>
-            <ProfileButton />
-          </div>
-        </div>
-
-        {/* Bottom subtle glow line */}
-        <div className="absolute bottom-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/20 to-transparent"></div>
-      </header>
+          </>
+        }
+      />
 
       <div className="flex-1 flex overflow-hidden">
         {/* Chat History Sidebar */}

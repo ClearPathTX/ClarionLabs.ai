@@ -4,10 +4,7 @@ import { Download, ChevronRight, Calendar, Database as DatabaseIcon, AlertCircle
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
-import { ProfileButton } from '../components/ProfileButton'
-import { BackButton } from '../components/navigation/BackButton'
-import { HomeLogo } from '../components/navigation/HomeLogo'
-import { ModuleHeader } from '../components/navigation/ModuleHeader'
+import { GlobalNav } from '../components/navigation/GlobalNav'
 import { databaseApi } from '../services/databaseApi'
 import { authApi } from '../services/authApi'
 import type { TableInfo, TableDataResponse } from '../services/databaseApi'
@@ -233,24 +230,7 @@ export const Database = () => {
 
       {/* Main Content */}
       <main className="flex-1 overflow-auto flex flex-col">
-        {/* Header */}
-        <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 flex-shrink-0 relative shadow-lg shadow-cyan-500/5">
-          <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/30 to-transparent"></div>
-
-          <div className="max-w-full flex items-center justify-between">
-            <div className="flex items-center gap-3 min-w-0">
-              <BackButton />
-              <HomeLogo />
-              <ModuleHeader
-                title="Database Explorer"
-                subtitle={`AWS RDS PostgreSQL \u00b7 ${selectedTable && tableData ? `${tableData.total_rows.toLocaleString()} rows` : 'Select a table'}`}
-              />
-            </div>
-            <ProfileButton />
-          </div>
-
-          <div className="absolute bottom-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/20 to-transparent"></div>
-        </header>
+        <GlobalNav module={{ title: 'Database Explorer' }} />
 
         <div className="flex-1 overflow-auto p-6">
           <div className="max-w-full">

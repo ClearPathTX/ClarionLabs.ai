@@ -38,6 +38,10 @@ export interface User {
   subscription_status?: string
   is_email_verified?: boolean
   timezone?: string
+  /** Server-persisted UI theme preference. ``null`` (or absent) means the
+   *  user has not picked one and the client should fall back to localStorage
+   *  / its default. */
+  theme?: 'light' | 'dark' | null
   deletion_status?: 'pending' | 'cancelled' | 'completed' | 'anonymized' | null
   deletion_scheduled_for?: string | null
 }
@@ -289,7 +293,7 @@ class AuthApiService {
    * SaaS-specific cached profile.
    */
   async updateProfile(
-    updates: { full_name?: string; timezone?: string },
+    updates: { full_name?: string; timezone?: string; theme?: 'light' | 'dark' | null },
     options?: { token?: string },
   ): Promise<User> {
     const token = options?.token ?? this.getToken()

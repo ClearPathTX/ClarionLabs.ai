@@ -1,199 +1,338 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowLeft, Cookie } from 'lucide-react'
+import { ArrowLeft } from 'lucide-react'
 import { CookieConsentBanner } from '../components/CookieConsentBanner'
+import { ClarionLockup } from '../components/brand/ClarionWordmark'
+import { COLOR, FONT, ROLE } from '../lib/clarion-tokens'
+
+const eyebrowStyle: React.CSSProperties = {
+  fontFamily: FONT.mono,
+  fontSize: 10.5,
+  fontWeight: 700,
+  letterSpacing: '0.22em',
+  textTransform: 'uppercase',
+  color: ROLE.eyebrow,
+}
+
+const sectionH2: React.CSSProperties = {
+  margin: '0 0 16px',
+  fontFamily: FONT.sans,
+  fontSize: 22,
+  fontWeight: 700,
+  letterSpacing: '-0.015em',
+  color: COLOR.ink,
+}
+
+const cardStyle: React.CSSProperties = {
+  background: COLOR.cardBg,
+  border: `1px solid ${COLOR.hairline}`,
+  borderRadius: 16,
+  padding: 22,
+}
+
+const tableLabelCell: React.CSSProperties = {
+  paddingTop: 8,
+  paddingBottom: 8,
+  paddingRight: 16,
+  color: COLOR.ink,
+  fontWeight: 500,
+}
+
+const tableBodyCell: React.CSSProperties = {
+  paddingTop: 8,
+  paddingBottom: 8,
+  paddingRight: 16,
+  color: COLOR.inkSoft,
+}
+
+interface CookieRow {
+  cookie: string
+  purpose: string
+  duration: string
+}
+
+interface CookieCategoryProps {
+  title: string
+  description: string
+  rows: CookieRow[]
+  alwaysOn?: boolean
+}
+
+function CookieCategory({ title, description, rows, alwaysOn }: CookieCategoryProps) {
+  return (
+    <div style={cardStyle}>
+      <div style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 12,
+        marginBottom: 12,
+      }}>
+        <div style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 10,
+        }}>
+          <span style={{
+            width: 7,
+            height: 7,
+            borderRadius: '50%',
+            background: ROLE.indicator,
+            boxShadow: `0 0 10px ${ROLE.indicator}`,
+            animation: 'auth-pulse 2.4s ease-in-out infinite',
+          }} />
+          <span style={eyebrowStyle}>{title}</span>
+        </div>
+        <span style={{
+          fontFamily: FONT.mono,
+          fontSize: 9.5,
+          fontWeight: 700,
+          letterSpacing: '0.20em',
+          textTransform: 'uppercase',
+          color: alwaysOn ? ROLE.indicator : COLOR.inkMute,
+          padding: '4px 10px',
+          borderRadius: 999,
+          background: alwaysOn ? 'var(--accent-soft)' : 'rgba(255,255,255,0.04)',
+          border: `1px solid ${alwaysOn ? 'var(--accent-line)' : COLOR.hairline}`,
+        }}>
+          {alwaysOn ? 'Always on' : 'Requires consent'}
+        </span>
+      </div>
+      <p style={{
+        margin: '0 0 14px',
+        color: COLOR.inkSoft,
+        fontSize: 14,
+        lineHeight: 1.55,
+      }}>
+        {description}
+      </p>
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{
+          width: '100%',
+          fontSize: 13,
+          borderCollapse: 'collapse',
+          fontFamily: FONT.sans,
+        }}>
+          <thead>
+            <tr style={{ borderBottom: `1px solid ${COLOR.hairline}` }}>
+              <th style={{
+                paddingBottom: 10,
+                textAlign: 'left',
+                fontFamily: FONT.mono,
+                fontSize: 9.5,
+                fontWeight: 700,
+                letterSpacing: '0.20em',
+                textTransform: 'uppercase',
+                color: COLOR.inkMute,
+              }}>Cookie</th>
+              <th style={{
+                paddingBottom: 10,
+                textAlign: 'left',
+                fontFamily: FONT.mono,
+                fontSize: 9.5,
+                fontWeight: 700,
+                letterSpacing: '0.20em',
+                textTransform: 'uppercase',
+                color: COLOR.inkMute,
+              }}>Purpose</th>
+              <th style={{
+                paddingBottom: 10,
+                textAlign: 'left',
+                fontFamily: FONT.mono,
+                fontSize: 9.5,
+                fontWeight: 700,
+                letterSpacing: '0.20em',
+                textTransform: 'uppercase',
+                color: COLOR.inkMute,
+              }}>Duration</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, idx) => (
+              <tr key={row.cookie} style={{
+                borderBottom: idx === rows.length - 1 ? 'none' : `1px solid ${COLOR.hairline}`,
+              }}>
+                <td style={tableLabelCell}>{row.cookie}</td>
+                <td style={tableBodyCell}>{row.purpose}</td>
+                <td style={tableBodyCell}>{row.duration}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
 
 export const CookiePolicy = () => {
   const navigate = useNavigate()
   const [showManageCookies, setShowManageCookies] = useState(false)
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950">
+    <div style={{
+      minHeight: '100vh',
+      background: COLOR.canvas,
+      color: COLOR.ink,
+      fontFamily: FONT.sans,
+    }}>
       {/* Header */}
-      <div className="border-b border-navy-700/30 bg-navy-900/50 backdrop-blur-sm">
-        <div className="max-w-4xl mx-auto px-6 py-4 flex items-center gap-4">
+      <div style={{
+        borderBottom: `1px solid ${COLOR.hairline}`,
+        background: 'rgba(13,28,52,0.4)',
+        backdropFilter: 'blur(14px)',
+        WebkitBackdropFilter: 'blur(14px)',
+      }}>
+        <div style={{
+          maxWidth: 1024,
+          margin: '0 auto',
+          padding: '18px 24px',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 18,
+        }}>
           <button
             onClick={() => navigate(-1)}
-            className="text-slate-400 hover:text-white transition-colors"
+            aria-label="Back"
+            style={{
+              background: 'transparent',
+              border: 'none',
+              color: COLOR.inkMute,
+              cursor: 'pointer',
+              padding: 6,
+              display: 'inline-flex',
+              transition: '160ms ease',
+            }}
+            onMouseEnter={(e) => { e.currentTarget.style.color = COLOR.ink }}
+            onMouseLeave={(e) => { e.currentTarget.style.color = COLOR.inkMute }}
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center">
-              <span className="text-white font-bold text-sm">C</span>
-            </div>
-            <span className="text-white font-semibold text-lg">ClarionLabs.ai</span>
-          </div>
+          <ClarionLockup markSize={28} wordSize={20} />
         </div>
       </div>
 
       {/* Content */}
-      <div className="max-w-4xl mx-auto px-6 py-12">
-        <div className="flex items-center gap-3 mb-2">
-          <Cookie className="w-7 h-7 text-cyan-400" />
-          <h1 className="text-3xl font-bold text-white">Cookie Policy</h1>
+      <div style={{
+        maxWidth: 1024,
+        margin: '0 auto',
+        padding: '56px 24px',
+      }}>
+        <div style={{ marginBottom: 32 }}>
+          <span style={eyebrowStyle}>Cookie policy</span>
+          <h1 style={{
+            margin: '10px 0 8px',
+            fontFamily: FONT.sans,
+            fontSize: 44,
+            fontWeight: 700,
+            letterSpacing: '-0.03em',
+            lineHeight: 1.05,
+            color: COLOR.ink,
+          }}>
+            How we use cookies.
+          </h1>
+          <p style={{
+            margin: 0,
+            color: COLOR.inkMute,
+            fontSize: 13,
+            fontFamily: FONT.mono,
+            fontWeight: 600,
+            letterSpacing: '0.16em',
+            textTransform: 'uppercase',
+          }}>
+            Effective · March 23, 2026
+          </p>
         </div>
-        <p className="text-slate-400 mb-10">Effective Date: March 23, 2026</p>
 
-        <div className="space-y-8 text-slate-300 leading-relaxed">
-          <p>
-            ClarionLabs.ai uses cookies and similar technologies on our platform. This Cookie Policy
-            explains what cookies are, how we use them, and how you can manage your preferences.
+        <div style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 32,
+          color: COLOR.inkSoft,
+          fontSize: 15,
+          lineHeight: 1.6,
+        }}>
+          <p style={{ margin: 0 }}>
+            ClarionLabs uses cookies and similar technologies on our platform. This policy explains
+            what cookies are, how we use them, and how you can manage your preferences.
           </p>
 
-          {/* Section 1: What Are Cookies */}
+          {/* Section 1 */}
           <section>
-            <h2 className="text-xl font-semibold text-white mb-4">What Are Cookies?</h2>
-            <p>
+            <h2 style={sectionH2}>What are cookies?</h2>
+            <p style={{ margin: 0 }}>
               Cookies are small text files stored on your device when you visit a website. They help
               the website remember your preferences and improve your browsing experience. Cookies may
-              be set by the website you are visiting ("first-party cookies") or by third parties
-              ("third-party cookies").
+              be set by the website you are visiting (&ldquo;first-party cookies&rdquo;) or by third
+              parties (&ldquo;third-party cookies&rdquo;).
             </p>
           </section>
 
-          {/* Section 2: Types of Cookies */}
+          {/* Section 2 */}
           <section>
-            <h2 className="text-xl font-semibold text-white mb-4">Types of Cookies We Use</h2>
-
-            <div className="space-y-6">
-              {/* Necessary */}
-              <div className="bg-navy-800/30 rounded-lg border border-navy-700/30 p-5">
-                <div className="flex items-center gap-2 mb-3">
-                  <div className="w-2 h-2 rounded-full bg-green-400"></div>
-                  <h3 className="text-lg font-medium text-cyan-400">1. Strictly Necessary</h3>
-                  <span className="ml-auto text-xs bg-cyan-500/10 text-cyan-400 px-2 py-0.5 rounded-full font-medium">
-                    Always Active
-                  </span>
-                </div>
-                <p className="text-sm mb-3">
-                  Essential for the platform to function. These cannot be disabled.
-                </p>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="text-left text-slate-500 border-b border-navy-700/30">
-                        <th className="pb-2 font-medium">Cookie</th>
-                        <th className="pb-2 font-medium">Purpose</th>
-                        <th className="pb-2 font-medium">Duration</th>
-                      </tr>
-                    </thead>
-                    <tbody className="text-slate-400">
-                      <tr className="border-b border-navy-700/20">
-                        <td className="py-2 pr-4 text-slate-300">Auth token</td>
-                        <td className="py-2 pr-4">Maintains your login session</td>
-                        <td className="py-2">7 days</td>
-                      </tr>
-                      <tr className="border-b border-navy-700/20">
-                        <td className="py-2 pr-4 text-slate-300">CLEARPATH_STICKY</td>
-                        <td className="py-2 pr-4">Server session consistency</td>
-                        <td className="py-2">Session</td>
-                      </tr>
-                      <tr>
-                        <td className="py-2 pr-4 text-slate-300">Cookie consent</td>
-                        <td className="py-2 pr-4">Stores your cookie preferences</td>
-                        <td className="py-2">1 year</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              {/* Analytics */}
-              <div className="bg-navy-800/30 rounded-lg border border-navy-700/30 p-5">
-                <div className="flex items-center gap-2 mb-3">
-                  <div className="w-2 h-2 rounded-full bg-blue-400"></div>
-                  <h3 className="text-lg font-medium text-cyan-400">2. Analytics</h3>
-                  <span className="ml-auto text-xs bg-navy-700/50 text-slate-400 px-2 py-0.5 rounded-full font-medium">
-                    Requires Consent
-                  </span>
-                </div>
-                <p className="text-sm mb-3">
-                  Help us understand how visitors interact with our platform.
-                </p>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="text-left text-slate-500 border-b border-navy-700/30">
-                        <th className="pb-2 font-medium">Cookie</th>
-                        <th className="pb-2 font-medium">Purpose</th>
-                        <th className="pb-2 font-medium">Duration</th>
-                      </tr>
-                    </thead>
-                    <tbody className="text-slate-400">
-                      <tr className="border-b border-navy-700/20">
-                        <td className="py-2 pr-4 text-slate-300">Usage analytics</td>
-                        <td className="py-2 pr-4">Page views, feature adoption, performance</td>
-                        <td className="py-2">30 days</td>
-                      </tr>
-                      <tr>
-                        <td className="py-2 pr-4 text-slate-300">Error tracking</td>
-                        <td className="py-2 pr-4">Error reports via Sentry</td>
-                        <td className="py-2">Session</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              {/* Marketing */}
-              <div className="bg-navy-800/30 rounded-lg border border-navy-700/30 p-5">
-                <div className="flex items-center gap-2 mb-3">
-                  <div className="w-2 h-2 rounded-full bg-purple-400"></div>
-                  <h3 className="text-lg font-medium text-cyan-400">3. Marketing</h3>
-                  <span className="ml-auto text-xs bg-navy-700/50 text-slate-400 px-2 py-0.5 rounded-full font-medium">
-                    Requires Consent
-                  </span>
-                </div>
-                <p className="text-sm mb-3">
-                  Used to deliver relevant advertising and measure campaign effectiveness.
-                </p>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="text-left text-slate-500 border-b border-navy-700/30">
-                        <th className="pb-2 font-medium">Cookie</th>
-                        <th className="pb-2 font-medium">Purpose</th>
-                        <th className="pb-2 font-medium">Duration</th>
-                      </tr>
-                    </thead>
-                    <tbody className="text-slate-400">
-                      <tr className="border-b border-navy-700/20">
-                        <td className="py-2 pr-4 text-slate-300">Meta Pixel</td>
-                        <td className="py-2 pr-4">Meta ad conversion tracking</td>
-                        <td className="py-2">90 days</td>
-                      </tr>
-                      <tr>
-                        <td className="py-2 pr-4 text-slate-300">Google Ads</td>
-                        <td className="py-2 pr-4">Google ad conversion tracking</td>
-                        <td className="py-2">90 days</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </div>
+            <h2 style={sectionH2}>Types of cookies we use</h2>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+              <CookieCategory
+                title="Strictly necessary"
+                description="Essential for the platform to function. These cannot be disabled."
+                alwaysOn
+                rows={[
+                  { cookie: 'Auth token', purpose: 'Maintains your login session', duration: '7 days' },
+                  { cookie: 'CLEARPATH_STICKY', purpose: 'Server session consistency', duration: 'Session' },
+                  { cookie: 'Cookie consent', purpose: 'Stores your cookie preferences', duration: '1 year' },
+                ]}
+              />
+              <CookieCategory
+                title="Analytics"
+                description="Help us understand how visitors interact with our platform."
+                rows={[
+                  { cookie: 'Usage analytics', purpose: 'Page views, feature adoption, performance', duration: '30 days' },
+                  { cookie: 'Error tracking', purpose: 'Error reports via Sentry', duration: 'Session' },
+                ]}
+              />
+              <CookieCategory
+                title="Marketing"
+                description="Used to deliver relevant advertising and measure campaign effectiveness."
+                rows={[
+                  { cookie: 'Meta Pixel', purpose: 'Meta ad conversion tracking', duration: '90 days' },
+                  { cookie: 'Google Ads', purpose: 'Google ad conversion tracking', duration: '90 days' },
+                ]}
+              />
             </div>
           </section>
 
-          {/* Section 3: Managing Preferences */}
+          {/* Section 3 */}
           <section>
-            <h2 className="text-xl font-semibold text-white mb-4">Managing Your Preferences</h2>
-            <p className="mb-4">
-              You can change your cookie preferences at any time by clicking the button below
-              or the "Manage Cookies" link in the footer of any page.
+            <h2 style={sectionH2}>Managing your preferences</h2>
+            <p style={{ margin: '0 0 16px' }}>
+              You can change your cookie preferences at any time by clicking the button below or
+              the &ldquo;Manage cookies&rdquo; link in the footer of any page.
             </p>
             <button
               onClick={() => setShowManageCookies(true)}
-              className="px-5 py-2.5 bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-medium rounded-lg transition-colors"
+              style={{
+                background: ROLE.primaryCta,
+                color: COLOR.inkOnTeal,
+                border: 'none',
+                borderRadius: 10,
+                padding: '12px 18px',
+                fontFamily: FONT.sans,
+                fontSize: 14,
+                fontWeight: 600,
+                letterSpacing: '-0.005em',
+                cursor: 'pointer',
+                transition: '160ms ease',
+              }}
+              onMouseEnter={(e) => { e.currentTarget.style.filter = 'brightness(1.08)' }}
+              onMouseLeave={(e) => { e.currentTarget.style.filter = 'none' }}
             >
-              Manage Cookie Preferences
+              Manage cookie preferences
             </button>
           </section>
 
-          {/* Section 4: Third-Party */}
+          {/* Section 4 */}
           <section>
-            <h2 className="text-xl font-semibold text-white mb-4">Third-Party Cookies</h2>
-            <p>
+            <h2 style={sectionH2}>Third-party cookies</h2>
+            <p style={{ margin: 0 }}>
               We use services from third-party providers that may set cookies on your device,
               including Sentry (error tracking), Meta/Facebook (advertising measurement), and
               Google (advertising measurement). These providers have their own privacy and cookie
@@ -201,37 +340,55 @@ export const CookiePolicy = () => {
             </p>
           </section>
 
-          {/* Section 5: GDPR/CCPA */}
+          {/* Section 5 */}
           <section>
-            <h2 className="text-xl font-semibold text-white mb-4">GDPR & CCPA Compliance</h2>
-            <p className="mb-3">
-              <span className="text-cyan-400 font-medium">For EU/EEA residents (GDPR):</span> We
-              obtain explicit consent before setting analytics or marketing cookies. You have the
-              right to withdraw consent at any time.
+            <h2 style={sectionH2}>GDPR &amp; CCPA compliance</h2>
+            <p style={{ margin: '0 0 12px' }}>
+              <span style={{ color: ROLE.eyebrow, fontWeight: 600 }}>EU/EEA residents (GDPR):</span>{' '}
+              We obtain explicit consent before setting analytics or marketing cookies. You have
+              the right to withdraw consent at any time.
             </p>
-            <p>
-              <span className="text-cyan-400 font-medium">For California residents (CCPA):</span> You
-              have the right to know what personal information is collected via cookies and to opt out
-              of the sale of personal information. We do not sell personal information collected
-              through cookies.
+            <p style={{ margin: 0 }}>
+              <span style={{ color: ROLE.eyebrow, fontWeight: 600 }}>California residents (CCPA):</span>{' '}
+              You have the right to know what personal information is collected via cookies and to
+              opt out of the sale of personal information. We do not sell personal information
+              collected through cookies.
             </p>
           </section>
 
-          {/* Section 6: Contact */}
+          {/* Section 6 */}
           <section>
-            <h2 className="text-xl font-semibold text-white mb-4">Contact Us</h2>
-            <p>
+            <h2 style={sectionH2}>Contact us</h2>
+            <p style={{ margin: 0 }}>
               If you have questions about this Cookie Policy, contact us at{' '}
-              <a href="mailto:privacy@clarionlabs.ai" className="text-cyan-400 hover:text-cyan-300 underline underline-offset-2">
+              <a
+                href="mailto:privacy@clarionlabs.ai"
+                style={{
+                  color: ROLE.link,
+                  textDecoration: 'none',
+                  fontWeight: 600,
+                }}
+              >
                 privacy@clarionlabs.ai
-              </a>
+              </a>.
             </p>
           </section>
         </div>
 
         {/* Footer */}
-        <div className="mt-16 pt-8 border-t border-navy-700/30 text-center text-slate-500 text-sm">
-          <p>&copy; {new Date().getFullYear()} ClearPath Treatment Solutions. All rights reserved.</p>
+        <div style={{
+          marginTop: 56,
+          paddingTop: 24,
+          borderTop: `1px solid ${COLOR.hairline}`,
+          textAlign: 'center',
+          color: COLOR.inkMute,
+          fontSize: 12,
+          fontFamily: FONT.mono,
+          fontWeight: 600,
+          letterSpacing: '0.16em',
+          textTransform: 'uppercase',
+        }}>
+          &copy; {new Date().getFullYear()} ClearPath Treatment Solutions
         </div>
       </div>
 

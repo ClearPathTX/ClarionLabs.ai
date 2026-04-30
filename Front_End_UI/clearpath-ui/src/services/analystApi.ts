@@ -18,6 +18,16 @@ export interface AnalystChatRequest {
   conversation_history?: Array<{ role: string; content: string }>
   conversation_id?: number
   module_context?: ModuleContext
+  /** Row id of a clarion_briefs record. Set when the user reached the
+   *  analyst by clicking on a daily brief — backend prepends the brief
+   *  body to the system prompt so Clarion expands on it instead of
+   *  re-deriving. */
+  context_brief_id?: number
+  /** Row id of a synth_report_takeaways record. Set when the user
+   *  reached the analyst by clicking on an insight or recommended
+   *  action — backend prepends the takeaway content to the system
+   *  prompt for the same grounding reason. */
+  context_takeaway_id?: number
 }
 
 export interface AnalystDataSummary {

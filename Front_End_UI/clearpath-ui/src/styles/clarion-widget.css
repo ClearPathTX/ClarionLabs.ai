@@ -1,0 +1,671 @@
+/* ============================================================
+ * ClarionLabs · Analyst Widget (slide-out)
+ * ------------------------------------------------------------
+ * Right-edge launcher pill + 460px slide-out drawer. All colors
+ * route through design-system CSS variables (defined in
+ * clarion-tokens.css), so the widget tracks light/dark mode
+ * automatically.
+ *
+ * The launcher is intentionally small (32×96, vs the previous
+ * 56×128) and flush to the viewport edge with only a few px
+ * sticking out — it's discoverable but doesn't crowd page UI.
+ * Hovering nudges it left and lights up the rose accent dot.
+ * ============================================================ */
+
+.clarion-widget {
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+}
+
+/* ─── Launcher pill ─────────────────────────────────────────
+ * The launcher INVERSES the surface so it pops as a distinct
+ * utility chip against the page chrome — dark navy on light
+ * mode, soft white on dark mode. Both states use the rose
+ * accent dot for the AI-signal cue.
+ * ─────────────────────────────────────────────────────────── */
+.clarion-launcher {
+  position: absolute;
+  top: 50%;
+  left: -32px;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 96px;
+  padding: 0;
+  border: 1px solid var(--ink);
+  border-right: none;
+  border-radius: 10px 0 0 10px;
+  background: var(--ink);
+  color: var(--canvas);
+  cursor: pointer;
+  box-shadow: -8px 0 24px rgba(12, 26, 42, 0.18);
+  transition: left 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+              box-shadow 180ms ease,
+              opacity 180ms ease,
+              filter 180ms ease;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+.clarion-launcher:hover {
+  left: -36px;
+  filter: brightness(1.15);
+  box-shadow: -12px 0 28px rgba(12, 26, 42, 0.26);
+}
+.clarion-launcher--hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.clarion-launcher__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-2);
+  box-shadow: 0 0 8px var(--accent-2);
+  animation: clarion-pulse 2.4s ease-in-out infinite;
+}
+.clarion-launcher__label {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--canvas);
+  opacity: 0.72;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  user-select: none;
+  transition: opacity 180ms ease;
+}
+.clarion-launcher:hover .clarion-launcher__label {
+  opacity: 1;
+}
+
+@keyframes clarion-pulse {
+  0%, 100% { opacity: 1;   transform: scale(1); }
+  50%      { opacity: 0.5; transform: scale(0.85); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .clarion-launcher__dot { animation: none; }
+}
+
+/* ─── Drawer panel ────────────────────────────────────────── */
+.clarion-panel {
+  width: 460px;
+  height: 100%;
+  background: var(--surface);
+  border-left: 1px solid var(--hairline);
+  box-shadow: -24px 0 72px rgba(12, 26, 42, 0.18);
+  display: flex;
+  flex-direction: column;
+  color: var(--ink);
+}
+
+/* Header */
+.clarion-panel__header {
+  flex-shrink: 0;
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--hairline);
+  background: linear-gradient(135deg, var(--accent-soft) 0%, transparent 65%, var(--accent-2-soft) 100%);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.clarion-panel__heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.clarion-panel__title-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.clarion-panel__eyebrow {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.clarion-panel__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.clarion-panel__module-pill {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+.clarion-panel__actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.clarion-icon-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--ink-mute);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 140ms ease, color 140ms ease;
+}
+.clarion-icon-btn:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+/* Body / messages */
+.clarion-panel__body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 200px;
+  background: var(--canvas);
+}
+
+/* Empty state */
+.clarion-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 24px 8px;
+  gap: 6px;
+}
+.clarion-empty__mark {
+  margin-bottom: 4px;
+  opacity: 0.85;
+}
+.clarion-empty__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: -0.005em;
+}
+.clarion-empty__sub {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-soft);
+  line-height: 1.5;
+  max-width: 320px;
+}
+.clarion-suggested {
+  margin-top: 18px;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+}
+.clarion-suggested__label {
+  margin: 0 0 2px;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.clarion-suggested__btn {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  font-size: 12.5px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;
+  font-family: inherit;
+}
+.clarion-suggested__btn:hover {
+  border-color: var(--accent-line);
+  background: var(--surface-2);
+  transform: translateY(-1px);
+}
+
+/* Message rows */
+.clarion-msg-row {
+  display: flex;
+  width: 100%;
+}
+.clarion-msg-row--user { justify-content: flex-end; }
+.clarion-msg-row--assistant { justify-content: flex-start; }
+
+.clarion-msg {
+  max-width: 86%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.clarion-msg--user {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-bottom-right-radius: 4px;
+}
+.clarion-msg--assistant {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--hairline);
+  border-bottom-left-radius: 4px;
+}
+.clarion-msg--error {
+  background: var(--accent-2-soft);
+  color: var(--ink);
+  border: 1px solid var(--accent-2-line);
+}
+.clarion-msg__plain {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.clarion-msg__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent);
+  font-weight: 500;
+}
+
+/* Markdown rendering inside messages */
+.clarion-msg__md {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+.clarion-msg__md > *:first-child { margin-top: 0; }
+.clarion-msg__md > *:last-child  { margin-bottom: 0; }
+.clarion-msg__md h1, .clarion-msg__md h2, .clarion-msg__md h3 {
+  font-weight: 700;
+  color: var(--ink);
+  margin: 10px 0 6px;
+  letter-spacing: -0.01em;
+}
+.clarion-msg__md h1 { font-size: 14px; }
+.clarion-msg__md h2 { font-size: 13px; }
+.clarion-msg__md h3 { font-size: 12.5px; }
+.clarion-msg__md p { margin: 6px 0; color: var(--ink); }
+.clarion-msg__md strong { color: var(--ink); font-weight: 700; }
+.clarion-msg__md ul, .clarion-msg__md ol { margin: 6px 0; padding-left: 20px; }
+.clarion-msg__md li { margin: 2px 0; }
+.clarion-msg__md a { color: var(--accent); text-decoration: none; }
+.clarion-msg__md a:hover { text-decoration: underline; }
+.clarion-msg__md code {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 11px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.clarion-msg__md pre {
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  padding: 10px;
+  overflow-x: auto;
+  margin: 8px 0;
+}
+.clarion-msg__md pre code {
+  background: transparent;
+  color: var(--ink);
+  padding: 0;
+}
+.clarion-msg__md blockquote {
+  border-left: 2px solid var(--accent-line);
+  padding-left: 10px;
+  color: var(--ink-soft);
+  font-style: italic;
+  margin: 8px 0;
+}
+.clarion-msg__md table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 8px 0;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  overflow: hidden;
+  font-size: 11.5px;
+}
+.clarion-msg__md th {
+  background: var(--surface-2);
+  color: var(--ink);
+  text-align: left;
+  font-weight: 700;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--hairline);
+}
+.clarion-msg__md td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--hairline);
+  color: var(--ink);
+}
+.clarion-msg__md tr:last-child td { border-bottom: none; }
+.clarion-msg__md hr {
+  border: none;
+  border-top: 1px solid var(--hairline);
+  margin: 10px 0;
+}
+
+/* Footer / input */
+.clarion-panel__footer {
+  flex-shrink: 0;
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--hairline);
+  background: var(--surface);
+}
+.clarion-input-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.clarion-input {
+  flex: 1;
+  resize: none;
+  min-height: 38px;
+  max-height: 88px;
+  padding: 9px 12px;
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 12.5px;
+  color: var(--ink);
+  outline: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.clarion-input::placeholder { color: var(--ink-mute); }
+.clarion-input:focus {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.clarion-input:disabled { opacity: 0.6; }
+
+.clarion-send {
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  border: none;
+  background: var(--accent);
+  color: var(--accent-ink);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: filter 140ms ease, background 140ms ease;
+}
+.clarion-send:hover { filter: brightness(1.08); }
+.clarion-send:disabled {
+  background: var(--surface-2);
+  color: var(--ink-mute);
+  cursor: not-allowed;
+  filter: none;
+}
+.clarion-send--stop {
+  background: var(--accent-2-soft);
+  color: var(--accent-2);
+}
+.clarion-send--stop:hover {
+  background: var(--accent-2);
+  color: var(--accent-2-ink);
+  filter: none;
+}
+
+.clarion-footnote {
+  margin: 8px 0 0;
+  font-size: 10.5px;
+  color: var(--ink-mute);
+  text-align: center;
+  user-select: none;
+}
+.clarion-footnote kbd {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 9.5px;
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  padding: 1px 5px;
+  color: var(--ink-soft);
+}
+
+/* ─── Help widget (floating button + popover) ────────────── */
+.clarion-help-button {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  z-index: 50;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 12px 36px rgba(12, 26, 42, 0.16);
+  transition: transform 140ms ease, box-shadow 140ms ease, background 140ms ease;
+}
+.clarion-help-button:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 16px 44px rgba(12, 26, 42, 0.20);
+  background: var(--surface-2);
+}
+.clarion-help-button[data-open="true"] {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+
+.clarion-help-panel {
+  position: fixed;
+  bottom: 80px;
+  right: 24px;
+  z-index: 50;
+  width: 320px;
+  max-height: 480px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  box-shadow: 0 24px 72px rgba(12, 26, 42, 0.22);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  animation: clarion-help-rise 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  color: var(--ink);
+}
+@keyframes clarion-help-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .clarion-help-panel { animation: none; }
+}
+
+.clarion-help-panel__header {
+  flex-shrink: 0;
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--hairline);
+  background: linear-gradient(135deg, var(--accent-soft) 0%, transparent 70%);
+}
+.clarion-help-panel__eyebrow {
+  display: block;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin-bottom: 4px;
+}
+.clarion-help-panel__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.clarion-help-panel__sub {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.clarion-help-search {
+  flex-shrink: 0;
+  padding: 12px 14px 8px;
+}
+.clarion-help-search__wrap {
+  position: relative;
+}
+.clarion-help-search__icon {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--ink-mute);
+  pointer-events: none;
+}
+.clarion-help-search__input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px 8px 32px;
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 12.5px;
+  color: var(--ink);
+  outline: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.clarion-help-search__input::placeholder { color: var(--ink-mute); }
+.clarion-help-search__input:focus {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.clarion-help-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 8px 8px;
+}
+.clarion-help-list__label {
+  padding: 6px 10px;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.clarion-help-list__empty {
+  padding: 12px 10px;
+  font-size: 12px;
+  color: var(--ink-mute);
+}
+.clarion-help-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms ease;
+  font-family: inherit;
+}
+.clarion-help-item:hover { background: var(--surface-2); }
+.clarion-help-item__title {
+  flex: 1;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.clarion-help-item__chevron {
+  color: var(--ink-mute);
+  transition: color 140ms ease, transform 140ms ease;
+}
+.clarion-help-item:hover .clarion-help-item__chevron {
+  color: var(--accent);
+  transform: translateX(2px);
+}
+
+.clarion-help-actions {
+  flex-shrink: 0;
+  padding: 8px;
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.clarion-help-action {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-soft);
+  transition: background 140ms ease, color 140ms ease;
+}
+.clarion-help-action:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+.clarion-help-action__icon {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.clarion-help-action__icon--warn {
+  color: var(--warn, var(--accent-2));
+}

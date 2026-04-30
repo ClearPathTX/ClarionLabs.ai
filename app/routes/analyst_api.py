@@ -52,6 +52,15 @@ class AnalystChatRequest(BaseModel):
     conversation_history: Optional[List[Dict[str, str]]] = None
     conversation_id: Optional[int] = None
     module_context: Optional[ModuleContext] = None
+    # ── Grounding context (optional) ──────────────────────────────
+    # When the user reaches the analyst by clicking on a Clarion brief
+    # or synth takeaway, the calling surface passes the row id here so
+    # the analyst can ground its answer in the original artifact instead
+    # of re-deriving from raw data (which can hallucinate a different
+    # answer than the briefing said). Both fields are optional; the
+    # legacy free-text seed flow is unchanged when both are None.
+    context_brief_id: Optional[int] = None
+    context_takeaway_id: Optional[int] = None
 
 
 # ---------------------------------------------------------------------------
@@ -75,6 +84,101 @@ def _get_accessible_meta_accounts(
     if current_user.user_type == "internal":
         return None  # Internal users see all
     return _get_saas_user_meta_accounts(db, current_user.id)
+
+
+def _build_grounding_section(
+    db: Session,
+    org_id: Optional[str],
+    brief_id: Optional[int],
+    takeaway_id: Optional[int],
+) -> str:
+    """Compose a "GROUNDING ARTIFACT" addendum for the system prompt when
+    the user reached the analyst by clicking a brief or takeaway. Returns
+    an empty string if no ids are supplied or nothing is found.
+
+    The fetched row is scoped to the caller's organization id — this
+    function never returns content from another org even if a malicious
+    client sends an id from outside their tenant. Errors are swallowed
+    silently (we'd rather lose grounding than break the chat).
+    """
+    if not org_id or (brief_id is None and takeaway_id is None):
+        return ""
+
+    sections: List[str] = []
+
+    if brief_id is not None:
+        try:
+            row = db.execute(text("""
+                SELECT module, severity, headline, body, seed_question,
+                       headline_metric, generated_at
+                FROM clarion_briefs
+                WHERE id = :id AND organization_id = :org
+            """), {"id": brief_id, "org": org_id}).fetchone()
+            if row:
+                module, severity, headline, body, seed_q, metric, gen_at = row
+                metric_line = ""
+                if isinstance(metric, dict) and metric:
+                    pairs = [f"{k}={v}" for k, v in metric.items() if v is not None]
+                    if pairs:
+                        metric_line = f"\nKey numbers: {', '.join(pairs)}"
+                sections.append(
+                    f"Clarion Brief — {module} (severity: {severity}, generated {gen_at})\n"
+                    f"Headline: {headline}\n"
+                    f"Body: {body}\n"
+                    f"Original seed question: {seed_q}"
+                    f"{metric_line}"
+                )
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"grounding fetch failed for brief_id={brief_id}: {e}")
+
+    if takeaway_id is not None:
+        try:
+            row = db.execute(text("""
+                SELECT report_type, generated_at, period_start, period_end,
+                       insights, recommended_actions
+                FROM synth_report_takeaways
+                WHERE id = :id AND organization_id = :org
+            """), {"id": takeaway_id, "org": org_id}).fetchone()
+            if row:
+                report_type, gen_at, p_start, p_end, insights, actions = row
+                # Cap the dump so the system prompt doesn't balloon: just the
+                # titles + 1-line body for each insight, and the action text.
+                ins_list = insights if isinstance(insights, list) else []
+                act_list = actions if isinstance(actions, list) else []
+                ins_lines = []
+                for it in ins_list[:8]:
+                    if isinstance(it, dict):
+                        title = it.get("title", "")
+                        body = (it.get("body", "") or "").strip()
+                        sev = it.get("severity", "")
+                        ins_lines.append(f"  • [{sev}] {title} — {body}")
+                act_lines = []
+                for it in act_list[:8]:
+                    if isinstance(it, dict):
+                        prio = it.get("priority", "")
+                        act = it.get("action", "")
+                        act_lines.append(f"  • [{prio}] {act}")
+                sections.append(
+                    f"Clarion Synth Takeaway — {report_type} "
+                    f"({p_start} → {p_end}, generated {gen_at})\n"
+                    f"Insights:\n" + ("\n".join(ins_lines) or "  (none)") + "\n"
+                    f"Recommended actions:\n" + ("\n".join(act_lines) or "  (none)")
+                )
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"grounding fetch failed for takeaway_id={takeaway_id}: {e}")
+
+    if not sections:
+        return ""
+
+    return (
+        "\n\n## GROUNDING ARTIFACT\n"
+        "The user reached you by clicking on a Clarion artifact you produced earlier. "
+        "Treat the content below as your own prior write-up. Build on it directly — "
+        "expand, justify, or recommend next steps. Do NOT silently re-derive a different "
+        "answer from raw data; if you discover the artifact was wrong, say so explicitly "
+        "and explain what changed.\n\n"
+        + "\n\n---\n\n".join(sections)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -141,6 +245,19 @@ async def analyst_chat_stream(
             system_prompt += "\nAdditional context: " + "; ".join(
                 request.module_context.hints
             )
+
+    # Optional grounding — when the user clicked a Clarion brief or takeaway
+    # to reach the analyst, inject the original artifact into the system
+    # prompt so Clarion expands on it rather than re-deriving. Silent no-op
+    # when both ids are absent (preserves the legacy free-text seed flow).
+    grounding = _build_grounding_section(
+        db,
+        _org_id,
+        request.context_brief_id,
+        request.context_takeaway_id,
+    )
+    if grounding:
+        system_prompt += grounding
 
     async def event_stream():
         try:

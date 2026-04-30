@@ -1,0 +1,4312 @@
+/* ============================================================
+ * Command Center · Mission Control
+ * One committed cinematic-HUD direction.
+ * Tokens lifted directly from colors_and_type.css. No invented colors.
+ * ============================================================ */
+
+/* Mission Control scopes its token overrides to .mc-shell so auth pages
+ * and other clarion-tokens consumers keep their canonical surface palette
+ * (white cards on tinted canvas). The mc-* tokens (--canvas-2, --ink-faint,
+ * --cat-*, --grid-line, --grain-op, --warn) only need to resolve inside
+ * the dashboard, where .mc-shell is mounted. */
+.mode-dark .mc-shell {
+  /* Canvas pushed darker, surface lifted lighter — widens the
+   * contrast gap so cards read as discrete elevations against
+   * the page rather than vanishing into it. */
+  --canvas:        #060d1a;
+  --canvas-2:      #03070f;
+  --surface:       #16263d;
+  --surface-2:     #1d3149;
+  --surface-3:     #243a55;
+
+  --ink:           #ffffff;
+  --ink-soft:      rgba(240,246,255,0.72);
+  --ink-mute:      rgba(240,246,255,0.42);
+  --ink-faint:     rgba(240,246,255,0.18);
+
+  --accent:        #00c3b4;
+  --accent-ink:    #00302c;
+  --accent-soft:   rgba(0,195,180,0.14);
+  --accent-line:   rgba(0,195,180,0.34);
+
+  --accent-2:      #ff4789;
+  --accent-2-ink:  #ffffff;
+  --accent-2-soft: rgba(255,71,137,0.14);
+  --accent-2-line: rgba(255,71,137,0.34);
+
+  --warn:          #ffb047;
+  --warn-soft:     rgba(255,176,71,0.12);
+  --warn-line:     rgba(255,176,71,0.32);
+
+  /* Status — saturated red for true critical alerts (distinct from
+   * --accent-2 brand rose) and a green that doesn't read as the
+   * teal brand. Used by .pulse-card[data-tone] + .pulse-pill. */
+  --crit:          #ff3b3b;
+  --crit-soft:     rgba(255,59,59,0.14);
+  --crit-line:     rgba(255,59,59,0.40);
+
+  --ok:            #34d29a;
+  --ok-soft:       rgba(52,210,154,0.13);
+  --ok-line:       rgba(52,210,154,0.32);
+
+  /* Module-identity colors — used by .pulse-source-pill and any other
+   * surface that renders a per-source token. Only the modules Pulse
+   * cards reference are defined here; promote others as needed. */
+  --mod-meta:      #5b8def;
+  --mod-gads:      #f5b800;
+  --mod-crm:       #34d29a;
+  --mod-ctm:       #00c3b4;
+  --mod-ben:       #a98bff;
+
+  /* Card chrome — separate from --hairline so card outlines can
+   * read different from page-level dividers. */
+  --border-card:   rgba(255,255,255,0.08);
+  --border-elev:   rgba(255,255,255,0.08);
+  --shadow-card:   0 4px 14px -6px rgba(0,0,0,0.50), 0 1px 3px -1px rgba(0,0,0,0.40);
+  --shadow-elev:   0 14px 36px -14px rgba(0,0,0,0.60), 0 4px 12px -4px rgba(0,0,0,0.45);
+
+  /* Category accents — used by .mc-mod-section[data-cat] */
+  --cat-ai:        #00c3b4;
+  --cat-ai-soft:   rgba(0,195,180,0.14);
+  --cat-analytics:      #4d8eff;
+  --cat-analytics-soft: rgba(77,142,255,0.14);
+  --cat-content:        #ff4789;
+  --cat-content-soft:   rgba(255,71,137,0.14);
+  --cat-productivity:      #ffb047;
+  --cat-productivity-soft: rgba(255,176,71,0.14);
+
+  --hairline:      rgba(255,255,255,0.07);
+  --hairline-2:    rgba(255,255,255,0.14);
+  --divider:       rgba(255,255,255,0.10);
+
+  /* Atmospheric halos — stronger than --accent-soft (14%) because
+   * background glows spread across the full canvas; what reads as
+   * "loud" inside a card reads as "barely there" at this scale.
+   * Used by .mc-shell radial gradients only. */
+  --halo-accent:    rgba(0,195,180,0.22);
+  --halo-accent-2:  rgba(255,71,137,0.18);
+
+  --grid-line:     rgba(255,255,255,0.06);
+  --grain-op:      0.05;
+  color-scheme: dark;
+}
+
+.mode-light .mc-shell {
+  /* Aligned to the Clarion design system: tinted blue-gray canvas with
+   * pure-white cards. Cards stand out by being brighter than the canvas
+   * (the conventional "white card on tinted page" pattern). The shadow
+   * + 1px hairline ring on each card carries the elevation cue. */
+  --canvas:        #e8f1f6;  /* design-system --canvas */
+  --canvas-2:      #dde7ef;  /* one step deeper for sub-surfaces */
+  --surface:       #ffffff;  /* design-system --surface */
+  --surface-2:     #f2f7fb;  /* design-system --surface-2 */
+  --surface-3:     #dde7ef;  /* design-system --surface-3 */
+
+  --ink:           #0c1a2a;
+  --ink-soft:      rgba(12,26,42,0.72);
+  --ink-mute:      rgba(12,26,42,0.50);
+  --ink-faint:     rgba(12,26,42,0.20);
+
+  --accent:        #00c3b4;
+  --accent-ink:    #00302c;
+  --accent-soft:   rgba(0,195,180,0.14);
+  --accent-line:   rgba(0,195,180,0.36);
+
+  --accent-2:      #e01766;
+  --accent-2-ink:  #ffffff;
+  --accent-2-soft: rgba(224,23,102,0.12);
+  --accent-2-line: rgba(224,23,102,0.32);
+
+  --warn:          #b86a00;
+  --warn-soft:     rgba(184,106,0,0.14);
+  --warn-line:     rgba(184,106,0,0.36);
+
+  /* Status — light variants. Reds + greens chosen to clear WCAG AA
+   * against #ffffff cards. */
+  --crit:          #d61f1f;
+  --crit-soft:     rgba(214,31,31,0.08);
+  --crit-line:     rgba(214,31,31,0.32);
+
+  --ok:            #0e8c52;
+  --ok-soft:       rgba(14,140,82,0.08);
+  --ok-line:       rgba(14,140,82,0.30);
+
+  /* Module-identity — light variants */
+  --mod-meta:      #2563d8;
+  --mod-gads:      #cc8b00;
+  --mod-crm:       #0e8c52;
+  --mod-ctm:       #008b82;
+  --mod-ben:       #6e4dd2;
+
+  /* Card chrome */
+  --border-card:   rgba(12,26,42,0.08);
+  --border-elev:   rgba(12,26,42,0.08);
+  --shadow-card:   0 4px 14px -6px rgba(12,26,42,0.18), 0 1px 3px rgba(12,26,42,0.06);
+  --shadow-elev:   0 18px 40px -18px rgba(12,26,42,0.30), 0 4px 14px -4px rgba(12,26,42,0.10);
+
+  /* Category accents — light variants */
+  --cat-ai:        #00c3b4;
+  --cat-ai-soft:   rgba(0,195,180,0.14);
+  --cat-analytics:      #1554c4;
+  --cat-analytics-soft: rgba(21,84,196,0.14);
+  --cat-content:        #e01766;
+  --cat-content-soft:   rgba(224,23,102,0.12);
+  --cat-productivity:      #b86a00;
+  --cat-productivity-soft: rgba(184,106,0,0.14);
+
+  --hairline:      rgba(12,26,42,0.10);
+  --hairline-2:    rgba(12,26,42,0.18);
+  --divider:       rgba(12,26,42,0.14);
+
+  /* Atmospheric halos — pulled back from the dark-mode values since
+   * #ffffff cards on a tinted-blue canvas already carry a lot of
+   * brightness; pushing accent here would read as a smudge. */
+  --halo-accent:    rgba(0,195,180,0.10);
+  --halo-accent-2:  rgba(224,23,102,0.08);
+
+  --grid-line:     rgba(12,26,42,0.07);
+  --grain-op:      0.04;
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  font-family: 'Inter', system-ui, sans-serif;
+  background: var(--canvas);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  transition: background 280ms ease, color 280ms ease;
+  overflow-x: hidden;
+}
+
+/* ------------------------------------------------------------ */
+/* Atmospheric backdrop — drafting grid + faint vignette + grain  */
+/* ------------------------------------------------------------- */
+/* Grid is painted as a layered background-image directly on the
+ * shell so it tiles cleanly down the entire scroll height (not
+ * limited to viewport). Combined with the radial vignettes for
+ * the soft accent halos. */
+.mc-shell {
+  position: relative;
+  min-height: 100vh;
+  background:
+    /* Atmospheric halos — three radials laid out along a diagonal so
+     * the canvas reads as "warmth flowing through" rather than "two
+     * corners are tinted." Top-left + bottom-left use teal so the
+     * brand color anchors the layout; rose drops in bottom-right for
+     * the AI/signal accent. Sizes pushed wider than the soft variants
+     * so the gradient feathers gently instead of clipping at corners. */
+    radial-gradient(85% 70% at 18% -8%,  var(--halo-accent)   0%, transparent 55%),
+    radial-gradient(75% 60% at 100% 110%, var(--halo-accent-2) 0%, transparent 60%),
+    radial-gradient(55% 45% at -10% 90%, var(--halo-accent)   0%, transparent 60%),
+    /* Drafting grid */
+    linear-gradient(var(--grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px),
+    /* Canvas color */
+    var(--canvas);
+  background-size:
+    auto, auto, auto,
+    48px 48px, 48px 48px,
+    auto;
+  background-position:
+    0 0, 0 0, 0 0,
+    -1px -1px, -1px -1px,
+    0 0;
+}
+/* Grain overlay — separate layer to avoid mix-blend-mode painting
+ * over the cards above. Stays behind content via z-index. */
+.mc-shell::before {
+  content: '';
+  position: absolute; inset: 0;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.55 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
+  opacity: var(--grain-op);
+  mix-blend-mode: overlay;
+  pointer-events: none;
+  z-index: 0;
+}
+.mc-shell > * { position: relative; z-index: 1; }
+
+/* ------------------------------------------------------------ */
+/* Header                                                        */
+/* ------------------------------------------------------------ */
+.mc-head {
+  display: grid; grid-template-columns: 1fr auto 1fr;
+  gap: 32px; align-items: center;
+  padding: 20px 40px;
+  border-bottom: 1px solid var(--hairline);
+  background: linear-gradient(to bottom, var(--canvas) 0%, transparent 100%);
+  /* Stack above sibling shell children (.mc-status, .mc-page, .mc-footer)
+   * so absolutely-positioned descendants like the mobile-nav popover
+   * aren't trapped under the status strip / page content. The base
+   * `.mc-shell > *` rule sets z-index: 1 for every shell child; this
+   * override keeps the header on top of the rest. */
+  z-index: 10;
+}
+.mc-brand { display: flex; align-items: center; gap: 14px; justify-self: start; }
+.mc-actions { justify-self: end; }
+.mc-brand-mark { width: 30px; height: 30px; display: grid; place-items: center; }
+.mc-brand-name {
+  font-size: 16px; font-weight: 600; letter-spacing: -0.018em; color: var(--ink);
+}
+.mc-brand-name span { color: var(--ink-mute); font-weight: 500; }
+
+/* Wrapper around the desktop tabs pill + mobile hamburger toggle.
+ * Lives in the auto middle grid column. position:relative so the
+ * popover sheet can anchor to it. */
+.mc-nav {
+  position: relative;
+  justify-self: center;
+  display: flex;
+  align-items: center;
+}
+
+.mc-tabs {
+  display: inline-flex; gap: 2px; padding: 4px;
+  border: 1px solid var(--hairline); border-radius: 999px;
+  background: rgba(255,255,255,0.02);
+}
+.mode-light .mc-tabs { background: rgba(12,26,42,0.02); }
+.mc-tab {
+  padding: 7px 18px; border-radius: 999px;
+  font-family: 'Inter', sans-serif;
+  font-size: 12px; font-weight: 500; letter-spacing: -0.005em;
+  color: var(--ink-mute); cursor: pointer;
+  background: transparent; border: none;
+  transition: 150ms ease;
+}
+.mc-tab:hover:not(.on) { color: var(--ink-soft); }
+.mc-tab.on {
+  background: var(--ink); color: var(--canvas); font-weight: 600;
+}
+
+/* Mobile nav hamburger — hidden at desktop, shown ≤980px (see media block).
+ * Matches the .mc-icon-btn 34×34/9px shape so it sits comfortably with the
+ * actions row visually. */
+.mc-nav-toggle {
+  display: none;
+  width: 34px; height: 34px; border-radius: 9px;
+  background: rgba(255,255,255,0.03);
+  border: 1px solid var(--hairline);
+  color: var(--ink-soft); cursor: pointer;
+  align-items: center; justify-content: center;
+  position: relative;
+  transition: 150ms;
+}
+.mode-light .mc-nav-toggle { background: rgba(12,26,42,0.03); }
+.mc-nav-toggle:hover { border-color: var(--accent-line); color: var(--accent); }
+.mc-nav-toggle[aria-expanded="true"] { border-color: var(--accent-line); color: var(--accent); }
+
+/* Popover sheet anchored under the hamburger. Smaller, vertically-stacked
+ * version of .mc-tabs. Reuses the .mc-tab class for hookability but the
+ * sheet-scoped rules override the desktop pill defaults — full-width
+ * menu rows with a soft accent active state instead of the "white pill
+ * inside a dark sheet" look the desktop styles would produce. The
+ * `.mc-nav-sheet .mc-tab.on` selector is intentionally as specific as
+ * `.mc-tab.on` so it wins on source order. */
+.mc-nav-sheet {
+  position: absolute;
+  top: calc(100% + 8px); left: 50%;
+  transform: translateX(-50%);
+  z-index: 9999;
+  display: flex; flex-direction: column;
+  min-width: 220px;
+  padding: 6px;
+  gap: 2px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-overlay);
+  animation: mc-nav-fade-in 160ms var(--ease, ease-out) both;
+}
+.mc-nav-sheet .mc-tab,
+.mc-nav-sheet .mc-tab.on {
+  /* Override desktop pill geometry. Listed together so the active state
+   * inherits the same shape — otherwise .mc-tab.on's bg/color combine
+   * with the desktop padding/radius and render as a small inline pill. */
+  width: 100%;
+  text-align: left;
+  border-radius: var(--r-md);
+  padding: 9px 14px;
+  font-size: 13px;
+}
+.mc-nav-sheet .mc-tab {
+  /* Brighter than desktop's --ink-mute so inactive items remain readable
+   * on the popover surface. */
+  color: var(--ink-soft);
+  background: transparent;
+}
+.mc-nav-sheet .mc-tab:hover:not(.on) {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+.mc-nav-sheet .mc-tab.on {
+  /* Soft accent fill (not the desktop white-on-ink pill) — appropriate
+   * for a vertical menu row instead of a horizontal pill bar. */
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+@keyframes mc-nav-fade-in {
+  from { opacity: 0; transform: translate(-50%, -4px); }
+  to   { opacity: 1; transform: translate(-50%, 0); }
+}
+
+.mc-actions { display: flex; align-items: center; gap: 10px; }
+.mc-search {
+  display: inline-flex; align-items: center; gap: 10px;
+  padding: 8px 12px 8px 14px; border-radius: 10px;
+  background: rgba(255,255,255,0.03);
+  border: 1px solid var(--hairline);
+  font-size: 12.5px; color: var(--ink-mute);
+  min-width: 220px;
+  transition: 150ms;
+}
+.mode-light .mc-search { background: rgba(12,26,42,0.03); }
+.mc-search:hover { border-color: var(--hairline-2); color: var(--ink-soft); }
+.mc-search i { width: 14px; height: 14px; }
+.mc-search-kbd {
+  margin-left: auto;
+  font-family: 'JetBrains Mono', monospace; font-size: 9.5px; font-weight: 600;
+  letter-spacing: 0.08em; padding: 2px 6px; border-radius: 5px;
+  background: rgba(255,255,255,0.06); color: var(--ink-mute);
+}
+.mode-light .mc-search-kbd { background: rgba(12,26,42,0.06); }
+
+.mc-icon-btn {
+  width: 34px; height: 34px; border-radius: 9px;
+  background: rgba(255,255,255,0.03);
+  border: 1px solid var(--hairline);
+  color: var(--ink-soft); cursor: pointer;
+  display: grid; place-items: center; position: relative;
+  transition: 150ms;
+}
+.mode-light .mc-icon-btn { background: rgba(12,26,42,0.03); }
+.mc-icon-btn:hover { border-color: var(--accent-line); color: var(--accent); }
+.mc-icon-btn i { width: 15px; height: 15px; }
+.mc-icon-btn-dot {
+  position: absolute; top: 6px; right: 6px;
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--accent-2); box-shadow: 0 0 0 2px var(--canvas);
+}
+
+.mc-theme {
+  display: inline-flex; padding: 3px;
+  border: 1px solid var(--hairline); border-radius: 999px;
+  background: rgba(255,255,255,0.03);
+}
+.mode-light .mc-theme { background: rgba(12,26,42,0.03); }
+.mc-theme-btn {
+  width: 28px; height: 28px; border-radius: 999px;
+  background: transparent; border: none; cursor: pointer;
+  display: grid; place-items: center; color: var(--ink-mute);
+  transition: 150ms;
+}
+.mc-theme-btn i { width: 13px; height: 13px; }
+.mc-theme-btn.on { background: var(--ink); color: var(--canvas); }
+
+.mc-avatar {
+  display: inline-flex; align-items: center; gap: 10px;
+  padding: 4px 12px 4px 4px; border-radius: 999px;
+  background: rgba(255,255,255,0.04);
+  border: 1px solid var(--hairline);
+  cursor: pointer; transition: 150ms;
+}
+.mode-light .mc-avatar { background: rgba(12,26,42,0.03); }
+.mc-avatar:hover { border-color: var(--hairline-2); }
+.mc-avatar-img {
+  width: 28px; height: 28px; border-radius: 50%;
+  background: var(--accent); color: var(--accent-ink);
+  display: grid; place-items: center;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.04em;
+}
+.mc-avatar-name {
+  font-size: 12.5px; font-weight: 500; color: var(--ink); letter-spacing: -0.005em;
+}
+
+/* ------------------------------------------------------------ */
+/* Status strip — the always-visible time anchor + meta          */
+/* ------------------------------------------------------------ */
+.mc-status {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 10px 40px;
+  border-bottom: 1px solid var(--hairline);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700;
+  letter-spacing: 0.22em; text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.mc-status-l, .mc-status-r { display: inline-flex; align-items: center; gap: 28px; }
+.mc-status-cell { display: inline-flex; align-items: center; gap: 8px; }
+.mc-status-cell b { color: var(--ink); font-weight: 700; letter-spacing: 0.16em; }
+.mc-status-cell[data-tone="bad"] b { color: var(--accent-2); }
+.mc-status-cell[data-tone="good"] b { color: var(--accent); }
+.mc-status-cell[data-tone="bad"]::before,
+.mc-status-cell[data-tone="good"]::before {
+  content: '';
+  width: 5px; height: 5px; border-radius: 50%;
+  margin-right: -2px;
+}
+.mc-status-cell[data-tone="bad"]::before { background: var(--accent-2); animation: mc-pulse 1.4s infinite; }
+.mc-status-cell[data-tone="good"]::before { background: var(--accent); }
+.mc-live-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
+  animation: mc-pulse 2s infinite;
+}
+@keyframes mc-pulse {
+  0%,100% { opacity: 1; transform: scale(1); }
+  50%     { opacity: 0.45; transform: scale(0.85); }
+}
+
+/* ------------------------------------------------------------ */
+/* Hero — greeting + signature trajectory chart                   */
+/* ------------------------------------------------------------ */
+.mc-page {
+  max-width: 1440px; margin: 0 auto; padding: 36px 40px 56px;
+}
+
+/* Wider canvas for data-dense views (Pulse, eventually module dashboards).
+ * Command Center stays at 1440 — its job is focal, not data display. */
+.mc-page--wide {
+  max-width: 1640px;
+}
+
+.mc-hero {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  gap: 28px;
+  margin-bottom: 28px;
+}
+
+.mc-hero-greet {
+  position: relative;
+  border: 1px solid var(--hairline);
+  border-radius: 24px;
+  padding: 32px 32px 28px;
+  background: linear-gradient(180deg, var(--surface) 0%, var(--canvas) 140%);
+  overflow: hidden;
+  display: flex; flex-direction: column; gap: 22px;
+}
+.mc-hero-greet::before {
+  content: '';
+  position: absolute; inset: 0;
+  background:
+    radial-gradient(50% 80% at 100% 0%, var(--accent-2-soft) 0%, transparent 60%),
+    radial-gradient(60% 80% at 0% 100%, var(--accent-soft) 0%, transparent 60%);
+  pointer-events: none;
+}
+.mc-hero-greet > * { position: relative; }
+
+.mc-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px; font-weight: 700;
+  letter-spacing: 0.28em; text-transform: uppercase;
+  color: var(--accent);
+  display: inline-flex; align-items: center; gap: 12px;
+}
+.mc-eyebrow::before {
+  content: ''; width: 28px; height: 1px; background: var(--accent-line);
+}
+
+.mc-greet {
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: clamp(36px, 4.2vw, 56px);
+  font-weight: 300;
+  letter-spacing: -0.028em;
+  line-height: 1.04;
+  color: var(--ink);
+  margin: 0;
+  text-wrap: balance;
+}
+.mc-greet em {
+  font-style: normal; font-weight: 600;
+  color: var(--ink);
+}
+.mc-greet span {
+  color: var(--ink-soft); font-weight: 300;
+}
+.mc-greet-pulse {
+  display: inline-block; vertical-align: 0.06em;
+  width: 0.42em; height: 0.42em; border-radius: 50%;
+  background: var(--accent-2);
+  margin-left: 0.15em;
+  box-shadow: 0 0 0 0.18em var(--accent-2-soft);
+  animation: mc-pulse 1.6s infinite;
+}
+
+.mc-hero-cta-row {
+  display: flex; flex-wrap: wrap; gap: 10px;
+  margin-top: 4px;
+}
+.mc-cta-pill {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(255,255,255,0.04);
+  border: 1px solid var(--hairline);
+  font-size: 12px; color: var(--ink-soft);
+  cursor: pointer;
+  transition: 150ms;
+  font-family: 'Inter', sans-serif;
+}
+.mode-light .mc-cta-pill { background: rgba(12,26,42,0.03); }
+.mc-cta-pill:hover {
+  border-color: var(--accent-line); color: var(--accent);
+}
+.mc-cta-pill i { width: 12px; height: 12px; }
+
+.mc-asker-wrap {
+  position: relative;
+  margin-top: 8px;
+  padding: 16px 14px 14px 18px;
+  border-radius: 18px;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--accent) 12%, var(--surface)) 0%,
+    var(--canvas-2) 100%
+  );
+  border: 1px solid var(--accent-line);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--accent) 8%, transparent),
+    0 12px 32px -12px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.mc-asker-label {
+  display: flex; align-items: center; gap: 10px;
+  margin-bottom: 10px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px; font-weight: 700; letter-spacing: 0.20em;
+  text-transform: uppercase; color: var(--accent);
+}
+.mc-asker-label-dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 12px var(--accent);
+  animation: mc-pulse 1.6s infinite;
+}
+.mc-asker-label-meta {
+  margin-left: auto;
+  font-size: 10px; font-weight: 500; letter-spacing: 0.12em;
+  color: var(--ink-mute);
+  text-transform: none;
+}
+
+.mc-asker {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 10px 10px 18px;
+  border-radius: 14px;
+  background: var(--canvas-2);
+  border: 1px solid var(--hairline);
+}
+.mc-asker-wrap .mc-asker { margin-top: 0; background: var(--canvas); }
+.mode-light .mc-asker { background: var(--surface-2); }
+.mode-light .mc-asker-wrap .mc-asker { background: var(--canvas); }
+.mc-asker i.mc-ask-ic {
+  width: 16px; height: 16px; color: var(--accent);
+}
+.mc-asker input {
+  flex: 1; min-width: 0; background: transparent; border: 0; outline: 0;
+  font: 400 14px/1.4 'Inter', sans-serif; color: var(--ink);
+  padding: 6px 0;
+}
+.mc-asker input::placeholder { color: var(--ink-mute); }
+.mc-asker-kbd {
+  font-family: 'JetBrains Mono', monospace; font-size: 9.5px; font-weight: 600;
+  letter-spacing: 0.08em; padding: 4px 8px; border-radius: 6px;
+  background: rgba(255,255,255,0.05); color: var(--ink-mute);
+  border: 1px solid var(--hairline);
+}
+.mode-light .mc-asker-kbd { background: rgba(12,26,42,0.05); }
+.mc-asker-go {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 8px 14px; border-radius: 9px;
+  background: var(--accent); color: var(--accent-ink);
+  border: 0; cursor: pointer;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase;
+  transition: 150ms;
+}
+.mc-asker-go:hover { filter: brightness(1.08); }
+.mc-asker-go i { width: 11px; height: 11px; }
+
+/* ============================================================ */
+/* Signature element: live trajectory chart                       */
+/* ============================================================ */
+.mc-trajectory {
+  position: relative;
+  border: 1px solid var(--hairline);
+  border-radius: 24px;
+  padding: 22px 24px 18px;
+  background: var(--surface);
+  overflow: hidden;
+  display: flex; flex-direction: column; gap: 14px;
+  min-height: 320px;
+}
+.mc-traj-head {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 16px;
+}
+.mc-traj-title {
+  display: flex; flex-direction: column; gap: 4px;
+}
+.mc-traj-title h3 {
+  font-size: 18px; font-weight: 600; letter-spacing: -0.015em;
+  color: var(--ink); margin: 0;
+}
+.mc-traj-title p {
+  font-size: 12.5px; color: var(--ink-soft); margin: 0;
+  letter-spacing: -0.005em;
+}
+.mc-traj-tabs {
+  display: inline-flex; gap: 2px; padding: 3px;
+  border: 1px solid var(--hairline); border-radius: 999px;
+  background: rgba(255,255,255,0.02);
+}
+.mode-light .mc-traj-tabs { background: rgba(12,26,42,0.02); }
+.mc-traj-tab {
+  padding: 5px 10px; border-radius: 999px;
+  background: transparent; border: 0; cursor: pointer;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.16em;
+  text-transform: uppercase; color: var(--ink-mute);
+  transition: 150ms;
+}
+.mc-traj-tab.on { background: var(--ink); color: var(--canvas); }
+
+.mc-traj-stage {
+  flex: 1;
+  position: relative;
+  min-height: 200px;
+}
+.mc-traj-stage svg {
+  width: 100%; height: 100%;
+  display: block;
+  overflow: visible;
+}
+.mc-traj-grid line {
+  stroke: var(--hairline); stroke-width: 1; stroke-dasharray: 2 4;
+}
+.mc-traj-axis {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px; font-weight: 600; letter-spacing: 0.14em;
+  fill: var(--ink-mute);
+  text-transform: uppercase;
+}
+.mc-traj-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 6px currentColor);
+}
+.mc-traj-area { opacity: 0.18; }
+.mc-traj-line-anom {
+  stroke-dasharray: 4 4;
+  animation: mc-anom-march 1.6s linear infinite;
+}
+@keyframes mc-anom-march {
+  to { stroke-dashoffset: -16; }
+}
+.mc-traj-now {
+  stroke: var(--ink-faint); stroke-width: 1; stroke-dasharray: 4 4;
+}
+.mc-traj-now-cap {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px; font-weight: 700; letter-spacing: 0.18em;
+  fill: var(--ink-mute); text-transform: uppercase;
+}
+.mc-traj-spike {
+  fill: var(--accent-2);
+  filter: drop-shadow(0 0 8px var(--accent-2));
+  animation: mc-spike-pulse 1.8s ease-in-out infinite;
+}
+@keyframes mc-spike-pulse {
+  0%,100% { r: 5; opacity: 1; }
+  50%     { r: 7; opacity: 0.7; }
+}
+.mc-traj-spike-ring {
+  fill: none;
+  stroke: var(--accent-2);
+  stroke-width: 1.4;
+  opacity: 0.55;
+  animation: mc-spike-ring 1.8s ease-out infinite;
+}
+@keyframes mc-spike-ring {
+  0%   { r: 5;  opacity: 0.6; }
+  100% { r: 22; opacity: 0; }
+}
+.mc-traj-anchor {
+  fill: var(--accent);
+  filter: drop-shadow(0 0 6px var(--accent));
+}
+.mc-traj-anchor-ring {
+  fill: none; stroke: var(--accent); stroke-width: 1.2; opacity: 0.5;
+}
+
+.mc-traj-callout {
+  position: absolute;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--canvas-2);
+  border: 1px solid var(--accent-2-line);
+  box-shadow: 0 12px 32px -10px rgba(0,0,0,0.4);
+  display: flex; flex-direction: column; gap: 4px;
+  min-width: 200px;
+  pointer-events: none;
+}
+.mode-light .mc-traj-callout {
+  background: var(--surface);
+  box-shadow: 0 12px 32px -10px rgba(12,26,42,0.18);
+}
+.mc-traj-callout-tag {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 8.5px; font-weight: 700; letter-spacing: 0.22em;
+  text-transform: uppercase; color: var(--accent-2);
+}
+.mc-traj-callout-msg {
+  font-size: 11.5px; line-height: 1.35; color: var(--ink);
+  letter-spacing: -0.005em;
+}
+.mc-traj-callout-msg b { font-weight: 600; color: var(--ink); }
+
+/* Forward-looking callout (calm state) */
+.mc-traj-foretell {
+  position: absolute;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--accent-line);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px -8px rgba(0,0,0,0.32);
+  width: 220px;
+  pointer-events: none;
+  z-index: 2;
+}
+.mc-traj-foretell-tag {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 8.5px; font-weight: 700; letter-spacing: 0.22em;
+  text-transform: uppercase; color: var(--accent);
+}
+.mc-traj-foretell-msg {
+  font-size: 11.5px; line-height: 1.35; color: var(--ink);
+  letter-spacing: -0.005em; margin-top: 2px;
+}
+.mc-traj-foretell-msg b { font-weight: 600; color: var(--ink); }
+
+.mc-traj-foot-good { color: var(--accent); }
+.mc-traj-foot-bad  { color: var(--accent-2); }
+
+.mc-traj-foot {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 16px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+}
+.mc-traj-legend { display: inline-flex; align-items: center; gap: 18px; }
+.mc-traj-legend-item {
+  display: inline-flex; align-items: center; gap: 8px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 600; letter-spacing: 0.16em;
+  text-transform: uppercase; color: var(--ink-mute);
+}
+.mc-traj-legend-swatch {
+  width: 14px; height: 2px; border-radius: 2px;
+}
+.mc-traj-foot-meta {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 600; letter-spacing: 0.16em;
+  text-transform: uppercase; color: var(--ink-mute);
+}
+.mc-traj-foot-meta b { color: var(--ink); }
+
+/* ------------------------------------------------------------ */
+/* Briefing strip — Clarion's proactive insights                  */
+/* ------------------------------------------------------------ */
+.mc-brief {
+  border: 1px solid var(--hairline);
+  border-radius: 24px;
+  background: var(--surface);
+  overflow: hidden;
+  margin-bottom: 28px;
+}
+.mc-brief-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 18px 24px 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+.mc-brief-head-l { display: flex; align-items: center; gap: 12px; }
+.mc-brief-head-mark {
+  width: 28px; height: 28px;
+  display: grid; place-items: center;
+}
+.mc-brief-title {
+  font-size: 14.5px; font-weight: 600; letter-spacing: -0.012em; color: var(--ink);
+}
+.mc-brief-sub {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.22em;
+  text-transform: uppercase; color: var(--ink-mute);
+  margin-left: 8px;
+}
+.mc-brief-cta {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 12px; border-radius: 8px;
+  background: transparent; border: 1px solid var(--hairline);
+  color: var(--ink-soft); cursor: pointer;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase;
+  transition: 150ms;
+}
+.mc-brief-cta:hover { color: var(--accent); border-color: var(--accent-line); }
+.mc-brief-cta i { width: 11px; height: 11px; }
+
+.mc-brief-grid {
+  display: grid; grid-template-columns: repeat(3, 1fr);
+}
+.mc-insight {
+  position: relative;
+  padding: 22px 24px 18px;
+  display: flex; flex-direction: column; gap: 10px;
+  border-right: 1px solid var(--hairline);
+  cursor: pointer;
+  transition: 180ms ease;
+}
+.mc-insight:last-child { border-right: 0; }
+.mc-insight::after {
+  content: ''; position: absolute; left: 0; top: 0; bottom: 0;
+  width: 3px;
+  background: transparent;
+  transition: 180ms ease;
+}
+.mc-insight[data-tone="alert"]::after { background: var(--accent-2); }
+.mc-insight[data-tone="warn"]::after  { background: var(--warn); }
+.mc-insight[data-tone="win"]::after   { background: var(--accent); }
+.mc-insight[data-tone="rhythm"]::after { background: var(--ink-soft); opacity: 0.4; }
+.mc-insight:hover { background: rgba(255,255,255,0.02); }
+.mode-light .mc-insight:hover { background: rgba(12,26,42,0.02); }
+
+.mc-insight-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.mc-insight-tag {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase;
+}
+.mc-insight[data-tone="alert"] .mc-insight-tag { color: var(--accent-2); }
+.mc-insight[data-tone="warn"] .mc-insight-tag  { color: var(--warn); }
+.mc-insight[data-tone="win"] .mc-insight-tag   { color: var(--accent); }
+.mc-insight[data-tone="rhythm"] .mc-insight-tag { color: var(--ink-soft); }
+.mc-insight[data-tone="win"] .mc-insight-act.primary {
+  background: var(--accent); color: var(--accent-ink); border-color: var(--accent);
+}
+.mc-insight-tag i { width: 11px; height: 11px; }
+
+.mc-insight-time {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.mc-insight-text {
+  font-size: 14px; line-height: 1.45; color: var(--ink);
+  letter-spacing: -0.008em; text-wrap: pretty;
+  font-weight: 400;
+}
+.mc-insight-text b { font-weight: 600; }
+
+.mc-insight-actions { display: flex; gap: 6px; margin-top: 4px; }
+.mc-insight-act {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 5px 10px; border-radius: 7px;
+  background: transparent; border: 1px solid var(--hairline);
+  font-family: 'Inter', sans-serif;
+  font-size: 11px; font-weight: 500; color: var(--ink-soft);
+  cursor: pointer; transition: 150ms;
+}
+.mc-insight-act i { width: 11px; height: 11px; }
+.mc-insight-act.primary {
+  background: var(--ink); color: var(--canvas); border-color: var(--ink);
+}
+.mc-insight[data-tone="alert"] .mc-insight-act.primary {
+  background: var(--accent-2); color: var(--accent-2-ink); border-color: var(--accent-2);
+}
+.mc-insight-act:hover { border-color: var(--accent-line); color: var(--accent); }
+.mc-insight-act.primary:hover { filter: brightness(1.08); }
+
+/* ------------------------------------------------------------ */
+/* Modules grid — telemetry rows                                  */
+/* ------------------------------------------------------------ */
+.mc-section-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  padding: 0 4px;
+  margin-bottom: 16px;
+}
+.mc-section-head-l {
+  display: flex; align-items: baseline; gap: 16px;
+}
+.mc-section-head h2 {
+  font-size: 22px; font-weight: 600; letter-spacing: -0.018em;
+  color: var(--ink); margin: 0;
+}
+.mc-section-head-meta {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.22em;
+  text-transform: uppercase; color: var(--ink-mute);
+}
+.mc-section-head-r {
+  display: inline-flex; align-items: center; gap: 16px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.18em;
+  text-transform: uppercase; color: var(--ink-mute);
+}
+.mc-sort-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 10px; border-radius: 6px;
+  background: rgba(255,255,255,0.04);
+  border: 1px solid var(--hairline);
+  cursor: pointer; transition: 150ms;
+}
+.mode-light .mc-sort-pill { background: rgba(12,26,42,0.03); }
+.mc-sort-pill.on { color: var(--accent); border-color: var(--accent-line); }
+.mc-sort-pill i { width: 11px; height: 11px; }
+
+.mc-mods {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px;
+}
+
+.mc-mod {
+  position: relative;
+  border: 1px solid var(--hairline);
+  border-radius: 18px;
+  background: var(--surface);
+  padding: 22px 20px 16px;
+  display: flex; flex-direction: column; gap: 14px;
+  cursor: pointer;
+  transition: 200ms ease;
+  overflow: hidden;
+  min-height: 200px;
+}
+/* Top accent bar — colored per category (set by .mc-mod[data-cat] rules below). */
+.mc-mod::before {
+  content: '';
+  position: absolute; left: 0; top: 0; right: 0; height: 4px;
+  background: var(--cat-color, var(--hairline-2));
+  opacity: 1;
+  box-shadow: 0 0 18px var(--cat-color, transparent);
+  transition: 200ms ease;
+}
+.mc-mod[data-state="alert"] {
+  background: linear-gradient(135deg, var(--surface) 0%, var(--canvas-2) 100%);
+  border-color: var(--accent-2-line);
+}
+/* Featured cards = the hero/briefing already owns the story; collapse to status-only */
+.mc-mod[data-featured="1"] {
+  min-height: 0;
+}
+.mc-mod[data-featured="1"] .mc-mod-metric-value { font-size: 32px; }
+.mc-mod[data-featured="1"][data-state="alert"] .mc-mod-metric-value { font-size: 36px; }
+.mc-mod-featured-note {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 10px; border-radius: 6px;
+  background: rgba(255,255,255,0.03);
+  border: 1px dashed var(--hairline-2);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 600; letter-spacing: 0.16em;
+  text-transform: uppercase; color: var(--ink-mute);
+}
+.mode-light .mc-mod-featured-note { background: rgba(12,26,42,0.025); }
+.mc-mod-featured-note i { width: 11px; height: 11px; flex: 0 0 auto; }
+.mc-mod-featured-note b { color: var(--ink); font-weight: 700; }
+.mc-mod[data-state="alert"]::before {
+  background: var(--accent-2);
+  box-shadow: 0 0 18px var(--accent-2);
+}
+.mc-mod[data-state="warning"] { border-color: var(--warn-line); }
+.mc-mod[data-state="warning"]::before { background: var(--warn); }
+.mc-mod[data-state="healthy"]::before { background: var(--accent); opacity: 0.5; }
+.mc-mod:hover {
+  transform: translateY(-2px);
+  border-color: var(--hairline-2);
+}
+.mc-mod[data-state="alert"]:hover { border-color: var(--accent-2); }
+
+.mc-mod-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px;
+}
+.mc-mod-head-l { display: flex; align-items: center; gap: 10px; }
+.mc-mod-ic {
+  width: 30px; height: 30px; border-radius: 8px;
+  background: rgba(255,255,255,0.04);
+  border: 1px solid var(--hairline);
+  display: grid; place-items: center;
+  color: var(--ink-soft);
+}
+.mode-light .mc-mod-ic { background: rgba(12,26,42,0.03); }
+.mc-mod-ic i { width: 14px; height: 14px; }
+.mc-mod[data-state="alert"] .mc-mod-ic {
+  background: var(--accent-2-soft); border-color: var(--accent-2-line);
+  color: var(--accent-2);
+}
+.mc-mod[data-state="warning"] .mc-mod-ic {
+  background: var(--warn-soft); border-color: var(--warn-line);
+  color: var(--warn);
+}
+.mc-mod-name {
+  font-size: 13px; font-weight: 600; color: var(--ink); letter-spacing: -0.005em;
+  display: flex; flex-direction: column; gap: 1px;
+}
+.mc-mod-name span {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.mc-mod-state {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 8px; border-radius: 999px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase;
+  border: 1px solid var(--hairline);
+}
+.mc-mod-state-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--accent);
+}
+.mc-mod[data-state="alert"] .mc-mod-state {
+  border-color: var(--accent-2-line); color: var(--accent-2);
+  background: var(--accent-2-soft);
+}
+.mc-mod[data-state="alert"] .mc-mod-state-dot { background: var(--accent-2); animation: mc-pulse 1.4s infinite; }
+.mc-mod[data-state="warning"] .mc-mod-state {
+  border-color: var(--warn-line); color: var(--warn); background: var(--warn-soft);
+}
+.mc-mod[data-state="warning"] .mc-mod-state-dot { background: var(--warn); }
+.mc-mod[data-state="healthy"] .mc-mod-state { color: var(--accent); border-color: var(--accent-line); background: var(--accent-soft); }
+
+.mc-mod-metric {
+  display: flex; align-items: baseline; gap: 10px;
+  font-family: 'Inter', sans-serif;
+}
+.mc-mod-metric-value {
+  font-size: 36px; font-weight: 600;
+  letter-spacing: -0.028em; line-height: 1;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.mc-mod[data-state="alert"] .mc-mod-metric-value {
+  font-size: 42px;
+  background: linear-gradient(135deg, var(--ink) 0%, var(--accent-2) 100%);
+  -webkit-background-clip: text; background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.mc-mod-metric-unit {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.16em;
+  text-transform: uppercase; color: var(--ink-mute);
+}
+.mc-mod-delta {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 8px; border-radius: 6px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.04em;
+}
+.mc-mod-delta i { width: 11px; height: 11px; }
+.mc-mod[data-deltadir="bad-up"]   .mc-mod-delta { color: var(--accent-2); background: var(--accent-2-soft); }
+.mc-mod[data-deltadir="bad-down"] .mc-mod-delta { color: var(--accent-2); background: var(--accent-2-soft); }
+.mc-mod[data-deltadir="good-up"]  .mc-mod-delta { color: var(--accent); background: var(--accent-soft); }
+.mc-mod[data-deltadir="good-down"].mc-mod-delta { color: var(--accent); background: var(--accent-soft); }
+.mc-mod[data-deltadir="flat"]     .mc-mod-delta { color: var(--ink-mute); background: rgba(255,255,255,0.04); }
+.mode-light .mc-mod[data-deltadir="flat"] .mc-mod-delta { background: rgba(12,26,42,0.04); }
+
+.mc-mod-spark {
+  flex: 1;
+  position: relative;
+  min-height: 50px;
+  margin-top: -2px;
+}
+.mc-mod-spark svg {
+  position: absolute; inset: 0;
+  width: 100%; height: 100%;
+  overflow: visible;
+}
+.mc-mod-spark-line { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.mc-mod[data-state="alert"]   .mc-mod-spark-line { stroke: var(--accent-2); }
+.mc-mod[data-state="warning"] .mc-mod-spark-line { stroke: var(--warn); }
+.mc-mod[data-state="healthy"] .mc-mod-spark-line { stroke: var(--accent); }
+.mc-mod-spark-area { opacity: 0.32; }
+.mc-mod-spark-baseline {
+  stroke: var(--hairline); stroke-width: 1; stroke-dasharray: 2 3;
+}
+
+.mc-mod-foot {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+}
+.mc-mod-foot-meta {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.16em;
+  text-transform: uppercase; color: var(--ink-mute);
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.mc-mod-foot-meta .dot {
+  width: 5px; height: 5px; border-radius: 50%;
+  background: var(--accent);
+}
+.mc-mod[data-state="alert"] .mc-mod-foot-meta .dot { background: var(--accent-2); }
+.mc-mod[data-state="warning"] .mc-mod-foot-meta .dot { background: var(--warn); }
+.mc-mod-foot-act {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.16em;
+  text-transform: uppercase; color: var(--ink-soft);
+  display: inline-flex; align-items: center; gap: 5px;
+  cursor: pointer;
+  transition: 150ms;
+  background: transparent; border: 0;
+}
+.mc-mod-foot-act:hover { color: var(--accent); }
+.mc-mod-foot-act i { width: 11px; height: 11px; }
+
+/* Alert module gets a richer interior */
+.mc-mod-alert-detail {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--accent-2-line);
+}
+.mc-mod-alert-cell {
+  display: flex; flex-direction: column; gap: 4px;
+}
+.mc-mod-alert-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px; font-weight: 700; letter-spacing: 0.2em;
+  text-transform: uppercase; color: var(--ink-mute);
+}
+.mc-mod-alert-value {
+  font-size: 18px; font-weight: 600; color: var(--ink);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.mc-mod-alert-value small {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px; font-weight: 700; color: var(--ink-mute);
+  margin-left: 4px; letter-spacing: 0.04em;
+}
+
+.mc-mod-alert-cta {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 9px 14px; border-radius: 9px;
+  background: var(--accent-2); color: var(--accent-2-ink);
+  border: 0; cursor: pointer;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase;
+  transition: 150ms;
+  align-self: flex-start;
+}
+.mc-mod-alert-cta:hover { filter: brightness(1.08); transform: translateY(-1px); }
+.mc-mod-alert-cta i { width: 11px; height: 11px; }
+
+/* ------------------------------------------------------------ */
+/* Footer marker                                                  */
+/* ------------------------------------------------------------ */
+.mc-footer {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 18px 40px;
+  border-top: 1px solid var(--hairline);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.22em;
+  text-transform: uppercase; color: var(--ink-mute);
+  margin-top: 28px;
+}
+.mc-footer-l, .mc-footer-r { display: inline-flex; align-items: center; gap: 24px; }
+.mc-footer b { color: var(--ink); }
+
+/* ============================================================
+ * Module sections — grouped by category
+ * ============================================================ */
+.mc-mod-section {
+  --cat-color: var(--accent);
+  --cat-color-soft: var(--accent-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 36px;
+}
+.mc-mod-section:first-of-type { margin-top: 0; }
+
+.mc-mod-section[data-cat="ai"]            { --cat-color: var(--cat-ai);            --cat-color-soft: var(--cat-ai-soft); }
+.mc-mod-section[data-cat="analytics"]     { --cat-color: var(--cat-analytics);     --cat-color-soft: var(--cat-analytics-soft); }
+.mc-mod-section[data-cat="content"]       { --cat-color: var(--cat-content);       --cat-color-soft: var(--cat-content-soft); }
+.mc-mod-section[data-cat="productivity"]  { --cat-color: var(--cat-productivity);  --cat-color-soft: var(--cat-productivity-soft); }
+
+.mc-mod-section-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 6px;
+}
+.mc-mod-section-head-l { display: flex; align-items: center; gap: 14px; }
+.mc-mod-section-dot {
+  width: 10px; height: 10px; border-radius: 50%;
+  background: var(--cat-color);
+  box-shadow: 0 0 14px var(--cat-color);
+}
+.mc-mod-section-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px; font-weight: 700; letter-spacing: 0.22em;
+  text-transform: uppercase; color: var(--cat-color);
+}
+.mc-mod-section-label {
+  font-size: 22px; font-weight: 600; letter-spacing: -0.014em;
+  color: var(--ink);
+}
+.mc-mod-section-meta {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 600; letter-spacing: 0.20em;
+  text-transform: uppercase; color: var(--ink-mute);
+}
+
+/* ============================================================
+ * Per-category color cascade — REMOVED
+ * ------------------------------------------------------------
+ * Module cards are now identity-driven (.mc-launcher) and carry
+ * their own per-module identity color via inline styles. Section
+ * headers still differentiate categories via the --cat-color
+ * tokens below. Status semantics live exclusively on the pill,
+ * never on the card body.
+ * ============================================================ */
+
+/* ============================================================
+ * Section header dot — picks up section's --cat-color too.
+ * (For the headings beside Analytics & Data, Productivity, etc.)
+ * ============================================================ */
+.mc-mod-section[data-cat="ai"] .mc-mod-section-dot,
+.mc-mod-section[data-cat="ai"] .mc-mod-section-eyebrow            { color: var(--cat-ai); }
+.mc-mod-section[data-cat="ai"] .mc-mod-section-dot                { background: var(--cat-ai); box-shadow: 0 0 14px var(--cat-ai); }
+.mc-mod-section[data-cat="analytics"] .mc-mod-section-dot         { background: var(--cat-analytics); box-shadow: 0 0 14px var(--cat-analytics); }
+.mc-mod-section[data-cat="analytics"] .mc-mod-section-eyebrow     { color: var(--cat-analytics); }
+.mc-mod-section[data-cat="content"] .mc-mod-section-dot           { background: var(--cat-content); box-shadow: 0 0 14px var(--cat-content); }
+.mc-mod-section[data-cat="content"] .mc-mod-section-eyebrow       { color: var(--cat-content); }
+.mc-mod-section[data-cat="productivity"] .mc-mod-section-dot      { background: var(--cat-productivity); box-shadow: 0 0 14px var(--cat-productivity); }
+.mc-mod-section[data-cat="productivity"] .mc-mod-section-eyebrow  { color: var(--cat-productivity); }
+
+/* ============================================================
+ * Card variants — action and status
+ * ============================================================ */
+
+/* ACTION variant — icon-forward, no metric, no sparkline.
+ * Layout: head row, big body block (description), footer with CTA.
+ */
+.mc-mod[data-variant="action"] {
+  min-height: 200px;
+}
+.mc-mod[data-variant="action"] .mc-mod-metric,
+.mc-mod[data-variant="action"] .mc-mod-spark {
+  display: none;
+}
+.mc-mod-action-body {
+  flex: 1;
+  display: flex; flex-direction: column; gap: 8px;
+  padding-top: 4px;
+}
+.mc-mod-action-title {
+  font-size: 22px; font-weight: 600; letter-spacing: -0.014em;
+  color: var(--ink);
+  line-height: 1.15;
+}
+.mc-mod-action-desc {
+  font-size: 13px; color: var(--ink-soft);
+  line-height: 1.5;
+}
+.mc-mod[data-variant="action"] .mc-mod-foot {
+  border-top: 1px solid var(--hairline);
+  padding-top: 12px;
+  margin-top: auto;
+}
+
+/* STATUS variant — minimal: large state dot + uptime line + action.
+ * Used for monitoring modules where the only signal is up/down.
+ */
+.mc-mod[data-variant="status"] {
+  min-height: 200px;
+}
+.mc-mod[data-variant="status"] .mc-mod-spark {
+  display: none;
+}
+.mc-mod-status-body {
+  flex: 1;
+  display: flex; flex-direction: column; gap: 14px;
+  align-items: flex-start;
+  padding: 8px 0;
+}
+.mc-mod-status-pill {
+  display: inline-flex; align-items: center; gap: 10px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--cat-color-soft, var(--accent-soft));
+  border: 1px solid color-mix(in srgb, var(--cat-color, var(--accent)) 30%, transparent);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--cat-color, var(--accent));
+}
+.mc-mod-status-pill-dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--cat-color, var(--accent));
+  box-shadow: 0 0 12px var(--cat-color, var(--accent));
+  animation: mc-pulse 2.4s ease-in-out infinite;
+}
+.mc-mod-status-figure {
+  font-size: 36px; font-weight: 600;
+  letter-spacing: -0.028em; line-height: 1;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.mc-mod-status-figure-unit {
+  font-size: 13px; font-weight: 500;
+  color: var(--ink-soft);
+  margin-left: 6px;
+}
+.mc-mod-status-meta {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px; font-weight: 600; letter-spacing: 0.18em;
+  text-transform: uppercase; color: var(--ink-mute);
+}
+
+/* Card lift on hover for action + status — match data variant feel. */
+.mc-mod[data-variant="action"]:hover,
+.mc-mod[data-variant="status"]:hover {
+  transform: translateY(-2px);
+  border-color: var(--cat-color, var(--hairline-2));
+}
+
+/* When mc-mods is inside a section, override the "alert spans 2"
+ * default — sections render their own grid so cards stay tidy. */
+.mc-mod-section .mc-mods {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
+}
+
+/* ============================================================
+ * Launcher cards — modules-as-doors
+ * ------------------------------------------------------------
+ * Identity (glyph + name + subtitle) dominates. Status pill is
+ * the single ops signal at top-right. No charts, no metrics, no
+ * deltas. Whole card is the click target. Identity color comes
+ * in via inline style on the glyph wrapper — it never touches
+ * the rest of the card.
+ *
+ * Status semantics:
+ *   healthy        → teal accent
+ *   watch          → amber
+ *   alert          → red
+ *   not-connected  → neutral gray
+ * Brand rose / pink is reserved for the brand itself; never used
+ * as a status signal.
+ * ============================================================ */
+
+/* Status palette — kept independent from --accent-2 so brand rose
+ * stays brand-only. */
+.mode-dark .mc-shell {
+  --launch-healthy:      #00c3b4;
+  --launch-healthy-soft: rgba(0, 195, 180, 0.14);
+  --launch-watch:        #ffb047;
+  --launch-watch-soft:   rgba(255, 176, 71, 0.14);
+  --launch-alert:        #ff5d5d;
+  --launch-alert-soft:   rgba(255, 93, 93, 0.14);
+  --launch-off:          rgba(240, 246, 255, 0.42);
+  --launch-off-soft:     rgba(240, 246, 255, 0.06);
+}
+.mode-light .mc-shell {
+  --launch-healthy:      #00c3b4;
+  --launch-healthy-soft: rgba(0, 195, 180, 0.14);
+  --launch-watch:        #b86a00;
+  --launch-watch-soft:   rgba(184, 106, 0, 0.14);
+  --launch-alert:        #c9242a;
+  --launch-alert-soft:   rgba(201, 36, 42, 0.12);
+  --launch-off:          rgba(12, 26, 42, 0.44);
+  --launch-off-soft:     rgba(12, 26, 42, 0.06);
+}
+
+.mc-launchers {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-flow: row dense;
+  gap: 16px;
+}
+/* Wider tiles — 2x1 spans two columns, 3x1 spans three. Height
+ * never changes; the card just gets more horizontal real estate
+ * for an inline metric block. */
+.mc-launcher[data-tile-size="2x1"] { grid-column: span 2; }
+.mc-launcher[data-tile-size="3x1"] { grid-column: span 3; }
+
+/* ============================================================
+ * Launcher card — premium surface treatment
+ * ------------------------------------------------------------
+ * Each card has four polish layers:
+ *   ::before — top identity stripe (1px, identity color, fades
+ *              to transparent at the edges) + identity glow halo
+ *              from top-left, ramps in on hover
+ *   ::after  — 1px inner highlight on the top edge that mimics
+ *              light from above (the "premium" glass detail)
+ *   surface  — subtle linear gradient from surface-2 (top) to
+ *              surface (bottom), so the card has light direction
+ *   shadow   — outer shadow tinted with the identity color at
+ *              very low opacity, intensifies on hover
+ * ============================================================ */
+.mc-launcher {
+  --identity: #64748B; /* falls back if not set inline */
+  position: relative;
+  display: flex; flex-direction: column; gap: 18px;
+  padding: 20px 20px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: 18px;
+  background:
+    linear-gradient(180deg,
+      color-mix(in srgb, var(--surface-2) 55%, var(--surface)) 0%,
+      var(--surface) 100%);
+  cursor: pointer;
+  transition:
+    transform 220ms cubic-bezier(.2, .8, .2, 1),
+    border-color 200ms ease,
+    box-shadow 220ms ease,
+    background 220ms ease;
+  min-height: 172px;
+  isolation: isolate; /* pseudo-elements stay clipped to radius */
+  overflow: hidden;
+  box-shadow:
+    0 1px 0 rgba(255,255,255,0.04) inset,        /* faint inner top edge */
+    0 8px 18px -10px rgba(0,0,0,0.45),           /* base outer shadow */
+    0 1px 1px rgba(0,0,0,0.20);
+}
+
+/* ::before — identity halo at top-left, drives the "lit up by identity"
+ * vibe at rest and on hover. */
+.mc-launcher::before {
+  content: '';
+  position: absolute; inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  background:
+    radial-gradient(60% 70% at 18% -10%,
+      color-mix(in srgb, var(--identity) 38%, transparent) 0%,
+      transparent 60%);
+  opacity: 0.32;
+  transition: opacity 240ms ease;
+}
+
+/* v2.3: inset top stripe in identity color via the existing ::after
+ * pseudo-element. 12px from each edge so it doesn't fight the rounded
+ * corners. The previous ::after was a 1px white inner highlight; the
+ * stripe replaces it (the highlight was barely visible against the
+ * identity-color halo anyway). 50% opacity at rest, ramps to 85% on
+ * hover for a subtle "this card is alive" beat. */
+
+/* ::after — v2.3 inset identity-color top stripe. 12px from each edge,
+ * 3px tall, 50% identity opacity at rest, 85% on hover. Replaces the
+ * older 1px white highlight (which got drowned out by the identity
+ * halo anyway). This is the card's brand "badge" — quiet, integrates
+ * with the rounded corners, ties the card visually to its module. */
+.mc-launcher::after {
+  content: '';
+  position: absolute;
+  top: 0; left: 12px; right: 12px;
+  height: 3px;
+  pointer-events: none;
+  background: var(--identity);
+  opacity: 0.50;
+  border-radius: 0 0 3px 3px;
+  transition: opacity 200ms ease;
+}
+.mc-launcher:hover::after { opacity: 0.85; }
+
+.mc-launcher:hover {
+  transform: translateY(-3px);
+  border-color: color-mix(in srgb, var(--identity) 35%, var(--hairline-2));
+  box-shadow:
+    0 1px 0 rgba(255,255,255,0.06) inset,
+    0 24px 48px -20px color-mix(in srgb, var(--identity) 55%, transparent),
+    0 14px 24px -16px rgba(0,0,0,0.55),
+    0 2px 1px rgba(0,0,0,0.20);
+}
+.mc-launcher:hover::before {
+  opacity: 1; /* halo + stripe come up to full intensity */
+}
+
+.mc-launcher:focus-visible {
+  outline: 2px solid var(--identity);
+  outline-offset: 2px;
+}
+
+/* ─── Light-mode variants ─────────────────────────────────── */
+/* Pure-white cards on the tinted blue-gray canvas. Elevation comes
+ * from a layered shadow + a hairline ring slightly darker than the
+ * canvas, so the card reads as a discrete object floating above the
+ * page rather than blending with it. */
+.mode-light .mc-launcher {
+  background: #ffffff;
+  border-color: rgba(12, 26, 42, 0.08);
+  box-shadow:
+    0 1px 0 rgba(255,255,255,0.95) inset,
+    0 1px 2px rgba(12, 26, 42, 0.04),
+    0 6px 16px -8px rgba(12, 26, 42, 0.14),
+    0 12px 28px -16px rgba(12, 26, 42, 0.10);
+}
+.mode-light .mc-launcher::before {
+  /* Identity halo + stripe slightly louder in light mode — they have
+   * to fight the white surface to read at all. */
+  opacity: 0.55;
+}
+/* v2.3: ::after is the identity-color top stripe. In light mode the
+ * solid identity color reads as washed-out at 50%, so we bump opacity
+ * AND keep the background as the identity color (the previous rule
+ * was painting white-on-white from a legacy v2.1 inner-highlight). */
+.mode-light .mc-launcher::after {
+  /* background already inherited from base rule (var(--identity)) */
+  opacity: 0.75;
+}
+.mode-light .mc-launcher:hover::after { opacity: 0.95; }
+.mode-light .mc-launcher:hover {
+  border-color: color-mix(in srgb, var(--identity) 28%, rgba(12, 26, 42, 0.12));
+  box-shadow:
+    0 1px 0 rgba(255,255,255,1) inset,
+    0 1px 2px rgba(12, 26, 42, 0.05),
+    0 18px 40px -18px color-mix(in srgb, var(--identity) 42%, transparent),
+    0 14px 28px -14px rgba(12, 26, 42, 0.18);
+}
+
+/* Larger light-mode surfaces (trajectory chart, briefing strip, hero
+ * greeting card) get the same elevation language as launcher cards —
+ * a soft drop-shadow so they read as floating panels above the
+ * tinted canvas, not flat painted regions. */
+.mode-light .mc-trajectory,
+.mode-light .mc-brief,
+.mode-light .mc-hero-greet {
+  box-shadow:
+    0 1px 0 rgba(255,255,255,0.95) inset,
+    0 1px 2px rgba(12, 26, 42, 0.04),
+    0 8px 20px -10px rgba(12, 26, 42, 0.12),
+    0 16px 32px -20px rgba(12, 26, 42, 0.08);
+}
+
+/* Head row: glyph (left), status pill (right). */
+.mc-launcher-head {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 12px;
+}
+
+/* ============================================================
+ * Glyph treatment
+ * ------------------------------------------------------------
+ * Two flavors:
+ *   .mc-launcher-glyph-brand  — real source mark (Meta, Google).
+ *                               Full color, never desaturated.
+ *   .mc-launcher-glyph-icon   — in-house lucide glyph, monochrome
+ *                               at full identity-color saturation.
+ *
+ * Both share the wrapper polish: tinted background, hairline ring
+ * at identity color, inner radial highlight from top-left for a
+ * subtle "glass" effect, and ambient breathing on healthy cards.
+ * ============================================================ */
+.mc-launcher-glyph {
+  position: relative;
+  width: 46px; height: 46px;
+  border-radius: 13px;
+  border: 1px solid transparent;
+  display: grid; place-items: center;
+  flex: 0 0 auto;
+  isolation: isolate;
+  overflow: hidden;
+  /* background + border-color come in via inline style (identity color). */
+  transition:
+    transform 220ms cubic-bezier(.2, .8, .2, 1),
+    box-shadow 220ms ease;
+}
+/* Inner radial highlight — top-left lit. Reads as a glass surface. */
+.mc-launcher-glyph::before {
+  content: '';
+  position: absolute; inset: 0;
+  pointer-events: none;
+  background: radial-gradient(80% 80% at 25% 15%,
+    rgba(255, 255, 255, 0.18) 0%,
+    transparent 60%);
+  z-index: 0;
+}
+/* Brand mark + lucide icon both float above the highlight. */
+.mc-launcher-glyph-brand img,
+.mc-launcher-glyph-icon svg {
+  position: relative;
+  z-index: 1;
+}
+.mc-launcher-glyph-brand img {
+  width: 26px; height: 26px;
+  display: block;
+  object-fit: contain;
+  /* Brand SVGs keep their original colors — no filters. */
+}
+.mc-launcher-glyph-icon svg {
+  width: 22px; height: 22px;
+  /* color is inherited from the wrapper (set inline to identity color),
+   * which lucide picks up via currentColor. */
+  filter: drop-shadow(0 0 6px color-mix(in srgb, currentColor 38%, transparent));
+}
+/* Ambient breathing — only healthy cards. Very slow, very subtle.
+ * Adjusts the wrapper's box-shadow inset for a quiet "alive" pulse. */
+@keyframes mc-launcher-breath {
+  0%, 100% {
+    box-shadow:
+      0 0 0 0 transparent,
+      inset 0 0 12px 0 color-mix(in srgb, currentColor 0%, transparent);
+  }
+  50% {
+    box-shadow:
+      0 0 0 0 transparent,
+      inset 0 0 14px 0 color-mix(in srgb, currentColor 22%, transparent);
+  }
+}
+.mc-launcher[data-status="healthy"] .mc-launcher-glyph-icon {
+  animation: mc-launcher-breath 6.4s ease-in-out infinite;
+}
+/* Brand-mark glyphs get the breath via background instead so we
+ * don't clash with their full-color art. */
+@keyframes mc-launcher-breath-bg {
+  0%, 100% { filter: brightness(1); }
+  50%      { filter: brightness(1.08); }
+}
+.mc-launcher[data-status="healthy"] .mc-launcher-glyph-brand {
+  animation: mc-launcher-breath-bg 6.4s ease-in-out infinite;
+}
+/* Hover pops the glyph forward slightly. */
+.mc-launcher:hover .mc-launcher-glyph {
+  transform: scale(1.04);
+}
+@media (prefers-reduced-motion: reduce) {
+  .mc-launcher[data-status="healthy"] .mc-launcher-glyph-icon,
+  .mc-launcher[data-status="healthy"] .mc-launcher-glyph-brand {
+    animation: none;
+  }
+}
+
+/* Status dot — v2.3 dropped the pill+label; the dot alone carries the
+ * status signal at top-right of each launcher card. Three states the
+ * card actually renders:
+ *   healthy (green) · watch (amber) · alert (red, pulses)
+ * Plus a 'not-connected' state for completeness (rare; future-facing). */
+.mc-launcher-dot {
+  display: inline-block;
+  width: 10px; height: 10px;
+  border-radius: 50%;
+  background: var(--launch-healthy);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--launch-healthy) 70%, transparent);
+  flex: 0 0 auto;
+}
+.mc-launcher-dot[data-status="watch"] {
+  background: var(--launch-watch);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--launch-watch) 70%, transparent);
+}
+.mc-launcher-dot[data-status="alert"] {
+  background: var(--launch-alert);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--launch-alert) 80%, transparent);
+  animation: mc-pulse 1.4s infinite;
+}
+.mc-launcher-dot[data-status="not-connected"] {
+  background: var(--launch-off);
+  box-shadow: none;
+  opacity: 0.6;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mc-launcher-dot[data-status="alert"] { animation: none; }
+}
+
+/* v2.3 status-dot legend. Sits at the top of the modules region. Tells
+ * the user what the three colored dots on the launcher cards mean.
+ * Mono caps to match the rest of the dashboard chrome. */
+.mc-modules-legend {
+  display: flex; align-items: center; flex-wrap: wrap;
+  gap: 18px;
+  padding: 10px 16px;
+  margin-bottom: 18px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--surface);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px; font-weight: 600; letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+.mode-light .mc-modules-legend {
+  background: #ffffff;
+  border-color: rgba(12, 26, 42, 0.08);
+}
+.mc-modules-legend-label {
+  color: var(--ink-mute);
+  letter-spacing: 0.20em;
+  margin-right: 4px;
+}
+.mc-modules-legend-item {
+  display: inline-flex; align-items: center; gap: 8px;
+}
+/* Make the legend dots a touch smaller than the card dots — 8px reads
+ * inline with text better than 10px. Override via specificity. */
+.mc-modules-legend-item .mc-launcher-dot {
+  width: 8px; height: 8px;
+}
+
+/* ============================================================
+ * Body — 2-column layout
+ * ------------------------------------------------------------
+ * Left column (.mc-launcher-body-text) holds the name + subtitle
+ * + optional status line. Position never changes regardless of
+ * tile size. Right column (.mc-launcher-metric) is only present
+ * on wider tiles (2x1 / 3x1) and sits in the empty horizontal
+ * space that the wider grid span creates.
+ * ============================================================ */
+.mc-launcher-body {
+  display: flex; flex-direction: row;
+  align-items: center;
+  gap: 24px;
+  flex: 1; min-width: 0;
+}
+.mc-launcher-body-text {
+  display: flex; flex-direction: column; gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+.mc-launcher-name {
+  font-size: 16px; font-weight: 600;
+  letter-spacing: -0.012em; color: var(--ink);
+  line-height: 1.2;
+}
+.mc-launcher-subtitle {
+  font-size: 12.5px; color: var(--ink-soft);
+  letter-spacing: -0.005em;
+  line-height: 1.4;
+}
+.mc-launcher-statusline {
+  margin-top: 4px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 600; letter-spacing: 0.10em;
+  color: var(--ink-mute);
+  text-transform: none;
+}
+
+/* ============================================================
+ * Inline metric — 2x1 and 3x1 tiles only
+ * ------------------------------------------------------------
+ * Right-aligned in the body row. The metric size scales with the
+ * tile size: 2x1 gets a medium metric (24px), 3x1 gets a large
+ * metric (36px) so the hero treatment delivers a hero number.
+ * ============================================================ */
+.mc-launcher-metric {
+  display: flex; flex-direction: column;
+  align-items: flex-end; gap: 4px;
+  flex: 0 0 auto;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.mc-launcher-metric-value {
+  display: inline-flex; align-items: baseline; gap: 6px;
+  color: var(--ink);
+  font-weight: 600;
+  letter-spacing: -0.026em;
+  line-height: 1;
+}
+.mc-launcher-metric-prefix {
+  font-size: 0.62em;
+  font-weight: 500;
+  color: var(--ink-soft);
+  margin-right: -2px;
+}
+.mc-launcher-metric-unit {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  margin-left: 4px;
+  align-self: center;
+}
+.mc-launcher-metric-delta {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 8px; border-radius: 6px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px; font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.mc-launcher-metric[data-deltadir="good-up"]   .mc-launcher-metric-delta,
+.mc-launcher-metric[data-deltadir="good-down"] .mc-launcher-metric-delta {
+  color: var(--launch-healthy);
+  background: var(--launch-healthy-soft);
+}
+.mc-launcher-metric[data-deltadir="bad-up"]   .mc-launcher-metric-delta,
+.mc-launcher-metric[data-deltadir="bad-down"] .mc-launcher-metric-delta {
+  color: var(--launch-alert);
+  background: var(--launch-alert-soft);
+}
+.mc-launcher-metric[data-deltadir="flat"] .mc-launcher-metric-delta {
+  color: var(--ink-mute);
+  background: rgba(255,255,255,0.04);
+}
+.mode-light .mc-launcher-metric[data-deltadir="flat"] .mc-launcher-metric-delta {
+  background: rgba(12,26,42,0.04);
+}
+.mc-launcher-metric-window {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  margin-left: 6px;
+  background: transparent;
+}
+
+/* Sizing per tile: 2x1 medium, 3x1 large. */
+.mc-launcher[data-tile-size="2x1"] .mc-launcher-metric-value {
+  font-size: 26px;
+}
+.mc-launcher[data-tile-size="3x1"] .mc-launcher-metric-value {
+  font-size: 38px;
+}
+
+/* Foot: just the "Open / Connect / Verb →" affordance, right-aligned.
+ * The metric (when present) lives in its own row above this one — see
+ * .mc-launcher-metric-row. */
+.mc-launcher-foot {
+  display: flex; align-items: center; justify-content: flex-end;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+  margin-top: auto;
+}
+
+/* v2.3a: the metric block sits inline in the body row (right-aligned),
+ * not in a separate row above the foot. This keeps cards with metrics
+ * the same height as cards without — adding a metric no longer creates
+ * vertical drift across the grid. The flex shrink/grow comes from the
+ * .mc-launcher-body row above. */
+.mc-launcher-foot-metric {
+  display: flex; flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  min-width: 0;
+  font-family: 'Inter', sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.mc-launcher-foot-metric-value {
+  display: inline-flex; align-items: baseline;
+  font-size: 17px; font-weight: 700;
+  letter-spacing: -0.018em;
+  color: var(--ink);
+  line-height: 1;
+}
+.mc-launcher-foot-metric-prefix {
+  font-size: 0.62em;
+  font-weight: 600;
+  color: var(--ink-soft);
+  margin-right: 1px;
+}
+.mc-launcher-foot-metric-suffix {
+  font-size: 0.62em;
+  font-weight: 600;
+  color: var(--ink-soft);
+  margin-left: 2px;
+}
+.mc-launcher-foot-metric-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px; font-weight: 700; letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  white-space: nowrap;
+}
+.mc-launcher-action {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  transition: color 150ms ease;
+}
+.mc-launcher:hover .mc-launcher-action {
+  color: var(--ink);
+}
+/* Action-state cards lean a hair brighter — these are tools, not telemetry. */
+.mc-launcher[data-state="action"] .mc-launcher-action {
+  color: var(--ink);
+}
+.mc-launcher[data-state="not-connected"] .mc-launcher-action {
+  color: var(--launch-off);
+}
+.mc-launcher[data-state="not-connected"]:hover .mc-launcher-action {
+  color: var(--ink-soft);
+}
+
+/* ------------------------------------------------------------ */
+/* Responsiveness                                                 */
+/* ------------------------------------------------------------ */
+
+/* 13–14" laptop range (≈1280–1440 CSS px). Wide-screen layout reads
+ * "zoomed in" at this width — hero greeting clamps near 56px, KPI
+ * metric values are 36–42px, and clamp-based titles bump close to
+ * their max ceilings since the formula uses vw. This block dials
+ * the typography + paddings down so dashboards fit a laptop fold
+ * without changing the structural grid (still 4-col modules).
+ * Stops firing above 1440px so external monitors are untouched. */
+@media (max-width: 1440px) {
+  /* ---- Header ----
+   * Tabs stay centered, search pulls in, kbd hint drops, brand gap
+   * tightens so the three grid columns stop fighting for space. */
+  .mc-head { gap: 22px; padding: 16px 32px; }
+  .mc-search { min-width: 180px; }
+  .mc-search-kbd { display: none; }
+  .mc-page { padding: 28px 32px 48px; }
+  .mc-status, .mc-footer { padding-left: 32px; padding-right: 32px; }
+
+  /* ---- Command Center hero ----
+   * The "Good evening, [name]" greeting was clamping near 34px; here
+   * it's pulled back to ≤28px so the console doesn't eat half the
+   * fold. Legacy .mc-greet (used by older hero variants) gets a
+   * matching reduction. */
+  .mc-console-greet { font-size: clamp(22px, 2.2vw, 28px); }
+  .mc-greet         { font-size: clamp(28px, 3.4vw, 42px); }
+
+  /* Console block — reclaim ~80–100px of vertical space by tightening
+   * outer padding, the gap stack between greeting/input/buttons, and
+   * the empty-state textarea height. The Asker is still inviting and
+   * still the page's gravity center; it just stops being a banner. */
+  .mc-console        { padding: 22px 24px 20px; gap: 16px; }
+  .mc-console-input  { min-height: 88px; font-size: 15px; }
+  .mc-console-starters { gap: 10px; }
+
+  /* ---- Modules grid ----
+   * KPI metric values shrink so the launcher cards don't look like
+   * scoreboard tiles. Featured/alert variants stay proportionally
+   * larger than the base. */
+  .mc-mod-metric-value { font-size: 28px; }
+  .mc-mod[data-featured="1"] .mc-mod-metric-value { font-size: 26px; }
+  .mc-mod[data-state="alert"] .mc-mod-metric-value { font-size: 32px; }
+  .mc-mod[data-featured="1"][data-state="alert"] .mc-mod-metric-value { font-size: 30px; }
+  .mc-mod-status-figure { font-size: 28px; }
+  .mc-mod-action-title { font-size: 18px; }
+
+  /* ---- Launcher cards (legacy/alt grid) ---- */
+  .mc-launcher[data-tile-size="2x1"] .mc-launcher-metric-value { font-size: 22px; }
+  .mc-launcher[data-tile-size="3x1"] .mc-launcher-metric-value { font-size: 30px; }
+
+  /* ---- Signal-preview slab ----
+   * Stat numbers in the McAdsInsights "Urgent · Insights · Actions"
+   * row + the briefing-modal headline/metric pair. */
+  .mc-signal-stat-num         { font-size: 22px; }
+  .brief-modal-headline       { font-size: clamp(18px, 1.8vw, 24px); }
+  .brief-modal-metric-value   { font-size: 22px; }
+
+  /* ---- Section titles (briefings, ads-insights, mod sections) ----
+   * 22px headers across the dashboard step to 18px. */
+  .mc-brief-title,
+  .mc-ads-insights-title,
+  .mc-mod-section-title { font-size: 18px; }
+
+  /* ---- Pulse ----
+   * Top-of-fold density. Page H1, hero H2, and the hero/card paddings
+   * all step down so the insight grid is reachable without a scroll. */
+  .pulse-section-title  { font-size: 26px; }
+  .pulse-hero-title     { font-size: clamp(22px, 2vw, 30px); }
+  .pulse-hero-head      { padding: 18px 22px 0; gap: 18px; }
+  .pulse-hero-controls  { padding: 14px 22px 0; margin-top: 14px; }
+  .pulse-col            { padding: 18px 22px 20px; gap: 12px; }
+  .pulse-card           { padding: 14px 16px 14px 20px; }
+  .pulse-briefs-title   { font-size: 18px; }
+  .pulse-briefs-head    { padding-bottom: 10px; margin-bottom: 12px; }
+}
+
+@media (max-width: 1280px) {
+  .mc-mods,
+  .mc-mod-section .mc-mods,
+  .mc-launchers { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .mc-mod[data-state="alert"] { grid-column: span 2; }
+  /* 3x1 tiles take the whole row at 3-col; 2x1 stays span 2. */
+  .mc-launcher[data-tile-size="3x1"] { grid-column: span 3; }
+
+  /* Header tightens further at the modules-grid breakpoint. */
+  .mc-head { gap: 18px; padding: 14px 24px; }
+  .mc-search { min-width: 170px; }
+  .mc-page { padding: 24px 24px 48px; }
+  .mc-status, .mc-footer { padding-left: 24px; padding-right: 24px; }
+}
+@media (max-width: 980px) {
+  .mc-hero { grid-template-columns: 1fr; }
+  .mc-brief-grid { grid-template-columns: 1fr; }
+  .mc-insight { border-right: 0; border-bottom: 1px solid var(--hairline); }
+  .mc-mods,
+  .mc-mod-section .mc-mods,
+  .mc-launchers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mc-mod[data-state="alert"] { grid-column: span 2; }
+  /* Wider tiles collapse to full-row at 2-col. */
+  .mc-launcher[data-tile-size="2x1"],
+  .mc-launcher[data-tile-size="3x1"] { grid-column: span 2; }
+  .mc-head { grid-template-columns: auto auto auto; gap: 16px; padding: 16px 20px; }
+  .mc-tabs { display: none; }
+  /* Hamburger replaces the tabs pill in the same .mc-nav grid cell. */
+  .mc-nav-toggle { display: inline-flex; }
+  /* Search collapses to icon-only — drop placeholder + ⌘K hint, square it
+   * up so it visually matches .mc-icon-btn. Click still opens the palette. */
+  .mc-search {
+    width: 34px; min-width: 0; padding: 0;
+    justify-content: center; gap: 0;
+  }
+  .mc-search > span { display: none; }
+  .mc-page { padding: 24px 20px 40px; }
+  .mc-status, .mc-footer { padding-left: 20px; padding-right: 20px; }
+  .mc-status-l, .mc-status-r { gap: 16px; }
+}
+@media (max-width: 640px) {
+  .mc-mods,
+  .mc-mod-section .mc-mods,
+  .mc-launchers { grid-template-columns: 1fr; }
+  .mc-mod[data-state="alert"] { grid-column: span 1; }
+  .mc-mod[data-state="alert"] .mc-mod-metric-value { font-size: 44px; }
+  /* Single-column at 640px — every tile is full-width regardless of size. */
+  .mc-launcher[data-tile-size="2x1"],
+  .mc-launcher[data-tile-size="3x1"] { grid-column: span 1; }
+  /* Inline metric stacks under the title at narrow widths so it doesn't crash. */
+  .mc-launcher-body { flex-direction: column; align-items: flex-start; gap: 12px; }
+  .mc-launcher-metric { align-items: flex-start; text-align: left; }
+  .mc-greet { font-size: 32px; }
+  .mc-search { display: none; }
+  .mc-avatar-name { display: none; }
+  .mc-status { font-size: 9px; flex-wrap: wrap; gap: 8px; }
+}
+
+/* ============================================================
+ * Command Center hero v2 — Clarion-led layout
+ * ------------------------------------------------------------
+ * Replaces the legacy hero (greeting card + trajectory chart +
+ * 3-up briefing). New composition:
+ *
+ *   [Ribbon: state-of-business chips, full width]
+ *   [Console (cols 1-8) ─────│ Brief (cols 9-12)]
+ *   [Since you were last here, full width — hides if empty]
+ *
+ * Reuses the elevation language already established for
+ * .mc-launcher cards (see ~line 1273+) so the dashboard reads as
+ * one coherent surface.
+ * ============================================================ */
+
+.mc-hero-v2 {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  margin-bottom: 28px;
+}
+
+/* v2.2: dropped the hero row split. The Console takes the full width
+ * of the hero column. The Overnight Brief panel was removed entirely —
+ * the asker is unambiguously the page's centerpiece now. The grid layout
+ * stays as a flex column on .mc-hero-v2 (defined above), so no wrapper
+ * is needed here. */
+
+/* ─── State-of-Business ribbon ───────────────────────────── */
+.mc-sob {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 18px;
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow:
+    0 1px 0 rgba(255,255,255,0.04) inset,
+    0 4px 14px -8px rgba(0,0,0,0.3);
+}
+.mode-light .mc-sob {
+  background: #ffffff;
+  border-color: rgba(12, 26, 42, 0.08);
+  box-shadow:
+    0 1px 0 rgba(255,255,255,0.95) inset,
+    0 1px 2px rgba(12, 26, 42, 0.04),
+    0 6px 16px -8px rgba(12, 26, 42, 0.10);
+}
+
+.mc-sob-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.22em;
+  text-transform: uppercase; color: var(--ink-mute);
+}
+.mc-sob-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.mc-sob-chip {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--hairline);
+  background: var(--canvas);
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px; color: var(--ink);
+  cursor: pointer;
+  transition: 150ms ease;
+}
+.mode-light .mc-sob-chip { background: rgba(12, 26, 42, 0.03); }
+.mc-sob-chip:hover {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+.mc-sob-chip-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.mc-sob-chip-value {
+  font-weight: 600; letter-spacing: -0.012em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.mc-sob-chip-delta {
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.04em;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ink-mute);
+}
+.mode-light .mc-sob-chip-delta { background: rgba(12, 26, 42, 0.04); }
+.mc-sob-chip[data-delta-dir="up"] .mc-sob-chip-delta {
+  color: var(--launch-healthy);
+  background: var(--launch-healthy-soft);
+}
+.mc-sob-chip[data-delta-dir="down"] .mc-sob-chip-delta {
+  color: var(--launch-watch);
+  background: var(--launch-watch-soft);
+}
+.mc-sob-chip-disconnected {
+  border-style: dashed;
+  color: var(--ink-mute);
+  background: transparent;
+}
+.mode-light .mc-sob-chip-disconnected { background: transparent; }
+.mc-sob-chip-disconnected:hover {
+  color: var(--accent);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+.mc-sob-chip-skeleton {
+  width: 140px; height: 36px;
+  background: linear-gradient(
+    90deg,
+    rgba(255,255,255,0.04) 0%,
+    rgba(255,255,255,0.10) 50%,
+    rgba(255,255,255,0.04) 100%
+  );
+  background-size: 200% 100%;
+  animation: mc-skeleton 1.4s ease-in-out infinite;
+  pointer-events: none;
+}
+.mode-light .mc-sob-chip-skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(12,26,42,0.04) 0%,
+    rgba(12,26,42,0.08) 50%,
+    rgba(12,26,42,0.04) 100%
+  );
+  background-size: 200% 100%;
+}
+@keyframes mc-skeleton {
+  0%   { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* ─── Clarion Console — the centerpiece ──────────────────── */
+.mc-console {
+  /* v2.1: more padding, deeper radius, richer identity glow ring.
+   * The card is meant to read as the page's gravity center; the extra
+   * surface area and stronger ring tell the eye to start here. */
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 32px 32px 26px;
+  border: 1px solid var(--accent-line);
+  border-radius: 24px;
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--accent) 11%, var(--surface)) 0%,
+    var(--surface) 70%
+  );
+  box-shadow:
+    0 1px 0 rgba(255,255,255,0.06) inset,
+    0 0 0 5px color-mix(in srgb, var(--accent) 8%, transparent),
+    0 22px 48px -22px color-mix(in srgb, var(--accent) 38%, transparent),
+    0 10px 24px -10px rgba(0, 0, 0, 0.40);
+  isolation: isolate;
+  overflow: hidden;
+}
+.mode-light .mc-console {
+  background: #ffffff;
+  border-color: color-mix(in srgb, var(--accent) 32%, rgba(12, 26, 42, 0.10));
+  box-shadow:
+    0 1px 0 rgba(255,255,255,1) inset,
+    0 0 0 4px color-mix(in srgb, var(--accent) 6%, transparent),
+    0 16px 38px -18px color-mix(in srgb, var(--accent) 26%, transparent),
+    0 8px 18px -10px rgba(12, 26, 42, 0.10);
+}
+/* Ambient identity glow from top-left, slightly richer in v2.1. */
+.mc-console::before {
+  content: '';
+  position: absolute; inset: 0;
+  pointer-events: none;
+  background: radial-gradient(80% 70% at 8% -10%,
+    color-mix(in srgb, var(--accent) 38%, transparent) 0%,
+    transparent 55%);
+  opacity: 0.75;
+  z-index: -1;
+}
+
+.mc-console-head {
+  display: flex; align-items: center; gap: 14px;
+}
+.mc-console-mark {
+  width: 44px; height: 44px;
+  display: grid; place-items: center;
+  flex: 0 0 auto;
+}
+.mc-console-mark svg {
+  width: 100%; height: 100%;
+}
+/* Ambient pulse modifier — applied alongside .mc-console-mark in v2.1.
+ * Slow, very subtle scale + opacity oscillation. Suppressed under
+ * prefers-reduced-motion so motion-sensitive users see a static mark. */
+@keyframes mc-clarion-pulse {
+  0%, 100% { transform: scale(1);    opacity: 0.95; }
+  50%      { transform: scale(1.04); opacity: 1.00; }
+}
+.mc-clarion-pulse svg {
+  transform-origin: center;
+  animation: mc-clarion-pulse 4.2s ease-in-out infinite;
+}
+
+/* v2.2: aura ring around the brand mark. Outer ring expands and fades
+ * on the same beat as the mark pulse, reinforcing "Clarion is alive."
+ * Uses position:absolute against the .mc-console-aura wrapper. */
+.mc-console-aura {
+  position: relative;
+  width: 56px; height: 56px;
+  display: grid; place-items: center;
+  flex: 0 0 auto;
+}
+.mc-console-aura > .mc-console-mark {
+  position: relative;
+  z-index: 1;
+}
+.mc-console-aura-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 50%, transparent);
+  pointer-events: none;
+  animation: mc-clarion-aura 4.2s ease-out infinite;
+  transform-origin: center;
+}
+@keyframes mc-clarion-aura {
+  0%   { transform: scale(0.85); opacity: 0.0; }
+  20%  { opacity: 0.55; }
+  100% { transform: scale(1.55); opacity: 0.0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mc-clarion-pulse svg,
+  .mc-console-aura-ring { animation: none; }
+  .mc-console-aura-ring { display: none; }
+}
+.mc-console-head-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mc-console-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.22em;
+  text-transform: uppercase; color: var(--accent);
+}
+.mc-console-greet {
+  /* v2.1: bumped from 22-30px → 26-34px clamp range. */
+  font-size: clamp(26px, 2.6vw, 34px);
+  font-weight: 500; letter-spacing: -0.022em;
+  color: var(--ink); margin: 0;
+  line-height: 1.12;
+}
+.mc-console-greet em { font-style: normal; font-weight: 700; }
+
+.mc-console-ask {
+  /* v2.2: position:relative so the shimmer pseudo-element can ride
+   * the border. The shimmer is a thin diagonal scan-line in the identity
+   * color, very slow (8s), low opacity. Reads as "alive" without
+   * competing with the textarea content. */
+  position: relative;
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  background: var(--canvas);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+  overflow: hidden;
+  isolation: isolate;
+}
+.mode-light .mc-console-ask {
+  background: rgba(12, 26, 42, 0.03);
+}
+/* v2.3 asker glow — replaces the old "slab translating across" effect
+ * with a perimeter trace that lives ON the input frame itself.
+ *
+ * Approach: a rotating conic-gradient masked to a ~2px ring around the
+ * border. Reads as the input frame being lit by a single bright spot
+ * sweeping around it — integrates with the input rather than passing
+ * through it. Uses CSS @property to make the conic rotation animatable
+ * (you can't transform-rotate a conic-gradient directly without it).
+ *
+ * Modern browsers support @property; older fall back to a static glow.
+ */
+@property --mc-asker-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+.mc-console-ask-shimmer {
+  position: absolute;
+  inset: -1px;           /* extend across the 1px border */
+  border-radius: 15px;   /* ask radius (14) + 1px overshoot */
+  pointer-events: none;
+  z-index: 0;
+  /* The glow: a single bright accent ARC rotating around. The arc is
+   * narrow (~30deg) so the dim portion of the perimeter outweighs the
+   * lit portion — reads as a quiet highlight, not a strobing ring. */
+  --mc-asker-angle: 0deg;
+  background: conic-gradient(
+    from var(--mc-asker-angle) at 50% 50%,
+    transparent 0deg,
+    transparent 330deg,
+    color-mix(in srgb, var(--accent) 70%, transparent) 348deg,
+    color-mix(in srgb, var(--accent) 95%, transparent) 360deg,
+    color-mix(in srgb, var(--accent) 70%, transparent) 372deg,
+    transparent 390deg
+  );
+  /* Mask trick: keep only the perimeter ring, cut out the interior so
+   * the glow doesn't bleed onto the textarea content. */
+  padding: 2px;
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+          mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+          mask-composite: exclude;
+  animation: mc-asker-glow 6s linear infinite;
+  opacity: 0.9;
+}
+.mc-console-ask:focus-within .mc-console-ask-shimmer {
+  /* Focus brings the glow up — input feels "active" while you type. */
+  opacity: 1;
+}
+@keyframes mc-asker-glow {
+  to { --mc-asker-angle: 360deg; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mc-console-ask-shimmer {
+    animation: none;
+    /* Static soft accent ring instead of a rotating arc. */
+    background: linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--accent) 25%, transparent),
+      transparent 70%
+    );
+    opacity: 0.5;
+  }
+}
+.mc-console-ask:focus-within {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.mc-console-input {
+  /* v2.1: bumped min-height from 72 → 120px and font 15 → 16px so the
+   * Asker reads as a serious chat surface, not an inline search box.
+   * v2.2: identity-color caret. */
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  min-height: 120px;
+  resize: vertical;
+  background: transparent;
+  border: 0; outline: 0;
+  font-family: 'Inter', sans-serif;
+  font-size: 16px; line-height: 1.55;
+  color: var(--ink);
+  caret-color: var(--accent);
+  letter-spacing: -0.005em;
+}
+.mc-console-input::placeholder {
+  color: var(--ink-mute);
+  /* fade transitions are handled by the JS rotation — keep the CSS
+   * placeholder steady so prefers-reduced-motion users still get a clean
+   * read. */
+}
+.mc-console-ask-foot {
+  position: relative;
+  z-index: 1;
+}
+
+.mc-console-ask-foot {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px;
+}
+.mc-console-hint {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 600; letter-spacing: 0.10em;
+  color: var(--ink-mute);
+}
+.mc-console-kbd {
+  display: inline-block;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.06em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ink-soft);
+  border: 1px solid var(--hairline);
+  margin: 0 1px;
+}
+.mode-light .mc-console-kbd { background: rgba(12, 26, 42, 0.06); }
+
+.mc-console-go {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 9px 16px;
+  border-radius: 10px;
+  border: 0; cursor: pointer;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.18em;
+  text-transform: uppercase;
+  transition: 150ms ease;
+}
+.mc-console-go:hover { filter: brightness(1.10); }
+.mc-console-go:disabled {
+  opacity: 0.45; cursor: not-allowed; filter: none;
+}
+
+/* v2.3: pair the primary "Ask Clarion" CTA with a ghost "Open Analyst"
+ * secondary that routes to the analyst page with no prefilled prompt.
+ * The row right-aligns; secondary sits to the left of primary so the
+ * primary still anchors the right edge (where the user's eye lands). */
+.mc-console-go-row {
+  display: inline-flex; align-items: center; gap: 8px;
+}
+.mc-console-go-secondary {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--accent-line);
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px; font-weight: 700; letter-spacing: 0.16em;
+  text-transform: uppercase;
+  transition: 150ms ease;
+}
+.mc-console-go-secondary:hover {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.mc-console-starters {
+  display: flex; flex-direction: column; gap: 12px;
+}
+/* v2.2: starters label is now an attributed phrase ("Clarion suggests · N
+ * questions from your data"), not a dry "Try asking". Includes a sparkle
+ * icon. The strong inline emphasizes the count to make the data-driven
+ * source obvious at a glance. */
+.mc-console-starters-label {
+  display: inline-flex; align-items: center; gap: 8px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.20em;
+  text-transform: uppercase; color: var(--accent);
+}
+.mc-console-starters-label > svg {
+  /* The sparkle icon inherits the eyebrow color; bumping its size a
+   * hair gives the label a subtle visual anchor. */
+  flex: 0 0 auto;
+}
+.mc-console-starters-label span { color: var(--ink-mute); }
+.mc-console-starters-label strong {
+  color: var(--ink); font-weight: 700;
+}
+
+/* v2.2: 3×2 grid (was a flex-wrap row). Drops to 2 cols at tablet,
+ * 1 col on mobile. Equal-width chips look intentional rather than
+ * "ran out of room and wrapped". */
+.mc-console-starters-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 980px) {
+  .mc-console-starters-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .mc-console-starters-grid { grid-template-columns: 1fr; }
+}
+
+.mc-console-starter {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--hairline);
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 12.5px; color: var(--ink);
+  cursor: pointer;
+  transition: 180ms ease;
+  font-family: 'Inter', sans-serif;
+  text-align: left;
+  min-width: 0;
+}
+.mode-light .mc-console-starter { background: rgba(12, 26, 42, 0.03); }
+.mc-console-starter:hover {
+  color: var(--ink);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 14px -8px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.mc-console-starter-label {
+  flex: 1; min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  letter-spacing: -0.005em;
+}
+/* Attribution badge — small chip on the right edge showing which data
+ * source triggered the suggestion (META, GOOGLE, BRIEF, PIPELINE, OPS).
+ * Each source gets its own identity color so the user can scan the grid
+ * and instantly see which suggestions came from which side of the data. */
+.mc-console-starter-attribution {
+  display: inline-flex; align-items: center;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px; font-weight: 700; letter-spacing: 0.16em;
+  text-transform: uppercase;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--ink-mute);
+  border: 1px solid var(--hairline);
+  flex: 0 0 auto;
+}
+.mode-light .mc-console-starter-attribution { background: rgba(12, 26, 42, 0.05); }
+.mc-console-starter[data-source="META"] .mc-console-starter-attribution {
+  color: #4d8eff;
+  background: rgba(77, 142, 255, 0.12);
+  border-color: rgba(77, 142, 255, 0.30);
+}
+.mc-console-starter[data-source="GOOGLE"] .mc-console-starter-attribution {
+  color: #ffb047;
+  background: rgba(255, 176, 71, 0.14);
+  border-color: rgba(255, 176, 71, 0.32);
+}
+.mc-console-starter[data-source="BRIEF"] .mc-console-starter-attribution {
+  color: var(--launch-alert);
+  background: var(--launch-alert-soft);
+  border-color: color-mix(in srgb, var(--launch-alert) 38%, transparent);
+}
+.mc-console-starter[data-source="PIPELINE"] .mc-console-starter-attribution {
+  color: var(--launch-healthy);
+  background: var(--launch-healthy-soft);
+  border-color: color-mix(in srgb, var(--launch-healthy) 30%, transparent);
+}
+.mc-console-starter[data-source="OPS"] .mc-console-starter-attribution {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+
+.mc-console-starter-skeleton {
+  height: 44px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    rgba(255,255,255,0.04) 0%,
+    rgba(255,255,255,0.10) 50%,
+    rgba(255,255,255,0.04) 100%
+  );
+  background-size: 200% 100%;
+  animation: mc-skeleton 1.4s ease-in-out infinite;
+  border-color: transparent;
+}
+.mode-light .mc-console-starter-skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(12,26,42,0.04) 0%,
+    rgba(12,26,42,0.08) 50%,
+    rgba(12,26,42,0.04) 100%
+  );
+  background-size: 200% 100%;
+}
+
+/* ─── Overnight Brief panel ──────────────────────────────── */
+.mc-brief-panel {
+  display: flex; flex-direction: column; gap: 14px;
+  padding: 22px;
+  border: 1px solid var(--hairline);
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow:
+    0 1px 0 rgba(255,255,255,0.04) inset,
+    0 8px 24px -14px rgba(0, 0, 0, 0.4);
+  /* Severity stripe — top, identity color of the severity. */
+  position: relative;
+  isolation: isolate;
+}
+.mode-light .mc-brief-panel {
+  background: #ffffff;
+  border-color: rgba(12, 26, 42, 0.08);
+  box-shadow:
+    0 1px 0 rgba(255,255,255,1) inset,
+    0 1px 2px rgba(12, 26, 42, 0.04),
+    0 8px 20px -10px rgba(12, 26, 42, 0.12);
+}
+.mc-brief-panel::before {
+  content: '';
+  position: absolute; left: 0; top: 0; right: 0; height: 3px;
+  background: var(--launch-healthy);
+  border-radius: 20px 20px 0 0;
+  opacity: 0.85;
+}
+.mc-brief-panel[data-severity="watch"]::before { background: var(--launch-watch); }
+.mc-brief-panel[data-severity="urgent"]::before { background: var(--launch-alert); }
+
+.mc-brief-panel-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px;
+}
+.mc-brief-panel-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.22em;
+  text-transform: uppercase; color: var(--ink-mute);
+}
+.mc-brief-severity {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.16em;
+  text-transform: uppercase;
+  border: 1px solid transparent;
+}
+.mc-brief-severity-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+}
+.mc-brief-severity[data-severity="info"] {
+  color: var(--launch-healthy);
+  background: var(--launch-healthy-soft);
+  border-color: color-mix(in srgb, var(--launch-healthy) 30%, transparent);
+}
+.mc-brief-severity[data-severity="info"] .mc-brief-severity-dot {
+  background: var(--launch-healthy);
+  box-shadow: 0 0 8px var(--launch-healthy);
+}
+.mc-brief-severity[data-severity="watch"] {
+  color: var(--launch-watch);
+  background: var(--launch-watch-soft);
+  border-color: color-mix(in srgb, var(--launch-watch) 32%, transparent);
+}
+.mc-brief-severity[data-severity="watch"] .mc-brief-severity-dot {
+  background: var(--launch-watch);
+  box-shadow: 0 0 8px var(--launch-watch);
+}
+.mc-brief-severity[data-severity="urgent"] {
+  color: var(--launch-alert);
+  background: var(--launch-alert-soft);
+  border-color: color-mix(in srgb, var(--launch-alert) 38%, transparent);
+}
+.mc-brief-severity[data-severity="urgent"] .mc-brief-severity-dot {
+  background: var(--launch-alert);
+  box-shadow: 0 0 10px var(--launch-alert);
+  animation: mc-pulse 1.4s infinite;
+}
+
+.mc-brief-headline {
+  font-size: 18px; font-weight: 600;
+  letter-spacing: -0.014em; line-height: 1.25;
+  color: var(--ink); margin: 0;
+  text-wrap: balance;
+}
+.mc-brief-body {
+  font-size: 13.5px; line-height: 1.55;
+  color: var(--ink-soft);
+  margin: 0;
+  letter-spacing: -0.005em;
+}
+
+.mc-brief-actions {
+  display: flex; flex-wrap: wrap; gap: 8px;
+  margin-top: auto;
+}
+.mc-brief-cta-primary {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 8px 14px;
+  border-radius: 9px;
+  border: 0; cursor: pointer;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px; font-weight: 700; letter-spacing: 0.16em;
+  text-transform: uppercase;
+  transition: 150ms ease;
+}
+.mc-brief-cta-primary:hover { filter: brightness(1.08); }
+.mc-brief-cta-secondary {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--hairline);
+  background: transparent;
+  color: var(--ink-soft);
+  cursor: pointer;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px; font-weight: 700; letter-spacing: 0.16em;
+  text-transform: uppercase;
+  transition: 150ms ease;
+}
+.mc-brief-cta-secondary:hover {
+  color: var(--accent);
+  border-color: var(--accent-line);
+}
+
+.mc-brief-meta {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 600; letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  margin-top: 4px;
+}
+
+.mc-brief-skeleton-headline,
+.mc-brief-skeleton-body {
+  height: 14px;
+  border-radius: 6px;
+  background: linear-gradient(
+    90deg,
+    rgba(255,255,255,0.04) 0%,
+    rgba(255,255,255,0.10) 50%,
+    rgba(255,255,255,0.04) 100%
+  );
+  background-size: 200% 100%;
+  animation: mc-skeleton 1.4s ease-in-out infinite;
+}
+.mc-brief-skeleton-headline { height: 22px; width: 80%; }
+.mc-brief-skeleton-body.short { width: 60%; }
+.mode-light .mc-brief-skeleton-headline,
+.mode-light .mc-brief-skeleton-body {
+  background: linear-gradient(
+    90deg,
+    rgba(12,26,42,0.04) 0%,
+    rgba(12,26,42,0.08) 50%,
+    rgba(12,26,42,0.04) 100%
+  );
+  background-size: 200% 100%;
+}
+
+/* ─── Signal preview (v2.4) ──────────────────────────────
+ * The dashboard is a TEASER for the Pulse / Signal page. This slab
+ * shows a one-glance summary (urgent · insights · actions), a single
+ * featured insight, a single featured action, and CTAs that all route
+ * into Pulse where users get the full read across Google / Meta /
+ * Salesforce plus daily briefings. Empty state offers a generation
+ * shortcut into SynthReport.
+ *
+ * Class scope: .mc-signal-preview is the section root; everything
+ * else (.mc-signal-stats, .mc-signal-features, .mc-signal-cta-*) is
+ * scoped under it. Replaces the earlier full-detail .mc-ads-insights
+ * grid that competed with Pulse for the same content. */
+/* ── Section root ────────────────────────────────────────── */
+.mc-signal-preview {
+  display: flex; flex-direction: column; gap: 16px;
+  padding: 22px 24px;
+  border: 1px solid var(--hairline);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow:
+    0 1px 0 rgba(255,255,255,0.05) inset,
+    0 8px 22px -12px rgba(0,0,0,0.36);
+}
+.mode-light .mc-signal-preview {
+  background: #ffffff;
+  border-color: rgba(12, 26, 42, 0.08);
+  box-shadow:
+    0 1px 0 rgba(255,255,255,1) inset,
+    0 1px 2px rgba(12, 26, 42, 0.04),
+    0 8px 20px -10px rgba(12, 26, 42, 0.10);
+}
+
+/* ── Header ─────────────────────────────────────────────── */
+.mc-signal-preview-head {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.mc-signal-preview-head-left {
+  display: flex; align-items: center; gap: 14px;
+  min-width: 0;
+}
+.mc-signal-preview-mark {
+  width: 36px; height: 36px;
+  display: grid; place-items: center;
+  flex: 0 0 auto;
+}
+.mc-signal-preview-mark svg { width: 100%; height: 100%; }
+.mc-signal-preview-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.22em;
+  text-transform: uppercase; color: var(--accent);
+}
+.mc-signal-preview-title {
+  font-size: 18px; font-weight: 600; letter-spacing: -0.014em;
+  color: var(--ink); margin: 4px 0 0;
+}
+.mc-signal-preview-meta {
+  display: inline-flex; align-items: center; gap: 12px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 600; letter-spacing: 0.16em;
+  text-transform: uppercase; color: var(--ink-mute);
+}
+.mc-signal-preview-stamp { white-space: nowrap; }
+
+/* ── Stat tiles row ─────────────────────────────────────── */
+.mc-signal-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.mc-signal-stat {
+  position: relative;
+  display: flex; flex-direction: column; align-items: flex-start;
+  gap: 4px;
+  padding: 14px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--canvas);
+  text-align: left;
+  cursor: pointer;
+  transition: 160ms ease;
+  font-family: 'Inter', sans-serif;
+  overflow: hidden;
+}
+.mode-light .mc-signal-stat { background: rgba(12, 26, 42, 0.03); }
+.mc-signal-stat::before {
+  content: '';
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 3px;
+  background: var(--launch-healthy);
+}
+.mc-signal-stat[data-tone="urgent"]::before  { background: var(--launch-alert); }
+.mc-signal-stat[data-tone="watch"]::before   { background: var(--launch-watch); }
+.mc-signal-stat[data-tone="info"]::before    { background: var(--launch-healthy); }
+.mc-signal-stat[data-tone="idle"]::before    { background: var(--hairline-2); }
+.mc-signal-stat:hover {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+.mc-signal-stat-num {
+  font-family: 'Inter', sans-serif;
+  font-size: 28px; font-weight: 700;
+  letter-spacing: -0.024em;
+  color: var(--ink);
+  line-height: 1;
+}
+.mc-signal-stat[data-tone="urgent"] .mc-signal-stat-num { color: var(--launch-alert); }
+.mc-signal-stat-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.18em;
+  text-transform: uppercase; color: var(--ink-mute);
+}
+/* Skeleton variant — same footprint, no interactivity. */
+.mc-signal-stat-skeleton {
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    rgba(255,255,255,0.04) 0%,
+    rgba(255,255,255,0.10) 50%,
+    rgba(255,255,255,0.04) 100%
+  );
+  background-size: 200% 100%;
+  animation: mc-skeleton 1.4s ease-in-out infinite;
+  height: 64px;
+}
+.mode-light .mc-signal-stat-skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(12,26,42,0.04) 0%,
+    rgba(12,26,42,0.08) 50%,
+    rgba(12,26,42,0.04) 100%
+  );
+  background-size: 200% 100%;
+}
+
+/* ── Featured insight + action teasers ─────────────────── */
+.mc-signal-features {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.mc-signal-feature {
+  /* Was a single <button> in v2.4 — now a wrapper containing the body
+   * (its own button → Open Pulse) and a foot pill (its own button →
+   * Ask Clarion). Cursor stays default; the inner buttons have their
+   * own pointer cursor. */
+  position: relative;
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 14px 16px 12px 19px;  /* extra left padding for the stripe */
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--canvas);
+  text-align: left;
+  transition: 160ms ease;
+  font-family: 'Inter', sans-serif;
+  overflow: hidden;
+}
+.mode-light .mc-signal-feature { background: rgba(12, 26, 42, 0.03); }
+.mc-signal-feature::before {
+  content: '';
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 3px;
+  background: var(--launch-healthy);
+}
+.mc-signal-feature[data-severity="watch"]::before,
+.mc-signal-feature[data-tone="watch"]::before    { background: var(--launch-watch); }
+.mc-signal-feature[data-severity="urgent"]::before,
+.mc-signal-feature[data-tone="urgent"]::before   { background: var(--launch-alert); }
+.mc-signal-feature:hover:not(.mc-signal-feature-empty) {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+.mc-signal-feature-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px;
+}
+.mc-signal-feature-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.mc-signal-feature[data-severity="urgent"] .mc-signal-feature-eyebrow,
+.mc-signal-feature[data-tone="urgent"] .mc-signal-feature-eyebrow { color: var(--launch-alert); }
+.mc-signal-feature[data-severity="watch"] .mc-signal-feature-eyebrow,
+.mc-signal-feature[data-tone="watch"] .mc-signal-feature-eyebrow   { color: var(--launch-watch); }
+.mc-signal-feature-head svg {
+  flex: 0 0 auto;
+  color: var(--ink-mute);
+  transition: transform 160ms ease, color 160ms ease;
+}
+.mc-signal-feature:hover .mc-signal-feature-head svg {
+  color: var(--accent);
+  transform: translateX(2px);
+}
+.mc-signal-feature-title {
+  font-size: 14px; font-weight: 600; letter-spacing: -0.010em;
+  color: var(--ink); margin: 0;
+  line-height: 1.30;
+  /* Clamp to 2 lines so verbose titles don't blow out the slab. */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.mc-signal-feature-body {
+  font-size: 12.5px; line-height: 1.50;
+  color: var(--ink-soft);
+  letter-spacing: -0.004em;
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+/* Empty-feature placeholder — dashed border, no hover. */
+.mc-signal-feature-empty {
+  cursor: default;
+  border-style: dashed;
+  background: transparent;
+  color: var(--ink-mute);
+  font-size: 12.5px; letter-spacing: -0.004em;
+  display: grid; place-items: center;
+  min-height: 80px;
+  text-align: center;
+}
+.mc-signal-feature-empty::before { display: none; }
+.mode-light .mc-signal-feature-empty { background: transparent; }
+/* Skeleton variant — taller block matching real cards. */
+.mc-signal-feature-skeleton {
+  pointer-events: none;
+  height: 100px;
+  background: linear-gradient(
+    90deg,
+    rgba(255,255,255,0.04) 0%,
+    rgba(255,255,255,0.10) 50%,
+    rgba(255,255,255,0.04) 100%
+  );
+  background-size: 200% 100%;
+  animation: mc-skeleton 1.4s ease-in-out infinite;
+}
+.mc-signal-feature-skeleton::before { display: none; }
+.mode-light .mc-signal-feature-skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(12,26,42,0.04) 0%,
+    rgba(12,26,42,0.08) 50%,
+    rgba(12,26,42,0.04) 100%
+  );
+  background-size: 200% 100%;
+}
+
+/* ── Footer band — strong "Open Pulse" CTA ─────────────── */
+.mc-signal-preview-foot {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 16px;
+  padding-top: 4px;
+  flex-wrap: wrap;
+}
+.mc-signal-preview-foot-text {
+  font-size: 13px;
+  color: var(--ink-soft);
+  letter-spacing: -0.004em;
+  line-height: 1.5;
+  max-width: 60ch;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+/* ── CTA system (pill, primary, ghost, block) ──────────── */
+.mc-signal-cta {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 9px 14px;
+  border-radius: 9px;
+  cursor: pointer;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.18em;
+  text-transform: uppercase;
+  transition: 150ms ease;
+  flex: 0 0 auto;
+  border: 1px solid transparent;
+}
+/* Primary — solid teal pill. Used in empty state + foot block. */
+.mc-signal-cta-primary,
+.mc-signal-cta-block {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.mc-signal-cta-primary:hover,
+.mc-signal-cta-block:hover { filter: brightness(1.10); }
+/* Block — full-width footer CTA, slightly taller for the moment. */
+.mc-signal-cta-block { padding: 11px 18px; font-size: 10.5px; }
+/* Ghost — secondary CTA in the empty state. */
+.mc-signal-cta-ghost {
+  background: transparent;
+  border-color: var(--hairline);
+  color: var(--ink-soft);
+}
+.mc-signal-cta-ghost:hover {
+  color: var(--accent);
+  border-color: var(--accent-line);
+}
+/* Pill — header CTA, lives next to the timestamp. */
+.mc-signal-cta-pill {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-line);
+  padding: 6px 11px;
+  font-size: 9.5px; letter-spacing: 0.16em;
+}
+.mc-signal-cta-pill:hover {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* ── Empty state ───────────────────────────────────────── */
+.mc-signal-preview-empty {
+  /* Empty state collapses the outer slab into a single hosted card. */
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.mode-light .mc-signal-preview-empty {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.mc-signal-empty-card {
+  display: flex; align-items: center; gap: 24px;
+  padding: 26px 28px;
+  border-radius: 18px;
+  border: 1px solid var(--accent-line);
+  background: linear-gradient(
+    150deg,
+    color-mix(in srgb, var(--accent) 9%, var(--surface)) 0%,
+    var(--surface) 75%
+  );
+  box-shadow:
+    0 1px 0 rgba(255,255,255,0.05) inset,
+    0 0 0 4px color-mix(in srgb, var(--accent) 6%, transparent),
+    0 14px 32px -16px color-mix(in srgb, var(--accent) 28%, transparent),
+    0 8px 18px -10px rgba(0,0,0,0.30);
+}
+.mode-light .mc-signal-empty-card {
+  background: #ffffff;
+  border-color: color-mix(in srgb, var(--accent) 30%, rgba(12, 26, 42, 0.08));
+  box-shadow:
+    0 1px 0 rgba(255,255,255,1) inset,
+    0 0 0 4px color-mix(in srgb, var(--accent) 6%, transparent),
+    0 12px 28px -14px color-mix(in srgb, var(--accent) 24%, transparent),
+    0 6px 14px -8px rgba(12, 26, 42, 0.10);
+}
+.mc-signal-empty-mark {
+  width: 52px; height: 52px;
+  display: grid; place-items: center;
+  flex: 0 0 auto;
+}
+.mc-signal-empty-mark svg { width: 100%; height: 100%; }
+.mc-signal-empty-body {
+  display: flex; flex-direction: column; gap: 6px;
+  flex: 1; min-width: 0;
+}
+.mc-signal-empty-title {
+  font-size: 18px; font-weight: 600; letter-spacing: -0.014em;
+  color: var(--ink); margin: 0;
+}
+.mc-signal-empty-text {
+  margin: 0;
+  font-size: 13px; color: var(--ink-soft); letter-spacing: -0.005em;
+  max-width: 64ch; line-height: 1.5;
+}
+/* Empty-state primary CTA breathes off the explainer paragraph above. */
+.mc-signal-empty-body .mc-signal-cta-primary {
+  align-self: flex-start;
+  margin-top: 8px;
+}
+
+/* ── Responsive ─────────────────────────────────────────── */
+@media (max-width: 1100px) {
+  .mc-hero-v2-row { grid-template-columns: 1fr; }
+}
+@media (max-width: 820px) {
+  .mc-signal-features { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .mc-console { padding: 20px; gap: 18px; }
+  .mc-console-greet { font-size: 24px; }
+  .mc-console-input { min-height: 96px; font-size: 15px; }
+  .mc-brief-panel { padding: 18px; }
+  .mc-brief-headline { font-size: 16px; }
+  .mc-sob,
+  .mc-signal-preview { padding: 14px 16px; }
+  .mc-signal-stats { grid-template-columns: 1fr; }
+  .mc-signal-empty-card { flex-direction: column; align-items: flex-start; gap: 16px; }
+}
+
+/* ============================================================
+ * Pulse — inline tab on the Mission Control shell (v2 redesign).
+ * ------------------------------------------------------------
+ * One hero slab carries the source tabs, horizon toggle, and the
+ * insight/action two-column grid. A trailing band carries the
+ * three daily briefings. Tone is communicated by a left-edge
+ * stripe on each card (alert/warn/win/rhythm) — no per-card
+ * surface tint. Tokens come from .mc-shell.
+ * ============================================================ */
+
+.pulse-section-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px; font-weight: 700;
+  letter-spacing: 0.22em; text-transform: uppercase;
+  color: var(--accent);
+  display: inline-flex; align-items: center; gap: 12px;
+  margin-bottom: 12px;
+}
+.pulse-section-eyebrow::before {
+  content: ''; width: 28px; height: 1px; background: var(--accent-line);
+}
+.pulse-section-title {
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 32px; font-weight: 600; letter-spacing: -0.022em;
+  color: var(--ink); margin: 0; line-height: 1.05;
+}
+
+.pulse-strip {
+  margin-bottom: 24px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+/* ── Two-column layout: hero (insights+actions) | sticky briefings rail ──
+ * Right rail is fixed at 380px so the cards are big enough to read at a
+ * glance and the left hero gets predictable line-length for the
+ * insight/action two-up grid inside it. align-items: start lets sticky
+ * engage on the rail without the hero forcing a stretch. */
+.pulse-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  gap: 28px;
+  align-items: start;
+  margin-bottom: 32px;
+}
+
+/* ── Lead surface — Insights & Recommended Actions ── */
+
+.pulse-hero {
+  border: 1px solid var(--border-elev);
+  border-radius: 24px;
+  background: var(--surface-2);
+  box-shadow:
+    var(--shadow-elev),
+    inset 0 0 0 1px var(--accent-line),
+    inset 0 0 60px -20px var(--accent-soft);
+  /* Margin moved to .pulse-layout — let the grid own spacing. */
+  overflow: hidden;
+}
+
+.pulse-hero-head {
+  display: flex; align-items: flex-end; justify-content: space-between;
+  gap: 24px;
+  padding: 22px 28px 0;
+}
+.pulse-hero-head-l { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.pulse-hero-head-r { display: inline-flex; align-items: center; gap: 12px; flex-shrink: 0; padding-bottom: 4px; }
+
+.pulse-hero-meta-row { display: flex; align-items: center; gap: 12px; }
+.pulse-hero-mark {
+  width: 30px; height: 30px; flex: 0 0 30px;
+  display: grid; place-items: center;
+}
+.pulse-hero-mark svg { width: 100%; height: 100%; }
+.pulse-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px; font-weight: 700;
+  letter-spacing: 0.22em; text-transform: uppercase;
+  color: var(--accent);
+  display: inline-flex; align-items: center; gap: 12px;
+}
+.pulse-eyebrow::before {
+  content: ''; width: 28px; height: 1px; background: var(--accent-line);
+}
+
+.pulse-hero-title {
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: clamp(28px, 2.6vw, 40px);
+  font-weight: 600; letter-spacing: -0.02em; line-height: 1.05;
+  color: var(--ink); margin: 0;
+}
+
+.pulse-gen {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.22em;
+  text-transform: uppercase; color: var(--ink-mute);
+  display: inline-flex; align-items: center; gap: 14px;
+}
+.pulse-gen-link {
+  color: var(--accent); cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px;
+  background: none; border: none; padding: 0;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.22em;
+  text-transform: uppercase;
+}
+.pulse-gen-link:hover { color: var(--ink); }
+
+/* ── Source tabs + horizon toggle row ── */
+
+.pulse-hero-controls {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 24px;
+  padding: 18px 28px 0;
+  margin-top: 20px;
+  border-top: 1px solid var(--hairline);
+}
+.pulse-tabs { display: inline-flex; gap: 0; flex-wrap: wrap; }
+.pulse-tab {
+  position: relative;
+  padding: 14px 18px 14px 0;
+  margin-right: 22px;
+  background: transparent; border: none;
+  font-family: 'Inter', sans-serif;
+  font-size: 13.5px; font-weight: 500;
+  letter-spacing: -0.005em;
+  color: var(--ink-mute); cursor: pointer;
+  transition: 150ms;
+  display: inline-flex; align-items: center; gap: 8px;
+}
+.pulse-tab:hover { color: var(--ink-soft); }
+.pulse-tab.on { color: var(--ink); font-weight: 600; }
+.pulse-tab.on::after {
+  content: '';
+  position: absolute; left: 0; right: 18px; bottom: -1px;
+  height: 2px; background: var(--accent);
+  border-radius: 2px;
+}
+.pulse-tab-count {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700;
+  letter-spacing: 0.18em;
+  padding: 2px 6px; border-radius: 5px;
+  background: rgba(255,255,255,0.06);
+  color: var(--ink-mute);
+}
+.mode-light .pulse-tab-count { background: rgba(12,26,42,0.06); }
+.pulse-tab.on .pulse-tab-count {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.pulse-horizon {
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid var(--border-card);
+  border-radius: 999px;
+  background: rgba(255,255,255,0.02);
+}
+.mode-light .pulse-horizon { background: rgba(12,26,42,0.02); }
+.pulse-horizon-btn {
+  padding: 6px 14px;
+  font-family: 'Inter', sans-serif;
+  font-size: 11.5px; font-weight: 500; letter-spacing: -0.005em;
+  color: var(--ink-mute);
+  background: transparent; border: none; cursor: pointer;
+  border-radius: 999px;
+  transition: 150ms;
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.pulse-horizon-btn:hover:not(.on) { color: var(--ink-soft); }
+.pulse-horizon-btn.on {
+  background: var(--accent);
+  color: var(--accent-ink); font-weight: 600;
+}
+
+/* ── Two-column split: insights / actions ── */
+
+.pulse-split {
+  display: grid; grid-template-columns: 1fr 1fr;
+  border-top: 1px solid var(--hairline);
+  margin-top: 18px;
+}
+.pulse-col {
+  padding: 22px 28px 24px;
+  display: flex; flex-direction: column; gap: 14px;
+  min-width: 0;
+}
+.pulse-col + .pulse-col { border-left: 1px solid var(--hairline); }
+.pulse-col-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 6px;
+}
+.pulse-col-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700;
+  letter-spacing: 0.22em; text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.pulse-col-count {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--ink-mute);
+}
+
+/* ── Insight / action card — left-stripe-driven tone ── */
+
+.pulse-card {
+  position: relative;
+  padding: 16px 18px 16px 22px;
+  background: var(--surface);
+  border: 1px solid var(--border-card);
+  border-radius: 14px;
+  display: flex; flex-direction: column; gap: 10px;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  color: inherit;
+  transition: 180ms ease;
+}
+.pulse-card::before {
+  content: '';
+  position: absolute; left: 0; top: 12px; bottom: 12px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--ink-faint);
+  transition: 180ms ease;
+}
+.pulse-card[data-tone="alert"]::before  { background: var(--crit); }
+.pulse-card[data-tone="warn"]::before   { background: var(--warn); }
+.pulse-card[data-tone="win"]::before    { background: var(--ok); }
+.pulse-card[data-tone="rhythm"]::before { background: var(--accent-2); opacity: 0.7; }
+
+.pulse-card:hover {
+  border-color: var(--accent-line);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-card);
+}
+
+.pulse-card-row {
+  display: flex; align-items: center; gap: 8px;
+  flex-wrap: wrap;
+}
+.pulse-card-row-spacer { flex: 1; }
+
+.pulse-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.16em;
+  text-transform: uppercase;
+  border: 1px solid transparent;
+}
+.pulse-pill::before {
+  content: ''; width: 5px; height: 5px; border-radius: 50%;
+  background: currentColor;
+}
+.pulse-pill[data-tone="alert"]  { color: var(--crit); background: var(--crit-soft); border-color: var(--crit-line); }
+.pulse-pill[data-tone="warn"]   { color: var(--warn); background: var(--warn-soft); border-color: var(--warn-line); }
+.pulse-pill[data-tone="win"]    { color: var(--ok);   background: var(--ok-soft);   border-color: var(--ok-line); }
+.pulse-pill[data-tone="rhythm"] { color: var(--accent-2); background: var(--accent-2-soft); border-color: var(--accent-2-line); }
+
+.pulse-pill-urgency {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.pulse-source-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.18em;
+  text-transform: uppercase;
+  background: rgba(255,255,255,0.05);
+  border: 1px solid var(--border-card);
+}
+.mode-light .pulse-source-pill { background: rgba(12,26,42,0.04); }
+.pulse-source-pill[data-source="META"]    { color: var(--mod-meta); }
+.pulse-source-pill[data-source="GOOGLE"]  { color: var(--mod-gads); }
+.pulse-source-pill[data-source="PIPELINE"]{ color: var(--mod-crm); }
+.pulse-source-pill[data-source="OPPS"]    { color: var(--mod-ben); }
+.pulse-source-pill[data-source="CALLS"]   { color: var(--mod-ctm); }
+
+.pulse-card-title {
+  font-size: 14.5px; font-weight: 600; letter-spacing: -0.012em;
+  color: var(--ink); line-height: 1.32;
+  margin: 0; text-wrap: pretty;
+}
+.pulse-card-body {
+  font-size: 13px; line-height: 1.55; color: var(--ink-soft);
+  margin: 0;
+  text-wrap: pretty;
+}
+.pulse-card-impact {
+  font-size: 12.5px; line-height: 1.5;
+  padding: 10px 12px;
+  border-left: 2px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--ink-soft);
+  border-radius: 0 8px 8px 0;
+  margin-top: 4px;
+}
+.pulse-card-impact b {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--accent);
+  display: block; margin-bottom: 4px;
+}
+
+/* ── Empty (source, window) ── */
+
+.pulse-empty {
+  padding: 40px 28px 44px;
+  display: flex; flex-direction: column; gap: 10px;
+  align-items: flex-start;
+  border-top: 1px solid var(--hairline);
+}
+.pulse-empty-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px; font-weight: 700;
+  letter-spacing: 0.22em; text-transform: uppercase;
+  color: var(--accent);
+  display: inline-flex; align-items: center; gap: 12px;
+}
+.pulse-empty-eyebrow::before {
+  content: ''; width: 28px; height: 1px; background: var(--accent-line);
+}
+.pulse-empty-title {
+  font-size: 22px; font-weight: 600; letter-spacing: -0.018em;
+  color: var(--ink); margin: 0;
+}
+.pulse-empty-explain {
+  font-size: 13.5px; line-height: 1.55;
+  color: var(--ink-soft);
+  max-width: 520px;
+  text-wrap: pretty;
+  margin: 0;
+}
+.pulse-empty-meta {
+  margin-top: 6px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.22em;
+  color: var(--ink-mute);
+  text-transform: uppercase;
+}
+
+/* ── Daily briefings — sticky rail (vertical stack) ──
+ * In the new layout this lives in the right column of .pulse-layout.
+ * `position: sticky` keeps it pinned as the user scrolls a tall hero so
+ * today's overnight read is always in view. Cards stack top-to-bottom. */
+
+.pulse-briefs {
+  position: sticky;
+  /* Sit just below the McStatusStrip when scrolled. The strip + page
+   * top padding are small enough that 16px reads as "tucked under". */
+  top: 16px;
+  align-self: start;
+}
+
+.pulse-briefs-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--hairline);
+  flex-wrap: wrap;
+}
+.pulse-briefs-head-l { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.pulse-briefs-title {
+  font-size: 18px; font-weight: 600; letter-spacing: -0.018em;
+  color: var(--ink); margin: 0;
+}
+.pulse-briefs-meta {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.20em;
+  text-transform: uppercase; color: var(--ink-mute);
+  white-space: nowrap;
+}
+
+/* Single-column stack in the rail. */
+.pulse-briefs-grid {
+  display: grid; grid-template-columns: 1fr;
+  gap: 12px;
+}
+
+.pulse-brief {
+  position: relative;
+  padding: 16px 18px;
+  background: var(--surface);
+  border: 1px solid var(--border-card);
+  border-radius: 14px;
+  display: flex; flex-direction: column; gap: 10px;
+  /* Auto height in the rail layout — 3 stacked cards at fixed 232px each
+   * would overflow the viewport. Content drives height instead. */
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  color: inherit;
+  transition: 180ms ease;
+}
+.pulse-brief:hover {
+  border-color: var(--accent-line);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-card);
+}
+.pulse-brief[data-state="empty"] {
+  cursor: default;
+  background: rgba(255,255,255,0.015);
+}
+.mode-light .pulse-brief[data-state="empty"] { background: rgba(12,26,42,0.015); }
+.pulse-brief[data-state="empty"]:hover {
+  transform: none;
+  border-color: var(--border-card);
+  box-shadow: none;
+}
+
+.pulse-brief-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px;
+}
+
+.pulse-watch {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--warn);
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-line);
+}
+.pulse-watch::before {
+  content: ''; width: 5px; height: 5px; border-radius: 50%;
+  background: currentColor;
+}
+.pulse-urgent {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--crit);
+  background: var(--crit-soft);
+  border: 1px solid var(--crit-line);
+}
+.pulse-urgent::before {
+  content: ''; width: 5px; height: 5px; border-radius: 50%;
+  background: currentColor;
+}
+
+.pulse-brief-headline {
+  font-size: 14.5px; font-weight: 600; letter-spacing: -0.012em;
+  color: var(--ink); line-height: 1.35;
+  margin: 0; text-wrap: pretty;
+}
+.pulse-brief-body {
+  font-size: 12.5px; line-height: 1.55;
+  color: var(--ink-soft);
+  text-wrap: pretty;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  position: relative;
+  margin: 0;
+}
+.pulse-brief-foot {
+  margin-top: auto;
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+}
+.pulse-brief-link {
+  font-family: 'Inter', sans-serif;
+  font-size: 11.5px; font-weight: 500; letter-spacing: -0.005em;
+  color: var(--accent);
+  background: none; border: none; padding: 0; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 5px;
+  transition: 150ms;
+}
+.pulse-brief-link:hover { color: var(--ink); }
+.pulse-brief-stamp {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.2em;
+  text-transform: uppercase; color: var(--ink-mute);
+}
+
+.pulse-brief-empty-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700;
+  letter-spacing: 0.22em; text-transform: uppercase;
+  color: var(--ink-mute);
+  display: inline-flex; align-items: center; gap: 10px;
+}
+.pulse-brief-empty-eyebrow::before {
+  content: ''; width: 18px; height: 1px; background: var(--hairline-2);
+}
+.pulse-brief-empty-title {
+  font-size: 16px; font-weight: 600; letter-spacing: -0.014em;
+  color: var(--ink); margin: 0;
+}
+.pulse-brief-empty-body {
+  font-size: 12.5px; line-height: 1.55; color: var(--ink-soft);
+  margin: 0; text-wrap: pretty;
+}
+
+/* When the canvas isn't wide enough to support a side rail, fall back
+ * to the original stacked layout: hero on top, briefings band underneath
+ * as a 3-across horizontal strip. Sticky disengages so the band scrolls
+ * normally with the rest of the page. */
+@media (max-width: 1280px) {
+  .pulse-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pulse-briefs {
+    position: static;
+    top: auto;
+  }
+  .pulse-briefs-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .pulse-briefs-title { font-size: 22px; }
+  .pulse-brief { padding: 18px 20px; gap: 12px; }
+}
+
+@media (max-width: 1100px) {
+  .pulse-split { grid-template-columns: 1fr; }
+  .pulse-col + .pulse-col { border-left: 0; border-top: 1px solid var(--hairline); }
+  .pulse-briefs-grid { grid-template-columns: repeat(2, 1fr); }
+}
+
+@media (max-width: 720px) {
+  .pulse-briefs-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 640px) {
+  .pulse-hero-head,
+  .pulse-hero-controls {
+    flex-direction: column; align-items: stretch;
+  }
+  .pulse-hero-head-r { padding-bottom: 0; }
+}
+
+/* ============================================================
+ * v2.5 — Ask Clarion affordances + Brief modal + Idle Urgent.
+ * ------------------------------------------------------------
+ * The dashboard signal preview and Pulse cards used to rely on
+ * a hidden middle-click to ask Clarion (most users never knew).
+ * v2.5 makes the affordance visible: a small pill on every card
+ * that explicitly says "Ask Clarion". The card body remains
+ * its own primary action (Open Pulse / Open Brief Modal).
+ * ============================================================ */
+
+/* ── Signal preview: body button + Ask pill ──────────────── */
+.mc-signal-feature-body-btn {
+  /* Transparent inline button that fills the card content area. The
+   * visual chrome lives on the parent .mc-signal-feature so this stays
+   * a clean text-aligned region; clicking it opens the Pulse view. */
+  background: transparent; border: 0; padding: 0;
+  text-align: left; cursor: pointer;
+  color: inherit; font: inherit;
+  display: flex; flex-direction: column; gap: 8px;
+  width: 100%;
+}
+.mc-signal-feature-body-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+.mc-signal-feature-foot {
+  display: flex; justify-content: flex-end; align-items: center;
+  border-top: 1px solid var(--hairline);
+  padding-top: 8px;
+  margin-top: 2px;
+}
+.mc-signal-ask {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-line);
+  cursor: pointer;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.16em;
+  text-transform: uppercase;
+  transition: 150ms ease;
+}
+.mc-signal-ask:hover {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* ── Idle Urgent stat tile ───────────────────────────────── */
+/* When `Urgent` count is 0 we mark the tile data-tone="idle" — dim
+ * the whole tile so it reads as "nothing to flag" instead of shouting
+ * a giant zero. Hovering still lights it up so the click target stays
+ * obvious. */
+.mc-signal-stat[data-tone="idle"] {
+  opacity: 0.55;
+}
+.mc-signal-stat[data-tone="idle"] .mc-signal-stat-num {
+  color: var(--ink-mute);
+}
+.mc-signal-stat[data-tone="idle"]:hover {
+  opacity: 1;
+}
+
+/* ── Pulse: insight/action card foot pill ────────────────── */
+/* The whole card is already a button (clicking ask-Clarion-on-this).
+ * The pill is a visual cue only — pointer-events: none so a click on
+ * the pill text propagates to the parent button without re-firing. */
+.pulse-card-ask {
+  align-self: flex-end;
+  margin-top: 6px;
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-line);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px; font-weight: 700; letter-spacing: 0.18em;
+  text-transform: uppercase;
+  pointer-events: none;
+  transition: 150ms ease;
+}
+.pulse-card:hover .pulse-card-ask {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: transparent;
+}
+
+/* ── Pulse: brief card restructured (body-btn + ask pill) ── */
+.pulse-brief-body-btn {
+  background: transparent; border: 0; padding: 0;
+  text-align: left; cursor: pointer;
+  color: inherit; font: inherit;
+  display: flex; flex-direction: column; gap: 10px;
+  width: 100%;
+  flex: 1 1 auto;  /* grow inside the .pulse-brief column flex */
+}
+.pulse-brief-body-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+/* Inline "Read the full brief →" hint — the click affordance for the
+ * modal. Sits at the bottom of the body button (so it's always visible
+ * even when the card is at rest) and brightens on body-button hover.
+ * The headline also takes on the accent color on hover so the whole
+ * top region reads as one interactive surface. */
+.pulse-brief-expand-hint {
+  display: inline-flex; align-items: center; gap: 5px;
+  margin-top: 2px;
+  width: fit-content;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px; font-weight: 700; letter-spacing: 0.20em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  transition: color 150ms ease, gap 150ms ease;
+}
+.pulse-brief-body-btn:hover .pulse-brief-expand-hint {
+  color: var(--accent);
+  gap: 7px;
+}
+.pulse-brief-body-btn:hover .pulse-brief-headline {
+  color: var(--accent);
+  transition: color 150ms ease;
+}
+.pulse-brief-ask {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-line);
+  cursor: pointer;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.16em;
+  text-transform: uppercase;
+  transition: 150ms ease;
+}
+.pulse-brief-ask:hover {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: transparent;
+}
+
+/* ── Brief modal — full-content reading surface ─────────── */
+.brief-modal-backdrop {
+  position: fixed; inset: 0; z-index: 9000;
+  background: rgba(10, 22, 40, 0.62);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  display: flex; align-items: center; justify-content: center;
+  padding: 20px;
+  animation: brief-modal-fade 200ms ease-out;
+}
+.mode-light .brief-modal-backdrop {
+  background: rgba(12, 26, 42, 0.32);
+}
+@keyframes brief-modal-fade {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+.brief-modal-card {
+  background: var(--surface-2);
+  border: 1px solid var(--accent-line);
+  border-radius: 20px;
+  max-width: 720px; width: 100%;
+  max-height: 88vh; overflow-y: auto;
+  padding: 28px 30px;
+  box-shadow:
+    0 1px 0 rgba(255,255,255,0.05) inset,
+    0 24px 48px -16px rgba(0,0,0,0.50);
+  display: flex; flex-direction: column; gap: 18px;
+  animation: brief-modal-rise 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.mode-light .brief-modal-card {
+  background: #ffffff;
+  box-shadow:
+    0 1px 0 rgba(255,255,255,1) inset,
+    0 24px 48px -16px rgba(12, 26, 42, 0.20);
+}
+@keyframes brief-modal-rise {
+  from { transform: translateY(20px); opacity: 0; }
+  to   { transform: translateY(0); opacity: 1; }
+}
+.brief-modal-head {
+  display: flex; align-items: flex-start; gap: 14px;
+}
+.brief-modal-mark {
+  width: 32px; height: 32px;
+  display: grid; place-items: center;
+  flex: 0 0 auto;
+}
+.brief-modal-mark svg { width: 100%; height: 100%; }
+.brief-modal-head-meta {
+  flex: 1 1 auto; min-width: 0;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.brief-modal-row {
+  display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.brief-modal-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.22em;
+  text-transform: uppercase; color: var(--ink-mute);
+}
+.brief-modal-stamp {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.18em;
+  text-transform: uppercase; color: var(--ink-mute);
+}
+.brief-modal-close {
+  background: transparent; border: 1px solid var(--hairline);
+  border-radius: 8px; padding: 6px;
+  cursor: pointer; color: var(--ink-soft);
+  transition: 150ms ease;
+  flex: 0 0 auto;
+  display: grid; place-items: center;
+}
+.brief-modal-close:hover {
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+.brief-modal-headline {
+  font-family: 'Inter', sans-serif;
+  font-size: clamp(22px, 2.3vw, 30px);
+  font-weight: 600; letter-spacing: -0.02em; line-height: 1.15;
+  color: var(--ink); margin: 0;
+}
+.brief-modal-body {
+  font-size: 15px; line-height: 1.6; color: var(--ink-soft);
+  letter-spacing: -0.005em;
+  white-space: pre-line;  /* preserve paragraphs from supporting_data text */
+  margin: 0;
+}
+.brief-modal-numbers {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 14px 18px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--canvas);
+}
+.mode-light .brief-modal-numbers { background: rgba(12, 26, 42, 0.03); }
+.brief-modal-numbers-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.22em;
+  text-transform: uppercase; color: var(--ink-mute);
+}
+.brief-modal-metric {
+  display: flex; align-items: baseline; gap: 12px;
+}
+.brief-modal-metric-value {
+  font-family: 'Inter', sans-serif;
+  font-size: 28px; font-weight: 700; letter-spacing: -0.02em;
+  color: var(--ink); line-height: 1;
+}
+.brief-modal-metric-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.22em;
+  text-transform: uppercase; color: var(--ink-mute);
+}
+.brief-modal-foot {
+  display: flex; justify-content: flex-end;
+  border-top: 1px solid var(--hairline);
+  padding-top: 14px;
+}
+.brief-modal-ask {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 11px 18px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  border: 0; cursor: pointer;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px; font-weight: 700; letter-spacing: 0.18em;
+  text-transform: uppercase;
+  transition: 150ms ease;
+}
+.brief-modal-ask:hover { filter: brightness(1.10); }
+
+@media (max-width: 640px) {
+  .brief-modal-card { padding: 22px; gap: 14px; }
+  .brief-modal-headline { font-size: 22px; }
+}
+
+/* ============================================================
+ * Global nav (every module page header).
+ * ------------------------------------------------------------
+ * Replaces the legacy <BackButton/> + <HomeLogo/> + <ModuleHeader/>
+ * trio. Single header that reads:
+ *   [ClarionMark]   Home › Module ▾ [› trailing]   ⋯   [actions] [profile]
+ *
+ * Token-driven: var(--surface), var(--ink-*), var(--accent),
+ * var(--hairline). Both light and dark are automatic.
+ * ============================================================ */
+
+/* ── Container ───────────────────────────────────────────── */
+.global-nav {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background: var(--surface);
+  border-bottom: 1px solid var(--hairline);
+  /* Slight inner-glow so the header has presence on canvas without
+   * needing a heavier shadow. Tokens cover both modes. */
+  box-shadow: 0 1px 0 rgba(255,255,255,0.04) inset;
+}
+.mode-light .global-nav {
+  box-shadow: 0 1px 0 rgba(255,255,255,1) inset;
+}
+
+.global-nav-inner {
+  display: flex; align-items: center; gap: 16px;
+  padding: 12px 24px;
+  min-height: 64px;
+}
+
+/* ── Home anchor (ClarionMark) ───────────────────────────── */
+.global-nav-home {
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; border: 0; padding: 0; cursor: pointer;
+  border-radius: 10px;
+  position: relative;
+  flex: 0 0 auto;
+  transition: 160ms ease;
+}
+.global-nav-home::before {
+  /* Soft rose halo behind the mark on hover — matches HomeLogo's
+   * existing language so muscle memory is preserved. */
+  content: '';
+  position: absolute; inset: -4px;
+  border-radius: 12px;
+  background: var(--accent-2-soft);
+  opacity: 0;
+  transition: opacity 200ms ease;
+  z-index: 0;
+}
+.global-nav-home:hover::before { opacity: 1; }
+.global-nav-home:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.global-nav-home > svg { position: relative; z-index: 1; }
+
+/* ── Breadcrumb trail (anchor for switcher dropdown) ───── */
+.global-nav-trail {
+  position: relative;
+  display: inline-flex; align-items: center;
+  min-width: 0;  /* allow truncation */
+}
+
+.global-breadcrumb {
+  display: inline-flex; align-items: center;
+  min-width: 0;
+}
+.global-breadcrumb-list {
+  display: inline-flex; align-items: center;
+  list-style: none; margin: 0; padding: 0;
+  gap: 8px;
+  min-width: 0;
+}
+.global-breadcrumb-item {
+  display: inline-flex; align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.global-breadcrumb-sep {
+  color: var(--ink-mute);
+  font-size: 14px;
+  line-height: 1;
+  user-select: none;
+}
+
+/* Crumb base — same shape whether it's a link, current page, or
+ * the active-module switcher trigger. */
+.global-breadcrumb-crumb {
+  display: inline-flex; align-items: center;
+  gap: 6px;
+  background: transparent; border: 0; padding: 4px 8px;
+  border-radius: 7px;
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 14px; font-weight: 500;
+  letter-spacing: -0.005em;
+  color: var(--ink-soft);
+  cursor: default;
+  transition: 150ms ease;
+  white-space: nowrap;
+  min-width: 0;
+}
+.global-breadcrumb-crumb-label {
+  overflow: hidden; text-overflow: ellipsis;
+  max-width: 32ch;
+}
+
+/* Linked crumb — clickable, hover ink shift. */
+.global-breadcrumb-crumb-link {
+  cursor: pointer;
+  color: var(--ink-soft);
+}
+.global-breadcrumb-crumb-link:hover {
+  color: var(--ink);
+  background: var(--accent-soft);
+}
+.global-breadcrumb-crumb-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Current page (last crumb, plain text) — slightly heavier ink so
+ * it reads as "where you are". */
+.global-breadcrumb-crumb-current {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Active-module crumb — same color tier as a linked crumb, plus
+ * the chevron-down. Click toggles the switcher. */
+.global-breadcrumb-crumb-active {
+  cursor: pointer;
+  color: var(--ink);
+  font-weight: 600;
+}
+.global-breadcrumb-crumb-active:hover {
+  background: var(--accent-soft);
+}
+.global-breadcrumb-crumb-active:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.global-breadcrumb-caret {
+  color: var(--ink-mute);
+  transition: transform 180ms ease, color 150ms ease;
+  flex: 0 0 auto;
+}
+.global-breadcrumb-crumb-active:hover .global-breadcrumb-caret { color: var(--accent); }
+.global-breadcrumb-crumb-active.is-open .global-breadcrumb-caret {
+  transform: rotate(180deg);
+  color: var(--accent);
+}
+
+/* ── Spacer + actions + profile ──────────────────────────── */
+.global-nav-spacer { flex: 1 1 auto; }
+.global-nav-actions {
+  display: inline-flex; align-items: center; gap: 8px;
+  flex: 0 0 auto;
+}
+.global-nav-profile {
+  display: inline-flex; align-items: center;
+  flex: 0 0 auto;
+}
+
+/* ── Module switcher dropdown ────────────────────────────── */
+.global-switcher-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 64px;  /* sits under the active-module crumb (Home crumb + sep + crumb) */
+  width: 360px;
+  max-height: 70vh; overflow-y: auto;
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  box-shadow: var(--shadow-md);
+  padding: 8px 0;
+  z-index: 60;
+  /* Subtle entrance — picks up after the existing motion vocabulary. */
+  animation: global-switcher-rise 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes global-switcher-rise {
+  from { transform: translateY(-6px); opacity: 0; }
+  to   { transform: translateY(0);    opacity: 1; }
+}
+
+.global-switcher-category { padding: 6px 0; }
+.global-switcher-category + .global-switcher-category {
+  border-top: 1px solid var(--hairline);
+  margin-top: 2px; padding-top: 8px;
+}
+.global-switcher-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--accent);
+  padding: 6px 16px 4px;
+}
+
+.global-switcher-item {
+  width: 100%;
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 16px;
+  background: transparent;
+  border: 0; cursor: pointer;
+  text-align: left;
+  font: inherit;
+  color: var(--ink-soft);
+  transition: 150ms ease;
+}
+.global-switcher-item:hover {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.global-switcher-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.global-switcher-item-icon {
+  width: 18px; height: 18px;
+  color: var(--ink-mute);
+  flex: 0 0 auto;
+  transition: color 150ms ease;
+}
+.global-switcher-item:hover .global-switcher-item-icon { color: var(--accent); }
+.global-switcher-item-text {
+  display: flex; flex-direction: column; gap: 1px;
+  min-width: 0; flex: 1 1 auto;
+}
+.global-switcher-item-title {
+  font-size: 13.5px; font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.global-switcher-item-desc {
+  font-size: 11.5px; font-weight: 400;
+  color: var(--ink-mute);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* Active module — accent-tinted row + accent text + accent icon. */
+.global-switcher-item.is-active {
+  background: var(--accent-soft);
+}
+.global-switcher-item.is-active .global-switcher-item-title { color: var(--accent); }
+.global-switcher-item.is-active .global-switcher-item-icon  { color: var(--accent); }
+
+/* ── Responsive ─────────────────────────────────────────── */
+@media (max-width: 820px) {
+  .global-nav-inner { padding: 10px 16px; gap: 10px; }
+  .global-breadcrumb-crumb-label { max-width: 18ch; }
+  .global-switcher-panel { left: 16px; right: 16px; width: auto; }
+}
+@media (max-width: 640px) {
+  .global-nav-actions { display: none; }  /* page-specific actions move into page body on phones */
+}

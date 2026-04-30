@@ -1,0 +1,168 @@
+/* ============================================================
+ * Clarion · Logo Animation Keyframes
+ * v1.0 · Locked
+ * ------------------------------------------------------------
+ * Pair with components/brand/ClarionMark.tsx. Each animated
+ * component applies the matching className to its SVG children;
+ * this file declares the keyframes and per-element delays.
+ *
+ * Ambient motion classes (apply to a static <ClarionMark>):
+ *   .float-mark      — gentle Y bob, 3s
+ *   .pulse-glow-mark — teal drop-shadow pulse, 2.4s
+ *
+ * One-shot:
+ *   reveal-blade-in / reveal-pupil-pop / reveal-ring-in   (used by ClarionMarkReveal)
+ *
+ * Looping:
+ *   aperture-spin-blade  (ClarionMarkSpin)
+ *   boot-scan / boot-blade  (ClarionMarkBoot)
+ * ============================================================ */
+
+/* ------------------------------------------------------------
+ * REVEAL — one-shot brand entrance (~2.4s total)
+ * ------------------------------------------------------------ */
+@keyframes reveal-blade-in {
+  0%   { opacity: 0; transform: scale(0.15) rotate(-90deg); }
+  60%  { opacity: 1; transform: scale(1.08) rotate(6deg); }
+  100% { opacity: var(--target-op, 1); transform: scale(1) rotate(0deg); }
+}
+@keyframes reveal-pupil-pop {
+  0%   { transform: scale(0); opacity: 0; }
+  60%  { transform: scale(1.5); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+@keyframes reveal-ring-in {
+  0%   { stroke-dashoffset: 35; opacity: 0; }
+  60%  { opacity: 1; }
+  100% { stroke-dashoffset: 0; opacity: var(--target-op, 1); }
+}
+.reveal-blade {
+  transform-origin: 32px 32px;
+  transform-box: fill-box;
+  animation: reveal-blade-in 800ms cubic-bezier(0.2, 0.9, 0.2, 1) both;
+}
+.reveal-blade-0 { animation-delay: 200ms; --target-op: 1;    }
+.reveal-blade-1 { animation-delay: 320ms; --target-op: 0.72; }
+.reveal-blade-2 { animation-delay: 440ms; --target-op: 0.90; }
+.reveal-blade-3 { animation-delay: 560ms; --target-op: 0.72; }
+.reveal-blade-4 { animation-delay: 680ms; --target-op: 0.90; }
+.reveal-blade-5 { animation-delay: 800ms; --target-op: 0.72; }
+.reveal-pupil {
+  transform-origin: 32px 32px;
+  transform-box: fill-box;
+  animation: reveal-pupil-pop 500ms 960ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+.reveal-ring {
+  animation: reveal-ring-in 900ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.reveal-ring-0 { animation-delay: 1100ms; --target-op: 0.55; }
+.reveal-ring-1 { animation-delay: 1240ms; --target-op: 0.80; }
+.reveal-ring-2 { animation-delay: 1380ms; --target-op: 1.00; }
+.reveal-ring-3 { animation-delay: 1520ms; --target-op: 0.95; }
+
+/* ------------------------------------------------------------
+ * SPIN — looping loader (1.4s)
+ * ------------------------------------------------------------ */
+@keyframes aperture-spin-blade {
+  0%   { transform: rotate(60deg) scale(0); opacity: 0; }
+  100% { transform: rotate(0deg) scale(1); opacity: var(--target-op, 1); }
+}
+.spin-blade {
+  transform-origin: 32px 32px;
+  transform-box: fill-box;
+  animation: aperture-spin-blade 1.4s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+}
+.spin-blade-0 { animation-delay: 0ms;    --target-op: 1;    }
+.spin-blade-1 { animation-delay: 100ms;  --target-op: 0.72; }
+.spin-blade-2 { animation-delay: 200ms;  --target-op: 0.90; }
+.spin-blade-3 { animation-delay: 300ms;  --target-op: 0.72; }
+.spin-blade-4 { animation-delay: 400ms;  --target-op: 0.90; }
+.spin-blade-5 { animation-delay: 500ms;  --target-op: 0.72; }
+
+/* ------------------------------------------------------------
+ * BOOT — splash/first-load (2.6s loop)
+ * ------------------------------------------------------------ */
+@keyframes boot-scan {
+  0%   { stroke-dashoffset: 169.6; opacity: 0; }
+  20%  { opacity: 1; }
+  100% { stroke-dashoffset: 0; opacity: 1; }
+}
+.boot-ring { animation: boot-scan 2.6s cubic-bezier(0.2, 0.8, 0.2, 1) infinite; }
+
+@keyframes boot-blade {
+  0%   { opacity: 0; }
+  60%  { opacity: 0; }
+  100% { opacity: var(--target-op, 1); }
+}
+.boot-blade { animation: boot-blade 2.6s ease-out infinite; }
+.boot-blade-0 { animation-delay: 1.6s; --target-op: 1;    }
+.boot-blade-1 { animation-delay: 1.7s; --target-op: 0.72; }
+.boot-blade-2 { animation-delay: 1.8s; --target-op: 0.90; }
+.boot-blade-3 { animation-delay: 1.9s; --target-op: 0.72; }
+.boot-blade-4 { animation-delay: 2.0s; --target-op: 0.90; }
+.boot-blade-5 { animation-delay: 2.1s; --target-op: 0.72; }
+.boot-pupil {
+  animation: boot-blade 2.6s ease-out infinite;
+  animation-delay: 2.3s;
+  --target-op: 1;
+  transform-origin: 32px 32px;
+  transform-box: fill-box;
+}
+
+/* ------------------------------------------------------------
+ * AMBIENT — float + pulse glow (apply to static ClarionMark)
+ * ------------------------------------------------------------ */
+@keyframes float-y {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-14px); }
+}
+.float-mark { animation: float-y 3s ease-in-out infinite; }
+
+@keyframes pulse-glow {
+  0%, 100% { filter: drop-shadow(0 0 12px rgba(0, 195, 180, 0.55)); }
+  50%      { filter: drop-shadow(0 0 36px rgba(0, 195, 180, 0.95)); }
+}
+.pulse-glow-mark { animation: pulse-glow 2.4s ease-in-out infinite; }
+
+/* ------------------------------------------------------------
+ * LOCKUP — full mark+wordmark entrance (for nav/header reveals)
+ * ------------------------------------------------------------ */
+@keyframes lockup-fade-rise {
+  0%   { opacity: 0; transform: translateY(14px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+.lockup-fade-rise {
+  animation: lockup-fade-rise 1.0s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+/* Sequence — mark first, then word slides in from the left */
+@keyframes seq-mark {
+  0%   { opacity: 0; transform: scale(0.86); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes seq-word {
+  0%   { opacity: 0; transform: translateX(-20px); }
+  100% { opacity: 1; transform: translateX(0); }
+}
+.lockup-sequence .seq-mark {
+  display: inline-flex;
+  animation: seq-mark 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  transform-origin: center center;
+}
+.lockup-sequence .seq-word {
+  display: inline-flex;
+  animation: seq-word 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) 0.24s both;
+}
+
+/* ------------------------------------------------------------
+ * Respect reduced motion
+ * ------------------------------------------------------------ */
+@media (prefers-reduced-motion: reduce) {
+  .reveal-blade, .reveal-pupil, .reveal-ring,
+  .spin-blade, .boot-ring, .boot-blade, .boot-pupil,
+  .float-mark, .pulse-glow-mark,
+  .lockup-fade-rise,
+  .lockup-sequence .seq-mark, .lockup-sequence .seq-word {
+    animation: none !important;
+  }
+}

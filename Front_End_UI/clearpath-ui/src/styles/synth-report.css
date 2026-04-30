@@ -1,0 +1,1316 @@
+/* =========================================================================
+ * SynthReport — Clarion design-system harmonization
+ *
+ * Same canvas + accent system as Mission Control, Pulse, and GlobalNav.
+ * Builds on top of clarion-tokens.css + mission-control.css — every color,
+ * surface, and line references the existing tokens. Light/dark theme flips
+ * for free via body.mode-light.
+ *
+ * Surfaces (referenced from mission-control.css under .mc-shell):
+ *   --canvas      page
+ *   --surface     section slab fill (the "card" surface)
+ *   --surface-2   header strip + KPI fill (one tier above section slabs)
+ *   --hairline    border between elements that share a slab
+ *   --border-card 1px hairline around slabs
+ *   --accent      teal — system / aggregate / brand
+ *   --accent-2    rose — brand only, NEVER chart data
+ *
+ * Chart palette (locked, brand-stable across light + dark):
+ *   teal   #00c3b4  system / neutral / aggregate
+ *   blue   #3b82f6  Google Ads
+ *   purple #a855f7  Meta Ads
+ *   amber  #f59e0b  warning
+ *   red    #d61f1f  critical
+ *   green  #10b981  healthy
+ * ============================================================ */
+
+:root {
+  --syn-blue:    #3b82f6;
+  --syn-purple:  #a855f7;
+  --syn-amber:   #f59e0b;
+  --syn-red:     #d61f1f;
+  --syn-green:   #10b981;
+  --syn-teal:    #00c3b4;
+
+  /* Tinted fills for KPI cells / chart areas — stay subtle so the
+     numbers carry the page, not the color. */
+  --syn-blue-soft:   rgba(59,130,246,0.10);
+  --syn-purple-soft: rgba(168,85,247,0.10);
+  --syn-amber-soft:  rgba(245,158,11,0.12);
+  --syn-red-soft:    rgba(214,31,31,0.12);
+  --syn-green-soft:  rgba(16,185,129,0.12);
+  --syn-teal-soft:   rgba(0,195,180,0.12);
+
+  --syn-blue-line:   rgba(59,130,246,0.32);
+  --syn-purple-line: rgba(168,85,247,0.32);
+  --syn-amber-line:  rgba(245,158,11,0.32);
+  --syn-red-line:    rgba(214,31,31,0.34);
+  --syn-green-line:  rgba(16,185,129,0.32);
+}
+
+/* =========================================================================
+ * Page container — sits inside mc-page (which provides max-width + padding
+ * via the .mc-page--wide modifier). syn-page just owns its vertical rhythm.
+ * ============================================================ */
+.syn-page {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  position: relative;
+}
+
+/* =========================================================================
+ * HEADER STRIP — date controls + platform tabs read as ONE connected
+ * surface. Hairline divider between rows.
+ * ============================================================ */
+.syn-strip {
+  background: var(--surface);
+  border: 1px solid var(--border-card);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.syn-strip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  flex-wrap: wrap;
+}
+.syn-strip-row + .syn-strip-row {
+  border-top: 1px solid var(--hairline);
+}
+.syn-strip-row-spacer { flex: 1; }
+
+/* Date preset pills */
+.syn-date-presets {
+  display: inline-flex;
+  align-items: center;
+  background: var(--canvas-2);
+  border: 1px solid var(--border-card);
+  border-radius: 8px;
+  padding: 2px;
+  gap: 0;
+}
+.syn-date-preset {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: transparent;
+  border: 0;
+  color: var(--ink-mute);
+  cursor: pointer;
+  transition: 150ms;
+}
+.syn-date-preset:hover { color: var(--ink-soft); }
+.syn-date-preset.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* Date picker fields */
+.syn-date-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  background: var(--canvas-2);
+  border: 1px solid var(--border-card);
+  border-radius: 7px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-soft);
+}
+.syn-date-field input {
+  background: transparent;
+  border: 0;
+  outline: 0;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  min-width: 110px;
+  color-scheme: dark light;
+}
+.syn-date-field svg { width: 12px; height: 12px; opacity: 0.5; }
+.syn-date-sep {
+  color: var(--ink-mute);
+  font-size: 11px;
+  padding: 0 4px;
+}
+
+/* PDF download button */
+.syn-pdf-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  background: var(--canvas-2);
+  border: 1px solid var(--border-card);
+  border-radius: 7px;
+  color: var(--ink-soft);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: 150ms;
+}
+.syn-pdf-btn:hover:not(:disabled) { border-color: var(--hairline-2); color: var(--ink); }
+.syn-pdf-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.syn-pdf-btn svg { width: 12px; height: 12px; }
+
+/* Spinner used inside header buttons */
+@keyframes syn-spin-keyframes {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+.syn-spin { animation: syn-spin-keyframes 1s linear infinite; }
+
+/* Platform tabs — second row of header strip */
+.syn-platform-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: wrap;
+}
+.syn-platform-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  color: var(--ink-mute);
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  cursor: pointer;
+  transition: 150ms;
+}
+.syn-platform-tab svg { width: 13px; height: 13px; opacity: 0.7; }
+.syn-platform-tab:hover:not(.on) {
+  color: var(--ink-soft);
+  background: rgba(255,255,255,0.02);
+}
+.syn-platform-tab.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.syn-platform-tab.on svg { opacity: 1; }
+
+/* =========================================================================
+ * SUB-TAB ROW — Performance / Actualized Admits / etc.
+ * Underline accent on the active item.
+ * ============================================================ */
+.syn-subtabs {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  padding: 0 4px;
+  border-bottom: 1px solid var(--hairline);
+  margin-bottom: -2px;
+}
+.syn-subtab {
+  position: relative;
+  padding: 8px 14px;
+  background: transparent;
+  border: 0;
+  font-family: 'Inter', sans-serif;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  cursor: pointer;
+  transition: 150ms;
+}
+.syn-subtab:hover:not(.on) { color: var(--ink-soft); }
+.syn-subtab.on { color: var(--accent); }
+.syn-subtab.on::after {
+  content: '';
+  position: absolute;
+  left: 8px; right: 8px; bottom: -1px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 2px 2px 0 0;
+}
+
+/* Source filter row — segmented control INSIDE a tab view */
+.syn-srcfilter {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0 2px;
+  flex-wrap: wrap;
+}
+.syn-srcfilter-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.syn-srcfilter-segs {
+  display: inline-flex;
+  align-items: center;
+  background: var(--canvas-2);
+  border: 1px solid var(--border-card);
+  border-radius: 7px;
+  padding: 2px;
+  flex-wrap: wrap;
+}
+.syn-srcfilter-seg {
+  padding: 4px 10px;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  font-family: 'Inter', sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-mute);
+  cursor: pointer;
+  transition: 150ms;
+}
+.syn-srcfilter-seg:hover:not(.on) { color: var(--ink-soft); }
+.syn-srcfilter-seg.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* =========================================================================
+ * SLAB — section card with eyebrow + title pattern.
+ * ============================================================ */
+.syn-slab {
+  background: var(--surface);
+  border: 1px solid var(--border-card);
+  border-radius: 12px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.syn-slab-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.syn-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.syn-slab-title {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.syn-slab-meta {
+  font-size: 11px;
+  color: var(--ink-mute);
+}
+
+/* =========================================================================
+ * KPI GRID — monochrome eyebrow + value, no gradient icon tile.
+ * ============================================================ */
+.syn-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+}
+.syn-kpi-grid[data-cols="6"] { grid-template-columns: repeat(6, 1fr); }
+.syn-kpi-grid[data-cols="7"] { grid-template-columns: repeat(7, 1fr); }
+.syn-kpi-grid[data-cols="8"] { grid-template-columns: repeat(8, 1fr); }
+.syn-kpi-grid[data-cols="9"] { grid-template-columns: repeat(9, 1fr); }
+
+@media (max-width: 1180px) {
+  .syn-kpi-grid[data-cols="7"],
+  .syn-kpi-grid[data-cols="8"],
+  .syn-kpi-grid[data-cols="9"] {
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  }
+}
+
+.syn-kpi {
+  background: var(--surface-2);
+  border: 1px solid var(--border-card);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  transition: border-color 150ms;
+}
+.syn-kpi:hover { border-color: var(--hairline-2); }
+
+.syn-kpi-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.syn-kpi-value {
+  font-family: 'Inter', sans-serif;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.018em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.syn-kpi-sub {
+  font-size: 10.5px;
+  color: var(--ink-mute);
+  letter-spacing: -0.005em;
+}
+
+/* =========================================================================
+ * TABLES — flat report tables. NO card chrome, NO row lifts.
+ * ============================================================ */
+.syn-table-wrap { overflow-x: auto; }
+.syn-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+}
+.syn-table thead th {
+  text-align: left;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  padding: 8px 10px 8px 0;
+  border-bottom: 1px solid var(--hairline);
+  white-space: nowrap;
+}
+.syn-table thead th.syn-th-num { text-align: right; }
+.syn-table tbody td {
+  padding: 10px 10px 10px 0;
+  border-bottom: 1px solid var(--hairline);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.syn-table tbody td:first-child { padding-left: 0; }
+.syn-table tbody tr:last-child td { border-bottom: 0; }
+.syn-table-name {
+  color: var(--ink);
+  font-weight: 500;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.syn-table-num { text-align: right; color: var(--ink); }
+.syn-table-num-mute { text-align: right; color: var(--ink-mute); }
+.syn-table-sortable {
+  cursor: pointer;
+  user-select: none;
+}
+.syn-table-sortable:hover { color: var(--ink-soft); }
+.syn-table-sortable.on { color: var(--accent); }
+
+/* Severity ink for percentages */
+.syn-tone-good { color: var(--syn-green); font-weight: 600; }
+.syn-tone-warn { color: var(--syn-amber); font-weight: 600; }
+.syn-tone-bad  { color: var(--syn-red);   font-weight: 600; }
+.syn-tone-mute { color: var(--ink-mute); }
+
+/* Status pills — ACTIVE / PAUSED / ENABLED + custom states */
+.syn-pill-status {
+  display: inline-flex;
+  align-items: center;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  padding: 3px 7px;
+  border-radius: 4px;
+  border: 1px solid;
+  white-space: nowrap;
+}
+.syn-pill-status[data-tone="good"] {
+  background: var(--syn-green-soft);
+  color: var(--syn-green);
+  border-color: var(--syn-green-line);
+}
+.syn-pill-status[data-tone="warn"] {
+  background: var(--syn-amber-soft);
+  color: var(--syn-amber);
+  border-color: var(--syn-amber-line);
+}
+.syn-pill-status[data-tone="bad"] {
+  background: var(--syn-red-soft);
+  color: var(--syn-red);
+  border-color: var(--syn-red-line);
+}
+.syn-pill-status[data-tone="info"] {
+  background: var(--syn-blue-soft);
+  color: var(--syn-blue);
+  border-color: var(--syn-blue-line);
+}
+.syn-pill-status[data-tone="mute"] {
+  background: rgba(255,255,255,0.04);
+  color: var(--ink-mute);
+  border-color: var(--border-card);
+}
+
+/* Match-type tag (PHRASE, EXACT) */
+.syn-tag-mute {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+/* QS digit tone */
+.syn-qs[data-tone="good"] { color: var(--syn-green); font-weight: 700; }
+.syn-qs[data-tone="warn"] { color: var(--syn-amber); font-weight: 700; }
+.syn-qs[data-tone="bad"]  { color: var(--syn-red);   font-weight: 700; }
+.syn-qs[data-tone="mute"] { color: var(--ink-mute); font-weight: 700; }
+
+/* =========================================================================
+ * LEAD FUNNEL — horizontal bar visualization.
+ * ============================================================ */
+.syn-funnel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.syn-funnel-row {
+  display: grid;
+  grid-template-columns: 110px 1fr 60px;
+  gap: 10px;
+  align-items: center;
+}
+.syn-funnel-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-soft);
+  text-align: right;
+}
+.syn-funnel-bar-wrap {
+  height: 32px;
+  background: var(--canvas-2);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.syn-funnel-bar {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  border-left: 3px solid;
+  border-radius: 6px;
+  transition: width 600ms ease;
+  cursor: pointer;
+}
+.syn-funnel-bar b {
+  font-family: 'Inter', sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+.syn-funnel-rate {
+  font-size: 11px;
+  color: var(--ink-mute);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* =========================================================================
+ * STAGE-TO-STAGE CONVERSION RATES (4 cells)
+ * ============================================================ */
+.syn-conv-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 1px;
+  background: var(--hairline);
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--border-card);
+}
+@media (max-width: 720px) {
+  .syn-conv-grid { grid-template-columns: repeat(2, 1fr); }
+}
+.syn-conv-cell {
+  background: var(--surface-2);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.syn-conv-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.syn-conv-value {
+  font-size: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.018em;
+  color: var(--ink);
+}
+
+/* =========================================================================
+ * LEAD ACTIVITY STALENESS — tinted-fill cards w/ severity colors.
+ * ============================================================ */
+.syn-staleness {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 10px;
+}
+@media (max-width: 920px) {
+  .syn-staleness { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+}
+.syn-stale {
+  border: 1px solid;
+  border-radius: 10px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.syn-stale[data-tone="good"] { background: var(--syn-green-soft);  border-color: var(--syn-green-line);  }
+.syn-stale[data-tone="warn"] { background: var(--syn-amber-soft);  border-color: var(--syn-amber-line);  }
+.syn-stale[data-tone="bad"]  { background: var(--syn-red-soft);    border-color: var(--syn-red-line);    }
+.syn-stale[data-tone="dead"] { background: rgba(214,31,31,0.06);   border-color: rgba(214,31,31,0.18);   }
+.syn-stale[data-tone="mute"] { background: rgba(255,255,255,0.03); border-color: var(--border-card);     }
+
+.syn-stale-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+.syn-stale[data-tone="good"] .syn-stale-eyebrow { color: var(--syn-green); }
+.syn-stale[data-tone="warn"] .syn-stale-eyebrow { color: var(--syn-amber); }
+.syn-stale[data-tone="bad"]  .syn-stale-eyebrow { color: var(--syn-red);   }
+.syn-stale[data-tone="dead"] .syn-stale-eyebrow { color: var(--syn-red);   }
+.syn-stale[data-tone="mute"] .syn-stale-eyebrow { color: var(--ink-mute);  }
+
+.syn-stale-sub {
+  font-size: 10px;
+  color: var(--ink-mute);
+}
+.syn-stale-value {
+  font-size: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.018em;
+  color: var(--ink);
+  margin-top: 2px;
+}
+.syn-stale-pct {
+  font-size: 11px;
+  color: var(--ink-mute);
+  font-variant-numeric: tabular-nums;
+}
+
+/* =========================================================================
+ * CHARTS — line/area/bar/donut shared chrome
+ * ============================================================ */
+.syn-chart {
+  width: 100%;
+  height: 220px;
+  position: relative;
+}
+.syn-chart-tall { height: 280px; }
+.syn-chart-short { height: 160px; }
+
+.syn-chart-grid line { stroke: var(--hairline); stroke-width: 1; stroke-dasharray: 2 4; }
+.syn-chart-axis text {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  fill: var(--ink-mute);
+}
+
+.syn-chart-line { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.syn-chart-area { fill-opacity: 0.18; stroke-width: 0; }
+.syn-chart-dot { stroke: var(--canvas); stroke-width: 1.5; }
+
+.syn-chart-legend {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  padding-top: 8px;
+  font-family: 'Inter', sans-serif;
+  font-size: 11px;
+  color: var(--ink-soft);
+  flex-wrap: wrap;
+}
+.syn-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.syn-legend-swatch {
+  width: 10px; height: 2px; border-radius: 1px;
+}
+.syn-legend-dot {
+  width: 8px; height: 8px; border-radius: 999px;
+}
+
+/* Donut slice colors — categorical palette */
+.syn-donut-color-0 { fill: var(--syn-teal);   }
+.syn-donut-color-1 { fill: var(--syn-blue);   }
+.syn-donut-color-2 { fill: var(--syn-purple); }
+.syn-donut-color-3 { fill: var(--syn-amber);  }
+.syn-donut-color-4 { fill: var(--syn-green);  }
+.syn-donut-color-5 { fill: var(--syn-red);    }
+.syn-donut-color-6 { fill: rgba(255,255,255,0.34); }
+.syn-donut-color-7 { fill: rgba(255,255,255,0.18); }
+
+.mode-light .syn-donut-color-6 { fill: rgba(12,26,42,0.34); }
+.mode-light .syn-donut-color-7 { fill: rgba(12,26,42,0.18); }
+
+/* =========================================================================
+ * AUDIENCE BARS (Meta age/gender breakdown)
+ * ============================================================ */
+.syn-bar-list { display: flex; flex-direction: column; gap: 6px; }
+.syn-bar-row {
+  display: grid;
+  grid-template-columns: 60px 1fr 90px;
+  gap: 12px;
+  align-items: center;
+  font-size: 11.5px;
+}
+.syn-bar-label { color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.syn-bar-track {
+  height: 22px;
+  background: var(--canvas-2);
+  border-radius: 5px;
+  overflow: hidden;
+  position: relative;
+}
+.syn-bar-fill {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  transition: width 500ms ease;
+  white-space: nowrap;
+}
+.syn-bar-meta { color: var(--ink-mute); font-size: 10.5px; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* =========================================================================
+ * CREATIVE CARDS (Meta) — flat panels, no hover lift
+ * ============================================================ */
+.syn-creative-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+@media (max-width: 720px) {
+  .syn-creative-grid { grid-template-columns: 1fr; }
+}
+.syn-creative {
+  display: grid;
+  grid-template-columns: 56px 1fr;
+  gap: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-card);
+  border-radius: 8px;
+  padding: 10px 12px;
+  align-items: center;
+}
+.syn-creative-thumb {
+  width: 56px; height: 56px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, var(--syn-purple-soft), var(--surface-3));
+  display: grid;
+  place-items: center;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--syn-purple);
+  border: 1px solid var(--syn-purple-line);
+  overflow: hidden;
+}
+.syn-creative-thumb img {
+  width: 100%; height: 100%; object-fit: cover;
+}
+.syn-creative-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.syn-creative-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.syn-creative-sub {
+  font-size: 11px;
+  color: var(--ink-mute);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.syn-creative-stats {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  color: var(--ink-soft);
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  gap: 12px;
+  margin-top: 4px;
+  flex-wrap: wrap;
+}
+.syn-creative-stats b { color: var(--ink); font-weight: 700; }
+
+/* Ad Quality rankings (Meta) */
+.syn-rank-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 24px;
+  padding: 4px 0;
+}
+@media (max-width: 720px) {
+  .syn-rank-grid { grid-template-columns: 1fr; gap: 12px; }
+}
+.syn-rank-cell { display: flex; flex-direction: column; gap: 4px; }
+.syn-rank-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.syn-rank-pill {
+  display: inline-flex;
+  align-items: center;
+  width: max-content;
+  padding: 4px 10px;
+  border-radius: 5px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  border: 1px solid;
+}
+.syn-rank-pill[data-tone="good"] { background: var(--syn-green-soft); color: var(--syn-green); border-color: var(--syn-green-line); }
+.syn-rank-pill[data-tone="warn"] { background: var(--syn-amber-soft); color: var(--syn-amber); border-color: var(--syn-amber-line); }
+.syn-rank-pill[data-tone="bad"]  { background: var(--syn-red-soft);   color: var(--syn-red);   border-color: var(--syn-red-line);   }
+.syn-rank-meta {
+  font-size: 11px;
+  color: var(--ink-mute);
+}
+
+/* =========================================================================
+ * EMPTY + LOADING + ERROR STATES
+ * ============================================================ */
+.syn-empty {
+  text-align: center;
+  padding: 36px 12px;
+  color: var(--ink-mute);
+  font-size: 12.5px;
+  letter-spacing: -0.005em;
+}
+.syn-empty-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 4px;
+}
+.syn-empty-body {
+  font-size: 12.5px;
+  color: var(--ink-mute);
+  max-width: 480px;
+  margin: 0 auto;
+  line-height: 1.5;
+}
+
+.syn-loading {
+  text-align: center;
+  padding: 60px 12px;
+  color: var(--ink-mute);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.syn-error {
+  background: var(--syn-red-soft);
+  border: 1px solid var(--syn-red-line);
+  border-radius: 10px;
+  padding: 14px 18px;
+  color: var(--syn-red);
+  font-size: 12.5px;
+}
+
+/* =========================================================================
+ * SOURCE PERFORMANCE TABLE (overview) — grouped headers
+ * ============================================================ */
+.syn-table-grouped thead th {
+  font-size: 9px;
+  letter-spacing: 0.18em;
+}
+.syn-table-grouped thead .syn-thgroup {
+  font-size: 8.5px;
+  color: var(--ink-faint);
+  letter-spacing: 0.22em;
+  font-weight: 700;
+  padding-bottom: 2px;
+  border-bottom: 0;
+}
+
+/* =========================================================================
+ * BACK / DETAIL header (source-group drill-down)
+ * ============================================================ */
+.syn-back-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.syn-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  background: var(--canvas-2);
+  border: 1px solid var(--border-card);
+  border-radius: 7px;
+  color: var(--ink-soft);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: 150ms;
+}
+.syn-back-btn:hover { border-color: var(--hairline-2); color: var(--ink); }
+.syn-back-btn svg { width: 12px; height: 12px; }
+
+/* =========================================================================
+ * PAGINATION
+ * ============================================================ */
+.syn-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 4px;
+  font-size: 11px;
+  color: var(--ink-mute);
+}
+.syn-pagination-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.syn-page-btn {
+  padding: 5px 10px;
+  background: var(--canvas-2);
+  border: 1px solid var(--border-card);
+  border-radius: 6px;
+  color: var(--ink-soft);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: 150ms;
+}
+.syn-page-btn:hover:not(:disabled) { border-color: var(--hairline-2); color: var(--ink); }
+.syn-page-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+/* =========================================================================
+ * POLISH LAYER — affordances, hover states, accent cues
+ * ------------------------------------------------------------
+ * Layered ON TOP of the base structural rules above. Goal: make
+ * clickable surfaces obvious, give sections visual hierarchy, and
+ * inject color where the eye should land. Tweak in this block
+ * rather than refactoring the structural rules.
+ * ============================================================ */
+
+/* ---- Clickable table rows: hover tint + drill arrow on the right edge ---- */
+.syn-table tbody tr {
+  transition: background 150ms ease, box-shadow 150ms ease;
+}
+.syn-table tbody tr[data-clickable] {
+  cursor: pointer;
+  position: relative;
+}
+.syn-table tbody tr[data-clickable]:hover {
+  background: var(--accent-soft);
+}
+.syn-table tbody tr[data-clickable]:hover td {
+  color: var(--ink);
+  border-bottom-color: var(--accent-line);
+}
+.syn-table tbody tr[data-clickable] td:first-child {
+  position: relative;
+}
+/* Subtle accent edge on hover — tells the eye "this row is alive". */
+.syn-table tbody tr[data-clickable]:hover td:first-child::before {
+  content: '';
+  position: absolute;
+  left: -2px; top: 50%;
+  transform: translateY(-50%);
+  width: 2px; height: 60%;
+  background: var(--accent);
+  border-radius: 2px;
+}
+/* Drill chevron on the rightmost cell of clickable rows — appears on hover. */
+.syn-table tbody tr[data-clickable] td:last-child {
+  padding-right: 18px;
+  position: relative;
+}
+.syn-table tbody tr[data-clickable] td:last-child::after {
+  content: '›';
+  position: absolute;
+  right: 4px; top: 50%;
+  transform: translateY(-50%) translateX(-4px);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink-faint);
+  opacity: 0;
+  transition: 150ms ease;
+}
+.syn-table tbody tr[data-clickable]:hover td:last-child::after {
+  opacity: 1;
+  color: var(--accent);
+  transform: translateY(-50%) translateX(0);
+}
+
+/* ---- Drill-down button: explicit affordance for navigating to a detail page ----
+ * Used when the row's primary click does something else (e.g. toggle expand)
+ * and we still need a clear "go deeper" affordance. Pairs with
+ * data-no-arrow on the parent row to suppress the auto-injected chevron. */
+.syn-drill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  background: transparent;
+  border: 1px solid var(--border-card);
+  border-radius: 6px;
+  color: var(--ink-mute);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: 150ms ease;
+  white-space: nowrap;
+}
+.syn-drill-btn:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+.syn-drill-btn-arrow {
+  display: inline-block;
+  transition: transform 150ms ease;
+}
+.syn-drill-btn:hover .syn-drill-btn-arrow { transform: translateX(3px); }
+
+/* When a row has its own .syn-drill-btn, suppress the auto-injected
+ * hover chevron in the polish layer above. (`:has()` is widely supported
+ * — same baseline as the rest of the design system.) */
+.syn-table tbody tr[data-clickable]:has(.syn-drill-btn) td:last-child::after { content: none !important; }
+
+/* Expandable-row chevron toggle button — sits in the leading cell, larger
+ * and more obvious than the legacy 10px text glyph. */
+.syn-row-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px; height: 22px;
+  background: transparent;
+  border: 1px solid var(--border-card);
+  border-radius: 5px;
+  color: var(--ink-mute);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: 150ms ease;
+}
+.syn-row-chevron:hover {
+  border-color: var(--accent-line);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.syn-row-chevron[data-expanded="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+.syn-row-chevron-icon {
+  display: inline-block;
+  transition: transform 200ms ease;
+  font-size: 10px;
+  line-height: 1;
+}
+.syn-row-chevron[data-expanded="true"] .syn-row-chevron-icon { transform: rotate(90deg); }
+
+/* Sub-row visual: slight indent + accent left edge so child rows feel "owned"
+ * by the parent and visually link back. */
+.syn-table tbody tr[data-subrow="true"] {
+  background: rgba(0,195,180,0.04);
+}
+.syn-table tbody tr[data-subrow="true"] td:first-child {
+  border-left: 2px solid var(--accent-line);
+}
+.mode-light .syn-table tbody tr[data-subrow="true"] {
+  background: rgba(0,139,130,0.04);
+}
+
+/* ---- Sortable header polish: stronger active state, smoother hover ---- */
+.syn-table thead th.syn-table-sortable {
+  transition: color 150ms ease, background 150ms ease;
+  border-radius: 4px 4px 0 0;
+}
+.syn-table thead th.syn-table-sortable:hover {
+  color: var(--ink);
+  background: var(--accent-soft);
+}
+.syn-table thead th.syn-table-sortable.on {
+  color: var(--accent);
+  border-bottom: 2px solid var(--accent);
+}
+
+/* ---- KPI tile depth + tone halos ---- */
+.syn-kpi {
+  background: linear-gradient(180deg, var(--surface-2) 0%, var(--surface) 100%);
+  position: relative;
+  overflow: hidden;
+}
+.syn-kpi::after {
+  /* Top inner highlight — lifts the tile off the canvas. */
+  content: '';
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent 0%, var(--hairline-2) 50%, transparent 100%);
+  pointer-events: none;
+}
+.syn-kpi:hover {
+  border-color: var(--accent-line);
+  box-shadow: 0 4px 16px -8px rgba(0,195,180,0.18);
+}
+
+/* Tone-tinted KPI tiles when the sub line carries severity. The label
+ * + value stay neutral but the right edge gets a colored glow stripe. */
+.syn-kpi:has(.syn-kpi-sub.syn-tone-good)::before,
+.syn-kpi:has(.syn-kpi-sub.syn-tone-warn)::before,
+.syn-kpi:has(.syn-kpi-sub.syn-tone-bad)::before {
+  content: '';
+  position: absolute;
+  top: 0; bottom: 0; right: 0;
+  width: 3px;
+  border-radius: 0 10px 10px 0;
+}
+.syn-kpi:has(.syn-kpi-sub.syn-tone-good)::before { background: var(--syn-green); }
+.syn-kpi:has(.syn-kpi-sub.syn-tone-warn)::before { background: var(--syn-amber); }
+.syn-kpi:has(.syn-kpi-sub.syn-tone-bad)::before  { background: var(--syn-red); }
+
+/* ---- Slab eyebrow: accent color so sections have visual identity ---- */
+.syn-slab .syn-eyebrow {
+  color: var(--accent);
+  position: relative;
+  padding-left: 12px;
+}
+.syn-slab .syn-eyebrow::before {
+  content: '';
+  position: absolute;
+  left: 0; top: 50%;
+  transform: translateY(-50%);
+  width: 6px; height: 6px;
+  background: var(--accent);
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* Slab itself gets a subtle hairline lift on hover — even non-interactive
+ * slabs feel more "alive" as you scan the page. */
+.syn-slab {
+  transition: border-color 200ms ease, transform 200ms ease;
+}
+
+/* ---- Funnel bar polish: hover saturation + count emphasis ---- */
+.syn-funnel-bar {
+  transition: width 600ms ease, transform 150ms ease, filter 150ms ease;
+}
+.syn-funnel-bar:hover {
+  filter: brightness(1.15) saturate(1.2);
+  transform: translateX(2px);
+}
+.syn-funnel-bar:hover b {
+  text-shadow: 0 0 8px rgba(255,255,255,0.4);
+}
+
+/* ---- Sub-tab row: improve visibility of the active state ---- */
+.syn-subtab {
+  transition: color 150ms ease;
+}
+.syn-subtab:hover:not(.on) {
+  color: var(--ink);
+}
+.syn-subtab.on::after {
+  height: 2px;
+  background: linear-gradient(90deg, var(--accent) 0%, var(--accent) 60%, transparent 100%);
+  box-shadow: 0 0 8px var(--accent-line);
+}
+
+/* ---- Platform-tabs row: stronger active surface ---- */
+.syn-platform-tab.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-line) inset;
+}
+
+/* ---- Date preset pills: subtle scale on hover for affordance ---- */
+.syn-date-preset {
+  transition: color 150ms ease, background 150ms ease, transform 150ms ease;
+}
+.syn-date-preset:hover:not(.on) {
+  background: rgba(255,255,255,0.04);
+}
+.mode-light .syn-date-preset:hover:not(.on) {
+  background: rgba(12,26,42,0.04);
+}
+
+/* ---- PDF + back buttons get accent on hover ---- */
+.syn-pdf-btn:hover:not(:disabled),
+.syn-back-btn:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+/* ---- Empty-state title gets a subtle accent dot ---- */
+.syn-empty-title {
+  position: relative;
+  display: inline-block;
+}
+
+/* ---- Status-pill sweep effect for high-emphasis tones ---- */
+.syn-pill-status[data-tone="bad"],
+.syn-pill-status[data-tone="warn"] {
+  position: relative;
+  overflow: hidden;
+}
+.syn-pill-status[data-tone="bad"]::before,
+.syn-pill-status[data-tone="warn"]::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 0%, currentColor 50%, transparent 100%);
+  opacity: 0;
+  animation: syn-pill-sweep 3.6s ease-in-out 1.2s infinite;
+  mix-blend-mode: overlay;
+  pointer-events: none;
+}
+@keyframes syn-pill-sweep {
+  0%, 100% { opacity: 0; transform: translateX(-100%); }
+  50%      { opacity: 0.18; transform: translateX(100%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .syn-pill-status[data-tone="bad"]::before,
+  .syn-pill-status[data-tone="warn"]::before { animation: none; }
+}
+
+/* ---- Conv-grid cells: pulse the value when it represents a trend ---- */
+.syn-conv-value.syn-tone-good { color: var(--syn-green); }
+.syn-conv-value.syn-tone-warn { color: var(--syn-amber); }
+.syn-conv-value.syn-tone-bad  { color: var(--syn-red);   }
+
+/* ---- Staleness card: lift + accent stripe on hover ---- */
+.syn-stale {
+  transition: transform 150ms ease, border-color 150ms ease;
+}
+.syn-stale:hover {
+  transform: translateY(-1px);
+}
+
+/* ---- Light-mode tweaks to keep the polish layer readable on light ---- */
+.mode-light .syn-table tbody tr[data-clickable]:hover td:first-child::before {
+  background: var(--accent);
+}
+.mode-light .syn-kpi:hover {
+  box-shadow: 0 4px 16px -8px rgba(0,139,130,0.18);
+}
+
+/* =========================================================================
+ * FILTER CHIPS (active filters indicator)
+ * ============================================================ */
+.syn-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  color: var(--accent);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.syn-chip-clear {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  opacity: 0.7;
+}
+.syn-chip-clear:hover { opacity: 1; }
+.syn-chip-clear svg { width: 11px; height: 11px; }

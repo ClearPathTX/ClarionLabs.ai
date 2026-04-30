@@ -1,5 +1,5 @@
-import { useState, useMemo } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useState, useMemo, useEffect } from 'react'
+import { useNavigate, useLocation, useSearchParams } from 'react-router-dom'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
@@ -34,13 +34,39 @@ type ActiveView = 'getting-started' | 'faq' | 'category' | 'article' | 'search'
 
 export const SaaSHelpCenter = () => {
   const navigate = useNavigate()
-  const [activeView, setActiveView] = useState<ActiveView>('getting-started')
+  const location = useLocation()
+  const [searchParams] = useSearchParams()
+
+  // The help center is mounted on two routes (/help for staff, /saas/help
+  // for SaaS users). Decide where to send "Back" based on which one we're
+  // on — defaulting to the matching dashboard so the user always lands
+  // somewhere they can navigate from.
+  const isSaaSSurface = location.pathname.startsWith('/saas/')
+  const backDestination = isSaaSSurface ? '/saas/dashboard' : '/home'
+
+  // Allow deep-linking from the floating help widget. Visiting
+  // /help?article=connect-google-ads (for example) opens that article on
+  // mount instead of the generic "Getting started" landing.
+  const initialSlug = searchParams.get('article')
+  const initialView: ActiveView = initialSlug ? 'article' : 'getting-started'
+
+  const [activeView, setActiveView] = useState<ActiveView>(initialView)
   const [activeCategory, setActiveCategory] = useState('')
-  const [activeArticleSlug, setActiveArticleSlug] = useState<string | null>(null)
+  const [activeArticleSlug, setActiveArticleSlug] = useState<string | null>(initialSlug)
   const [searchQuery, setSearchQuery] = useState('')
   const [showContactModal, setShowContactModal] = useState(false)
   const [showFeatureModal, setShowFeatureModal] = useState(false)
   const [expandedFAQ, setExpandedFAQ] = useState<number | null>(null)
+
+  // Re-sync when the ?article= param changes (e.g., user clicks another
+  // article from the in-app help widget while already on the page).
+  useEffect(() => {
+    const slug = searchParams.get('article')
+    if (slug) {
+      setActiveArticleSlug(slug)
+      setActiveView('article')
+    }
+  }, [searchParams])
 
   // Search logic
   const searchResults = useMemo(() => {
@@ -101,8 +127,9 @@ export const SaaSHelpCenter = () => {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
           <div className="flex items-center gap-4">
             <button
-              onClick={() => navigate('/saas/dashboard')}
+              onClick={() => navigate(backDestination)}
               className="p-2 rounded-lg text-gray-400 hover:text-white hover:bg-navy-800/60 transition-colors"
+              aria-label="Back to dashboard"
             >
               <ArrowLeft className="w-5 h-5" />
             </button>

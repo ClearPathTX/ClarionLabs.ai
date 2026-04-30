@@ -1,0 +1,247 @@
+/* ============================================================
+ * Clarion Profile Dropdown — theme-aware chrome for the avatar
+ * trigger button + the floating menu it opens.
+ * ------------------------------------------------------------
+ * Reads the global Clarion tokens (--surface, --ink, --accent,
+ * --hairline, --crit, etc.) so light/dark mode resolve through
+ * the existing cascade. No per-mode rules needed below this line.
+ * ============================================================ */
+
+/* ---- Trigger button (the avatar + name + chevron pill) ---- */
+
+.clarion-pf-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px 6px 6px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  cursor: pointer;
+  font-family: var(--f-body);
+  color: var(--ink);
+  transition:
+    background var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease),
+    transform var(--dur-fast) var(--ease);
+}
+.clarion-pf-button:hover {
+  background: var(--surface-3);
+  border-color: var(--accent-line);
+}
+.clarion-pf-button:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.clarion-pf-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex: 0 0 34px;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: #ffffff;
+  box-shadow: 0 0 0 2px var(--accent-soft);
+  transition: box-shadow var(--dur-fast) var(--ease);
+}
+.clarion-pf-button:hover .clarion-pf-avatar {
+  box-shadow: 0 0 0 2px var(--accent-line);
+}
+
+.clarion-pf-id {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.2;
+  min-width: 0;
+}
+.clarion-pf-name {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--ink);
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.clarion-pf-email {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-mute);
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.clarion-pf-chevron {
+  width: 14px;
+  height: 14px;
+  color: var(--ink-mute);
+  transition: transform var(--dur-fast) var(--ease);
+  flex: 0 0 auto;
+}
+.clarion-pf-chevron[data-open="true"] {
+  transform: rotate(180deg);
+  color: var(--accent);
+}
+
+/* Laptop range (≤1440px): drop the email row from the trigger so the
+ * actions cluster fits without squeezing the centered tabs. The
+ * dropdown menu still shows the full email in its header. */
+@media (max-width: 1440px) {
+  .clarion-pf-email { display: none; }
+  .clarion-pf-name { max-width: 120px; }
+  .clarion-pf-button { padding: 5px 8px 5px 5px; gap: 8px; }
+}
+
+/* Compact (sm-) variant: button collapses to just the avatar. */
+@media (max-width: 1023px) {
+  .clarion-pf-id,
+  .clarion-pf-chevron {
+    display: none;
+  }
+  .clarion-pf-button {
+    padding: 4px;
+    border-radius: var(--r-pill);
+  }
+}
+
+/* ---- Dropdown panel (rendered via portal) ---- */
+
+.clarion-pf-menu {
+  width: min(264px, calc(100vw - 24px));
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-overlay);
+  overflow: hidden;
+  font-family: var(--f-body);
+  color: var(--ink);
+  /* Portal-mounted; needs to stack above all app chrome. */
+  z-index: 99999;
+  animation: clarion-pf-fade-in 180ms var(--ease) both;
+}
+
+@keyframes clarion-pf-fade-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.clarion-pf-menu-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--hairline);
+}
+.clarion-pf-menu-head .clarion-pf-avatar {
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+}
+.clarion-pf-menu-id {
+  min-width: 0;
+  flex: 1;
+}
+.clarion-pf-menu-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.clarion-pf-menu-email {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ink-mute);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+
+.clarion-pf-list {
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.clarion-pf-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-md);
+  cursor: pointer;
+  font-family: var(--f-body);
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink-soft);
+  text-align: left;
+  transition:
+    background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+.clarion-pf-item:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+.clarion-pf-item:focus-visible {
+  outline: none;
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+
+.clarion-pf-item-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-md);
+  display: grid;
+  place-items: center;
+  flex: 0 0 32px;
+  background: var(--surface-2);
+  color: var(--ink-mute);
+  transition:
+    background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+.clarion-pf-item-icon > svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* Tone-driven hover treatments — Settings = brand teal,
+ * Audit = ok green, Tour = brand teal, Logout = crit red. */
+.clarion-pf-item[data-tone="accent"]:hover .clarion-pf-item-icon {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.clarion-pf-item[data-tone="ok"]:hover .clarion-pf-item-icon {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.clarion-pf-item[data-tone="crit"]:hover {
+  color: var(--crit);
+}
+.clarion-pf-item[data-tone="crit"]:hover .clarion-pf-item-icon {
+  background: var(--crit-soft);
+  color: var(--crit);
+}
+
+.clarion-pf-divider {
+  height: 1px;
+  background: var(--divider);
+  margin: 6px 4px;
+}
