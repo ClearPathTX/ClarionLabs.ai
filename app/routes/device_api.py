@@ -470,20 +470,7 @@ def report_send_result(
             msg.status = "failed"
             msg.error_message = payload.error or "AppleScript execution failed"
             logger.warning(f"Message {payload.message_id} failed on device {msg.mac_mini_device_id}: {payload.error}")
-
-            # Reset welcome_message_sent_at on the lead so the catchup beat task
-            # will re-queue the welcome via a different (healthy) device.
-            if msg.lead_id:
-                lead = db.query(PowerDialerLead).filter(
-                    PowerDialerLead.id == msg.lead_id
-                ).first()
-                if lead and lead.welcome_message_status in ("queued", "failed", None):
-                    lead.welcome_message_sent_at = None
-                    lead.welcome_message_status = None
-                    logger.info(
-                        f"Reset welcome_message_sent_at for lead {msg.lead_id} "
-                        f"after device {msg.mac_mini_device_id} failure — will retry via catchup"
-                    )
+            # welcome_message_sent_at is intentionally NOT reset — one attempt per lead, no retries.
 
         db.commit()
         return {"status": "ok"}
@@ -681,29 +668,19 @@ def admin_deactivate_device(
         device.is_healthy = False
         device.updated_at = datetime.now(timezone.utc)
 
-        # Reset welcome_message_sent_at for leads with queued OR recently failed
-        # messages on this device so catchup_welcome_messages re-queues via a
-        # healthy device.
+        # Mark queued messages on this device as failed.
+        # welcome_message_sent_at is NOT reset — one attempt per lead, no retries.
         stuck_messages = (
             db.query(LeadMessage)
             .filter(
                 LeadMessage.mac_mini_device_id == device_id,
-                LeadMessage.status.in_(["queued", "failed"]),
+                LeadMessage.status == "queued",
             )
             .all()
         )
-        reassigned = 0
         for msg in stuck_messages:
             msg.status = "failed"
             msg.error_message = f"Device {device_id} deactivated"
-            if msg.lead_id:
-                lead = db.query(PowerDialerLead).filter(
-                    PowerDialerLead.id == msg.lead_id
-                ).first()
-                if lead and lead.welcome_message_status in ("queued", "failed", None):
-                    lead.welcome_message_sent_at = None
-                    lead.welcome_message_status = None
-                    reassigned += 1
 
         db.commit()
 
@@ -717,15 +694,11 @@ def admin_deactivate_device(
         except Exception:
             pass
 
-        logger.info(
-            f"Device {device_id} deactivated. {len(stuck_messages)} stuck messages reset; "
-            f"{reassigned} lead welcome timestamps cleared for retry."
-        )
+        logger.info(f"Device {device_id} deactivated. {len(stuck_messages)} queued messages marked failed.")
         return {
             "status": "ok",
             "device_id": device_id,
             "stuck_messages_reset": len(stuck_messages),
-            "leads_reset_for_retry": reassigned,
         }
 
     except HTTPException:

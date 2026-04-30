@@ -521,6 +521,26 @@ def send_welcome_message(
             logger.error(f"Lead {lead_id} not found for welcome message")
             return {"status": "error", "lead_id": lead_id, "error": "Lead not found"}
 
+        # Hard idempotency guard: skip if ANY outbound mac_mini message already
+        # exists for this lead (queued or sent). This is the final line of defence
+        # against duplicate welcomes regardless of how many callers queue this task.
+        existing_msg = (
+            db.query(LeadMessage)
+            .filter(
+                LeadMessage.lead_id == lead_id,
+                LeadMessage.direction == "outbound",
+                LeadMessage.status.in_(["queued", "sent"]),
+                LeadMessage.message_provider == "mac_mini",
+            )
+            .first()
+        )
+        if existing_msg:
+            logger.info(
+                f"Lead {lead_id} already has a {existing_msg.status} welcome "
+                f"(msg_id={existing_msg.id}) — skipping duplicate"
+            )
+            return {"status": "duplicate_skipped", "lead_id": lead_id}
+
         # Use DB values (decrypted via TypeDecorator) instead of task parameters
         phone_number = lead_record.phone_number
         full_name = lead_record.full_name
@@ -780,43 +800,10 @@ def catchup_welcome_messages(hours_back: int = 48):
 
     db = get_unscoped_session()
     try:
-        # --- Sweep 1: Reset leads stuck in 'queued' state for >10 minutes ---
-        # This happens when a device was assigned the message but the Mac Mini
-        # agent never called /device/send-result (e.g. agent offline, crash).
-        # welcome_message_sent_at is set immediately by send_welcome_message, so
-        # these leads are invisible to the normal sweep below. Reset them so the
-        # next run re-queues them to a healthy device.
-        stuck_cutoff = datetime.utcnow() - timedelta(minutes=10)
-        stuck_messages = (
-            db.query(LeadMessage)
-            .join(PowerDialerLead, LeadMessage.lead_id == PowerDialerLead.id)
-            .filter(
-                LeadMessage.status == 'queued',
-                LeadMessage.direction == 'outbound',
-                LeadMessage.created_at <= stuck_cutoff,
-                PowerDialerLead.welcome_message_status == 'queued',
-            )
-            .all()
-        )
-
-        reset_count = 0
-        for msg in stuck_messages:
-            try:
-                msg.status = 'failed'
-                msg.error_message = 'Stuck in queued state — reset by catchup task for retry'
-                lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == msg.lead_id).first()
-                if lead:
-                    lead.welcome_message_sent_at = None
-                    lead.welcome_message_status = None
-                    reset_count += 1
-            except Exception as e:
-                logger.warning(f"catchup_welcome_messages: failed to reset stuck message {msg.id}: {e}")
-
-        if reset_count:
-            db.commit()
-            logger.info(f"catchup_welcome_messages: reset {reset_count} stuck welcome message(s) for retry")
-
-        # --- Sweep 2: Queue welcomes for leads that never got one ---
+        # Queue welcomes for leads that never got one.
+        # welcome_message_sent_at is NEVER reset after being set, so each lead
+        # is attempted exactly once. The idempotency guard inside send_welcome_message
+        # provides a second layer of protection against concurrent duplicates.
         cutoff = datetime.utcnow() - timedelta(hours=hours_back)
         leads = (
             db.query(PowerDialerLead)
@@ -828,7 +815,7 @@ def catchup_welcome_messages(hours_back: int = 48):
         )
 
         if not leads:
-            return {"status": "ok", "queued": 0, "reset": reset_count}
+            return {"status": "ok", "queued": 0}
 
         queued = 0
         for lead in leads:
@@ -841,8 +828,8 @@ def catchup_welcome_messages(hours_back: int = 48):
             except Exception as e:
                 logger.warning(f"catchup_welcome_messages: failed to queue lead {lead.id}: {e}")
 
-        logger.info(f"catchup_welcome_messages: queued {queued} welcome message(s), reset {reset_count} stuck (cutoff={cutoff.date()})")
-        return {"status": "ok", "queued": queued, "reset": reset_count}
+        logger.info(f"catchup_welcome_messages: queued {queued} welcome message(s) (cutoff={cutoff.date()})")
+        return {"status": "ok", "queued": queued}
 
     except Exception as e:
         logger.error(f"catchup_welcome_messages failed: {e}", exc_info=True)
