@@ -242,6 +242,18 @@
         {
           "name": "MAC_MINI_DEVICE_5_DB_PATH",
           "value": "/Users/smith/Library/Messages/chat.db"
+        },
+        {
+          "name": "SMS_SENDING_PAUSED",
+          "value": "false"
+        },
+        {
+          "name": "MAC_MINI_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "MAC_MINI_USE_GEOGRAPHIC_ROUTING",
+          "value": "true"
         }
       ],
       "secrets": [
@@ -606,14 +618,6 @@
           "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:DEFAULT_FACILITY_EIN::"
         },
         {
-          "name": "MAC_MINI_ENABLED",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_ENABLED::"
-        },
-        {
-          "name": "SMS_SENDING_PAUSED",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:SMS_SENDING_PAUSED::"
-        },
-        {
           "name": "MAC_MINI_POLL_INTERVAL",
           "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_POLL_INTERVAL::"
         },
@@ -632,10 +636,6 @@
         {
           "name": "MAC_MINI_MAX_RETRY_ATTEMPTS",
           "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_MAX_RETRY_ATTEMPTS::"
-        },
-        {
-          "name": "MAC_MINI_USE_GEOGRAPHIC_ROUTING",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_USE_GEOGRAPHIC_ROUTING::"
         },
         {
           "name": "SMTP_HOST",
