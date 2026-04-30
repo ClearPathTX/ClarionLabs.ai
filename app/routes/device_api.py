@@ -593,14 +593,58 @@ def admin_lead_debug(
         ).fetchall()
 
         triggered = 0
+        sample_lead = None
         if trigger and null_leads:
-            from app.workers.mac_mini_polling_tasks import send_welcome_message
-            for lead in null_leads:
-                send_welcome_message.delay(
-                    lead_id=lead.id,
-                    organization_id=str(lead.organization_id),
+            from app.workers.mac_mini_polling_tasks import send_welcome_message, get_welcome_message
+            from app.services.mac_mini_fleet_service import get_mac_mini_fleet_manager
+            sample_lead = null_leads[0]
+            # First attempt: directly create the LeadMessage in this process to
+            # bypass the Celery worker and confirm the DB/fleet path works.
+            try:
+                from app.services.location_service import LocationService
+                phone = sample_lead.phone_number
+                state = LocationService.extract_state_from_phone(phone) if phone else None
+                lead_location = None
+                if state:
+                    coords = LocationService.STATE_COORDINATES.get(state)
+                    if coords:
+                        from app.services.location_service import LeadLocation
+                        lead_location = LeadLocation(state=state, latitude=coords[0], longitude=coords[1], confidence=0.8, source="phone_number")
+                first_name = (sample_lead.full_name or "").split()[0] if sample_lead.full_name else ""
+                message, _ = get_welcome_message(
+                    facility_name=sample_lead.facility_name or "our facility",
+                    first_name=first_name,
+                    organization_id=str(sample_lead.organization_id),
+                    db=db,
                 )
-                triggered += 1
+                fleet = get_mac_mini_fleet_manager()
+                selected = fleet.select_device(lead_location=lead_location)
+                test_msg = LeadMessage(
+                    lead_id=sample_lead.id,
+                    organization_id=str(sample_lead.organization_id),
+                    direction='outbound',
+                    content=message,
+                    message_provider='mac_mini',
+                    mac_mini_device_id=selected['device_id'],
+                    mac_mini_phone_number=selected['from_phone'],
+                    status='queued',
+                    routing_type=selected.get('routing_type'),
+                    routing_state=selected.get('device_state'),
+                )
+                db.add(test_msg)
+                sample_lead.welcome_message_sent_at = datetime.now(timezone.utc).replace(tzinfo=None)
+                sample_lead.welcome_message_status = 'queued'
+                db.commit()
+                triggered = 1
+            except Exception as e:
+                logger.error(f"Direct LeadMessage creation failed for lead {sample_lead.id}: {e}", exc_info=True)
+                return {
+                    "error": str(e),
+                    "lead_id": sample_lead.id,
+                    "hours_back": hours,
+                    "total_leads": total,
+                    "null_welcome_timestamp": len(null_leads),
+                }
 
         return {
             "hours_back": hours,
