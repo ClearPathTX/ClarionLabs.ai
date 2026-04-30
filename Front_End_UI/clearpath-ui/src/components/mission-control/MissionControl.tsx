@@ -67,7 +67,13 @@ export interface MissionControlProps {
    *  Set to 'pulse' / 'synth' when this is rendered for the /pulse or
    *  /synth-report route so the URL-driven entrypoint lands on that tab. */
   initialView?: McHeaderTab
-  /** Optional: extra content rendered AFTER the main page (e.g. SaaS overlays). */
+  /** Optional: page-scoped banners rendered ABOVE the main content
+   *  (e.g. trial countdown, onboarding checklist). They sit between the
+   *  status strip and the hero so they read as part of the page chrome,
+   *  not as floating overlays. */
+  topBanners?: React.ReactNode
+  /** Optional: extra content rendered AFTER the main page (e.g. modal
+   *  overlays like the onboarding wizard or product tour). */
   children?: React.ReactNode
 }
 
@@ -108,6 +114,7 @@ export function MissionControl({
   analystPath = '/analyst',
   weather = 'calm',
   initialView = 'command',
+  topBanners,
   children,
 }: MissionControlProps) {
   const navigate = useNavigate()
@@ -283,6 +290,8 @@ export function MissionControl({
         sourceCount={allModules.length}
         clientCount={1}
       />
+
+      {topBanners && <div className="mc-banners">{topBanners}</div>}
 
       <main
         className={`mc-page${activeView === 'pulse' || activeView === 'synth' ? ' mc-page--wide' : ''}`}
