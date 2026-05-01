@@ -3520,24 +3520,72 @@ async def get_meta_pages(
         access_token = await get_valid_token(connection, db)
 
         async with httpx.AsyncClient(timeout=30.0) as client:
-            # Fetch pages the user manages
-            response = await client.get(
+            # Fetch pages the user has direct admin role on. With Business
+            # Manager-managed pages (the common case for ad agencies), this
+            # returns empty even when the user manages many pages — those
+            # come from Business Manager owned/client pages instead. We
+            # union all three sources and dedupe by id.
+            async def _fetch_paginated(url: str, params: dict) -> list:
+                """Walk Meta's `paging.next` cursors until exhausted."""
+                results = []
+                next_url = url
+                next_params = params
+                # Cap pages traversed defensively — Meta sometimes returns
+                # cursor loops on stale tokens. 20 pages × 100 limit = 2000
+                # entries, plenty for the picker.
+                for _ in range(20):
+                    r = await client.get(next_url, params=next_params)
+                    if r.status_code != 200:
+                        break
+                    body = r.json()
+                    results.extend(body.get("data", []))
+                    nxt = (body.get("paging") or {}).get("next")
+                    if not nxt:
+                        break
+                    next_url = nxt
+                    next_params = None  # next URL already includes query params
+                return results
+
+            me_accounts = await _fetch_paginated(
                 "https://graph.facebook.com/v21.0/me/accounts",
-                params={
-                    "access_token": access_token,
-                    "fields": "id,name,access_token",
-                    "limit": 200,
-                }
+                {"access_token": access_token, "fields": "id,name,access_token", "limit": 100},
             )
 
-            if response.status_code != 200:
-                error_msg = response.json().get("error", {}).get("message", "Unknown error")
-                raise HTTPException(
-                    status_code=status.HTTP_502_BAD_GATEWAY,
-                    detail=f"Failed to fetch pages from Meta: {error_msg}"
-                )
+            biz_resp = await client.get(
+                "https://graph.facebook.com/v21.0/me/businesses",
+                params={"access_token": access_token, "fields": "id,name", "limit": 50},
+            )
+            businesses = (biz_resp.json().get("data", []) if biz_resp.status_code == 200 else [])
 
-            pages_data = response.json().get("data", [])
+            bm_pages: list = []
+            for biz in businesses:
+                biz_id = biz.get("id")
+                if not biz_id:
+                    continue
+                for kind in ("owned_pages", "client_pages"):
+                    bm_pages.extend(await _fetch_paginated(
+                        f"https://graph.facebook.com/v21.0/{biz_id}/{kind}",
+                        {"access_token": access_token, "fields": "id,name", "limit": 100},
+                    ))
+
+            # Dedupe by id; prefer the /me/accounts entry when present so we
+            # keep its page-scoped access_token for downstream leadgen calls.
+            by_id: dict = {}
+            for p in me_accounts:
+                pid = p.get("id")
+                if pid:
+                    by_id[pid] = p
+            for p in bm_pages:
+                pid = p.get("id")
+                if pid and pid not in by_id:
+                    by_id[pid] = p
+            pages_data = list(by_id.values())
+
+            if not pages_data:
+                logger.info(
+                    f"Meta pages: org={org_id} user has 0 pages "
+                    f"(/me/accounts={len(me_accounts)}, /me/businesses={len(businesses)}, bm_pages={len(bm_pages)})"
+                )
 
             # Get already-connected pages for this org
             connected_pages = {
