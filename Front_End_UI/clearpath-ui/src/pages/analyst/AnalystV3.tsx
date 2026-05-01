@@ -40,6 +40,30 @@ function normalizeMessageParts(msg: {
   return msg.content ? [{ kind: 'text', text: msg.content }] : []
 }
 
+// Collapse-state preference keys. Two booleans persisted to localStorage so
+// the user's last layout preference survives reloads. Read once at module
+// init via the lazy-state initializer pattern below.
+const SIDEBAR_COLLAPSED_KEY = 'analyst.v3.sidebarCollapsed'
+const CANVAS_COLLAPSED_KEY = 'analyst.v3.canvasCollapsed'
+
+function readCollapsed(key: string): boolean {
+  if (typeof window === 'undefined') return false
+  try {
+    return window.localStorage.getItem(key) === 'true'
+  } catch {
+    return false
+  }
+}
+
+function writeCollapsed(key: string, value: boolean): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(key, value ? 'true' : 'false')
+  } catch {
+    /* swallow — non-fatal */
+  }
+}
+
 export function AnalystV3() {
   const [projects, setProjects] = useState<Project[]>([])
   const [activeProjectId, setActiveProjectId] = useState<number | null>(null)
@@ -49,7 +73,22 @@ export function AnalystV3() {
   const [input, setInput] = useState('')
   const [isStreaming, setIsStreaming] = useState(false)
   const [sidebarToken, setSidebarToken] = useState(0)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() =>
+    readCollapsed(SIDEBAR_COLLAPSED_KEY)
+  )
+  const [canvasCollapsed, setCanvasCollapsed] = useState<boolean>(() =>
+    readCollapsed(CANVAS_COLLAPSED_KEY)
+  )
   const abortRef = useRef<AbortController | null>(null)
+
+  // Persist collapse preferences. Side-effect runs whenever the toggle
+  // state changes; the writes are localStorage-only so they're cheap.
+  useEffect(() => {
+    writeCollapsed(SIDEBAR_COLLAPSED_KEY, sidebarCollapsed)
+  }, [sidebarCollapsed])
+  useEffect(() => {
+    writeCollapsed(CANVAS_COLLAPSED_KEY, canvasCollapsed)
+  }, [canvasCollapsed])
 
   // Load projects once on mount so the Knowledge canvas can look up the
   // active project (the sidebar fetches its own copy for rendering).
@@ -333,10 +372,18 @@ export function AnalystV3() {
     setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
   }
 
+  const shellCls = [
+    'cla-shell',
+    sidebarCollapsed ? 'sidebar-collapsed' : '',
+    canvasCollapsed ? 'canvas-collapsed' : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+
   return (
     <div className="cla cla-cp mc-shell">
       <GlobalNav module={{ title: 'AI Analyst' }} />
-      <div className="cla-shell">
+      <div className={shellCls}>
         <ProjectSidebar
           activeProjectId={activeProjectId}
           activeConversationId={activeConversationId}
@@ -344,6 +391,8 @@ export function AnalystV3() {
           onSelectConversation={onSelectConversation}
           onNewThread={onNewThread}
           refreshToken={sidebarToken}
+          collapsed={sidebarCollapsed}
+          onToggleCollapsed={() => setSidebarCollapsed((v) => !v)}
         />
         <ChatStream
           project={activeProject}
@@ -362,6 +411,8 @@ export function AnalystV3() {
           project={activeProject}
           refreshToken={sidebarToken}
           onProjectUpdated={handleProjectUpdated}
+          collapsed={canvasCollapsed}
+          onToggleCollapsed={() => setCanvasCollapsed((v) => !v)}
         />
       </div>
     </div>

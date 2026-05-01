@@ -13,6 +13,8 @@ import {
   Layers,
   Activity,
   ShieldCheck,
+  PanelRightClose,
+  PanelRightOpen,
 } from 'lucide-react'
 import { projectsApi, type Project, type PinnedArtifact } from '../../services/projectsApi'
 import { apiFetch } from '../../services/apiFetch'
@@ -23,6 +25,10 @@ interface KnowledgeCanvasProps {
   project: Project | null
   refreshToken?: number
   onProjectUpdated?: (project: Project) => void
+  /** Mirror of ProjectSidebar's collapsed contract — owner state lives in
+   *  AnalystV3 and persists per-user via localStorage. */
+  collapsed?: boolean
+  onToggleCollapsed?: () => void
 }
 
 /** CSS class on the platform-dot logo. Maps to colors in analyst-v3.css:
@@ -106,6 +112,8 @@ export function KnowledgeCanvas({
   project,
   refreshToken,
   onProjectUpdated,
+  collapsed = false,
+  onToggleCollapsed,
 }: KnowledgeCanvasProps) {
   const [artifacts, setArtifacts] = useState<PinnedArtifact[]>([])
   const [editing, setEditing] = useState(false)
@@ -235,6 +243,35 @@ export function KnowledgeCanvas({
     }
   }
 
+  // Mini-rail render path: when the canvas is collapsed, show only the
+  // expand toggle. Pinned artifacts and connected-source health are
+  // out-of-flow until the user re-expands; the chat thread takes over
+  // the freed horizontal space.
+  if (collapsed) {
+    return (
+      <aside className="cla-canvas cla-canvas-collapsed">
+        <button
+          type="button"
+          className="cla-rail-toggle"
+          onClick={onToggleCollapsed}
+          aria-label="Expand knowledge panel"
+          title="Expand knowledge panel"
+        >
+          <PanelRightOpen size={16} />
+        </button>
+        <button
+          type="button"
+          className="cla-rail-action"
+          aria-label="Knowledge panel"
+          title="Knowledge"
+          onClick={onToggleCollapsed}
+        >
+          <Library size={16} />
+        </button>
+      </aside>
+    )
+  }
+
   if (!project) {
     return (
       <aside className="cla-canvas">
@@ -245,6 +282,16 @@ export function KnowledgeCanvas({
             </span>
             Knowledge
           </h3>
+          <button
+            type="button"
+            className="cla-iconbtn"
+            onClick={onToggleCollapsed}
+            aria-label="Collapse knowledge panel"
+            title="Collapse knowledge panel"
+            style={{ marginLeft: 'auto' }}
+          >
+            <PanelRightClose size={14} />
+          </button>
         </div>
         <div className="cla-canvas-body">
           <div
@@ -273,6 +320,15 @@ export function KnowledgeCanvas({
           Knowledge
           <small> · {project.name}</small>
         </h3>
+        <button
+          type="button"
+          className="cla-iconbtn"
+          onClick={onToggleCollapsed}
+          aria-label="Collapse knowledge panel"
+          title="Collapse knowledge panel"
+        >
+          <PanelRightClose size={14} />
+        </button>
       </div>
 
       <div className="cla-canvas-body">

@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { Folder, Share2, MoreHorizontal, Pin } from 'lucide-react'
 import type { Project } from '../../services/projectsApi'
 import type { AnalystBlock, HeadlineBlock, MessagePart } from '../../types/analystBlocks'
+import { LensMark } from '../../components/auth/LensMark'
 import { MessageBubble, type AnalystMessage } from './MessageBubble'
 import { BlockDispatcher } from './blocks/BlockDispatcher'
 import { Composer } from './Composer'
@@ -81,6 +82,14 @@ export function ChatStream({
     <main className="cla-chat">
       <div className="cla-chat-head">
         <div className="cla-chat-hdleft">
+          {/* Brand lockup lives here — always visible since the chat
+              column never collapses. The animated LensMark + gradient
+              wordmark is the analyst surface's identity moment. */}
+          <div className="cla-chat-brand">
+            <LensMark animated size={26} ink="var(--ink)" />
+            <span className="cla-brand-wordmark">Clarion</span>
+          </div>
+          <span className="cla-chat-brand-sep" aria-hidden />
           <div className="cla-chat-crumb">
             <span className="cla-chat-crumb-eyebrow">
               <Folder size={11} style={{ marginRight: 6 }} />

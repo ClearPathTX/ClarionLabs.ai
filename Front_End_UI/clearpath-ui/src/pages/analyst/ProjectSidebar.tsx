@@ -1,8 +1,16 @@
 import { useEffect, useState } from 'react'
-import { Plus, Search, Folder, FolderOpen, Inbox, MoreHorizontal } from 'lucide-react'
+import {
+  Plus,
+  Search,
+  Folder,
+  FolderOpen,
+  Inbox,
+  MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
+} from 'lucide-react'
 import { projectsApi, type Project } from '../../services/projectsApi'
 import { conversationApi, type Conversation } from '../../services/conversationApi'
-import { LensMark } from '../../components/auth/LensMark'
 
 const INBOX_PROJECT_ID = 0 // sentinel for "no project" / uncategorized
 
@@ -14,6 +22,12 @@ interface ProjectSidebarProps {
   onNewThread: () => void
   /** Bump this to force the sidebar to reload threads after a rename/pin/etc. */
   refreshToken?: number
+  /** When true, render the mini rail (icon-only). Owner of this state is
+   *  AnalystV3, which persists it to localStorage. */
+  collapsed?: boolean
+  /** Toggles `collapsed`. Used by both the expand-rail button (when
+   *  collapsed) and the close button in the sidebar header (when expanded). */
+  onToggleCollapsed?: () => void
 }
 
 export function ProjectSidebar({
@@ -23,6 +37,8 @@ export function ProjectSidebar({
   onSelectConversation,
   onNewThread,
   refreshToken,
+  collapsed = false,
+  onToggleCollapsed,
 }: ProjectSidebarProps) {
   const [projects, setProjects] = useState<Project[]>([])
   const [threadsByProject, setThreadsByProject] = useState<Map<number, Conversation[]>>(
@@ -109,14 +125,48 @@ export function ProjectSidebar({
 
   const visibleProjects = projects.filter(matchProject)
 
+  // Mini-rail render path: when the sidebar is collapsed, show only the
+  // expand toggle + a quick "New thread" button so the user retains the
+  // critical actions without giving up horizontal space.
+  if (collapsed) {
+    return (
+      <aside className="cla-sidebar cla-sidebar-collapsed">
+        <button
+          type="button"
+          className="cla-rail-toggle"
+          onClick={onToggleCollapsed}
+          aria-label="Expand sidebar"
+          title="Expand sidebar"
+        >
+          <PanelLeftOpen size={16} />
+        </button>
+        <button
+          type="button"
+          className="cla-rail-action"
+          onClick={onNewThread}
+          aria-label="New thread"
+          title="New thread"
+        >
+          <Plus size={16} />
+        </button>
+      </aside>
+    )
+  }
+
   return (
     <aside className="cla-sidebar">
       <div className="cla-sb-head">
-        <div className="cla-brand-lockup">
-          <LensMark animated size={32} ink="var(--ink)" />
-          <span className="cla-brand-wordmark">Clarion</span>
-        </div>
-        <span className="cla-brand-sub">Analyst</span>
+        <span className="cla-brand-sub">Threads</span>
+        <button
+          type="button"
+          className="cla-iconbtn"
+          onClick={onToggleCollapsed}
+          aria-label="Collapse sidebar"
+          title="Collapse sidebar"
+          style={{ marginLeft: 'auto' }}
+        >
+          <PanelLeftClose size={14} />
+        </button>
       </div>
 
       <button

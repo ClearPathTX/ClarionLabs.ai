@@ -44,20 +44,79 @@
   z-index: 2; /* above grain + atmospheric halos */
 }
 
+/* The 3-pane shell uses CSS custom properties for column widths so the
+ * collapse modifier classes can shrink either rail to the mini-rail width
+ * without re-declaring the entire grid template. The center column always
+ * gets `1fr` of the remaining space — it never collapses. */
 .cla .cla-shell {
+  --side-w: 264px;
+  --canvas-w: 340px;
+  --rail-w: 44px;
   position: relative;
   display: grid;
-  grid-template-columns: 264px 1fr 340px;
+  grid-template-columns: var(--side-w) 1fr var(--canvas-w);
   flex: 1;
   min-height: 0;
   z-index: 1; /* sit above the .mc-shell::before grain layer */
+  transition: grid-template-columns 200ms ease;
 }
+.cla .cla-shell.sidebar-collapsed { --side-w: var(--rail-w); }
+.cla .cla-shell.canvas-collapsed  { --canvas-w: var(--rail-w); }
 @media (max-width: 1280px) {
-  .cla .cla-shell { grid-template-columns: 240px 1fr 320px; }
+  .cla .cla-shell { --side-w: 240px; --canvas-w: 320px; }
+  .cla .cla-shell.sidebar-collapsed { --side-w: var(--rail-w); }
+  .cla .cla-shell.canvas-collapsed  { --canvas-w: var(--rail-w); }
 }
 @media (max-width: 1024px) {
-  .cla .cla-shell { grid-template-columns: 220px 1fr; }
+  /* On narrow viewports the canvas is hidden entirely (no rail);
+   * the sidebar still supports collapse. */
+  .cla .cla-shell {
+    --side-w: 220px;
+    grid-template-columns: var(--side-w) 1fr;
+  }
+  .cla .cla-shell.sidebar-collapsed { --side-w: var(--rail-w); }
   .cla .cla-canvas { display: none; }
+}
+
+/* Mini-rail shared chrome — sidebar and canvas use the same icon-only
+ * vertical strip when collapsed. */
+.cla .cla-sidebar-collapsed,
+.cla .cla-canvas-collapsed {
+  background: var(--canvas-2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+.cla .cla-sidebar-collapsed { border-right: 1px solid var(--hairline-2); }
+.cla .cla-canvas-collapsed  { border-left:  1px solid var(--hairline-2); }
+.cla .cla-rail-toggle,
+.cla .cla-rail-action {
+  width: 36px; height: 36px;
+  border-radius: 9px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--ink-soft);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.cla .cla-rail-toggle:hover,
+.cla .cla-rail-action:hover {
+  background: var(--surface);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+.cla .cla-rail-toggle {
+  /* The expand-toggle is the most prominent rail action — gets a soft
+   * accent halo so the user can spot it from the chat column. */
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
 }
 
 /* --------------------------------------------------------------------------
@@ -506,28 +565,36 @@
   overflow: hidden;
 }
 .cla .cla-sb-head {
-  padding: 16px 16px 14px;
+  padding: 14px 14px 12px;
   border-bottom: 1px solid var(--hairline-2);
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
 }
-/* Brand lockup: animated rotating LensMark + gradient "Clarion" wordmark.
- * The mark uses the canonical 6-blade aperture geometry from auth/LensMark.tsx
- * with `animated` so the blades rotate slowly (28s full revolution) and the
- * accent blade pulses opacity — matches the login-page treatment. The
- * wordmark uses a teal→rose linear gradient with a subtle shimmer animation
- * so the brand element feels alive without being noisy. */
-.cla .cla-sb-head .cla-brand-lockup {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 10px;
+
+/* "Threads" mono-cap label that lives in the sidebar header now that the
+ * brand lockup moved to the chat header. Same chip treatment used by the
+ * other small cap labels in the system. */
+.cla .cla-brand-sub {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--hairline);
+  flex-shrink: 0;
 }
+
+/* Gradient "Clarion" wordmark used by .cla-chat-brand in the chat header.
+ * Teal → rose → teal linear gradient that shimmers on a 7s loop. The
+ * actual rotating LensMark animation lives inside the SVG component. */
 .cla .cla-brand-wordmark {
   font-family: 'Inter', sans-serif;
-  font-size: 19px;
+  font-size: 17px;
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1;
@@ -549,13 +616,6 @@
   0%   { background-position: 0% 50%; }
   50%  { background-position: 100% 50%; }
   100% { background-position: 0% 50%; }
-}
-/* Slow rotation lives inside LensMark itself via SVG <animateTransform>;
- * we add a gentle accent-soft halo behind the mark when hovered so the
- * lockup feels like a physical element on the surface. */
-.cla .cla-sb-head .cla-brand-lockup svg {
-  flex-shrink: 0;
-  filter: drop-shadow(0 0 8px var(--accent-soft));
 }
 @media (prefers-reduced-motion: reduce) {
   .cla .cla-brand-wordmark { animation: none; background-position: 0% 50%; }
@@ -581,19 +641,6 @@
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--ink);
-}
-.cla .cla-brand-sub {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--ink-mute);
-  padding: 3px 8px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--hairline);
-  flex-shrink: 0;
 }
 .cla .cla-newbtn {
   margin: 12px 14px 0;
@@ -787,8 +834,33 @@
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
 }
-.cla .cla-chat-hdleft { flex: 1; min-width: 0; }
+.cla .cla-chat-hdleft {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
 .cla .cla-chat-hdright { display: flex; gap: 6px; align-items: center; }
+
+/* Brand lockup that lives in the chat header now (moved out of the left
+ * sidebar so it stays visible regardless of the rail collapse state).
+ * Animated rotating LensMark + the gradient "Clarion" wordmark. */
+.cla .cla-chat-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  flex-shrink: 0;
+}
+.cla .cla-chat-brand svg {
+  filter: drop-shadow(0 0 6px var(--accent-soft));
+}
+.cla .cla-chat-brand-sep {
+  width: 1px;
+  height: 22px;
+  background: var(--hairline-2);
+  flex-shrink: 0;
+}
 .cla .cla-chat-crumb {
   display: flex;
   align-items: center;
