@@ -149,7 +149,7 @@ class EmailService:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>ClarionLabs.AI</title>
+  <title>ClarionLabs</title>
 </head>
 <body style="margin:0; padding:0; background:{self.CLARION_CANVAS}; font-family:{self.FONT_STACK}; color:{self.CLARION_INK}; -webkit-font-smoothing:antialiased;">
   <!-- Inbox-preview line. Hidden in body. -->
@@ -167,7 +167,7 @@ class EmailService:
                 <img src="{self.BRAND_MARK_URL}" alt="" width="40" height="40" style="display:block; border:0; outline:none; text-decoration:none; border-radius:8px;" />
               </td>
               <td valign="middle" style="padding-left:14px;">
-                <span style="font-family:{self.FONT_STACK}; font-size:18px; font-weight:700; letter-spacing:-0.01em; color:{self.CLARION_INK};">ClarionLabs<span style="color:{self.CLARION_TEAL};">.AI</span></span>
+                <span style="font-family:{self.FONT_STACK}; font-size:18px; font-weight:700; letter-spacing:-0.01em; color:{self.CLARION_INK};">ClarionLabs</span>
               </td>
             </tr>
           </table>
@@ -182,7 +182,7 @@ class EmailService:
             &mdash; The Clarion team
           </p>
           <p style="margin:0; font-family:{self.FONT_STACK}; font-size:11px; color:{self.CLARION_INK_MUTE}; line-height:1.6;">
-            ClarionLabs.AI &middot; AI-powered marketing analytics for behavioral health<br/>
+            ClarionLabs &middot; AI-powered marketing analytics for behavioral health<br/>
             Need help? <a href="mailto:support@clarionlabs.ai" style="color:{self.CLARION_TEAL}; text-decoration:none;">support@clarionlabs.ai</a>
           </p>
         </td></tr>
@@ -456,7 +456,7 @@ class EmailService:
             + self._heading("Verify your email")
             + self._paragraph(f"Hi {display_name},")
             + self._paragraph(
-                "Thanks for signing up for ClarionLabs.AI. Click the button below to verify your email address."
+                "Thanks for signing up for ClarionLabs. Click the button below to verify your email address."
             )
             + self._clarion_button("Verify email address", verification_url)
             + self._paragraph(
@@ -470,7 +470,7 @@ class EmailService:
             )
         )
         body_html = self._email_chrome(
-            preheader="Verify your email to activate your ClarionLabs.AI account.",
+            preheader="Verify your email to activate your ClarionLabs account.",
             body_html=body,
         )
         body_text = (
@@ -493,7 +493,7 @@ class EmailService:
         reset_token: str,
     ) -> bool:
         reset_url = f"{self._frontend_url}/reset-password?token={reset_token}"
-        subject = "Reset Your ClarionLabs.AI Password"
+        subject = "Reset Your ClarionLabs Password"
 
         body = (
             self._eyebrow("Password reset")
@@ -514,7 +514,7 @@ class EmailService:
             )
         )
         body_html = self._email_chrome(
-            preheader="Reset your ClarionLabs.AI password (link expires in 1 hour).",
+            preheader="Reset your ClarionLabs password (link expires in 1 hour).",
             body_html=body,
         )
         body_text = (
@@ -530,14 +530,14 @@ class EmailService:
         to_email: str,
         user_name: Optional[str] = None,
     ) -> bool:
-        subject = "Your ClarionLabs.AI Password Was Changed"
+        subject = "Your ClarionLabs Password Was Changed"
         display_name = user_name or "there"
 
         body = (
             self._eyebrow("Confirmation")
             + self._heading("Password changed")
             + self._paragraph(f"Hi {display_name},")
-            + self._alert_box("Your ClarionLabs.AI password has been successfully changed.", tone="ok")
+            + self._alert_box("Your ClarionLabs password has been successfully changed.", tone="ok")
             + self._alert_box(
                 "<strong>Didn't make this change?</strong> If you didn't reset your password, "
                 "please contact support immediately at "
@@ -547,13 +547,13 @@ class EmailService:
             + self._paragraph("You can now log in with your new password.")
         )
         body_html = self._email_chrome(
-            preheader="Your ClarionLabs.AI password was changed.",
+            preheader="Your ClarionLabs password was changed.",
             body_html=body,
         )
         body_text = (
             f"Password Changed Successfully\n\n"
             f"Hi {display_name},\n\n"
-            f"Your ClarionLabs.AI password has been changed.\n\n"
+            f"Your ClarionLabs password has been changed.\n\n"
             f"If you didn't make this change, contact support@clarionlabs.ai immediately.\n"
         )
         return self.send_email(to_email, subject, body_html, body_text)
@@ -571,7 +571,7 @@ class EmailService:
         lockout_number: int = 1,
     ) -> bool:
         """Notify user that their account has been locked from failed logins."""
-        subject = "Security Alert: Your ClarionLabs.AI Account Has Been Locked"
+        subject = "Security Alert: Your ClarionLabs Account Has Been Locked"
         display_name = user_name or "there"
         ip_info = f' from IP address <strong>{ip_address}</strong>' if ip_address else ''
         plural = "s" if lockout_duration_minutes != 1 else ""
@@ -581,7 +581,7 @@ class EmailService:
             + self._heading("Account temporarily locked")
             + self._paragraph(f"Hi {display_name},")
             + self._alert_box(
-                f"Your ClarionLabs.AI account has been temporarily locked after multiple "
+                f"Your ClarionLabs account has been temporarily locked after multiple "
                 f"failed login attempts{ip_info}.",
                 tone="crit",
             )
@@ -630,13 +630,13 @@ class EmailService:
         days_remaining: int,
     ) -> bool:
         plural = "s" if days_remaining != 1 else ""
-        subject = f"Your ClarionLabs.AI trial expires in {days_remaining} day{plural}"
+        subject = f"Your ClarionLabs trial expires in {days_remaining} day{plural}"
         body = (
             self._eyebrow("Trial expiring soon")
             + self._heading(f"{days_remaining} day{plural} left on your trial")
             + self._paragraph(f"Hi {user_name},")
             + self._paragraph(
-                f"Your ClarionLabs.AI free trial for <strong>{org_name}</strong> expires "
+                f"Your ClarionLabs free trial for <strong>{org_name}</strong> expires "
                 f"in <strong>{days_remaining} day{plural}</strong>. Upgrade to keep your "
                 "campaigns optimized and your data flowing."
             )
@@ -659,7 +659,7 @@ class EmailService:
         user_name: str,
         org_name: str,
     ) -> bool:
-        subject = "Your ClarionLabs.AI free trial has expired"
+        subject = "Your ClarionLabs free trial has expired"
         body = (
             self._eyebrow("Trial ended")
             + self._heading("Your free trial has expired")
@@ -689,14 +689,14 @@ class EmailService:
         role: str,
         accept_url: str,
     ) -> bool:
-        subject = f"You've been invited to join {org_name} on ClarionLabs.AI"
+        subject = f"You've been invited to join {org_name} on ClarionLabs"
         body = (
             self._eyebrow("Team invitation")
             + self._heading(f"Join {org_name}")
             + self._paragraph(f"Hi there,")
             + self._paragraph(
                 f"<strong>{inviter_name}</strong> has invited you to join "
-                f"<strong>{org_name}</strong> on ClarionLabs.AI as a <strong>{role}</strong>."
+                f"<strong>{org_name}</strong> on ClarionLabs as a <strong>{role}</strong>."
             )
             + self._clarion_button("Accept invitation", accept_url)
             + self._paragraph(
@@ -729,12 +729,12 @@ class EmailService:
         user_name: str,
         org_name: str,
     ) -> bool:
-        subject = "Welcome to ClarionLabs.AI — Let's Get Started"
+        subject = "Welcome to ClarionLabs — Let's Get Started"
         display_name = user_name or "there"
         body_content = (
             self._paragraph(f"Hi {display_name},")
             + self._paragraph(
-                f"Welcome to ClarionLabs.AI. Your organization "
+                f"Welcome to ClarionLabs. Your organization "
                 f"<strong>{org_name}</strong> is set up and ready to go."
             )
             + self._paragraph("Here's what to do next:")
@@ -751,7 +751,7 @@ class EmailService:
             )
             + self._paragraph("We're excited to have you on board.")
         )
-        body_html = self._onboarding_email_wrapper("Welcome to ClarionLabs.AI", body_content)
+        body_html = self._onboarding_email_wrapper("Welcome to ClarionLabs", body_content)
         return self.send_email(to_email, subject, body_html)
 
     def send_connect_platforms_email(
@@ -764,7 +764,7 @@ class EmailService:
         body_content = (
             self._paragraph(f"Hi {display_name},")
             + self._paragraph(
-                "The fastest way to unlock ClarionLabs.AI is to connect your first "
+                "The fastest way to unlock ClarionLabs is to connect your first "
                 "advertising platform. It takes about 2 minutes."
             )
             + self._paragraph("We support:")
@@ -791,7 +791,7 @@ class EmailService:
         body_content = (
             self._paragraph(f"Hi {display_name},")
             + self._paragraph(
-                f"ClarionLabs.AI works best as a team tool. Invite your colleagues to "
+                f"ClarionLabs works best as a team tool. Invite your colleagues to "
                 f"<strong>{org_name}</strong> so everyone can access the same insights."
             )
             + self._paragraph("Team members can:")
@@ -843,7 +843,7 @@ class EmailService:
         body_content = (
             self._paragraph(f"Hi {display_name},")
             + self._paragraph(
-                "You've been using ClarionLabs.AI for a week — here are some features "
+                "You've been using ClarionLabs for a week — here are some features "
                 "you might not have tried yet:"
             )
             + f"""
@@ -856,7 +856,7 @@ class EmailService:
 </ol>"""
             + self._clarion_button("Explore features", f"{self._frontend_url}/saas/dashboard")
         )
-        body_html = self._onboarding_email_wrapper("Get more from ClarionLabs.AI", body_content)
+        body_html = self._onboarding_email_wrapper("Get more from ClarionLabs", body_content)
         return self.send_email(to_email, subject, body_html)
 
     def send_checkin_email(
@@ -870,7 +870,7 @@ class EmailService:
         body_content = (
             self._paragraph(f"Hi {display_name},")
             + self._paragraph(
-                f"You've had <strong>{org_name}</strong> on ClarionLabs.AI for 10 days now. "
+                f"You've had <strong>{org_name}</strong> on ClarionLabs for 10 days now. "
                 "How's everything going?"
             )
             + self._paragraph(
@@ -903,7 +903,7 @@ class EmailService:
         user_name: Optional[str] = None,
         scheduled_date: Optional[str] = None,
     ) -> bool:
-        subject = "ClarionLabs.AI — Account Deletion Requested"
+        subject = "ClarionLabs — Account Deletion Requested"
         display_name = user_name or "there"
         cancel_url = f"{self._frontend_url}/auth/cancel-deletion"
 
@@ -946,7 +946,7 @@ class EmailService:
         to_email: str,
         user_name: Optional[str] = None,
     ) -> bool:
-        subject = "ClarionLabs.AI — Account Deletion Cancelled"
+        subject = "ClarionLabs — Account Deletion Cancelled"
         display_name = user_name or "there"
 
         body = (
@@ -957,7 +957,7 @@ class EmailService:
                 "Your account deletion has been cancelled. Your account is fully active again.",
                 tone="ok",
             )
-            + self._paragraph("All your data remains intact. You can continue using ClarionLabs.AI as normal.")
+            + self._paragraph("All your data remains intact. You can continue using ClarionLabs as normal.")
         )
         body_html = self._email_chrome(
             preheader="Your account is active again.",
@@ -977,7 +977,7 @@ class EmailService:
         days_remaining: int = 7,
     ) -> bool:
         plural = "s" if days_remaining != 1 else ""
-        subject = f"ClarionLabs.AI — Account Deletion in {days_remaining} Day{plural}"
+        subject = f"ClarionLabs — Account Deletion in {days_remaining} Day{plural}"
         display_name = user_name or "there"
         cancel_url = f"{self._frontend_url}/auth/cancel-deletion"
 
