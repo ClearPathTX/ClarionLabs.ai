@@ -19,7 +19,6 @@ from sqlalchemy.orm import Session
 
 from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403
 from app.db.session import get_db
-from app.db.crm_session import get_crm_db
 from app.models.crm_models import CRMLead, CRMVOBRecord
 from app.models.sqlalchemy_models import User
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
@@ -224,7 +223,7 @@ async def list_vobs(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """List all VOB records for a lead, newest first."""
@@ -251,7 +250,7 @@ async def create_vob(
     lead_id: int = Path(...),
     data: VOBCreate = ...,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Create a new VOB record for a lead."""
@@ -302,7 +301,7 @@ async def update_vob(
     vob_id: str = Path(...),
     data: VOBUpdate = ...,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Update a VOB record."""
@@ -377,7 +376,7 @@ async def delete_vob(
     lead_id: int = Path(...),
     vob_id: str = Path(...),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Delete a VOB record."""
@@ -418,7 +417,7 @@ async def get_vob_queue(
     sort_by: str = Query("created_at", description="Sort field"),
     sort_order: str = Query("desc"),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """
@@ -520,7 +519,7 @@ async def get_vob_queue(
 @router.get("/vob-queue/metrics", response_model=VOBQueueMetrics)
 async def get_vob_metrics(
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """VOB queue summary metrics — count by status, by facility, avg completion time."""

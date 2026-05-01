@@ -15,7 +15,6 @@ from sqlalchemy.orm import Session
 
 from .helpers import get_user_or_api_key, get_org_id_for_user
 from app.db.session import get_db
-from app.db.crm_session import get_crm_db
 from app.models.sqlalchemy_models import User
 from app.services.crm_dedup_service import (
     find_lead_duplicates,
@@ -76,7 +75,7 @@ async def get_lead_duplicates(
     request: Request,
     lead_id: int = Path(...),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Find potential duplicate leads."""
@@ -91,7 +90,7 @@ async def merge_lead_records(
     request: Request,
     data: MergeRequest,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Merge two leads: winner keeps all data, loser is soft-deleted."""
@@ -121,7 +120,7 @@ async def get_contact_duplicates(
     request: Request,
     contact_id: str = Path(...),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Find potential duplicate contacts."""
@@ -136,7 +135,7 @@ async def merge_contact_records(
     request: Request,
     data: ContactMergeRequest,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Merge two contacts: winner keeps all data, loser is soft-deleted."""
@@ -166,7 +165,7 @@ async def get_account_duplicates(
     request: Request,
     account_id: str = Path(...),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Find potential duplicate accounts."""

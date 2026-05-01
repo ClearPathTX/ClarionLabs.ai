@@ -41,7 +41,6 @@ from .schemas import (
     StageTransitionSummary,
 )
 from app.db.session import get_db  # CallLevelData, CampaignPerformance stay in clarion_postgres
-from app.db.crm_session import get_crm_db
 from app.models.crm_models import CRMLead, CRMNote, CRMTask, CRMLeadStageTransition
 from app.models.sqlalchemy_models import User, CallLevelData, CampaignPerformance
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
@@ -52,6 +51,18 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["CRM - Analytics"])
 
 
+def _require_analytics_auth(user: Optional[User], org_id: Optional[str]) -> None:
+    """Guard: analytics endpoints require a logged-in user with an org membership.
+
+    API-key callers (user=None) and users with no org membership are rejected.
+    This prevents unauthenticated or cross-org data leaks on all analytics routes.
+    """
+    if not user:
+        raise HTTPException(status_code=401, detail="Authentication required for CRM analytics")
+    if not org_id:
+        raise HTTPException(status_code=403, detail="No organization membership found")
+
+
 @router.get("/analytics/overview", response_model=CRMAnalytics)
 @_limiter.limit("10/minute")
 async def get_crm_analytics(
@@ -59,7 +70,7 @@ async def get_crm_analytics(
     date_from: Optional[datetime] = Query(None, description="Filter from date"),
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -74,6 +85,7 @@ async def get_crm_analytics(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
+        _require_analytics_auth(user, org_id)
 
         # Build the org + date filter once; reused across all queries so
         # each one is a single predicate-pushdown pass over the created-at index.
@@ -172,7 +184,7 @@ async def get_conversion_funnel(
     date_from: Optional[datetime] = Query(None, description="Filter from date"),
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -180,6 +192,7 @@ async def get_conversion_funnel(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
+        _require_analytics_auth(user, org_id)
 
         query = db.query(CRMLead)
 
@@ -226,7 +239,7 @@ async def get_campaign_performance(
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
     campaign_ids: Optional[str] = Query(None, description="Comma-separated campaign IDs"),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -234,6 +247,7 @@ async def get_campaign_performance(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
+        _require_analytics_auth(user, org_id)
 
         # Calculate date range
         if days:
@@ -319,7 +333,7 @@ async def get_campaign_performance(
 @router.get("/filters/statuses", response_model=List[str])
 async def get_lead_statuses(
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -327,6 +341,7 @@ async def get_lead_statuses(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
+        _require_analytics_auth(user, org_id)
 
         query = db.query(distinct(CRMLead.status)).filter(
             CRMLead.status.isnot(None)
@@ -345,7 +360,7 @@ async def get_lead_statuses(
 @router.get("/filters/sources", response_model=List[str])
 async def get_lead_sources(
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -353,6 +368,7 @@ async def get_lead_sources(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
+        _require_analytics_auth(user, org_id)
 
         query = db.query(distinct(CRMLead.lead_source)).filter(
             CRMLead.lead_source.isnot(None)
@@ -371,7 +387,7 @@ async def get_lead_sources(
 @router.get("/filters/call-outcomes", response_model=List[str])
 async def get_call_outcomes(
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -379,6 +395,7 @@ async def get_call_outcomes(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
+        _require_analytics_auth(user, org_id)
 
         query = app_db.query(distinct(CallLevelData.call_outcome)).filter(
             CallLevelData.call_outcome.isnot(None)
@@ -399,7 +416,7 @@ async def get_call_analytics(
     date_from: Optional[datetime] = Query(None, description="Filter from date"),
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -410,6 +427,7 @@ async def get_call_analytics(
     """
     try:
         org_id = get_org_id_for_user(user, app_db)
+        _require_analytics_auth(user, org_id)
 
         # Base query with date filters
         base_query = app_db.query(CallLevelData)
@@ -537,7 +555,7 @@ async def get_geographic_analytics(
     date_from: Optional[datetime] = Query(None, description="Filter from date"),
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -561,6 +579,7 @@ async def get_geographic_analytics(
         }
 
         org_id = get_org_id_for_user(user, app_db)
+        _require_analytics_auth(user, org_id)
 
         # Base query with date filters
         base_query = app_db.query(CallLevelData)
@@ -730,12 +749,13 @@ async def get_conversion_timeseries(
     date_to: Optional[datetime] = Query(None),
     interval: str = Query("week", regex="^(week|month)$"),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Conversion funnel metrics (total → contacted → VOB → admitted) bucketed over time."""
     try:
         org_id = get_org_id_for_user(user, app_db)
+        _require_analytics_auth(user, org_id)
 
         period_col = func.date_trunc(interval, CRMLead.lead_created_at).label("period")
 
@@ -785,12 +805,13 @@ async def get_lead_geographic(
     date_from: Optional[datetime] = Query(None),
     date_to: Optional[datetime] = Query(None),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Lead volume, VOB and admission metrics grouped by state (CRM-native)."""
     try:
         org_id = get_org_id_for_user(user, app_db)
+        _require_analytics_auth(user, org_id)
 
         query = db.query(
             CRMLead.contact_state,
@@ -848,12 +869,13 @@ async def get_activity_summary(
     date_from: Optional[datetime] = Query(None),
     date_to: Optional[datetime] = Query(None),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Summary of CRM note and task activity for a date range."""
     try:
         org_id = get_org_id_for_user(user, app_db)
+        _require_analytics_auth(user, org_id)
 
         # Notes by type
         note_query = db.query(
@@ -907,12 +929,13 @@ async def get_activity_timeseries(
     date_to: Optional[datetime] = Query(None),
     interval: str = Query("week", regex="^(week|month)$"),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Activity volume (notes + completed tasks) bucketed over time."""
     try:
         org_id = get_org_id_for_user(user, app_db)
+        _require_analytics_auth(user, org_id)
 
         period_col = func.date_trunc(interval, CRMNote.created_at).label("period")
 
@@ -992,12 +1015,13 @@ async def get_team_performance(
     date_from: Optional[datetime] = Query(None),
     date_to: Optional[datetime] = Query(None),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Per-user activity metrics: notes created, tasks completed, leads touched."""
     try:
         org_id = get_org_id_for_user(user, app_db)
+        _require_analytics_auth(user, org_id)
 
         # Notes per user + distinct leads touched
         note_query = db.query(
@@ -1071,12 +1095,13 @@ async def get_stage_transitions(
     date_from: Optional[datetime] = Query(None),
     date_to: Optional[datetime] = Query(None),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Pipeline stage transition counts for the given date range."""
     try:
         org_id = get_org_id_for_user(user, app_db)
+        _require_analytics_auth(user, org_id)
 
         query = db.query(
             CRMLeadStageTransition.from_stage_status,
@@ -1139,12 +1164,13 @@ class PipelineForecast(BaseModel):
 @router.get("/analytics/pipeline-forecast", response_model=PipelineForecast)
 async def get_pipeline_forecast(
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Pipeline forecast — leads by stage with weighted probability, grouped by owner."""
     from app.models.sqlalchemy_models import User as UserModel, CRMPicklistValue
     org_id = get_org_id_for_user(user, app_db)
+    _require_analytics_auth(user, org_id)
 
     # Get pipeline stage picklist values (with probability metadata)
     stage_values = db.query(CRMPicklistValue).filter(

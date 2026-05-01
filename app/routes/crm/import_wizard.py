@@ -7,8 +7,8 @@ Three-phase flow:
   Phase 3: GET  /import-wizard/status/{job_id} — poll for progress + results
 
 Designed for Salesforce Weekly Exports up to 500MB with 400K+ rows per CSV.
-Files are saved to /tmp (not Redis) to avoid memory blowup.
-Execution runs as a Celery background task with real-time progress.
+Files are streamed to /tmp for within-request analysis, then uploaded to S3 and
+deleted locally. Celery workers download from S3 — safe across ECS Fargate tasks.
 """
 
 import csv
@@ -27,11 +27,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
-from app.db.crm_session import get_crm_db
 from app.models.crm_models import CRMCustomFieldDefinition
 from app.models.sqlalchemy_models import User
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE
 from app.services.cache_service import get_redis_client
+from app.services.s3_meta_media import get_s3_client, S3_META_ADS_BUCKET
 from app.services.crm_import_mapper import (
     detect_object_type,
     detect_source_crm,
@@ -41,13 +41,15 @@ from app.services.crm_import_mapper import (
 
 from .helpers import get_org_id_for_user, get_user_or_api_key
 
-from app.models.sqlalchemy_models import Organization, OrganizationMember
+from app.models.sqlalchemy_models import CRMImportJob, Organization, OrganizationMember
 
 
 router = APIRouter(tags=["CRM - Import Wizard"])
 
-# Temp directory for uploaded imports
+# Local temp dir used ONLY within-request for analysis before S3 upload
 IMPORT_TEMP_DIR = "/tmp/crm_imports"
+# S3 prefix for import files (bucket = S3_META_ADS_BUCKET)
+_S3_IMPORT_PREFIX = "crm-imports"
 
 # Redis key prefixes and TTLs
 _SESSION_PREFIX = "import_session:"
@@ -140,9 +142,12 @@ class ConfirmedFieldMapping(BaseModel):
 
 
 class ObjectImportConfig(BaseModel):
-    object_type: str = Field(..., pattern="^(lead|contact|account|opportunity)$")
+    object_type: str = Field(
+        ...,
+        pattern="^(lead|contact|account|opportunity|vob|pre_screen|task|opportunity_history|substance|medication|treatment_stay|hospitalization)$",
+    )
     filename: str
-    mode: str = Field(default="insert", pattern="^(insert|upsert)$")
+    mode: str = Field(default="upsert", pattern="^(insert|upsert)$")
     mappings: List[ConfirmedFieldMapping]
 
 
@@ -274,6 +279,34 @@ def _count_rows_streaming(file_path: str, csv_name: Optional[str] = None) -> int
     return max(count - 1, 0)
 
 
+def _upload_to_s3(local_path: str, session_id: str) -> str:
+    """Upload a local file to S3 after analysis. Returns the S3 key."""
+    filename = os.path.basename(local_path)
+    s3_key = f"{_S3_IMPORT_PREFIX}/{session_id}/{filename}"
+    s3 = get_s3_client()
+    s3.upload_file(local_path, S3_META_ADS_BUCKET, s3_key)
+    logger.info(f"Import file uploaded to S3: s3://{S3_META_ADS_BUCKET}/{s3_key}")
+    return s3_key
+
+
+def _delete_from_s3(s3_key: str):
+    """Delete an import file from S3."""
+    try:
+        s3 = get_s3_client()
+        s3.delete_object(Bucket=S3_META_ADS_BUCKET, Key=s3_key)
+        logger.debug(f"Import file deleted from S3: {s3_key}")
+    except Exception as e:
+        logger.warning(f"Failed to delete S3 import file {s3_key}: {e}")
+
+
+def _download_from_s3(s3_key: str, local_path: str):
+    """Download an S3 import file to a local path for processing."""
+    os.makedirs(os.path.dirname(local_path), exist_ok=True)
+    s3 = get_s3_client()
+    s3.download_file(S3_META_ADS_BUCKET, s3_key, local_path)
+    logger.info(f"Import file downloaded from S3: {s3_key} → {local_path}")
+
+
 def _store_session_metadata(session_id: str, data: dict) -> bool:
     """Store lightweight session metadata in Redis (~10KB, not file bytes)."""
     r = get_redis_client()
@@ -302,15 +335,16 @@ def _load_session_metadata(session_id: str) -> Optional[dict]:
         return None
 
 
-def _delete_session(session_id: str):
-    """Delete session metadata from Redis and cleanup temp files."""
+def _delete_session(session_id: str, s3_key: Optional[str] = None):
+    """Delete session metadata from Redis. If s3_key provided, also delete from S3."""
     r = get_redis_client()
     if r:
         try:
             r.delete(f"{_SESSION_PREFIX}{session_id}")
         except Exception:
             pass
-    _cleanup_session_files(session_id)
+    if s3_key:
+        _delete_from_s3(s3_key)
 
 
 def _update_progress(job_id: str, progress: dict):
@@ -351,7 +385,7 @@ async def analyze_import(
     request: Request,
     file: UploadFile = File(...),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Upload a ZIP or CSV file and analyze it for import.
@@ -522,11 +556,24 @@ async def analyze_import(
         _cleanup_session_files(session_id)
         raise HTTPException(status_code=400, detail="No importable objects found.")
 
-    # Store lightweight metadata in Redis (NOT file bytes — file stays on disk)
+    # Upload file to S3 so Celery workers (different ECS tasks) can access it.
+    # Local /tmp file is only safe within the same container/request.
+    s3_key = None
+    try:
+        s3_key = _upload_to_s3(file_path, session_id)
+    except Exception as e:
+        logger.error(f"S3 upload failed for import session {session_id}: {e}")
+        _cleanup_session_files(session_id)
+        raise HTTPException(status_code=500, detail="Failed to store import file. Please try again.")
+    finally:
+        # Always delete local temp — Celery will download from S3
+        _cleanup_session_files(session_id)
+
+    # Store S3 key (not local file path) in Redis session
     session_data = {
         "org_id": org_id,
         "user_id": user.id if user else None,
-        "file_path": file_path,
+        "s3_key": s3_key,
         "is_zip": is_zip,
         "original_filename": filename,
         "source_crm": source_crm,
@@ -560,7 +607,7 @@ async def execute_import(
     request: Request,
     data: ImportExecuteRequest,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Dispatch background import task with confirmed field mappings.
@@ -580,9 +627,9 @@ async def execute_import(
     if session.get("org_id") != org_id:
         raise HTTPException(status_code=403, detail="Session belongs to a different organization")
 
-    # Verify file still exists on disk
-    file_path = session.get("file_path")
-    if not file_path or not os.path.exists(file_path):
+    # Verify S3 file exists (session stores s3_key, not a local file path)
+    s3_key = session.get("s3_key")
+    if not s3_key:
         raise HTTPException(status_code=410, detail="Import file expired. Please re-upload.")
 
     # Build config for the background task
@@ -608,6 +655,27 @@ async def execute_import(
         "results": None,
     })
 
+    # Persist job in DB so status survives Redis TTL expiry
+    try:
+        import_job = CRMImportJob(
+            id=job_id,
+            organization_id=org_id,
+            created_by_user_id=user.id if user else None,
+            status="queued",
+            rows_total=total_rows,
+            source_crm=session.get("source_crm", "unknown"),
+            original_filename=session.get("original_filename", "upload"),
+            created_at=datetime.utcnow(),
+        )
+        app_db.add(import_job)
+        app_db.commit()
+    except Exception as e:
+        logger.warning(f"Failed to persist import job to DB: {e}")
+        try:
+            app_db.rollback()
+        except Exception:
+            pass
+
     # In production, dispatch to Celery. In dev, run in a background thread.
     is_production = os.environ.get("ENVIRONMENT") == "production"
 
@@ -619,7 +687,7 @@ async def execute_import(
                 session_id=data.session_id,
                 org_id=org_id,
                 user_id=user.id if user else None,
-                file_path=file_path,
+                s3_key=s3_key,
                 is_zip=session.get("is_zip", False),
                 zip_entries=session.get("zip_entries", {}),
                 configs=configs,
@@ -638,7 +706,7 @@ async def execute_import(
             args=(
                 job_id, data.session_id, org_id,
                 user.id if user else None,
-                file_path, session.get("is_zip", False),
+                s3_key, session.get("is_zip", False),
                 session.get("zip_entries", {}), configs,
                 session.get("source_crm", "unknown"),
                 session.get("original_filename", "upload"),
@@ -653,13 +721,14 @@ async def execute_import(
 
 
 def _run_import_sync(
-    job_id, session_id, org_id, user_id, file_path, is_zip,
+    job_id, session_id, org_id, user_id, s3_key, is_zip,
     zip_entries, configs, source_crm, original_filename,
     _db=None, _app_db=None, _request=None, _user=None,
 ):
     """Synchronous import fallback for dev when Celery is not running.
 
     Runs in a background thread with its own DB sessions (thread-safe).
+    Downloads file from S3 to local /tmp, processes it, then cleans up.
     """
     from app.db.crm_session import CRMSessionLocal
     from app.db.session import SessionLocal
@@ -679,21 +748,25 @@ def _run_import_sync(
         "results": None,
     })
 
+    # Download from S3 to local /tmp for processing
+    local_dir = os.path.join(IMPORT_TEMP_DIR, f"job_{job_id}")
+    local_file = os.path.join(local_dir, "upload.zip" if is_zip else "upload.csv")
+    try:
+        _download_from_s3(s3_key, local_file)
+    except Exception as e:
+        logger.error(f"S3 download failed for job {job_id}: {e}")
+        _update_progress(job_id, {
+            "status": "failed",
+            "error_message": "Import file not accessible. Please re-upload.",
+            "started_at": started_at,
+            "results": None,
+        })
+        _delete_session(session_id, s3_key)
+        return
+
     # Create own sessions for thread safety
     db = CRMSessionLocal()
     app_db = SessionLocal()
-
-    def progress_callback(current_object, rows_processed, rows_total, objects_completed):
-        _update_progress(job_id, {
-            "status": "running",
-            "current_object": current_object,
-            "rows_processed": rows_processed,
-            "rows_total": rows_total,
-            "objects_completed": objects_completed,
-            "started_at": started_at,
-            "error_message": None,
-            "results": None,
-        })
 
     try:
         # Activate RLS and extend timeouts for large imports
@@ -703,6 +776,47 @@ def _run_import_sync(
         db.execute(sa_text("SET statement_timeout = '600000'"))
         db.execute(sa_text("SET idle_in_transaction_session_timeout = '600000'"))
 
+        # Mark job running in DB
+        try:
+            db.query(CRMImportJob).filter(CRMImportJob.id == job_id).update(
+                {"status": "running", "started_at": datetime.utcnow()},
+                synchronize_session=False,
+            )
+            db.commit()
+        except Exception as e_db:
+            logger.warning(f"DB job start update failed: {e_db}")
+            try:
+                db.rollback()
+            except Exception:
+                pass
+
+        def progress_callback(current_object, rows_processed, rows_total, objects_completed):
+            _update_progress(job_id, {
+                "status": "running",
+                "current_object": current_object,
+                "rows_processed": rows_processed,
+                "rows_total": rows_total,
+                "objects_completed": objects_completed,
+                "started_at": started_at,
+                "error_message": None,
+                "results": None,
+            })
+            try:
+                db.query(CRMImportJob).filter(CRMImportJob.id == job_id).update(
+                    {
+                        "current_object": current_object,
+                        "rows_processed": rows_processed,
+                        "rows_total": rows_total,
+                    },
+                    synchronize_session=False,
+                )
+                db.commit()
+            except Exception:
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
+
         orchestrator = CRMImportOrchestrator(
             db=db,
             org_id=org_id,
@@ -710,7 +824,7 @@ def _run_import_sync(
             progress_callback=progress_callback,
         )
 
-        raw_results = orchestrator.execute_from_file(file_path, is_zip, zip_entries, configs)
+        raw_results = orchestrator.execute_from_file(local_file, is_zip, zip_entries, configs)
 
         results = [ObjectImportResult(**r) for r in raw_results]
         total_created = sum(r.created for r in results)
@@ -733,6 +847,25 @@ def _run_import_sync(
             "results": response.model_dump(),
         })
 
+        # Persist final results to DB
+        try:
+            db.query(CRMImportJob).filter(CRMImportJob.id == job_id).update(
+                {
+                    "status": "completed",
+                    "objects_completed": [r.model_dump() for r in results],
+                    "results": response.model_dump(),
+                    "completed_at": datetime.utcnow(),
+                },
+                synchronize_session=False,
+            )
+            db.commit()
+        except Exception as e_db:
+            logger.warning(f"DB job completion update failed: {e_db}")
+            try:
+                db.rollback()
+            except Exception:
+                pass
+
         logger.info(f"Sync import complete: job={job_id}, created={total_created}, errors={total_errors}")
 
     except Exception as e:
@@ -743,6 +876,21 @@ def _run_import_sync(
             "started_at": started_at,
             "results": None,
         })
+        try:
+            db.query(CRMImportJob).filter(CRMImportJob.id == job_id).update(
+                {
+                    "status": "failed",
+                    "error_message": str(e)[:2000],
+                    "completed_at": datetime.utcnow(),
+                },
+                synchronize_session=False,
+            )
+            db.commit()
+        except Exception:
+            try:
+                db.rollback()
+            except Exception:
+                pass
     finally:
         try:
             db.close()
@@ -752,20 +900,45 @@ def _run_import_sync(
             app_db.close()
         except Exception:
             pass
-        _delete_session(session_id)
+        # Cleanup local download and S3 file
+        try:
+            shutil.rmtree(local_dir, ignore_errors=True)
+        except Exception:
+            pass
+        _delete_session(session_id, s3_key)
 
 
 @router.get("/import-wizard/status/{job_id}", response_model=ImportJobProgress)
 async def get_import_status(
     request: Request,
     job_id: str = Path(...),
+    app_db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Poll for import job progress.
 
     Returns current status, rows processed, and final results when complete.
+    Falls back to DB when Redis TTL has expired (large imports can take hours).
     """
     progress = _get_progress(job_id)
+    if not progress:
+        # Redis TTL expired — fall back to DB record
+        try:
+            job = app_db.query(CRMImportJob).filter(CRMImportJob.id == job_id).first()
+            if job:
+                progress = {
+                    "status": job.status,
+                    "current_object": job.current_object,
+                    "rows_processed": job.rows_processed or 0,
+                    "rows_total": job.rows_total or 0,
+                    "objects_completed": job.objects_completed or [],
+                    "started_at": job.started_at.isoformat() if job.started_at else None,
+                    "error_message": job.error_message,
+                    "results": job.results,
+                }
+        except Exception as e:
+            logger.warning(f"DB fallback for import job {job_id} failed: {e}")
+
     if not progress:
         raise HTTPException(status_code=404, detail="Import job not found or expired")
 
@@ -775,9 +948,12 @@ async def get_import_status(
 @router.get("/import-wizard/target-fields/{object_type}", response_model=List[TargetFieldInfo])
 async def get_target_fields(
     request: Request,
-    object_type: str = Path(..., pattern="^(lead|contact|account|opportunity)$"),
+    object_type: str = Path(
+        ...,
+        pattern="^(lead|contact|account|opportunity|vob|pre_screen|task|opportunity_history|substance|medication|treatment_stay|hospitalization)$",
+    ),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Get available Clarion target fields for a given object type."""

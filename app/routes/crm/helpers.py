@@ -8,7 +8,6 @@ from sqlalchemy import or_
 
 from app.core.security import get_api_key, get_current_user
 from app.db.session import get_db
-from app.db.crm_session import get_crm_db
 from app.models.sqlalchemy_models import User, OrganizationMember
 from app.models.crm_models import CRMLead, CRMContact
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter

@@ -13,7 +13,6 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.session import get_db
-from app.db.crm_session import get_crm_db
 from app.models.sqlalchemy_models import User, CRMLeadFile
 from app.models.crm_models import CRMVOBRecord
 from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403
@@ -78,7 +77,7 @@ def _to_response(f: CRMLeadFile) -> FileResponse:
 async def list_files(
     lead_id: int = Path(...),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     org_id = get_org_id_for_user(user, app_db)
@@ -97,7 +96,7 @@ async def upload_file(
     file: UploadFile = FastAPIFile(...),
     description: Optional[str] = Form(None),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     org_id = get_org_id_for_user(user, app_db)
@@ -150,7 +149,7 @@ async def delete_file(
     lead_id: int = Path(...),
     file_id: str = Path(...),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     org_id = get_org_id_for_user(user, app_db)
@@ -191,7 +190,7 @@ async def list_vob_files(
     lead_id: int = Path(...),
     vob_id: str = Path(...),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """List files attached to a specific VOB record."""
@@ -213,7 +212,7 @@ async def upload_vob_file(
     file: UploadFile = FastAPIFile(...),
     description: Optional[str] = Form(None),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Upload a file attached to a specific VOB record (e.g., verification PDF)."""
@@ -274,7 +273,7 @@ async def delete_vob_file(
     vob_id: str = Path(...),
     file_id: str = Path(...),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Delete a file attached to a VOB record."""

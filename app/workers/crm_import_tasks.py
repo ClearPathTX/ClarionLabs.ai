@@ -1,13 +1,15 @@
 """
 CRM Import Background Task — processes large Salesforce exports asynchronously.
 
-Runs on the Celery `batch` queue (30-min time limit). Reads ZIP/CSV from /tmp,
-streams rows through the import orchestrator in 5000-row batches, and reports
-progress to Redis for frontend polling.
+Runs on the Celery `batch` queue (30-min time limit). Downloads the ZIP/CSV from S3
+to a worker-local /tmp directory, streams rows through the import orchestrator in
+5000-row batches, reports progress to Redis for frontend polling, then cleans up
+both the local file and the S3 object.
 """
 
 import json
 import os
+import shutil
 from datetime import datetime
 
 from loguru import logger
@@ -47,7 +49,7 @@ def run_crm_import(
     session_id: str,
     org_id: str,
     user_id: int | None,
-    file_path: str,
+    s3_key: str,
     is_zip: bool,
     zip_entries: dict,
     configs: list,
@@ -61,7 +63,7 @@ def run_crm_import(
         session_id: Import session ID (for cleanup)
         org_id: Organization ID
         user_id: User who initiated the import
-        file_path: Path to the uploaded ZIP/CSV on disk
+        s3_key: S3 key of the uploaded ZIP/CSV (bucket = S3_META_ADS_BUCKET)
         is_zip: Whether the file is a ZIP archive
         zip_entries: Mapping of {csv_filename: zip_entry_name}
         configs: List of object import configs with mappings
@@ -70,8 +72,10 @@ def run_crm_import(
     """
     from app.db.crm_session import get_crm_org_scoped_session
     from app.db.session import SessionLocal
+    from app.models.sqlalchemy_models import CRMImportJob
     from app.services.crm_import_service import CRMImportOrchestrator
     from app.services.audit_service import log_audit, ACTION_CREATE
+    from app.services.s3_meta_media import get_s3_client, S3_META_ADS_BUCKET
 
     started_at = datetime.utcnow().isoformat()
 
@@ -86,11 +90,18 @@ def run_crm_import(
         "results": None,
     })
 
-    # Verify file exists
-    if not os.path.exists(file_path):
+    # Download file from S3 to worker-local /tmp
+    local_dir = f"/tmp/crm_imports/job_{job_id}"
+    local_file = os.path.join(local_dir, "upload.zip" if is_zip else "upload.csv")
+    try:
+        os.makedirs(local_dir, exist_ok=True)
+        get_s3_client().download_file(S3_META_ADS_BUCKET, s3_key, local_file)
+        logger.info(f"Import file downloaded from S3: {s3_key} → {local_file}")
+    except Exception as e:
+        logger.error(f"S3 download failed for job {job_id}: {e}")
         _update_progress(job_id, {
             "status": "failed",
-            "error_message": "Import file not found on disk. Session may have expired.",
+            "error_message": "Import file not accessible. Please re-upload.",
             "started_at": started_at,
             "results": None,
         })
@@ -99,9 +110,23 @@ def run_crm_import(
     db = None
     app_db = None
     try:
-        # Get org-scoped CRM session (RLS activated)
+        # Get org-scoped CRM session (RLS activated) — also used for CRMImportJob updates
         db = get_crm_org_scoped_session(org_id)
         app_db = SessionLocal()
+
+        # Mark job as running in DB
+        try:
+            db.query(CRMImportJob).filter(CRMImportJob.id == job_id).update(
+                {"status": "running", "started_at": datetime.utcnow()},
+                synchronize_session=False,
+            )
+            db.commit()
+        except Exception as e:
+            logger.warning(f"DB job start update failed: {e}")
+            try:
+                db.rollback()
+            except Exception:
+                pass
 
         def progress_callback(current_object, rows_processed, rows_total, objects_completed):
             _update_progress(job_id, {
@@ -114,6 +139,21 @@ def run_crm_import(
                 "error_message": None,
                 "results": None,
             })
+            try:
+                db.query(CRMImportJob).filter(CRMImportJob.id == job_id).update(
+                    {
+                        "current_object": current_object,
+                        "rows_processed": rows_processed,
+                        "rows_total": rows_total,
+                    },
+                    synchronize_session=False,
+                )
+                db.commit()
+            except Exception:
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
 
         orchestrator = CRMImportOrchestrator(
             db=db,
@@ -122,7 +162,7 @@ def run_crm_import(
             progress_callback=progress_callback,
         )
 
-        raw_results = orchestrator.execute_from_file(file_path, is_zip, zip_entries, configs)
+        raw_results = orchestrator.execute_from_file(local_file, is_zip, zip_entries, configs)
 
         # Build final response
         total_created = sum(r.get("created", 0) for r in raw_results)
@@ -149,6 +189,25 @@ def run_crm_import(
         r = get_redis_client()
         if r:
             r.expire(f"{_PROGRESS_PREFIX}{job_id}", _RESULT_TTL)
+
+        # Persist final results to DB (survives Redis TTL expiry)
+        try:
+            db.query(CRMImportJob).filter(CRMImportJob.id == job_id).update(
+                {
+                    "status": "completed",
+                    "objects_completed": raw_results,
+                    "results": response,
+                    "completed_at": datetime.utcnow(),
+                },
+                synchronize_session=False,
+            )
+            db.commit()
+        except Exception as e:
+            logger.warning(f"DB job completion update failed: {e}")
+            try:
+                db.rollback()
+            except Exception:
+                pass
 
         # Audit log
         try:
@@ -181,6 +240,22 @@ def run_crm_import(
             "started_at": started_at,
             "results": None,
         })
+        if db:
+            try:
+                db.query(CRMImportJob).filter(CRMImportJob.id == job_id).update(
+                    {
+                        "status": "failed",
+                        "error_message": str(e)[:2000],
+                        "completed_at": datetime.utcnow(),
+                    },
+                    synchronize_session=False,
+                )
+                db.commit()
+            except Exception:
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
     finally:
         if db:
             try:
@@ -193,14 +268,19 @@ def run_crm_import(
             except Exception:
                 pass
 
-        # Cleanup temp files and session
+        # Cleanup local download
         try:
-            import shutil
-            session_dir = os.path.dirname(file_path)
-            if os.path.exists(session_dir) and "crm_imports" in session_dir:
-                shutil.rmtree(session_dir)
+            shutil.rmtree(local_dir, ignore_errors=True)
         except Exception as e:
-            logger.warning(f"Cleanup failed: {e}")
+            logger.warning(f"Local cleanup failed: {e}")
+
+        # Delete S3 file
+        try:
+            from app.services.s3_meta_media import get_s3_client, S3_META_ADS_BUCKET
+            get_s3_client().delete_object(Bucket=S3_META_ADS_BUCKET, Key=s3_key)
+            logger.debug(f"S3 import file deleted: {s3_key}")
+        except Exception as e:
+            logger.warning(f"S3 cleanup failed for {s3_key}: {e}")
 
         # Delete Redis session metadata
         r = get_redis_client()

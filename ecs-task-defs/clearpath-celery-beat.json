@@ -240,6 +240,10 @@
         {
           "name": "MAC_MINI_USE_GEOGRAPHIC_ROUTING",
           "value": "true"
+        },
+        {
+          "name": "PII_ENCRYPTION_KEY_PREVIOUS",
+          "value": "GsMfNs__c9A_TFVesBVg2borSl2R3a7THPY37O_y6AY="
         }
       ],
       "secrets": [

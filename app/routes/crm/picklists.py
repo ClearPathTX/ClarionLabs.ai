@@ -25,7 +25,6 @@ from sqlalchemy.orm import Session
 
 from .helpers import get_user_or_api_key, get_org_id_for_user, require_role
 from app.db.session import get_db
-from app.db.crm_session import get_crm_db
 from app.models.crm_models import CRMPicklistValue
 from app.models.sqlalchemy_models import User
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
@@ -248,7 +247,7 @@ async def list_picklist_values(
     names: Optional[str] = Query(None, description="Comma-separated picklist names to fetch"),
     include_inactive: bool = Query(False),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """List picklist values for the org, optionally filtered by picklist name(s).
@@ -285,7 +284,7 @@ async def list_picklist_values(
 async def list_picklist_names(
     request: Request,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """List distinct picklist names that exist for this org."""
@@ -308,7 +307,7 @@ async def create_picklist_value(
     request: Request,
     data: PicklistValueCreate,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Create a new picklist value for the org."""
@@ -364,7 +363,7 @@ async def update_picklist_value(
     picklist_id: str = Path(...),
     data: PicklistValueUpdate = ...,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Update a picklist value. System values can be relabeled but not deactivated."""
@@ -420,7 +419,7 @@ async def delete_picklist_value(
     request: Request,
     picklist_id: str = Path(...),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Deactivate a picklist value. System values cannot be deleted."""
@@ -447,7 +446,7 @@ async def delete_picklist_value(
 async def seed_picklists(
     request: Request,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Seed default picklist values for the org. Idempotent — skips existing values."""

@@ -139,22 +139,30 @@ def encrypt_pii(plaintext: str) -> str:
         return plaintext
 
 
-def decrypt_pii(ciphertext: str) -> str:
+def decrypt_pii(ciphertext: str) -> Optional[str]:
     """
     Decrypt a PII/PHI string value.
 
     Supports key rotation (tries current then previous key).
     Handles legacy plaintext gracefully (returns as-is).
+
+    Returns None (not ciphertext) when decryption fails — we must never expose
+    raw Fernet tokens to API consumers or the frontend.  Callers should treat
+    a None result as "data temporarily inaccessible" and surface a placeholder.
     """
     if not ciphertext:
         return ciphertext
 
     if not is_pii_encrypted(ciphertext):
+        # Plaintext value (stored before encryption was enabled) — return as-is.
         return ciphertext
 
     fernets = _get_all_pii_fernets()
     if not fernets:
-        return ciphertext
+        # Encryption key is not configured in this environment.
+        # Return None — do NOT expose the raw ciphertext.
+        logger.warning("decrypt_pii: no Fernet key configured; returning None for encrypted value")
+        return None
 
     for i, fernet in enumerate(fernets):
         try:
@@ -168,8 +176,10 @@ def decrypt_pii(ciphertext: str) -> str:
             logger.error(f"Unexpected error decrypting PII value: {e}")
             continue
 
-    logger.warning("Failed to decrypt PII value with any available key")
-    return ciphertext
+    # All Fernet instances failed — key mismatch or corrupted token.
+    # Return None — do NOT expose the raw ciphertext to the caller.
+    logger.warning("decrypt_pii: all keys failed; returning None. Check PII_ENCRYPTION_KEY matches the key used to encrypt this data.")
+    return None
 
 
 def encrypt_pii_json(data) -> str:
@@ -318,9 +328,9 @@ def re_encrypt_pii(ciphertext: str) -> Tuple[str, bool]:
 
     plaintext = decrypt_pii(ciphertext)
 
-    # If decrypt_pii returned the ciphertext unchanged, decryption failed —
-    # do NOT re-encrypt corrupted data as that permanently destroys the original
-    if is_pii_encrypted(ciphertext) and plaintext == ciphertext:
+    # If decrypt_pii returned None, decryption failed —
+    # do NOT re-encrypt; that would permanently destroy the original ciphertext.
+    if plaintext is None:
         logger.warning(
             "re_encrypt_pii: decryption failed — skipping to avoid data loss. "
             "This record may need manual recovery."
