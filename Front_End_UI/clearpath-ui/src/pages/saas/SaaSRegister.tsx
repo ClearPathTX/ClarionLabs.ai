@@ -239,7 +239,19 @@ export const SaaSRegister = () => {
   // page can be viewed without filling step 1. Submitting from there will
   // fail (no account data) — view-only.
   const stepParam = searchParams.get('step')
-  const initialStep: Step = stepParam === '2' ? 2 : stepParam === '3' ? 3 : 1
+  // OAuth bounce-back: CPTS appends `?{service}=connected` to the redirect_after
+  // URL. We pass an absolute origin URL with no query string (see handleStep2Connect)
+  // so the result is `https://www.clarionlabs.ai/saas/register?google_ads=connected`
+  // — no `?step=2`. Infer step 2 from any `*_connected` / `*_error` param so the
+  // user lands back on the connect tiles instead of step 1.
+  const hasOAuthBounceBack = (
+    ['google_ads', 'ga4', 'meta_ads', 'salesforce', 'ctm'] as const
+  ).some((s) => {
+    const v = searchParams.get(s)
+    return v === 'connected' || v === 'error'
+  })
+  const initialStep: Step =
+    stepParam === '2' || hasOAuthBounceBack ? 2 : stepParam === '3' ? 3 : 1
   const [step, setStep] = useState<Step>(initialStep)
   const [isLoading, setIsLoading] = useState(false)
   // formData was used to defer registration until step 2. Now we register
@@ -293,10 +305,10 @@ export const SaaSRegister = () => {
   const discoveryPollRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   // Clear any existing SaaS auth data on mount so registration is fresh.
-  // EXCEPT when the URL says ?step=2 — that's an OAuth bounce-back; the user
-  // is already provisioned and we need their JWT to fetch account counts.
+  // EXCEPT when this is an OAuth bounce-back — the user is already provisioned
+  // and we need their JWT to fetch account counts.
   useEffect(() => {
-    if (stepParam === '2') return
+    if (stepParam === '2' || hasOAuthBounceBack) return
     localStorage.removeItem('saas_token')
     localStorage.removeItem('saas_refresh_token')
     localStorage.removeItem('saas_user')
@@ -356,14 +368,19 @@ export const SaaSRegister = () => {
       // Strip the per-service params from the URL but keep step=2 if present.
       const newQs = sp.toString()
       window.history.replaceState({}, '', `${window.location.pathname}${newQs ? '?' + newQs : ''}`)
-      // Mark each as 'connecting' immediately so the user sees motion while
-      // discovery polls. Then start polling.
+      // Meta is owned by ClarionLabs (not CPTS) and finishes its account-picker
+      // step server-side before bouncing back here, so it's already fully
+      // connected at this point. The discovery-status endpoint only knows about
+      // google_ads + ga4 — polling on meta_ads would never terminate.
+      const metaJustConnected = justConnected.includes('meta_ads')
+      const platformsToPoll = justConnected.filter((p) => p !== 'meta_ads')
       setConnectionStates((prev) => {
         const next = { ...prev }
-        for (const id of justConnected) next[id] = { status: 'connecting' }
+        if (metaJustConnected) next.meta_ads = { status: 'connected' }
+        for (const id of platformsToPoll) next[id] = { status: 'connecting' }
         return next
       })
-      startDiscoveryPolling(justConnected)
+      if (platformsToPoll.length > 0) startDiscoveryPolling(platformsToPoll)
     }
     return () => {
       if (discoveryPollRef.current) clearInterval(discoveryPollRef.current)
@@ -648,9 +665,15 @@ export const SaaSRegister = () => {
       // pages know to send the user back here when they finish (or cancel).
       // The flag is cleared by whichever picker page consumes it.
       if (id === 'meta_ads') {
-        try { localStorage.setItem('meta_oauth_return', '/saas/register?step=2') } catch { /* noop */ }
+        try { localStorage.setItem('meta_oauth_return', '/saas/register') } catch { /* noop */ }
       }
-      const url = await saasApi.getOAuthUrl(slug, '/saas/register?step=2')
+      // CPTS appends `?{service}=connected` naively to redirect_after, so we
+      // pass an absolute frontend URL with NO query string. A relative path
+      // would get prepended with api.clarionlabs.ai (CPTS's own host); a path
+      // with `?step=2` would yield `?step=2?google_ads=connected` (two `?`).
+      // Step 2 is inferred from `*_connected` params — see initialStep.
+      const redirectAfter = `${window.location.origin}/saas/register`
+      const url = await saasApi.getOAuthUrl(slug, redirectAfter)
       window.location.href = url
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'OAuth not available'
