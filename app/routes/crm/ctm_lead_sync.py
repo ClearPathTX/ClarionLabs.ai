@@ -28,10 +28,9 @@ from sqlalchemy.orm import Session
 from app.core.security import verify_ctm_webhook
 from app.core.pii_encryption import compute_pii_hash
 from app.db.session import get_db
-from app.db.crm_session import get_crm_db
 from app.models.crm_models import CRMLead, CRMNote
 from app.models.sqlalchemy_models import Organization
-from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE
+from app.services.audit_service import log_audit, get_client_ip, ACTION_UPDATE
 
 
 router = APIRouter(tags=["CRM - CTM Lead Sync"])
@@ -97,7 +96,7 @@ async def ctm_lead_sync_webhook(
     org_id: str = Query(..., description="Organization ID (configured in CTM webhook URL)"),
     _auth: str = Depends(verify_ctm_webhook),
     app_db: Session = Depends(get_db),
-    crm_db: Session = Depends(get_crm_db),
+    crm_db: Session = Depends(get_db),
 ):
     """
     Receive CTM call data and create/update CRM leads.
@@ -223,83 +222,13 @@ async def ctm_lead_sync_webhook(
             }
 
         else:
-            # ── CREATE new lead ─────────────────────────────────────────
-            lead_id_str = f"CTM-{uuid.uuid4().hex[:12].upper()}"
-
-            # Compute name hash if available
-            name_hash = compute_pii_hash(caller_name, "name") if caller_name else None
-
-            new_lead = CRMLead(
-                organization_id=org_id,
-                lead_id=lead_id_str,
-                lead_source="ctm",
-                status="new",
-                contact_name=caller_name or None,
-                contact_phone=caller_number,
-                contact_phone_hash=phone_hash,
-                contact_name_hash=name_hash,
-                disposition=crm_disposition,
-                ctm_call_id=ctm_call_id or None,
-                is_manual_entry=False,
-                created_by_user_id=None,
-                lead_created_at=now,
-                created_at=now,
-                updated_at=now,
-                is_deleted=False,
-                lead_score=0,
-                lead_status_flag="none",
-                last_activity_at=now,
+            # ── No matching lead — skip creation (Option A) ─────────────
+            # CTM calls without an existing CRM lead are logged and ignored.
+            # Reps create leads manually; the webhook only enriches existing ones.
+            logger.info(
+                f"[CTM-LEAD-SYNC] No matching lead for {normalized_phone} in org {org_id} — skipped"
             )
-            crm_db.add(new_lead)
-            crm_db.flush()  # Get ID for note + workflow
-
-            # Log system note
-            note = CRMNote(
-                id=str(uuid.uuid4()),
-                organization_id=org_id,
-                lead_id=new_lead.id,
-                user_id=None,
-                content=(
-                    f"📞 Lead auto-created from CTM call"
-                    f" — status: {call_status or 'unknown'}"
-                    f"{f', duration: {call_duration}s' if call_duration else ''}"
-                    f"{f', source: {tracking_source}' if tracking_source else ''}"
-                ),
-                note_type="system",
-            )
-            crm_db.add(note)
-
-            # Fire workflow rules on new lead
-            changed_fields = {
-                "status": "new",
-                "lead_source": "ctm",
-            }
-            if crm_disposition:
-                changed_fields["disposition"] = crm_disposition
-
-            try:
-                from app.services.crm_workflow_engine import evaluate_rules
-                evaluate_rules(crm_db, app_db, org_id, new_lead, changed_fields, user_id=None)
-            except Exception as e:
-                logger.warning(f"[CTM-LEAD-SYNC] Workflow eval failed: {e}")
-
-            log_audit(
-                crm_db, org_id, None, ACTION_CREATE, "CRMLead",
-                resource_id=str(new_lead.id),
-                ip_address=get_client_ip(request),
-                changes={"source": "ctm_webhook", "ctm_call_id": ctm_call_id},
-            )
-
-            crm_db.commit()
-
-            logger.info(f"[CTM-LEAD-SYNC] Created lead {new_lead.id} for {normalized_phone}")
-            return {
-                "status": "ok",
-                "action": "created",
-                "lead_id": new_lead.id,
-                "lead_id_str": lead_id_str,
-                "disposition": crm_disposition,
-            }
+            return {"status": "ok", "action": "skipped", "reason": "no_existing_lead"}
 
     except HTTPException:
         raise
