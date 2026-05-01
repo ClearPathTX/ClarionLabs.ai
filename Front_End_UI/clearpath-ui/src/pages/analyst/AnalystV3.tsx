@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AlertTriangle, WifiOff, X } from 'lucide-react'
 import { analystApi } from '../../services/analystApi'
-import { conversationApi, type ConversationDetail } from '../../services/conversationApi'
+import {
+  conversationApi,
+  type Conversation,
+  type ConversationDetail,
+} from '../../services/conversationApi'
 import { projectsApi, type Project } from '../../services/projectsApi'
 import type { AnalystBlock, MessagePart } from '../../types/analystBlocks'
 import { GlobalNav } from '../../components/navigation/GlobalNav'
@@ -8,8 +13,27 @@ import { ProjectSidebar, INBOX_PROJECT_ID } from './ProjectSidebar'
 import { ChatStream } from './ChatStream'
 import { KnowledgeCanvas } from './KnowledgeCanvas'
 import type { AnalystMessage } from './MessageBubble'
+import { generateFollowUpChips } from './followUpChips'
 
 import '../../styles/analyst-v3.css'
+
+/** Structured error union surfaced via the composer-banner. Aborts are NOT
+ * shown — they're a normal user gesture, not a failure. */
+type StreamError =
+  | { kind: 'abort' }
+  | { kind: 'network'; message: string }
+  | { kind: 'server'; message: string }
+
+/** Snapshot of the last submitted turn so Retry / Regenerate can replay it
+ * without rebuilding state from scratch. */
+interface LastTurn {
+  message: string
+  conversation_history: Array<{ role: string; content: string }>
+  conversation_id?: number
+  project_id?: number
+  context_brief_id?: number
+  context_takeaway_id?: number
+}
 
 const SUGGESTION_CHIPS = [
   'How did CPL trend last 14 days?',
@@ -69,9 +93,11 @@ export function AnalystV3() {
   const [activeProjectId, setActiveProjectId] = useState<number | null>(null)
   const [activeConversationId, setActiveConversationId] = useState<number | null>(null)
   const [conversationTitle, setConversationTitle] = useState<string | null>(null)
+  const [currentConversation, setCurrentConversation] = useState<Conversation | null>(null)
   const [messages, setMessages] = useState<AnalystMessage[]>([])
   const [input, setInput] = useState('')
   const [isStreaming, setIsStreaming] = useState(false)
+  const [lastError, setLastError] = useState<StreamError | null>(null)
   const [sidebarToken, setSidebarToken] = useState(0)
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() =>
     readCollapsed(SIDEBAR_COLLAPSED_KEY)
@@ -80,6 +106,7 @@ export function AnalystV3() {
     readCollapsed(CANVAS_COLLAPSED_KEY)
   )
   const abortRef = useRef<AbortController | null>(null)
+  const lastTurnRef = useRef<LastTurn | null>(null)
 
   // Persist collapse preferences. Side-effect runs whenever the toggle
   // state changes; the writes are localStorage-only so they're cheap.
@@ -117,6 +144,7 @@ export function AnalystV3() {
     if (activeConversationId == null) {
       setMessages([])
       setConversationTitle(null)
+      setCurrentConversation(null)
       return
     }
     let cancelled = false
@@ -125,6 +153,10 @@ export function AnalystV3() {
       .then((conv: ConversationDetail) => {
         if (cancelled) return
         setConversationTitle(conv.title)
+        // Strip messages to land a `Conversation` record (header pin button reads is_pinned).
+        const { messages: _msgs, ...meta } = conv
+        void _msgs
+        setCurrentConversation(meta as Conversation)
         setMessages(
           conv.messages.map((m) => ({
             id: m.id ?? newMessageId('msg'),
@@ -142,6 +174,22 @@ export function AnalystV3() {
     return () => {
       cancelled = true
     }
+  }, [activeConversationId])
+
+  /** Refetch the active conversation's metadata after a PATCH (pin / unpin / etc.). */
+  const refreshCurrentConversation = useCallback(() => {
+    if (activeConversationId == null) return
+    conversationApi
+      .getConversation(activeConversationId)
+      .then((conv) => {
+        const { messages: _m, ...meta } = conv
+        void _m
+        setCurrentConversation(meta as Conversation)
+      })
+      .catch(() => {
+        /* best-effort */
+      })
+    setSidebarToken((t) => t + 1)
   }, [activeConversationId])
 
   const onSelectProject = useCallback((projectId: number | null) => {
@@ -195,6 +243,119 @@ export function AnalystV3() {
     )
   }
 
+  /**
+   * Run a stream against the analyst endpoint. Shared by `handleSend` (new
+   * turn) and `regenerateLastTurn` (replay) — the only difference is whether
+   * we append fresh user/assistant messages or reuse an existing assistant
+   * shell.
+   */
+  const runStream = useCallback(
+    async (params: {
+      assistantId: string
+      userText: string
+      conversationHistory: Array<{ role: string; content: string }>
+      conversationId?: number
+    }) => {
+      const { assistantId, userText, conversationHistory, conversationId } = params
+      const abort = new AbortController()
+      abortRef.current = abort
+      setLastError(null)
+
+      try {
+        await analystApi.streamChat(
+          {
+            message: userText,
+            conversation_history: conversationHistory,
+            conversation_id: conversationId,
+          },
+          {
+            onToolCall: (toolName, status) => {
+              if (status === 'executing') {
+                const label = toolName.replace(/^fetch_/, '').replace(/_/g, ' ')
+                setAssistantTools(assistantId, `Fetching ${label}…`)
+              } else if (status === 'done') {
+                setAssistantTools(assistantId, 'Analyzing…')
+              }
+            },
+            onDataSummary: () => {
+              /* Data summary also arrives as a block; ignore legacy event. */
+            },
+            onChunk: (text) => {
+              appendAssistantText(assistantId, text)
+            },
+            onBlock: (block) => {
+              appendAssistantBlock(assistantId, block)
+            },
+            onDone: () => {
+              setIsStreaming(false)
+              setAssistantTools(assistantId, null)
+              abortRef.current = null
+
+              // Persist assistant message + compute follow-up chips.
+              setMessages((prev) => {
+                const finalMsg = prev.find((m) => m.id === assistantId)
+                if (!finalMsg) return prev
+
+                const body = finalMsg.parts
+                  .filter((p) => p.kind === 'text')
+                  .map((p) => (p as { kind: 'text'; text: string }).text)
+                  .join('')
+
+                if (conversationId != null) {
+                  conversationApi
+                    .addMessage(conversationId, {
+                      role: 'assistant',
+                      content: body,
+                      data_summary: { parts: finalMsg.parts },
+                    })
+                    .catch(() => {
+                      /* best-effort */
+                    })
+                }
+
+                const chips = generateFollowUpChips(body, userText)
+                if (chips.length === 0) return prev
+                return prev.map((m) =>
+                  m.id === assistantId ? { ...m, followUpChips: chips } : m
+                )
+              })
+            },
+            onError: (errMsg) => {
+              // Server-emitted SSE error event. Leave the partial bubble
+              // intact — surface the failure in the composer banner.
+              setLastError({ kind: 'server', message: errMsg })
+              setAssistantTools(assistantId, null)
+              setIsStreaming(false)
+              abortRef.current = null
+            },
+          },
+          abort.signal
+        )
+      } catch (err) {
+        const name = (err as { name?: string }).name
+        if (name === 'AbortError') {
+          // User-initiated stop — silent. Drop the spinner, keep partial output.
+          setLastError({ kind: 'abort' })
+          setIsStreaming(false)
+          setAssistantTools(assistantId, null)
+          abortRef.current = null
+          return
+        }
+        // eslint-disable-next-line no-console
+        console.error('Stream failed:', err)
+        const message = (err as Error).message ?? 'Unknown error'
+        const isNetwork = err instanceof TypeError
+        setLastError(
+          isNetwork ? { kind: 'network', message } : { kind: 'server', message }
+        )
+        setAssistantTools(assistantId, null)
+        setIsStreaming(false)
+        abortRef.current = null
+      }
+    },
+    []
+  )
+
   const handleSend = useCallback(async () => {
     const trimmed = input.trim()
     if (!trimmed || isStreaming) return
@@ -215,6 +376,7 @@ export function AnalystV3() {
     setMessages((prev) => [...prev, userMsg, assistantMsg])
     setInput('')
     setIsStreaming(true)
+    setLastError(null)
 
     // Ensure a conversation exists before streaming so that project_context
     // and persistence work end-to-end.
@@ -258,105 +420,125 @@ export function AnalystV3() {
         return [{ role: m.role, content: text }]
       })
 
-    const abort = new AbortController()
-    abortRef.current = abort
-
-    try {
-      await analystApi.streamChat(
-        {
-          message: trimmed,
-          conversation_history: conversationHistory,
-          conversation_id: convId ?? undefined,
-        },
-        {
-          onToolCall: (toolName, status) => {
-            if (status === 'executing') {
-              const label = toolName.replace(/^fetch_/, '').replace(/_/g, ' ')
-              setAssistantTools(assistantMsg.id, `Fetching ${label}…`)
-            } else if (status === 'done') {
-              setAssistantTools(assistantMsg.id, 'Analyzing…')
-            }
-          },
-          onDataSummary: () => {
-            // Data summary is also sent as a block; ignore the legacy event.
-          },
-          onChunk: (text) => {
-            appendAssistantText(assistantMsg.id, text)
-          },
-          onBlock: (block) => {
-            appendAssistantBlock(assistantMsg.id, block)
-          },
-          onDone: () => {
-            setIsStreaming(false)
-            setAssistantTools(assistantMsg.id, null)
-            abortRef.current = null
-
-            // Persist assistant message with its assembled parts.
-            const msgToPersist = { ...assistantMsg }
-            setMessages((prev) => {
-              const finalMsg = prev.find((m) => m.id === assistantMsg.id)
-              if (finalMsg && convId != null) {
-                const body = finalMsg.parts
-                  .filter((p) => p.kind === 'text')
-                  .map((p) => (p as { kind: 'text'; text: string }).text)
-                  .join('')
-                conversationApi
-                  .addMessage(convId, {
-                    role: 'assistant',
-                    content: body,
-                    data_summary: { parts: finalMsg.parts },
-                  })
-                  .catch(() => {
-                    /* best-effort */
-                  })
-              }
-              return prev
-            })
-            void msgToPersist
-          },
-          onError: (errMsg) => {
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantMsg.id
-                  ? {
-                      ...m,
-                      parts: [{ kind: 'text', text: `Error: ${errMsg}` }],
-                      error: true,
-                      toolsStatus: null,
-                    }
-                  : m
-              )
-            )
-            setIsStreaming(false)
-            abortRef.current = null
-          },
-        },
-        abort.signal
-      )
-    } catch (err) {
-      if ((err as { name?: string }).name === 'AbortError') {
-        setIsStreaming(false)
-        setAssistantTools(assistantMsg.id, null)
-        return
-      }
-      // eslint-disable-next-line no-console
-      console.error('Stream failed:', err)
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === assistantMsg.id
-            ? {
-                ...m,
-                parts: [{ kind: 'text', text: `Error: ${(err as Error).message}` }],
-                error: true,
-                toolsStatus: null,
-              }
-            : m
-        )
-      )
-      setIsStreaming(false)
-      abortRef.current = null
+    // Snapshot the turn so Retry / Regenerate can replay it verbatim.
+    lastTurnRef.current = {
+      message: trimmed,
+      conversation_history: conversationHistory,
+      conversation_id: convId ?? undefined,
+      project_id:
+        activeProjectId != null && activeProjectId !== INBOX_PROJECT_ID
+          ? activeProjectId
+          : undefined,
     }
-  }, [input, isStreaming, messages, activeConversationId, activeProjectId])
+
+    await runStream({
+      assistantId: assistantMsg.id as string,
+      userText: trimmed,
+      conversationHistory,
+      conversationId: convId ?? undefined,
+    })
+  }, [input, isStreaming, messages, activeConversationId, activeProjectId, runStream])
+
+  /**
+   * Replay the last submitted turn — used by both the composer-banner Retry
+   * button and the per-message Regenerate action. We append a fresh
+   * assistant shell (instead of mutating the previous one) so the user can
+   * still see what failed alongside what came back.
+   */
+  const regenerateLastTurn = useCallback(async () => {
+    const turn = lastTurnRef.current
+    if (!turn || isStreaming) return
+
+    const assistantMsg: AnalystMessage = {
+      id: newMessageId('asst'),
+      role: 'assistant',
+      parts: [],
+      timestamp: new Date().toISOString(),
+      toolsStatus: 'Thinking…',
+    }
+    setMessages((prev) => [...prev, assistantMsg])
+    setIsStreaming(true)
+    setLastError(null)
+
+    await runStream({
+      assistantId: assistantMsg.id as string,
+      userText: turn.message,
+      conversationHistory: turn.conversation_history,
+      conversationId: turn.conversation_id,
+    })
+  }, [isStreaming, runStream])
+
+  /**
+   * Per-message regenerate. Trim the messages array back to (and excluding)
+   * the assistant message being replaced, then re-fire `runStream` with the
+   * preceding user message as the prompt.
+   */
+  const handleRegenerateMessage = useCallback(
+    async (messageId: string | number) => {
+      if (isStreaming) return
+
+      const idx = messages.findIndex((m) => m.id === messageId)
+      if (idx === -1) return
+      // Find the immediately-preceding user message (the prompt that produced
+      // this assistant turn).
+      let userIdx = -1
+      for (let i = idx - 1; i >= 0; i--) {
+        if (messages[i].role === 'user') {
+          userIdx = i
+          break
+        }
+      }
+      if (userIdx === -1) return
+      const userMsg = messages[userIdx]
+      const userText = userMsg.parts
+        .filter((p) => p.kind === 'text')
+        .map((p) => (p as { kind: 'text'; text: string }).text)
+        .join('\n')
+        .trim()
+      if (!userText) return
+
+      // Trim everything after the user message (drops the failed assistant
+      // turn + anything below it) and append a fresh assistant shell.
+      const trimmed = messages.slice(0, userIdx + 1)
+      const assistantMsg: AnalystMessage = {
+        id: newMessageId('asst'),
+        role: 'assistant',
+        parts: [],
+        timestamp: new Date().toISOString(),
+        toolsStatus: 'Thinking…',
+      }
+      setMessages([...trimmed, assistantMsg])
+      setIsStreaming(true)
+      setLastError(null)
+
+      // Build conversation_history from messages BEFORE the user prompt.
+      const history = trimmed
+        .slice(0, userIdx)
+        .slice(-10)
+        .flatMap<{ role: string; content: string }>((m) => {
+          const text = m.parts
+            .filter((p) => p.kind === 'text')
+            .map((p) => (p as { kind: 'text'; text: string }).text)
+            .join('\n')
+          if (!text) return []
+          return [{ role: m.role, content: text }]
+        })
+
+      lastTurnRef.current = {
+        message: userText,
+        conversation_history: history,
+        conversation_id: activeConversationId ?? undefined,
+      }
+
+      await runStream({
+        assistantId: assistantMsg.id as string,
+        userText,
+        conversationHistory: history,
+        conversationId: activeConversationId ?? undefined,
+      })
+    },
+    [isStreaming, messages, activeConversationId, runStream]
+  )
 
   const handleStop = useCallback(() => {
     abortRef.current?.abort()
@@ -380,6 +562,20 @@ export function AnalystV3() {
     .filter(Boolean)
     .join(' ')
 
+  /**
+   * Composer-banner: surfaces a network/server failure with a one-click
+   * Retry. Aborts are silent (the user just stopped — that's not an error).
+   * Auto-clears the moment the next stream submit fires.
+   */
+  const errorBanner =
+    lastError && lastError.kind !== 'abort' ? (
+      <StreamErrorBanner
+        error={lastError}
+        onRetry={regenerateLastTurn}
+        onDismiss={() => setLastError(null)}
+      />
+    ) : null
+
   return (
     <div className="cla cla-cp mc-shell">
       <GlobalNav module={{ title: 'AI Analyst' }} />
@@ -398,6 +594,7 @@ export function AnalystV3() {
           project={activeProject}
           conversationTitle={conversationTitle}
           conversationId={activeConversationId}
+          currentConversation={currentConversation}
           messages={messages}
           input={input}
           onInputChange={setInput}
@@ -406,6 +603,9 @@ export function AnalystV3() {
           isStreaming={isStreaming}
           suggestionChips={SUGGESTION_CHIPS}
           onChipClick={handleChipClick}
+          onRegenerate={handleRegenerateMessage}
+          composerBanner={errorBanner}
+          onConversationUpdated={refreshCurrentConversation}
         />
         <KnowledgeCanvas
           project={activeProject}
@@ -415,6 +615,48 @@ export function AnalystV3() {
           onToggleCollapsed={() => setCanvasCollapsed((v) => !v)}
         />
       </div>
+    </div>
+  )
+}
+
+/**
+ * One-line error strip rendered above the composer. Two visual variants:
+ * amber for network failures, rose for server failures. Right-aligned
+ * Retry replays the last submitted turn; the X button just dismisses.
+ */
+interface StreamErrorBannerProps {
+  error: Exclude<StreamError, { kind: 'abort' }>
+  onRetry: () => void
+  onDismiss: () => void
+}
+
+function StreamErrorBanner({ error, onRetry, onDismiss }: StreamErrorBannerProps) {
+  const isNetwork = error.kind === 'network'
+  const Icon = isNetwork ? WifiOff : AlertTriangle
+  const copy = isNetwork
+    ? 'Connection lost. Retry?'
+    : 'Clarion ran into an issue. Retry?'
+  const tone = isNetwork ? 'warn' : 'error'
+
+  return (
+    <div className={`cla-stream-banner cla-stream-banner-${tone}`} role="alert">
+      <Icon size={14} className="cla-stream-banner-ic" />
+      <span className="cla-stream-banner-text">{copy}</span>
+      <button
+        type="button"
+        className="cla-stream-banner-retry"
+        onClick={onRetry}
+      >
+        Retry
+      </button>
+      <button
+        type="button"
+        className="cla-stream-banner-x"
+        onClick={onDismiss}
+        aria-label="Dismiss"
+      >
+        <X size={12} />
+      </button>
     </div>
   )
 }
