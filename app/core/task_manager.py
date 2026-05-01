@@ -67,6 +67,8 @@ celery_app = Celery(
         'app.workers.synth_takeaway_tasks',
         # Dialer watchdog — hard-kills stuck calls when a rep's tab dies.
         'app.workers.dialer_watchdog_tasks',
+        # CRM import — long-running Salesforce/CSV import jobs (batch queue).
+        'app.workers.crm_import_tasks',
     ]
 )
 
