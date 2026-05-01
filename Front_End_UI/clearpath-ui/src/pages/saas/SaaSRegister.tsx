@@ -713,6 +713,13 @@ export const SaaSRegister = () => {
       if (id === 'meta_ads') {
         try { localStorage.setItem('meta_oauth_return', '/saas/register') } catch { /* noop */ }
       }
+      // Salesforce: CPTS lands the user on /saas/salesforce-mapping post-OAuth.
+      // Mapping setup is non-blocking for registration — the user can configure
+      // it later from settings. The SalesforceMappingLanding route component
+      // consumes this flag and redirects back here with ?salesforce=connected.
+      if (id === 'salesforce') {
+        try { localStorage.setItem('sf_oauth_return', '/saas/register') } catch { /* noop */ }
+      }
       // CPTS appends `?{service}=connected` naively to redirect_after, so we
       // pass an absolute frontend URL with NO query string. A relative path
       // would get prepended with api.clarionlabs.ai (CPTS's own host); a path

@@ -160,6 +160,24 @@ const MediaGeneratorGuard = ({ children }: { children: React.ReactNode }) => {
   return <>{children}</>
 }
 
+// Salesforce OAuth landing — CPTS hardcodes its post-Salesforce-OAuth redirect
+// to /saas/salesforce-mapping. If a `sf_oauth_return` flag is set in localStorage
+// (e.g. registration step 2), bounce the user back there with `?salesforce=connected`
+// so the mapping setup happens later from settings, not blocking the connect flow.
+// Without the flag, fall through to the settings → mappings tab as before.
+const SalesforceMappingLanding = () => {
+  let ret: string | null = null
+  try {
+    ret = localStorage.getItem('sf_oauth_return')
+    if (ret) localStorage.removeItem('sf_oauth_return')
+  } catch { /* localStorage unavailable */ }
+  if (ret) {
+    const sep = ret.includes('?') ? '&' : '?'
+    return <Navigate to={`${ret}${sep}salesforce=connected`} replace />
+  }
+  return <Navigate to="/saas/settings?tab=mappings" replace />
+}
+
 function App() {
   return (
     <ErrorBoundary>
@@ -291,7 +309,7 @@ function App() {
         <Route path="/saas/dashboard" element={<SaaSProtectedRoute><SaaSDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/settings" element={<SaaSProtectedRoute><SaaSUnifiedSettings /></SaaSProtectedRoute>} />
         <Route path="/saas/connections" element={<Navigate to="/saas/settings?tab=connections" replace />} />
-        <Route path="/saas/salesforce-mapping" element={<Navigate to="/saas/settings?tab=mappings" replace />} />
+        <Route path="/saas/salesforce-mapping" element={<SalesforceMappingLanding />} />
         <Route path="/saas/profile" element={<Navigate to="/saas/settings?tab=account" replace />} />
         <Route path="/saas/billing/success" element={<SaaSProtectedRoute><SaaSCheckoutSuccess /></SaaSProtectedRoute>} />
         <Route path="/saas/meta-accounts" element={<SaaSProtectedRoute><MetaAccountPicker /></SaaSProtectedRoute>} />
