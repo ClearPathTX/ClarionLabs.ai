@@ -3601,13 +3601,32 @@ async def get_meta_pages(
                 page_id = page["id"]
                 page_name = page.get("name", "Unknown")
 
+                # Page-scoped token preferred — only /me/accounts returns one.
+                # For Business Manager-assigned pages, fetch via the page node
+                # itself so the leadgen_forms call has the right scope. Falls
+                # back to the user token if the page-token fetch fails (which
+                # is common for client_pages that the user doesn't directly
+                # admin) — leadgen still works in some of those cases via
+                # business_management.
+                page_token = page.get("access_token")
+                if not page_token:
+                    try:
+                        token_resp = await client.get(
+                            f"https://graph.facebook.com/v21.0/{page_id}",
+                            params={"access_token": access_token, "fields": "access_token"},
+                        )
+                        if token_resp.status_code == 200:
+                            page_token = token_resp.json().get("access_token")
+                    except Exception:
+                        pass
+
                 # Quick check for leadgen forms
                 has_forms = False
                 try:
                     forms_response = await client.get(
                         f"https://graph.facebook.com/v21.0/{page_id}/leadgen_forms",
                         params={
-                            "access_token": page.get("access_token", access_token),
+                            "access_token": page_token or access_token,
                             "limit": 1,
                             "fields": "id",
                         }

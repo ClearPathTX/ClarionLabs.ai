@@ -191,10 +191,12 @@ export const MetaPagePicker = () => {
   }
 
   const togglePage = (id: string) => {
-    // Don't allow toggling already-connected pages (use disconnect instead)
+    // Don't allow toggling already-connected pages (use disconnect instead).
+    // Pages without leadgen forms ARE selectable — orgs commonly subscribe a
+    // page first and add forms later. The "No leadgen forms" pill is an
+    // informational hint, not a gate.
     const page = pages.find((p) => p.id === id)
     if (page?.is_subscribed) return
-    if (page && !page.has_leadgen_forms) return
 
     setSelectedIds((prev) => {
       const next = new Set(prev)
@@ -209,13 +211,12 @@ export const MetaPagePicker = () => {
 
   const unconnectedPages = pages.filter((p) => !p.is_subscribed)
   const connectedPages = pages.filter((p) => p.is_subscribed)
-  const pagesWithForms = unconnectedPages.filter((p) => p.has_leadgen_forms)
 
   const toggleAll = () => {
-    if (selectedIds.size === pagesWithForms.length) {
+    if (selectedIds.size === unconnectedPages.length) {
       setSelectedIds(new Set())
     } else {
-      setSelectedIds(new Set(pagesWithForms.map((p) => p.id)))
+      setSelectedIds(new Set(unconnectedPages.map((p) => p.id)))
     }
   }
 
@@ -686,7 +687,7 @@ export const MetaPagePicker = () => {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 24 }}>
                   {unconnectedPages.map((page) => {
                     const isSelected = selectedIds.has(page.id)
-                    const disabled = !page.has_leadgen_forms
+                    const disabled = false
                     return (
                       <div
                         key={page.id}
