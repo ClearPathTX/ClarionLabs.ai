@@ -952,6 +952,7 @@ class CRMImportOrchestrator:
                     self.db.rollback()
                     self._ensure_rls()
                     pending_insurance.clear()
+                    batch_pending = 0
                 except Exception:
                     pass
 
