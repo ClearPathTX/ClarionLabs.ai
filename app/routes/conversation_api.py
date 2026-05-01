@@ -40,6 +40,7 @@ class MessageResponse(BaseModel):
 
 class ConversationCreate(BaseModel):
     title: str
+    project_id: Optional[int] = None
     messages: Optional[List[MessageCreate]] = []
 
 
@@ -48,12 +49,14 @@ class ConversationUpdate(BaseModel):
     is_pinned: Optional[bool] = None
     is_archived: Optional[bool] = None
     tags: Optional[List[str]] = None
+    project_id: Optional[int] = None
 
 
 class ConversationResponse(BaseModel):
     id: int
     title: str
     user_id: Optional[int] = None
+    project_id: Optional[int] = None
     is_pinned: bool
     is_archived: bool
     tags: List[str]
@@ -89,6 +92,7 @@ async def get_conversations(
     ctx: TenantContext = Depends(get_tenant_context),
     include_archived: bool = False,
     search: Optional[str] = None,
+    project_id: Optional[int] = Query(None, description="Filter to one project. Pass 0 for 'uncategorized' (NULL project_id)."),
     limit: int = Query(50, le=100),
     offset: int = 0
 ):
@@ -108,6 +112,13 @@ async def get_conversations(
         # Filter archived conversations
         if not include_archived:
             query = query.filter(Conversation.is_archived == False)
+
+        # Optional project filter. 0 is a sentinel for "uncategorized" (NULL project_id).
+        if project_id is not None:
+            if project_id == 0:
+                query = query.filter(Conversation.project_id.is_(None))
+            else:
+                query = query.filter(Conversation.project_id == project_id)
 
         # Search in title
         if search:
@@ -129,6 +140,7 @@ async def get_conversations(
                 "id": conv.id,
                 "title": conv.title,
                 "user_id": conv.user_id,
+                "project_id": conv.project_id,
                 "is_pinned": conv.is_pinned,
                 "is_archived": conv.is_archived,
                 "tags": conv.tags or [],
@@ -176,6 +188,7 @@ async def get_conversation(
             "id": conversation.id,
             "title": conversation.title,
             "user_id": conversation.user_id,
+            "project_id": conversation.project_id,
             "is_pinned": conversation.is_pinned,
             "is_archived": conversation.is_archived,
             "tags": conversation.tags or [],
@@ -217,11 +230,23 @@ async def create_conversation(
             if first_user_msg:
                 title = generate_title(first_user_msg.content)
 
+        # Validate project ownership if a project_id was supplied.
+        if conversation_data.project_id is not None:
+            from app.models.sqlalchemy_models import Project
+            project_q = db.query(Project).filter(
+                Project.id == conversation_data.project_id,
+                Project.user_id == current_user.id,
+            )
+            project_q = apply_org_filter(project_q, Project, ctx.org_id)
+            if not project_q.first():
+                raise HTTPException(status_code=404, detail="Project not found")
+
         # Create conversation for current user
         conversation = Conversation(
             title=title,
             user_id=current_user.id,  # Use authenticated user's ID
             organization_id=ctx.org_id,
+            project_id=conversation_data.project_id,
             tags=[]
         )
         db.add(conversation)
@@ -258,6 +283,7 @@ async def create_conversation(
             "id": conversation.id,
             "title": conversation.title,
             "user_id": conversation.user_id,
+            "project_id": conversation.project_id,
             "is_pinned": conversation.is_pinned,
             "is_archived": conversation.is_archived,
             "tags": conversation.tags or [],
@@ -307,6 +333,20 @@ async def update_conversation(
             conversation.is_archived = update_data.is_archived
         if update_data.tags is not None:
             conversation.tags = update_data.tags
+        if update_data.project_id is not None:
+            # project_id == 0 means "move to uncategorized" (set to NULL)
+            if update_data.project_id == 0:
+                conversation.project_id = None
+            else:
+                from app.models.sqlalchemy_models import Project
+                project_q = db.query(Project).filter(
+                    Project.id == update_data.project_id,
+                    Project.user_id == current_user.id,
+                )
+                project_q = apply_org_filter(project_q, Project, ctx.org_id)
+                if not project_q.first():
+                    raise HTTPException(status_code=404, detail="Project not found")
+                conversation.project_id = update_data.project_id
 
         conversation.updated_at = datetime.now(timezone.utc)
 
@@ -315,6 +355,7 @@ async def update_conversation(
             "id": conversation.id,
             "title": conversation.title,
             "user_id": conversation.user_id,
+            "project_id": conversation.project_id,
             "is_pinned": conversation.is_pinned,
             "is_archived": conversation.is_archived,
             "tags": conversation.tags or [],

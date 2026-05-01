@@ -65,7 +65,7 @@ export const SaaSLogin = () => {
   }
 
   const handleForgotClick = () => {
-    navigate('/reset-password')
+    navigate('/forgot-password')
   }
 
   const handleCreateAccount = () => {

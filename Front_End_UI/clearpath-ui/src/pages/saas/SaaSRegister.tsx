@@ -9,25 +9,20 @@ import {
 import { loadStripe } from '@stripe/stripe-js'
 import { FONT, TYPE, useAuthPalette } from '../../lib/clarion-tokens'
 import { SignUpAccount } from '../../components/auth/SignUpAccount'
-import { SignUpConnect } from '../../components/auth/SignUpConnect'
+import { SignUpConnect, type SourceId, type ConnectionState } from '../../components/auth/SignUpConnect'
 import { AuthFrame } from '../../components/auth/AuthFrame'
 import { Btn, Eyebrow } from '../../components/auth/AuthPrimitives'
 import { LoginSplash } from '../../components/auth/LoginSplash'
 import { useToast } from '../../components/ui/Toast'
 import { saasApi } from '../../services/saasApi'
+import type { DiscoveredGoogleAdsAccount, DiscoveredGA4Property, DiscoveryPlatformStatus } from '../../services/saasApi'
 import { validatePassword } from '../../lib/passwordValidation'
+import { AccountPicker } from '../../components/saas/AccountPicker'
+import { CTMCredentialsModal } from '../../components/saas/CTMCredentialsModal'
 
 const stripePromise = loadStripe(import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY || '')
 
 type Step = 1 | 2 | 3
-
-interface AccountFormData {
-  firstName: string
-  lastName: string
-  companyName: string
-  email: string
-  password: string
-}
 
 /* ============================================================
  * Step 3 — Embedded Stripe payment
@@ -226,6 +221,7 @@ const PaymentStep = ({ onBack, onSuccess }: PaymentStepProps) => {
  *   Step 2 — Connect first source (SignUpConnect)
  *   Step 3 — Payment (Stripe Elements, preserved from prior impl)
  * ============================================================ */
+
 export const SaaSRegister = () => {
   const { COLOR } = useAuthPalette()
   const navigate = useNavigate()
@@ -233,22 +229,229 @@ export const SaaSRegister = () => {
   const invitationToken = searchParams.get('invitation_token')
   const toast = useToast()
 
-  const [step, setStep] = useState<Step>(1)
+  // Dev/preview shortcut: ?step=2 jumps straight into SignUpConnect so the
+  // page can be viewed without filling step 1. Submitting from there will
+  // fail (no account data) — view-only.
+  const stepParam = searchParams.get('step')
+  const initialStep: Step = stepParam === '2' ? 2 : stepParam === '3' ? 3 : 1
+  const [step, setStep] = useState<Step>(initialStep)
   const [isLoading, setIsLoading] = useState(false)
-  const [formData, setFormData] = useState<AccountFormData | null>(null)
+  // formData was used to defer registration until step 2. Now we register
+  // immediately on step 1 Continue, so the state isn't needed for resubmit.
+  // Still tracked locally inside `handleStep1Continue` for the duration of
+  // that one call. Type retained for invitation-token branch readability.
   const [clientSecret, setClientSecret] = useState('')
   const [showSplash, setShowSplash] = useState(false)
+
+  // Connection state for step 2's tiles. Pre-populated from URL params after
+  // an OAuth callback bounces back to /saas/register?step=2&{service}=connected.
+  const [connectionStates, setConnectionStates] = useState<Partial<Record<SourceId, ConnectionState>>>({})
+
+  // Account-picker modal state — mirrors SaaSConnections so the post-OAuth
+  // flow renders the same picker either from registration or from Settings.
+  const [showGoogleAdsPicker, setShowGoogleAdsPicker] = useState(false)
+  const [discoveredGoogleAdsAccounts, setDiscoveredGoogleAdsAccounts] = useState<DiscoveredGoogleAdsAccount[]>([])
+  const [selectedGoogleAdsIds, setSelectedGoogleAdsIds] = useState<Set<string>>(new Set())
+  const [activatingGoogleAds, setActivatingGoogleAds] = useState(false)
+
+  const [showGA4Picker, setShowGA4Picker] = useState(false)
+  const [discoveredGA4Properties, setDiscoveredGA4Properties] = useState<DiscoveredGA4Property[]>([])
+  const [selectedGA4Ids, setSelectedGA4Ids] = useState<Set<string>>(new Set())
+  const [activatingGA4, setActivatingGA4] = useState(false)
+
+  // CTM credentials modal — CTM uses an API key/secret pair, not OAuth.
+  // Same /saas/connections/ctm endpoint as the Settings page; the modal is
+  // a compact form using the auth design-system primitives.
+  const [showCTMModal, setShowCTMModal] = useState(false)
+  const [ctmApiKey, setCtmApiKey] = useState('')
+  const [ctmApiSecret, setCtmApiSecret] = useState('')
+  const [ctmAccountId, setCtmAccountId] = useState('')
+  const [ctmSubmitting, setCtmSubmitting] = useState(false)
 
   // Refs used to read uncontrolled values from the design components.
   const step1Ref = useRef<HTMLDivElement>(null)
   const step2Ref = useRef<HTMLDivElement>(null)
+  const discoveryPollRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   // Clear any existing SaaS auth data on mount so registration is fresh.
+  // EXCEPT when the URL says ?step=2 — that's an OAuth bounce-back; the user
+  // is already provisioned and we need their JWT to fetch account counts.
   useEffect(() => {
+    if (stepParam === '2') return
     localStorage.removeItem('saas_token')
     localStorage.removeItem('saas_refresh_token')
     localStorage.removeItem('saas_user')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  /* OAuth bounce-back parser — mirrors SaaSConnections lines 177-199.
+   * The backend appends UNDERSCORED params (?google_ads=connected,
+   * ?ga4=connected) after a successful OAuth callback. NOT hyphenated —
+   * `getOAuthUrl()` accepts hyphens for the request URL but the callback
+   * param key is the underscored connection-key. */
+  const SLUG_TO_SOURCE_ID: Record<string, SourceId> = {
+    google_ads: 'google_ads',
+    ga4: 'ga4',
+    meta_ads: 'meta_ads',
+    salesforce: 'salesforce',
+    ctm: 'ctm',
+  }
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const sp = new URLSearchParams(window.location.search)
+    const justConnected: SourceId[] = []
+    for (const [slug, sourceId] of Object.entries(SLUG_TO_SOURCE_ID)) {
+      if (sp.get(slug) === 'connected') {
+        justConnected.push(sourceId)
+        sp.delete(slug)
+      } else if (sp.get(slug) === 'error') {
+        setConnectionStates((prev) => ({
+          ...prev,
+          [sourceId]: { status: 'error', error: 'Connection failed — try again' },
+        }))
+        sp.delete(slug)
+      }
+    }
+    if (justConnected.length > 0) {
+      // Strip the per-service params from the URL but keep step=2 if present.
+      const newQs = sp.toString()
+      window.history.replaceState({}, '', `${window.location.pathname}${newQs ? '?' + newQs : ''}`)
+      // Mark each as 'connecting' immediately so the user sees motion while
+      // discovery polls. Then start polling.
+      setConnectionStates((prev) => {
+        const next = { ...prev }
+        for (const id of justConnected) next[id] = { status: 'connecting' }
+        return next
+      })
+      startDiscoveryPolling(justConnected)
+    }
+    return () => {
+      if (discoveryPollRef.current) clearInterval(discoveryPollRef.current)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  /* Discovery polling — mirrors SaaSConnections.startDiscoveryPolling.
+   * Polls every 3s until all platforms hit a terminal status. For
+   * google_ads + ga4 with status === 'pending_selection', opens the
+   * AccountPicker modal with the discovered accounts. For everything
+   * else, just flips the tile to 'connected'. */
+  const startDiscoveryPolling = (platforms: SourceId[]) => {
+    const poll = async () => {
+      try {
+        const resp = await saasApi.getDiscoveryStatus()
+        const discovery = resp.discovery as Record<string, DiscoveryPlatformStatus | undefined>
+
+        const allDone = platforms.every((p) => {
+          const s = discovery[p]?.status
+          return s === 'completed' || s === 'failed' || s === 'idle' || s === 'pending_selection'
+        })
+        if (!allDone) return
+
+        if (discoveryPollRef.current) clearInterval(discoveryPollRef.current)
+        discoveryPollRef.current = null
+
+        const googleAdsPending = discovery['google_ads']?.status === 'pending_selection'
+        const ga4Pending = discovery['ga4']?.status === 'pending_selection'
+
+        if (googleAdsPending) {
+          try {
+            const accounts = await saasApi.getDiscoveredGoogleAdsAccounts(discovery['google_ads']?.connection_id)
+            setDiscoveredGoogleAdsAccounts(accounts)
+            // Pre-select non-MCC accounts that already have sync_enabled.
+            const preselect = new Set(
+              accounts.filter((a) => !a.is_manager_account && a.sync_enabled).map((a) => String(a.customer_id)),
+            )
+            setSelectedGoogleAdsIds(preselect)
+            setShowGoogleAdsPicker(true)
+          } catch {
+            setConnectionStates((prev) => ({ ...prev, google_ads: { status: 'error', error: 'Failed to load accounts' } }))
+          }
+        }
+        if (ga4Pending) {
+          try {
+            const props = await saasApi.getDiscoveredGA4Properties(discovery['ga4']?.connection_id)
+            setDiscoveredGA4Properties(props)
+            const preselect = new Set(props.filter((p) => p.sync_enabled).map((p) => p.property_id))
+            setSelectedGA4Ids(preselect)
+            setShowGA4Picker(true)
+          } catch {
+            setConnectionStates((prev) => ({ ...prev, ga4: { status: 'error', error: 'Failed to load properties' } }))
+          }
+        }
+
+        // For platforms that completed without needing a picker (Salesforce,
+        // Meta), just flip the tile to 'connected'.
+        for (const p of platforms) {
+          const s = discovery[p]?.status
+          if (s === 'completed' || s === 'idle') {
+            setConnectionStates((prev) => ({ ...prev, [p]: { status: 'connected' } }))
+          } else if (s === 'failed') {
+            setConnectionStates((prev) => ({
+              ...prev,
+              [p]: { status: 'error', error: discovery[p]?.error || 'Discovery failed' },
+            }))
+          }
+        }
+      } catch {
+        // Silently ignore polling errors; useEffect cleanup will stop the loop.
+      }
+    }
+    poll()
+    discoveryPollRef.current = setInterval(poll, 3000)
+  }
+
+  const toggleGoogleAdsId = (id: string) =>
+    setSelectedGoogleAdsIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id); else next.add(id)
+      return next
+    })
+
+  const toggleGA4Id = (id: string) =>
+    setSelectedGA4Ids((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id); else next.add(id)
+      return next
+    })
+
+  const handleConfirmGoogleAds = async () => {
+    setActivatingGoogleAds(true)
+    try {
+      const ids = [...selectedGoogleAdsIds].map(Number).filter((n) => !Number.isNaN(n))
+      await saasApi.activateGoogleAdsAccounts(ids)
+      setConnectionStates((prev) => ({
+        ...prev,
+        google_ads: { status: 'connected', accounts: ids.length },
+      }))
+      setShowGoogleAdsPicker(false)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to activate accounts'
+      toast.error(msg)
+      setConnectionStates((prev) => ({ ...prev, google_ads: { status: 'error', error: msg.slice(0, 60) } }))
+    } finally {
+      setActivatingGoogleAds(false)
+    }
+  }
+
+  const handleConfirmGA4 = async () => {
+    setActivatingGA4(true)
+    try {
+      const ids = [...selectedGA4Ids]
+      await saasApi.activateGA4Properties(ids)
+      setConnectionStates((prev) => ({
+        ...prev,
+        ga4: { status: 'connected', accounts: ids.length },
+      }))
+      setShowGA4Picker(false)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to activate properties'
+      toast.error(msg)
+      setConnectionStates((prev) => ({ ...prev, ga4: { status: 'error', error: msg.slice(0, 60) } }))
+    } finally {
+      setActivatingGA4(false)
+    }
+  }
 
   // ----- Step 1 submit: read fields from SignUpAccount's internal <form>
   const handleStep1Continue = async () => {
@@ -299,9 +502,6 @@ export const SaaSRegister = () => {
       return
     }
 
-    // Persist the account form so we can submit when the user reaches payment.
-    setFormData({ firstName, lastName, companyName, email, password })
-
     // Invitation users skip both connect + payment — they join an existing org.
     if (invitationToken) {
       setIsLoading(true)
@@ -326,57 +526,104 @@ export const SaaSRegister = () => {
       return
     }
 
-    // Move to step 2 — connect first source.
-    setStep(2)
-  }
-
-  // ----- Step 2 submit: register the account, then create subscription, then advance to payment
-  // NOTE: The first-source picker inside SignUpConnect is internal state with no callback.
-  // We do not capture which source the user picked here; they will be prompted again
-  // post-registration via the standard OAuth-connect flow on the dashboard onboarding.
-  // TODO: Once SignUpConnect exposes the picked source via callback or hidden input,
-  //       wire it through to a saasApi method that records the preferred first source.
-  const handleStep2Launch = async () => {
-    if (!formData) {
-      toast.error('Account details missing — returning to step 1.')
-      setStep(1)
-      return
-    }
-
-    // (Best-effort) capture invites textarea value for later — currently unused server-side.
-    // The invites field has no `name`, so we read by placeholder match.
-    const form2 = step2Ref.current
-    let invites = ''
-    if (form2) {
-      const inviteInput = form2.querySelector(
-        'input[placeholder*="@"]'
-      ) as HTMLInputElement | null
-      invites = inviteInput?.value?.trim() || ''
-    }
-    if (invites) {
-      // TODO: forward `invites` to a teammate-invitation endpoint once available.
-    }
-
+    // Provision the account NOW so step 2 has a real session for live OAuth.
+    // The Stripe subscription is created in the same call so step 3 already
+    // has the clientSecret when the user lands there.
     setIsLoading(true)
     try {
-      // Register the user (no Stripe customer yet — only created when subscribing).
       await saasApi.register({
-        email: formData.email,
-        password: formData.password,
-        company_name: formData.companyName,
-        first_name: formData.firstName,
-        last_name: formData.lastName,
+        email,
+        password,
+        company_name: companyName,
+        first_name: firstName,
+        last_name: lastName,
       } as Parameters<typeof saasApi.register>[0])
-
-      // Create subscription and get client_secret for embedded payment.
       const { client_secret } = await saasApi.createSubscription()
       setClientSecret(client_secret)
-      setStep(3)
+      setStep(2)
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Registration failed'
       toast.error(msg)
     } finally {
       setIsLoading(false)
+    }
+  }
+
+  // ----- Step 2 → Step 3 advance. No backend calls — provisioning + Stripe
+  // subscription happened on step 1. This is a stateless transition.
+  const handleStep2Launch = () => {
+    if (!clientSecret) {
+      toast.error('Subscription not ready — returning to step 1.')
+      setStep(1)
+      return
+    }
+    setStep(3)
+  }
+
+  // ----- Step 2 Skip — same advance as launch but logs the intent.
+  const handleStep2Skip = () => {
+    handleStep2Launch()
+  }
+
+  // ----- Step 2 tile click — initiate OAuth (or open CTM credentials modal).
+  const handleStep2Connect = async (id: SourceId) => {
+    if (id === 'ctm') {
+      // CTM is API-key, not OAuth. Open the credentials modal in-place;
+      // submit posts to /saas/connections/ctm same as the Settings page.
+      setShowCTMModal(true)
+      return
+    }
+    const slugForId: Record<Exclude<SourceId, 'ctm'>, 'meta-ads' | 'google-ads' | 'ga4' | 'salesforce'> = {
+      meta_ads: 'meta-ads',
+      google_ads: 'google-ads',
+      ga4: 'ga4',
+      salesforce: 'salesforce',
+    }
+    try {
+      const slug = slugForId[id as Exclude<SourceId, 'ctm'>]
+      // Meta backend ignores `redirect_after` and always lands the user on
+      // /saas/meta-accounts. Stash a flag in localStorage so the Meta picker
+      // pages know to send the user back here when they finish (or cancel).
+      // The flag is cleared by whichever picker page consumes it.
+      if (id === 'meta_ads') {
+        try { localStorage.setItem('meta_oauth_return', '/saas/register?step=2') } catch { /* noop */ }
+      }
+      const url = await saasApi.getOAuthUrl(slug, '/saas/register?step=2')
+      window.location.href = url
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'OAuth not available'
+      toast.error(msg)
+      setConnectionStates((prev) => ({
+        ...prev,
+        [id]: { status: 'error', error: msg.slice(0, 60) },
+      }))
+    }
+  }
+
+  const handleSubmitCTM = async () => {
+    if (!ctmApiKey || !ctmApiSecret) {
+      toast.error('API key and secret are both required')
+      return
+    }
+    setCtmSubmitting(true)
+    setConnectionStates((prev) => ({ ...prev, ctm: { status: 'connecting' } }))
+    try {
+      await saasApi.connectCTM({
+        api_key: ctmApiKey.trim(),
+        api_secret: ctmApiSecret.trim(),
+        account_id: ctmAccountId.trim() || undefined,
+      })
+      setConnectionStates((prev) => ({ ...prev, ctm: { status: 'connected' } }))
+      setShowCTMModal(false)
+      setCtmApiKey('')
+      setCtmApiSecret('')
+      setCtmAccountId('')
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to connect CTM'
+      toast.error(msg)
+      setConnectionStates((prev) => ({ ...prev, ctm: { status: 'error', error: msg.slice(0, 60) } }))
+    } finally {
+      setCtmSubmitting(false)
     }
   }
 
@@ -429,10 +676,22 @@ export const SaaSRegister = () => {
   }
 
   if (step === 2) {
+    // Filter MCC managers out of the picker — they can't sync ad data
+    // themselves; only their child accounts can. Group label is the MCC
+    // parent name when present.
+    const googleAdsChildren = discoveredGoogleAdsAccounts.filter((a) => !a.is_manager_account)
+    const mccById: Record<string, DiscoveredGoogleAdsAccount> = {}
+    for (const a of discoveredGoogleAdsAccounts) {
+      if (a.is_manager_account) mccById[String(a.customer_id)] = a
+    }
+
     return (
       <div ref={step2Ref}>
         <SignUpConnect
           onLaunch={handleStep2Launch}
+          onSkip={handleStep2Skip}
+          onConnect={handleStep2Connect}
+          initialStates={connectionStates}
           onBack={() => setStep(1)}
         />
         {isLoading ? (
@@ -453,6 +712,85 @@ export const SaaSRegister = () => {
             Setting up your subscription…
           </div>
         ) : null}
+
+        <AccountPicker<DiscoveredGoogleAdsAccount>
+          open={showGoogleAdsPicker}
+          title="Choose Google Ads accounts"
+          subtitle="Pick which customers to sync. You can change this any time from Settings."
+          brandIcon={<img src="/brand/google-ads.svg" alt="" width={20} height={20} />}
+          accounts={googleAdsChildren}
+          selectedIds={selectedGoogleAdsIds}
+          idOf={(a) => String(a.customer_id)}
+          onToggle={toggleGoogleAdsId}
+          groupBy={(a) => {
+            const ref = a.access_level || ''
+            const m = ref.match(/^mcc_child:(.+)$/)
+            if (m) {
+              const parent = mccById[m[1]]
+              return { key: `mcc-${m[1]}`, label: `MCC · ${parent?.customer_name || m[1]}` }
+            }
+            return { key: 'standalone', label: 'Standalone accounts' }
+          }}
+          renderRow={(a) => (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+              <span style={{
+                fontSize: 14, fontWeight: 600, color: 'var(--ink)',
+                whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+              }}>{a.customer_name || `Customer ${a.customer_id}`}</span>
+              <span style={{ fontFamily: FONT.mono, fontSize: 11, color: 'var(--ink-mute)' }}>
+                {String(a.customer_id).padStart(10, '0').replace(/(\d{3})(\d{3})(\d{4})/, '$1-$2-$3')}
+              </span>
+            </div>
+          )}
+          confirmLabel={`Activate ${selectedGoogleAdsIds.size}`}
+          confirmBusy={activatingGoogleAds}
+          onCancel={() => setShowGoogleAdsPicker(false)}
+          onConfirm={handleConfirmGoogleAds}
+          emptyMessage="No Google Ads accounts found on this connection."
+        />
+
+        <AccountPicker<DiscoveredGA4Property>
+          open={showGA4Picker}
+          title="Choose GA4 properties"
+          subtitle="Pick which properties to sync into Pulse + SynthReport."
+          accounts={discoveredGA4Properties}
+          selectedIds={selectedGA4Ids}
+          idOf={(p) => p.property_id}
+          onToggle={toggleGA4Id}
+          groupBy={(p) => ({
+            key: p.account_id || 'unknown',
+            label: p.account_name || 'GA4 properties',
+          })}
+          renderRow={(p) => (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+              <span style={{
+                fontSize: 14, fontWeight: 600, color: 'var(--ink)',
+                whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+              }}>{p.property_name || p.property_id}</span>
+              <span style={{ fontFamily: FONT.mono, fontSize: 11, color: 'var(--ink-mute)' }}>
+                {p.property_id.replace('properties/', '')}
+              </span>
+            </div>
+          )}
+          confirmLabel={`Activate ${selectedGA4Ids.size}`}
+          confirmBusy={activatingGA4}
+          onCancel={() => setShowGA4Picker(false)}
+          onConfirm={handleConfirmGA4}
+          emptyMessage="No GA4 properties found on this connection."
+        />
+
+        <CTMCredentialsModal
+          open={showCTMModal}
+          apiKey={ctmApiKey}
+          apiSecret={ctmApiSecret}
+          accountId={ctmAccountId}
+          submitting={ctmSubmitting}
+          onApiKeyChange={setCtmApiKey}
+          onApiSecretChange={setCtmApiSecret}
+          onAccountIdChange={setCtmAccountId}
+          onCancel={() => setShowCTMModal(false)}
+          onSubmit={handleSubmitCTM}
+        />
       </div>
     )
   }

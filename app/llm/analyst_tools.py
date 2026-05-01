@@ -319,6 +319,12 @@ class AnalystToolExecutor:
         self.user_type = user_type
         self.is_rep_admin = is_rep_admin
         self.fetched_summaries: List[Dict[str, Any]] = []
+        # Additive capture for V3 block adapters: stores {tool, tool_input, data}
+        # for each handler invocation. Data is a reference to the fetched dict;
+        # adapters must treat it as read-only. This list is populated regardless
+        # of whether block emission is enabled — capturing is cheap, emitting is
+        # what the feature flag gates.
+        self.raw_tool_outputs: List[Dict[str, Any]] = []
 
         # Initialize registry (lazy — loads from DB on first use)
         self.registry = FacilityRegistry.get_instance(
@@ -514,6 +520,11 @@ class AnalystToolExecutor:
             "date_range": {"start": str(start_date), "end": str(end_date)},
             "summary": summary,
         })
+        self.raw_tool_outputs.append({
+            "tool": "fetch_google_ads_data",
+            "tool_input": params,
+            "data": data,
+        })
 
         return _format_data_for_claude(data, "Google Ads", max_chars=self._parallel_max_chars or 200_000)
 
@@ -562,6 +573,11 @@ class AnalystToolExecutor:
             "date_range": {"start": str(start_date), "end": str(end_date)},
             "summary": summary,
         })
+        self.raw_tool_outputs.append({
+            "tool": "fetch_meta_ads_data",
+            "tool_input": params,
+            "data": data,
+        })
 
         return _format_data_for_claude(data, "Meta Ads", max_chars=self._parallel_max_chars or 200_000)
 
@@ -594,6 +610,11 @@ class AnalystToolExecutor:
             "platform": "ga4",
             "date_range": {"start": str(start_date), "end": str(end_date)},
         })
+        self.raw_tool_outputs.append({
+            "tool": "fetch_ga4_website_data",
+            "tool_input": params,
+            "data": data,
+        })
 
         return _format_data_for_claude(data, "GA4 Website", max_chars=self._parallel_max_chars or 200_000)
 
@@ -616,6 +637,11 @@ class AnalystToolExecutor:
             "tool": "search_call_notes",
             "results_count": len(results),
             "query": query,
+        })
+        self.raw_tool_outputs.append({
+            "tool": "search_call_notes",
+            "tool_input": params,
+            "data": {"query": query, "results": results},
         })
 
         if not results:
@@ -754,6 +780,11 @@ class AnalystToolExecutor:
             "date_range": {"start": str(start_date), "end": str(end_date)},
             "sections": data_sections,
         })
+        self.raw_tool_outputs.append({
+            "tool": "fetch_salesforce_data",
+            "tool_input": params,
+            "data": data,
+        })
 
         return _format_data_for_claude(data, "Salesforce CRM", max_chars=self._parallel_max_chars or 200_000)
 
@@ -863,6 +894,11 @@ class AnalystToolExecutor:
             "date_range": {"start": str(start_date), "end": str(end_date)},
             "sections": sections,
             "summary": summary_keys,
+        })
+        self.raw_tool_outputs.append({
+            "tool": "fetch_dialer_analytics",
+            "tool_input": params,
+            "data": payload,
         })
 
         return _format_data_for_claude(

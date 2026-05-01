@@ -1,20 +1,70 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Button } from '../../components/ui/Button'
-import { Card } from '../../components/ui/Card'
-import { Badge } from '../../components/ui/Badge'
 import { saasApi } from '../../services/saasApi'
 import type { MetaAdAccount, MetaBusiness } from '../../services/saasApi'
+import { FONT, ROLE } from '../../lib/clarion-tokens'
+import { consumeMetaOAuthReturn } from '../../lib/metaOAuthReturn'
+import { AuthLockup } from '../../components/auth/AuthLockup'
+import { Btn } from '../../components/auth/AuthPrimitives'
+import { useAuthCompact } from '../../components/auth/AuthFrame'
 import {
   CheckCircle2,
   Building2,
   Loader2,
   AlertCircle,
   ArrowRight,
-  Facebook,
   CheckSquare,
-  Square
+  Square,
 } from 'lucide-react'
+
+/* ============================================================
+ * ClarionLabs · Meta Ad-Account Picker (post-OAuth bounce)
+ * ------------------------------------------------------------
+ * Visual harmonization to the Clarion design system. Behavior,
+ * API surface, and routing are unchanged from the legacy Tailwind
+ * version — see git history for the prior skin.
+ *
+ * Tokens come from `var(--canvas|surface|surface-2|ink|...)` so
+ * the page auto-flips with `body.mode-dark/.mode-light`.
+ * ============================================================ */
+
+const STATUS_BADGE_OK: React.CSSProperties = {
+  background: 'rgba(0, 195, 180, 0.14)',
+  color: 'var(--accent)',
+  border: '1px solid var(--accent-line)',
+}
+const STATUS_BADGE_BAD: React.CSSProperties = {
+  background: 'rgba(255, 71, 137, 0.10)',
+  color: 'var(--accent-2)',
+  border: '1px solid var(--accent-2-line)',
+}
+
+const ID_TEXT: React.CSSProperties = {
+  fontFamily: FONT.mono,
+  fontSize: 11,
+  color: 'var(--ink-mute)',
+}
+
+// ============================================================
+// Preview-mode mock data (?preview=1). Used by /dev/preview/*
+// to inspect the redesign without running through OAuth.
+// ============================================================
+const MOCK_META_BUSINESSES: MetaBusiness[] = [
+  { id: 'biz_4815162342', name: 'ClearPath Behavioral Health', accounts_count: 3 },
+  { id: 'biz_7188491234', name: 'Flagler Group Holdings', accounts_count: 2 },
+]
+const MOCK_META_ACCOUNTS: MetaAdAccount[] = [
+  // ClearPath Behavioral Health
+  { id: 'act_330114003456789', name: 'ClearPath · Brand Search', business_id: 'biz_4815162342', business_name: 'ClearPath Behavioral Health', currency: 'USD', status: 'active', is_selected: true },
+  { id: 'act_330114007654321', name: 'ClearPath · Lead Gen', business_id: 'biz_4815162342', business_name: 'ClearPath Behavioral Health', currency: 'USD', status: 'active', is_selected: true },
+  { id: 'act_330114009876543', name: 'ClearPath · Awareness Q4', business_id: 'biz_4815162342', business_name: 'ClearPath Behavioral Health', currency: 'USD', status: 'inactive', is_selected: false },
+  // Flagler Group Holdings
+  { id: 'act_550229001234567', name: 'Flagler · Detox Acquisition', business_id: 'biz_7188491234', business_name: 'Flagler Group Holdings', currency: 'USD', status: 'active', is_selected: false },
+  { id: 'act_550229003456789', name: 'Flagler · Outpatient Programs', business_id: 'biz_7188491234', business_name: 'Flagler Group Holdings', currency: 'USD', status: 'active', is_selected: false },
+  // Standalone (no Business Manager)
+  { id: 'act_660330005678901', name: 'Personal Test Account', business_id: null, currency: 'USD', status: 'active', is_selected: false },
+  { id: 'act_660330007890123', name: 'Legacy Campaign Sandbox', business_id: null, currency: 'USD', status: 'inactive', is_selected: false },
+]
 
 export const MetaAccountPicker = () => {
   const navigate = useNavigate()
@@ -25,6 +75,7 @@ export const MetaAccountPicker = () => {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const compact = useAuthCompact()
 
   const isNewConnection = searchParams.get('connected') === 'true'
   const accountCount = searchParams.get('count')
@@ -32,9 +83,20 @@ export const MetaAccountPicker = () => {
 
   useEffect(() => {
     loadAccounts()
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const loadAccounts = async () => {
+    // ?preview=1 — render with mock data (no auth, no network). Used by
+    // the dev preview routes so the redesign can be inspected without
+    // running through OAuth.
+    if (searchParams.get('preview') === '1') {
+      setAccounts(MOCK_META_ACCOUNTS)
+      setBusinesses(MOCK_META_BUSINESSES)
+      setSelectedIds(new Set(['act_330114003456789', 'act_330114007654321']))
+      setLoading(false)
+      return
+    }
     try {
       setError(null)
       const data = await saasApi.getMetaAdAccounts(connectionId)
@@ -96,12 +158,35 @@ export const MetaAccountPicker = () => {
     }
   }
 
+  /* ------------------------------------------------------------
+   * Loading state
+   * ------------------------------------------------------------ */
   if (loading) {
     return (
-      <div className="min-h-screen bg-navy-900 flex items-center justify-center">
-        <div className="text-center">
-          <Loader2 className="w-12 h-12 text-cyan-500 animate-spin mx-auto mb-4" />
-          <p className="text-gray-400">Loading your ad accounts...</p>
+      <div
+        style={{
+          minHeight: '100vh',
+          background: 'var(--canvas)',
+          color: 'var(--ink)',
+          fontFamily: FONT.sans,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <div style={{ textAlign: 'center' }}>
+          <Loader2
+            style={{
+              width: 44,
+              height: 44,
+              color: 'var(--accent)',
+              margin: '0 auto 16px',
+            }}
+            className="animate-spin"
+          />
+          <p style={{ color: 'var(--ink-soft)', fontSize: 14 }}>
+            Loading your ad accounts...
+          </p>
         </div>
       </div>
     )
@@ -115,128 +200,393 @@ export const MetaAccountPicker = () => {
   const standaloneAccounts = accounts.filter(a => !a.business_id)
   const hasGrouping = businesses.length > 0
 
+  /* ------------------------------------------------------------
+   * Account row — selectable card
+   * ------------------------------------------------------------ */
   const renderAccountCard = (account: MetaAdAccount) => {
     const isSelected = selectedIds.has(account.id)
     const isActive = account.status === 'active'
-    return (
-      <Card
-        key={account.id}
-        className={`p-4 transition-all ${
-          isActive ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'
-        } ${
-          isSelected
-            ? 'ring-2 ring-cyan-500 bg-cyan-500/10'
-            : isActive ? 'hover:bg-navy-700/50' : ''
-        }`}
-        onClick={() => isActive && toggleAccount(account.id)}
-      >
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${
-              isSelected
-                ? 'bg-cyan-500/20'
-                : 'bg-navy-700'
-            }`}>
-              {isSelected ? (
-                <CheckCircle2 className="w-5 h-5 text-cyan-400" />
-              ) : (
-                <Building2 className="w-5 h-5 text-gray-400" />
-              )}
-            </div>
-            <div>
-              <h3 className="font-medium text-white">{account.name}</h3>
-              <div className="flex items-center gap-2 text-sm text-gray-400">
-                {account.currency && (
-                  <span>{account.currency}</span>
-                )}
-                <span className="text-gray-500">
-                  ID: {account.id.replace('act_', '')}
-                </span>
-              </div>
-            </div>
-          </div>
 
-          <div className="flex items-center gap-2">
-            <Badge variant={account.status === 'active' ? 'success' : 'default'}>
-              {account.status}
-            </Badge>
+    const cardBase: React.CSSProperties = {
+      padding: 16,
+      borderRadius: 12,
+      transition: '160ms ease',
+      cursor: isActive ? 'pointer' : 'not-allowed',
+      opacity: isActive ? 1 : 0.5,
+      background: isSelected ? 'var(--accent-soft)' : 'var(--surface)',
+      border: `1px solid ${isSelected ? 'var(--accent-line)' : 'var(--hairline)'}`,
+      boxShadow: isSelected ? '0 0 0 1px var(--accent-line) inset' : 'none',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 12,
+    }
+
+    return (
+      <div
+        key={account.id}
+        style={cardBase}
+        onClick={() => isActive && toggleAccount(account.id)}
+        role="button"
+        tabIndex={isActive ? 0 : -1}
+        aria-pressed={isSelected}
+        onKeyDown={(e) => {
+          if (!isActive) return
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            toggleAccount(account.id)
+          }
+        }}
+        onMouseEnter={(e) => {
+          if (!isActive || isSelected) return
+          ;(e.currentTarget as HTMLDivElement).style.background = 'var(--surface-2)'
+        }}
+        onMouseLeave={(e) => {
+          if (!isActive || isSelected) return
+          ;(e.currentTarget as HTMLDivElement).style.background = 'var(--surface)'
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
+          <div
+            style={{
+              width: 40,
+              height: 40,
+              borderRadius: 10,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+              background: isSelected ? 'rgba(0, 195, 180, 0.18)' : 'var(--surface-2)',
+              border: `1px solid ${isSelected ? 'var(--accent-line)' : 'var(--hairline)'}`,
+            }}
+          >
+            {isSelected ? (
+              <CheckCircle2 style={{ width: 20, height: 20, color: 'var(--accent)' }} />
+            ) : (
+              <Building2 style={{ width: 20, height: 20, color: 'var(--ink-soft)' }} />
+            )}
+          </div>
+          <div style={{ minWidth: 0 }}>
+            <h3
+              style={{
+                fontFamily: FONT.sans,
+                fontWeight: 600,
+                fontSize: 14,
+                color: 'var(--ink)',
+                margin: 0,
+                lineHeight: 1.3,
+                letterSpacing: '-0.005em',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {account.name}
+            </h3>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                marginTop: 4,
+              }}
+            >
+              {account.currency && (
+                <span style={{ fontSize: 12, color: 'var(--ink-soft)' }}>
+                  {account.currency}
+                </span>
+              )}
+              <span style={ID_TEXT}>ID: {account.id.replace('act_', '')}</span>
+            </div>
           </div>
         </div>
-      </Card>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+          <span
+            style={{
+              padding: '4px 10px',
+              borderRadius: 999,
+              fontSize: 11,
+              fontWeight: 600,
+              textTransform: 'capitalize',
+              letterSpacing: '0.02em',
+              ...(account.status === 'active' ? STATUS_BADGE_OK : STATUS_BADGE_BAD),
+            }}
+          >
+            {account.status}
+          </span>
+        </div>
+      </div>
     )
   }
 
-  return (
-    <div className="min-h-screen bg-navy-900">
-      {/* Header */}
-      <div className="border-b border-navy-700 bg-surface/50 backdrop-blur-sm">
-        <div className="max-w-2xl mx-auto px-6 py-8 text-center">
-          <div className="inline-flex items-center justify-center p-3 rounded-2xl bg-indigo-500/20 mb-4">
-            <Facebook className="w-8 h-8 text-indigo-400" />
-          </div>
-          <h1 className="text-2xl font-bold text-white mb-2">
-            {isNewConnection ? 'Meta Ads Connected!' : 'Select Ad Accounts'}
-          </h1>
-          <p className="text-gray-400">
-            {isNewConnection
-              ? `Found ${accountCount || accounts.length} ad account${accounts.length !== 1 ? 's' : ''}. Select which ones to sync.`
-              : 'Choose which Meta ad accounts you want to sync.'}
-          </p>
-        </div>
+  /* ------------------------------------------------------------
+   * BM section header (Business Manager / Standalone)
+   * ------------------------------------------------------------ */
+  const renderGroupHeader = (label: string, name: string, count: number, kind: 'bm' | 'standalone') => {
+    const tagBg = kind === 'bm' ? 'var(--accent-soft)' : 'rgba(0, 195, 180, 0.08)'
+    const tagInk = 'var(--accent)'
+    const tagBorder = 'var(--accent-line)'
+    return (
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 10,
+          marginBottom: 12,
+          padding: '0 4px',
+        }}
+      >
+        <span
+          style={{
+            padding: '4px 10px',
+            borderRadius: 6,
+            fontFamily: FONT.mono,
+            fontSize: 11,
+            fontWeight: 700,
+            letterSpacing: '0.06em',
+            textTransform: 'uppercase',
+            background: tagBg,
+            color: tagInk,
+            border: `1px solid ${tagBorder}`,
+          }}
+        >
+          {label}
+        </span>
+        <span
+          style={{
+            fontSize: 14,
+            fontWeight: 500,
+            color: 'var(--ink)',
+            letterSpacing: '-0.005em',
+          }}
+        >
+          {name}
+        </span>
+        <span
+          style={{
+            marginLeft: 'auto',
+            fontSize: 12,
+            color: 'var(--ink-mute)',
+          }}
+        >
+          {count} account{count !== 1 ? 's' : ''}
+        </span>
       </div>
+    )
+  }
 
-      {/* Content */}
-      <div className="max-w-2xl mx-auto px-6 py-8">
+  /* ------------------------------------------------------------
+   * Render
+   * ------------------------------------------------------------ */
+  const headlineSize = 'clamp(22px, 2.2vw, 32px)'
+  const wrapperPadding = compact ? '20px 16px' : '32px 40px'
+
+  return (
+    <div
+      style={{
+        minHeight: '100vh',
+        background: 'var(--canvas)',
+        color: 'var(--ink)',
+        fontFamily: FONT.sans,
+      }}
+    >
+      <div
+        style={{
+          maxWidth: 880,
+          margin: '0 auto',
+          padding: wrapperPadding,
+          boxSizing: 'border-box',
+        }}
+      >
+        {/* Top brand bar */}
+        <div style={{ marginBottom: compact ? 24 : 32 }}>
+          <AuthLockup size="sm" ink="var(--ink)" taglineScale={0} />
+        </div>
+
+        {/* Header — eyebrow / headline / subtitle */}
+        <header
+          style={{
+            marginBottom: compact ? 24 : 36,
+            paddingBottom: compact ? 20 : 28,
+            borderBottom: '1px solid var(--hairline)',
+          }}
+        >
+          <div
+            style={{
+              fontFamily: FONT.mono,
+              fontSize: 11,
+              fontWeight: 700,
+              letterSpacing: '0.20em',
+              textTransform: 'uppercase',
+              color: 'var(--ink-mute)',
+              marginBottom: 12,
+            }}
+          >
+            STEP 3 · CONNECT
+          </div>
+          <h1
+            style={{
+              fontFamily: FONT.sans,
+              fontSize: headlineSize,
+              fontWeight: 700,
+              letterSpacing: '-0.025em',
+              color: 'var(--ink)',
+              margin: 0,
+              lineHeight: 1.1,
+            }}
+          >
+            Choose your Meta Ads accounts
+          </h1>
+          <p
+            style={{
+              marginTop: 12,
+              fontSize: 15,
+              lineHeight: 1.5,
+              color: 'var(--ink-soft)',
+              maxWidth: 640,
+            }}
+          >
+            {isNewConnection
+              ? `Found ${accountCount || accounts.length} ad account${accounts.length !== 1 ? 's' : ''}. Pick the ones you want ClarionLabs to sync — you can change this later in connection settings.`
+              : 'Pick the Meta ad accounts you want ClarionLabs to sync. You can revisit this list anytime from connection settings.'}
+          </p>
+        </header>
+
         {/* Error Alert */}
         {error && (
-          <div className="mb-6 p-4 bg-red-500/10 border border-red-500/30 rounded-lg flex items-start gap-3">
-            <AlertCircle className="w-5 h-5 text-red-400 flex-shrink-0 mt-0.5" />
+          <div
+            style={{
+              marginBottom: 24,
+              padding: 16,
+              borderRadius: 12,
+              background: 'rgba(255, 71, 137, 0.08)',
+              border: '1px solid var(--accent-2-line)',
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: 12,
+            }}
+          >
+            <AlertCircle
+              style={{
+                width: 20,
+                height: 20,
+                color: 'var(--accent-2)',
+                flexShrink: 0,
+                marginTop: 2,
+              }}
+            />
             <div>
-              <p className="text-red-400 font-medium">Error</p>
-              <p className="text-red-300/80 text-sm">{error}</p>
+              <p style={{ color: 'var(--accent-2)', fontWeight: 600, margin: 0, fontSize: 14 }}>
+                Error
+              </p>
+              <p style={{ color: 'var(--ink-soft)', fontSize: 13, marginTop: 4, marginBottom: 0 }}>
+                {error}
+              </p>
             </div>
           </div>
         )}
 
         {accounts.length === 0 ? (
-          <Card className="p-8 text-center">
-            <AlertCircle className="w-12 h-12 text-yellow-400 mx-auto mb-4" />
-            <h3 className="text-lg font-semibold text-white mb-2">No Ad Accounts Found</h3>
-            <p className="text-gray-400 mb-6">
+          <div
+            style={{
+              padding: 32,
+              textAlign: 'center',
+              borderRadius: 16,
+              background: 'var(--surface)',
+              border: '1px solid var(--hairline)',
+            }}
+          >
+            <AlertCircle
+              style={{
+                width: 44,
+                height: 44,
+                color: 'var(--accent-2)',
+                margin: '0 auto 16px',
+              }}
+            />
+            <h3
+              style={{
+                fontSize: 18,
+                fontWeight: 600,
+                color: 'var(--ink)',
+                margin: 0,
+                marginBottom: 8,
+                letterSpacing: '-0.01em',
+              }}
+            >
+              No Ad Accounts Found
+            </h3>
+            <p
+              style={{
+                color: 'var(--ink-soft)',
+                fontSize: 14,
+                lineHeight: 1.5,
+                margin: 0,
+                marginBottom: 24,
+              }}
+            >
               We couldn't find any active ad accounts connected to your Meta account.
               Make sure you have access to at least one ad account.
             </p>
-            <Button
-              variant="secondary"
-              onClick={() => navigate('/saas/settings?tab=connections')}
-            >
+            <Btn kind="secondary" onClick={() => navigate(consumeMetaOAuthReturn(true))}>
               Back to Connections
-            </Button>
-          </Card>
+            </Btn>
+          </div>
         ) : (
           <>
             {/* Select All */}
             {activeAccounts.length > 1 && (
-              <div className="mb-4 flex items-center justify-between">
+              <div
+                style={{
+                  marginBottom: 16,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                }}
+              >
                 <button
                   onClick={toggleAll}
-                  className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium text-gray-300 hover:text-white hover:bg-navy-700/50 transition-colors"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '6px 12px',
+                    borderRadius: 8,
+                    fontSize: 13,
+                    fontWeight: 500,
+                    color: 'var(--ink-soft)',
+                    background: 'transparent',
+                    border: '1px solid var(--hairline)',
+                    cursor: 'pointer',
+                    transition: '160ms ease',
+                    fontFamily: FONT.sans,
+                  }}
+                  onMouseEnter={(e) => {
+                    ;(e.currentTarget as HTMLButtonElement).style.color = 'var(--ink)'
+                    ;(e.currentTarget as HTMLButtonElement).style.background = 'var(--surface-2)'
+                  }}
+                  onMouseLeave={(e) => {
+                    ;(e.currentTarget as HTMLButtonElement).style.color = 'var(--ink-soft)'
+                    ;(e.currentTarget as HTMLButtonElement).style.background = 'transparent'
+                  }}
                 >
                   {allSelected ? (
-                    <CheckSquare className="w-4 h-4 text-cyan-400" />
+                    <CheckSquare style={{ width: 16, height: 16, color: 'var(--accent)' }} />
                   ) : (
-                    <Square className="w-4 h-4 text-gray-500" />
+                    <Square style={{ width: 16, height: 16, color: 'var(--ink-mute)' }} />
                   )}
                   {allSelected ? 'Deselect All' : 'Select All'}
                 </button>
-                <span className="text-sm text-gray-500">
+                <span style={{ fontSize: 13, color: 'var(--ink-mute)' }}>
                   {selectedIds.size} of {activeAccounts.length} selected
                 </span>
               </div>
             )}
 
             {/* Account List — grouped by Business Manager */}
-            <div className="space-y-6 mb-8">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 24, marginBottom: 32 }}>
               {hasGrouping ? (
                 <>
                   {/* Business Manager groups */}
@@ -245,19 +595,17 @@ export const MetaAccountPicker = () => {
                     if (bmAccounts.length === 0) return null
                     return (
                       <div key={biz.id}>
-                        {/* BM header */}
-                        <div className="flex items-center gap-2.5 mb-3 px-1">
-                          <span className="px-2.5 py-1 rounded text-[11px] font-semibold bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-                            Business Manager
-                          </span>
-                          <span className="text-sm font-medium text-gray-200">
-                            {biz.name}
-                          </span>
-                          <span className="text-xs text-gray-600 ml-auto">
-                            {bmAccounts.length} account{bmAccounts.length !== 1 ? 's' : ''}
-                          </span>
-                        </div>
-                        <div className="space-y-3 ml-3 pl-3 border-l-2 border-indigo-500/20">
+                        {renderGroupHeader('Business Manager', biz.name, bmAccounts.length, 'bm')}
+                        <div
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 12,
+                            marginLeft: 12,
+                            paddingLeft: 12,
+                            borderLeft: '2px solid var(--accent-line)',
+                          }}
+                        >
                           {bmAccounts.map(renderAccountCard)}
                         </div>
                       </div>
@@ -267,18 +615,22 @@ export const MetaAccountPicker = () => {
                   {/* Standalone accounts */}
                   {standaloneAccounts.length > 0 && (
                     <div>
-                      <div className="flex items-center gap-2.5 mb-3 px-1">
-                        <span className="px-2.5 py-1 rounded text-[11px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                          Standalone
-                        </span>
-                        <span className="text-sm font-medium text-gray-200">
-                          Direct access accounts
-                        </span>
-                        <span className="text-xs text-gray-600 ml-auto">
-                          {standaloneAccounts.length} account{standaloneAccounts.length !== 1 ? 's' : ''}
-                        </span>
-                      </div>
-                      <div className="space-y-3 ml-3 pl-3 border-l-2 border-emerald-500/20">
+                      {renderGroupHeader(
+                        'Standalone',
+                        'Direct access accounts',
+                        standaloneAccounts.length,
+                        'standalone',
+                      )}
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 12,
+                          marginLeft: 12,
+                          paddingLeft: 12,
+                          borderLeft: '2px solid var(--hairline-2, var(--hairline))',
+                        }}
+                      >
                         {standaloneAccounts.map(renderAccountCard)}
                       </div>
                     </div>
@@ -286,43 +638,80 @@ export const MetaAccountPicker = () => {
                 </>
               ) : (
                 /* No BMs found — flat list (backwards compat) */
-                <div className="space-y-3">
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   {accounts.map(renderAccountCard)}
                 </div>
               )}
             </div>
 
             {/* Action Buttons */}
-            <div className="flex gap-3">
-              <Button
-                variant="tertiary"
-                className="flex-1"
-                onClick={() => {
-                  const params = new URLSearchParams()
-                  if (connectionId) params.set('connection_id', connectionId)
-                  navigate(`/saas/meta-pages${params.toString() ? '?' + params.toString() : ''}`)
-                }}
-              >
-                Skip to Page Selection
-              </Button>
-              <Button
-                variant="glow"
-                className="flex-1 flex items-center justify-center gap-2"
-                onClick={handleSelectAccounts}
-                disabled={selectedIds.size === 0 || saving}
-                isLoading={saving}
-              >
-                {!saving && (
-                  <>
-                    Connect {selectedIds.size} Account{selectedIds.size !== 1 ? 's' : ''}
-                    <ArrowRight className="w-4 h-4" />
-                  </>
-                )}
-              </Button>
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+              <div style={{ flex: 1, minWidth: 200 }}>
+                <Btn
+                  kind="secondary"
+                  full
+                  onClick={() => {
+                    const params = new URLSearchParams()
+                    if (connectionId) params.set('connection_id', connectionId)
+                    navigate(
+                      `/saas/meta-pages${params.toString() ? '?' + params.toString() : ''}`,
+                    )
+                  }}
+                >
+                  Skip to Page Selection
+                </Btn>
+              </div>
+              <div style={{ flex: 1, minWidth: 200 }}>
+                <Btn
+                  kind="primary"
+                  full
+                  accent={ROLE.primaryCta}
+                  onClick={() => {
+                    if (selectedIds.size === 0 || saving) return
+                    void handleSelectAccounts()
+                  }}
+                  iconRight={undefined}
+                >
+                  {saving ? (
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 8,
+                      }}
+                    >
+                      <Loader2
+                        style={{ width: 16, height: 16 }}
+                        className="animate-spin"
+                      />
+                      Connecting…
+                    </span>
+                  ) : (
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 8,
+                      }}
+                    >
+                      Connect {selectedIds.size} Account{selectedIds.size !== 1 ? 's' : ''}
+                      <ArrowRight style={{ width: 16, height: 16 }} />
+                    </span>
+                  )}
+                </Btn>
+              </div>
             </div>
 
             {/* Help Text */}
-            <p className="text-center text-sm text-gray-500 mt-6">
+            <p
+              style={{
+                textAlign: 'center',
+                fontSize: 13,
+                color: 'var(--ink-mute)',
+                marginTop: 24,
+                marginBottom: 0,
+              }}
+            >
               You can change this selection later in your connection settings.
             </p>
           </>

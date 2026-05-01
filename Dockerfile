@@ -25,8 +25,9 @@ COPY pyproject.toml poetry.lock ./
 # Configure poetry to not create virtual env
 RUN poetry config virtualenvs.create false
 
-# Install dependencies
-RUN poetry install --no-dev --no-interaction --no-ansi
+# Install dependencies. MAX_WORKERS=1 + longer timeout serialises the installer
+# to avoid flaky PyPI connection resets that surfaced in CI during parallel downloads.
+RUN POETRY_INSTALLER_MAX_WORKERS=1 POETRY_REQUESTS_TIMEOUT=120 poetry install --no-dev --no-interaction --no-ansi
 
 # Production stage
 FROM python:3.11-slim

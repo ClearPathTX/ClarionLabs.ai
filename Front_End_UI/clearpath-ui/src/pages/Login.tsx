@@ -4,7 +4,6 @@ import { TYPE, useAuthPalette } from '../lib/clarion-tokens'
 import { AuthFrame } from '../components/auth/AuthFrame'
 import { Field, Input, Btn, Eyebrow, Icon } from '../components/auth/AuthPrimitives'
 import { LoginSplash } from '../components/auth/LoginSplash'
-import { ForgotPasswordModal } from '../components/auth/ForgotPasswordModal'
 import { authApi } from '../services/authApi'
 import { saasApi } from '../services/saasApi'
 
@@ -18,7 +17,6 @@ export const Login = () => {
   const [password, setPassword] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [isDemoLoading, setIsDemoLoading] = useState(false)
-  const [showForgotPassword, setShowForgotPassword] = useState(false)
   const [showSplash, setShowSplash] = useState(false)
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({})
 
@@ -257,7 +255,7 @@ export const Login = () => {
                     <a
                       onClick={(e) => {
                         e.preventDefault()
-                        setShowForgotPassword(true)
+                        navigate('/forgot-password')
                       }}
                       style={{
                         color: ROLE.link,
@@ -331,11 +329,6 @@ export const Login = () => {
           </div>
         </div>
       </AuthFrame>
-
-      <ForgotPasswordModal
-        isOpen={showForgotPassword}
-        onClose={() => setShowForgotPassword(false)}
-      />
 
       {showSplash && <LoginSplash />}
     </>

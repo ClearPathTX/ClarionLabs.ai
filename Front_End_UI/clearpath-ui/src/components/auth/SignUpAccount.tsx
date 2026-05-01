@@ -1,6 +1,6 @@
 import React from 'react';
 import { FONT, TYPE, useAuthPalette } from '../../lib/clarion-tokens';
-import { AuthFrame } from './AuthFrame';
+import { AuthFrame, useAuthCompact } from './AuthFrame';
 import { Field, Input, Btn, Eyebrow, PasswordRules } from './AuthPrimitives';
 
 /* ============================================================
@@ -24,11 +24,12 @@ export interface SignUpAccountProps {
 
 export function SignUpAccount({ onContinue, onSignInLink }: SignUpAccountProps) {
   const { COLOR, ROLE } = useAuthPalette();
+  const compact = useAuthCompact();
   const [pwd, setPwd] = React.useState('');
   return (
     <AuthFrame label="Sign up · Step 1" tall>
-      <div style={{ width: '100%', maxWidth: 460, display: 'flex', flexDirection: 'column', gap: 22 }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ width: '100%', maxWidth: 460, display: 'flex', flexDirection: 'column', gap: compact ? 14 : 22 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: compact ? 6 : 10 }}>
           {/* Progress — segment 1 of 2 active */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <div style={{ display: 'flex', gap: 6, flex: 1 }}>
@@ -45,7 +46,8 @@ export function SignUpAccount({ onContinue, onSignInLink }: SignUpAccountProps) 
           <Eyebrow accent={ROLE.eyebrow}>New workspace</Eyebrow>
           <h1 style={{
             margin: 0,
-            fontSize: 'clamp(22px, 2.2vw, 36px)', fontWeight: TYPE.h1Compact.weight,
+            fontSize: compact ? 'clamp(20px, 2vw, 26px)' : 'clamp(22px, 2.2vw, 36px)',
+            fontWeight: TYPE.h1Compact.weight,
             letterSpacing: TYPE.h1Compact.tracking, lineHeight: TYPE.h1Compact.leading,
             color: COLOR.ink,
           }}>
@@ -61,9 +63,9 @@ export function SignUpAccount({ onContinue, onSignInLink }: SignUpAccountProps) 
 
         <form
           onSubmit={(e: React.FormEvent<HTMLFormElement>) => { e.preventDefault(); onContinue && onContinue(); }}
-          style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
+          style={{ display: 'flex', flexDirection: 'column', gap: compact ? 10 : 16 }}
         >
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: compact ? 10 : 16 }}>
             <Field label="First name">
               <Input icon="user" name="firstName" autoComplete="given-name"
                 placeholder="Kevin" accent={ROLE.focus} />
@@ -117,7 +119,7 @@ export function SignUpAccount({ onContinue, onSignInLink }: SignUpAccountProps) 
           </div>
         </form>
 
-        <div style={{ fontSize: 13, color: COLOR.inkMute, paddingTop: 8 }}>
+        <div style={{ fontSize: 13, color: COLOR.inkMute, paddingTop: compact ? 0 : 8 }}>
           Already on Clarion?{' '}
           <a onClick={(e: React.MouseEvent<HTMLAnchorElement>) => { e.preventDefault(); onSignInLink && onSignInLink(); }}
             style={{ color: ROLE.link, fontWeight: 700, textDecoration: 'none', cursor: 'pointer' }}>
