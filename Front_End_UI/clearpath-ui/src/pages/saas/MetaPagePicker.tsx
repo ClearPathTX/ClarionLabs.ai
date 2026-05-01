@@ -396,7 +396,7 @@ export const MetaPagePicker = () => {
     )
   }
 
-  const allSelected = pagesWithForms.length > 0 && selectedIds.size === pagesWithForms.length
+  const allSelected = unconnectedPages.length > 0 && selectedIds.size === unconnectedPages.length
 
   /* ── Main picker ────────────────────────────────────── */
   return (
@@ -634,7 +634,7 @@ export const MetaPagePicker = () => {
                 <hr style={HAIRLINE_DIVIDER} />
 
                 {/* Select All */}
-                {pagesWithForms.length > 1 && (
+                {unconnectedPages.length > 1 && (
                   <div
                     style={{
                       marginBottom: 12,
