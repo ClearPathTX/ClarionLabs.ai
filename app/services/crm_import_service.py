@@ -74,7 +74,6 @@ from app.models.crm_models import (
     CRMContact,
     CRMCustomFieldDefinition,
     CRMLead,
-    CRMLeadInsurance,
 )
 from app.models.sqlalchemy_models import CRMLeadNote, CRMVOBRecord, CRMPreScreenRecord
 
@@ -794,7 +793,6 @@ class CRMImportOrchestrator:
         created, updated, skipped = 0, 0, 0
         batch_pending = 0
         errors = []
-        pending_insurance = []  # Deferred insurance records (created at batch boundary)
 
         # Pre-load existing lead hashes for dedup
         existing_hashes = set()
@@ -863,12 +861,6 @@ class CRMImportOrchestrator:
                 if isinstance(vob_verified, str):
                     vob_verified = vob_verified.lower() in ("true", "1", "yes")
 
-                # Extract insurance fields (live on CRMLeadInsurance, not CRMLead)
-                ins_provider = mapped.pop("insurance_name", None)
-                ins_policy = mapped.pop("policy_number", None)
-                ins_group = mapped.pop("group_id", None)
-                ins_subscriber = mapped.pop("primary_subscriber", None)
-
                 lead = CRMLead(
                     organization_id=self.org_id,
                     lead_id=f"SF-IMPORT-{uuid.uuid4().hex[:12].upper()}",
@@ -908,12 +900,12 @@ class CRMImportOrchestrator:
                     is_deleted=False,
                     lead_status_flag="none",
                     last_activity_at=now,
+                    insurance_name=mapped.get("insurance_name"),
+                    policy_number=mapped.get("policy_number"),
+                    group_id=mapped.get("group_id"),
+                    primary_subscriber=mapped.get("primary_subscriber"),
                 )
                 self.db.add(lead)
-
-                # Defer insurance record creation to batch boundary (avoids per-row flush)
-                if any([ins_provider, ins_policy, ins_group, ins_subscriber]):
-                    pending_insurance.append((lead, ins_provider, ins_policy, ins_group, ins_subscriber))
 
                 # Track hashes for in-batch dedup
                 if phone_hash:
@@ -926,20 +918,6 @@ class CRMImportOrchestrator:
 
                 # Batch commit to limit memory pressure on large imports
                 if batch_pending >= BATCH_SIZE:
-                    # Flush to get IDs, then create deferred insurance records
-                    if pending_insurance:
-                        self.db.flush()
-                        for lead_obj, ip, ipol, ig, isub in pending_insurance:
-                            self.db.add(CRMLeadInsurance(
-                                organization_id=self.org_id,
-                                lead_id=lead_obj.id,
-                                rank=1,
-                                insurance_provider=ip,
-                                policy_number=ipol,
-                                group_number=ig,
-                                subscriber_name=isub,
-                            ))
-                        pending_insurance.clear()
                     self.db.commit()
                     self.db.expunge_all()  # Release ORM objects from session memory
                     self._ensure_rls()
@@ -951,26 +929,12 @@ class CRMImportOrchestrator:
                 try:
                     self.db.rollback()
                     self._ensure_rls()
-                    pending_insurance.clear()
                     batch_pending = 0
                 except Exception:
                     pass
 
         # Final batch
         if batch_pending:
-            if pending_insurance:
-                self.db.flush()
-                for lead_obj, ip, ipol, ig, isub in pending_insurance:
-                    self.db.add(CRMLeadInsurance(
-                        organization_id=self.org_id,
-                        lead_id=lead_obj.id,
-                        rank=1,
-                        insurance_provider=ip,
-                        policy_number=ipol,
-                        group_number=ig,
-                        subscriber_name=isub,
-                    ))
-                pending_insurance.clear()
             self.db.commit()
             self.db.expunge_all()
             self._report_progress("lead", batch_pending)
