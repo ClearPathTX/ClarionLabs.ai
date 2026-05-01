@@ -250,8 +250,17 @@ export const SaaSRegister = () => {
     const v = searchParams.get(s)
     return v === 'connected' || v === 'error'
   })
+  // Refresh-on-step-2 survives via the JWT — once step 1 stores it, an in-flight
+  // user refreshing the connect page should land back on step 2, not step 1.
+  // Invitation flows skip step 2 entirely, so the token alone shouldn't promote
+  // the step there.
+  const hasExistingToken = (() => {
+    try { return !!localStorage.getItem('saas_token') } catch { return false }
+  })()
   const initialStep: Step =
-    stepParam === '2' || hasOAuthBounceBack ? 2 : stepParam === '3' ? 3 : 1
+    stepParam === '3' ? 3
+    : stepParam === '2' || hasOAuthBounceBack || (hasExistingToken && !invitationToken) ? 2
+    : 1
   const [step, setStep] = useState<Step>(initialStep)
   const [isLoading, setIsLoading] = useState(false)
   // formData was used to defer registration until step 2. Now we register
@@ -305,10 +314,11 @@ export const SaaSRegister = () => {
   const discoveryPollRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   // Clear any existing SaaS auth data on mount so registration is fresh.
-  // EXCEPT when this is an OAuth bounce-back — the user is already provisioned
+  // EXCEPT when this is an OAuth bounce-back, an explicit ?step=2, or the user
+  // already has a token (refresh-during-step-2) — the user is already provisioned
   // and we need their JWT to fetch account counts.
   useEffect(() => {
-    if (stepParam === '2' || hasOAuthBounceBack) return
+    if (initialStep === 2 || initialStep === 3) return
     localStorage.removeItem('saas_token')
     localStorage.removeItem('saas_refresh_token')
     localStorage.removeItem('saas_user')
