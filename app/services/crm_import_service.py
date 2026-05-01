@@ -232,15 +232,18 @@ class CRMImportOrchestrator:
             )
 
     def _ensure_rls(self):
-        """Re-activate RLS context after commit/rollback/expunge_all.
+        """Re-activate RLS context and timeouts after commit/rollback/expunge_all.
 
-        PostgreSQL SET LOCAL vars are transaction-scoped and get lost after
-        commit() or rollback(). Re-establish them so subsequent queries
-        respect org isolation.
+        PostgreSQL SET ROLE is reset on every connection checkout (see
+        session.py reset_role_on_checkout). Re-establish RLS and re-apply
+        statement_timeout in case a fresh connection was checked out from
+        the pool (the connect-event listener sets it to 120s).
         """
         try:
             self.db.execute(text("SET ROLE app_user"))
             self.db.execute(text(f"SET app.current_org_id = '{self.org_id}'"))
+            self.db.execute(text("SET statement_timeout = '600000'"))
+            self.db.execute(text("SET idle_in_transaction_session_timeout = '600000'"))
         except Exception as e:
             logger.warning(f"Failed to re-activate RLS: {e}")
 
@@ -672,6 +675,9 @@ class CRMImportOrchestrator:
 
                 if is_dup and mode == "insert":
                     skipped += 1
+                    if (skipped + created) % 25000 == 0:
+                        self._report_progress("contact", 0)
+                        logger.debug(f"Contact import: {skipped} skipped, {created} created so far")
                     continue
 
                 # Resolve account reference
@@ -821,6 +827,10 @@ class CRMImportOrchestrator:
 
                 if is_dup and mode == "insert":
                     skipped += 1
+                    # Periodic progress ping so Redis TTL stays alive during large skip runs
+                    if (skipped + created) % 25000 == 0:
+                        self._report_progress("lead", 0)
+                        logger.debug(f"Lead import: {skipped} skipped, {created} created so far")
                     continue
 
                 # Parse dates
@@ -943,6 +953,7 @@ class CRMImportOrchestrator:
                 pending_insurance.clear()
             self.db.commit()
             self.db.expunge_all()
+            self._report_progress("lead", batch_pending)
 
         return {"created": created, "updated": updated, "skipped": skipped, "errors": errors[:50]}
 

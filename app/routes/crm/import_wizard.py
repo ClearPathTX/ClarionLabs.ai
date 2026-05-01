@@ -53,7 +53,7 @@ IMPORT_TEMP_DIR = "/tmp/crm_imports"
 _SESSION_PREFIX = "import_session:"
 _PROGRESS_PREFIX = "import_progress:"
 _SESSION_TTL = 3600        # 1 hour for session metadata
-_PROGRESS_TTL = 3600       # 1 hour for progress data
+_PROGRESS_TTL = 7200       # 2 hours for progress data
 _RESULT_TTL = 7200         # 2 hours for completed results
 
 # Chunk size for streaming file writes (10MB)
@@ -666,6 +666,7 @@ def _run_import_sync(
     from app.services.crm_import_service import CRMImportOrchestrator
 
     started_at = datetime.utcnow().isoformat()
+    logger.info(f"Import thread started: job_id={job_id}, org_id={org_id}, session_id={session_id}")
 
     _update_progress(job_id, {
         "status": "running",
