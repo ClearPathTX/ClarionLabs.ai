@@ -58,7 +58,14 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
   const { COLOR, ROLE } = useAuthPalette();
   const { theme } = useTheme();
   const isDark = theme === 'dark';
-  const h = tall ? LAYOUT.heightTall : LAYOUT.heightShort;
+  // `tall` is retained for caller compatibility; LAYOUT.heightShort/Tall
+  // are no longer applied as `min-height` because that forced page-level
+  // scroll on 13" laptops (762px viewport vs. 820/920 floor). Inner panes
+  // get `overflow: auto` instead so content can scroll within if needed.
+  void tall;
+  // Compact = viewport is tight (≤1280 wide OR ≤800 tall). Tightens
+  // internal padding, lockup size, and downstream stage rendering.
+  const isCompact = useAuthCompact();
 
   // Per-theme atmospheric values. Halos are tuned a bit hotter on dark
   // canvas (the absorbing navy needs more lift than the bright canvas
@@ -87,10 +94,6 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
 
   // Mobile-first SSR-safe: assume narrow until mount confirms otherwise.
   const [isWide, setIsWide] = React.useState<boolean>(false);
-  // Compact = viewport is tight (≤1280 wide OR ≤800 tall). Tightens internal
-  // padding, font sizes, and chart heights so the auth surface fits on 13"
-  // laptops without scroll. Same hook that form children use.
-  const isCompact = useAuthCompact();
 
   React.useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -105,23 +108,26 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
     return () => mqlWide.removeListener(handleWide as (e: MediaQueryListEvent) => void);
   }, []);
 
-  // Wide: fill the viewport, keep the locked column ratio.
-  // Narrow: form-only fallback per the handoff spec.
+  // Wide: split-screen at 100vh. Narrow: form-only column at min-height: 100vh.
+  // We dropped `minHeight: h` because LAYOUT.heightShort/Tall (820/920) forced
+  // page-level scroll on 13" laptops; instead inner panes get `overflow: auto`
+  // so a particularly tall form (e.g. SignUpAccount) can scroll within itself.
   const outerStyle: React.CSSProperties = isWide
     ? {
-        position: 'relative', width: '100%', height: '100vh', minHeight: h, overflow: 'hidden',
+        position: 'relative', width: '100%', height: '100vh', overflow: 'hidden',
         background: COLOR.canvas, color: COLOR.ink,
         fontFamily: FONT.sans,
         display: 'grid', gridTemplateColumns: LAYOUT.splitColumns,
       }
     : {
-        position: 'relative', width: '100%', height: '100vh', minHeight: h, overflow: 'hidden',
+        position: 'relative', width: '100%', minHeight: '100vh', overflow: 'visible',
         background: COLOR.canvas, color: COLOR.ink,
         fontFamily: FONT.sans,
         display: 'grid', gridTemplateColumns: '1fr',
       };
 
-  const rightPaneFormPadX = isWide ? LAYOUT.formPadX : 24;
+  const framePad = isCompact ? 20 : LAYOUT.framePad;
+  const rightPaneFormPadX = isWide ? (isCompact ? 32 : LAYOUT.formPadX) : 24;
 
   return (
     <div data-screen-label={label} style={outerStyle}>
@@ -133,12 +139,13 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
        */}
       {isWide ? (
         <div style={{
-          position: 'relative', overflow: 'hidden',
+          position: 'relative', overflow: 'auto',
           borderRight: `1px solid ${COLOR.hairline}`,
           background: COLOR.stageGrad,
           display: 'grid',
           gridTemplateRows: 'auto 1fr auto',
-          padding: LAYOUT.framePad,
+          padding: framePad,
+          gap: isCompact ? 12 : 0,
         }}>
           {/* Ambient glow background — three radial halos along a
               diagonal. Tuned per-theme so warmth reads correctly on
@@ -149,12 +156,10 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
             background: stageHalos,
           }} />
 
-          {/* Top — lockup, left-aligned. Animated so the brand reads as
-              the hero of the stage, layered on top of the existing ambient
-              glows. Size 'md' (was 'lg') — lg was too dominant on 13"
-              laptops; md still reads as hero against the ambient halos. */}
+          {/* Top — lockup, left-aligned. `sm` size in compact mode so the
+              brand doesn't dominate cramped 13" stages. */}
           <div style={{ position: 'relative', zIndex: 2 }}>
-            <AuthLockup accent={ROLE.logo} size="md" animated />
+            <AuthLockup accent={ROLE.logo} size={isCompact ? 'sm' : 'md'} animated />
           </div>
 
           {/* Middle — briefing card + module strip + demo CTA, centered. */}
@@ -162,22 +167,24 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
             position: 'relative', zIndex: 2,
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             width: '100%',
+            minHeight: 0,
           }}>
-            <div style={{ width: '100%', maxWidth: 720 }}>
+            <div style={{ width: '100%', maxWidth: isCompact ? 560 : 720 }}>
               <LiveProductStage
                 accent={ROLE.eyebrow}
                 indicator={ROLE.indicator}
                 showDemo
                 onDemoClick={onDemoClick}
+                compact={isCompact}
               />
             </div>
           </div>
 
           {/* Bottom — tagline + compliance line, left-aligned */}
-          <div style={{ position: 'relative', zIndex: 2, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ position: 'relative', zIndex: 2, display: 'flex', flexDirection: 'column', gap: isCompact ? 8 : 12 }}>
             <div style={{
               fontFamily: FONT.sans,
-              fontSize: 22, fontWeight: 600, letterSpacing: '-0.015em',
+              fontSize: 'clamp(16px, 1.6vw, 22px)', fontWeight: 600, letterSpacing: '-0.015em',
               lineHeight: 1.3, color: COLOR.ink, maxWidth: 480,
             }}>
               One signal. Every channel. Every facility.
@@ -197,9 +204,12 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
 
       {/* RIGHT — Form pane. Gradient + tint flip per theme; grain
           polarity flips too (black/multiply on light → white/screen
-          on dark) so the texture stays visible in both modes. */}
+          on dark) so the texture stays visible in both modes.
+          overflow:auto so a tall form (e.g. SignUpAccount with all 5
+          fields) scrolls inside the pane rather than pushing the page
+          below the fold on a 13" laptop. */}
       <div style={{
-        position: 'relative', overflow: 'hidden',
+        position: 'relative', overflow: 'auto',
         width: isWide ? undefined : '100%',
         display: 'flex', flexDirection: 'column', justifyContent: 'center',
         background: formPaneBg,
@@ -228,7 +238,7 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
         </svg>
         <div style={{
           flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
-          padding: `40px ${rightPaneFormPadX}px`, position: 'relative', zIndex: 2,
+          padding: `clamp(16px, 2vw, 36px) ${rightPaneFormPadX}px`, position: 'relative', zIndex: 2,
         }}>
           {children}
         </div>

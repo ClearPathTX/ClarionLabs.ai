@@ -1,6 +1,28 @@
+import React from 'react';
 import { FONT, MOTION, useAuthPalette } from '../../lib/clarion-tokens';
 import { useTheme } from '../../context/ThemeContext';
 import { Icon } from './AuthPrimitives';
+
+/* Very-short viewport hook — used to drop the trajectory chart when
+ * the stage simply doesn't have vertical room for it (≤720px height).
+ * KPI tiles + briefing eyebrow stay; the page becomes a compact info
+ * card without the chart filling space. */
+function useStageNoChart(): boolean {
+  const [noChart, setNoChart] = React.useState<boolean>(false);
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia('(max-height: 720px)');
+    const handle = (e: MediaQueryListEvent | MediaQueryList) => setNoChart(e.matches);
+    handle(mql);
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', handle as (e: MediaQueryListEvent) => void);
+      return () => mql.removeEventListener('change', handle as (e: MediaQueryListEvent) => void);
+    }
+    mql.addListener(handle as (e: MediaQueryListEvent) => void);
+    return () => mql.removeListener(handle as (e: MediaQueryListEvent) => void);
+  }, []);
+  return noChart;
+}
 
 /* ============================================================
  * ClarionLabs Auth · Live Product Stage
@@ -80,10 +102,14 @@ interface BriefingCardProps {
   accent?: string;
   indicator?: string;
   compact?: boolean;
+  /** When true, hide the trajectory chart entirely. Used at very short
+   *  viewports (≤720px) so the briefing remains visible without the chart
+   *  pushing KPI tiles below the fold. */
+  noChart?: boolean;
 }
 
 /* Briefing card — redacted Command Center insight pattern. */
-function BriefingCard({ accent: accentProp, indicator: indicatorProp, compact = false }: BriefingCardProps) {
+function BriefingCard({ accent: accentProp, indicator: indicatorProp, compact = false, noChart = false }: BriefingCardProps) {
   const { COLOR, ROLE } = useAuthPalette();
   const { theme } = useTheme();
   const isDark = theme === 'dark';
@@ -144,9 +170,11 @@ function BriefingCard({ accent: accentProp, indicator: indicatorProp, compact = 
         <span style={{ color: accent }}>34%</span>, voice down&nbsp;
         <span style={{ color: accent }}>−18%</span>.
       </div>
-      <div style={{ marginBottom: compact ? 14 : 26, marginLeft: -2, marginRight: -2, width: '100%' }}>
-        <TrajectoryChart accent={accent} compact={compact} />
-      </div>
+      {!noChart && (
+        <div style={{ marginBottom: compact ? 14 : 26, marginLeft: -2, marginRight: -2, width: '100%' }}>
+          <TrajectoryChart accent={accent} compact={compact} />
+        </div>
+      )}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: compact ? 6 : 8 }}>
         {[
           { label: 'Spend',       val: '$48.2K', delta: '+34%' },
@@ -308,6 +336,7 @@ export function LiveProductStage({
   const { ROLE } = useAuthPalette();
   const accent = accentProp ?? ROLE.eyebrow;
   const indicator = indicatorProp ?? ROLE.indicator;
+  const noChart = useStageNoChart();
   return (
     <div style={{
       position: 'relative', zIndex: 1, width: '100%',
@@ -315,7 +344,7 @@ export function LiveProductStage({
       justifyContent: 'center', gap: compact ? 10 : 18,
       paddingTop: compact ? 4 : 12, paddingBottom: compact ? 4 : 12,
     }}>
-      <BriefingCard accent={accent} indicator={indicator} compact={compact} />
+      <BriefingCard accent={accent} indicator={indicator} compact={compact} noChart={noChart} />
       <ModuleStrip accent={accent} indicator={indicator} compact={compact} />
       {showDemo ? <StageDemoCta accent={ROLE.primaryCta} onClick={onDemoClick} compact={compact} /> : null}
     </div>
