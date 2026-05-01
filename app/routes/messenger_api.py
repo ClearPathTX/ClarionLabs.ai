@@ -296,6 +296,9 @@ async def send_message(
     if not lead.phone_number:
         raise HTTPException(status_code=400, detail="Lead has no phone number")
 
+    if settings.SMS_EXCLUDED_FACILITIES and (lead.facility_name or "").lower() in settings.SMS_EXCLUDED_FACILITIES:
+        raise HTTPException(status_code=403, detail="SMS contact is not enabled for this facility")
+
     # Create message record
     db_message = LeadMessage(
         lead_id=lead_id,
@@ -446,6 +449,12 @@ async def list_leads_for_messaging(
     where_clauses = ["phone_number IS NOT NULL", "is_duplicate = false", "organization_id = :org_id"]
     where_clauses_p = ["p.phone_number IS NOT NULL", "p.is_duplicate = false", "p.organization_id = :org_id"]
     params = {"org_id": org_id}
+
+    # Exclude facilities that should never be contacted via SMS inbox
+    if settings.SMS_EXCLUDED_FACILITIES:
+        where_clauses.append("LOWER(COALESCE(facility_name, '')) NOT IN :sms_excluded_facilities")
+        where_clauses_p.append("LOWER(COALESCE(p.facility_name, '')) NOT IN :sms_excluded_facilities")
+        params["sms_excluded_facilities"] = tuple(settings.SMS_EXCLUDED_FACILITIES)
 
     if facility_name:
         where_clauses.append("facility_name = :facility_name")

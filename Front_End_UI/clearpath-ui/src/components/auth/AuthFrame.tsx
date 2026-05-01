@@ -5,6 +5,29 @@ import { AuthLockup } from './AuthLockup';
 import { LiveProductStage } from './LiveProductStage';
 
 /* ============================================================
+ * useAuthCompact — viewport detector shared by AuthFrame and its
+ * form children (SignIn / SignUpAccount / SignUpConnect / PasswordReset).
+ * Returns `true` when the viewport is narrow OR short enough that
+ * fixed-pixel typography and gaps would overflow without scroll.
+ * ============================================================ */
+export function useAuthCompact(): boolean {
+  const [compact, setCompact] = React.useState<boolean>(false);
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia('(max-width: 1280px), (max-height: 800px)');
+    const handle = (e: MediaQueryListEvent | MediaQueryList) => setCompact(e.matches);
+    handle(mql);
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', handle as (e: MediaQueryListEvent) => void);
+      return () => mql.removeEventListener('change', handle as (e: MediaQueryListEvent) => void);
+    }
+    mql.addListener(handle as (e: MediaQueryListEvent) => void);
+    return () => mql.removeListener(handle as (e: MediaQueryListEvent) => void);
+  }, []);
+  return compact;
+}
+
+/* ============================================================
  * ClarionLabs Auth · Frame
  * ------------------------------------------------------------
  * Locked split-screen frame:
@@ -40,6 +63,9 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
   // scroll on 13" laptops (762px viewport vs. 820/920 floor). Inner panes
   // get `overflow: auto` instead so content can scroll within if needed.
   void tall;
+  // Compact = viewport is tight (≤1280 wide OR ≤800 tall). Tightens
+  // internal padding, lockup size, and downstream stage rendering.
+  const isCompact = useAuthCompact();
 
   // Per-theme atmospheric values. Halos are tuned a bit hotter on dark
   // canvas (the absorbing navy needs more lift than the bright canvas
@@ -68,38 +94,24 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
 
   // Mobile-first SSR-safe: assume narrow until mount confirms otherwise.
   const [isWide, setIsWide] = React.useState<boolean>(false);
-  // Compact = stage IS visible (≥1100) but viewport is tight (≤1280 wide
-  // OR ≤800 tall). Tightens internal padding, font sizes, and chart heights
-  // so the split-screen comfortably fits on a 13" laptop without scroll.
-  const [isCompact, setIsCompact] = React.useState<boolean>(false);
 
   React.useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const mqlWide = window.matchMedia('(min-width: 1100px)');
-    const mqlCompact = window.matchMedia('(max-width: 1280px), (max-height: 800px)');
     const handleWide = (e: MediaQueryListEvent | MediaQueryList) => setIsWide(e.matches);
-    const handleCompact = (e: MediaQueryListEvent | MediaQueryList) => setIsCompact(e.matches);
     handleWide(mqlWide);
-    handleCompact(mqlCompact);
-    const add = (mql: MediaQueryList, fn: (e: MediaQueryListEvent) => void) => {
-      if (typeof mql.addEventListener === 'function') mql.addEventListener('change', fn);
-      else mql.addListener(fn);
-    };
-    const rm = (mql: MediaQueryList, fn: (e: MediaQueryListEvent) => void) => {
-      if (typeof mql.removeEventListener === 'function') mql.removeEventListener('change', fn);
-      else mql.removeListener(fn);
-    };
-    add(mqlWide, handleWide as (e: MediaQueryListEvent) => void);
-    add(mqlCompact, handleCompact as (e: MediaQueryListEvent) => void);
-    return () => {
-      rm(mqlWide, handleWide as (e: MediaQueryListEvent) => void);
-      rm(mqlCompact, handleCompact as (e: MediaQueryListEvent) => void);
-    };
+    if (typeof mqlWide.addEventListener === 'function') {
+      mqlWide.addEventListener('change', handleWide as (e: MediaQueryListEvent) => void);
+      return () => mqlWide.removeEventListener('change', handleWide as (e: MediaQueryListEvent) => void);
+    }
+    mqlWide.addListener(handleWide as (e: MediaQueryListEvent) => void);
+    return () => mqlWide.removeListener(handleWide as (e: MediaQueryListEvent) => void);
   }, []);
 
-  // Wide: split-screen. Narrow: form-only fallback. minHeight removed —
-  // the inner panes get overflow:auto instead so they scroll independently
-  // if a particular form happens to exceed the viewport.
+  // Wide: split-screen at 100vh. Narrow: form-only column at min-height: 100vh.
+  // We dropped `minHeight: h` because LAYOUT.heightShort/Tall (820/920) forced
+  // page-level scroll on 13" laptops; instead inner panes get `overflow: auto`
+  // so a particularly tall form (e.g. SignUpAccount) can scroll within itself.
   const outerStyle: React.CSSProperties = isWide
     ? {
         position: 'relative', width: '100%', height: '100vh', overflow: 'hidden',
@@ -169,7 +181,7 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
           </div>
 
           {/* Bottom — tagline + compliance line, left-aligned */}
-          <div style={{ position: 'relative', zIndex: 2, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ position: 'relative', zIndex: 2, display: 'flex', flexDirection: 'column', gap: isCompact ? 8 : 12 }}>
             <div style={{
               fontFamily: FONT.sans,
               fontSize: 'clamp(16px, 1.6vw, 22px)', fontWeight: 600, letterSpacing: '-0.015em',
@@ -193,8 +205,9 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
       {/* RIGHT — Form pane. Gradient + tint flip per theme; grain
           polarity flips too (black/multiply on light → white/screen
           on dark) so the texture stays visible in both modes.
-          overflow:auto so a tall form scrolls inside the pane rather
-          than pushing the page below the fold. */}
+          overflow:auto so a tall form (e.g. SignUpAccount with all 5
+          fields) scrolls inside the pane rather than pushing the page
+          below the fold on a 13" laptop. */}
       <div style={{
         position: 'relative', overflow: 'auto',
         width: isWide ? undefined : '100%',

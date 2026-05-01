@@ -1,0 +1,185 @@
+"""
+Structured block schemas for the Analyst V3 SSE stream.
+
+A "block" is a typed projection of an already-fetched tool-output dict into a
+shape the frontend can render as a real component (chart, table, KPI grid,
+recommendation card, etc.) and persist as a pinned artifact.
+
+Blocks are ADDITIVE: they do not replace the markdown `content` stream Claude
+writes. The backend emits block events alongside narration text. Clients that
+don't speak the new contract continue to get the identical markdown they
+always have.
+"""
+from __future__ import annotations
+
+from typing import Any, List, Literal, Optional
+
+from pydantic import BaseModel, Field
+
+
+BlockType = Literal[
+    "headline",
+    "kpi",
+    "table",
+    "chart",
+    "recommendations",
+    "data_summary",
+]
+
+
+# ---------- Shared primitives ----------
+
+class KpiItem(BaseModel):
+    label: str
+    value: str  # rendered string; formatting handled upstream
+    delta: Optional[str] = None
+    delta_direction: Optional[Literal["up", "down", "flat"]] = None
+    # "up is good" vs "up is bad": lets the frontend pick a color.
+    delta_is_good: Optional[bool] = None
+    format: Optional[Literal["currency", "percent", "number", "duration"]] = None
+
+
+class TableColumn(BaseModel):
+    key: str
+    label: str
+    format: Optional[Literal["currency", "percent", "number", "duration", "text", "date"]] = None
+    align: Optional[Literal["left", "right", "center"]] = None
+
+
+class ChartSeriesPoint(BaseModel):
+    x: Any  # usually str (date) or number
+    y: float
+
+
+class ChartSeries(BaseModel):
+    name: str
+    data: List[ChartSeriesPoint]
+    color: Optional[str] = None
+
+
+class RecommendationItem(BaseModel):
+    # Maps to RecommendationFeedback.recommendation_type.
+    type: str = Field(..., examples=["scale_budget", "reduce_budget", "pause_keyword"])
+    title: str
+    body: str
+    severity: Literal["high", "medium", "low"] = "medium"
+    campaign_name: Optional[str] = None
+    campaign_id: Optional[str] = None
+    estimated_impact: Optional[str] = None
+    # Stashed for the frontend to POST to /recommendations/feedback.
+    recommendation_data: Optional[Any] = None
+
+
+# ---------- Block envelope ----------
+
+class BlockEnvelope(BaseModel):
+    """Common shell shared by every block type."""
+    block_id: str
+    block_type: BlockType
+    title: str
+    subtitle: Optional[str] = None
+    # Provenance — lets a pinned artifact re-run the same tool call on refresh.
+    provenance: Optional[dict] = None
+
+
+# ---------- Typed payloads ----------
+
+class HeadlineBlock(BlockEnvelope):
+    block_type: Literal["headline"] = "headline"
+    # The eye-grabbing phrase (e.g. "+34%" or "iOS attribution shift").
+    highlight: str
+    # One- or two-sentence framing beneath the headline.
+    body: str
+    sentiment: Literal["up", "down", "neutral"] = "neutral"
+    confidence: Literal["high", "medium", "low"] = "medium"
+    date_range: Optional[str] = None
+
+
+class KpiBlock(BlockEnvelope):
+    block_type: Literal["kpi"] = "kpi"
+    items: List[KpiItem]
+
+
+class TableBlock(BlockEnvelope):
+    block_type: Literal["table"] = "table"
+    columns: List[TableColumn]
+    rows: List[dict]
+    total_rows: Optional[int] = None  # may exceed len(rows) when truncated
+
+
+class ChartBlock(BlockEnvelope):
+    block_type: Literal["chart"] = "chart"
+    chart_type: Literal["line", "bar", "area"]
+    series: List[ChartSeries]
+    x_label: Optional[str] = None
+    y_label: Optional[str] = None
+
+
+class RecommendationsBlock(BlockEnvelope):
+    block_type: Literal["recommendations"] = "recommendations"
+    items: List[RecommendationItem]
+
+
+class DataSummaryBlock(BlockEnvelope):
+    block_type: Literal["data_summary"] = "data_summary"
+    platforms_queried: List[str] = Field(default_factory=list)
+    date_ranges: List[dict] = Field(default_factory=list)
+    tools_executed: List[str] = Field(default_factory=list)
+    facilities: List[str] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)
+    freshness: Optional[dict] = None
+
+
+Block = (
+    HeadlineBlock
+    | KpiBlock
+    | TableBlock
+    | ChartBlock
+    | RecommendationsBlock
+    | DataSummaryBlock
+)
+
+
+def block_to_sse_events(block: Block) -> List[dict]:
+    """
+    Serialize a block into the 3-event SSE sequence the frontend expects:
+        block_start   → small header
+        block_payload → the structured body
+        block_end     → flush marker
+
+    Emitting in three events lets the frontend render the header immediately
+    while the payload is still being assembled (useful for large tables), and
+    keeps the contract extensible — extra payload events can be interleaved
+    without breaking older clients.
+    """
+    base = block.model_dump()
+    block_id = base["block_id"]
+    block_type = base["block_type"]
+    title = base.get("title")
+    subtitle = base.get("subtitle")
+
+    # Strip envelope fields so payload contains only type-specific data.
+    payload = {
+        k: v
+        for k, v in base.items()
+        if k not in {"block_id", "block_type", "title", "subtitle"}
+    }
+
+    return [
+        {
+            "type": "block_start",
+            "block_id": block_id,
+            "block_type": block_type,
+            "title": title,
+            "subtitle": subtitle,
+        },
+        {
+            "type": "block_payload",
+            "block_id": block_id,
+            "payload": payload,
+        },
+        {
+            "type": "block_end",
+            "block_id": block_id,
+        },
+    ]

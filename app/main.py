@@ -17,7 +17,7 @@ from app.db.session import Base, engine, get_db, SessionLocal
 
 # Initialize Sentry before FastAPI app creation
 init_sentry()
-from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, auth_api, notification_api, user_preferences_api, data_validation, blogpost_api, googleads_api, call_analysis_api, crm_lead_response_metrics, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, change_history_api, tasks_api, media_api, job_status_api, meta_api, meta_analyst_api, meta_ml_api, ai_analytics_api, visual_patterns_api, power_dialer_leads_api, admin_ws_api, activity_api, saas_api, saas_billing_api, saas_meta_api, saas_sync_api, sync_monitor_api, meta_leads_api, meta_leads_webhook_api, meta_forms_api, meta_campaign_builder_api, message_templates_api, messenger_api, salesforce_webhook_api, salesforce_mapping_api, legal_api, token_usage_api, call_notes_analytics, fb_messenger_api, saas_invitation_api, saas_usage_api, saas_admin_api, saas_support_api, audit_api, admin_meta_transfer_api, sso_api, saas_user_groups_api
+from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, projects_api, auth_api, notification_api, user_preferences_api, data_validation, blogpost_api, googleads_api, call_analysis_api, crm_lead_response_metrics, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, change_history_api, tasks_api, media_api, job_status_api, meta_api, meta_analyst_api, meta_ml_api, ai_analytics_api, visual_patterns_api, power_dialer_leads_api, admin_ws_api, activity_api, saas_api, saas_billing_api, saas_meta_api, saas_sync_api, sync_monitor_api, meta_leads_api, meta_leads_webhook_api, meta_forms_api, meta_campaign_builder_api, message_templates_api, messenger_api, salesforce_webhook_api, salesforce_mapping_api, legal_api, token_usage_api, call_notes_analytics, fb_messenger_api, saas_invitation_api, saas_usage_api, saas_admin_api, saas_support_api, audit_api, admin_meta_transfer_api, sso_api, saas_user_groups_api, ses_webhook_api
 from app.routes.website_builder import router as website_builder_router
 from app.routes.ben import router as ben_router
 from app.routes.prospector import router as prospector_router
@@ -29,6 +29,9 @@ from app.routes.command_center_api import router as command_center_router
 from app.routes import live_coach_api
 from app.routes import synth_report_api
 from app.routes import ctm_dashboard_api
+from app.routes import google_ads_dashboard_api
+from app.routes import meta_dashboard_extensions_api
+from app.routes import meta_dashboard_v2_api
 from app.routes.website_intake import router as website_intake_router
 from app.middleware.activity_tracking import ActivityTrackingMiddleware
 from app.middleware.auth_state import AuthStateMiddleware
@@ -147,6 +150,7 @@ app.include_router(llm_api.router)
 app.include_router(database_explorer.router)
 app.include_router(analytics_api.router)
 app.include_router(conversation_api.router)  # Protected routes (requires authentication)
+app.include_router(projects_api.router)  # Analyst V3 projects (folders) + pinned artifacts
 app.include_router(notification_api.router)  # Notification endpoints
 app.include_router(user_preferences_api.router)  # Per-user sync-across-devices preferences
 app.include_router(data_validation.router)  # Data validation and accuracy verification
@@ -183,6 +187,9 @@ app.include_router(admin_ws_api.router)  # Admin WebSocket - Real-time dialer da
 app.include_router(live_coach_api.router)  # Live Call Coach - Real-time AI coaching for intake reps
 app.include_router(synth_report_api.router)  # SynthReport - Unified Performance Dashboard + Attribution
 app.include_router(ctm_dashboard_api.router)  # CTM Dashboard - Call tracking analytics from call_level_data
+app.include_router(google_ads_dashboard_api.router)  # Google Ads Performance Dashboard (Exec/Campaigns/Keywords/Conversions/GA4)
+app.include_router(meta_dashboard_extensions_api.router)  # Meta Ads Dashboard Extensions (video retention, copy A/B, lead forms)
+app.include_router(meta_dashboard_v2_api.router)  # Meta Ads Dashboard V2 (account health + insights rail)
 app.include_router(website_intake_router)  # Website Intake - Public form submission endpoints for external facility websites
 app.include_router(activity_api.router)  # Activity Monitoring - Real-time presence, usage analytics, security events
 app.include_router(token_usage_api.router)  # Token Usage Analytics - LLM token usage tracking and cost analytics
@@ -196,6 +203,7 @@ app.include_router(meta_leads_webhook_api.router)  # Meta Leads Webhook - Org-sc
 app.include_router(meta_forms_api.router)  # Meta Forms Settings - Admin-only CTM FormReactor URL mapping
 app.include_router(meta_campaign_builder_api.router)  # Meta Campaign Builder - Create campaigns, ad sets, forms, ads
 app.include_router(salesforce_webhook_api.router)  # Salesforce DNC Webhook - Block leads from SF status changes
+app.include_router(ses_webhook_api.router)  # SES Webhook - Bounce/complaint feedback from SNS for suppression list
 app.include_router(salesforce_mapping_api.router)  # Salesforce Field & Stage Mapping - Map org SF fields to standard concepts
 app.include_router(legal_api.router)  # Legal Documents - Terms of Service, Privacy Policy
 app.include_router(call_notes_analytics.router)  # Call Notes Analytics - Barriers and patterns from Salesforce data

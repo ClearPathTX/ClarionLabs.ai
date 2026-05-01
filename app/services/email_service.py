@@ -12,6 +12,7 @@ from typing import List, Optional
 from loguru import logger
 
 from app.core.config import settings
+from app.services.email_suppression import is_suppressed
 
 
 class EmailService:
@@ -61,6 +62,7 @@ class EmailService:
         self.smtp_password = settings.SMTP_PASSWORD
         self.from_email = settings.FROM_EMAIL
         self.from_name = settings.FROM_NAME
+        self.ses_configuration_set = settings.AWS_SES_CONFIGURATION_SET
 
     # =========================================================================
     # SMTP transport
@@ -74,11 +76,22 @@ class EmailService:
         body_text: Optional[str] = None,
     ) -> bool:
         """Send an email to a single recipient. Returns True on success."""
+        # Skip recipients SES has previously told us bounced or complained.
+        # Continuing to send to them degrades sender reputation and risks
+        # SES throttling/sandbox suspension.
+        if is_suppressed(to_email):
+            logger.warning(f"Skipping send to {to_email}: address is on the suppression list")
+            return False
+
         try:
             msg = MIMEMultipart('alternative')
             msg['Subject'] = subject
             msg['From'] = f"{self.from_name} <{self.from_email}>"
             msg['To'] = to_email
+            # Tag outbound mail with the SES Configuration Set so bounce/complaint
+            # events flow to our SNS topic. No-op if the env var isn't set.
+            if self.ses_configuration_set:
+                msg['X-SES-CONFIGURATION-SET'] = self.ses_configuration_set
 
             if body_text:
                 msg.attach(MIMEText(body_text, 'plain'))

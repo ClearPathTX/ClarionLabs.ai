@@ -1,13 +1,14 @@
 /**
  * SaaS Meta Ads Dashboard
  *
- * Uses the same MetaDashboard UI as the internal dashboard,
- * but with the SaaS API service that uses the user's OAuth token.
+ * Wraps the shared MetaDashboard UI with the SaaS-specific connection /
+ * account-selection flow. Once the tenant is connected and an account is
+ * picked, the dashboard renders the same V2 component the internal
+ * /meta-dashboard route uses.
  */
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { MetaDashboard } from '../MetaDashboard'
-import { saasMetaAdsApi } from '../../services/saasMetaAdsApi'
 import { saasApi } from '../../services/saasApi'
 import { Card } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
@@ -18,9 +19,7 @@ import {
   Facebook,
   Link2,
   ArrowLeft,
-  Users
 } from 'lucide-react'
-import { MetaLeadsTab } from '../../components/meta/MetaLeadsTab'
 
 // Minimal sticky header for fallback states
 const FallbackHeader = () => {
@@ -158,22 +157,9 @@ export const SaaSMetaDashboard = () => {
     )
   }
 
-  // Connected and account selected - render the full dashboard
-  return (
-    <MetaDashboard
-      apiService={saasMetaAdsApi}
-      title="Meta Ads Dashboard"
-      subtitle="Your Ad Performance"
-      showHomeNav={true}
-      homeUrl="/saas/dashboard"
-      headerRight={<SaaSProfileButton />}
-      hiddenSections={['interest', 'location', 'cta', 'quality']}
-      extraTabs={[{
-        id: 'leads',
-        label: 'Leads',
-        icon: Users,
-      }]}
-      renderExtraTab={(tabId) => tabId === 'leads' ? <MetaLeadsTab /> : null}
-    />
-  )
+  // Connected and account selected — render the shared dashboard. It uses
+  // the internal DB-backed /meta/* endpoints rather than live Meta queries;
+  // data lags by up to 24h (Meta Ads Pipeline sync cadence) but the UX is
+  // uniform across internal and SaaS tenants.
+  return <MetaDashboard />
 }

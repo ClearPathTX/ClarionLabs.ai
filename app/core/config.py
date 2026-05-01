@@ -256,6 +256,17 @@ class Settings(BaseSettings):
     FROM_EMAIL: str = os.getenv("FROM_EMAIL", "noreply@clearpath.com")
     FROM_NAME: str = os.getenv("FROM_NAME", "ClarionLabs.AI")
 
+    # AWS SES bounce/complaint pipeline
+    # SMTP transport stays as-is; these settings drive the SNS-fed feedback loop.
+    AWS_REGION: str = os.getenv("AWS_REGION", "us-east-2")
+    AWS_SES_BOUNCE_TOPIC_ARN: Optional[str] = os.getenv("AWS_SES_BOUNCE_TOPIC_ARN")
+    AWS_SES_CONFIGURATION_SET: Optional[str] = os.getenv("AWS_SES_CONFIGURATION_SET")
+    # Set to "false" only in tests/CI so we can POST synthetic SNS payloads
+    # without forging a real signing certificate.
+    AWS_SES_SIGNATURE_VERIFY_ENABLED: bool = os.getenv(
+        "AWS_SES_SIGNATURE_VERIFY_ENABLED", "true"
+    ).lower() == "true"
+
     # Frontend URL (for password reset and email links)
     FRONTEND_URL: str = os.getenv("FRONTEND_URL", "https://www.clarionlabs.ai")
 
@@ -434,6 +445,14 @@ class Settings(BaseSettings):
     # messenger send endpoints reject, welcome-message task no-ops, and the
     # device outbound-queue returns empty (queued rows remain and resume on unpause).
     SMS_SENDING_PAUSED: bool = os.getenv("SMS_SENDING_PAUSED", "false").lower() == "true"
+
+    # Comma-separated list of facility_name values to exclude from the SMS inbox.
+    # Leads from these facilities will not appear in the messenger leads list and
+    # cannot be messaged. Case-insensitive matching.
+    # Example: SMS_EXCLUDED_FACILITIES=White Light,White Light Recovery
+    SMS_EXCLUDED_FACILITIES: list = [
+        f.strip().lower() for f in os.getenv("SMS_EXCLUDED_FACILITIES", "White Light").split(",") if f.strip()
+    ]
 
     # SSH Configuration for Mac mini fleet
     MAC_MINI_SSH_USER: str = os.getenv("MAC_MINI_SSH_USER", "bencastro")

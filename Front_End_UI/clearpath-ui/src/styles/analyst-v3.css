@@ -1,0 +1,1450 @@
+/* =============================================================================
+   Analyst V3 — Clarion design-system harmonized
+   -------------------------------------------------------------------------
+   The .cla-* classnames are kept (no JSX churn) but every rule below
+   composes the canonical Clarion tokens defined in clarion-tokens.css and
+   the dashboard-tuned overrides scoped to .mode-dark .mc-shell in
+   mission-control.css. The analyst surface mounts inside a wrapper that
+   carries the `mc-shell` class so all those tokens (--canvas, --surface,
+   --surface-2, --border-card, --shadow-elev, --mod-meta, --mod-gads, etc.)
+   resolve here.
+
+   Pattern lineage:
+     • Slab chrome     → mirrors `.syn-slab` (synth-report.css)
+     • Eyebrow + dot   → mirrors `.syn-slab .syn-eyebrow` dot+halo
+     • KPI tile        → mirrors `.syn-kpi` (no gradient icon tiles)
+     • Hero card       → mirrors `.pulse-hero` luminous-teal treatment
+     • Composer        → mirrors `.mc-asker`
+     • Sidebar tabs    → mirrors `.pulse-tab` underline-active state
+     • Status pills    → mirrors `.syn-pill-status`
+     • Source dots     → use `--mod-meta`, `--mod-gads`, etc.
+
+   Rose (`--accent-2`) is reserved for the Clarion brand mark and the
+   assistant avatar accent. Nowhere else.
+   ========================================================================= */
+
+/* --------------------------------------------------------------------------
+   1. Page chrome — root wrapper carries `mc-shell`, so we only need to
+   reset the box model here (the grid + halo + grain background comes
+   from .mc-shell in mission-control.css).
+   -------------------------------------------------------------------------- */
+.cla.cla-cp {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  color: var(--ink);
+}
+
+/* GlobalNav lives at the top; the 3-pane shell takes the remaining space. */
+.cla.cla-cp > .global-nav {
+  flex-shrink: 0;
+  position: relative;
+  z-index: 2; /* above grain + atmospheric halos */
+}
+
+/* The 3-pane shell uses CSS custom properties for column widths so the
+ * collapse modifier classes can shrink either rail to the mini-rail width
+ * without re-declaring the entire grid template. The center column always
+ * gets `1fr` of the remaining space — it never collapses. */
+.cla .cla-shell {
+  --side-w: 264px;
+  --canvas-w: 340px;
+  --rail-w: 44px;
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--side-w) 1fr var(--canvas-w);
+  flex: 1;
+  min-height: 0;
+  z-index: 1; /* sit above the .mc-shell::before grain layer */
+  transition: grid-template-columns 200ms ease;
+}
+.cla .cla-shell.sidebar-collapsed { --side-w: var(--rail-w); }
+.cla .cla-shell.canvas-collapsed  { --canvas-w: var(--rail-w); }
+@media (max-width: 1280px) {
+  .cla .cla-shell { --side-w: 240px; --canvas-w: 320px; }
+  .cla .cla-shell.sidebar-collapsed { --side-w: var(--rail-w); }
+  .cla .cla-shell.canvas-collapsed  { --canvas-w: var(--rail-w); }
+}
+@media (max-width: 1024px) {
+  /* On narrow viewports the canvas is hidden entirely (no rail);
+   * the sidebar still supports collapse. */
+  .cla .cla-shell {
+    --side-w: 220px;
+    grid-template-columns: var(--side-w) 1fr;
+  }
+  .cla .cla-shell.sidebar-collapsed { --side-w: var(--rail-w); }
+  .cla .cla-canvas { display: none; }
+}
+
+/* Mini-rail shared chrome — sidebar and canvas use the same icon-only
+ * vertical strip when collapsed. */
+.cla .cla-sidebar-collapsed,
+.cla .cla-canvas-collapsed {
+  background: var(--canvas-2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+.cla .cla-sidebar-collapsed { border-right: 1px solid var(--hairline-2); }
+.cla .cla-canvas-collapsed  { border-left:  1px solid var(--hairline-2); }
+.cla .cla-rail-toggle,
+.cla .cla-rail-action {
+  width: 36px; height: 36px;
+  border-radius: 9px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--ink-soft);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.cla .cla-rail-toggle:hover,
+.cla .cla-rail-action:hover {
+  background: var(--surface);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+.cla .cla-rail-toggle {
+  /* The expand-toggle is the most prominent rail action — gets a soft
+   * accent halo so the user can spot it from the chat column. */
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+
+/* --------------------------------------------------------------------------
+   2. Eyebrow + dot + section title rhythm
+   Used by SectionHeader.tsx everywhere a block has a heading row.
+   -------------------------------------------------------------------------- */
+.cla .cla-eyebrow {
+  position: relative;
+  padding-left: 14px;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+}
+.cla .cla-eyebrow::before {
+  content: '';
+  position: absolute;
+  left: 0; top: 50%;
+  transform: translateY(-50%);
+  width: 6px; height: 6px;
+  background: var(--accent);
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.cla .cla-block-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.cla .cla-block-head-l {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.cla .cla-block-head-r {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.cla .cla-block-title {
+  font-family: 'Inter', sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--ink);
+  margin: 0;
+  line-height: 1.2;
+}
+.cla .cla-block-sub {
+  font-family: 'Inter', sans-serif;
+  font-size: 11.5px;
+  color: var(--ink-mute);
+  margin: 0;
+  line-height: 1.4;
+}
+
+/* --------------------------------------------------------------------------
+   3. Slab chrome — matches `.syn-slab`
+   -------------------------------------------------------------------------- */
+.cla .cla-block {
+  background: var(--surface);
+  border: 1px solid var(--border-card);
+  border-radius: 12px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 14px;
+  transition: border-color 200ms ease;
+}
+.cla .cla-block:hover {
+  border-color: var(--hairline-2);
+}
+.cla .cla-block-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* --------------------------------------------------------------------------
+   4. Hero card (HeadlineBlockView) — matches `.pulse-hero`
+   -------------------------------------------------------------------------- */
+.cla .cla-headline {
+  border: 1px solid var(--border-elev);
+  border-radius: 24px;
+  background: var(--surface-2);
+  padding: 22px 28px;
+  box-shadow:
+    var(--shadow-elev),
+    inset 0 0 0 1px var(--accent-line),
+    inset 0 0 60px -20px var(--accent-soft);
+  overflow: hidden;
+  margin-top: 0;
+}
+.cla .cla-headline-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+.cla .cla-headline-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.cla .cla-headline-eyebrow::before {
+  content: '';
+  width: 28px;
+  height: 1px;
+  background: var(--accent-line);
+}
+.cla .cla-headline-eyebrow-meta {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  color: var(--ink-mute);
+  text-transform: none;
+}
+.cla .cla-headline-title {
+  font-family: 'Inter', sans-serif;
+  font-size: clamp(20px, 2vw, 28px);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: var(--ink);
+  margin: 0;
+}
+.cla .cla-headline-title .hl {
+  color: var(--accent);
+  font-weight: 700;
+}
+.cla .cla-headline-body {
+  font-size: 14px;
+  color: var(--ink-soft);
+  line-height: 1.55;
+  margin: 8px 0 0;
+}
+
+/* --------------------------------------------------------------------------
+   5. KPI tile — matches `.syn-kpi` (no gradient icon tiles)
+   -------------------------------------------------------------------------- */
+.cla .cla-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+  margin-top: 0;
+}
+.cla .cla-kpi {
+  background: var(--surface-2);
+  border: 1px solid var(--border-card);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  transition: border-color 150ms ease;
+}
+.cla .cla-kpi:hover {
+  border-color: var(--hairline-2);
+}
+.cla .cla-kpi-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.cla .cla-kpi-value {
+  font-family: 'Inter', sans-serif;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.018em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cla .cla-kpi-delta {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.cla .cla-delta-up   { color: var(--syn-green); }
+.cla .cla-delta-down { color: var(--syn-red); }
+.cla .cla-delta-flat { color: var(--ink-mute); }
+
+/* --------------------------------------------------------------------------
+   6. Tables — flat report table style, mirrors `.syn-table`
+   -------------------------------------------------------------------------- */
+.cla .cla-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+}
+.cla .cla-table thead th {
+  text-align: left;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  padding: 8px 10px 8px 0;
+  border-bottom: 1px solid var(--hairline);
+  white-space: nowrap;
+  background: transparent;
+}
+.cla .cla-table thead th.num,
+.cla .cla-table thead th[align='right'] {
+  text-align: right;
+}
+.cla .cla-table thead th.center { text-align: center; }
+.cla .cla-table tbody td {
+  padding: 10px 10px 10px 0;
+  border-bottom: 1px solid var(--hairline);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cla .cla-table tbody td:first-child {
+  padding-left: 0;
+  color: var(--ink);
+  font-weight: 500;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cla .cla-table tbody tr:last-child td { border-bottom: 0; }
+.cla .cla-table tbody tr:hover td {
+  background: rgba(255, 255, 255, 0.02);
+}
+.cla .cla-table td.num,
+.cla .cla-table td[align='right'] {
+  text-align: right;
+}
+.cla .cla-table td.center { text-align: center; }
+
+/* --------------------------------------------------------------------------
+   7. Recommendations
+   -------------------------------------------------------------------------- */
+.cla .cla-rec-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cla .cla-rec {
+  padding: 12px 14px 12px 16px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-card);
+  border-left: 3px solid var(--ink-mute);
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.cla .cla-rec-high { border-left-color: var(--syn-red); }
+.cla .cla-rec-med  { border-left-color: var(--syn-amber); }
+.cla .cla-rec-low  { border-left-color: var(--syn-green); }
+
+.cla .cla-rec-sev {
+  width: 26px; height: 26px; border-radius: 50%;
+  display: grid; place-items: center;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px; font-weight: 700;
+  flex-shrink: 0;
+  margin-top: 1px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ink-mute);
+}
+.cla .cla-rec-high .cla-rec-sev { color: var(--syn-red);   background: var(--syn-red-soft); }
+.cla .cla-rec-med  .cla-rec-sev { color: var(--syn-amber); background: var(--syn-amber-soft); }
+.cla .cla-rec-low  .cla-rec-sev { color: var(--syn-green); background: var(--syn-green-soft); }
+.cla .cla-rec-body { flex: 1; min-width: 0; }
+.cla .cla-rec-title {
+  font-family: 'Inter', sans-serif;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.cla .cla-rec-text {
+  font-family: 'Inter', sans-serif;
+  font-size: 13px;
+  color: var(--ink-soft);
+  margin-top: 3px;
+  line-height: 1.5;
+}
+.cla .cla-rec-meta {
+  margin-top: 8px;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.cla .cla-rec-meta-chip {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ink-mute);
+  border: 1px solid var(--border-card);
+}
+
+/* --------------------------------------------------------------------------
+   8. Status pills — mirrors `.syn-pill-status`
+   -------------------------------------------------------------------------- */
+.cla .cla-pill-status {
+  display: inline-flex;
+  align-items: center;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  padding: 3px 7px;
+  border-radius: 4px;
+  border: 1px solid;
+  white-space: nowrap;
+}
+.cla .cla-pill-status[data-tone="good"] {
+  background: var(--syn-green-soft);
+  color: var(--syn-green);
+  border-color: var(--syn-green-line);
+}
+.cla .cla-pill-status[data-tone="warn"] {
+  background: var(--syn-amber-soft);
+  color: var(--syn-amber);
+  border-color: var(--syn-amber-line);
+}
+.cla .cla-pill-status[data-tone="bad"] {
+  background: var(--syn-red-soft);
+  color: var(--syn-red);
+  border-color: var(--syn-red-line);
+}
+.cla .cla-pill-status[data-tone="info"] {
+  background: var(--syn-blue-soft);
+  color: var(--syn-blue);
+  border-color: var(--syn-blue-line);
+}
+.cla .cla-pill-status[data-tone="mute"] {
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ink-mute);
+  border-color: var(--border-card);
+}
+
+/* --------------------------------------------------------------------------
+   9. Inline stub (pinned-artifact reference inside a thread)
+   -------------------------------------------------------------------------- */
+.cla .cla-inline-stub {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-card);
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  cursor: pointer;
+  transition: border-color 150ms ease;
+  position: relative;
+  overflow: hidden;
+}
+.cla .cla-inline-stub::before {
+  content: '';
+  position: absolute;
+  top: 0; bottom: 0; left: 0;
+  width: 3px;
+  background: var(--accent);
+  opacity: 0.55;
+}
+.cla .cla-inline-stub:hover {
+  border-color: var(--accent-line);
+}
+.cla .cla-inline-stub-icon {
+  width: 28px; height: 28px;
+  border-radius: 7px;
+  display: grid; place-items: center;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.cla .cla-inline-stub-body { flex: 1; min-width: 0; }
+.cla .cla-inline-stub-title {
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.cla .cla-inline-stub-sub {
+  font-family: 'Inter', sans-serif;
+  font-size: 11px;
+  color: var(--ink-mute);
+  margin-top: 2px;
+}
+.cla .cla-inline-stub-go {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+/* --------------------------------------------------------------------------
+   10. Left sidebar
+   The sidebar uses an OPAQUE darker fill (--canvas-2) so the page-level
+   grid texture stops at the panel edge. This is what gives the three
+   panes their distinct visual identity — without it, the grid bleeds
+   through everything and the layout reads as a single flat field.
+   -------------------------------------------------------------------------- */
+.cla .cla-sidebar {
+  background: var(--canvas-2);
+  border-right: 1px solid var(--hairline-2);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+}
+.cla .cla-sb-head {
+  padding: 14px 14px 12px;
+  border-bottom: 1px solid var(--hairline-2);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* "Threads" mono-cap label that lives in the sidebar header now that the
+ * brand lockup moved to the chat header. Same chip treatment used by the
+ * other small cap labels in the system. */
+.cla .cla-brand-sub {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--hairline);
+  flex-shrink: 0;
+}
+
+/* Gradient "Clarion" wordmark used by .cla-chat-brand in the chat header.
+ * Teal → rose → teal linear gradient that shimmers on a 7s loop. The
+ * actual rotating LensMark animation lives inside the SVG component. */
+.cla .cla-brand-wordmark {
+  font-family: 'Inter', sans-serif;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  background: linear-gradient(
+    90deg,
+    var(--accent) 0%,
+    var(--accent-2) 50%,
+    var(--accent) 100%
+  );
+  background-size: 200% 100%;
+  background-position: 0% 50%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  animation: cla-brand-shimmer 7s ease-in-out infinite;
+}
+@keyframes cla-brand-shimmer {
+  0%   { background-position: 0% 50%; }
+  50%  { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cla .cla-brand-wordmark { animation: none; background-position: 0% 50%; }
+}
+
+/* Legacy "C" orb fallback retained for any caller that hasn't switched
+ * to the LensMark + wordmark lockup yet. */
+.cla .cla-brand-mark {
+  width: 30px; height: 30px;
+  border-radius: 8px;
+  background: var(--accent-2);
+  color: var(--accent-2-ink);
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 15px;
+  flex-shrink: 0;
+  box-shadow: 0 0 12px var(--accent-2-soft);
+}
+.cla .cla-brand-name {
+  font-family: 'Inter', sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.cla .cla-newbtn {
+  margin: 12px 14px 0;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  transition: filter 150ms ease;
+}
+.cla .cla-newbtn:hover { filter: brightness(1.1); }
+.cla .cla-newbtn kbd {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--ink-mute);
+  background: rgba(255, 255, 255, 0.04);
+  padding: 3px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--hairline);
+}
+.cla .cla-sb-search {
+  margin: 10px 14px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--canvas-2);
+  border: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  transition: border-color 150ms ease;
+}
+.cla .cla-sb-search:focus-within { border-color: var(--accent-line); }
+.cla .cla-sb-search input {
+  background: none;
+  border: none;
+  outline: none;
+  color: var(--ink);
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  flex: 1;
+  min-width: 0;
+}
+.cla .cla-sb-search input::placeholder { color: var(--ink-mute); }
+
+.cla .cla-proj-tree {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 10px 14px;
+}
+.cla .cla-sb-label {
+  padding: 12px 6px 6px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.cla .cla-sb-label-count {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: var(--ink-mute);
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.cla .cla-proj-group { margin-bottom: 4px; }
+.cla .cla-proj-row {
+  position: relative;
+  padding: 7px 9px;
+  color: var(--ink-mute);
+  font-family: 'Inter', sans-serif;
+  font-size: 13px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: color 150ms ease;
+  border-radius: 7px;
+}
+.cla .cla-proj-row:hover { color: var(--ink-soft); }
+.cla .cla-proj-row.active {
+  color: var(--ink);
+  font-weight: 600;
+}
+.cla .cla-proj-row.active::after {
+  content: '';
+  position: absolute;
+  left: 9px; right: 9px; bottom: -1px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 2px;
+}
+.cla .cla-proj-count {
+  margin-left: auto;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--ink-mute);
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.cla .cla-proj-row.active .cla-proj-count {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.cla .cla-proj-thread {
+  position: relative;
+  padding: 6px 9px 6px 26px;
+  color: var(--ink-mute);
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  margin-left: 14px;
+  transition: color 150ms ease;
+  border-radius: 6px;
+}
+.cla .cla-proj-thread:hover { color: var(--ink-soft); }
+.cla .cla-proj-thread.active {
+  color: var(--ink);
+  font-weight: 600;
+}
+.cla .cla-proj-thread.active::after {
+  content: '';
+  position: absolute;
+  left: 26px; right: 9px; bottom: -1px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 2px;
+}
+.cla .cla-proj-thread .cla-dot {
+  width: 4px; height: 4px;
+  border-radius: 50%;
+  background: var(--ink-mute);
+  flex-shrink: 0;
+}
+.cla .cla-proj-thread.active .cla-dot {
+  background: var(--accent);
+}
+.cla .cla-sb-foot {
+  padding: 10px 14px;
+  border-top: 1px solid var(--hairline);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+/* --------------------------------------------------------------------------
+   11. Center chat column — header, stream, action buttons
+   The chat pane is the only one that lets the page grid show through.
+   Its header gets its own subtle wash to anchor the project breadcrumb.
+   -------------------------------------------------------------------------- */
+.cla .cla-chat {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.cla .cla-chat-head {
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--hairline-2);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: linear-gradient(180deg, var(--canvas-2) 0%, transparent 100%);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+.cla .cla-chat-hdleft {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.cla .cla-chat-hdright { display: flex; gap: 6px; align-items: center; }
+
+/* Brand lockup that lives in the chat header now (moved out of the left
+ * sidebar so it stays visible regardless of the rail collapse state).
+ * Animated rotating LensMark + the gradient "Clarion" wordmark. */
+.cla .cla-chat-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  flex-shrink: 0;
+}
+.cla .cla-chat-brand svg {
+  filter: drop-shadow(0 0 6px var(--accent-soft));
+}
+.cla .cla-chat-brand-sep {
+  width: 1px;
+  height: 22px;
+  background: var(--hairline-2);
+  flex-shrink: 0;
+}
+.cla .cla-chat-crumb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: 'Inter', sans-serif;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cla .cla-chat-crumb-eyebrow {
+  position: relative;
+  padding-left: 14px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  margin-right: 6px;
+}
+.cla .cla-chat-crumb-eyebrow::before {
+  content: '';
+  position: absolute;
+  left: 0; top: 50%;
+  transform: translateY(-50%);
+  width: 6px; height: 6px;
+  background: var(--accent);
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.cla .cla-chat-crumb b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.cla .cla-chat-crumb-sep {
+  color: var(--ink-mute);
+  font-size: 12px;
+  margin: 0 2px;
+}
+
+.cla .cla-actbtn {
+  padding: 5px 10px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--hairline);
+  color: var(--ink-soft);
+  font-family: 'Inter', sans-serif;
+  font-size: 11.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: border-color 150ms ease, color 150ms ease;
+}
+.cla .cla-actbtn:hover {
+  border-color: var(--accent-line);
+  color: var(--ink);
+}
+.cla .cla-actbtn-primary {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+.cla .cla-iconbtn {
+  width: 28px; height: 28px;
+  border-radius: 7px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--ink-mute);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: border-color 150ms ease, color 150ms ease, background 150ms ease;
+}
+.cla .cla-iconbtn:hover {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: var(--hairline);
+  color: var(--ink);
+}
+.cla .cla-iconbtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.cla .cla-chat-stream {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 24px 8px;
+}
+.cla .cla-chat-empty {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: 40px 24px;
+}
+.cla .cla-chat-empty-inner {
+  max-width: 480px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+.cla .cla-chat-empty h3 {
+  font-family: 'Inter', sans-serif;
+  font-size: 28px;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+.cla .cla-chat-empty p {
+  margin: 0;
+  font-family: 'Inter', sans-serif;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+}
+
+/* --------------------------------------------------------------------------
+   12. Message bubbles
+   -------------------------------------------------------------------------- */
+.cla .cla-msg {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.cla .cla-av {
+  width: 30px; height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-family: 'Inter', sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--hairline);
+  color: var(--ink-soft);
+  position: relative;
+}
+.cla .cla-av-clarion {
+  background: var(--surface-2);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+/* Rose pulse-dot accent on the Clarion avatar — the canonical place for rose. */
+.cla .cla-av-clarion::after {
+  content: '';
+  position: absolute;
+  top: -2px; right: -2px;
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  background: var(--accent-2);
+  border: 2px solid var(--canvas);
+  box-shadow: 0 0 8px var(--accent-2-soft);
+}
+.cla .cla-msg-body {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-card);
+  font-family: 'Inter', sans-serif;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--ink);
+}
+.cla .cla-msg-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-family: 'Inter', sans-serif;
+  font-size: 12px;
+  color: var(--ink-mute);
+}
+.cla .cla-msg-head b { color: var(--ink); font-weight: 600; }
+.cla .cla-msg-time {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  color: var(--ink-mute);
+  letter-spacing: 0.04em;
+}
+.cla .cla-msg-user .cla-msg-body {
+  background: var(--surface-2);
+  border-color: var(--hairline);
+}
+.cla .cla-msg-prose > * + * { margin-top: 10px; }
+.cla .cla-msg-prose p { margin: 0; }
+.cla .cla-msg-prose ul,
+.cla .cla-msg-prose ol {
+  padding-left: 20px;
+  margin: 0;
+}
+.cla .cla-msg-prose li { margin: 4px 0; }
+.cla .cla-msg-prose code {
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12.5px;
+  color: var(--accent);
+}
+.cla .cla-msg-prose strong { color: var(--ink); font-weight: 600; }
+.cla .cla-msg-prose a {
+  color: var(--accent);
+  text-decoration: none;
+}
+.cla .cla-msg-prose a:hover { text-decoration: underline; }
+
+/* --------------------------------------------------------------------------
+   13. Tool-call indicator above streaming assistant messages
+   -------------------------------------------------------------------------- */
+.cla .cla-tools-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-card);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--ink-soft);
+  margin-bottom: 10px;
+}
+.cla .cla-tools-strip .spin {
+  width: 10px; height: 10px;
+  border: 1.5px solid var(--accent-line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: cla-spin 0.9s linear infinite;
+}
+@keyframes cla-spin { to { transform: rotate(360deg); } }
+
+/* --------------------------------------------------------------------------
+   14. Composer — mirrors `.mc-asker`
+   -------------------------------------------------------------------------- */
+.cla .cla-composer-wrap {
+  padding: 14px 24px 20px;
+  border-top: 1px solid var(--hairline-2);
+  background: linear-gradient(0deg, var(--canvas-2) 0%, transparent 100%);
+}
+.cla .cla-composer-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.cla .cla-chip {
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border-card);
+  color: var(--ink-soft);
+  font-family: 'Inter', sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 150ms ease, color 150ms ease, background 150ms ease;
+}
+.cla .cla-chip:hover {
+  border-color: var(--accent-line);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.cla .cla-composer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px 10px 18px;
+  border-radius: 14px;
+  background: var(--canvas-2);
+  border: 1px solid var(--hairline);
+  transition: border-color 150ms ease;
+}
+.cla .cla-composer:focus-within {
+  border-color: var(--accent-line);
+}
+.cla .cla-composer-input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  color: var(--ink);
+  font: 400 14px/1.4 'Inter', sans-serif;
+  resize: none;
+  max-height: 140px;
+  padding: 6px 0;
+}
+.cla .cla-composer-input::placeholder { color: var(--ink-mute); }
+.cla .cla-composer-send {
+  width: 36px; height: 36px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  border: none;
+  flex-shrink: 0;
+  transition: filter 150ms ease;
+}
+.cla .cla-composer-send:hover:not(:disabled) { filter: brightness(1.08); }
+.cla .cla-composer-send:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.cla .cla-composer-stop {
+  width: 36px; height: 36px;
+  border-radius: 9px;
+  background: var(--crit-soft);
+  border: 1px solid var(--crit-line);
+  color: var(--crit);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+/* --------------------------------------------------------------------------
+   15. Right canvas (Knowledge)
+   Same opaque-fill treatment as the left sidebar — gives the page its
+   three-band structure and stops the grid from leaking through.
+   -------------------------------------------------------------------------- */
+.cla .cla-canvas {
+  background: var(--canvas-2);
+  border-left: 1px solid var(--hairline-2);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+}
+.cla .cla-knowledge-head {
+  padding: 16px 16px 14px;
+  border-bottom: 1px solid var(--hairline-2);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.cla .cla-knowledge-head h3 {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-family: 'Inter', sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0;
+}
+.cla .cla-knowledge-head small {
+  font-family: 'Inter', sans-serif;
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--ink-mute);
+}
+.cla .cla-canvas-title-icon {
+  width: 24px; height: 24px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+}
+.cla .cla-canvas-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 14px 20px;
+}
+.cla .cla-know-section { margin-top: 18px; }
+.cla .cla-know-section:first-child { margin-top: 4px; }
+.cla .cla-know-section-label {
+  position: relative;
+  padding: 0 0 8px 14px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin-bottom: 6px;
+}
+.cla .cla-know-section-label::before {
+  content: '';
+  position: absolute;
+  left: 0; top: calc(50% - 4px);
+  transform: translateY(-50%);
+  width: 6px; height: 6px;
+  background: var(--accent);
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.cla .cla-know-section-count {
+  margin-left: auto;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--ink-mute);
+  text-transform: uppercase;
+}
+.cla .cla-know-context {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-card);
+  position: relative;
+}
+.cla .cla-know-context::before {
+  content: '';
+  position: absolute;
+  top: 12px; bottom: 12px; left: 0;
+  width: 2px;
+  background: var(--accent);
+  border-radius: 2px;
+  opacity: 0.7;
+}
+.cla .cla-know-context p {
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  line-height: 1.55;
+  margin: 0;
+}
+.cla .cla-know-context textarea {
+  width: 100%;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--ink);
+  font: 400 12.5px/1.55 'Inter', sans-serif;
+  resize: vertical;
+  min-height: 80px;
+}
+.cla .cla-know-context-edit {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.cla .cla-know-asset {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-card);
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  cursor: pointer;
+  margin-bottom: 6px;
+  transition: border-color 150ms ease;
+}
+.cla .cla-know-asset:hover { border-color: var(--accent-line); }
+.cla .cla-know-asset-ic {
+  width: 28px; height: 28px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  background: var(--surface-2);
+  border: 1px solid var(--border-card);
+  color: var(--ink-soft);
+  flex-shrink: 0;
+}
+.cla .cla-know-asset-body { flex: 1; min-width: 0; }
+.cla .cla-know-asset-body h5 {
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0;
+}
+.cla .cla-know-asset-body p {
+  font-family: 'Inter', sans-serif;
+  font-size: 11px;
+  color: var(--ink-mute);
+  margin: 2px 0 0;
+}
+.cla .cla-know-asset-meta {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-card);
+}
+.cla .cla-know-asset-unpin {
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+.cla .cla-know-asset:hover .cla-know-asset-unpin { opacity: 1; }
+
+.cla .cla-know-src {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-card);
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.cla .cla-know-src-logo {
+  width: 26px; height: 26px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  flex-shrink: 0;
+  color: #ffffff;
+}
+/* Module-identity colors — match .pulse-source-pill mapping. */
+.cla .cla-know-src-logo.g { background: var(--mod-gads); color: #1a1200; }
+.cla .cla-know-src-logo.m { background: var(--mod-meta); }
+.cla .cla-know-src-logo.s { background: var(--syn-purple); }
+.cla .cla-know-src-logo.a { background: var(--syn-blue); }
+.cla .cla-know-src-logo.c { background: var(--accent); color: var(--accent-ink); }
+
+.cla .cla-know-src-body {
+  flex: 1;
+  min-width: 0;
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.cla .cla-know-src-body small {
+  display: block;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: var(--ink-mute);
+  margin-top: 1px;
+  text-transform: none;
+}
+.cla .cla-know-src-status {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--syn-green);
+}
+
+/* --------------------------------------------------------------------------
+   16. Pin button — appears in block-head right slot
+   -------------------------------------------------------------------------- */
+.cla .cla-block-head .cla-iconbtn.cla-pin-btn[data-pinned="true"] {
+  color: var(--accent);
+}
+
+/* --------------------------------------------------------------------------
+   17. Chart container
+   -------------------------------------------------------------------------- */
+.cla .cla-chart-wrap {
+  width: 100%;
+  height: 220px;
+  padding: 8px 4px 0;
+}
