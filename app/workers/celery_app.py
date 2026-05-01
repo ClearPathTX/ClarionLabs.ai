@@ -136,6 +136,8 @@ celery_config['task_routes'] = {
     'app.workers.fireflies_tasks.*':                {'queue': 'batch'},
     'app.workers.synth_takeaway_tasks.*':           {'queue': 'batch'},
     'app.workers.org_data_backfill_tasks.*':        {'queue': 'batch'},
+    # --- cpts: cross-codebase tasks dispatched here, consumed by CPTS-side workers ---
+    'saas.salesforce_initial_setup':                {'queue': 'cpts'},
     # Everything else (activity batch, metrics, health checks, meta leads
     # sync, ben eligibility, notifications, etc.) stays on the default queue.
 }
