@@ -1,5 +1,6 @@
 import React from 'react';
 import { FONT, useAuthPalette } from '../../lib/clarion-tokens';
+import { validatePassword } from '../../lib/passwordValidation';
 
 /* ============================================================
  * ClarionLabs Auth · Form Primitives
@@ -194,15 +195,18 @@ export interface PasswordRulesProps {
   accent?: string;
 }
 
-/* Live password rules — checkmarks fill as each rule is met. */
+/* Live password rules — checkmarks fill as each rule is met. Rules
+ * come from lib/passwordValidation so the widget can't drift away
+ * from the validator the form actually submits against (which itself
+ * mirrors the backend password_validation.py). */
 export function PasswordRules({ value = '', accent: accentProp }: PasswordRulesProps) {
   const { COLOR, ROLE } = useAuthPalette();
   const accent = accentProp ?? ROLE.primaryCta;
-  const rules = [
-    { id: 'len', label: '12+ characters', pass: value.length >= 12 },
-    { id: 'sym', label: 'One symbol',     pass: /[^A-Za-z0-9]/.test(value) },
-    { id: 'num', label: 'One number',     pass: /[0-9]/.test(value) },
-  ];
+  const rules = validatePassword(value).checks.map((c, i) => ({
+    id: String(i),
+    label: c.label,
+    pass: c.met,
+  }));
   const inkOnAccent = accent === COLOR.rose ? COLOR.inkOnRose : COLOR.inkOnTeal;
   return (
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, marginTop: 2 }}>

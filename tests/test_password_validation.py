@@ -11,6 +11,8 @@ from app.core.password_validation import validate_password_complexity
 
 @pytest.mark.parametrize("pwd", [
     "Abcdef1!",          # exactly 8 chars, meets all rules
+    "abcdef1!",          # lowercase only — uppercase no longer required
+    "ABCDEF1!",          # uppercase only — lowercase no longer required
     "StrongP@ss1",       # typical strong password
     "My$ecure99",        # mixed complexity
     "A1!aaaaaaa",        # min complexity spread
@@ -23,16 +25,6 @@ def test_valid_passwords_accepted(pwd: str):
 # ---------------------------------------------------------------------------
 # Missing character classes
 # ---------------------------------------------------------------------------
-
-def test_rejects_no_uppercase():
-    with pytest.raises(ValueError, match="uppercase"):
-        validate_password_complexity("abcdef1!")
-
-
-def test_rejects_no_lowercase():
-    with pytest.raises(ValueError, match="lowercase"):
-        validate_password_complexity("ABCDEF1!")
-
 
 def test_rejects_no_digit():
     with pytest.raises(ValueError, match="number"):
