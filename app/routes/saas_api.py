@@ -2280,11 +2280,16 @@ async def salesforce_callback(
     # backfill jobs. Without this, no SF sync can run.
     try:
         from app.workers.celery_app import celery_app
+        # Explicit queue='cpts' bypasses task_routes resolution — defends against
+        # stale config / instance-mismatch issues where task_routes silently
+        # resolves to the default queue and the message gets consumed by the
+        # wrong worker pool. The task is consumed by CPTS-side workers.
         celery_app.send_task(
             "saas.salesforce_initial_setup",
             args=[str(org_id)],
+            queue="cpts",
         )
-        logger.info(f"Dispatched saas.salesforce_initial_setup for org {org_id}")
+        logger.info(f"Dispatched saas.salesforce_initial_setup for org {org_id} → queue=cpts")
     except Exception as e:
         logger.error(f"Failed to dispatch Salesforce initial setup for org {org_id}: {e}")
 
