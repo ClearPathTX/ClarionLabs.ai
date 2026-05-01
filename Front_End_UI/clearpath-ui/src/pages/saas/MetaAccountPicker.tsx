@@ -45,27 +45,6 @@ const ID_TEXT: React.CSSProperties = {
   color: 'var(--ink-mute)',
 }
 
-// ============================================================
-// Preview-mode mock data (?preview=1). Used by /dev/preview/*
-// to inspect the redesign without running through OAuth.
-// ============================================================
-const MOCK_META_BUSINESSES: MetaBusiness[] = [
-  { id: 'biz_4815162342', name: 'ClearPath Behavioral Health', accounts_count: 3 },
-  { id: 'biz_7188491234', name: 'Flagler Group Holdings', accounts_count: 2 },
-]
-const MOCK_META_ACCOUNTS: MetaAdAccount[] = [
-  // ClearPath Behavioral Health
-  { id: 'act_330114003456789', name: 'ClearPath · Brand Search', business_id: 'biz_4815162342', business_name: 'ClearPath Behavioral Health', currency: 'USD', status: 'active', is_selected: true },
-  { id: 'act_330114007654321', name: 'ClearPath · Lead Gen', business_id: 'biz_4815162342', business_name: 'ClearPath Behavioral Health', currency: 'USD', status: 'active', is_selected: true },
-  { id: 'act_330114009876543', name: 'ClearPath · Awareness Q4', business_id: 'biz_4815162342', business_name: 'ClearPath Behavioral Health', currency: 'USD', status: 'inactive', is_selected: false },
-  // Flagler Group Holdings
-  { id: 'act_550229001234567', name: 'Flagler · Detox Acquisition', business_id: 'biz_7188491234', business_name: 'Flagler Group Holdings', currency: 'USD', status: 'active', is_selected: false },
-  { id: 'act_550229003456789', name: 'Flagler · Outpatient Programs', business_id: 'biz_7188491234', business_name: 'Flagler Group Holdings', currency: 'USD', status: 'active', is_selected: false },
-  // Standalone (no Business Manager)
-  { id: 'act_660330005678901', name: 'Personal Test Account', business_id: null, currency: 'USD', status: 'active', is_selected: false },
-  { id: 'act_660330007890123', name: 'Legacy Campaign Sandbox', business_id: null, currency: 'USD', status: 'inactive', is_selected: false },
-]
-
 export const MetaAccountPicker = () => {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -87,16 +66,6 @@ export const MetaAccountPicker = () => {
   }, [])
 
   const loadAccounts = async () => {
-    // ?preview=1 — render with mock data (no auth, no network). Used by
-    // the dev preview routes so the redesign can be inspected without
-    // running through OAuth.
-    if (searchParams.get('preview') === '1') {
-      setAccounts(MOCK_META_ACCOUNTS)
-      setBusinesses(MOCK_META_BUSINESSES)
-      setSelectedIds(new Set(['act_330114003456789', 'act_330114007654321']))
-      setLoading(false)
-      return
-    }
     try {
       setError(null)
       const data = await saasApi.getMetaAdAccounts(connectionId)

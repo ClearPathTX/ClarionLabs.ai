@@ -25,22 +25,6 @@ interface MetaPage {
   leads_count: number
 }
 
-// ============================================================
-// Preview-mode mock data (?preview=1). Used by /dev/preview/*
-// to inspect the redesign without running through OAuth.
-// ============================================================
-const MOCK_META_PAGES: MetaPage[] = [
-  // Already-subscribed pages (top section)
-  { id: 'pg_1234567890', name: 'ClearPath Behavioral Health', has_leadgen_forms: true, is_selected: false, is_subscribed: true, leads_count: 287 },
-  { id: 'pg_2345678901', name: 'Flagler Detox Center',         has_leadgen_forms: true, is_selected: false, is_subscribed: true, leads_count: 142 },
-  // Available pages (bottom section)
-  { id: 'pg_4815162342', name: 'ClearPath · Outpatient Programs', has_leadgen_forms: true,  is_selected: false, is_subscribed: false, leads_count: 0 },
-  { id: 'pg_7188491234', name: 'ClearPath · Telehealth',          has_leadgen_forms: true,  is_selected: false, is_subscribed: false, leads_count: 0 },
-  { id: 'pg_5503291234', name: 'Flagler · Aftercare Resources',   has_leadgen_forms: true,  is_selected: false, is_subscribed: false, leads_count: 0 },
-  { id: 'pg_6603305678', name: 'ClearPath · Family Resources',    has_leadgen_forms: false, is_selected: false, is_subscribed: false, leads_count: 0 },
-  { id: 'pg_9921007890', name: 'Legacy Brand Page',               has_leadgen_forms: false, is_selected: false, is_subscribed: false, leads_count: 0 },
-]
-
 /* ============================================================
  * Local visual primitives — Clarion design-system tokens.
  * Kept inline (not exported) so this page remains a single-file
@@ -187,15 +171,6 @@ export const MetaPagePicker = () => {
   }, [])
 
   const loadPages = async () => {
-    // ?preview=1 — render with mock data (no auth, no network). Used by
-    // the dev preview routes so the redesign can be inspected without
-    // running through OAuth.
-    if (searchParams.get('preview') === '1') {
-      setPages(MOCK_META_PAGES)
-      setSelectedIds(new Set(['pg_4815162342']))
-      setLoading(false)
-      return
-    }
     try {
       setError(null)
       const data = await saasApi.getMetaPages(connectionId)
