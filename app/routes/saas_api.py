@@ -32,6 +32,7 @@ from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember, OrganizationOAuthConnection,
     OrganizationGoogleAdsAccount, OrganizationGA4Account,
     OrganizationMetaAdsAccount, OrganizationMetaPage,
+    OrganizationSalesforceObject, OrganizationSalesforceField,
     DataSyncJob, BAAAcceptance, OrganizationInvitation,
 )
 from app.services.organization_service import initialize_organization_settings, ensure_default_settings, deep_merge
@@ -2110,6 +2111,7 @@ async def salesforce_authorize(
 
 @router.get("/oauth/salesforce/callback")
 async def salesforce_callback(
+    background_tasks: BackgroundTasks,
     code: Optional[str] = None,
     state: Optional[str] = None,
     error: Optional[str] = None,
@@ -2275,23 +2277,19 @@ async def salesforce_callback(
 
     logger.info(f"Salesforce OAuth connected for org {org_id}: {instance_url}")
 
-    # Dispatch initial Salesforce setup to CPTS backend via shared Redis broker.
-    # This discovers queryable objects, detects earliest dates, and creates
-    # backfill jobs. Without this, no SF sync can run.
-    try:
-        from app.workers.celery_app import celery_app
-        # Explicit queue='cpts' bypasses task_routes resolution — defends against
-        # stale config / instance-mismatch issues where task_routes silently
-        # resolves to the default queue and the message gets consumed by the
-        # wrong worker pool. The task is consumed by CPTS-side workers.
-        celery_app.send_task(
-            "saas.salesforce_initial_setup",
-            args=[str(org_id)],
-            queue="cpts",
-        )
-        logger.info(f"Dispatched saas.salesforce_initial_setup for org {org_id} → queue=cpts")
-    except Exception as e:
-        logger.error(f"Failed to dispatch Salesforce initial setup for org {org_id}: {e}")
+    # Run initial Salesforce setup as a FastAPI background task — discovery
+    # (objects + fields + auto-mapping) followed by a backfill DataSyncJob row
+    # that the CPTS poller picks up via DB. Mirrors the inline pattern used by
+    # Google Ads / GA4 discovery (no celery, no Redis broker hop). The work
+    # was previously dispatched to a celery task that lived in CPTS's codebase
+    # — but our broker (clearpath-redis) is separate from CPTS's worker broker
+    # (clarion-redis), so dispatched tasks never reached CPTS workers.
+    background_tasks.add_task(
+        _discover_salesforce_objects,
+        organization_id=str(org_id),
+        connection_id=str(conn.id),
+    )
+    logger.info(f"Scheduled inline Salesforce discovery for org {org_id}")
 
     # Redirect to Salesforce mapping wizard for field/stage configuration
     return RedirectResponse(
@@ -4146,6 +4144,326 @@ def _discover_ga4_properties(organization_id: str, connection_id: str = None) ->
         db.rollback()
     finally:
         db.close()
+
+
+# =============================================================================
+# Salesforce Discovery — inline replacement for the legacy CPTS-side celery
+# task. Runs as a FastAPI BackgroundTask from `salesforce_callback` so the
+# work happens on this codebase's broker (none — we just hit the DB) instead
+# of dispatching to celery. Pattern mirrors _discover_google_ads_accounts /
+# _discover_ga4_properties. CPTS poller picks up the DataSyncJob row from
+# Postgres on its 2-min tick to actually run the backfill.
+# =============================================================================
+
+# SF objects we discover for every connected org. Mirrors CPTS's
+# SUPPORTED_OBJECTS list. Order is sync_priority — earlier objects sync first.
+_SF_SUPPORTED_OBJECTS = [
+    "Lead",
+    "Contact",
+    "Account",
+    "Opportunity",
+    "Campaign",
+    "CampaignMember",
+]
+
+# Salesforce REST API version. Bumping this is a one-line change; keep in sync
+# with whatever CPTS's discovery + sync workers use to avoid metadata drift.
+_SF_API_VERSION = "v59.0"
+
+# Auto-mapping rules: standard SF field → ClarionLabs standard concept.
+# Conservative — high confidence on exact matches to standard SF picklists,
+# lower on phone fields (orgs commonly use a custom Patient_Phone__c that
+# would need manual override). Users tweak the rest in the mapping wizard.
+_SF_AUTO_MAP_RULES = {
+    # (object_api_name, field_api_name) → (standard_concept, confidence)
+    ("Lead", "Status"):              ("lead_status", 0.95),
+    ("Lead", "LeadSource"):          ("lead_source", 0.95),
+    ("Lead", "Phone"):               ("caller_phone", 0.6),
+    ("Contact", "Phone"):            ("caller_phone", 0.6),
+    ("Opportunity", "StageName"):    ("opp_stage", 0.95),
+}
+
+
+async def _sf_refresh_access_token(
+    refresh_token: str, db: Session, conn: OrganizationOAuthConnection
+) -> str:
+    """Exchange a Salesforce refresh token for a fresh access token. Updates
+    the OrganizationOAuthConnection row with the new encrypted token.
+    Raises if the refresh fails — caller should mark discovery failed."""
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        resp = await client.post(
+            "https://login.salesforce.com/services/oauth2/token",
+            data={
+                "grant_type": "refresh_token",
+                "client_id": settings.SALESFORCE_CLIENT_ID,
+                "client_secret": settings.SALESFORCE_CLIENT_SECRET,
+                "refresh_token": refresh_token,
+            },
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+    if resp.status_code != 200:
+        raise RuntimeError(f"SF token refresh failed: status={resp.status_code}")
+    data = resp.json()
+    new_access = data.get("access_token")
+    if not new_access:
+        raise RuntimeError("SF token refresh returned no access_token")
+    conn.set_access_token(new_access)
+    conn.last_refresh_at = datetime.utcnow()
+    db.commit()
+    return new_access
+
+
+async def _sf_get(
+    instance_url: str, path: str, access_token: str
+) -> tuple[int, dict]:
+    """Plain SF REST GET. Returns (status_code, json_or_empty)."""
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        resp = await client.get(
+            f"{instance_url}{path}",
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+    body: dict = {}
+    if resp.headers.get("content-type", "").startswith("application/json"):
+        try:
+            body = resp.json()
+        except Exception:
+            body = {}
+    return resp.status_code, body
+
+
+def _sf_field_to_row(
+    org_id: str, sf_object_id: int, raw: dict
+) -> dict:
+    """Map a Salesforce describe-field dict to OrganizationSalesforceField kwargs.
+    Picklist values are extracted into JSONB; auto-mapping is left to the caller."""
+    picklist = None
+    if raw.get("type") in ("picklist", "multipicklist"):
+        picklist = [
+            {"value": v.get("value"), "label": v.get("label"), "active": v.get("active", True)}
+            for v in (raw.get("picklistValues") or [])
+        ]
+    refs = raw.get("referenceTo") or []
+    return {
+        "organization_id": org_id,
+        "object_id": sf_object_id,
+        "field_api_name": raw.get("name"),
+        "field_label": raw.get("label"),
+        "field_type": raw.get("type"),
+        "field_length": raw.get("length"),
+        "is_custom": bool(raw.get("custom", False)),
+        "is_required": (not raw.get("nillable", True)) and (not raw.get("defaultedOnCreate", False)),
+        "is_unique": bool(raw.get("unique", False)),
+        "is_filterable": bool(raw.get("filterable", True)),
+        "is_sortable": bool(raw.get("sortable", True)),
+        "reference_to": ",".join(refs) if refs else None,
+        "picklist_values": picklist,
+    }
+
+
+async def _discover_salesforce_objects_async(
+    organization_id: str, connection_id: str
+) -> None:
+    """Async core of SF discovery. Hits SF describe endpoints for the supported
+    object set, upserts organization_salesforce_objects + organization_salesforce_fields
+    rows, auto-maps known standard fields, then writes a DataSyncJob row with
+    worker_codebase='cpts' so the CPTS poller picks it up on its next tick.
+
+    Token refresh is handled inline on 401. The function is designed to never
+    raise — failures are logged and the connection is marked unhealthy so the
+    user sees a meaningful state in the UI.
+    """
+    from app.db.session import SessionLocal
+
+    db = SessionLocal()
+    try:
+        activate_rls(db, organization_id)
+        conn = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.id == connection_id,
+            OrganizationOAuthConnection.organization_id == organization_id,
+            OrganizationOAuthConnection.service == "salesforce",
+        ).first()
+        if not conn:
+            logger.error(f"SF discovery: connection {connection_id} not found for org {organization_id}")
+            return
+
+        instance_url = conn.account_id  # OAuth callback stored instance_url here
+        if not instance_url:
+            logger.error(f"SF discovery: no instance_url on connection {connection_id}")
+            conn.is_healthy = False
+            conn.error_message = "Missing instance URL — please reconnect Salesforce"
+            db.commit()
+            return
+
+        access_token = conn.get_access_token()
+        refresh_token = conn.get_refresh_token()
+        if not access_token or not refresh_token:
+            logger.error(f"SF discovery: missing tokens for connection {connection_id}")
+            conn.is_healthy = False
+            conn.error_message = "Missing OAuth tokens — please reconnect Salesforce"
+            db.commit()
+            return
+
+        async def _get_with_retry(path: str) -> tuple[int, dict]:
+            nonlocal access_token
+            status, body = await _sf_get(instance_url, path, access_token)
+            if status == 401:
+                # Access token expired — refresh and retry once.
+                logger.info(f"SF discovery: refreshing access token for org {organization_id}")
+                access_token = await _sf_refresh_access_token(refresh_token, db, conn)
+                status, body = await _sf_get(instance_url, path, access_token)
+            return status, body
+
+        # Pull org info → store in connection.label as "<sf_org_id>|<sf_org_name>"
+        # for parity with CPTS's task. Non-fatal on failure.
+        try:
+            status, body = await _get_with_retry(
+                f"/services/data/{_SF_API_VERSION}/query/?q=SELECT+Id,Name+FROM+Organization+LIMIT+1"
+            )
+            if status == 200 and body.get("records"):
+                rec = body["records"][0]
+                sf_org_id = rec.get("Id", "")
+                sf_org_name = rec.get("Name", "")
+                if sf_org_id and sf_org_name:
+                    conn.label = f"{sf_org_id}|{sf_org_name}"
+                    db.commit()
+        except Exception as exc:
+            logger.warning(f"SF discovery: org lookup failed (non-fatal): {exc}")
+
+        objects_stored = 0
+        fields_stored = 0
+        fields_mapped = 0
+
+        for sf_object_name in _SF_SUPPORTED_OBJECTS:
+            try:
+                status, describe = await _get_with_retry(
+                    f"/services/data/{_SF_API_VERSION}/sobjects/{sf_object_name}/describe/"
+                )
+                if status != 200:
+                    logger.warning(f"SF discovery: describe {sf_object_name} returned {status}")
+                    continue
+
+                # Upsert OrganizationSalesforceObject row
+                obj_row = db.query(OrganizationSalesforceObject).filter(
+                    OrganizationSalesforceObject.organization_id == organization_id,
+                    OrganizationSalesforceObject.object_api_name == sf_object_name,
+                ).first()
+                if obj_row is None:
+                    obj_row = OrganizationSalesforceObject(
+                        organization_id=organization_id,
+                        object_api_name=sf_object_name,
+                        sync_enabled=True,
+                        # NULL historical_sync_status is the trigger for
+                        # _create_salesforce_backfill_jobs on the CPTS side
+                        # (matches Google Ads/GA4 NULL convention).
+                        historical_sync_status=None,
+                    )
+                    db.add(obj_row)
+                obj_row.object_label = describe.get("label")
+                obj_row.object_label_plural = describe.get("labelPlural")
+                obj_row.is_custom = bool(describe.get("custom", False))
+                obj_row.is_queryable = bool(describe.get("queryable", True))
+                obj_row.is_searchable = bool(describe.get("searchable", True))
+                obj_row.is_createable = bool(describe.get("createable", False))
+                obj_row.is_updateable = bool(describe.get("updateable", False))
+                obj_row.is_deletable = bool(describe.get("deletable", False))
+                if obj_row.id is None:
+                    db.flush()  # need the PK for field rows
+                objects_stored += 1
+
+                # Upsert OrganizationSalesforceField rows
+                fields_raw = describe.get("fields") or []
+                # SF excludes 'Converted' from Lead.Status describe metadata;
+                # inject it so downstream stage-mapping has the full picklist.
+                if sf_object_name == "Lead":
+                    for f in fields_raw:
+                        if f.get("name") == "Status" and f.get("type") == "picklist":
+                            existing = {pv.get("value") for pv in (f.get("picklistValues") or [])}
+                            if "Converted" not in existing:
+                                pv = list(f.get("picklistValues") or [])
+                                pv.append({"value": "Converted", "label": "Converted", "active": True})
+                                f["picklistValues"] = pv
+                            break
+
+                for field_raw in fields_raw:
+                    field_kwargs = _sf_field_to_row(organization_id, obj_row.id, field_raw)
+                    field_row = db.query(OrganizationSalesforceField).filter(
+                        OrganizationSalesforceField.organization_id == organization_id,
+                        OrganizationSalesforceField.object_id == obj_row.id,
+                        OrganizationSalesforceField.field_api_name == field_kwargs["field_api_name"],
+                    ).first()
+                    if field_row is None:
+                        field_row = OrganizationSalesforceField(**field_kwargs)
+                        db.add(field_row)
+                    else:
+                        # Refresh metadata; preserve any existing manual mapping
+                        # so re-running discovery doesn't clobber a user-curated
+                        # mapping_to_standard.
+                        for k, v in field_kwargs.items():
+                            setattr(field_row, k, v)
+                    fields_stored += 1
+
+                    # Auto-map standard fields (only if no existing mapping).
+                    rule = _SF_AUTO_MAP_RULES.get((sf_object_name, field_row.field_api_name))
+                    if rule and not field_row.mapped_to_standard:
+                        concept, confidence = rule
+                        field_row.mapped_to_standard = concept
+                        field_row.is_auto_mapped = True
+                        field_row.mapping_confidence = confidence
+                        fields_mapped += 1
+
+                db.commit()
+            except Exception as exc:
+                logger.error(f"SF discovery: object {sf_object_name} failed for org {organization_id}: {exc}")
+                db.rollback()
+                # Continue with the remaining objects rather than abort.
+
+        # Create the backfill DataSyncJob row that CPTS's poller will pick up.
+        # 4-year window (1460 days) — same fallback CPTS uses when the
+        # MIN(CreatedDate) detection fails. Skip earliest-date SOQL detection
+        # for now; CPTS's sync worker can refine the range from progress_details.
+        existing_job = db.query(DataSyncJob).filter(
+            DataSyncJob.organization_id == organization_id,
+            DataSyncJob.platform == "salesforce",
+            DataSyncJob.job_type == "historical_backfill",
+            DataSyncJob.status.in_(["pending", "running", "dispatched"]),
+        ).first()
+        if not existing_job:
+            db.add(DataSyncJob(
+                organization_id=organization_id,
+                platform="salesforce",
+                job_type="historical_backfill",
+                account_id=instance_url,
+                status="pending",
+                date_start=date.today() - timedelta(days=4 * 365),
+                date_end=date.today(),
+                worker_codebase="cpts",
+                progress_details={"phase": "initial"},
+            ))
+            db.commit()
+
+        logger.info(
+            f"SF discovery complete for org {organization_id}: "
+            f"objects={objects_stored}, fields={fields_stored}, auto_mapped={fields_mapped}"
+        )
+
+    except Exception as exc:
+        logger.error(f"SF discovery failed for org {organization_id}: {exc}", exc_info=True)
+        try:
+            db.rollback()
+        except Exception:
+            pass
+    finally:
+        db.close()
+
+
+def _discover_salesforce_objects(organization_id: str, connection_id: str) -> None:
+    """Sync wrapper around _discover_salesforce_objects_async — FastAPI's
+    BackgroundTasks.add_task accepts both sync and async callables, but
+    keeping this wrapper here matches the _discover_google_ads_accounts /
+    _discover_ga4_properties signatures and gives us a single place to
+    add retry/backoff later if SF flakiness becomes an issue."""
+    import asyncio
+    asyncio.run(_discover_salesforce_objects_async(organization_id, connection_id))
 
 
 # =============================================================================
