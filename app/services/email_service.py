@@ -24,7 +24,10 @@ class EmailService:
     # staging and prod and works in every email client. PNGs only — Outlook
     # desktop won't render SVG.
     BRAND_BASE_URL = "https://www.clarionlabs.ai/brand"
-    BRAND_MARK_URL = f"{BRAND_BASE_URL}/apple-touch-icon.png"
+    # Light-surface variant (dark navy ink). Email always renders on a light
+    # canvas, so the white-ink apple-touch-icon.png used for dark UI surfaces
+    # would be near-invisible here.
+    BRAND_MARK_URL = f"{BRAND_BASE_URL}/clarion-mark-light-180.png"
 
     # ---- Clarion design tokens (light mode) ----
     # Email always renders in light mode — most clients ignore prefers-color-scheme
