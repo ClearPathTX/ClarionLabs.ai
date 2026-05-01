@@ -92,26 +92,26 @@ export const SaaSDashboard = ({ initialView = 'command' }: SaaSDashboardProps = 
       }
       analystPath="/saas/analyst"
       initialView={initialView}
+      topBanners={
+        <>
+          {user && (
+            <TrialBanner
+              daysRemaining={user.trial_days_remaining ?? null}
+              isExpired={user.is_trial_expired ?? false}
+            />
+          )}
+          {showChecklist && !showOnboarding && (
+            <OnboardingChecklist
+              onDismiss={() => setShowChecklist(false)}
+              onStartTour={() => setShowTour(true)}
+            />
+          )}
+        </>
+      }
     >
-      {/* SaaS overlays — kept identical behavior to the legacy dashboard. */}
+      {/* Modal/overlay-style children — wizard + tour float over the page. */}
       {showOnboarding && (
         <OnboardingWizard onDismiss={() => setShowOnboarding(false)} />
-      )}
-
-      {user && (
-        <TrialBanner
-          daysRemaining={user.trial_days_remaining ?? null}
-          isExpired={user.is_trial_expired ?? false}
-        />
-      )}
-
-      {showChecklist && !showOnboarding && (
-        <div className="max-w-7xl mx-auto px-6 pt-4 relative z-10">
-          <OnboardingChecklist
-            onDismiss={() => setShowChecklist(false)}
-            onStartTour={() => setShowTour(true)}
-          />
-        </div>
       )}
 
       {showTour && (

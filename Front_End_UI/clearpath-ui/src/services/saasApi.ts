@@ -1415,6 +1415,28 @@ class SaaSApiService {
     return response.json()
   }
 
+  async previewInvitation(token: string): Promise<{
+    org_name: string
+    role: string
+    inviter_name: string | null
+    email: string
+    expires_at: string
+    status: string
+  }> {
+    // Public, unauthenticated GET — the token itself is the capability.
+    const response = await fetch(
+      `${SAAS_BASE_URL}/invitations/preview?token=${encodeURIComponent(token)}`,
+      { method: 'GET' }
+    )
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Invalid invitation' }))
+      const err = new Error(error.detail || 'Invalid invitation') as Error & { status?: number }
+      err.status = response.status
+      throw err
+    }
+    return response.json()
+  }
+
   async updateMemberRole(memberId: string, role: string): Promise<any> {
     const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/members/${memberId}/role`, {
       method: 'PUT',

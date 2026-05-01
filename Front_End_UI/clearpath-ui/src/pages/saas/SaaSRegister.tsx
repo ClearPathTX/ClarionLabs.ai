@@ -6,7 +6,7 @@ import {
   useStripe,
   useElements,
 } from '@stripe/react-stripe-js'
-import { loadStripe } from '@stripe/stripe-js'
+import { loadStripe, type Stripe } from '@stripe/stripe-js'
 import { FONT, TYPE, useAuthPalette } from '../../lib/clarion-tokens'
 import { SignUpAccount } from '../../components/auth/SignUpAccount'
 import { SignUpConnect, type SourceId, type ConnectionState } from '../../components/auth/SignUpConnect'
@@ -17,10 +17,16 @@ import { useToast } from '../../components/ui/Toast'
 import { saasApi } from '../../services/saasApi'
 import type { DiscoveredGoogleAdsAccount, DiscoveredGA4Property, DiscoveryPlatformStatus } from '../../services/saasApi'
 import { validatePassword } from '../../lib/passwordValidation'
+import { BILLING_ENABLED } from '../../lib/featureFlags'
 import { AccountPicker } from '../../components/saas/AccountPicker'
 import { CTMCredentialsModal } from '../../components/saas/CTMCredentialsModal'
 
-const stripePromise = loadStripe(import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY || '')
+// Lazy-init Stripe.js. While billing is disabled we never load it, so the
+// SDK isn't pulled into the bundle's runtime path and there's no console
+// warning from passing an empty publishable key.
+const stripePromise: Promise<Stripe | null> | null = BILLING_ENABLED
+  ? loadStripe(import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY || '')
+  : null
 
 type Step = 1 | 2 | 3
 
@@ -243,6 +249,19 @@ export const SaaSRegister = () => {
   const [clientSecret, setClientSecret] = useState('')
   const [showSplash, setShowSplash] = useState(false)
 
+  // Loaded once on mount when ?invitation_token=... is present. Drives the
+  // invitation-aware version of SignUpAccount (locked email, hidden company
+  // field, "Join {org}" headline). Null until resolved; on error we redirect
+  // to /saas/invite/accept so the dedicated error UI shows the right copy.
+  const [invitationPreview, setInvitationPreview] = useState<{
+    org_name: string
+    role: string
+    inviter_name: string | null
+    email: string
+    expires_at: string
+    status: string
+  } | null>(null)
+
   // Connection state for step 2's tiles. Pre-populated from URL params after
   // an OAuth callback bounces back to /saas/register?step=2&{service}=connected.
   const [connectionStates, setConnectionStates] = useState<Partial<Record<SourceId, ConnectionState>>>({})
@@ -283,6 +302,27 @@ export const SaaSRegister = () => {
     localStorage.removeItem('saas_user')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // Resolve invitation metadata for invitee registrations. On any failure
+  // (404 invalid, 410 expired/accepted/revoked) bounce to the dedicated
+  // accept page so the user sees the right error state instead of a
+  // half-broken registration form.
+  useEffect(() => {
+    if (!invitationToken) return
+    let cancelled = false
+    saasApi.previewInvitation(invitationToken)
+      .then((preview) => {
+        if (!cancelled) setInvitationPreview(preview)
+      })
+      .catch((err) => {
+        if (cancelled) return
+        const msg = err instanceof Error ? err.message : 'Invalid invitation'
+        toast.error(msg)
+        navigate(`/saas/invite/accept?token=${encodeURIComponent(invitationToken)}`)
+      })
+    return () => { cancelled = true }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [invitationToken])
 
   /* OAuth bounce-back parser — mirrors SaaSConnections lines 177-199.
    * The backend appends UNDERSCORED params (?google_ads=connected,
@@ -464,7 +504,13 @@ export const SaaSRegister = () => {
     const firstName = String(fd.get('firstName') || '').trim()
     const lastName = String(fd.get('lastName') || '').trim()
     const companyName = String(fd.get('org') || '').trim()
-    const email = String(fd.get('email') || '').trim()
+    // For invited users the email field is readOnly and the invitation is
+    // bound to that exact address — trust the preview, not the FormData
+    // (defends against devtools tampering; backend would reject mismatches
+    // anyway, but this gives a clearer client-side experience).
+    const email = invitationPreview
+      ? invitationPreview.email
+      : String(fd.get('email') || '').trim()
     const password = String(fd.get('password') || '')
     const confirm = String(fd.get('passwordConfirm') || '')
 
@@ -538,6 +584,16 @@ export const SaaSRegister = () => {
         first_name: firstName,
         last_name: lastName,
       } as Parameters<typeof saasApi.register>[0])
+
+      // Billing disabled: skip Step 3 entirely and land the user on the
+      // dashboard. The org is already in trialing status from /register so
+      // the 14-day trial is active. Re-enables when VITE_BILLING_ENABLED=true.
+      if (!BILLING_ENABLED) {
+        handlePaymentSuccess()
+        return
+      }
+
+      // Create subscription and get client_secret for embedded payment.
       const { client_secret } = await saasApi.createSubscription()
       setClientSecret(client_secret)
       setStep(2)
@@ -644,6 +700,12 @@ export const SaaSRegister = () => {
           <SignUpAccount
             onContinue={handleStep1Continue}
             onSignInLink={() => navigate('/saas/login')}
+            invitation={invitationPreview ? {
+              orgName: invitationPreview.org_name,
+              role: invitationPreview.role,
+              inviterName: invitationPreview.inviter_name,
+              lockedEmail: invitationPreview.email,
+            } : undefined}
           />
           {isLoading ? (
             <div

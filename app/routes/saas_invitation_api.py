@@ -46,6 +46,18 @@ class InvitationAcceptRequest(BaseModel):
     token: str
 
 
+class InvitationPreviewResponse(BaseModel):
+    """Public, read-only snapshot of an invitation. Returned by the
+    /invitations/preview endpoint so the registration UI can render
+    'Joining {org} as {role}' before the invitee submits."""
+    org_name: str
+    role: str
+    inviter_name: Optional[str] = None
+    email: str
+    expires_at: str
+    status: str
+
+
 class MemberResponse(BaseModel):
     id: str
     user_id: int
@@ -167,6 +179,51 @@ async def revoke_invitation(
         return {"status": "revoked"}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/invitations/preview", response_model=InvitationPreviewResponse)
+async def preview_invitation(token: str, db: Session = Depends(get_db)):
+    """Public preview of an invitation. No auth — the token itself is the
+    capability. Returns 404 for unknown tokens, 410 for any non-pending or
+    expired invitation so the UI can render the right error state."""
+    from datetime import datetime as _dt
+
+    invitation = db.query(OrganizationInvitation).filter(
+        OrganizationInvitation.token == token,
+    ).first()
+    if not invitation:
+        raise HTTPException(status_code=404, detail="Invalid invitation token")
+
+    # Treat past-expiry rows as expired even if the row's status hasn't been
+    # rotated yet — don't mutate state in a GET; the accept route handles that.
+    effective_status = invitation.status
+    if invitation.status == 'pending' and invitation.expires_at < _dt.utcnow():
+        effective_status = 'expired'
+
+    if effective_status != 'pending':
+        raise HTTPException(status_code=410, detail=effective_status)
+
+    org = db.query(Organization).filter(
+        Organization.id == invitation.organization_id,
+    ).first()
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization no longer exists")
+
+    inviter = db.query(User).filter(
+        User.id == invitation.invited_by_user_id,
+    ).first()
+    inviter_name = (
+        (inviter.first_name or inviter.full_name) if inviter else None
+    )
+
+    return InvitationPreviewResponse(
+        org_name=org.name,
+        role=invitation.role,
+        inviter_name=inviter_name,
+        email=invitation.email,
+        expires_at=invitation.expires_at.isoformat(),
+        status=effective_status,
+    )
 
 
 @router.post("/invitations/accept")

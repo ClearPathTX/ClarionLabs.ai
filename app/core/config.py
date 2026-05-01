@@ -284,6 +284,12 @@ class Settings(BaseSettings):
     # GDPR/CCPA — grace period before permanent deletion (days)
     DELETION_GRACE_PERIOD_DAYS: int = int(os.getenv("DELETION_GRACE_PERIOD_DAYS", "30"))
 
+    # Billing (Stripe) — disabled by default until the merchant account is set
+    # up. While off: registration skips the payment step, billing UI shows a
+    # placeholder, and mutating /saas/billing/* endpoints return 503. Flip to
+    # "true" alongside the STRIPE_* secrets to reactivate the full flow.
+    BILLING_ENABLED: bool = os.getenv("BILLING_ENABLED", "false").lower() == "true"
+
     # App settings
     APP_VERSION: str = os.getenv("APP_VERSION", "0.1.0")
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
