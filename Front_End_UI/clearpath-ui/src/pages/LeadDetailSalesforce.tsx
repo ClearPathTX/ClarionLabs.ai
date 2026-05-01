@@ -454,33 +454,21 @@ export const LeadDetailSalesforce = () => {
     )
   }
 
-  // Build VOB facilities list — prefer JSONB, fall back to legacy boolean columns
-  const vobFlags = lead.facility_vob_flags as Record<string, boolean> | null | undefined
-  const vobFacilities = vobFlags
-    ? Object.entries(vobFlags).map(([key, checked]) => ({
-        key,
-        label: FACILITIES.find(f => f.key === key)?.label || key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()),
-        checked: Boolean(checked),
-      }))
-    : FACILITIES.map(f => ({
-        key: f.key,
-        label: f.label,
-        checked: Boolean(lead[`live_vob_${f.key}` as keyof LeadDetail]),
-      }))
+  // Build VOB facilities list from JSONB flags
+  const vobFlags = (lead.facility_vob_flags ?? {}) as Record<string, boolean>
+  const vobFacilities = Object.entries(vobFlags).map(([key, checked]) => ({
+    key,
+    label: FACILITIES.find(f => f.key === key)?.label || key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()),
+    checked: Boolean(checked),
+  }))
 
-  // Build Admit Alert facilities list — prefer JSONB, fall back to legacy boolean columns
-  const admitFlags = lead.facility_admit_alerts as Record<string, boolean> | null | undefined
-  const admitAlertFacilities = admitFlags
-    ? Object.entries(admitFlags).map(([key, checked]) => ({
-        key,
-        label: ADMIT_ALERT_FACILITIES.find(f => f.key === key)?.label || key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()),
-        checked: Boolean(checked),
-      }))
-    : ADMIT_ALERT_FACILITIES.map(f => ({
-        key: f.key,
-        label: f.label,
-        checked: Boolean(lead[`admit_alert_${f.key}` as keyof LeadDetail]),
-      }))
+  // Build Admit Alert facilities list from JSONB flags
+  const admitFlags = (lead.facility_admit_alerts ?? {}) as Record<string, boolean>
+  const admitAlertFacilities = Object.entries(admitFlags).map(([key, checked]) => ({
+    key,
+    label: ADMIT_ALERT_FACILITIES.find(f => f.key === key)?.label || key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()),
+    checked: Boolean(checked),
+  }))
 
   // Status flag color
   const getFlagColor = (flag: string | null) => {

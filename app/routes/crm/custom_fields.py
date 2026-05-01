@@ -18,7 +18,6 @@ from sqlalchemy.orm import Session
 
 from .helpers import get_user_or_api_key, get_org_id_for_user
 from app.db.session import get_db
-from app.db.crm_session import get_crm_db
 from app.models.crm_models import CRMCustomFieldDefinition
 from app.models.sqlalchemy_models import User
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
@@ -163,7 +162,7 @@ async def list_field_definitions(
     object_type: Optional[str] = Query(None, pattern="^(lead|contact|account)$"),
     include_inactive: bool = Query(False),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """List custom field definitions for the organization."""
@@ -188,7 +187,7 @@ async def create_field_definition(
     request: Request,
     data: FieldDefinitionCreate,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Create a custom field definition."""
@@ -240,7 +239,7 @@ async def update_field_definition(
     definition_id: str = Path(...),
     data: FieldDefinitionUpdate = ...,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Update a custom field definition."""
@@ -279,7 +278,7 @@ async def delete_field_definition(
     request: Request,
     definition_id: str = Path(...),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Deactivate a custom field definition (soft delete)."""

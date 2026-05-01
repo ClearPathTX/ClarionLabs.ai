@@ -139,7 +139,7 @@ export default function DataImportWizard() {
       const maps: Record<string, ConfirmedFieldMapping[]> = {}
       for (const obj of res.detected_objects) {
         inc[obj.filename] = true
-        mds[obj.filename] = 'insert'
+        mds[obj.filename] = 'upsert'
         maps[obj.filename] = obj.mappings.map(m => ({
           source_column: m.source_column,
           action: m.action as 'map' | 'custom' | 'skip',
@@ -222,7 +222,7 @@ export default function DataImportWizard() {
         .map(obj => ({
           object_type: obj.object_type,
           filename: obj.filename,
-          mode: modes[obj.filename] || 'insert',
+          mode: modes[obj.filename] || 'upsert',
           mappings: mappings[obj.filename] || [],
         }))
 
@@ -454,7 +454,7 @@ export default function DataImportWizard() {
                   <div className="flex items-center gap-4">
                     {included && (
                       <select
-                        value={modes[obj.filename] || 'insert'}
+                        value={modes[obj.filename] || 'upsert'}
                         onChange={e => setModes(prev => ({ ...prev, [obj.filename]: e.target.value as 'insert' | 'upsert' }))}
                         className="bg-navy-700/50 border border-gray-600 rounded-lg px-3 py-1.5 text-sm text-gray-200"
                       >

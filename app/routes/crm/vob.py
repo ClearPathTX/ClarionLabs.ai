@@ -16,7 +16,6 @@ from sqlalchemy.orm import Session
 from .helpers import get_user_or_api_key, get_org_id_for_user
 from .schemas import BenEligibilityData, RunVobCheckRequest, RunVobCheckResponse
 from app.db.session import get_db  # BenPatient etc. stay in clarion_postgres
-from app.db.crm_session import get_crm_db
 from app.models.crm_models import CRMLead
 from app.models.sqlalchemy_models import (
     User,
@@ -36,7 +35,7 @@ router = APIRouter(tags=["CRM - VOB Integration"])
 async def get_lead_ben_eligibility(
     lead_id: int = Path(..., description="Lead database ID"),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -160,7 +159,7 @@ async def run_vob_check_from_lead(
     lead_id: int = Path(..., description="Lead database ID"),
     request: RunVobCheckRequest = ...,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """

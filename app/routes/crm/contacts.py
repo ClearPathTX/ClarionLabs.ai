@@ -35,7 +35,6 @@ from sqlalchemy.orm import Session
 
 from .helpers import get_user_or_api_key, get_org_id_for_user, get_contact_or_403
 from app.db.session import get_db
-from app.db.crm_session import get_crm_db
 from app.models.crm_models import CRMContact, CRMAccount, CRMLead
 from app.models.sqlalchemy_models import User
 from app.core.pii_encryption import compute_pii_hash
@@ -222,7 +221,8 @@ class BulkEmailRequest(BaseModel):
 
 
 class BulkEmailResponse(BaseModel):
-    queued_count: int
+    sent_count: int
+    failed_count: int
     skipped_no_email: int
 
 
@@ -368,7 +368,7 @@ def _apply_activity_filter(query, activity_filter: Optional[str]):
 @router.get("/contacts/stats", response_model=ContactStatsResponse)
 async def get_contact_stats(
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Activity widget counters — drives the screenshot-3 filter chips."""
@@ -426,7 +426,7 @@ async def list_contacts(
     sort_by: str = Query('created_at', pattern='^(created_at|last_name|last_activity_at|next_activity_at)$'),
     sort_order: str = Query('desc', pattern='^(asc|desc)$'),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Paginated contacts list with activity filtering (matches screenshot 3)."""
@@ -496,7 +496,7 @@ async def create_contact(
     request: Request,
     data: ContactCreate,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Create one nurture contact."""
@@ -558,7 +558,7 @@ async def create_contact(
 async def get_contact(
     contact_id: str = Path(...),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Get one contact by ID."""
@@ -577,7 +577,7 @@ async def update_contact(
     contact_id: str = Path(...),
     data: ContactUpdate = ...,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Patch a contact — updates only fields provided."""
@@ -609,7 +609,7 @@ async def delete_contact(
     request: Request,
     contact_id: str = Path(...),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Soft delete — flips is_deleted, keeps row for restore."""
@@ -632,7 +632,7 @@ async def restore_contact(
     request: Request,
     contact_id: str = Path(...),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Restore a soft-deleted contact."""
@@ -656,7 +656,7 @@ async def convert_to_lead(
     contact_id: str = Path(...),
     data: ConvertToLeadRequest = ConvertToLeadRequest(),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Promote a nurture contact into the active lead pipeline.
@@ -718,7 +718,7 @@ async def bulk_assign_label(
     request: Request,
     data: BulkLabelRequest,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Add a tag to many contacts at once (matches "Assign Label" button)."""
@@ -751,18 +751,20 @@ async def bulk_send_email(
     request: Request,
     data: BulkEmailRequest,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
-    """Send an email blast to selected contacts via SMTP.
+    """Send a branded email blast to selected contacts via SES SMTP.
 
     Skips contacts without email or with nurture_stage='do_not_contact'.
+    SMTP calls are dispatched in a thread pool so the async handler is not blocked.
     """
+    import asyncio
     from app.services.email_service import email_service
 
     org_id = get_org_id_for_user(user, app_db)
     if not data.contact_ids:
-        return BulkEmailResponse(queued_count=0, skipped_no_email=0)
+        return BulkEmailResponse(sent_count=0, failed_count=0, skipped_no_email=0)
 
     query = db.query(CRMContact).filter(CRMContact.id.in_(data.contact_ids))
     if org_id:
@@ -770,7 +772,6 @@ async def bulk_send_email(
     contacts = query.all()
 
     now = datetime.utcnow()
-    queued = 0
     skipped = 0
     send_list = []
 
@@ -778,35 +779,27 @@ async def bulk_send_email(
         if not c.email:
             skipped += 1
             continue
-        # Respect do-not-contact stage
         if c.nurture_stage == 'do_not_contact':
             skipped += 1
             continue
         send_list.append(c)
 
-    body_html = f"""<div style="font-family: sans-serif; max-width: 600px; margin: 0 auto;">
-{data.body.replace(chr(10), '<br>')}
-<hr style="margin-top: 32px; border: none; border-top: 1px solid #ddd;">
-<p style="font-size: 11px; color: #888; text-align: center;">
-You received this email from ClarionLabs. If you no longer wish to receive emails,
-please reply with "unsubscribe" in the subject line.
-</p>
-</div>"""
-
+    sent = failed = 0
     emails = [c.email for c in send_list]
     if emails:
-        result = email_service.send_bulk_email(
-            to_emails=emails,
-            subject=data.subject,
-            body_html=body_html,
-            body_text=data.body,
+        loop = asyncio.get_event_loop()
+        result = await loop.run_in_executor(
+            None,
+            lambda: email_service.send_bulk_email_branded(
+                to_emails=emails,
+                subject=data.subject,
+                body_text=data.body,
+            ),
         )
-        queued = result.get("success", 0)
+        sent = result.get("success", 0)
         failed = result.get("failed", 0)
-        if failed > 0:
-            logger.warning(f"[bulk_send_email] {failed} emails failed: {result.get('failed_emails', [])}")
-    else:
-        queued = 0
+        if failed:
+            logger.warning(f"[bulk_send_email] {failed} failed: {result.get('failed_emails', [])}")
 
     for c in send_list:
         c.last_activity_at = now
@@ -814,14 +807,15 @@ please reply with "unsubscribe" in the subject line.
     db.commit()
 
     logger.info(
-        f"[bulk_send_email] sent={queued} skipped={skipped} "
+        f"[bulk_send_email] sent={sent} failed={failed} skipped={skipped} "
         f"subject={data.subject!r}"
     )
     log_audit(
         db, org_id, user.id if user else None, ACTION_UPDATE, "crm_contact",
-        resource_id=f"bulk_email:{queued}", ip_address=get_client_ip(request),
+        resource_id=f"bulk_email:{sent}", ip_address=get_client_ip(request),
+        changes={"sent": sent, "failed": failed, "skipped": skipped},
     )
-    return BulkEmailResponse(queued_count=queued, skipped_no_email=skipped)
+    return BulkEmailResponse(sent_count=sent, failed_count=failed, skipped_no_email=skipped)
 
 
 # =============================================================================
@@ -837,7 +831,7 @@ async def import_contacts(
     nurture_stage: str = Query('cold', pattern=NURTURE_STAGE_PATTERN),
     mode: str = Query('insert', pattern='^(insert|update|upsert)$'),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Bulk CSV import — matches the wizard in screenshot 4.
@@ -1012,7 +1006,7 @@ async def import_contacts(
 async def list_accounts(
     search: Optional[str] = Query(None),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """List accounts in this org."""
@@ -1052,7 +1046,7 @@ async def create_account(
     request: Request,
     data: AccountCreate,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Create a new parent account."""
@@ -1102,7 +1096,7 @@ async def import_accounts_csv(
     request: Request,
     file: UploadFile = File(...),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Import accounts from CSV. Deduplicates on name + billing_city + billing_state."""
@@ -1174,7 +1168,7 @@ async def import_accounts_csv(
 async def export_accounts_csv(
     request: Request,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Export all accounts as CSV."""

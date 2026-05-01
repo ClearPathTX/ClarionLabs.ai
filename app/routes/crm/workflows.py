@@ -10,7 +10,6 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
-from app.db.crm_session import get_crm_db
 from app.models.sqlalchemy_models import User, CRMWorkflowRule
 from .helpers import get_user_or_api_key, get_org_id_for_user, require_role
 
@@ -59,7 +58,7 @@ class WorkflowRuleResponse(BaseModel):
 @router.get("/workflows", response_model=List[WorkflowRuleResponse])
 async def list_rules(
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     org_id = get_org_id_for_user(user, app_db)
@@ -73,7 +72,7 @@ async def list_rules(
 async def create_rule(
     data: WorkflowRuleCreate,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     org_id = get_org_id_for_user(user, app_db)
@@ -108,7 +107,7 @@ async def update_rule(
     rule_id: str = Path(...),
     data: WorkflowRuleUpdate = ...,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     org_id = get_org_id_for_user(user, app_db)
@@ -133,7 +132,7 @@ async def update_rule(
 async def delete_rule(
     rule_id: str = Path(...),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     org_id = get_org_id_for_user(user, app_db)

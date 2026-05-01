@@ -19,7 +19,6 @@ from sqlalchemy.orm import Session
 
 from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, get_contact_or_403
 from app.db.session import get_db
-from app.db.crm_session import get_crm_db
 from app.models.crm_models import CRMLead, CRMContact, CRMTask
 from app.models.sqlalchemy_models import User
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
@@ -160,7 +159,7 @@ async def get_lead_tasks(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Get tasks for a specific lead."""
@@ -207,7 +206,7 @@ async def create_lead_task(
     lead_id: int = Path(...),
     task_data: TaskCreate = ...,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Create a task linked to a lead."""
@@ -267,7 +266,7 @@ async def update_lead_task(
     task_id: int = Path(...),
     task_data: TaskUpdate = ...,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Update a task on a lead."""
@@ -316,7 +315,7 @@ async def delete_lead_task(
     lead_id: int = Path(...),
     task_id: int = Path(...),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Soft-delete a task."""
@@ -356,7 +355,7 @@ async def get_my_tasks(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Get tasks assigned to or created by the current user."""
@@ -413,7 +412,7 @@ async def get_my_tasks(
 async def get_task_stats(
     request: Request,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Get task statistics for the current user (for dashboard widgets)."""
@@ -491,7 +490,7 @@ async def get_contact_tasks(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Get tasks for a specific nurture contact."""
@@ -538,7 +537,7 @@ async def create_contact_task(
     contact_id: str = Path(...),
     task_data: TaskCreate = ...,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Create a task linked to a nurture contact."""
@@ -583,7 +582,7 @@ async def update_contact_task(
     task_id: int = Path(...),
     task_data: TaskUpdate = ...,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Update a task on a contact."""
@@ -632,7 +631,7 @@ async def delete_contact_task(
     contact_id: str = Path(...),
     task_id: int = Path(...),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Soft-delete a task on a contact."""

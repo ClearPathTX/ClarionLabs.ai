@@ -125,6 +125,39 @@ class EmailService:
                 results["failed_emails"].append(email)
         return results
 
+    def send_bulk_email_branded(
+        self,
+        to_emails: List[str],
+        subject: str,
+        body_text: str,
+        preheader: Optional[str] = None,
+    ) -> dict:
+        """Send a branded CRM email blast using the Clarion email chrome.
+
+        Converts plain-text body to HTML, wraps it in the standard Clarion
+        branded shell (logo, footer, palette), then dispatches via send_bulk_email.
+        """
+        # Convert newlines to <br> for basic paragraph formatting
+        body_html_inner = (
+            f'<div style="font-family:{self.FONT_STACK}; font-size:15px; '
+            f'line-height:1.7; color:{self.CLARION_INK_SOFT};">'
+            + body_text.replace("\n\n", f'</div><div style="font-family:{self.FONT_STACK}; font-size:15px; line-height:1.7; color:{self.CLARION_INK_SOFT}; margin-top:14px;">')
+            .replace("\n", "<br>")
+            + "</div>"
+        )
+        unsubscribe_footer = (
+            f'<p style="margin:24px 0 0 0; font-family:{self.FONT_STACK}; '
+            f'font-size:11px; color:{self.CLARION_INK_MUTE}; text-align:center;">'
+            "You received this email from ClarionLabs. Reply with <em>unsubscribe</em> "
+            "in the subject line to opt out of future emails."
+            "</p>"
+        )
+        body_html = self._email_chrome(
+            preheader=preheader or subject,
+            body_html=body_html_inner + unsubscribe_footer,
+        )
+        return self.send_bulk_email(to_emails, subject, body_html, body_text)
+
     # =========================================================================
     # Branded chrome + reusable building blocks
     # =========================================================================

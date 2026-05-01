@@ -16,7 +16,6 @@ from sqlalchemy.orm import Session
 
 from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403
 from app.db.session import get_db
-from app.db.crm_session import get_crm_db
 from app.models.crm_models import CRMLead, CRMNote
 from app.models.sqlalchemy_models import User
 from app.core.config import settings
@@ -52,7 +51,7 @@ async def send_sms_to_lead(
     lead_id: int = Path(...),
     sms_data: SMSSendRequest = ...,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Send an SMS to a lead and log it as an activity note."""
@@ -163,7 +162,7 @@ def _validate_twilio_signature(request: Request, form_data: dict) -> bool:
 @router.post("/sms/inbound")
 async def receive_inbound_sms(
     request: Request,
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
 ):
     """
     Twilio webhook for incoming SMS replies.
