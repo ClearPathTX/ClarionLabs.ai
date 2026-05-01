@@ -14,6 +14,7 @@ import {
 } from 'recharts'
 import type { ChartBlock } from '../../../types/analystBlocks'
 import { PinButton } from '../PinButton'
+import { SectionHeader } from './SectionHeader'
 
 // Recharts wants rows of `{x, seriesA, seriesB, ...}`. Merge on `x`.
 function mergeSeriesByX(block: ChartBlock): Array<Record<string, unknown>> {
@@ -33,7 +34,29 @@ function mergeSeriesByX(block: ChartBlock): Array<Record<string, unknown>> {
   })
 }
 
-const SERIES_COLORS = ['#00e6e6', '#0080ff', '#6B9D3E', '#f59e0b', '#a855f7']
+/**
+ * Canonical Clarion chart palette. Order encodes semantic priority:
+ *   teal   = system / neutral aggregate
+ *   blue   = Google Ads
+ *   purple = Meta Ads
+ *   amber  = warning / caution
+ *   green  = healthy / positive
+ *   red    = critical / negative
+ * Pink/rose is forbidden in charts (reserved for brand mark + AI dot).
+ */
+const SERIES_COLORS = ['#00c3b4', '#3b82f6', '#a855f7', '#f59e0b', '#10b981', '#d61f1f']
+
+/**
+ * Map a series by name to a semantically-correct color when the name is
+ * an obvious platform reference. Fall back to positional palette.
+ */
+function pickSeriesColor(seriesName: string, fallback: string): string {
+  const n = seriesName.toLowerCase()
+  if (n.includes('google') || n === 'g') return '#3b82f6'
+  if (n.includes('meta') || n.includes('facebook') || n === 'm') return '#a855f7'
+  if (n.includes('salesforce') || n.includes('sf')) return '#a855f7'
+  return fallback
+}
 
 export function ChartBlockView({
   block,
@@ -48,6 +71,8 @@ export function ChartBlockView({
 }) {
   const merged = mergeSeriesByX(block)
   const seriesNames = block.series.map((s) => s.name)
+  const eyebrow =
+    block.chart_type === 'bar' ? 'BREAKDOWN' : 'TREND'
 
   const renderChart = () => {
     const common = {
@@ -57,14 +82,14 @@ export function ChartBlockView({
     const xAxis = (
       <XAxis
         dataKey="x"
-        tick={{ fill: '#7a8493', fontSize: 10 }}
+        tick={{ fill: 'rgba(240,246,255,0.42)', fontSize: 10, fontFamily: "'JetBrains Mono', monospace" }}
         axisLine={{ stroke: 'rgba(255,255,255,0.08)' }}
         tickLine={false}
       />
     )
     const yAxis = (
       <YAxis
-        tick={{ fill: '#7a8493', fontSize: 10 }}
+        tick={{ fill: 'rgba(240,246,255,0.42)', fontSize: 10, fontFamily: "'JetBrains Mono', monospace" }}
         axisLine={{ stroke: 'rgba(255,255,255,0.08)' }}
         tickLine={false}
         width={48}
@@ -74,15 +99,32 @@ export function ChartBlockView({
     const tooltip = (
       <Tooltip
         contentStyle={{
-          background: '#0f141b',
-          border: '1px solid rgba(0,230,230,0.25)',
+          background: '#16263d',
+          border: '1px solid rgba(255,255,255,0.08)',
           borderRadius: 8,
           fontSize: 12,
+          fontFamily: "'Inter', sans-serif",
+          color: '#ffffff',
         }}
-        labelStyle={{ color: '#a7b0bd' }}
+        labelStyle={{
+          color: 'rgba(240,246,255,0.42)',
+          fontFamily: "'JetBrains Mono', monospace",
+          fontSize: 10,
+          letterSpacing: '0.08em',
+          textTransform: 'uppercase',
+        }}
       />
     )
-    const legend = seriesNames.length > 1 ? <Legend wrapperStyle={{ fontSize: 11 }} /> : null
+    const legend =
+      seriesNames.length > 1 ? (
+        <Legend
+          wrapperStyle={{
+            fontSize: 11,
+            fontFamily: "'Inter', sans-serif",
+            color: 'rgba(240,246,255,0.72)',
+          }}
+        />
+      ) : null
 
     if (block.chart_type === 'bar') {
       return (
@@ -92,14 +134,13 @@ export function ChartBlockView({
           {yAxis}
           {tooltip}
           {legend}
-          {seriesNames.map((name, i) => (
-            <Bar
-              key={name}
-              dataKey={name}
-              fill={block.series[i]?.color ?? SERIES_COLORS[i % SERIES_COLORS.length]}
-              radius={[3, 3, 0, 0]}
-            />
-          ))}
+          {seriesNames.map((name, i) => {
+            const color = pickSeriesColor(
+              name,
+              block.series[i]?.color ?? SERIES_COLORS[i % SERIES_COLORS.length]
+            )
+            return <Bar key={name} dataKey={name} fill={color} radius={[3, 3, 0, 0]} />
+          })}
         </BarChart>
       )
     }
@@ -112,7 +153,10 @@ export function ChartBlockView({
           {tooltip}
           {legend}
           {seriesNames.map((name, i) => {
-            const color = block.series[i]?.color ?? SERIES_COLORS[i % SERIES_COLORS.length]
+            const color = pickSeriesColor(
+              name,
+              block.series[i]?.color ?? SERIES_COLORS[i % SERIES_COLORS.length]
+            )
             return (
               <Area
                 key={name}
@@ -135,34 +179,41 @@ export function ChartBlockView({
         {yAxis}
         {tooltip}
         {legend}
-        {seriesNames.map((name, i) => (
-          <Line
-            key={name}
-            type="monotone"
-            dataKey={name}
-            stroke={block.series[i]?.color ?? SERIES_COLORS[i % SERIES_COLORS.length]}
-            strokeWidth={1.8}
-            dot={false}
-          />
-        ))}
+        {seriesNames.map((name, i) => {
+          const color = pickSeriesColor(
+            name,
+            block.series[i]?.color ?? SERIES_COLORS[i % SERIES_COLORS.length]
+          )
+          return (
+            <Line
+              key={name}
+              type="monotone"
+              dataKey={name}
+              stroke={color}
+              strokeWidth={1.8}
+              dot={false}
+            />
+          )
+        })}
       </LineChart>
     )
   }
 
   return (
     <div className="cla-block" data-block-id={block.block_id}>
-      <div className="cla-block-head">
-        <div>
-          <div className="cla-block-title">{block.title}</div>
-          {block.subtitle ? <div className="cla-block-sub">{block.subtitle}</div> : null}
-        </div>
-        <PinButton
-          block={block}
-          projectId={projectId}
-          sourceMessageId={sourceMessageId}
-          sourceConversationId={sourceConversationId}
-        />
-      </div>
+      <SectionHeader
+        eyebrow={eyebrow}
+        title={block.title}
+        subtitle={block.subtitle}
+        rightSlot={
+          <PinButton
+            block={block}
+            projectId={projectId}
+            sourceMessageId={sourceMessageId}
+            sourceConversationId={sourceConversationId}
+          />
+        }
+      />
       <div className="cla-block-body">
         <div className="cla-chart-wrap">
           <ResponsiveContainer width="100%" height="100%">

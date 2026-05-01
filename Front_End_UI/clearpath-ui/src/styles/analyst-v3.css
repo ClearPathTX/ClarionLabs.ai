@@ -1,140 +1,652 @@
 /* =============================================================================
-   Analyst V3 stylesheet
-   All selectors are scoped under `.cla.cla-cp` (root application wrapper)
-   and the `.cla-cp2b` variant (gradient hero + glow) layered on top.
-   ============================================================================= */
+   Analyst V3 — Clarion design-system harmonized
+   -------------------------------------------------------------------------
+   The .cla-* classnames are kept (no JSX churn) but every rule below
+   composes the canonical Clarion tokens defined in clarion-tokens.css and
+   the dashboard-tuned overrides scoped to .mode-dark .mc-shell in
+   mission-control.css. The analyst surface mounts inside a wrapper that
+   carries the `mc-shell` class so all those tokens (--canvas, --surface,
+   --surface-2, --border-card, --shadow-elev, --mod-meta, --mod-gads, etc.)
+   resolve here.
 
+   Pattern lineage:
+     • Slab chrome     → mirrors `.syn-slab` (synth-report.css)
+     • Eyebrow + dot   → mirrors `.syn-slab .syn-eyebrow` dot+halo
+     • KPI tile        → mirrors `.syn-kpi` (no gradient icon tiles)
+     • Hero card       → mirrors `.pulse-hero` luminous-teal treatment
+     • Composer        → mirrors `.mc-asker`
+     • Sidebar tabs    → mirrors `.pulse-tab` underline-active state
+     • Status pills    → mirrors `.syn-pill-status`
+     • Source dots     → use `--mod-meta`, `--mod-gads`, etc.
+
+   Rose (`--accent-2`) is reserved for the Clarion brand mark and the
+   assistant avatar accent. Nowhere else.
+   ========================================================================= */
+
+/* --------------------------------------------------------------------------
+   1. Page chrome — root wrapper carries `mc-shell`, so we only need to
+   reset the box model here (the grid + halo + grain background comes
+   from .mc-shell in mission-control.css).
+   -------------------------------------------------------------------------- */
 .cla.cla-cp {
-  /* Brand token aliases so the mockup class names keep working. */
-  --cp-primary: #0080ff;
-  --cp-cyan: #00e6e6;
-  --cp-green-400: #6B9D3E;
-  --cp-deep: #001a33;
-
-  --cp-surface: #0f141b;
-  --cp-surface-2: #151b23;
-  --cp-surface-3: #1a212c;
-
-  --cp-text: #e5eaf0;
-  --cp-text-dim: #a7b0bd;
-  --cp-text-mute: #7a8493;
-  --cp-text-faint: #5b6473;
-
-  --cp-border: rgba(255, 255, 255, 0.06);
-  --cp-border-strong: rgba(255, 255, 255, 0.09);
-  --cp-border-cyan: rgba(0, 230, 230, 0.25);
-
-  --cp-up: #79b356;
-  --cp-down: #ef4444;
-  --cp-warn: #f59e0b;
-
-  color: var(--cp-text);
-  background: radial-gradient(ellipse at top, #0b1018 0%, #070a10 100%);
+  display: flex;
+  flex-direction: column;
   height: 100vh;
   overflow: hidden;
-  font-family: 'Inter', system-ui, sans-serif;
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  color: var(--ink);
 }
 
-/* ─── Top-level 3-pane shell ──────────────────────────────────────── */
+/* GlobalNav lives at the top; the 3-pane shell takes the remaining space. */
+.cla.cla-cp > .global-nav {
+  flex-shrink: 0;
+  position: relative;
+  z-index: 2; /* above grain + atmospheric halos */
+}
+
 .cla .cla-shell {
+  position: relative;
   display: grid;
   grid-template-columns: 264px 1fr 340px;
-  height: 100vh;
+  flex: 1;
   min-height: 0;
+  z-index: 1; /* sit above the .mc-shell::before grain layer */
 }
 @media (max-width: 1280px) {
-  .cla .cla-shell {
-    grid-template-columns: 240px 1fr 320px;
-  }
+  .cla .cla-shell { grid-template-columns: 240px 1fr 320px; }
 }
 @media (max-width: 1024px) {
-  .cla .cla-shell {
-    grid-template-columns: 220px 1fr;
-  }
-  .cla .cla-canvas {
-    display: none;
-  }
+  .cla .cla-shell { grid-template-columns: 220px 1fr; }
+  .cla .cla-canvas { display: none; }
 }
 
-/* ─── Left sidebar ────────────────────────────────────────────────── */
+/* --------------------------------------------------------------------------
+   2. Eyebrow + dot + section title rhythm
+   Used by SectionHeader.tsx everywhere a block has a heading row.
+   -------------------------------------------------------------------------- */
+.cla .cla-eyebrow {
+  position: relative;
+  padding-left: 14px;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+}
+.cla .cla-eyebrow::before {
+  content: '';
+  position: absolute;
+  left: 0; top: 50%;
+  transform: translateY(-50%);
+  width: 6px; height: 6px;
+  background: var(--accent);
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.cla .cla-block-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.cla .cla-block-head-l {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.cla .cla-block-head-r {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.cla .cla-block-title {
+  font-family: 'Inter', sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--ink);
+  margin: 0;
+  line-height: 1.2;
+}
+.cla .cla-block-sub {
+  font-family: 'Inter', sans-serif;
+  font-size: 11.5px;
+  color: var(--ink-mute);
+  margin: 0;
+  line-height: 1.4;
+}
+
+/* --------------------------------------------------------------------------
+   3. Slab chrome — matches `.syn-slab`
+   -------------------------------------------------------------------------- */
+.cla .cla-block {
+  background: var(--surface);
+  border: 1px solid var(--border-card);
+  border-radius: 12px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 14px;
+  transition: border-color 200ms ease;
+}
+.cla .cla-block:hover {
+  border-color: var(--hairline-2);
+}
+.cla .cla-block-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* --------------------------------------------------------------------------
+   4. Hero card (HeadlineBlockView) — matches `.pulse-hero`
+   -------------------------------------------------------------------------- */
+.cla .cla-headline {
+  border: 1px solid var(--border-elev);
+  border-radius: 24px;
+  background: var(--surface-2);
+  padding: 22px 28px;
+  box-shadow:
+    var(--shadow-elev),
+    inset 0 0 0 1px var(--accent-line),
+    inset 0 0 60px -20px var(--accent-soft);
+  overflow: hidden;
+  margin-top: 0;
+}
+.cla .cla-headline-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+.cla .cla-headline-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.cla .cla-headline-eyebrow::before {
+  content: '';
+  width: 28px;
+  height: 1px;
+  background: var(--accent-line);
+}
+.cla .cla-headline-eyebrow-meta {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  color: var(--ink-mute);
+  text-transform: none;
+}
+.cla .cla-headline-title {
+  font-family: 'Inter', sans-serif;
+  font-size: clamp(20px, 2vw, 28px);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: var(--ink);
+  margin: 0;
+}
+.cla .cla-headline-title .hl {
+  color: var(--accent);
+  font-weight: 700;
+}
+.cla .cla-headline-body {
+  font-size: 14px;
+  color: var(--ink-soft);
+  line-height: 1.55;
+  margin: 8px 0 0;
+}
+
+/* --------------------------------------------------------------------------
+   5. KPI tile — matches `.syn-kpi` (no gradient icon tiles)
+   -------------------------------------------------------------------------- */
+.cla .cla-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+  margin-top: 0;
+}
+.cla .cla-kpi {
+  background: var(--surface-2);
+  border: 1px solid var(--border-card);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  transition: border-color 150ms ease;
+}
+.cla .cla-kpi:hover {
+  border-color: var(--hairline-2);
+}
+.cla .cla-kpi-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+.cla .cla-kpi-value {
+  font-family: 'Inter', sans-serif;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.018em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cla .cla-kpi-delta {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.cla .cla-delta-up   { color: var(--syn-green); }
+.cla .cla-delta-down { color: var(--syn-red); }
+.cla .cla-delta-flat { color: var(--ink-mute); }
+
+/* --------------------------------------------------------------------------
+   6. Tables — flat report table style, mirrors `.syn-table`
+   -------------------------------------------------------------------------- */
+.cla .cla-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+}
+.cla .cla-table thead th {
+  text-align: left;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+  padding: 8px 10px 8px 0;
+  border-bottom: 1px solid var(--hairline);
+  white-space: nowrap;
+  background: transparent;
+}
+.cla .cla-table thead th.num,
+.cla .cla-table thead th[align='right'] {
+  text-align: right;
+}
+.cla .cla-table thead th.center { text-align: center; }
+.cla .cla-table tbody td {
+  padding: 10px 10px 10px 0;
+  border-bottom: 1px solid var(--hairline);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cla .cla-table tbody td:first-child {
+  padding-left: 0;
+  color: var(--ink);
+  font-weight: 500;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cla .cla-table tbody tr:last-child td { border-bottom: 0; }
+.cla .cla-table tbody tr:hover td {
+  background: rgba(255, 255, 255, 0.02);
+}
+.cla .cla-table td.num,
+.cla .cla-table td[align='right'] {
+  text-align: right;
+}
+.cla .cla-table td.center { text-align: center; }
+
+/* --------------------------------------------------------------------------
+   7. Recommendations
+   -------------------------------------------------------------------------- */
+.cla .cla-rec-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cla .cla-rec {
+  padding: 12px 14px 12px 16px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-card);
+  border-left: 3px solid var(--ink-mute);
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.cla .cla-rec-high { border-left-color: var(--syn-red); }
+.cla .cla-rec-med  { border-left-color: var(--syn-amber); }
+.cla .cla-rec-low  { border-left-color: var(--syn-green); }
+
+.cla .cla-rec-sev {
+  width: 26px; height: 26px; border-radius: 50%;
+  display: grid; place-items: center;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px; font-weight: 700;
+  flex-shrink: 0;
+  margin-top: 1px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ink-mute);
+}
+.cla .cla-rec-high .cla-rec-sev { color: var(--syn-red);   background: var(--syn-red-soft); }
+.cla .cla-rec-med  .cla-rec-sev { color: var(--syn-amber); background: var(--syn-amber-soft); }
+.cla .cla-rec-low  .cla-rec-sev { color: var(--syn-green); background: var(--syn-green-soft); }
+.cla .cla-rec-body { flex: 1; min-width: 0; }
+.cla .cla-rec-title {
+  font-family: 'Inter', sans-serif;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.cla .cla-rec-text {
+  font-family: 'Inter', sans-serif;
+  font-size: 13px;
+  color: var(--ink-soft);
+  margin-top: 3px;
+  line-height: 1.5;
+}
+.cla .cla-rec-meta {
+  margin-top: 8px;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.cla .cla-rec-meta-chip {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ink-mute);
+  border: 1px solid var(--border-card);
+}
+
+/* --------------------------------------------------------------------------
+   8. Status pills — mirrors `.syn-pill-status`
+   -------------------------------------------------------------------------- */
+.cla .cla-pill-status {
+  display: inline-flex;
+  align-items: center;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  padding: 3px 7px;
+  border-radius: 4px;
+  border: 1px solid;
+  white-space: nowrap;
+}
+.cla .cla-pill-status[data-tone="good"] {
+  background: var(--syn-green-soft);
+  color: var(--syn-green);
+  border-color: var(--syn-green-line);
+}
+.cla .cla-pill-status[data-tone="warn"] {
+  background: var(--syn-amber-soft);
+  color: var(--syn-amber);
+  border-color: var(--syn-amber-line);
+}
+.cla .cla-pill-status[data-tone="bad"] {
+  background: var(--syn-red-soft);
+  color: var(--syn-red);
+  border-color: var(--syn-red-line);
+}
+.cla .cla-pill-status[data-tone="info"] {
+  background: var(--syn-blue-soft);
+  color: var(--syn-blue);
+  border-color: var(--syn-blue-line);
+}
+.cla .cla-pill-status[data-tone="mute"] {
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ink-mute);
+  border-color: var(--border-card);
+}
+
+/* --------------------------------------------------------------------------
+   9. Inline stub (pinned-artifact reference inside a thread)
+   -------------------------------------------------------------------------- */
+.cla .cla-inline-stub {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-card);
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  cursor: pointer;
+  transition: border-color 150ms ease;
+  position: relative;
+  overflow: hidden;
+}
+.cla .cla-inline-stub::before {
+  content: '';
+  position: absolute;
+  top: 0; bottom: 0; left: 0;
+  width: 3px;
+  background: var(--accent);
+  opacity: 0.55;
+}
+.cla .cla-inline-stub:hover {
+  border-color: var(--accent-line);
+}
+.cla .cla-inline-stub-icon {
+  width: 28px; height: 28px;
+  border-radius: 7px;
+  display: grid; place-items: center;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.cla .cla-inline-stub-body { flex: 1; min-width: 0; }
+.cla .cla-inline-stub-title {
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.cla .cla-inline-stub-sub {
+  font-family: 'Inter', sans-serif;
+  font-size: 11px;
+  color: var(--ink-mute);
+  margin-top: 2px;
+}
+.cla .cla-inline-stub-go {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+/* --------------------------------------------------------------------------
+   10. Left sidebar
+   The sidebar uses an OPAQUE darker fill (--canvas-2) so the page-level
+   grid texture stops at the panel edge. This is what gives the three
+   panes their distinct visual identity — without it, the grid bleeds
+   through everything and the layout reads as a single flat field.
+   -------------------------------------------------------------------------- */
 .cla .cla-sidebar {
-  background: rgba(10, 14, 20, 0.6);
-  border-right: 1px solid var(--cp-border);
+  background: var(--canvas-2);
+  border-right: 1px solid var(--hairline-2);
   display: flex;
   flex-direction: column;
   min-width: 0;
   overflow: hidden;
 }
 .cla .cla-sb-head {
-  padding: 14px 14px 10px;
-  border-bottom: 1px solid var(--cp-border);
+  padding: 16px 16px 14px;
+  border-bottom: 1px solid var(--hairline-2);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+/* Brand lockup: animated rotating LensMark + gradient "Clarion" wordmark.
+ * The mark uses the canonical 6-blade aperture geometry from auth/LensMark.tsx
+ * with `animated` so the blades rotate slowly (28s full revolution) and the
+ * accent blade pulses opacity — matches the login-page treatment. The
+ * wordmark uses a teal→rose linear gradient with a subtle shimmer animation
+ * so the brand element feels alive without being noisy. */
+.cla .cla-sb-head .cla-brand-lockup {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 10px;
 }
+.cla .cla-brand-wordmark {
+  font-family: 'Inter', sans-serif;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  background: linear-gradient(
+    90deg,
+    var(--accent) 0%,
+    var(--accent-2) 50%,
+    var(--accent) 100%
+  );
+  background-size: 200% 100%;
+  background-position: 0% 50%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  animation: cla-brand-shimmer 7s ease-in-out infinite;
+}
+@keyframes cla-brand-shimmer {
+  0%   { background-position: 0% 50%; }
+  50%  { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+/* Slow rotation lives inside LensMark itself via SVG <animateTransform>;
+ * we add a gentle accent-soft halo behind the mark when hovered so the
+ * lockup feels like a physical element on the surface. */
+.cla .cla-sb-head .cla-brand-lockup svg {
+  flex-shrink: 0;
+  filter: drop-shadow(0 0 8px var(--accent-soft));
+}
+@media (prefers-reduced-motion: reduce) {
+  .cla .cla-brand-wordmark { animation: none; background-position: 0% 50%; }
+}
+
+/* Legacy "C" orb fallback retained for any caller that hasn't switched
+ * to the LensMark + wordmark lockup yet. */
 .cla .cla-brand-mark {
   width: 30px; height: 30px;
   border-radius: 8px;
-  background: linear-gradient(135deg, var(--cp-primary), var(--cp-cyan));
-  color: var(--cp-deep);
-  display: grid; place-items: center;
-  font-weight: 700; font-size: 15px;
+  background: var(--accent-2);
+  color: var(--accent-2-ink);
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 15px;
   flex-shrink: 0;
+  box-shadow: 0 0 12px var(--accent-2-soft);
 }
 .cla .cla-brand-name {
-  font: 600 14px 'Inter', sans-serif;
+  font-family: 'Inter', sans-serif;
+  font-size: 14px;
+  font-weight: 600;
   letter-spacing: -0.01em;
+  color: var(--ink);
 }
 .cla .cla-brand-sub {
-  font: 500 9px 'Inter', sans-serif;
-  letter-spacing: 0.14em;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: var(--cp-text-mute);
-  margin-top: 1px;
+  color: var(--ink-mute);
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--hairline);
+  flex-shrink: 0;
 }
 .cla .cla-newbtn {
   margin: 12px 14px 0;
   padding: 9px 12px;
   border-radius: 10px;
-  background: rgba(0, 128, 255, 0.08);
-  border: 1px solid var(--cp-border-strong);
-  color: var(--cp-text);
-  font: 500 12.5px 'Inter', sans-serif;
-  display: flex; align-items: center; justify-content: space-between;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
   cursor: pointer;
-  transition: all .15s;
+  transition: filter 150ms ease;
 }
-.cla .cla-newbtn:hover {
-  background: rgba(0, 128, 255, 0.14);
-  border-color: var(--cp-border-cyan);
-}
+.cla .cla-newbtn:hover { filter: brightness(1.1); }
 .cla .cla-newbtn kbd {
-  font: 500 10px 'JetBrains Mono', monospace;
-  color: var(--cp-text-mute);
-  background: rgba(0, 0, 0, 0.3);
-  padding: 2px 6px;
-  border-radius: 4px;
-  border: 1px solid var(--cp-border);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--ink-mute);
+  background: rgba(255, 255, 255, 0.04);
+  padding: 3px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--hairline);
 }
 .cla .cla-sb-search {
   margin: 10px 14px;
-  padding: 7px 10px;
-  border-radius: 8px;
-  background: rgba(0, 0, 0, 0.25);
-  border: 1px solid var(--cp-border);
-  display: flex; align-items: center; gap: 7px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--canvas-2);
+  border: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  transition: border-color 150ms ease;
 }
+.cla .cla-sb-search:focus-within { border-color: var(--accent-line); }
 .cla .cla-sb-search input {
   background: none;
   border: none;
   outline: none;
-  color: var(--cp-text);
-  font: 400 12.5px 'Inter', sans-serif;
+  color: var(--ink);
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
   flex: 1;
   min-width: 0;
 }
-.cla .cla-sb-search input::placeholder { color: var(--cp-text-faint); }
+.cla .cla-sb-search input::placeholder { color: var(--ink-mute); }
 
 .cla .cla-proj-tree {
   flex: 1;
@@ -142,135 +654,229 @@
   padding: 8px 10px 14px;
 }
 .cla .cla-sb-label {
-  padding: 10px 6px 6px;
-  font: 500 10px 'Inter', sans-serif;
-  letter-spacing: 0.14em;
+  padding: 12px 6px 6px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: var(--cp-text-mute);
-  display: flex; align-items: center; justify-content: space-between;
+  color: var(--ink-mute);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 .cla .cla-sb-label-count {
   font-family: 'JetBrains Mono', monospace;
-  color: var(--cp-text-faint);
-  font-weight: 400;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: var(--ink-mute);
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
 }
-.cla .cla-proj-group {
-  margin-bottom: 4px;
-}
+.cla .cla-proj-group { margin-bottom: 4px; }
 .cla .cla-proj-row {
-  padding: 7px 9px;
-  border-radius: 7px;
-  color: var(--cp-text-dim);
-  font: 500 13px 'Inter', sans-serif;
-  display: flex; align-items: center; gap: 8px;
-  cursor: pointer;
-  transition: all .12s;
   position: relative;
+  padding: 7px 9px;
+  color: var(--ink-mute);
+  font-family: 'Inter', sans-serif;
+  font-size: 13px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: color 150ms ease;
+  border-radius: 7px;
 }
-.cla .cla-proj-row:hover {
-  background: rgba(255, 255, 255, 0.03);
-  color: var(--cp-text);
-}
+.cla .cla-proj-row:hover { color: var(--ink-soft); }
 .cla .cla-proj-row.active {
-  background: rgba(0, 128, 255, 0.1);
-  color: var(--cp-text);
+  color: var(--ink);
+  font-weight: 600;
+}
+.cla .cla-proj-row.active::after {
+  content: '';
+  position: absolute;
+  left: 9px; right: 9px; bottom: -1px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 2px;
 }
 .cla .cla-proj-count {
   margin-left: auto;
-  font: 500 10px 'JetBrains Mono', monospace;
-  color: var(--cp-text-faint);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--ink-mute);
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.cla .cla-proj-row.active .cla-proj-count {
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 .cla .cla-proj-thread {
+  position: relative;
   padding: 6px 9px 6px 26px;
-  border-radius: 6px;
-  color: var(--cp-text-mute);
-  font: 400 12.5px 'Inter', sans-serif;
-  display: flex; align-items: center; gap: 7px;
+  color: var(--ink-mute);
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 7px;
   cursor: pointer;
-  border-left: 2px solid transparent;
   margin-left: 14px;
-  transition: all .12s;
+  transition: color 150ms ease;
+  border-radius: 6px;
 }
-.cla .cla-proj-thread:hover {
-  color: var(--cp-text);
-  background: rgba(255, 255, 255, 0.02);
-}
+.cla .cla-proj-thread:hover { color: var(--ink-soft); }
 .cla .cla-proj-thread.active {
-  background: rgba(0, 128, 255, 0.06);
-  color: var(--cp-text);
-  border-left-color: var(--cp-text-mute);
+  color: var(--ink);
+  font-weight: 600;
+}
+.cla .cla-proj-thread.active::after {
+  content: '';
+  position: absolute;
+  left: 26px; right: 9px; bottom: -1px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 2px;
 }
 .cla .cla-proj-thread .cla-dot {
-  width: 4px; height: 4px; border-radius: 50%;
-  background: var(--cp-text-mute);
+  width: 4px; height: 4px;
+  border-radius: 50%;
+  background: var(--ink-mute);
   flex-shrink: 0;
+}
+.cla .cla-proj-thread.active .cla-dot {
+  background: var(--accent);
 }
 .cla .cla-sb-foot {
   padding: 10px 14px;
-  border-top: 1px solid var(--cp-border);
-  font: 500 11px 'Inter', sans-serif;
-  color: var(--cp-text-faint);
+  border-top: 1px solid var(--hairline);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
 }
 
-/* ─── Main chat column ────────────────────────────────────────────── */
+/* --------------------------------------------------------------------------
+   11. Center chat column — header, stream, action buttons
+   The chat pane is the only one that lets the page grid show through.
+   Its header gets its own subtle wash to anchor the project breadcrumb.
+   -------------------------------------------------------------------------- */
 .cla .cla-chat {
-  display: flex; flex-direction: column;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   min-height: 0;
 }
 .cla .cla-chat-head {
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--cp-border);
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--hairline-2);
   display: flex;
   align-items: center;
   gap: 12px;
+  background: linear-gradient(180deg, var(--canvas-2) 0%, transparent 100%);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 .cla .cla-chat-hdleft { flex: 1; min-width: 0; }
-.cla .cla-chat-hdright { display: flex; gap: 4px; }
+.cla .cla-chat-hdright { display: flex; gap: 6px; align-items: center; }
 .cla .cla-chat-crumb {
-  display: flex; align-items: center; gap: 7px;
-  font: 500 13px 'Inter', sans-serif;
-  color: var(--cp-text-mute);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: 'Inter', sans-serif;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cla .cla-chat-crumb-eyebrow {
+  position: relative;
+  padding-left: 14px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  margin-right: 6px;
+}
+.cla .cla-chat-crumb-eyebrow::before {
+  content: '';
+  position: absolute;
+  left: 0; top: 50%;
+  transform: translateY(-50%);
+  width: 6px; height: 6px;
+  background: var(--accent);
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .cla .cla-chat-crumb b {
-  color: var(--cp-text);
+  color: var(--ink);
   font-weight: 600;
 }
+.cla .cla-chat-crumb-sep {
+  color: var(--ink-mute);
+  font-size: 12px;
+  margin: 0 2px;
+}
+
 .cla .cla-actbtn {
   padding: 5px 10px;
   border-radius: 7px;
-  background: rgba(0, 0, 0, 0.25);
-  border: 1px solid var(--cp-border);
-  color: var(--cp-text-dim);
-  font: 500 11.5px 'Inter', sans-serif;
-  display: inline-flex; align-items: center; gap: 5px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--hairline);
+  color: var(--ink-soft);
+  font-family: 'Inter', sans-serif;
+  font-size: 11.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   cursor: pointer;
-  transition: all .12s;
+  transition: border-color 150ms ease, color 150ms ease;
 }
 .cla .cla-actbtn:hover {
-  border-color: var(--cp-border-cyan);
-  color: var(--cp-text);
+  border-color: var(--accent-line);
+  color: var(--ink);
 }
 .cla .cla-actbtn-primary {
-  background: rgba(0, 128, 255, 0.15);
-  border-color: var(--cp-border-cyan);
-  color: var(--cp-cyan);
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
 }
 .cla .cla-iconbtn {
   width: 28px; height: 28px;
   border-radius: 7px;
   background: transparent;
   border: 1px solid transparent;
-  color: var(--cp-text-mute);
-  display: grid; place-items: center;
+  color: var(--ink-mute);
+  display: grid;
+  place-items: center;
   cursor: pointer;
-  transition: all .12s;
+  transition: border-color 150ms ease, color 150ms ease, background 150ms ease;
 }
 .cla .cla-iconbtn:hover {
   background: rgba(255, 255, 255, 0.04);
-  border-color: var(--cp-border);
-  color: var(--cp-text);
+  border-color: var(--hairline);
+  color: var(--ink);
+}
+.cla .cla-iconbtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .cla .cla-chat-stream {
@@ -281,435 +887,348 @@
 }
 .cla .cla-chat-empty {
   height: 100%;
-  display: grid; place-items: center;
-  color: var(--cp-text-mute);
+  display: grid;
+  place-items: center;
   text-align: center;
   padding: 40px 24px;
 }
+.cla .cla-chat-empty-inner {
+  max-width: 480px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
 .cla .cla-chat-empty h3 {
-  font: 600 20px 'Inter', sans-serif;
-  color: var(--cp-text);
-  margin-bottom: 8px;
-  letter-spacing: -0.01em;
+  font-family: 'Inter', sans-serif;
+  font-size: 28px;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
 }
 .cla .cla-chat-empty p {
-  max-width: 380px;
-  margin: 0 auto 20px;
-  font: 400 14px 'Inter', sans-serif;
+  margin: 0;
+  font-family: 'Inter', sans-serif;
+  font-size: 14.5px;
   line-height: 1.55;
+  color: var(--ink-soft);
 }
 
-/* ─── Message bubbles ─────────────────────────────────────────────── */
+/* --------------------------------------------------------------------------
+   12. Message bubbles
+   -------------------------------------------------------------------------- */
 .cla .cla-msg {
   display: flex;
   gap: 12px;
-  margin-bottom: 22px;
+  margin-bottom: 16px;
 }
 .cla .cla-av {
   width: 30px; height: 30px;
   border-radius: 50%;
-  display: grid; place-items: center;
-  font: 600 12px 'Inter', sans-serif;
+  display: grid;
+  place-items: center;
+  font-family: 'Inter', sans-serif;
+  font-size: 12px;
+  font-weight: 600;
   flex-shrink: 0;
   background: rgba(255, 255, 255, 0.05);
-  border: 1px solid var(--cp-border);
-  color: var(--cp-text-dim);
+  border: 1px solid var(--hairline);
+  color: var(--ink-soft);
+  position: relative;
 }
 .cla .cla-av-clarion {
-  background: linear-gradient(135deg, rgba(0,128,255,0.2), rgba(0,230,230,0.12));
-  border-color: var(--cp-border-cyan);
-  color: var(--cp-cyan);
+  background: var(--surface-2);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+/* Rose pulse-dot accent on the Clarion avatar — the canonical place for rose. */
+.cla .cla-av-clarion::after {
+  content: '';
+  position: absolute;
+  top: -2px; right: -2px;
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  background: var(--accent-2);
+  border: 2px solid var(--canvas);
+  box-shadow: 0 0 8px var(--accent-2-soft);
 }
 .cla .cla-msg-body {
   flex: 1;
   min-width: 0;
   padding: 12px 14px;
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.02);
-  border: 1px solid var(--cp-border);
-  font: 400 14px 'Inter', sans-serif;
+  background: var(--surface);
+  border: 1px solid var(--border-card);
+  font-family: 'Inter', sans-serif;
+  font-size: 14px;
   line-height: 1.6;
-  color: var(--cp-text);
+  color: var(--ink);
 }
 .cla .cla-msg-head {
-  display: flex; align-items: center; gap: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin-bottom: 6px;
-  font: 500 12px 'Inter', sans-serif;
-  color: var(--cp-text-mute);
+  font-family: 'Inter', sans-serif;
+  font-size: 12px;
+  color: var(--ink-mute);
 }
-.cla .cla-msg-head b { color: var(--cp-text); font-weight: 600; }
-.cla .cla-msg-time { font: 400 11px 'JetBrains Mono', monospace; color: var(--cp-text-faint); }
+.cla .cla-msg-head b { color: var(--ink); font-weight: 600; }
+.cla .cla-msg-time {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  color: var(--ink-mute);
+  letter-spacing: 0.04em;
+}
 .cla .cla-msg-user .cla-msg-body {
-  background: rgba(0, 128, 255, 0.06);
-  border-color: var(--cp-border-strong);
+  background: var(--surface-2);
+  border-color: var(--hairline);
 }
 .cla .cla-msg-prose > * + * { margin-top: 10px; }
 .cla .cla-msg-prose p { margin: 0; }
-.cla .cla-msg-prose ul, .cla .cla-msg-prose ol {
+.cla .cla-msg-prose ul,
+.cla .cla-msg-prose ol {
   padding-left: 20px;
   margin: 0;
 }
 .cla .cla-msg-prose li { margin: 4px 0; }
 .cla .cla-msg-prose code {
-  background: rgba(0, 230, 230, 0.06);
-  border: 1px solid var(--cp-border-cyan);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
   padding: 1px 6px;
   border-radius: 4px;
-  font: 400 12.5px 'JetBrains Mono', monospace;
-  color: var(--cp-cyan);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12.5px;
+  color: var(--accent);
 }
-.cla .cla-msg-prose strong { color: var(--cp-text); font-weight: 600; }
-.cla .cla-msg-prose a { color: var(--cp-cyan); text-decoration: none; }
+.cla .cla-msg-prose strong { color: var(--ink); font-weight: 600; }
+.cla .cla-msg-prose a {
+  color: var(--accent);
+  text-decoration: none;
+}
 .cla .cla-msg-prose a:hover { text-decoration: underline; }
 
-/* ─── Tool indicator chip above assistant messages ───────────────── */
+/* --------------------------------------------------------------------------
+   13. Tool-call indicator above streaming assistant messages
+   -------------------------------------------------------------------------- */
 .cla .cla-tools-strip {
-  display: inline-flex; align-items: center; gap: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   padding: 5px 10px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.35);
-  border: 1px solid var(--cp-border);
-  font: 500 11px 'Inter', sans-serif;
-  color: var(--cp-text-mute);
+  background: var(--surface-2);
+  border: 1px solid var(--border-card);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--ink-soft);
   margin-bottom: 10px;
 }
 .cla .cla-tools-strip .spin {
   width: 10px; height: 10px;
-  border: 1.5px solid var(--cp-border-cyan);
-  border-top-color: var(--cp-cyan);
+  border: 1.5px solid var(--accent-line);
+  border-top-color: var(--accent);
   border-radius: 50%;
-  animation: cla-spin .9s linear infinite;
+  animation: cla-spin 0.9s linear infinite;
 }
 @keyframes cla-spin { to { transform: rotate(360deg); } }
 
-/* ─── Headline / hero banner ─────────────────────────────────────── */
-.cla .cla-headline {
-  padding: 14px 16px;
-  border-radius: 10px;
-  border: 1px solid var(--cp-border);
-  background: rgba(255, 255, 255, 0.02);
-  color: var(--cp-text);
-}
-.cla .cla-headline-eyebrow {
-  display: inline-flex; align-items: center; gap: 6px;
-  font: 500 11px 'Inter', sans-serif;
-  color: var(--cp-text-mute);
-  margin-bottom: 8px;
-}
-.cla .cla-headline-title {
-  font: 600 17px 'Inter', sans-serif;
-  line-height: 1.35;
-  letter-spacing: -0.01em;
-}
-.cla .cla-headline-title .hl { color: var(--cp-cyan); font-weight: 700; }
-.cla .cla-headline-body {
-  color: var(--cp-text-dim);
-  font: 400 13px 'Inter', sans-serif;
-  margin-top: 6px;
-  line-height: 1.5;
-}
-
-/* ─── KPI grid ─────────────────────────────────────────────────── */
-.cla .cla-kpi-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 8px;
-  margin-top: 10px;
-}
-.cla .cla-kpi {
-  padding: 11px 14px;
-  border-radius: 9px;
-  background: rgba(10, 14, 20, 0.5);
-  border: 1px solid var(--cp-border-strong);
-  display: flex; flex-direction: column; gap: 4px;
-}
-.cla .cla-kpi-label {
-  font: 500 10px 'Inter', sans-serif;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--cp-text-mute);
-}
-.cla .cla-kpi-value {
-  font: 600 19px 'JetBrains Mono', monospace;
-  color: var(--cp-text);
-  line-height: 1;
-  letter-spacing: -0.02em;
-}
-.cla .cla-kpi-delta {
-  font: 500 11px 'JetBrains Mono', monospace;
-  display: inline-flex; align-items: center; gap: 3px;
-}
-.cla .cla-delta-up { color: var(--cp-up); }
-.cla .cla-delta-down { color: var(--cp-down); }
-.cla .cla-delta-flat { color: var(--cp-text-mute); }
-
-/* ─── Block chrome ───────────────────────────────────────────────── */
-.cla .cla-block {
-  margin-top: 14px;
-  border-radius: 10px;
-  border: 1px solid var(--cp-border);
-  background: rgba(255, 255, 255, 0.015);
-  overflow: hidden;
-}
-.cla .cla-block-head {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--cp-border);
-}
-.cla .cla-block-title {
-  font: 600 12.5px 'Inter', sans-serif;
-  color: var(--cp-text);
-}
-.cla .cla-block-sub {
-  font: 400 11px 'Inter', sans-serif;
-  color: var(--cp-text-mute);
-  margin-top: 2px;
-}
-.cla .cla-block-body { padding: 12px 14px; }
-
-/* ─── Tables ─────────────────────────────────────────────────────── */
-.cla .cla-table {
-  width: 100%;
-  border-collapse: collapse;
-  font: 400 12.5px 'Inter', sans-serif;
-}
-.cla .cla-table thead th {
-  text-align: left;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--cp-border);
-  color: var(--cp-text-mute);
-  font: 500 10.5px 'Inter', sans-serif;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  background: rgba(0, 0, 0, 0.2);
-}
-.cla .cla-table td {
-  padding: 9px 10px;
-  border-bottom: 1px solid var(--cp-border);
-  color: var(--cp-text);
-}
-.cla .cla-table tr:last-child td { border-bottom: none; }
-.cla .cla-table tr:hover td { background: rgba(0, 230, 230, 0.03); }
-.cla .cla-table td.num, .cla .cla-table th.num { text-align: right; font-family: 'JetBrains Mono', monospace; }
-.cla .cla-table td.center, .cla .cla-table th.center { text-align: center; }
-
-/* ─── Recommendations ────────────────────────────────────────────── */
-.cla .cla-rec-list { display: flex; flex-direction: column; gap: 10px; }
-.cla .cla-rec {
-  padding: 12px 14px 12px 16px;
-  border-radius: 9px;
-  border-left: 3px solid var(--cp-text-mute);
-  background: rgba(0, 0, 0, 0.2);
-  border-top: 1px solid var(--cp-border);
-  border-right: 1px solid var(--cp-border);
-  border-bottom: 1px solid var(--cp-border);
-  display: flex; gap: 12px; align-items: flex-start;
-}
-.cla .cla-rec-high { border-left-color: var(--cp-down); }
-.cla .cla-rec-med { border-left-color: var(--cp-warn); }
-.cla .cla-rec-low { border-left-color: var(--cp-up); }
-.cla .cla-rec-sev {
-  width: 26px; height: 26px; border-radius: 50%;
-  display: grid; place-items: center;
-  font: 600 11px 'JetBrains Mono', monospace;
-  flex-shrink: 0; margin-top: 1px;
-  background: rgba(0, 0, 0, 0.3);
-  color: var(--cp-text-dim);
-}
-.cla .cla-rec-high .cla-rec-sev { color: var(--cp-down); }
-.cla .cla-rec-med .cla-rec-sev { color: var(--cp-warn); }
-.cla .cla-rec-low .cla-rec-sev { color: var(--cp-up); }
-.cla .cla-rec-body { flex: 1; min-width: 0; }
-.cla .cla-rec-title { font: 600 13.5px 'Inter', sans-serif; color: var(--cp-text); }
-.cla .cla-rec-text { font: 400 13px 'Inter', sans-serif; color: var(--cp-text-dim); margin-top: 3px; line-height: 1.5; }
-.cla .cla-rec-meta {
-  margin-top: 8px;
-  display: flex; gap: 8px; flex-wrap: wrap;
-  font: 500 11px 'Inter', sans-serif;
-  color: var(--cp-text-mute);
-}
-.cla .cla-rec-meta-chip {
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.3);
-  border: 1px solid var(--cp-border);
-}
-
-/* ─── Inline stub (for pinned artifacts referenced inline) ───────── */
-.cla .cla-inline-stub {
-  margin-top: 10px;
-  padding: 10px 12px 10px 14px;
-  border-radius: 8px;
-  background: rgba(0, 0, 0, 0.25);
-  border: 1px solid var(--cp-border);
-  display: flex; gap: 11px; align-items: center;
-  cursor: pointer;
-  transition: all .15s;
-  position: relative;
-}
-.cla .cla-inline-stub::before {
-  content: '';
-  position: absolute; top: 0; bottom: 0; left: 0;
-  width: 3px;
-  background: var(--cp-text-mute);
-  opacity: 0.5;
-}
-.cla .cla-inline-stub:hover { border-color: var(--cp-border-cyan); }
-.cla .cla-inline-stub-icon {
-  width: 28px; height: 28px; border-radius: 7px;
-  display: grid; place-items: center;
-  background: rgba(0, 0, 0, 0.3);
-  border: 1px solid var(--cp-border);
-  color: var(--cp-text-dim);
-  flex-shrink: 0;
-}
-.cla .cla-inline-stub-body { flex: 1; min-width: 0; }
-.cla .cla-inline-stub-title { font: 600 12.5px 'Inter', sans-serif; color: var(--cp-text); }
-.cla .cla-inline-stub-sub { font: 400 11px 'Inter', sans-serif; color: var(--cp-text-mute); margin-top: 2px; }
-.cla .cla-inline-stub-go { font: 500 11px 'Inter', sans-serif; color: var(--cp-text-mute); }
-
-/* ─── Composer ───────────────────────────────────────────────────── */
+/* --------------------------------------------------------------------------
+   14. Composer — mirrors `.mc-asker`
+   -------------------------------------------------------------------------- */
 .cla .cla-composer-wrap {
-  padding: 12px 24px 20px;
-  border-top: 1px solid var(--cp-border);
+  padding: 14px 24px 20px;
+  border-top: 1px solid var(--hairline-2);
+  background: linear-gradient(0deg, var(--canvas-2) 0%, transparent 100%);
 }
 .cla .cla-composer-chips {
-  display: flex; gap: 6px; flex-wrap: wrap;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
   margin-bottom: 10px;
 }
 .cla .cla-chip {
-  padding: 5px 10px;
+  padding: 6px 12px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.25);
-  border: 1px solid var(--cp-border);
-  color: var(--cp-text-dim);
-  font: 500 11.5px 'Inter', sans-serif;
+  background: var(--surface);
+  border: 1px solid var(--border-card);
+  color: var(--ink-soft);
+  font-family: 'Inter', sans-serif;
+  font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
-  transition: all .15s;
+  transition: border-color 150ms ease, color 150ms ease, background 150ms ease;
 }
 .cla .cla-chip:hover {
-  border-color: var(--cp-border-cyan);
-  color: var(--cp-text);
+  border-color: var(--accent-line);
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 .cla .cla-composer {
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.02);
-  border: 1px solid var(--cp-border-strong);
-  display: flex; align-items: center; gap: 10px;
-  transition: all .15s;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px 10px 18px;
+  border-radius: 14px;
+  background: var(--canvas-2);
+  border: 1px solid var(--hairline);
+  transition: border-color 150ms ease;
 }
 .cla .cla-composer:focus-within {
-  border-color: var(--cp-border-cyan);
-  box-shadow: 0 0 0 2px rgba(0, 230, 230, 0.08);
+  border-color: var(--accent-line);
 }
 .cla .cla-composer-input {
   flex: 1;
   min-width: 0;
-  background: none;
-  border: none;
-  outline: none;
-  color: var(--cp-text);
-  font: 400 14px 'Inter', sans-serif;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  color: var(--ink);
+  font: 400 14px/1.4 'Inter', sans-serif;
   resize: none;
   max-height: 140px;
+  padding: 6px 0;
 }
-.cla .cla-composer-input::placeholder { color: var(--cp-text-faint); }
+.cla .cla-composer-input::placeholder { color: var(--ink-mute); }
 .cla .cla-composer-send {
-  width: 34px; height: 34px;
-  border-radius: 8px;
-  background: linear-gradient(135deg, var(--cp-primary), var(--cp-cyan));
-  color: var(--cp-deep);
-  display: grid; place-items: center;
+  width: 36px; height: 36px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  display: grid;
+  place-items: center;
   cursor: pointer;
   border: none;
   flex-shrink: 0;
-  transition: transform .15s;
+  transition: filter 150ms ease;
 }
+.cla .cla-composer-send:hover:not(:disabled) { filter: brightness(1.08); }
 .cla .cla-composer-send:disabled {
   opacity: 0.35;
   cursor: not-allowed;
 }
-.cla .cla-composer-send:hover:not(:disabled) { transform: translateY(-1px); }
 .cla .cla-composer-stop {
-  width: 34px; height: 34px;
-  border-radius: 8px;
-  background: rgba(239, 68, 68, 0.15);
-  border: 1px solid rgba(239, 68, 68, 0.4);
-  color: #ef4444;
-  display: grid; place-items: center;
+  width: 36px; height: 36px;
+  border-radius: 9px;
+  background: var(--crit-soft);
+  border: 1px solid var(--crit-line);
+  color: var(--crit);
+  display: grid;
+  place-items: center;
   cursor: pointer;
   flex-shrink: 0;
 }
 
-/* ─── Right canvas (Knowledge) ───────────────────────────────────── */
+/* --------------------------------------------------------------------------
+   15. Right canvas (Knowledge)
+   Same opaque-fill treatment as the left sidebar — gives the page its
+   three-band structure and stops the grid from leaking through.
+   -------------------------------------------------------------------------- */
 .cla .cla-canvas {
-  background: rgba(10, 14, 20, 0.6);
-  border-left: 1px solid var(--cp-border);
-  display: flex; flex-direction: column;
+  background: var(--canvas-2);
+  border-left: 1px solid var(--hairline-2);
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   overflow: hidden;
 }
 .cla .cla-knowledge-head {
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--cp-border);
-  display: flex; align-items: center; gap: 10px;
+  padding: 16px 16px 14px;
+  border-bottom: 1px solid var(--hairline-2);
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 .cla .cla-knowledge-head h3 {
   flex: 1;
-  display: flex; align-items: center; gap: 9px;
-  font: 600 13px 'Inter', sans-serif;
-  color: var(--cp-text);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-family: 'Inter', sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0;
 }
 .cla .cla-knowledge-head small {
-  font: 400 10.5px 'Inter', sans-serif;
-  color: var(--cp-text-mute);
+  font-family: 'Inter', sans-serif;
+  font-size: 10.5px;
   font-weight: 400;
+  color: var(--ink-mute);
 }
 .cla .cla-canvas-title-icon {
-  width: 24px; height: 24px; border-radius: 6px;
-  background: rgba(0, 0, 0, 0.3);
-  border: 1px solid var(--cp-border);
-  color: var(--cp-text-dim);
-  display: grid; place-items: center;
+  width: 24px; height: 24px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
 }
 .cla .cla-canvas-body {
   flex: 1;
   overflow-y: auto;
-  padding: 6px 14px 20px;
+  padding: 12px 14px 20px;
 }
-.cla .cla-know-section { margin-top: 16px; }
+.cla .cla-know-section { margin-top: 18px; }
+.cla .cla-know-section:first-child { margin-top: 4px; }
 .cla .cla-know-section-label {
-  padding: 6px 4px 7px;
-  display: flex; align-items: center; gap: 7px;
-  font: 500 10.5px 'Inter', sans-serif;
-  letter-spacing: 0.1em;
+  position: relative;
+  padding: 0 0 8px 14px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: var(--cp-text-mute);
+  color: var(--accent);
   margin-bottom: 6px;
+}
+.cla .cla-know-section-label::before {
+  content: '';
+  position: absolute;
+  left: 0; top: calc(50% - 4px);
+  transform: translateY(-50%);
+  width: 6px; height: 6px;
+  background: var(--accent);
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .cla .cla-know-section-count {
   margin-left: auto;
   font-family: 'JetBrains Mono', monospace;
-  color: var(--cp-text-faint);
-  text-transform: none;
-  letter-spacing: 0;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--ink-mute);
+  text-transform: uppercase;
 }
 .cla .cla-know-context {
   padding: 12px 14px;
-  border-radius: 9px;
-  background: rgba(255, 255, 255, 0.02);
-  border: 1px solid var(--cp-border);
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-card);
   position: relative;
 }
 .cla .cla-know-context::before {
-  content: ''; position: absolute; top: 10px; bottom: 10px; left: 0; width: 2px;
-  background: var(--cp-text-mute);
+  content: '';
+  position: absolute;
+  top: 12px; bottom: 12px; left: 0;
+  width: 2px;
+  background: var(--accent);
   border-radius: 2px;
+  opacity: 0.7;
 }
 .cla .cla-know-context p {
-  font: 400 12.5px 'Inter', sans-serif;
-  color: var(--cp-text-dim);
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  color: var(--ink-soft);
   line-height: 1.55;
   margin: 0;
 }
@@ -718,99 +1237,140 @@
   background: transparent;
   border: none;
   outline: none;
-  color: var(--cp-text);
-  font: 400 12.5px 'Inter', sans-serif;
+  color: var(--ink);
+  font: 400 12.5px/1.55 'Inter', sans-serif;
   resize: vertical;
   min-height: 80px;
-  line-height: 1.55;
 }
 .cla .cla-know-context-edit {
-  display: flex; gap: 6px;
+  display: flex;
+  gap: 6px;
   margin-top: 8px;
 }
 .cla .cla-know-asset {
   padding: 10px 12px;
-  border-radius: 8px;
-  background: rgba(0, 0, 0, 0.2);
-  border: 1px solid var(--cp-border);
-  display: flex; gap: 10px; align-items: center;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-card);
+  display: flex;
+  gap: 10px;
+  align-items: center;
   cursor: pointer;
   margin-bottom: 6px;
-  transition: all .12s;
+  transition: border-color 150ms ease;
 }
-.cla .cla-know-asset:hover { border-color: var(--cp-border-cyan); }
+.cla .cla-know-asset:hover { border-color: var(--accent-line); }
 .cla .cla-know-asset-ic {
-  width: 28px; height: 28px; border-radius: 7px;
-  display: grid; place-items: center;
-  background: rgba(0, 0, 0, 0.3);
-  border: 1px solid var(--cp-border);
-  color: var(--cp-text-dim);
+  width: 28px; height: 28px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  background: var(--surface-2);
+  border: 1px solid var(--border-card);
+  color: var(--ink-soft);
   flex-shrink: 0;
 }
 .cla .cla-know-asset-body { flex: 1; min-width: 0; }
 .cla .cla-know-asset-body h5 {
-  font: 600 12.5px 'Inter', sans-serif;
-  color: var(--cp-text);
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
   margin: 0;
 }
 .cla .cla-know-asset-body p {
-  font: 400 11px 'Inter', sans-serif;
-  color: var(--cp-text-mute);
+  font-family: 'Inter', sans-serif;
+  font-size: 11px;
+  color: var(--ink-mute);
   margin: 2px 0 0;
 }
 .cla .cla-know-asset-meta {
-  font: 500 10px 'Inter', sans-serif;
-  letter-spacing: 0.08em;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: var(--cp-text-mute);
-  padding: 3px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--cp-border);
+  color: var(--ink-mute);
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-card);
 }
 .cla .cla-know-asset-unpin {
   opacity: 0;
-  transition: opacity .12s;
+  transition: opacity 150ms ease;
 }
 .cla .cla-know-asset:hover .cla-know-asset-unpin { opacity: 1; }
 
 .cla .cla-know-src {
   padding: 10px 12px;
-  border-radius: 8px;
-  background: rgba(0, 0, 0, 0.2);
-  border: 1px solid var(--cp-border);
-  display: flex; gap: 10px; align-items: center;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-card);
+  display: flex;
+  gap: 10px;
+  align-items: center;
   margin-bottom: 6px;
 }
 .cla .cla-know-src-logo {
-  width: 26px; height: 26px; border-radius: 6px;
-  display: grid; place-items: center;
-  font: 700 10px 'Inter', sans-serif;
+  width: 26px; height: 26px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
   flex-shrink: 0;
+  color: #ffffff;
 }
+/* Module-identity colors — match .pulse-source-pill mapping. */
+.cla .cla-know-src-logo.g { background: var(--mod-gads); color: #1a1200; }
+.cla .cla-know-src-logo.m { background: var(--mod-meta); }
+.cla .cla-know-src-logo.s { background: var(--syn-purple); }
+.cla .cla-know-src-logo.a { background: var(--syn-blue); }
+.cla .cla-know-src-logo.c { background: var(--accent); color: var(--accent-ink); }
+
 .cla .cla-know-src-body {
   flex: 1;
   min-width: 0;
-  font: 500 12px 'Inter', sans-serif;
-  color: var(--cp-text);
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink);
 }
 .cla .cla-know-src-body small {
   display: block;
-  font: 400 10.5px 'JetBrains Mono', monospace;
-  color: var(--cp-text-mute);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: var(--ink-mute);
   margin-top: 1px;
+  text-transform: none;
 }
 .cla .cla-know-src-status {
-  font: 500 11px 'Inter', sans-serif;
-  color: var(--cp-up);
-  display: inline-flex; align-items: center; gap: 4px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--syn-green);
 }
 
-/* ─── Pin button appearing on blocks ──────────────────────────────── */
+/* --------------------------------------------------------------------------
+   16. Pin button — appears in block-head right slot
+   -------------------------------------------------------------------------- */
 .cla .cla-block-head .cla-iconbtn.cla-pin-btn[data-pinned="true"] {
-  color: var(--cp-cyan);
+  color: var(--accent);
 }
 
-/* ─── Chart container ────────────────────────────────────────────── */
+/* --------------------------------------------------------------------------
+   17. Chart container
+   -------------------------------------------------------------------------- */
 .cla .cla-chart-wrap {
   width: 100%;
   height: 220px;

@@ -1,6 +1,7 @@
-import { ShieldCheck, AlertCircle } from 'lucide-react'
+import { AlertCircle } from 'lucide-react'
 import type { DataSummaryBlock } from '../../../types/analystBlocks'
 import { PinButton } from '../PinButton'
+import { SectionHeader } from './SectionHeader'
 
 export function DataSummaryBlockView({
   block,
@@ -17,35 +18,36 @@ export function DataSummaryBlockView({
 
   return (
     <div className="cla-block" data-block-id={block.block_id}>
-      <div className="cla-block-head">
-        <div>
-          <div className="cla-block-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <ShieldCheck size={13} style={{ color: 'var(--cp-cyan)' }} />
-            {block.title}
-          </div>
-          {block.subtitle ? <div className="cla-block-sub">{block.subtitle}</div> : null}
-        </div>
-        <PinButton
-          block={block}
-          projectId={projectId}
-          sourceMessageId={sourceMessageId}
-          sourceConversationId={sourceConversationId}
-        />
-      </div>
+      <SectionHeader
+        eyebrow="DATA SOURCES"
+        title={block.title}
+        subtitle={block.subtitle}
+        rightSlot={
+          <PinButton
+            block={block}
+            projectId={projectId}
+            sourceMessageId={sourceMessageId}
+            sourceConversationId={sourceConversationId}
+          />
+        }
+      />
       <div className="cla-block-body">
         {hasWarnings ? (
           <div
+            className="cla-pill-status"
+            data-tone="warn"
             style={{
+              alignSelf: 'flex-start',
               padding: '8px 10px',
-              marginBottom: 10,
-              borderRadius: 7,
-              border: '1px solid rgba(245,158,11,0.3)',
-              background: 'rgba(245,158,11,0.06)',
-              color: 'var(--cp-warn)',
-              fontSize: 12,
+              fontSize: 11,
+              letterSpacing: '0.04em',
+              textTransform: 'none',
+              fontFamily: "'Inter', sans-serif",
+              fontWeight: 500,
               display: 'flex',
               alignItems: 'flex-start',
               gap: 8,
+              maxWidth: '100%',
             }}
           >
             <AlertCircle size={13} style={{ marginTop: 2, flexShrink: 0 }} />
@@ -59,20 +61,18 @@ export function DataSummaryBlockView({
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
           {block.platforms_queried.map((p) => (
-            <span key={p} className="cla-rec-meta-chip" style={{ fontSize: 11 }}>
+            <span key={p} className="cla-rec-meta-chip">
               {p}
             </span>
           ))}
-          {block.date_ranges.length > 0
-            ? (
-                <span className="cla-rec-meta-chip" style={{ fontSize: 11 }}>
-                  {(block.date_ranges[0] as { start?: string; end?: string }).start} →{' '}
-                  {(block.date_ranges[0] as { start?: string; end?: string }).end}
-                </span>
-              )
-            : null}
+          {block.date_ranges.length > 0 ? (
+            <span className="cla-rec-meta-chip">
+              {(block.date_ranges[0] as { start?: string; end?: string }).start} →{' '}
+              {(block.date_ranges[0] as { start?: string; end?: string }).end}
+            </span>
+          ) : null}
           {block.facilities.map((f) => (
-            <span key={f} className="cla-rec-meta-chip" style={{ fontSize: 11 }}>
+            <span key={f} className="cla-rec-meta-chip">
               {f}
             </span>
           ))}
@@ -81,13 +81,14 @@ export function DataSummaryBlockView({
         {block.tools_executed.length > 0 ? (
           <div
             style={{
-              marginTop: 8,
-              fontSize: 11,
-              color: 'var(--cp-text-mute)',
-              fontFamily: 'JetBrains Mono, monospace',
+              fontFamily: "'JetBrains Mono', monospace",
+              fontSize: 10.5,
+              color: 'var(--ink-mute)',
+              letterSpacing: '0.04em',
             }}
           >
-            Tools: {block.tools_executed.join(', ')}
+            <span style={{ color: 'var(--ink-soft)' }}>Tools:</span>{' '}
+            {block.tools_executed.join(', ')}
           </div>
         ) : null}
       </div>

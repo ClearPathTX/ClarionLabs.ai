@@ -1,5 +1,6 @@
 import type { TableBlock, CellFormat } from '../../../types/analystBlocks'
 import { PinButton } from '../PinButton'
+import { SectionHeader } from './SectionHeader'
 
 function formatCell(value: unknown, fmt?: CellFormat): string {
   if (value === null || value === undefined || value === '') return '—'
@@ -20,6 +21,18 @@ function formatCell(value: unknown, fmt?: CellFormat): string {
   return String(value)
 }
 
+/**
+ * Derive a semantic eyebrow label from the block title. Backend titles
+ * like "Top Google campaigns by spend" or "Top keywords by spend" follow
+ * a stable pattern, so we extract the noun and uppercase it. Falls back
+ * to BREAKDOWN.
+ */
+function eyebrowFromTitle(title: string): string {
+  const m = title.match(/top\s+(?:google\s+|meta\s+)?(\w+)/i)
+  if (m) return `TOP ${m[1].toUpperCase()}`
+  return 'BREAKDOWN'
+}
+
 export function TableBlockView({
   block,
   projectId,
@@ -34,18 +47,19 @@ export function TableBlockView({
   const numericFmts: CellFormat[] = ['currency', 'percent', 'number']
   return (
     <div className="cla-block" data-block-id={block.block_id}>
-      <div className="cla-block-head">
-        <div>
-          <div className="cla-block-title">{block.title}</div>
-          {block.subtitle ? <div className="cla-block-sub">{block.subtitle}</div> : null}
-        </div>
-        <PinButton
-          block={block}
-          projectId={projectId}
-          sourceMessageId={sourceMessageId}
-          sourceConversationId={sourceConversationId}
-        />
-      </div>
+      <SectionHeader
+        eyebrow={eyebrowFromTitle(block.title)}
+        title={block.title}
+        subtitle={block.subtitle}
+        rightSlot={
+          <PinButton
+            block={block}
+            projectId={projectId}
+            sourceMessageId={sourceMessageId}
+            sourceConversationId={sourceConversationId}
+          />
+        }
+      />
       <div className="cla-block-body" style={{ overflowX: 'auto' }}>
         <table className="cla-table">
           <thead>
@@ -82,7 +96,9 @@ export function TableBlockView({
             style={{
               padding: '8px 10px 0',
               fontSize: 11,
-              color: 'var(--cp-text-mute)',
+              color: 'var(--ink-mute)',
+              fontFamily: "'JetBrains Mono', monospace",
+              letterSpacing: '0.04em',
             }}
           >
             Showing {block.rows.length} of {block.total_rows} rows

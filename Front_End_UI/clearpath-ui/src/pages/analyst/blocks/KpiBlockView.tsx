@@ -1,6 +1,7 @@
 import { ArrowUp, ArrowDown, Minus } from 'lucide-react'
 import type { KpiBlock } from '../../../types/analystBlocks'
 import { PinButton } from '../PinButton'
+import { SectionHeader } from './SectionHeader'
 
 export function KpiBlockView({
   block,
@@ -15,18 +16,19 @@ export function KpiBlockView({
 }) {
   return (
     <div className="cla-block" data-block-id={block.block_id}>
-      <div className="cla-block-head">
-        <div>
-          <div className="cla-block-title">{block.title}</div>
-          {block.subtitle ? <div className="cla-block-sub">{block.subtitle}</div> : null}
-        </div>
-        <PinButton
-          block={block}
-          projectId={projectId}
-          sourceMessageId={sourceMessageId}
-          sourceConversationId={sourceConversationId}
-        />
-      </div>
+      <SectionHeader
+        eyebrow="KEY METRICS"
+        title={block.title}
+        subtitle={block.subtitle}
+        rightSlot={
+          <PinButton
+            block={block}
+            projectId={projectId}
+            sourceMessageId={sourceMessageId}
+            sourceConversationId={sourceConversationId}
+          />
+        }
+      />
       <div className="cla-block-body">
         <div className="cla-kpi-grid">
           {block.items.map((item, idx) => (

@@ -3,13 +3,13 @@ import { analystApi } from '../../services/analystApi'
 import { conversationApi, type ConversationDetail } from '../../services/conversationApi'
 import { projectsApi, type Project } from '../../services/projectsApi'
 import type { AnalystBlock, MessagePart } from '../../types/analystBlocks'
+import { GlobalNav } from '../../components/navigation/GlobalNav'
 import { ProjectSidebar, INBOX_PROJECT_ID } from './ProjectSidebar'
 import { ChatStream } from './ChatStream'
 import { KnowledgeCanvas } from './KnowledgeCanvas'
 import type { AnalystMessage } from './MessageBubble'
 
 import '../../styles/analyst-v3.css'
-import '../../styles/analyst-v3-variant-2b.css'
 
 const SUGGESTION_CHIPS = [
   'How did CPL trend last 14 days?',
@@ -334,7 +334,8 @@ export function AnalystV3() {
   }
 
   return (
-    <div className="cla cla-cp cla-cp2 cla-cp2b">
+    <div className="cla cla-cp mc-shell">
+      <GlobalNav module={{ title: 'AI Analyst' }} />
       <div className="cla-shell">
         <ProjectSidebar
           activeProjectId={activeProjectId}

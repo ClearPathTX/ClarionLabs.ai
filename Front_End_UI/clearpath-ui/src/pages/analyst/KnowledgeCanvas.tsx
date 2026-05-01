@@ -1,9 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
   Library,
-  MessageSquareQuote,
-  Pin,
-  Plug,
   CircleCheck,
   CircleAlert,
   CircleDashed,
@@ -28,13 +25,19 @@ interface KnowledgeCanvasProps {
   onProjectUpdated?: (project: Project) => void
 }
 
+/** CSS class on the platform-dot logo. Maps to colors in analyst-v3.css:
+ *   g → Google Ads (--mod-gads), m → Meta (--mod-meta),
+ *   s → Salesforce (--syn-purple), a → GA4 (--syn-blue),
+ *   c → CTM (--accent). */
+type SourceCssClass = 'g' | 'm' | 's' | 'a' | 'c'
+
 interface ConnectedSource {
   label: string
   platform: string
   identifier: string
   last_sync?: string
   status: 'healthy' | 'warning' | 'failing' | 'unknown'
-  cssClass: 'g' | 'm' | 's'
+  cssClass: SourceCssClass
 }
 
 interface AccountsApiResponse {
@@ -50,12 +53,12 @@ interface AccountsApiResponse {
   consecutive_failures?: number
 }
 
-const PLATFORM_LABELS: Record<string, { label: string; pretty: string; cssClass: 'g' | 'm' | 's' }> = {
+const PLATFORM_LABELS: Record<string, { label: string; pretty: string; cssClass: SourceCssClass }> = {
   google_ads: { label: 'GA', pretty: 'Google Ads', cssClass: 'g' },
   meta_ads: { label: 'FB', pretty: 'Meta Business', cssClass: 'm' },
-  ga4: { label: 'GA4', pretty: 'Google Analytics 4', cssClass: 'g' },
+  ga4: { label: 'A4', pretty: 'Google Analytics 4', cssClass: 'a' },
   salesforce: { label: 'SF', pretty: 'Salesforce CRM', cssClass: 's' },
-  ctm: { label: 'CT', pretty: 'CallTrackingMetrics', cssClass: 's' },
+  ctm: { label: 'CT', pretty: 'CallTrackingMetrics', cssClass: 'c' },
 }
 
 function formatRelativeTime(iso?: string | null): string | undefined {
@@ -156,11 +159,12 @@ export function KnowledgeCanvas({
           .filter((a) => a.is_active)
           .slice(0, 6)
           .map((a) => {
-            const platMeta = PLATFORM_LABELS[a.platform] ?? {
-              label: a.platform.slice(0, 2).toUpperCase(),
-              pretty: a.platform,
-              cssClass: 's' as const,
-            }
+            const platMeta: { label: string; pretty: string; cssClass: SourceCssClass } =
+              PLATFORM_LABELS[a.platform] ?? {
+                label: a.platform.slice(0, 2).toUpperCase(),
+                pretty: a.platform,
+                cssClass: 's',
+              }
             return {
               label: platMeta.label,
               platform: platMeta.pretty,
@@ -247,7 +251,7 @@ export function KnowledgeCanvas({
             style={{
               padding: 28,
               textAlign: 'center',
-              color: 'var(--cp-text-mute)',
+              color: 'var(--ink-mute)',
               fontSize: 13,
               lineHeight: 1.5,
             }}
@@ -274,7 +278,7 @@ export function KnowledgeCanvas({
       <div className="cla-canvas-body">
         <div className="cla-know-section">
           <div className="cla-know-section-label">
-            <MessageSquareQuote size={11} /> Project context
+            Project context
             <span className="cla-know-section-count">applied to every thread</span>
           </div>
           <div className="cla-know-context">
@@ -311,7 +315,7 @@ export function KnowledgeCanvas({
                   {project.context_instructions ? (
                     project.context_instructions
                   ) : (
-                    <span style={{ color: 'var(--cp-text-mute)' }}>
+                    <span style={{ color: 'var(--ink-mute)' }}>
                       No project context yet. Add it here and Clarion will apply it to every thread
                       in this project.
                     </span>
@@ -329,17 +333,17 @@ export function KnowledgeCanvas({
 
         <div className="cla-know-section">
           <div className="cla-know-section-label">
-            <Pin size={11} /> Pinned artifacts
+            Pinned artifacts
             <span className="cla-know-section-count">{artifacts.length}</span>
           </div>
           {artifacts.length === 0 ? (
             <div
               style={{
                 padding: '10px 12px',
-                border: '1px dashed var(--cp-border)',
+                border: '1px dashed var(--hairline)',
                 borderRadius: 8,
                 fontSize: 12,
-                color: 'var(--cp-text-mute)',
+                color: 'var(--ink-mute)',
               }}
             >
               Pin a chart, table, or recommendation from a thread to keep it here.
@@ -393,9 +397,9 @@ export function KnowledgeCanvas({
                 marginTop: 8,
                 padding: '6px 10px',
                 borderRadius: 6,
-                background: 'rgba(239, 68, 68, 0.08)',
-                border: '1px solid rgba(239, 68, 68, 0.3)',
-                color: '#ef4444',
+                background: 'var(--syn-red-soft)',
+                border: '1px solid var(--syn-red-line)',
+                color: 'var(--syn-red)',
                 fontSize: 11.5,
                 lineHeight: 1.4,
               }}
@@ -407,7 +411,7 @@ export function KnowledgeCanvas({
 
         <div className="cla-know-section">
           <div className="cla-know-section-label">
-            <Plug size={11} /> Connected sources
+            Connected sources
             <span className="cla-know-section-count">
               {sources.filter((s) => s.status === 'healthy').length} live
             </span>
@@ -416,10 +420,10 @@ export function KnowledgeCanvas({
             <div
               style={{
                 padding: '10px 12px',
-                border: '1px dashed var(--cp-border)',
+                border: '1px dashed var(--hairline)',
                 borderRadius: 8,
                 fontSize: 12,
-                color: 'var(--cp-text-mute)',
+                color: 'var(--ink-mute)',
               }}
             >
               No connected sources visible for this session.
@@ -427,10 +431,10 @@ export function KnowledgeCanvas({
           ) : (
             sources.map((s, i) => {
               const statusMeta = {
-                healthy: { Icon: CircleCheck, color: 'var(--cp-up)', label: 'Healthy' },
-                warning: { Icon: CircleAlert, color: 'var(--cp-warn)', label: 'Stale' },
-                failing: { Icon: CircleAlert, color: 'var(--cp-down)', label: 'Failing' },
-                unknown: { Icon: CircleDashed, color: 'var(--cp-text-mute)', label: 'Disabled' },
+                healthy: { Icon: CircleCheck, color: 'var(--syn-green)', label: 'Healthy' },
+                warning: { Icon: CircleAlert, color: 'var(--syn-amber)', label: 'Stale' },
+                failing: { Icon: CircleAlert, color: 'var(--syn-red)', label: 'Failing' },
+                unknown: { Icon: CircleDashed, color: 'var(--ink-mute)', label: 'Disabled' },
               }[s.status]
               const StatusIcon = statusMeta.Icon
               return (

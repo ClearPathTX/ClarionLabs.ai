@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Plus, Search, Folder, FolderOpen, Inbox, MoreHorizontal } from 'lucide-react'
 import { projectsApi, type Project } from '../../services/projectsApi'
 import { conversationApi, type Conversation } from '../../services/conversationApi'
+import { LensMark } from '../../components/auth/LensMark'
 
 const INBOX_PROJECT_ID = 0 // sentinel for "no project" / uncategorized
 
@@ -111,11 +112,11 @@ export function ProjectSidebar({
   return (
     <aside className="cla-sidebar">
       <div className="cla-sb-head">
-        <div className="cla-brand-mark">C</div>
-        <div style={{ minWidth: 0 }}>
-          <div className="cla-brand-name">Clarion</div>
-          <div className="cla-brand-sub">AI Analyst</div>
+        <div className="cla-brand-lockup">
+          <LensMark animated size={32} ink="var(--ink)" />
+          <span className="cla-brand-wordmark">Clarion</span>
         </div>
+        <span className="cla-brand-sub">Analyst</span>
       </div>
 
       <button
@@ -246,9 +247,9 @@ export function ProjectSidebar({
             style={{
               margin: '8px 6px 4px',
               padding: 8,
-              borderRadius: 7,
-              background: 'rgba(0,0,0,0.25)',
-              border: '1px solid var(--cp-border-cyan)',
+              borderRadius: 8,
+              background: 'var(--canvas-2)',
+              border: '1px solid var(--accent-line)',
               display: 'flex',
               gap: 6,
             }}
@@ -270,13 +271,14 @@ export function ProjectSidebar({
                 background: 'transparent',
                 border: 'none',
                 outline: 'none',
-                color: 'var(--cp-text)',
+                color: 'var(--ink)',
+                fontFamily: "'Inter', sans-serif",
                 fontSize: 12.5,
               }}
             />
             <button
               type="button"
-              className="cla-actbtn"
+              className="cla-actbtn cla-actbtn-primary"
               onClick={handleCreate}
               disabled={!newName.trim()}
             >

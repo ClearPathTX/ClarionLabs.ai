@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { ChevronRight, Folder, Share2, MoreHorizontal, Pin } from 'lucide-react'
+import { Folder, Share2, MoreHorizontal, Pin } from 'lucide-react'
 import type { Project } from '../../services/projectsApi'
 import type { AnalystBlock, HeadlineBlock, MessagePart } from '../../types/analystBlocks'
 import { MessageBubble, type AnalystMessage } from './MessageBubble'
@@ -82,12 +82,17 @@ export function ChatStream({
       <div className="cla-chat-head">
         <div className="cla-chat-hdleft">
           <div className="cla-chat-crumb">
-            <Folder size={13} style={{ color: 'var(--cp-cyan)' }} />
+            <span className="cla-chat-crumb-eyebrow">
+              <Folder size={11} style={{ marginRight: 6 }} />
+              {project?.name ? 'Project' : 'Inbox'}
+            </span>
             <b>{project?.name ?? 'Unsorted'}</b>
             {conversationTitle ? (
               <>
-                <ChevronRight size={11} />
-                <span style={{ color: 'var(--cp-cyan)' }}>{conversationTitle}</span>
+                <span className="cla-chat-crumb-sep">/</span>
+                <span style={{ color: 'var(--ink)', fontWeight: 500 }}>
+                  {conversationTitle}
+                </span>
               </>
             ) : null}
           </div>
@@ -108,7 +113,7 @@ export function ChatStream({
       <div ref={streamRef} className="cla-chat-stream">
         {messages.length === 0 && !isStreaming ? (
           <div className="cla-chat-empty">
-            <div>
+            <div className="cla-chat-empty-inner">
               <h3>
                 {project
                   ? `How can I help with ${project.name}?`
