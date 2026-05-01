@@ -11,7 +11,7 @@ import html
 import re as _re
 import secrets
 import urllib.parse
-from datetime import datetime, timedelta
+from datetime import datetime, date, timedelta
 from typing import Optional, List, Literal
 
 import base64
@@ -3418,7 +3418,7 @@ async def select_meta_ad_account(
                 is_active=True,
                 sync_enabled=True,
                 oauth_connection_id=connection.id,
-                historical_sync_status=None,  # Meta pipeline detects NULL → creates chunked backfill
+                historical_sync_status=None,
             )
             db.add(meta_account)
         else:
@@ -3426,10 +3426,29 @@ async def select_meta_ad_account(
             meta_account.oauth_connection_id = connection.id
             meta_account.is_active = True
             meta_account.sync_enabled = True
-            meta_account.historical_sync_status = None  # Trigger Meta pipeline backfill
+            meta_account.historical_sync_status = None
 
-        # Meta pipeline detects accounts with historical_sync_status IS NULL
-        # and creates properly chunked backfill jobs with dynamic date detection
+        # Meta Pipeline doesn't poll-and-create like CPTS does for Google Ads/GA4 —
+        # it expects a DataSyncJob row to already exist. Create one now if there
+        # isn't a pending/running backfill for this account.
+        existing_job = db.query(DataSyncJob).filter(
+            DataSyncJob.organization_id == org_id,
+            DataSyncJob.platform == "meta_ads",
+            DataSyncJob.account_id == account_id,
+            DataSyncJob.job_type == "historical_backfill",
+            DataSyncJob.status.in_(["pending", "running", "dispatched"]),
+        ).first()
+        if not existing_job:
+            db.add(DataSyncJob(
+                organization_id=org_id,
+                platform="meta_ads",
+                job_type="historical_backfill",
+                account_id=account_id,
+                status="pending",
+                date_start=date.today() - timedelta(days=3 * 365),
+                date_end=date.today(),
+                worker_codebase="meta_pipeline",
+            ))
 
         results.append({
             "account_id": account_id,
