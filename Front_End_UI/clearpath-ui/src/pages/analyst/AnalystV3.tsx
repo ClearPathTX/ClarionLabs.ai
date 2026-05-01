@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { analystApi } from '../../services/analystApi'
 import { conversationApi, type ConversationDetail } from '../../services/conversationApi'
 import { projectsApi, type Project } from '../../services/projectsApi'
@@ -80,6 +81,15 @@ export function AnalystV3() {
     readCollapsed(CANVAS_COLLAPSED_KEY)
   )
   const abortRef = useRef<AbortController | null>(null)
+  // Grounding ids (brief/takeaway row ids) seeded from URL params on mount.
+  // Read-and-cleared by the next streamChat call so they apply to ONE turn
+  // only — subsequent prompts are ungrounded follow-ups.
+  const pendingGroundingRef = useRef<{
+    context_brief_id?: number
+    context_takeaway_id?: number
+  } | null>(null)
+  const seededRef = useRef(false)
+  const [searchParams, setSearchParams] = useSearchParams()
 
   // Persist collapse preferences. Side-effect runs whenever the toggle
   // state changes; the writes are localStorage-only so they're cheap.
@@ -89,6 +99,45 @@ export function AnalystV3() {
   useEffect(() => {
     writeCollapsed(CANVAS_COLLAPSED_KEY, canvasCollapsed)
   }, [canvasCollapsed])
+
+  // ── Auto-seed from URL (?q, ?context_brief_id, ?context_takeaway_id, ?project_id) ──
+  // Pulse cards, SynthReport CTAs, and dashboard signal previews all link to
+  // /analyst with these params. V3 had been silently dropping them. We read
+  // them once on mount, stash any grounding ids into a ref so the very next
+  // streamChat call attaches them, optionally pre-select the project, then
+  // clear the URL (replace, not push) so a refresh doesn't re-fire. The
+  // small setTimeout lets the initial render settle before handleSend runs.
+  useEffect(() => {
+    if (seededRef.current) return
+    const q = (searchParams.get('q') || '').trim()
+    const briefIdRaw = searchParams.get('context_brief_id')
+    const takeawayIdRaw = searchParams.get('context_takeaway_id')
+    const projectIdRaw = searchParams.get('project_id')
+
+    const briefId = briefIdRaw ? Number(briefIdRaw) : NaN
+    const takeawayId = takeawayIdRaw ? Number(takeawayIdRaw) : NaN
+    const projectId = projectIdRaw ? Number(projectIdRaw) : NaN
+
+    if (!q && !Number.isFinite(projectId)) return
+    seededRef.current = true
+
+    if (Number.isFinite(projectId)) {
+      setActiveProjectId(projectId)
+    }
+
+    if (q) {
+      pendingGroundingRef.current = {
+        context_brief_id: Number.isFinite(briefId) ? briefId : undefined,
+        context_takeaway_id: Number.isFinite(takeawayId) ? takeawayId : undefined,
+      }
+      setTimeout(() => {
+        void handleSend(q)
+      }, 50)
+    }
+
+    setSearchParams({}, { replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // Load projects once on mount so the Knowledge canvas can look up the
   // active project (the sidebar fetches its own copy for rendering).
@@ -195,8 +244,11 @@ export function AnalystV3() {
     )
   }
 
-  const handleSend = useCallback(async () => {
-    const trimmed = input.trim()
+  const handleSend = useCallback(async (messageOverride?: string) => {
+    // messageOverride lets the URL-param auto-seed effect bypass the
+    // controlled input state (which hasn't flushed by the time the effect
+    // fires). The Composer's onSend continues to call this with no args.
+    const trimmed = (messageOverride ?? input).trim()
     if (!trimmed || isStreaming) return
 
     const userMsg: AnalystMessage = {
@@ -261,12 +313,17 @@ export function AnalystV3() {
     const abort = new AbortController()
     abortRef.current = abort
 
+    // One-shot grounding: read-and-clear so only this turn carries the IDs.
+    const grounding = pendingGroundingRef.current
+    pendingGroundingRef.current = null
+
     try {
       await analystApi.streamChat(
         {
           message: trimmed,
           conversation_history: conversationHistory,
           conversation_id: convId ?? undefined,
+          ...(grounding ?? {}),
         },
         {
           onToolCall: (toolName, status) => {
