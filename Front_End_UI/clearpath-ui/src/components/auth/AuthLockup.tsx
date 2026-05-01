@@ -1,4 +1,4 @@
-import { COLOR_AUTH as COLOR, ROLE_AUTH as ROLE, FONT } from '../../lib/clarion-tokens';
+import { FONT, useAuthPalette } from '../../lib/clarion-tokens';
 import { LensMark } from './LensMark';
 
 /* ============================================================
@@ -41,12 +41,15 @@ export interface AuthLockupProps {
 }
 
 export function AuthLockup({
-  accent = ROLE.logo,
+  accent: accentProp,
   size = 'md',
   animated = false,
   taglineScale = 0.30,
-  ink = COLOR.ink,
+  ink: inkProp,
 }: AuthLockupProps) {
+  const { COLOR, ROLE } = useAuthPalette();
+  const accent = accentProp ?? ROLE.logo;
+  const ink    = inkProp    ?? COLOR.ink;
   const markSize = size === 'sm' ? 36 : size === 'lg' ? 88 : 56;
   const wmSize   = size === 'sm' ? 22 : size === 'lg' ? 56 : 36;
   const tagline = 'AI for Behavioral Health Marketing';

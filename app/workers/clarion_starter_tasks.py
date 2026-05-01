@@ -26,6 +26,7 @@ from sqlalchemy import text
 
 from app.core.config import settings
 from app.db.session import get_org_scoped_session, get_unscoped_session
+from app.llm.prompts import CLARION_PERSONA_PREAMBLE
 from app.services.cache_service import get_redis_client
 from app.workers.celery_app import celery_app
 
@@ -35,9 +36,7 @@ _STARTER_TTL_HOURS = 30  # Slightly longer than 24h so the chips don't blink
                          # at the daily rollover boundary.
 
 
-_STARTER_SYSTEM_PROMPT = """You are Clarion, an AI analyst for behavioral-health marketing teams.
-
-Your job: produce exactly 6 short, sharp prompts the user might want to ask
+_STARTER_SYSTEM_PROMPT = CLARION_PERSONA_PREAMBLE + """Your job: produce exactly 6 short, sharp prompts the user might want to ask
 their analyst (you) right now, given the current state of their data.
 
 Reply with ONE JSON object, nothing else. Schema:

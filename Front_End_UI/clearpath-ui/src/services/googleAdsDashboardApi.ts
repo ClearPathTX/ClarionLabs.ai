@@ -1,0 +1,594 @@
+import { authApi } from './authApi'
+import { API_URL } from '../config'
+import { apiFetch } from './apiFetch'
+
+const API_KEY = import.meta.env.VITE_API_KEY
+
+// ============================================================================
+// Lightweight response cache (mirrors metaAdsApi)
+// ============================================================================
+
+interface CacheEntry<T> {
+  data: T
+  timestamp: number
+}
+
+const CACHE_TTL = 2 * 60 * 1000
+const cache = new Map<string, CacheEntry<unknown>>()
+
+function cacheKey(endpoint: string, opts: Record<string, unknown>): string {
+  return `${endpoint}:${JSON.stringify(opts)}`
+}
+
+function getFromCache<T>(key: string): T | null {
+  const entry = cache.get(key)
+  if (entry && Date.now() - entry.timestamp < CACHE_TTL) return entry.data as T
+  if (entry) cache.delete(key)
+  return null
+}
+
+function setInCache<T>(key: string, data: T): void {
+  cache.set(key, { data, timestamp: Date.now() })
+}
+
+// ============================================================================
+// Types (mirror app/routes/google_ads_dashboard_api.py pydantic models)
+// ============================================================================
+
+export interface KPIMetric {
+  value: number
+  delta: number
+  prev_value: number
+}
+
+export interface GoogleAdsKPIs {
+  spend: KPIMetric
+  clicks: KPIMetric
+  impressions: KPIMetric
+  ctr: KPIMetric
+  cpc: KPIMetric
+  conversions: KPIMetric
+  cost_per_conversion: KPIMetric
+  roas: KPIMetric
+}
+
+export interface GoogleAdsAccount {
+  customer_id: string
+  campaign_count: number
+  total_spend: number
+}
+
+export interface GoogleAdsCampaignOption {
+  campaign_id: string
+  campaign_name: string
+  status?: string
+  channel_type?: string
+}
+
+export interface GA4Status {
+  connected: boolean
+  property_ids: string[]
+  last_sync: string | null
+}
+
+export interface TimeSeriesPoint {
+  date: string
+  spend: number
+  clicks: number
+  impressions: number
+  conversions: number
+  conversion_value: number
+}
+
+export interface FunnelStage {
+  stage: string
+  count: number
+  conversion_rate: number
+}
+
+export interface ImpressionShareGauge {
+  search_impression_share: number
+  search_top_impression_share: number
+  search_absolute_top_impression_share: number
+  lost_is_budget_estimate: number
+  lost_is_rank_estimate: number
+}
+
+export interface CampaignRow {
+  campaign_id: string
+  campaign_name: string
+  status: string | null
+  channel_type: string | null
+  bidding_strategy: string | null
+  budget_amount: number
+  target_roas: number | null
+  spend: number
+  clicks: number
+  impressions: number
+  conversions: number
+  cost_per_conversion: number
+  roas: number
+  ctr: number
+  cpc: number
+  optimization_score: number | null
+  pacing_pct: number
+  is_shared_budget: boolean
+}
+
+export interface AdGroupRow {
+  ad_group_id: string
+  ad_group_name: string
+  campaign_id: string
+  campaign_name: string
+  status: string | null
+  spend: number
+  clicks: number
+  impressions: number
+  conversions: number
+  cost_per_conversion: number
+  ctr: number
+}
+
+export interface AdRow {
+  ad_id: string
+  ad_type: string | null
+  ad_status: string | null
+  ad_strength: string | null
+  campaign_id: string | null
+  campaign_name: string | null
+  ad_group_id: string | null
+  ad_group_name: string | null
+  headline: string | null
+  description_1: string | null
+  description_2: string | null
+  spend: number
+  clicks: number
+  impressions: number
+  conversions: number
+  cost_per_conversion: number
+  ctr: number
+  device: string | null
+}
+
+export interface KeywordRow {
+  keyword_text: string
+  match_type: string | null
+  campaign_name: string | null
+  ad_group_name: string | null
+  quality_score: number | null
+  clicks: number
+  impressions: number
+  cost: number
+  conversions: number
+  cost_per_conversion: number
+  ctr: number
+  cpc: number
+}
+
+export interface SearchTermRow {
+  search_term: string
+  matched_keyword: string | null
+  campaign_name: string | null
+  impressions: number
+  clicks: number
+  cost: number
+  conversions: number
+  cost_per_conversion: number
+  ctr: number
+  is_wasted: boolean
+  ad_network_type: string | null
+}
+
+export interface ConversionActionRow {
+  conversion_action_id: string
+  conversion_action_name: string
+  category: string | null
+  action_type: string | null
+  primary_for_goal: boolean
+  all_conversions: number
+  all_conversions_value: number
+}
+
+export interface QualityScoreBucket {
+  quality_score: number
+  keyword_count: number
+}
+
+export interface AdStrengthBucket {
+  ad_strength: string
+  ad_count: number
+}
+
+export interface MatchTypeRow {
+  match_type: string
+  spend: number
+  clicks: number
+  impressions: number
+  conversions: number
+  cost_per_conversion: number
+  ctr: number
+}
+
+export interface LandingPageRow {
+  landing_page: string
+  sessions: number
+  active_users: number
+  engaged_sessions: number
+  bounce_rate: number
+  avg_session_duration: number
+  conversions: number
+}
+
+export interface GA4GeoRow {
+  state: string
+  sessions: number
+  conversions: number
+}
+
+export interface ScrollDepthRow {
+  page_path: string
+  percent_scrolled: number
+  event_count: number
+}
+
+export interface HourlyRow {
+  hour: number
+  day_of_week: string | null
+  sessions: number
+  conversions: number
+}
+
+export interface SiteSearchRow {
+  search_term: string
+  event_count: number
+  users: number
+}
+
+export interface GA4Envelope<T> {
+  ga4_connected: boolean
+  data: T[]
+}
+
+export interface LostBudgetRow {
+  campaign_id: string
+  campaign_name: string
+  spend: number
+  current_conversions: number
+  current_revenue: number
+  avg_impression_share: number
+  lost_clicks_estimate: number
+  lost_conversions_estimate: number
+  lost_revenue_estimate: number
+}
+
+export interface ChannelValueRow {
+  channel_type: string
+  spend: number
+  conversions: number
+  conversion_value: number
+  roas: number
+}
+
+export interface GoogleAdsApiOptions {
+  days?: number
+  start_date?: string
+  end_date?: string
+  customer_id?: string | number
+  campaign_id?: string | number
+  ad_group_id?: string | number
+  ad_id?: string | number
+  limit?: number
+}
+
+export interface AdDeviceRow {
+  device: string | null
+  spend: number
+  clicks: number
+  impressions: number
+  conversions: number
+}
+
+export interface AdDetail {
+  ad_id: string
+  ad_type: string | null
+  ad_status: string | null
+  ad_strength: string | null
+  campaign_id: string
+  campaign_name: string | null
+  ad_group_id: string
+  ad_group_name: string | null
+  headline: string | null
+  description_1: string | null
+  description_2: string | null
+  spend: number
+  clicks: number
+  impressions: number
+  conversions: number
+  conversion_value: number
+  ctr: number
+  cpc: number
+  cost_per_conversion: number
+  roas: number
+  devices: AdDeviceRow[]
+}
+
+// ============================================================================
+// Service
+// ============================================================================
+
+class GoogleAdsDashboardApiService {
+  private baseUrl: string
+  private apiKey: string
+
+  constructor() {
+    this.baseUrl = API_URL
+    this.apiKey = API_KEY
+  }
+
+  private authHeader(): string {
+    const token = authApi.getToken()
+    if (token && !token.startsWith('mock-')) return `Bearer ${token}`
+    if (!this.apiKey) throw new Error('API key not configured')
+    return `Bearer ${this.apiKey}`
+  }
+
+  private buildParams(options: GoogleAdsApiOptions): URLSearchParams {
+    const p = new URLSearchParams()
+    if (options.days !== undefined) p.append('days', String(options.days))
+    if (options.start_date) p.append('start_date', options.start_date)
+    if (options.end_date) p.append('end_date', options.end_date)
+    if (options.customer_id !== undefined && options.customer_id !== null && options.customer_id !== '')
+      p.append('customer_id', String(options.customer_id))
+    if (options.campaign_id !== undefined && options.campaign_id !== null && options.campaign_id !== '')
+      p.append('campaign_id', String(options.campaign_id))
+    if (options.ad_group_id !== undefined && options.ad_group_id !== null && options.ad_group_id !== '')
+      p.append('ad_group_id', String(options.ad_group_id))
+    if (options.ad_id !== undefined && options.ad_id !== null && options.ad_id !== '')
+      p.append('ad_id', String(options.ad_id))
+    if (options.limit !== undefined) p.append('limit', String(options.limit))
+    return p
+  }
+
+  private async fetch<T>(endpoint: string, options: GoogleAdsApiOptions = {}, useCache = true): Promise<T> {
+    const params = this.buildParams(options)
+    const url = `${this.baseUrl}/google-ads-dashboard${endpoint}${params.toString() ? '?' + params.toString() : ''}`
+    const key = cacheKey(endpoint, options as Record<string, unknown>)
+    if (useCache) {
+      const cached = getFromCache<T>(key)
+      if (cached) return cached
+    }
+    const res = await apiFetch(url, {
+      method: 'GET',
+      headers: { Authorization: this.authHeader(), 'Content-Type': 'application/json' },
+    })
+    if (!res.ok) throw new Error(`Failed to fetch ${endpoint}: ${res.statusText}`)
+    const data = await res.json()
+    if (useCache) setInCache(key, data)
+    return data
+  }
+
+  // ---- Accounts & filters ----
+  getAccounts(): Promise<GoogleAdsAccount[]> {
+    return this.fetch('/accounts')
+  }
+  getCampaigns(options: GoogleAdsApiOptions = {}): Promise<GoogleAdsCampaignOption[]> {
+    return this.fetch('/campaigns', options)
+  }
+  getGA4Status(): Promise<GA4Status> {
+    return this.fetch('/ga4-status', {}, false)
+  }
+
+  // ---- Exec Summary ----
+  getKPIs(options: GoogleAdsApiOptions = {}): Promise<GoogleAdsKPIs> {
+    return this.fetch('/kpis', options)
+  }
+  getTimeSeries(options: GoogleAdsApiOptions = {}): Promise<TimeSeriesPoint[]> {
+    return this.fetch('/time-series', options)
+  }
+  getFunnel(options: GoogleAdsApiOptions = {}): Promise<FunnelStage[]> {
+    return this.fetch('/funnel', options)
+  }
+  getImpressionShare(options: GoogleAdsApiOptions = {}): Promise<ImpressionShareGauge> {
+    return this.fetch('/impression-share', options)
+  }
+  getOptimizationScore(options: GoogleAdsApiOptions = {}): Promise<{ optimization_score: number; campaign_count: number }> {
+    return this.fetch('/optimization-score', options)
+  }
+  getTopCampaigns(options: GoogleAdsApiOptions = {}): Promise<CampaignRow[]> {
+    return this.fetch('/top-campaigns', options)
+  }
+
+  // ---- Campaigns / Ad Groups / Ads ----
+  getCampaignsTable(options: GoogleAdsApiOptions = {}): Promise<CampaignRow[]> {
+    return this.fetch('/campaigns-table', options)
+  }
+  getAdGroups(options: GoogleAdsApiOptions = {}): Promise<AdGroupRow[]> {
+    return this.fetch('/ad-groups', options)
+  }
+  getAds(options: GoogleAdsApiOptions = {}, problemOnly = false): Promise<AdRow[]> {
+    const params = this.buildParams(options)
+    if (problemOnly) params.append('problem_only', 'true')
+    const url = `${this.baseUrl}/google-ads-dashboard/ads?${params.toString()}`
+    return apiFetch(url, {
+      method: 'GET',
+      headers: { Authorization: this.authHeader(), 'Content-Type': 'application/json' },
+    }).then(res => {
+      if (!res.ok) throw new Error(`Failed to fetch ads: ${res.statusText}`)
+      return res.json()
+    })
+  }
+  getAdStrengthDistribution(options: GoogleAdsApiOptions = {}): Promise<AdStrengthBucket[]> {
+    return this.fetch('/ad-strength-distribution', options)
+  }
+  getAdDetail(adId: string | number, options: GoogleAdsApiOptions = {}): Promise<AdDetail> {
+    const params = this.buildParams(options)
+    const url = `${this.baseUrl}/google-ads-dashboard/ads/${adId}/detail${params.toString() ? '?' + params.toString() : ''}`
+    const key = cacheKey(`/ads/${adId}/detail`, options as Record<string, unknown>)
+    const cached = getFromCache<AdDetail>(key)
+    if (cached) return Promise.resolve(cached)
+    return apiFetch(url, {
+      method: 'GET',
+      headers: { Authorization: this.authHeader(), 'Content-Type': 'application/json' },
+    }).then(res => {
+      if (!res.ok) throw new Error(`Failed to fetch ad detail: ${res.statusText}`)
+      return res.json()
+    }).then((data: AdDetail) => {
+      setInCache(key, data)
+      return data
+    })
+  }
+
+  // ---- Keywords / Search Terms ----
+  getKeywords(options: GoogleAdsApiOptions = {}): Promise<KeywordRow[]> {
+    return this.fetch('/keywords', options)
+  }
+  getQualityScoreDistribution(options: GoogleAdsApiOptions = {}): Promise<QualityScoreBucket[]> {
+    return this.fetch('/quality-score-distribution', options)
+  }
+  getSearchTerms(options: GoogleAdsApiOptions = {}, network = 'SEARCH', wastedThreshold = 20): Promise<SearchTermRow[]> {
+    const params = this.buildParams(options)
+    params.append('network', network)
+    params.append('wasted_threshold', String(wastedThreshold))
+    const url = `${this.baseUrl}/google-ads-dashboard/search-terms?${params.toString()}`
+    return apiFetch(url, {
+      method: 'GET',
+      headers: { Authorization: this.authHeader(), 'Content-Type': 'application/json' },
+    }).then(res => {
+      if (!res.ok) throw new Error(`Failed to fetch search terms: ${res.statusText}`)
+      return res.json()
+    })
+  }
+  getSearchTermsConverting(options: GoogleAdsApiOptions = {}): Promise<SearchTermRow[]> {
+    return this.fetch('/search-terms-converting', options)
+  }
+  getMatchTypePerformance(options: GoogleAdsApiOptions = {}): Promise<MatchTypeRow[]> {
+    return this.fetch('/match-type-performance', options)
+  }
+
+  // ---- Conversions ----
+  getConversionActions(options: GoogleAdsApiOptions = {}): Promise<ConversionActionRow[]> {
+    return this.fetch('/conversion-actions', options)
+  }
+  getConversionValueByChannel(options: GoogleAdsApiOptions = {}): Promise<ChannelValueRow[]> {
+    return this.fetch('/conversion-value-by-channel', options)
+  }
+  getLostBudgetEstimator(options: GoogleAdsApiOptions = {}): Promise<LostBudgetRow[]> {
+    return this.fetch('/lost-budget-estimator', options)
+  }
+
+  // ---- GA4 ----
+  getGA4LandingPages(options: GoogleAdsApiOptions = {}): Promise<GA4Envelope<LandingPageRow>> {
+    return this.fetch('/ga4/landing-pages', options)
+  }
+  getGA4Geo(options: GoogleAdsApiOptions = {}): Promise<GA4Envelope<GA4GeoRow>> {
+    return this.fetch('/ga4/geo-sessions', options)
+  }
+  getGA4ScrollDepth(options: GoogleAdsApiOptions = {}): Promise<GA4Envelope<ScrollDepthRow>> {
+    return this.fetch('/ga4/scroll-depth', options)
+  }
+  getGA4Hourly(options: GoogleAdsApiOptions = {}): Promise<GA4Envelope<HourlyRow>> {
+    return this.fetch('/ga4/hourly', options)
+  }
+  getGA4SiteSearch(options: GoogleAdsApiOptions = {}): Promise<GA4Envelope<SiteSearchRow>> {
+    return this.fetch('/ga4/site-search', options)
+  }
+  getGA4SessionsVsClicks(options: GoogleAdsApiOptions = {}): Promise<GA4Envelope<{ date: string; google_ads_clicks: number; ga4_sessions: number; match_rate: number }>> {
+    return this.fetch('/ga4/sessions-vs-clicks', options)
+  }
+
+  // ---- Exports ----
+  exportCampaignsToCSV(rows: CampaignRow[], filename = 'google_ads_campaigns'): void {
+    if (!rows.length) return
+    const headers = ['Campaign ID', 'Name', 'Status', 'Channel', 'Bidding', 'Spend', 'Clicks', 'Impressions', 'CTR %', 'CPC', 'Conversions', 'Cost/Conv', 'ROAS']
+    const csv = [
+      headers.join(','),
+      ...rows.map(r =>
+        [
+          r.campaign_id,
+          `"${r.campaign_name}"`,
+          r.status || '',
+          r.channel_type || '',
+          r.bidding_strategy || '',
+          r.spend.toFixed(2),
+          r.clicks,
+          r.impressions,
+          r.ctr.toFixed(2),
+          r.cpc.toFixed(2),
+          r.conversions.toFixed(2),
+          r.cost_per_conversion.toFixed(2),
+          r.roas.toFixed(2),
+        ].join(',')
+      ),
+    ].join('\n')
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+    const url = window.URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${filename}.csv`
+    link.click()
+    window.URL.revokeObjectURL(url)
+  }
+
+  exportKeywordsToCSV(rows: KeywordRow[], filename = 'google_ads_keywords'): void {
+    if (!rows.length) return
+    const headers = ['Keyword', 'Match Type', 'Campaign', 'Ad Group', 'QS', 'Clicks', 'Impressions', 'Cost', 'CTR %', 'CPC', 'Conv', 'Cost/Conv']
+    const csv = [
+      headers.join(','),
+      ...rows.map(r =>
+        [
+          `"${r.keyword_text}"`,
+          r.match_type || '',
+          `"${r.campaign_name || ''}"`,
+          `"${r.ad_group_name || ''}"`,
+          r.quality_score ?? '',
+          r.clicks,
+          r.impressions,
+          r.cost.toFixed(2),
+          r.ctr.toFixed(2),
+          r.cpc.toFixed(2),
+          r.conversions.toFixed(2),
+          r.cost_per_conversion.toFixed(2),
+        ].join(',')
+      ),
+    ].join('\n')
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+    const url = window.URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${filename}.csv`
+    link.click()
+    window.URL.revokeObjectURL(url)
+  }
+
+  exportSearchTermsToCSV(rows: SearchTermRow[], filename = 'google_ads_search_terms'): void {
+    if (!rows.length) return
+    const headers = ['Search Term', 'Matched Keyword', 'Campaign', 'Network', 'Impressions', 'Clicks', 'Cost', 'Conversions', 'Cost/Conv', 'CTR %', 'Wasted']
+    const csv = [
+      headers.join(','),
+      ...rows.map(r =>
+        [
+          `"${r.search_term}"`,
+          `"${r.matched_keyword || ''}"`,
+          `"${r.campaign_name || ''}"`,
+          r.ad_network_type || '',
+          r.impressions,
+          r.clicks,
+          r.cost.toFixed(2),
+          r.conversions.toFixed(2),
+          r.cost_per_conversion.toFixed(2),
+          r.ctr.toFixed(2),
+          r.is_wasted ? 'YES' : 'NO',
+        ].join(',')
+      ),
+    ].join('\n')
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+    const url = window.URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${filename}.csv`
+    link.click()
+    window.URL.revokeObjectURL(url)
+  }
+}
+
+export const googleAdsDashboardApi = new GoogleAdsDashboardApiService()

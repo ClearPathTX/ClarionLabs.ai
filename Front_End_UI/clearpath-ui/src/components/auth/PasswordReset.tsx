@@ -1,6 +1,6 @@
 import React from 'react';
-import { COLOR_AUTH as COLOR, ROLE_AUTH as ROLE, TYPE } from '../../lib/clarion-tokens';
-import { AuthFrame } from './AuthFrame';
+import { TYPE, useAuthPalette } from '../../lib/clarion-tokens';
+import { AuthFrame, useAuthCompact } from './AuthFrame';
 import { Field, Input, Btn, Eyebrow, Icon } from './AuthPrimitives';
 
 /* ============================================================
@@ -22,6 +22,8 @@ export interface PasswordResetProps {
 }
 
 export function PasswordReset({ onSubmit, onCancel }: PasswordResetProps) {
+  const { COLOR, ROLE } = useAuthPalette();
+  const compact = useAuthCompact();
   // Tinted halo behind the keyhole — derived from the eyebrow
   // accent so it stays visually grouped with the page chrome.
   const ringTint = ROLE.eyebrow === COLOR.rose
@@ -30,21 +32,22 @@ export function PasswordReset({ onSubmit, onCancel }: PasswordResetProps) {
     ? 'rgba(224,23,102,0.26)' : 'rgba(0,139,130,0.26)';
   return (
     <AuthFrame label="Reset password" tall={false}>
-      <div style={{ width: '100%', maxWidth: 420, display: 'flex', flexDirection: 'column', gap: 24 }}>
+      <div style={{ width: '100%', maxWidth: 420, display: 'flex', flexDirection: 'column', gap: compact ? 16 : 24 }}>
         <div style={{
-          width: 52, height: 52, borderRadius: 14,
+          width: compact ? 44 : 52, height: compact ? 44 : 52, borderRadius: 14,
           background: ringTint, border: `1px solid ${ringEdge}`,
           display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
           color: ROLE.eyebrow,
         }}>
-          <Icon name="key" size={22} color={ROLE.eyebrow} />
+          <Icon name="key" size={compact ? 18 : 22} color={ROLE.eyebrow} />
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: compact ? 4 : 8 }}>
           <Eyebrow accent={ROLE.eyebrow}>Recovery</Eyebrow>
           <h1 style={{
             margin: 0,
-            fontSize: TYPE.h1Compact.size, fontWeight: TYPE.h1Compact.weight,
+            fontSize: compact ? 'clamp(20px, 2vw, 26px)' : 'clamp(22px, 2.2vw, 36px)',
+            fontWeight: TYPE.h1Compact.weight,
             letterSpacing: TYPE.h1Compact.tracking, lineHeight: TYPE.h1Compact.leading,
             color: COLOR.ink,
           }}>
@@ -60,7 +63,7 @@ export function PasswordReset({ onSubmit, onCancel }: PasswordResetProps) {
 
         <form
           onSubmit={(e: React.FormEvent<HTMLFormElement>) => { e.preventDefault(); onSubmit && onSubmit(); }}
-          style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
+          style={{ display: 'flex', flexDirection: 'column', gap: compact ? 12 : 16 }}
         >
           <Field label="Work email">
             <Input icon="mail" type="email" name="email" autoComplete="email"

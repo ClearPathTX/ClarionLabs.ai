@@ -7,9 +7,11 @@
  * `auth-redesign/src/tokens.js` so the auth surface and the
  * brand mark components share one type-checked module.
  *
- * Surfaces are dark-first. Light-mode color values exist for
- * later activation; ThemeContext currently force-pins dark.
+ * Theme is owned by ThemeContext — auth pages call
+ * useAuthPalette() to pick the matching COLOR/ROLE palette
+ * for the user's chosen theme.
  * ============================================================ */
+import { useTheme } from '../context/ThemeContext';
 
 /* ------------------------------------------------------------
  * Colors — split by mode. Most consumers use COLOR (dark).
@@ -74,11 +76,9 @@ export const COLOR_LIGHT = {
  * Dark mode is still the global default for non-auth surfaces. */
 export const COLOR = COLOR_DARK;
 
-/* Auth-surface palette. The login / signup / reset pages adopted
- * light mode as their canonical look in Epic 12 — the dark variant
- * is still available via COLOR_DARK if a user opts back in. Auth
- * components import this alias so a future re-flip is a one-line
- * change here, not a sweep of every styled element. */
+/* Auth-surface palette aliases. Kept for backwards-compat on any
+ * lingering imports — new code should call useAuthPalette() instead
+ * so the auth pages flip with the user's chosen theme. */
 export const COLOR_AUTH = COLOR_LIGHT;
 
 /* ------------------------------------------------------------
@@ -108,10 +108,11 @@ export const ROLE: {
 };
 
 /* Auth-surface role palette. Same semantic mapping as ROLE, but the
- * accents come from COLOR_AUTH so they hit AAA contrast on the light
- * canvas (brand teal #00c3b4, deeper rose #e01766). Auth components
- * default their accent props to these instead of ROLE.* */
-export const ROLE_AUTH: {
+ * accents come from COLOR_LIGHT so they hit AAA contrast on the light
+ * canvas (brand teal #00c3b4, deeper rose #e01766). Mirrored as
+ * ROLE_DARK for the dark theme. The useAuthPalette() hook below
+ * picks between these based on the current theme. */
+export const ROLE_AUTH_LIGHT: {
   logo: string;
   primaryCta: string;
   eyebrow: string;
@@ -119,13 +120,25 @@ export const ROLE_AUTH: {
   focus: string;
   indicator: string;
 } = {
-  logo:       COLOR_AUTH.rose,
-  primaryCta: COLOR_AUTH.teal,
-  eyebrow:    COLOR_AUTH.teal,
-  link:       COLOR_AUTH.teal,
-  focus:      COLOR_AUTH.teal,
-  indicator:  COLOR_AUTH.teal,
+  logo:       COLOR_LIGHT.rose,
+  primaryCta: COLOR_LIGHT.teal,
+  eyebrow:    COLOR_LIGHT.teal,
+  link:       COLOR_LIGHT.teal,
+  focus:      COLOR_LIGHT.teal,
+  indicator:  COLOR_LIGHT.teal,
 };
+
+export const ROLE_AUTH_DARK: typeof ROLE_AUTH_LIGHT = {
+  logo:       COLOR_DARK.rose,
+  primaryCta: COLOR_DARK.teal,
+  eyebrow:    COLOR_DARK.teal,
+  link:       COLOR_DARK.teal,
+  focus:      COLOR_DARK.teal,
+  indicator:  COLOR_DARK.teal,
+};
+
+/* Backwards-compat alias — prefer useAuthPalette() in new code. */
+export const ROLE_AUTH = ROLE_AUTH_LIGHT;
 
 /* ------------------------------------------------------------
  * Fonts
@@ -263,3 +276,27 @@ export const tokens = {
 } as const;
 
 export default tokens;
+
+/* ------------------------------------------------------------
+ * useAuthPalette — pick the right COLOR/ROLE pair for the
+ * current theme. Auth components used to import COLOR_AUTH
+ * (light-only) statically; this hook returns the same shape
+ * but flips with ThemeContext so the auth pages honor the
+ * user's saved theme.
+ *
+ * Usage:
+ *   const { COLOR, ROLE } = useAuthPalette();
+ *   // ... style={{ color: COLOR.ink }}, etc.
+ * ------------------------------------------------------------ */
+export interface AuthPalette {
+  COLOR: typeof COLOR_LIGHT | typeof COLOR_DARK;
+  ROLE: typeof ROLE_AUTH_LIGHT | typeof ROLE_AUTH_DARK;
+}
+
+const PALETTE_LIGHT: AuthPalette = { COLOR: COLOR_LIGHT, ROLE: ROLE_AUTH_LIGHT };
+const PALETTE_DARK:  AuthPalette = { COLOR: COLOR_DARK,  ROLE: ROLE_AUTH_DARK  };
+
+export function useAuthPalette(): AuthPalette {
+  const { theme } = useTheme();
+  return theme === 'dark' ? PALETTE_DARK : PALETTE_LIGHT;
+}

@@ -100,27 +100,27 @@ function fuzzyMatchSource(value: string): string {
 function StatusBadge({ status }: { status: 'complete' | 'partial' | 'empty' | 'unavailable' }) {
   if (status === 'complete') {
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-400 border border-emerald-500/20">
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-(--ok-soft) text-(--ok) border border-(--ok-line)">
         <CheckCircle2 className="w-3 h-3" /> Complete
       </span>
     )
   }
   if (status === 'partial') {
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-400 border border-amber-500/20">
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-(--warn-soft) text-(--warn) border border-(--warn-line)">
         <AlertTriangle className="w-3 h-3" /> Incomplete
       </span>
     )
   }
   if (status === 'unavailable') {
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-gray-500/15 text-gray-500 border border-gray-500/20">
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-(--surface-3) text-(--ink-mute) border border-(--hairline)">
         Not Available
       </span>
     )
   }
   return (
-    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-gray-500/15 text-gray-400 border border-gray-500/20">
+    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-(--surface-3) text-(--ink-mute) border border-(--hairline)">
       Not Configured
     </span>
   )
@@ -165,8 +165,8 @@ function MappingSection({
     <div className={cn(
       'rounded-2xl border transition-all duration-200',
       isOpen
-        ? 'border-navy-600/50 bg-gradient-to-br from-navy-800/80 to-navy-900/50 shadow-lg shadow-black/10'
-        : 'border-navy-700/30 bg-navy-900/30 hover:border-navy-600/40',
+        ? 'border-(--hairline) bg-(--surface) shadow-lg shadow-black/10'
+        : 'border-(--hairline) bg-(--surface) hover:border-(--hairline)/40',
       isDisabled && 'opacity-50'
     )}>
       {/* Header */}
@@ -179,44 +179,44 @@ function MappingSection({
         )}
       >
         <div className={cn('w-10 h-10 rounded-xl flex items-center justify-center shrink-0', iconColor)}>
-          <Icon className="w-5 h-5 text-white" />
+          <Icon className="w-5 h-5 text-(--ink)" />
         </div>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2.5">
-            <h3 className="text-base font-semibold text-white">{title}</h3>
+            <h3 className="text-base font-semibold text-(--ink)">{title}</h3>
             <StatusBadge status={status} />
           </div>
-          <p className="text-xs text-gray-400 mt-0.5">{description}</p>
+          <p className="text-xs text-(--ink-mute) mt-0.5">{description}</p>
         </div>
         {progress && !isDisabled && (
           <div className="hidden sm:flex items-center gap-2 shrink-0">
-            <div className="w-20 h-1.5 bg-navy-700/50 rounded-full overflow-hidden">
+            <div className="w-20 h-1.5 bg-(--surface-3) rounded-full overflow-hidden">
               <div
-                className="h-full bg-gradient-to-r from-cyan-500 to-blue-500 rounded-full transition-all duration-500"
+                className="h-full bg-(--accent) rounded-full transition-all duration-500"
                 style={{ width: `${progress.total > 0 ? (progress.mapped / progress.total) * 100 : 0}%` }}
               />
             </div>
-            <span className="text-[11px] text-gray-500 tabular-nums w-12 text-right">
+            <span className="text-[11px] text-(--ink-mute) tabular-nums w-12 text-right">
               {progress.mapped}/{progress.total}
             </span>
           </div>
         )}
         {!isDisabled && (
-          isOpen ? <ChevronUp className="w-4 h-4 text-gray-500 shrink-0" /> : <ChevronDown className="w-4 h-4 text-gray-500 shrink-0" />
+          isOpen ? <ChevronUp className="w-4 h-4 text-(--ink-mute) shrink-0" /> : <ChevronDown className="w-4 h-4 text-(--ink-mute) shrink-0" />
         )}
       </button>
 
       {/* Content */}
       {isOpen && !isDisabled && (
-        <div className="px-5 pb-5 border-t border-navy-700/30">
+        <div className="px-5 pb-5 border-t border-(--hairline)">
           <div className="pt-5">
             {children}
           </div>
 
           {/* Save bar */}
           {onSave && (
-            <div className="flex items-center justify-between mt-6 pt-4 border-t border-navy-700/30">
-              <div className="text-xs text-gray-500">
+            <div className="flex items-center justify-between mt-6 pt-4 border-t border-(--hairline)">
+              <div className="text-xs text-(--ink-mute)">
                 {dirty ? 'You have unsaved changes' : 'All changes saved'}
               </div>
               <div className="flex items-center gap-2">
@@ -224,7 +224,7 @@ function MappingSection({
                   <button
                     onClick={onUndo}
                     disabled={saving}
-                    className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-xl bg-navy-800/50 text-gray-400 border border-navy-700/30 hover:text-white hover:border-navy-600/50 transition-all"
+                    className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-xl bg-(--surface-2) text-(--ink-mute) border border-(--hairline) hover:text-(--ink) hover:border-(--hairline) transition-all"
                   >
                     <Undo2 className="w-3.5 h-3.5" /> Undo
                   </button>
@@ -235,8 +235,8 @@ function MappingSection({
                   className={cn(
                     'flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-xl transition-all',
                     dirty
-                      ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 hover:bg-cyan-500/30'
-                      : 'bg-navy-800/50 text-gray-500 border border-navy-700/30 cursor-not-allowed'
+                      ? 'bg-(--accent-soft) text-(--accent) border border-(--accent-line) hover:bg-(--accent-soft)'
+                      : 'bg-(--surface-2) text-(--ink-mute) border border-(--hairline) cursor-not-allowed'
                   )}
                 >
                   {saving ? (
@@ -292,8 +292,8 @@ function CampaignMappingPanel({
   const [autoMatchResult, setAutoMatchResult] = useState<string | null>(null)
 
   const platforms = [
-    { key: 'google_ads', label: 'Google Ads', color: 'bg-blue-400', activeStatus: 'ENABLED' },
-    { key: 'meta_ads', label: 'Meta Ads', color: 'bg-purple-400', activeStatus: 'ACTIVE' },
+    { key: 'google_ads', label: 'Google Ads', color: 'bg-(--accent)', activeStatus: 'ENABLED' },
+    { key: 'meta_ads', label: 'Meta Ads', color: 'bg-(--accent-2)', activeStatus: 'ACTIVE' },
   ] as const
 
   // Reverse mapping: campaign_id → [source_values]
@@ -403,19 +403,19 @@ function CampaignMappingPanel({
           <div key={platform.key}>
             {/* Platform header */}
             <div className="flex items-center justify-between mb-3">
-              <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wider flex items-center gap-2">
+              <h4 className="text-xs font-semibold text-(--ink-mute) uppercase tracking-wider flex items-center gap-2">
                 <span className={`w-2 h-2 rounded-full ${platform.color}`} />
                 {platform.label}
-                <span className="text-gray-600 font-normal">({platformSources.length} sources, {filteredCampaigns.length} campaigns{hiddenCount > 0 ? `, ${hiddenCount} hidden` : ''})</span>
+                <span className="text-(--ink-mute) font-normal">({platformSources.length} sources, {filteredCampaigns.length} campaigns{hiddenCount > 0 ? `, ${hiddenCount} hidden` : ''})</span>
               </h4>
               <div className="flex items-center gap-2">
-                <label className="flex items-center gap-1.5 text-[10px] text-gray-500 cursor-pointer">
-                  <input type="checkbox" checked={activeOnly} onChange={e => setActiveOnly(e.target.checked)} className="rounded border-navy-600 bg-navy-800 text-cyan-500 focus:ring-cyan-500/30 w-3 h-3" />
+                <label className="flex items-center gap-1.5 text-[10px] text-(--ink-mute) cursor-pointer">
+                  <input type="checkbox" checked={activeOnly} onChange={e => setActiveOnly(e.target.checked)} className="rounded border-(--hairline) bg-(--surface-2) text-(--accent) focus:ring-(--accent-line) w-3 h-3" />
                   Active only
                 </label>
                 <button
                   onClick={() => autoMatch(platform.key, platformSources, platformCampaigns)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium rounded-lg bg-purple-500/15 text-purple-300 border border-purple-500/20 hover:bg-purple-500/25 hover:border-purple-500/40 transition-colors"
+                  className="flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium rounded-lg bg-(--accent-2-soft) text-(--accent-2) border border-(--accent-2-line) hover:bg-(--accent-2-soft) hover:border-(--accent-2-line) transition-colors"
                 >
                   <Sparkles className="w-3 h-3" /> Auto-Match
                 </button>
@@ -424,7 +424,7 @@ function CampaignMappingPanel({
 
             {/* Auto-Match feedback */}
             {autoMatchResult && (
-              <div className="mb-3 px-3 py-2 rounded-lg bg-purple-500/10 border border-purple-500/20 text-xs text-purple-300 flex items-center gap-2">
+              <div className="mb-3 px-3 py-2 rounded-lg bg-(--accent-2-soft) border border-(--accent-2-line) text-xs text-(--accent-2) flex items-center gap-2">
                 <Sparkles className="w-3 h-3 flex-shrink-0" /> {autoMatchResult}
               </div>
             )}
@@ -432,9 +432,9 @@ function CampaignMappingPanel({
             {/* Two-panel layout */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {/* Left Panel: Lead Sources */}
-              <div className="rounded-lg border border-navy-700/30 bg-navy-900/40 p-3 max-h-[400px] flex flex-col">
-                <div className="text-[10px] text-gray-500 uppercase tracking-wider mb-2">
-                  Lead Sources ({platformSources.length}){unmappedCount > 0 && <span className="text-amber-400 ml-1">· {unmappedCount} unmapped</span>}
+              <div className="rounded-lg border border-(--hairline) bg-(--surface) p-3 max-h-[400px] flex flex-col">
+                <div className="text-[10px] text-(--ink-mute) uppercase tracking-wider mb-2">
+                  Lead Sources ({platformSources.length}){unmappedCount > 0 && <span className="text-(--warn) ml-1">· {unmappedCount} unmapped</span>}
                 </div>
                 {platformSources.length > 5 && (
                   <input
@@ -442,11 +442,11 @@ function CampaignMappingPanel({
                     placeholder="Filter sources..."
                     value={sourceSearch}
                     onChange={e => setSourceSearch(e.target.value)}
-                    className="w-full mb-2 px-2.5 py-1.5 text-xs bg-navy-800/60 border border-navy-600/30 rounded-md text-gray-300 placeholder-gray-600 focus:border-cyan-500/50 focus:outline-none"
+                    className="w-full mb-2 px-2.5 py-1.5 text-xs bg-(--surface-2)/60 border border-(--hairline) rounded-md text-(--ink-soft) placeholder:text-(--ink-mute) focus:border-(--accent) focus:outline-none"
                   />
                 )}
                 {filteredSources.length > 0 && (
-                  <label className="flex items-center gap-2 mb-2 cursor-pointer text-xs text-gray-400 hover:text-gray-300">
+                  <label className="flex items-center gap-2 mb-2 cursor-pointer text-xs text-(--ink-mute) hover:text-(--ink-soft)">
                     <input
                       type="checkbox"
                       checked={selectedCount === filteredSources.length && filteredSources.length > 0}
@@ -457,7 +457,7 @@ function CampaignMappingPanel({
                           setSelectedSources(prev => { const next = new Set(prev); filteredSources.forEach(sv => next.delete(sv.value)); return next })
                         }
                       }}
-                      className="rounded border-navy-600 bg-navy-800 text-cyan-500 focus:ring-cyan-500/30 w-3.5 h-3.5"
+                      className="rounded border-(--hairline) bg-(--surface-2) text-(--accent) focus:ring-(--accent-line) w-3.5 h-3.5"
                     />
                     Select All ({filteredSources.length})
                   </label>
@@ -466,27 +466,27 @@ function CampaignMappingPanel({
                   {filteredSources.map(sv => {
                     const assignedCampaigns = campaignMappings[sv.value] || []
                     return (
-                      <div key={sv.value} className={`rounded-md transition-colors ${selectedSources.has(sv.value) ? 'bg-cyan-500/10' : assignedCampaigns.length > 0 ? 'bg-navy-800/30' : 'hover:bg-navy-800/40'}`}>
-                        <label className={`flex items-center gap-2 px-2 py-1.5 cursor-pointer text-xs ${selectedSources.has(sv.value) ? 'text-cyan-300' : assignedCampaigns.length > 0 ? 'text-gray-200' : 'text-gray-400'}`}>
+                      <div key={sv.value} className={`rounded-md transition-colors ${selectedSources.has(sv.value) ? 'bg-(--accent-soft)' : assignedCampaigns.length > 0 ? 'bg-(--surface-2)' : 'hover:bg-(--surface-2)/40'}`}>
+                        <label className={`flex items-center gap-2 px-2 py-1.5 cursor-pointer text-xs ${selectedSources.has(sv.value) ? 'text-(--accent)' : assignedCampaigns.length > 0 ? 'text-(--ink-soft)' : 'text-(--ink-mute)'}`}>
                           <input
                             type="checkbox"
                             checked={selectedSources.has(sv.value)}
                             onChange={(e) => {
                               setSelectedSources(prev => { const next = new Set(prev); e.target.checked ? next.add(sv.value) : next.delete(sv.value); return next })
                             }}
-                            className="rounded border-navy-600 bg-navy-800 text-cyan-500 focus:ring-cyan-500/30 w-3.5 h-3.5 flex-shrink-0"
+                            className="rounded border-(--hairline) bg-(--surface-2) text-(--accent) focus:ring-(--accent-line) w-3.5 h-3.5 flex-shrink-0"
                           />
                           <span className="truncate flex-1" title={sv.value}>{sv.value}</span>
                           {assignedCampaigns.length === 0 && (
-                            <span className="text-[9px] text-amber-400/70 flex-shrink-0">unmapped</span>
+                            <span className="text-[9px] text-(--warn)/70 flex-shrink-0">unmapped</span>
                           )}
                         </label>
                         {assignedCampaigns.length > 0 && (
                           <div className="flex flex-wrap gap-1 px-2 pb-1.5 ml-6">
                             {assignedCampaigns.map(c => (
-                              <span key={c.campaign_id} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/10 text-[10px] text-cyan-400 border border-cyan-500/15 max-w-[200px]">
+                              <span key={c.campaign_id} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-(--accent-soft) text-[10px] text-(--accent) border border-(--accent-line) max-w-[200px]">
                                 <span className="truncate" title={c.campaign_name}>{c.campaign_name}</span>
-                                <button onClick={(e) => { e.preventDefault(); unassignSource(sv.value, c.campaign_id) }} className="text-cyan-400/50 hover:text-red-400 transition-colors flex-shrink-0">
+                                <button onClick={(e) => { e.preventDefault(); unassignSource(sv.value, c.campaign_id) }} className="text-(--accent)/50 hover:text-(--crit) transition-colors flex-shrink-0">
                                   <X className="w-2.5 h-2.5" />
                                 </button>
                               </span>
@@ -497,15 +497,15 @@ function CampaignMappingPanel({
                     )
                   })}
                   {filteredSources.length === 0 && platformSources.length > 0 && (
-                    <div className="text-xs text-gray-600 text-center py-3">No matches for &quot;{sourceSearch}&quot;</div>
+                    <div className="text-xs text-(--ink-mute) text-center py-3">No matches for &quot;{sourceSearch}&quot;</div>
                   )}
                 </div>
               </div>
 
               {/* Right Panel: Campaigns */}
-              <div className="rounded-lg border border-navy-700/30 bg-navy-900/40 p-3 max-h-[400px] flex flex-col">
-                <div className="text-[10px] text-gray-500 uppercase tracking-wider mb-2">
-                  Campaigns ({filteredCampaigns.length}){filteredCampaigns.length > 0 && <span className="text-gray-600 ml-1">· sorted by spend</span>}
+              <div className="rounded-lg border border-(--hairline) bg-(--surface) p-3 max-h-[400px] flex flex-col">
+                <div className="text-[10px] text-(--ink-mute) uppercase tracking-wider mb-2">
+                  Campaigns ({filteredCampaigns.length}){filteredCampaigns.length > 0 && <span className="text-(--ink-mute) ml-1">· sorted by spend</span>}
                 </div>
                 {activeCampaigns.length > 5 && (
                   <input
@@ -513,7 +513,7 @@ function CampaignMappingPanel({
                     placeholder="Filter campaigns..."
                     value={campaignSearch}
                     onChange={e => setCampaignSearch(e.target.value)}
-                    className="w-full mb-2 px-2.5 py-1.5 text-xs bg-navy-800/60 border border-navy-600/30 rounded-md text-gray-300 placeholder-gray-600 focus:border-cyan-500/50 focus:outline-none"
+                    className="w-full mb-2 px-2.5 py-1.5 text-xs bg-(--surface-2)/60 border border-(--hairline) rounded-md text-(--ink-soft) placeholder:text-(--ink-mute) focus:border-(--accent) focus:outline-none"
                   />
                 )}
                 <div className="overflow-y-auto flex-1 space-y-1.5">
@@ -525,16 +525,16 @@ function CampaignMappingPanel({
                     const campKws = extractKeywords(camp.campaign_name)
                     const isSuggested = selectedCount > 0 && [...selectedKeywords].some(k => campKws.has(k))
                     return (
-                      <div key={camp.campaign_id} className={`rounded-md border transition-colors ${isSuggested ? 'border-purple-500/40 bg-purple-500/10 ring-1 ring-purple-500/20' : assigned.length > 0 ? 'border-cyan-500/20 bg-navy-800/50' : 'border-navy-700/20 bg-navy-800/30'}`}>
+                      <div key={camp.campaign_id} className={`rounded-md border transition-colors ${isSuggested ? 'border-(--accent-2-line) bg-(--accent-2-soft) ring-1 ring-(--accent-2-line)' : assigned.length > 0 ? 'border-(--accent-line) bg-(--surface-2)' : 'border-(--hairline) bg-(--surface-2)'}`}>
                         <div className="flex items-center gap-2 px-2.5 py-2 cursor-pointer" onClick={() => setExpandedCampaign(isExpanded ? null : camp.campaign_id)}>
-                          <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${isActive ? 'bg-green-400' : 'bg-gray-500'}`} />
+                          <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${isActive ? 'bg-(--ok)' : 'bg-(--ink-mute)'}`} />
                           <div className="flex-1 min-w-0">
-                            <span className="text-xs text-gray-200 truncate block" title={camp.campaign_name}>{camp.campaign_name}</span>
-                            {(camp.spend_30d || 0) > 0 && <span className="text-[9px] text-gray-500">${(camp.spend_30d || 0).toLocaleString()} last 30d</span>}
+                            <span className="text-xs text-(--ink-soft) truncate block" title={camp.campaign_name}>{camp.campaign_name}</span>
+                            {(camp.spend_30d || 0) > 0 && <span className="text-[9px] text-(--ink-mute)">${(camp.spend_30d || 0).toLocaleString()} last 30d</span>}
                           </div>
-                          {isSuggested && <span className="text-[9px] text-purple-400 bg-purple-500/15 px-1.5 py-0.5 rounded flex-shrink-0">suggested</span>}
+                          {isSuggested && <span className="text-[9px] text-(--accent-2) bg-(--accent-2-soft) px-1.5 py-0.5 rounded flex-shrink-0">suggested</span>}
                           {assigned.length > 0 && (
-                            <span className="text-[10px] text-cyan-400 bg-cyan-500/10 px-1.5 py-0.5 rounded-full flex-shrink-0">{assigned.length}</span>
+                            <span className="text-[10px] text-(--accent) bg-(--accent-soft) px-1.5 py-0.5 rounded-full flex-shrink-0">{assigned.length}</span>
                           )}
                           {selectedCount > 0 && (
                             <button
@@ -545,28 +545,28 @@ function CampaignMappingPanel({
                                 )
                                 if (toAssign.length > 0) bulkAssign(toAssign, camp)
                               }}
-                              className="flex-shrink-0 text-[10px] font-medium px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 hover:bg-cyan-500/30 transition-colors"
+                              className="flex-shrink-0 text-[10px] font-medium px-2 py-0.5 rounded bg-(--accent-soft) text-(--accent) border border-(--accent-line) hover:bg-(--accent-soft) transition-colors"
                             >
                               + {selectedCount}
                             </button>
                           )}
-                          <ChevronDown className={`w-3 h-3 text-gray-500 transition-transform flex-shrink-0 ${isExpanded ? '' : '-rotate-90'}`} />
+                          <ChevronDown className={`w-3 h-3 text-(--ink-mute) transition-transform flex-shrink-0 ${isExpanded ? '' : '-rotate-90'}`} />
                         </div>
                         {isExpanded && (
                           <div className="px-2.5 pb-2.5">
                             {assigned.length > 0 ? (
                               <div className="flex flex-wrap gap-1">
                                 {assigned.map(sv => (
-                                  <span key={sv} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/15 text-[10px] text-cyan-300 border border-cyan-500/20">
+                                  <span key={sv} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-(--accent-soft) text-[10px] text-(--accent) border border-(--accent-line)">
                                     <span className="truncate max-w-[150px]" title={sv}>{sv}</span>
-                                    <button onClick={() => unassignSource(sv, camp.campaign_id)} className="text-cyan-400/60 hover:text-red-400 transition-colors">
+                                    <button onClick={() => unassignSource(sv, camp.campaign_id)} className="text-(--accent)/60 hover:text-(--crit) transition-colors">
                                       <X className="w-2.5 h-2.5" />
                                     </button>
                                   </span>
                                 ))}
                               </div>
                             ) : (
-                              <div className="text-[10px] text-gray-600">No sources assigned</div>
+                              <div className="text-[10px] text-(--ink-mute)">No sources assigned</div>
                             )}
                           </div>
                         )}
@@ -574,7 +574,7 @@ function CampaignMappingPanel({
                     )
                   })}
                   {platformCampaigns.length === 0 && (
-                    <div className="text-xs text-gray-600 text-center py-6">No campaigns found. Connect your {platform.label} account.</div>
+                    <div className="text-xs text-(--ink-mute) text-center py-6">No campaigns found. Connect your {platform.label} account.</div>
                   )}
                 </div>
               </div>
@@ -1061,12 +1061,12 @@ export function SalesforceMappingPanel() {
   if (loading) {
     return (
       <div className="flex flex-col items-center justify-center py-16 gap-4">
-        <div className="w-12 h-12 rounded-2xl bg-cyan-500/10 flex items-center justify-center">
-          <Loader2 className="w-6 h-6 text-cyan-400 animate-spin" />
+        <div className="w-12 h-12 rounded-2xl bg-(--accent-soft) flex items-center justify-center">
+          <Loader2 className="w-6 h-6 text-(--accent) animate-spin" />
         </div>
         <div className="text-center">
-          <p className="text-sm font-medium text-white">Loading Salesforce data</p>
-          <p className="text-xs text-gray-500 mt-1">Fetching fields and current mappings...</p>
+          <p className="text-sm font-medium text-(--ink)">Loading Salesforce data</p>
+          <p className="text-xs text-(--ink-mute) mt-1">Fetching fields and current mappings...</p>
         </div>
       </div>
     )
@@ -1076,27 +1076,27 @@ export function SalesforceMappingPanel() {
     const timedOut = discoveryAttempts >= 24
     return (
       <div className="flex flex-col items-center justify-center py-16 gap-4">
-        <div className="w-12 h-12 rounded-2xl bg-cyan-500/10 flex items-center justify-center">
+        <div className="w-12 h-12 rounded-2xl bg-(--accent-soft) flex items-center justify-center">
           {timedOut ? (
-            <AlertTriangle className="w-6 h-6 text-amber-400" />
+            <AlertTriangle className="w-6 h-6 text-(--warn)" />
           ) : (
-            <Loader2 className="w-6 h-6 text-cyan-400 animate-spin" />
+            <Loader2 className="w-6 h-6 text-(--accent) animate-spin" />
           )}
         </div>
         <div className="text-center max-w-sm">
-          <p className="text-sm font-medium text-white">
+          <p className="text-sm font-medium text-(--ink)">
             {timedOut ? 'Discovery is taking longer than expected' : 'Discovering your Salesforce fields'}
           </p>
-          <p className="text-xs text-gray-500 mt-1">
+          <p className="text-xs text-(--ink-mute) mt-1">
             {timedOut
               ? 'This can happen with large orgs. You can keep waiting or come back later.'
               : 'Scanning your Salesforce org for available fields. This usually takes 30\u201360 seconds.'}
           </p>
           {!timedOut && (
             <div className="flex items-center justify-center gap-2 mt-3">
-              <div className="w-32 h-1 bg-navy-800 rounded-full overflow-hidden">
+              <div className="w-32 h-1 bg-(--surface-2) rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-cyan-500/60 rounded-full transition-all duration-1000"
+                  className="h-full bg-(--accent)/60 rounded-full transition-all duration-1000"
                   style={{ width: `${Math.min((discoveryAttempts / 24) * 100, 95)}%` }}
                 />
               </div>
@@ -1105,7 +1105,7 @@ export function SalesforceMappingPanel() {
           {timedOut && (
             <button
               onClick={() => { setDiscoveryAttempts(0); loadData() }}
-              className="mt-3 px-3 py-1.5 text-xs bg-cyan-500/20 text-cyan-300 rounded-lg border border-cyan-500/30 hover:bg-cyan-500/30 transition-colors"
+              className="mt-3 px-3 py-1.5 text-xs bg-(--accent-soft) text-(--accent) rounded-lg border border-(--accent-line) hover:bg-(--accent-soft) transition-colors"
             >
               Keep Waiting
             </button>
@@ -1118,15 +1118,15 @@ export function SalesforceMappingPanel() {
   if (error) {
     return (
       <div className="flex flex-col items-center justify-center py-16 gap-4">
-        <div className="w-12 h-12 rounded-2xl bg-red-500/10 flex items-center justify-center">
-          <AlertTriangle className="w-6 h-6 text-red-400" />
+        <div className="w-12 h-12 rounded-2xl bg-(--crit-soft) flex items-center justify-center">
+          <AlertTriangle className="w-6 h-6 text-(--crit)" />
         </div>
         <div className="text-center max-w-sm">
-          <p className="text-sm font-medium text-white">Failed to load field data</p>
-          <p className="text-xs text-gray-500 mt-1">{error}</p>
+          <p className="text-sm font-medium text-(--ink)">Failed to load field data</p>
+          <p className="text-xs text-(--ink-mute) mt-1">{error}</p>
           <button
             onClick={loadData}
-            className="mt-3 flex items-center gap-1.5 px-3 py-1.5 text-xs bg-cyan-500/20 text-cyan-300 rounded-lg border border-cyan-500/30 hover:bg-cyan-500/30 transition-colors mx-auto"
+            className="mt-3 flex items-center gap-1.5 px-3 py-1.5 text-xs bg-(--accent-soft) text-(--accent) rounded-lg border border-(--accent-line) hover:bg-(--accent-soft) transition-colors mx-auto"
           >
             <RefreshCw className="w-3 h-3" /> Retry
           </button>
@@ -1142,38 +1142,38 @@ export function SalesforceMappingPanel() {
   return (
     <div className="space-y-4">
       {/* Overview header */}
-      <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-2xl p-5 border border-navy-700/30">
+      <div className="bg-(--surface) rounded-2xl p-5 border border-(--hairline)">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-blue-500/20">
-              <Database className="w-6 h-6 text-white" />
+            <div className="w-12 h-12 rounded-2xl bg-(--accent) flex items-center justify-center shadow-(--shadow-md)">
+              <Database className="w-6 h-6 text-(--ink)" />
             </div>
             <div>
-              <h2 className="text-lg font-semibold text-white">Salesforce Mappings</h2>
-              <p className="text-xs text-gray-400 mt-0.5">
+              <h2 className="text-lg font-semibold text-(--ink)">Salesforce Mappings</h2>
+              <p className="text-xs text-(--ink-mute) mt-0.5">
                 Map your Salesforce fields, pipeline stages, and lead sources to power analytics and reporting.
               </p>
             </div>
           </div>
           <div className="hidden sm:flex items-center gap-3">
             <div className="text-right">
-              <p className="text-xs text-gray-500">Configuration</p>
-              <p className="text-sm font-semibold text-white">{completeSections} / {totalSections} sections</p>
+              <p className="text-xs text-(--ink-mute)">Configuration</p>
+              <p className="text-sm font-semibold text-(--ink)">{completeSections} / {totalSections} sections</p>
             </div>
-            <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-navy-700/50">
+            <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-(--surface-3)">
               {completeSections === totalSections ? (
-                <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+                <CheckCircle2 className="w-5 h-5 text-(--ok)" />
               ) : (
-                <span className="text-sm font-bold text-cyan-400">{Math.round((completeSections / totalSections) * 100)}%</span>
+                <span className="text-sm font-bold text-(--accent)">{Math.round((completeSections / totalSections) * 100)}%</span>
               )}
             </div>
           </div>
         </div>
 
         {mappingStatus?.completed_at && (
-          <div className="mt-3 pt-3 border-t border-navy-700/30 flex items-center gap-2">
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-            <span className="text-xs text-gray-400">
+          <div className="mt-3 pt-3 border-t border-(--hairline) flex items-center gap-2">
+            <CheckCircle2 className="w-3.5 h-3.5 text-(--ok)" />
+            <span className="text-xs text-(--ink-mute)">
               Last saved {new Date(mappingStatus.completed_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}
             </span>
           </div>
@@ -1182,16 +1182,16 @@ export function SalesforceMappingPanel() {
 
       {/* Success message */}
       {sectionSuccess && (
-        <div className="flex items-center gap-2 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-sm">
+        <div className="flex items-center gap-2 p-3 rounded-xl bg-(--ok-soft) border border-(--ok-line) text-(--ok) text-sm">
           <CheckCircle2 className="w-4 h-4" /> Mappings saved successfully
         </div>
       )}
 
       {/* Error message */}
       {sectionError && (
-        <div className="flex items-center gap-2 p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
+        <div className="flex items-center gap-2 p-3 rounded-xl bg-(--crit-soft) border border-(--crit-line) text-(--crit) text-sm">
           <AlertTriangle className="w-4 h-4" /> {sectionError}
-          <button onClick={() => setSectionError(null)} className="ml-auto text-red-400/60 hover:text-red-400">
+          <button onClick={() => setSectionError(null)} className="ml-auto text-(--crit)/60 hover:text-(--crit)">
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
@@ -1200,7 +1200,7 @@ export function SalesforceMappingPanel() {
       {/* Section 1: Field Mapping */}
       <MappingSection
         icon={Database}
-        iconColor="bg-gradient-to-br from-cyan-500 to-blue-600"
+        iconColor="bg-(--accent)"
         title="Field Mapping"
         description="Map Salesforce fields to standard concepts for call matching and lead tracking"
         status={fieldsStatus}
@@ -1215,9 +1215,9 @@ export function SalesforceMappingPanel() {
         {/* Required fields */}
         <div className="mb-6">
           <div className="flex items-center gap-2 mb-3">
-            <div className="w-1.5 h-1.5 rounded-full bg-red-400" />
-            <h4 className="text-xs font-semibold text-gray-300 uppercase tracking-wider">Required Fields</h4>
-            <span className="text-[10px] text-gray-500 ml-1">
+            <div className="w-1.5 h-1.5 rounded-full bg-(--crit)" />
+            <h4 className="text-xs font-semibold text-(--ink-soft) uppercase tracking-wider">Required Fields</h4>
+            <span className="text-[10px] text-(--ink-mute) ml-1">
               {requiredConcepts.filter(c => fieldMappings[c.key]).length}/{requiredConcepts.length} mapped
             </span>
           </div>
@@ -1240,9 +1240,9 @@ export function SalesforceMappingPanel() {
         {/* Optional fields */}
         <div>
           <div className="flex items-center gap-2 mb-3">
-            <div className="w-1.5 h-1.5 rounded-full bg-gray-500" />
-            <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Optional Fields</h4>
-            <span className="text-[10px] text-gray-600 ml-1">Enhance data quality</span>
+            <div className="w-1.5 h-1.5 rounded-full bg-(--ink-mute)" />
+            <h4 className="text-xs font-semibold text-(--ink-mute) uppercase tracking-wider">Optional Fields</h4>
+            <span className="text-[10px] text-(--ink-mute) ml-1">Enhance data quality</span>
           </div>
           <div className="space-y-2.5">
             {optionalConcepts.map((concept) => (
@@ -1262,7 +1262,7 @@ export function SalesforceMappingPanel() {
       {/* Section 2: Lead Stage Mapping */}
       <MappingSection
         icon={ListChecks}
-        iconColor="bg-gradient-to-br from-violet-500 to-purple-600"
+        iconColor="bg-(--accent-2)"
         title="Lead Stage Mapping"
         description={picklistData
           ? `Map ${stageTotalCount} lead status values to standardized pipeline stages`
@@ -1284,9 +1284,9 @@ export function SalesforceMappingPanel() {
 
           />
         ) : (
-          <div className="flex items-center gap-3 py-6 justify-center text-gray-500">
+          <div className="flex items-center gap-3 py-6 justify-center text-(--ink-mute)">
             <Info className="w-4 h-4" />
-            <span className="text-sm">Map the <span className="text-gray-300 font-medium">Lead Status</span> field above to configure stage mappings</span>
+            <span className="text-sm">Map the <span className="text-(--ink-soft) font-medium">Lead Status</span> field above to configure stage mappings</span>
           </div>
         )}
       </MappingSection>
@@ -1294,7 +1294,7 @@ export function SalesforceMappingPanel() {
       {/* Section 3: Opportunity Stage Mapping */}
       <MappingSection
         icon={BarChart3}
-        iconColor="bg-gradient-to-br from-amber-500 to-orange-600"
+        iconColor="bg-(--warn)"
         title="Opportunity Stage Mapping"
         description={hasOppObject
           ? `Map ${oppStageTotalCount} opportunity stage values to standardized pipeline stages`
@@ -1316,11 +1316,11 @@ export function SalesforceMappingPanel() {
 
           />
         ) : (
-          <div className="flex items-center gap-3 py-6 justify-center text-gray-500">
+          <div className="flex items-center gap-3 py-6 justify-center text-(--ink-mute)">
             <Info className="w-4 h-4" />
             <span className="text-sm">
               {hasOppObject
-                ? <>Map the <span className="text-gray-300 font-medium">Opp Stage</span> field above to configure opportunity stage mappings</>
+                ? <>Map the <span className="text-(--ink-soft) font-medium">Opp Stage</span> field above to configure opportunity stage mappings</>
                 : 'Connect a Salesforce org with Opportunities to enable this section'}
             </span>
           </div>
@@ -1330,7 +1330,7 @@ export function SalesforceMappingPanel() {
       {/* Section 4: Lead Source Mapping */}
       <MappingSection
         icon={Tags}
-        iconColor="bg-gradient-to-br from-emerald-500 to-teal-600"
+        iconColor="bg-(--ok)"
         title="Lead Source Mapping"
         description={leadSourceValues.length > 0
           ? `Map ${leadSourceTotalCount} lead source values to advertising channel groups`
@@ -1359,9 +1359,9 @@ export function SalesforceMappingPanel() {
             onDeleteGroup={handleDeleteGroup}
           />
         ) : (
-          <div className="flex items-center gap-3 py-6 justify-center text-gray-500">
+          <div className="flex items-center gap-3 py-6 justify-center text-(--ink-mute)">
             <Info className="w-4 h-4" />
-            <span className="text-sm">Map the <span className="text-gray-300 font-medium">Lead Source</span> field above to configure channel group mappings</span>
+            <span className="text-sm">Map the <span className="text-(--ink-soft) font-medium">Lead Source</span> field above to configure channel group mappings</span>
           </div>
         )}
       </MappingSection>
@@ -1369,7 +1369,7 @@ export function SalesforceMappingPanel() {
       {/* Section 5: Campaign Mapping */}
       <MappingSection
         icon={Megaphone}
-        iconColor="bg-gradient-to-br from-rose-500 to-pink-600"
+        iconColor="bg-(--accent-2)"
         title="Campaign Mapping"
         description={campaignsStatus === 'unavailable'
           ? 'Link lead sources to ad campaigns for spend attribution — requires lead source mapping and connected ad accounts'
@@ -1384,7 +1384,7 @@ export function SalesforceMappingPanel() {
         onUndo={campaignTotalEligible > 0 ? () => setCampaignMappings({ ...initialCampaignMappings }) : undefined}
       >
         {campaignsStatus === 'unavailable' ? (
-          <div className="flex items-center gap-3 py-6 justify-center text-gray-500">
+          <div className="flex items-center gap-3 py-6 justify-center text-(--ink-mute)">
             <Info className="w-4 h-4" />
             <span className="text-sm">Complete lead source mapping and connect an ad platform to enable campaign mapping</span>
           </div>
@@ -1405,7 +1405,7 @@ export function SalesforceMappingPanel() {
 // Keep default export for backward compatibility with existing route
 export default function SalesforceMappingWizard() {
   return (
-    <div className="min-h-screen bg-navy-950">
+    <div className="min-h-screen bg-(--canvas)">
       <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8">
         <SalesforceMappingPanel />
       </div>
@@ -1442,29 +1442,29 @@ function FieldMappingRow({
     <div className={cn(
       'rounded-xl border px-4 py-3 transition-colors',
       isMapped || (isCallerPhone && sameAsPhone)
-        ? 'border-emerald-500/15 bg-emerald-500/5'
-        : 'border-navy-600/20 bg-navy-900/20'
+        ? 'border-(--ok-line) bg-(--ok-soft)'
+        : 'border-(--hairline) bg-(--surface)'
     )}>
       <div className="flex flex-col sm:flex-row sm:items-center gap-3">
         {/* Left: concept info */}
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
             {isMapped || (isCallerPhone && sameAsPhone) ? (
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <CheckCircle2 className="w-3.5 h-3.5 text-(--ok) shrink-0" />
             ) : (
-              <div className="w-3.5 h-3.5 rounded-full border border-gray-600 shrink-0" />
+              <div className="w-3.5 h-3.5 rounded-full border border-(--hairline-2) shrink-0" />
             )}
-            <span className="text-sm font-medium text-white">{concept.label}</span>
-            {concept.required && <span className="text-red-400 text-[10px]">Required</span>}
+            <span className="text-sm font-medium text-(--ink)">{concept.label}</span>
+            {concept.required && <span className="text-(--crit) text-[10px]">Required</span>}
           </div>
-          <p className="text-[11px] text-gray-500 mt-0.5 ml-5.5 leading-relaxed">{concept.description}</p>
+          <p className="text-[11px] text-(--ink-mute) mt-0.5 ml-5.5 leading-relaxed">{concept.description}</p>
           {autoDetected && !value && (
             <div className="flex items-center gap-1.5 mt-1.5 ml-5.5">
-              <Sparkles className="w-3 h-3 text-cyan-400" />
-              <span className="text-[11px] text-cyan-400">
+              <Sparkles className="w-3 h-3 text-(--accent)" />
+              <span className="text-[11px] text-(--accent)">
                 Suggested: {autoDetected.field_label || autoDetected.field_api_name}
                 {autoDetected.mapping_confidence != null && (
-                  <span className="text-cyan-500/60 ml-1">({Math.round(autoDetected.mapping_confidence * 100)}%)</span>
+                  <span className="text-(--accent)/60 ml-1">({Math.round(autoDetected.mapping_confidence * 100)}%)</span>
                 )}
               </span>
             </div>
@@ -1485,28 +1485,28 @@ function FieldMappingRow({
 
       {/* Caller phone: same as Phone checkbox */}
       {isCallerPhone && onSameAsPhoneChange && (
-        <div className="mt-3 pt-3 border-t border-navy-700/20">
+        <div className="mt-3 pt-3 border-t border-(--hairline)">
           <label className="flex items-start gap-2.5 cursor-pointer group">
             <input
               type="checkbox"
               checked={sameAsPhone || false}
               onChange={(e) => onSameAsPhoneChange(e.target.checked)}
-              className="mt-0.5 w-4 h-4 rounded border-navy-500 bg-navy-800 text-cyan-500 focus:ring-cyan-500/30 focus:ring-offset-0"
+              className="mt-0.5 w-4 h-4 rounded border-(--hairline) bg-(--surface-2) text-(--accent) focus:ring-(--accent-line) focus:ring-offset-0"
             />
             <div>
-              <span className="text-sm text-gray-300 group-hover:text-white transition-colors">
+              <span className="text-sm text-(--ink-soft) group-hover:text-(--ink) transition-colors">
                 Same as standard Phone field
               </span>
-              <p className="text-[11px] text-gray-600 mt-0.5">
+              <p className="text-[11px] text-(--ink-mute) mt-0.5">
                 Check this if Lead.Phone already contains the caller's actual phone number
               </p>
             </div>
           </label>
 
           {!sameAsPhone && (
-            <div className="mt-2 flex items-start gap-2 px-3 py-2 rounded-lg bg-amber-500/5 border border-amber-500/10">
-              <Info className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
-              <p className="text-[11px] text-amber-300/80 leading-relaxed">
+            <div className="mt-2 flex items-start gap-2 px-3 py-2 rounded-lg bg-(--warn-soft) border border-(--warn-line)">
+              <Info className="w-3.5 h-3.5 text-(--warn) shrink-0 mt-0.5" />
+              <p className="text-[11px] text-(--warn)/80 leading-relaxed">
                 Which field stores the patient's phone number? This is often a custom field
                 like "Patient Phone" \u2014 it may not be the standard Phone field.
               </p>
@@ -1594,31 +1594,31 @@ function StageMappingTable({
         <div className={cn(
           'rounded-xl border p-4 transition-colors',
           hasSelection
-            ? 'border-cyan-500/30 bg-cyan-500/5'
-            : 'border-amber-500/20 bg-amber-500/5'
+            ? 'border-(--accent-line) bg-(--accent-soft)'
+            : 'border-(--warn-line) bg-(--warn-soft)'
         )}>
           <div className="flex items-center gap-2 mb-2">
             {hasSelection ? (
               <>
-                <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
-                <span className="text-xs font-semibold text-cyan-300 uppercase tracking-wider">
+                <Sparkles className="w-3.5 h-3.5 text-(--accent)" />
+                <span className="text-xs font-semibold text-(--accent) uppercase tracking-wider">
                   {selected.size} selected
                 </span>
-                <span className="text-[11px] text-cyan-400/60">— now click a stage below to assign</span>
+                <span className="text-[11px] text-(--accent)/60">— now click a stage below to assign</span>
                 <button
                   onClick={() => setSelected(new Set())}
-                  className="ml-auto text-[11px] text-gray-400 hover:text-white transition-colors"
+                  className="ml-auto text-[11px] text-(--ink-mute) hover:text-(--ink) transition-colors"
                 >
                   Clear
                 </button>
               </>
             ) : (
               <>
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
-                <span className="text-xs font-semibold text-amber-300 uppercase tracking-wider">
+                <AlertTriangle className="w-3.5 h-3.5 text-(--warn)" />
+                <span className="text-xs font-semibold text-(--warn) uppercase tracking-wider">
                   Unassigned ({unassigned.length})
                 </span>
-                <span className="text-[11px] text-amber-200/50">— click to select, then click a stage</span>
+                <span className="text-[11px] text-(--warn)/50">— click to select, then click a stage</span>
               </>
             )}
           </div>
@@ -1632,11 +1632,11 @@ function StageMappingTable({
                   className={cn(
                     'inline-flex items-center px-2.5 py-1.5 text-xs rounded-lg border transition-all duration-150',
                     isSelected
-                      ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/40 ring-1 ring-cyan-500/30 shadow-sm shadow-cyan-500/10'
-                      : 'bg-amber-500/10 text-amber-200 border-amber-500/20 hover:border-amber-400/40 hover:bg-amber-500/15'
+                      ? 'bg-(--accent-soft) text-(--accent) border-(--accent-line) ring-1 ring-(--accent-line) shadow-(--shadow-sm)'
+                      : 'bg-(--warn-soft) text-(--warn) border-(--warn-line) hover:border-(--warn-line) hover:bg-(--warn-soft)'
                   )}
                 >
-                  {isSelected && <Check className="w-3 h-3 mr-1 text-cyan-400" />}
+                  {isSelected && <Check className="w-3 h-3 mr-1 text-(--accent)" />}
                   {pv.label || pv.value}
                 </button>
               )
@@ -1646,7 +1646,7 @@ function StageMappingTable({
             <div className="flex gap-2 mt-2.5">
               <button
                 onClick={() => setSelected(new Set(unassigned.map(pv => pv.value)))}
-                className="text-[11px] text-gray-400 hover:text-cyan-300 transition-colors"
+                className="text-[11px] text-(--ink-mute) hover:text-(--accent) transition-colors"
               >
                 Select all
               </button>
@@ -1657,14 +1657,14 @@ function StageMappingTable({
 
       {/* New stage — auto-calculated */}
       {newStageInfo && (
-        <div className="rounded-xl border border-blue-500/15 bg-blue-500/5 overflow-hidden">
+        <div className="rounded-xl border border-(--accent-line) bg-(--accent-soft) overflow-hidden">
           <div className="flex items-center gap-3 px-4 py-3">
             <div className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: newStageInfo.color }} />
-            <span className="text-sm font-semibold text-white">{newStageInfo.label}</span>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-blue-500/15 text-blue-300 border border-blue-500/20">
+            <span className="text-sm font-semibold text-(--ink)">{newStageInfo.label}</span>
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-(--accent-soft) text-(--accent) border border-(--accent-line)">
               Auto
             </span>
-            <span className="text-[11px] text-gray-400 ml-auto">
+            <span className="text-[11px] text-(--ink-mute) ml-auto">
               All leads count as new — this equals your total count
             </span>
           </div>
@@ -1683,25 +1683,25 @@ function StageMappingTable({
             className={cn(
               'w-full rounded-xl border overflow-hidden text-left transition-all duration-150',
               hasSelection
-                ? 'border-cyan-500/30 hover:border-cyan-400/50 hover:bg-cyan-500/5 cursor-pointer ring-1 ring-transparent hover:ring-cyan-500/20'
-                : 'border-navy-600/20 bg-navy-900/20'
+                ? 'border-(--accent-line) hover:border-(--accent-line) hover:bg-(--accent-soft) cursor-pointer ring-1 ring-transparent hover:ring-(--accent-line)'
+                : 'border-(--hairline) bg-(--surface)'
             )}
           >
             {/* Stage header */}
             <div className={cn(
-              'flex items-center gap-3 px-4 py-3 border-b border-navy-700/20 transition-colors',
-              hasSelection ? 'bg-navy-800/40' : 'bg-navy-800/30'
+              'flex items-center gap-3 px-4 py-3 border-b border-(--hairline) transition-colors',
+              hasSelection ? 'bg-(--surface-2)/40' : 'bg-(--surface-2)'
             )}>
               <div className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: typedInfo.color }} />
               <div className="flex-1 min-w-0">
-                <span className="text-sm font-semibold text-white">{typedInfo.label}</span>
+                <span className="text-sm font-semibold text-(--ink)">{typedInfo.label}</span>
               </div>
               {hasSelection && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-cyan-500/15 text-cyan-300 border border-cyan-500/20">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-(--accent-soft) text-(--accent) border border-(--accent-line)">
                   <Plus className="w-2.5 h-2.5" /> Drop here
                 </span>
               )}
-              <span className="text-[11px] text-gray-500 tabular-nums shrink-0">
+              <span className="text-[11px] text-(--ink-mute) tabular-nums shrink-0">
                 {assigned.length} value{assigned.length !== 1 ? 's' : ''}
               </span>
             </div>
@@ -1713,15 +1713,15 @@ function StageMappingTable({
                   <span
                     key={val}
                     onClick={(e) => { e.stopPropagation(); unassignValue(val) }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-lg bg-navy-700/40 text-white border border-navy-600/30 hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-300 transition-colors group cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-lg bg-(--surface-3) text-(--ink) border border-(--hairline) hover:border-(--crit-line) hover:bg-(--crit-soft) hover:text-(--crit) transition-colors group cursor-pointer"
                     title="Click to unassign"
                   >
                     {picklistData.values.find(pv => pv.value === val)?.label || val}
-                    <X className="w-3 h-3 text-gray-500 group-hover:text-red-400 transition-colors" />
+                    <X className="w-3 h-3 text-(--ink-mute) group-hover:text-(--crit) transition-colors" />
                   </span>
                 ))}
                 {assigned.length === 0 && !hasSelection && (
-                  <span className="text-xs text-gray-600 italic">No values assigned</span>
+                  <span className="text-xs text-(--ink-mute) italic">No values assigned</span>
                 )}
               </div>
             </div>
@@ -1826,27 +1826,27 @@ function LeadSourceMappingTable({
       {/* Create custom group */}
       <div>
         {showCreateGroup ? (
-          <div className="flex items-center gap-2 p-3 rounded-xl border border-cyan-500/20 bg-cyan-500/5">
+          <div className="flex items-center gap-2 p-3 rounded-xl border border-(--accent-line) bg-(--accent-soft)">
             <input
               type="text"
               value={newGroupLabel}
               onChange={(e) => setNewGroupLabel(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && onCreateGroup()}
               placeholder="Group name (e.g. Referral, Website, SEO)"
-              className="flex-1 px-3 py-1.5 text-sm bg-navy-900/50 border border-navy-600/50 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500/50"
+              className="flex-1 px-3 py-1.5 text-sm bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) placeholder-gray-500 focus:outline-none focus:border-(--accent)"
               autoFocus
             />
             <button
               onClick={onCreateGroup}
               disabled={creatingGroup || !newGroupLabel.trim()}
-              className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-cyan-500/20 text-cyan-300 rounded-lg border border-cyan-500/30 hover:bg-cyan-500/30 transition-colors disabled:opacity-50"
+              className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-(--accent-soft) text-(--accent) rounded-lg border border-(--accent-line) hover:bg-(--accent-soft) transition-colors disabled:opacity-50"
             >
               {creatingGroup ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
               Create
             </button>
             <button
               onClick={() => { setShowCreateGroup(false); setNewGroupLabel('') }}
-              className="p-1.5 text-gray-500 hover:text-white transition-colors"
+              className="p-1.5 text-(--ink-mute) hover:text-(--ink) transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
@@ -1854,7 +1854,7 @@ function LeadSourceMappingTable({
         ) : (
           <button
             onClick={() => setShowCreateGroup(true)}
-            className="flex items-center gap-1.5 px-3 py-2 text-xs text-cyan-400 hover:text-cyan-300 hover:bg-cyan-500/10 rounded-lg transition-colors border border-transparent hover:border-cyan-500/20"
+            className="flex items-center gap-1.5 px-3 py-2 text-xs text-(--accent) hover:text-(--accent) hover:bg-(--accent-soft) rounded-lg transition-colors border border-transparent hover:border-(--accent-line)"
           >
             <Plus className="w-3.5 h-3.5" />
             Create Custom Channel Group
@@ -1867,31 +1867,31 @@ function LeadSourceMappingTable({
         <div className={cn(
           'rounded-xl border p-4 transition-colors',
           hasSelection
-            ? 'border-cyan-500/30 bg-cyan-500/5'
-            : 'border-amber-500/20 bg-amber-500/5'
+            ? 'border-(--accent-line) bg-(--accent-soft)'
+            : 'border-(--warn-line) bg-(--warn-soft)'
         )}>
           <div className="flex items-center gap-2 mb-2">
             {hasSelection ? (
               <>
-                <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
-                <span className="text-xs font-semibold text-cyan-300 uppercase tracking-wider">
+                <Sparkles className="w-3.5 h-3.5 text-(--accent)" />
+                <span className="text-xs font-semibold text-(--accent) uppercase tracking-wider">
                   {selected.size} selected
                 </span>
-                <span className="text-[11px] text-cyan-400/60">— now click a group below to assign</span>
+                <span className="text-[11px] text-(--accent)/60">— now click a group below to assign</span>
                 <button
                   onClick={() => setSelected(new Set())}
-                  className="ml-auto text-[11px] text-gray-400 hover:text-white transition-colors"
+                  className="ml-auto text-[11px] text-(--ink-mute) hover:text-(--ink) transition-colors"
                 >
                   Clear
                 </button>
               </>
             ) : (
               <>
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
-                <span className="text-xs font-semibold text-amber-300 uppercase tracking-wider">
+                <AlertTriangle className="w-3.5 h-3.5 text-(--warn)" />
+                <span className="text-xs font-semibold text-(--warn) uppercase tracking-wider">
                   Unassigned ({unassigned.length})
                 </span>
-                <span className="text-[11px] text-amber-200/50">— click to select, then click a group</span>
+                <span className="text-[11px] text-(--warn)/50">— click to select, then click a group</span>
               </>
             )}
           </div>
@@ -1905,11 +1905,11 @@ function LeadSourceMappingTable({
                   className={cn(
                     'inline-flex items-center px-2.5 py-1.5 text-xs rounded-lg border transition-all duration-150',
                     isSelected
-                      ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/40 ring-1 ring-cyan-500/30 shadow-sm shadow-cyan-500/10'
-                      : 'bg-amber-500/10 text-amber-200 border-amber-500/20 hover:border-amber-400/40 hover:bg-amber-500/15'
+                      ? 'bg-(--accent-soft) text-(--accent) border-(--accent-line) ring-1 ring-(--accent-line) shadow-(--shadow-sm)'
+                      : 'bg-(--warn-soft) text-(--warn) border-(--warn-line) hover:border-(--warn-line) hover:bg-(--warn-soft)'
                   )}
                 >
-                  {isSelected && <Check className="w-3 h-3 mr-1 text-cyan-400" />}
+                  {isSelected && <Check className="w-3 h-3 mr-1 text-(--accent)" />}
                   {sv.value}
                 </button>
               )
@@ -1919,7 +1919,7 @@ function LeadSourceMappingTable({
             <div className="flex gap-2 mt-2.5">
               <button
                 onClick={() => setSelected(new Set(unassigned.map(sv => sv.value)))}
-                className="text-[11px] text-gray-400 hover:text-cyan-300 transition-colors"
+                className="text-[11px] text-(--ink-mute) hover:text-(--accent) transition-colors"
               >
                 Select all
               </button>
@@ -1940,31 +1940,31 @@ function LeadSourceMappingTable({
             className={cn(
               'w-full rounded-xl border overflow-hidden text-left transition-all duration-150',
               hasSelection
-                ? 'border-cyan-500/30 hover:border-cyan-400/50 hover:bg-cyan-500/5 cursor-pointer ring-1 ring-transparent hover:ring-cyan-500/20'
-                : 'border-navy-600/20 bg-navy-900/20'
+                ? 'border-(--accent-line) hover:border-(--accent-line) hover:bg-(--accent-soft) cursor-pointer ring-1 ring-transparent hover:ring-(--accent-line)'
+                : 'border-(--hairline) bg-(--surface)'
             )}
           >
             <div className={cn(
-              'flex items-center gap-3 px-4 py-3 border-b border-navy-700/20 transition-colors',
-              hasSelection ? 'bg-navy-800/40' : 'bg-navy-800/30'
+              'flex items-center gap-3 px-4 py-3 border-b border-(--hairline) transition-colors',
+              hasSelection ? 'bg-(--surface-2)/40' : 'bg-(--surface-2)'
             )}>
               <div className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: color }} />
-              <span className="text-sm font-semibold text-white flex-1">{group.group_label}</span>
+              <span className="text-sm font-semibold text-(--ink) flex-1">{group.group_label}</span>
               {hasSelection && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-cyan-500/15 text-cyan-300 border border-cyan-500/20">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-(--accent-soft) text-(--accent) border border-(--accent-line)">
                   <Plus className="w-2.5 h-2.5" /> Drop here
                 </span>
               )}
               {!group.is_default && !hasSelection && (
                 <button
                   onClick={(e) => { e.stopPropagation(); onDeleteGroup(group.group_name) }}
-                  className="p-1 text-gray-600 hover:text-red-400 transition-colors rounded-md hover:bg-red-500/10"
+                  className="p-1 text-(--ink-mute) hover:text-(--crit) transition-colors rounded-md hover:bg-(--crit-soft)"
                   title="Delete custom group"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
               )}
-              <span className="text-[11px] text-gray-500 tabular-nums shrink-0">
+              <span className="text-[11px] text-(--ink-mute) tabular-nums shrink-0">
                 {assigned.length} source{assigned.length !== 1 ? 's' : ''}
               </span>
             </div>
@@ -1975,15 +1975,15 @@ function LeadSourceMappingTable({
                   <span
                     key={val}
                     onClick={(e) => { e.stopPropagation(); unassignValue(val) }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-lg bg-navy-700/40 text-white border border-navy-600/30 hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-300 transition-colors group cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-lg bg-(--surface-3) text-(--ink) border border-(--hairline) hover:border-(--crit-line) hover:bg-(--crit-soft) hover:text-(--crit) transition-colors group cursor-pointer"
                     title="Click to unassign"
                   >
                     {val}
-                    <X className="w-3 h-3 text-gray-500 group-hover:text-red-400 transition-colors" />
+                    <X className="w-3 h-3 text-(--ink-mute) group-hover:text-(--crit) transition-colors" />
                   </span>
                 ))}
                 {assigned.length === 0 && !hasSelection && (
-                  <span className="text-xs text-gray-600 italic">No values assigned</span>
+                  <span className="text-xs text-(--ink-mute) italic">No values assigned</span>
                 )}
               </div>
             </div>

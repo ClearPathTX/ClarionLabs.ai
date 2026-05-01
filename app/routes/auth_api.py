@@ -2,7 +2,7 @@
 Authentication API routes for user registration, login, and token management
 """
 from datetime import datetime, timedelta
-from typing import Optional, List
+from typing import Optional, List, Literal
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, Request, Query
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy import func
@@ -70,6 +70,9 @@ class UserResponse(BaseModel):
     last_login: Optional[datetime]
     is_email_verified: bool = True
     timezone: str = "America/New_York"
+    # Server-persisted UI theme preference. NULL means the user has not
+    # picked one and the client should fall back to its own default.
+    theme: Optional[Literal["light", "dark"]] = None
     deletion_status: Optional[str] = None
     deletion_scheduled_for: Optional[datetime] = None
 
@@ -95,6 +98,12 @@ class UserProfileUpdate(BaseModel):
 
     full_name: Optional[str] = None
     timezone: Optional[str] = None
+    # Theme preference. ``None`` (or omitted) leaves it unchanged when not
+    # explicitly sent; sending ``null`` explicitly clears the server-side
+    # preference (the client then falls back to localStorage / its default).
+    # ``model_fields_set`` is checked in the handler to distinguish "omitted"
+    # from "explicitly null".
+    theme: Optional[Literal["light", "dark"]] = None
 
     @field_validator("timezone")
     @classmethod
@@ -570,6 +579,12 @@ async def update_current_user(
         if body.timezone is not None and body.timezone != current_user.timezone:
             current_user.timezone = body.timezone
             changes["timezone"] = body.timezone
+        # Theme: only touch if the field was explicitly included in the request
+        # body so a missing key never clobbers the stored preference. Sending
+        # ``"theme": null`` clears the server-side value back to "no preference".
+        if "theme" in body.model_fields_set and body.theme != current_user.theme:
+            current_user.theme = body.theme
+            changes["theme"] = body.theme
 
         if changes:
             current_user.updated_at = datetime.utcnow()

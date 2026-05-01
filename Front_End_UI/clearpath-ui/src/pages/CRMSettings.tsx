@@ -4,6 +4,20 @@ import { CRMLayout, TeamGroupManager } from '../components/crm'
 import { crmApi } from '../services/crmApi'
 import type { PicklistValue, CustomFieldDef, WorkflowRule } from '../services/crmApi'
 
+/* ============================================================
+ * CRMSettings — picklists / custom fields / workflows / groups.
+ * Tokenized against Clarion design system; light + dark resolve
+ * via the global cascade (see clarion-tokens.css).
+ * ============================================================ */
+
+// Shared utility classes used many times below — keep them inline
+// rather than extracting to CSS classes so the page stays a single
+// hop away from "I want to change this color in dark mode."
+const INPUT_CLS = 'mt-1 w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-sm placeholder:text-(--ink-mute) focus:outline-none focus:border-(--accent)'
+const INPUT_XS_CLS = 'flex-1 px-2 py-1.5 rounded-md bg-(--surface) border border-(--hairline) text-(--ink) text-xs placeholder:text-(--ink-mute) focus:outline-none focus:border-(--accent)'
+const SELECT_CLS = 'mt-1 w-full px-3 py-2 rounded-lg bg-(--surface) border border-(--hairline) text-(--ink) text-sm focus:outline-none focus:border-(--accent)'
+const FIELD_LABEL_CLS = 'text-[10px] uppercase tracking-wider text-(--ink-mute)'
+
 // =========================================================================
 // Picklist Manager
 // =========================================================================
@@ -46,7 +60,7 @@ const PicklistManager = () => {
     setPicklists({ ...picklists, [listName]: picklists[listName].filter((v) => v.id !== id) })
   }
 
-  if (loading) return <div className="p-8 text-center text-cyan-400 animate-pulse">Loading picklists…</div>
+  if (loading) return <div className="p-8 text-center text-(--accent) animate-pulse">Loading picklists…</div>
 
   return (
     <div className="space-y-2">
@@ -54,25 +68,25 @@ const PicklistManager = () => {
         const items = picklists[name] || []
         const open = expandedList === name
         return (
-          <div key={name} className="rounded-lg border border-navy-700/40 bg-navy-800/40 overflow-hidden">
+          <div key={name} className="rounded-lg border border-(--hairline) bg-(--surface-2) overflow-hidden">
             <button
               onClick={() => setExpandedList(open ? null : name)}
-              className="w-full flex items-center gap-2 px-4 py-3 hover:bg-navy-700/30 transition-colors"
+              className="w-full flex items-center gap-2 px-4 py-3 hover:bg-(--surface-3) transition-colors"
             >
-              {open ? <ChevronDown className="w-3.5 h-3.5 text-cyan-400" /> : <ChevronRight className="w-3.5 h-3.5 text-gray-500" />}
-              <span className="text-sm font-medium text-white">{name.replace(/_/g, ' ')}</span>
-              <span className="text-[11px] text-gray-500 ml-auto">{items.length} values</span>
+              {open ? <ChevronDown className="w-3.5 h-3.5 text-(--accent)" /> : <ChevronRight className="w-3.5 h-3.5 text-(--ink-mute)" />}
+              <span className="text-sm font-medium text-(--ink)">{name.replace(/_/g, ' ')}</span>
+              <span className="text-[11px] text-(--ink-mute) ml-auto">{items.length} values</span>
             </button>
             {open && (
               <div className="px-4 pb-4 space-y-2">
                 {items.map((v) => (
-                  <div key={v.id} className="flex items-center gap-2 px-3 py-2 rounded-md bg-navy-900/40 border border-navy-700/50 text-xs">
+                  <div key={v.id} className="flex items-center gap-2 px-3 py-2 rounded-md bg-(--surface) border border-(--hairline) text-xs">
                     {v.color && <div className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: v.color }} />}
-                    <span className="text-white flex-1">{v.label}</span>
-                    <span className="text-gray-500">{v.value}</span>
-                    {v.is_default && <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">Default</span>}
+                    <span className="text-(--ink) flex-1">{v.label}</span>
+                    <span className="text-(--ink-mute)">{v.value}</span>
+                    {v.is_default && <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-(--accent-soft) text-(--accent) border border-(--accent-line)">Default</span>}
                     {!v.is_system && (
-                      <button onClick={() => handleDelete(name, v.id)} className="text-gray-600 hover:text-rose-400">
+                      <button onClick={() => handleDelete(name, v.id)} className="text-(--ink-mute) hover:text-(--crit)">
                         <Trash2 className="w-3 h-3" />
                       </button>
                     )}
@@ -84,18 +98,18 @@ const PicklistManager = () => {
                     value={newValue[name]?.value || ''}
                     onChange={(e) => setNewValue({ ...newValue, [name]: { ...newValue[name], value: e.target.value, label: newValue[name]?.label || '' } })}
                     placeholder="Value"
-                    className="flex-1 px-2 py-1.5 rounded-md bg-navy-900/70 border border-navy-700/50 text-white text-xs placeholder-gray-600 focus:outline-none focus:border-cyan-500/50"
+                    className={INPUT_XS_CLS}
                   />
                   <input
                     value={newValue[name]?.label || ''}
                     onChange={(e) => setNewValue({ ...newValue, [name]: { ...newValue[name], label: e.target.value, value: newValue[name]?.value || '' } })}
                     placeholder="Label (optional)"
-                    className="flex-1 px-2 py-1.5 rounded-md bg-navy-900/70 border border-navy-700/50 text-white text-xs placeholder-gray-600 focus:outline-none focus:border-cyan-500/50"
+                    className={INPUT_XS_CLS}
                   />
                   <button
                     onClick={() => handleAdd(name)}
                     disabled={saving || !newValue[name]?.value?.trim()}
-                    className="px-3 py-1.5 rounded-md bg-cyan-500 text-white text-xs font-medium hover:bg-cyan-600 disabled:opacity-40 flex items-center gap-1"
+                    className="px-3 py-1.5 rounded-md bg-(--accent) text-(--accent-ink) text-xs font-medium hover:brightness-110 disabled:opacity-40 flex items-center gap-1"
                   >
                     <Plus className="w-3 h-3" /> Add
                   </button>
@@ -165,8 +179,8 @@ const CustomFieldsManager = () => {
             onClick={() => setObjectType(t)}
             className={`px-4 py-1.5 rounded-lg text-xs font-medium transition-colors ${
               objectType === t
-                ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-300'
-                : 'bg-navy-800/60 border border-navy-700/50 text-gray-400 hover:text-white'
+                ? 'bg-(--accent-soft) border border-(--accent-line) text-(--accent)'
+                : 'bg-(--surface-2) border border-(--hairline) text-(--ink-mute) hover:text-(--ink)'
             }`}
           >
             {t.charAt(0).toUpperCase() + t.slice(1)} Fields
@@ -175,22 +189,22 @@ const CustomFieldsManager = () => {
       </div>
 
       {loading ? (
-        <div className="p-8 text-center text-cyan-400 animate-pulse">Loading…</div>
+        <div className="p-8 text-center text-(--accent) animate-pulse">Loading…</div>
       ) : (
         <>
           {fields.length === 0 && !showNew && (
-            <p className="text-xs text-gray-500 text-center py-8">No custom fields for {objectType}s. Click below to add one.</p>
+            <p className="text-xs text-(--ink-mute) text-center py-8">No custom fields for {objectType}s. Click below to add one.</p>
           )}
           {fields.map((f) => (
-            <div key={f.id} className="flex items-center gap-3 px-4 py-3 rounded-lg bg-navy-800/40 border border-navy-700/40">
+            <div key={f.id} className="flex items-center gap-3 px-4 py-3 rounded-lg bg-(--surface-2) border border-(--hairline)">
               <div className="flex-1 min-w-0">
-                <p className="text-sm text-white font-medium">{f.field_label}</p>
-                <p className="text-[10px] text-gray-500">{f.field_name} • {f.field_type}{f.is_required ? ' • Required' : ''}{f.section_name ? ` • ${f.section_name}` : ''}</p>
+                <p className="text-sm text-(--ink) font-medium">{f.field_label}</p>
+                <p className="text-[10px] text-(--ink-mute)">{f.field_name} • {f.field_type}{f.is_required ? ' • Required' : ''}{f.section_name ? ` • ${f.section_name}` : ''}</p>
                 {f.options && f.options.length > 0 && (
-                  <p className="text-[10px] text-gray-600 mt-0.5">Options: {f.options.join(', ')}</p>
+                  <p className="text-[10px] text-(--ink-mute) mt-0.5">Options: {f.options.join(', ')}</p>
                 )}
               </div>
-              <button onClick={() => handleDelete(f.id)} className="text-gray-600 hover:text-rose-400">
+              <button onClick={() => handleDelete(f.id)} className="text-(--ink-mute) hover:text-(--crit)">
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -198,22 +212,22 @@ const CustomFieldsManager = () => {
 
           {/* Add new field */}
           {showNew ? (
-            <div className="p-4 rounded-lg bg-navy-800/60 border border-cyan-500/30 space-y-3">
+            <div className="p-4 rounded-lg bg-(--surface-2) border border-(--accent-line) space-y-3">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-[10px] uppercase tracking-wider text-gray-400">Field Name (key)</label>
+                  <label className={FIELD_LABEL_CLS}>Field Name (key)</label>
                   <input value={newField.field_name} onChange={(e) => setNewField({ ...newField, field_name: e.target.value })}
-                    placeholder="e.g. referral_source" className="mt-1 w-full px-3 py-2 rounded-lg bg-navy-900/70 border border-navy-700/50 text-white text-sm placeholder-gray-600 focus:outline-none focus:border-cyan-500/50" />
+                    placeholder="e.g. referral_source" className={INPUT_CLS} />
                 </div>
                 <div>
-                  <label className="text-[10px] uppercase tracking-wider text-gray-400">Label</label>
+                  <label className={FIELD_LABEL_CLS}>Label</label>
                   <input value={newField.field_label} onChange={(e) => setNewField({ ...newField, field_label: e.target.value })}
-                    placeholder="e.g. Referral Source" className="mt-1 w-full px-3 py-2 rounded-lg bg-navy-900/70 border border-navy-700/50 text-white text-sm placeholder-gray-600 focus:outline-none focus:border-cyan-500/50" />
+                    placeholder="e.g. Referral Source" className={INPUT_CLS} />
                 </div>
                 <div>
-                  <label className="text-[10px] uppercase tracking-wider text-gray-400">Type</label>
+                  <label className={FIELD_LABEL_CLS}>Type</label>
                   <select value={newField.field_type} onChange={(e) => setNewField({ ...newField, field_type: e.target.value })}
-                    className="mt-1 w-full px-3 py-2 rounded-lg bg-navy-900/70 border border-navy-700/50 text-white text-sm focus:outline-none focus:border-cyan-500/50">
+                    className={SELECT_CLS}>
                     <option value="text">Text</option>
                     <option value="number">Number</option>
                     <option value="currency">Currency</option>
@@ -225,21 +239,21 @@ const CustomFieldsManager = () => {
                 </div>
                 {(newField.field_type === 'dropdown' || newField.field_type === 'multi_select') && (
                   <div>
-                    <label className="text-[10px] uppercase tracking-wider text-gray-400">Options (comma-separated)</label>
+                    <label className={FIELD_LABEL_CLS}>Options (comma-separated)</label>
                     <input value={newField.options} onChange={(e) => setNewField({ ...newField, options: e.target.value })}
-                      placeholder="Option A, Option B, Option C" className="mt-1 w-full px-3 py-2 rounded-lg bg-navy-900/70 border border-navy-700/50 text-white text-sm placeholder-gray-600 focus:outline-none focus:border-cyan-500/50" />
+                      placeholder="Option A, Option B, Option C" className={INPUT_CLS} />
                   </div>
                 )}
               </div>
               <div className="flex justify-end gap-2">
-                <button onClick={() => setShowNew(false)} className="px-3 py-1.5 rounded-lg text-gray-400 hover:text-white text-sm">Cancel</button>
-                <button onClick={handleCreate} disabled={saving} className="px-4 py-1.5 rounded-lg bg-cyan-500 text-white text-sm font-medium hover:bg-cyan-600 disabled:opacity-40 flex items-center gap-1.5">
+                <button onClick={() => setShowNew(false)} className="px-3 py-1.5 rounded-lg text-(--ink-mute) hover:text-(--ink) text-sm">Cancel</button>
+                <button onClick={handleCreate} disabled={saving} className="px-4 py-1.5 rounded-lg bg-(--accent) text-(--accent-ink) text-sm font-medium hover:brightness-110 disabled:opacity-40 flex items-center gap-1.5">
                   <Save className="w-3.5 h-3.5" /> {saving ? 'Creating…' : 'Create Field'}
                 </button>
               </div>
             </div>
           ) : (
-            <button onClick={() => setShowNew(true)} className="w-full py-3 rounded-lg border-2 border-dashed border-navy-700/50 text-gray-500 hover:text-cyan-400 hover:border-cyan-500/30 text-xs flex items-center justify-center gap-1.5 transition-colors">
+            <button onClick={() => setShowNew(true)} className="w-full py-3 rounded-lg border-2 border-dashed border-(--hairline) text-(--ink-mute) hover:text-(--accent) hover:border-(--accent-line) text-xs flex items-center justify-center gap-1.5 transition-colors">
               <Plus className="w-3.5 h-3.5" /> Add Custom Field
             </button>
           )}
@@ -308,38 +322,38 @@ const WorkflowManager = () => {
     setRules(rules.filter((r) => r.id !== id))
   }
 
-  if (loading) return <div className="p-8 text-center text-cyan-400 animate-pulse">Loading workflows…</div>
+  if (loading) return <div className="p-8 text-center text-(--accent) animate-pulse">Loading workflows…</div>
 
-  const Lbl = ({ children }: { children: React.ReactNode }) => <label className="text-[10px] uppercase tracking-wider text-gray-400">{children}</label>
+  const Lbl = ({ children }: { children: React.ReactNode }) => <label className={FIELD_LABEL_CLS}>{children}</label>
   const Inp = ({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder?: string }) => (
     <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder}
-      className="mt-1 w-full px-3 py-2 rounded-lg bg-navy-900/70 border border-navy-700/50 text-white text-sm placeholder-gray-600 focus:outline-none focus:border-cyan-500/50" />
+      className={INPUT_CLS} />
   )
   const Sel = ({ value, onChange, children }: { value: string; onChange: (v: string) => void; children: React.ReactNode }) => (
     <select value={value} onChange={(e) => onChange(e.target.value)}
-      className="mt-1 w-full px-3 py-2 rounded-lg bg-navy-900/70 border border-navy-700/50 text-white text-sm focus:outline-none focus:border-cyan-500/50">{children}</select>
+      className={SELECT_CLS}>{children}</select>
   )
 
   return (
     <div className="space-y-4">
       {rules.map((r) => (
-        <div key={r.id} className={`flex items-center gap-3 px-4 py-3 rounded-lg border ${r.is_active ? 'bg-navy-800/40 border-cyan-500/20' : 'bg-navy-900/30 border-navy-700/30 opacity-60'}`}>
+        <div key={r.id} className={`flex items-center gap-3 px-4 py-3 rounded-lg border ${r.is_active ? 'bg-(--surface-2) border-(--accent-line)' : 'bg-(--surface) border-(--hairline) opacity-60'}`}>
           <button onClick={() => toggleActive(r)} title={r.is_active ? 'Deactivate' : 'Activate'}>
-            {r.is_active ? <ToggleRight className="w-5 h-5 text-cyan-400" /> : <ToggleLeft className="w-5 h-5 text-gray-500" />}
+            {r.is_active ? <ToggleRight className="w-5 h-5 text-(--accent)" /> : <ToggleLeft className="w-5 h-5 text-(--ink-mute)" />}
           </button>
           <div className="flex-1 min-w-0">
-            <p className="text-sm text-white font-medium">{r.name}</p>
-            <p className="text-[10px] text-gray-500">
-              When <span className="text-cyan-300">{r.trigger_field}</span> {r.trigger_operator} {r.trigger_value ? <span className="text-emerald-300">"{r.trigger_value}"</span> : ''} → <span className="text-amber-300">{r.action_type.replace('_', ' ')}</span>
+            <p className="text-sm text-(--ink) font-medium">{r.name}</p>
+            <p className="text-[10px] text-(--ink-mute)">
+              When <span className="text-(--accent)">{r.trigger_field}</span> {r.trigger_operator} {r.trigger_value ? <span className="text-(--ok)">"{r.trigger_value}"</span> : ''} → <span className="text-(--warn)">{r.action_type.replace('_', ' ')}</span>
             </p>
           </div>
-          <span className="text-[10px] text-gray-500">{r.execution_count} runs</span>
-          <button onClick={() => handleDelete(r.id)} className="text-gray-600 hover:text-rose-400"><Trash2 className="w-3.5 h-3.5" /></button>
+          <span className="text-[10px] text-(--ink-mute)">{r.execution_count} runs</span>
+          <button onClick={() => handleDelete(r.id)} className="text-(--ink-mute) hover:text-(--crit)"><Trash2 className="w-3.5 h-3.5" /></button>
         </div>
       ))}
 
       {showNew ? (
-        <div className="p-4 rounded-lg bg-navy-800/60 border border-amber-500/30 space-y-3">
+        <div className="p-4 rounded-lg bg-(--surface-2) border border-(--warn-line) space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <div><Lbl>Rule Name</Lbl><Inp value={newRule.name} onChange={(v) => setNewRule({ ...newRule, name: v })} placeholder="e.g. Auto-task on VOB verified" /></div>
             <div><Lbl>Trigger Field</Lbl><Inp value={newRule.trigger_field} onChange={(v) => setNewRule({ ...newRule, trigger_field: v })} placeholder="e.g. status" /></div>
@@ -381,14 +395,14 @@ const WorkflowManager = () => {
             </div>
           )}
           <div className="flex justify-end gap-2">
-            <button onClick={() => setShowNew(false)} className="px-3 py-1.5 rounded-lg text-gray-400 hover:text-white text-sm">Cancel</button>
-            <button onClick={handleCreate} disabled={saving} className="px-4 py-1.5 rounded-lg bg-amber-500 text-white text-sm font-medium hover:bg-amber-600 disabled:opacity-40 flex items-center gap-1.5">
+            <button onClick={() => setShowNew(false)} className="px-3 py-1.5 rounded-lg text-(--ink-mute) hover:text-(--ink) text-sm">Cancel</button>
+            <button onClick={handleCreate} disabled={saving} className="px-4 py-1.5 rounded-lg bg-(--warn) text-white text-sm font-medium hover:brightness-110 disabled:opacity-40 flex items-center gap-1.5">
               <Zap className="w-3.5 h-3.5" /> {saving ? 'Creating…' : 'Create Rule'}
             </button>
           </div>
         </div>
       ) : (
-        <button onClick={() => setShowNew(true)} className="w-full py-3 rounded-lg border-2 border-dashed border-navy-700/50 text-gray-500 hover:text-amber-400 hover:border-amber-500/30 text-xs flex items-center justify-center gap-1.5 transition-colors">
+        <button onClick={() => setShowNew(true)} className="w-full py-3 rounded-lg border-2 border-dashed border-(--hairline) text-(--ink-mute) hover:text-(--warn) hover:border-(--warn-line) text-xs flex items-center justify-center gap-1.5 transition-colors">
           <Plus className="w-3.5 h-3.5" /> Add Workflow Rule
         </button>
       )}
@@ -403,6 +417,13 @@ const WorkflowManager = () => {
 export const CRMSettings = () => {
   const [tab, setTab] = useState<'picklists' | 'fields' | 'workflows' | 'groups'>('picklists')
 
+  const tabClass = (active: boolean, tone: 'accent' | 'warn' | 'accent-2' = 'accent') => {
+    if (!active) return 'bg-(--surface-2) border border-(--hairline) text-(--ink-mute) hover:text-(--ink)'
+    if (tone === 'warn')     return 'bg-(--warn-soft) border border-(--warn-line) text-(--warn)'
+    if (tone === 'accent-2') return 'bg-(--accent-2-soft) border border-(--accent-2-line) text-(--accent-2)'
+    return 'bg-(--accent-soft) border border-(--accent-line) text-(--accent)'
+  }
+
   return (
     <CRMLayout title="CRM Settings" subtitle="Configure picklists, custom fields, and workflow automation">
       <div className="p-6 max-w-4xl mx-auto">
@@ -410,44 +431,28 @@ export const CRMSettings = () => {
         <div className="flex gap-2 mb-6">
           <button
             onClick={() => setTab('picklists')}
-            className={`px-5 py-2 rounded-lg text-sm font-medium transition-colors ${
-              tab === 'picklists'
-                ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-300'
-                : 'bg-navy-800/60 border border-navy-700/50 text-gray-400 hover:text-white'
-            }`}
+            className={`px-5 py-2 rounded-lg text-sm font-medium transition-colors ${tabClass(tab === 'picklists')}`}
           >
             <Settings className="w-3.5 h-3.5 inline mr-1.5" />
             Picklist Values
           </button>
           <button
             onClick={() => setTab('fields')}
-            className={`px-5 py-2 rounded-lg text-sm font-medium transition-colors ${
-              tab === 'fields'
-                ? 'bg-cyan-500/20 border border-cyan-500/40 text-cyan-300'
-                : 'bg-navy-800/60 border border-navy-700/50 text-gray-400 hover:text-white'
-            }`}
+            className={`px-5 py-2 rounded-lg text-sm font-medium transition-colors ${tabClass(tab === 'fields')}`}
           >
             <Plus className="w-3.5 h-3.5 inline mr-1.5" />
             Custom Fields
           </button>
           <button
             onClick={() => setTab('workflows')}
-            className={`px-5 py-2 rounded-lg text-sm font-medium transition-colors ${
-              tab === 'workflows'
-                ? 'bg-amber-500/20 border border-amber-500/40 text-amber-300'
-                : 'bg-navy-800/60 border border-navy-700/50 text-gray-400 hover:text-white'
-            }`}
+            className={`px-5 py-2 rounded-lg text-sm font-medium transition-colors ${tabClass(tab === 'workflows', 'warn')}`}
           >
             <Zap className="w-3.5 h-3.5 inline mr-1.5" />
             Workflows
           </button>
           <button
             onClick={() => setTab('groups')}
-            className={`px-5 py-2 rounded-lg text-sm font-medium transition-colors ${
-              tab === 'groups'
-                ? 'bg-purple-500/20 border border-purple-500/40 text-purple-300'
-                : 'bg-navy-800/60 border border-navy-700/50 text-gray-400 hover:text-white'
-            }`}
+            className={`px-5 py-2 rounded-lg text-sm font-medium transition-colors ${tabClass(tab === 'groups', 'accent-2')}`}
           >
             <Users className="w-3.5 h-3.5 inline mr-1.5" />
             Team Groups

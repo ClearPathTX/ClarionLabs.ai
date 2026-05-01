@@ -258,10 +258,16 @@ async def ads_insights(
 
 
 def _latest_takeaway(db: Session, org_id: str, report_type: str):
-    """Return the most-recent non-stale takeaway row for the given report type."""
+    """Return the most-recent non-stale takeaway row for the given report type.
+
+    Selects `id` last (as row[7]) so the existing _shape_takeaway / _merge
+    indexers don't shift. The id is exposed on the API response so the
+    frontend can pass it back to /analyst/chat as `context_takeaway_id` and
+    have Clarion ground its expansion in the original takeaway.
+    """
     return db.execute(text("""
         SELECT report_type, generated_at, period_start, period_end,
-               model_used, insights, recommended_actions
+               model_used, insights, recommended_actions, id
         FROM synth_report_takeaways
         WHERE organization_id = :org
           AND report_type = :rt
@@ -286,6 +292,7 @@ def _shape_takeaway(row, report_type: str) -> dict:
         "model_used": row[4],
         "insights": _coerce_jsonb_list(row[5]),
         "recommended_actions": _coerce_jsonb_list(row[6]),
+        "takeaway_id": row[7],
     }
 
 
@@ -316,6 +323,15 @@ def _merge_takeaways(google_row, meta_row) -> dict:
         "model_used": primary[4] if primary else None,
         "insights": (google_insights + meta_insights)[:8],         # cap so the panel doesn't grow forever
         "recommended_actions": _interleave(google_actions, meta_actions)[:8],
+        # When merged, expose the freshest source's id as the canonical
+        # takeaway_id (used by the analyst's grounding context). The map
+        # keeps both ids accessible if a future surface wants per-platform
+        # citations.
+        "takeaway_id": primary[7] if primary else None,
+        "takeaway_ids": {
+            "google": google_row[7] if google_row else None,
+            "meta":   meta_row[7]   if meta_row else None,
+        },
     }
 
 
@@ -377,6 +393,8 @@ def _empty_ads_insights() -> dict:
         "model_used": None,
         "insights": [],
         "recommended_actions": [],
+        "takeaway_id": None,
+        "takeaway_ids": {"google": None, "meta": None},
     }
 
 
@@ -421,7 +439,7 @@ async def module_briefs(
 
     rows = db.execute(text("""
         SELECT module, severity, headline, body, seed_question,
-               related_module_path, headline_metric, generated_at
+               related_module_path, headline_metric, generated_at, id
         FROM clarion_briefs
         WHERE organization_id = :org
           AND module IS NOT NULL
@@ -440,6 +458,7 @@ async def module_briefs(
         if payload[module] is not None:
             continue  # already populated with the freshest row
         payload[module] = {
+            "id": row[8],  # exposed so the frontend can pass context_brief_id to the analyst
             "severity": row[1],
             "headline": row[2],
             "body": row[3],

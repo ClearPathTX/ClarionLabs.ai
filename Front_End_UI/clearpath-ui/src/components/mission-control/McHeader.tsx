@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { AuthLockup } from '../auth/AuthLockup'
 import { McIcon } from './McIcon'
 import { useTheme } from '../../context/ThemeContext'
@@ -17,9 +17,17 @@ import { useTheme } from '../../context/ThemeContext'
  * Notification + profile slots are passed in by the caller so
  * the existing NotificationBell / ProfileButton components
  * can be reused unchanged.
+ *
+ * Tablet/phone nav (≤980px): the desktop pill of tabs is hidden
+ * via CSS and a hamburger button takes its place. The hamburger
+ * opens a popover sheet with the same three tabs as a vertical
+ * stack. Click-outside + Escape close the sheet, mirroring the
+ * pattern in ProfileDropdown. The popover anchors to the toggle
+ * via the relatively-positioned `.mc-nav` wrapper, which lives in
+ * the same auto middle column as the tabs pill.
  * ============================================================ */
 
-export type McHeaderTab = 'command' | 'pulse' | 'synth' | 'team'
+export type McHeaderTab = 'command' | 'pulse' | 'synth'
 
 export interface McHeaderProps {
   /** Active tab slug. Defaults to 'command'. */
@@ -45,45 +53,104 @@ export function McHeader({
   const tabClass = (slug: McHeaderTab) =>
     `mc-tab${activeTab === slug ? ' on' : ''}`
 
+  const [navOpen, setNavOpen] = useState(false)
+  const navRef = useRef<HTMLDivElement>(null)
+
+  /* Click-outside + Escape close — same pattern as ProfileDropdown. */
+  useEffect(() => {
+    if (!navOpen) return
+    const handleMouseDown = (event: MouseEvent) => {
+      if (navRef.current && !navRef.current.contains(event.target as Node)) {
+        setNavOpen(false)
+      }
+    }
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setNavOpen(false)
+    }
+    document.addEventListener('mousedown', handleMouseDown)
+    document.addEventListener('keydown', handleKey)
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown)
+      document.removeEventListener('keydown', handleKey)
+    }
+  }, [navOpen])
+
+  const handleTab = (slug: McHeaderTab) => {
+    onTabClick?.(slug)
+    setNavOpen(false)
+  }
+
   return (
     <header className="mc-head">
-      {/* v2.3: dashboard top-left brand lockup matches the login page —
-       *  AuthLockup encapsulates the lens mark + accent-treated wordmark
-       *  ("a" + "i" stem/dot + "Labs" all in rose). Size 'md' for header
-       *  presence (sm felt cramped against the rest of the header chrome).
-       *  ink="var(--ink)" makes the mark + wordmark follow the theme — the
-       *  default COLOR.ink from clarion-tokens is hardcoded white for the
-       *  auth dark-stage. */}
+      {/* Dashboard top-left brand: smaller `sm` size + no tagline so it
+       *  doesn't dominate the header on 13" laptops; auth pages still use
+       *  the larger `lg` size for hero presence. ink="var(--ink)" makes
+       *  the mark + wordmark follow the theme — default COLOR.ink from
+       *  clarion-tokens is hardcoded white for the auth dark-stage. */}
       <div className="mc-brand">
-        <AuthLockup size="md" ink="var(--ink)" />
+        <AuthLockup size="sm" ink="var(--ink)" taglineScale={0} />
       </div>
 
-      <div className="mc-tabs">
+      {/* Middle grid cell: holds desktop tab pill AND the mobile hamburger
+       * + popover. CSS swaps which one is visible at the 980px breakpoint. */}
+      <div className="mc-nav" ref={navRef}>
+        <div className="mc-tabs">
+          <button
+            className={tabClass('command')}
+            onClick={() => onTabClick?.('command')}
+          >
+            Command
+          </button>
+          <button
+            className={tabClass('pulse')}
+            onClick={() => onTabClick?.('pulse')}
+          >
+            Pulse
+          </button>
+          <button
+            className={tabClass('synth')}
+            onClick={() => onTabClick?.('synth')}
+          >
+            SynthReport
+          </button>
+        </div>
+
         <button
-          className={tabClass('command')}
-          onClick={() => onTabClick?.('command')}
+          type="button"
+          className="mc-nav-toggle"
+          aria-label="Open navigation"
+          aria-expanded={navOpen}
+          aria-haspopup="menu"
+          onClick={() => setNavOpen((v) => !v)}
         >
-          Command
+          <McIcon name="menu" size={16} />
         </button>
-        <button
-          className={tabClass('pulse')}
-          onClick={() => onTabClick?.('pulse')}
-        >
-          Pulse
-        </button>
-        <button
-          className={tabClass('synth')}
-          onClick={() => onTabClick?.('synth')}
-        >
-          SynthReport
-        </button>
-        <button
-          className={tabClass('team')}
-          title="Coming soon"
-          onClick={() => onTabClick?.('team')}
-        >
-          Team
-        </button>
+
+        {navOpen && (
+          <div className="mc-nav-sheet" role="menu">
+            <button
+              role="menuitem"
+              className={tabClass('command')}
+              onClick={() => handleTab('command')}
+            >
+              Command
+            </button>
+            <button
+              role="menuitem"
+              className={tabClass('pulse')}
+              onClick={() => handleTab('pulse')}
+            >
+              Pulse
+            </button>
+            <button
+              role="menuitem"
+              className={tabClass('synth')}
+              onClick={() => handleTab('synth')}
+            >
+              SynthReport
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="mc-actions">

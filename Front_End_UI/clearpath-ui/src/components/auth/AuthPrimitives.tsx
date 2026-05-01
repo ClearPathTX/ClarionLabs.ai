@@ -1,5 +1,5 @@
 import React from 'react';
-import { COLOR_AUTH as COLOR, FONT, ROLE_AUTH as ROLE } from '../../lib/clarion-tokens';
+import { FONT, useAuthPalette } from '../../lib/clarion-tokens';
 
 /* ============================================================
  * ClarionLabs Auth · Form Primitives
@@ -58,6 +58,7 @@ export interface FieldProps {
 }
 
 export function Field({ label, hint, children, side }: FieldProps) {
+  const { COLOR } = useAuthPalette();
   return (
     <label style={{ display: 'flex', flexDirection: 'column', gap: 9, width: '100%' }}>
       <span style={{
@@ -80,9 +81,13 @@ export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> 
   accent?: string;
 }
 
-export function Input({ icon, accent = ROLE.focus, ...rest }: InputProps) {
+export function Input({ icon, accent: accentProp, ...rest }: InputProps) {
+  const { COLOR, ROLE } = useAuthPalette();
+  const accent = accentProp ?? ROLE.focus;
   const [focused, setFocused] = React.useState(false);
-  const padY = 13, padX = 14, padL = icon ? padX + 22 : padX;
+  const padY = 'clamp(9px, 0.95vw, 13px)';
+  const padX = 'clamp(11px, 1vw, 14px)';
+  const padL = icon ? `calc(${padX} + 22px)` : padX;
   return (
     <div style={{ position: 'relative', width: '100%' }}>
       {icon ? (
@@ -99,12 +104,12 @@ export function Input({ icon, accent = ROLE.focus, ...rest }: InputProps) {
         {...rest}
         style={{
           width: '100%', boxSizing: 'border-box',
-          padding: `${padY}px ${padX}px ${padY}px ${padL}px`,
+          padding: `${padY} ${padX} ${padY} ${padL}`,
           background: COLOR.inputBg, color: COLOR.ink,
           border: `1px solid ${focused ? accent : COLOR.hairline}`,
           borderRadius: 10,
           fontFamily: FONT.sans,
-          fontSize: 14, fontWeight: 400, letterSpacing: '-0.005em',
+          fontSize: 'clamp(13px, 1vw, 14px)', fontWeight: 400, letterSpacing: '-0.005em',
           outline: 'none',
           boxShadow: focused
             ? `0 0 0 4px ${accent === COLOR.rose ? 'rgba(224,23,102,0.15)' : 'rgba(0,139,130,0.15)'}`
@@ -127,15 +132,18 @@ export interface BtnProps {
 }
 
 export function Btn({
-  kind = 'primary', children, accent = ROLE.primaryCta,
+  kind = 'primary', children, accent: accentProp,
   iconRight, full, type = 'button', onClick,
 }: BtnProps) {
-  const padY = 14, padX = 22;
+  const { COLOR, ROLE } = useAuthPalette();
+  const accent = accentProp ?? ROLE.primaryCta;
+  const padY = 'clamp(10px, 1vw, 14px)';
+  const padX = 'clamp(14px, 1.6vw, 22px)';
   const inkOnAccent = accent === COLOR.rose ? COLOR.inkOnRose : COLOR.inkOnTeal;
   const base: React.CSSProperties = {
     display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 10,
-    padding: `${padY}px ${padX}px`, borderRadius: 10,
-    fontFamily: FONT.sans, fontSize: 14, fontWeight: 600,
+    padding: `${padY} ${padX}`, borderRadius: 10,
+    fontFamily: FONT.sans, fontSize: 'clamp(13px, 1vw, 14px)', fontWeight: 600,
     letterSpacing: '-0.005em', cursor: 'pointer', border: 'none', transition: '160ms ease',
     width: full ? '100%' : 'auto', boxSizing: 'border-box',
   };
@@ -161,7 +169,9 @@ export interface EyebrowProps {
   dot?: boolean;
 }
 
-export function Eyebrow({ accent = ROLE.eyebrow, children, dot = true }: EyebrowProps) {
+export function Eyebrow({ accent: accentProp, children, dot = true }: EyebrowProps) {
+  const { ROLE } = useAuthPalette();
+  const accent = accentProp ?? ROLE.eyebrow;
   return (
     <div style={{
       display: 'inline-flex', alignItems: 'center', gap: 10,
@@ -185,7 +195,9 @@ export interface PasswordRulesProps {
 }
 
 /* Live password rules — checkmarks fill as each rule is met. */
-export function PasswordRules({ value = '', accent = ROLE.primaryCta }: PasswordRulesProps) {
+export function PasswordRules({ value = '', accent: accentProp }: PasswordRulesProps) {
+  const { COLOR, ROLE } = useAuthPalette();
+  const accent = accentProp ?? ROLE.primaryCta;
   const rules = [
     { id: 'len', label: '12+ characters', pass: value.length >= 12 },
     { id: 'sym', label: 'One symbol',     pass: /[^A-Za-z0-9]/.test(value) },

@@ -19,8 +19,9 @@ COPY pyproject.toml poetry.lock ./
 # Configure poetry
 RUN poetry config virtualenvs.create false
 
-# Install dependencies
-RUN poetry install --no-dev --no-interaction --no-ansi
+# Install dependencies. MAX_WORKERS=1 + longer timeout serialises the installer
+# to avoid flaky PyPI connection resets that surfaced in CI during parallel downloads.
+RUN POETRY_INSTALLER_MAX_WORKERS=1 POETRY_REQUESTS_TIMEOUT=120 poetry install --no-dev --no-interaction --no-ansi
 
 # Production stage
 FROM python:3.11-slim
@@ -48,4 +49,7 @@ RUN useradd -m -u 1000 celeryuser && chown -R celeryuser:celeryuser /app \
 USER celeryuser
 
 # Run Celery worker
-CMD ["celery", "-A", "app.worker", "worker", "--loglevel=info", "--concurrency=4"]
+# -Q celery,critical: consume both the default queue and the critical queue (mac_mini,
+# dialer, webhook tasks). 'batch' tasks (ML, digests, embeddings) are intentionally
+# excluded here to prevent long-running jobs from starving real-time lead contact tasks.
+CMD ["celery", "-A", "app.worker", "worker", "--loglevel=info", "--concurrency=4", "-Q", "celery,critical"]

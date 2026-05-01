@@ -7,6 +7,10 @@
 import { API_URL } from '../config'
 import { authApi } from './authApi'
 import { apiFetch } from './apiFetch'
+import type {
+  AnalystBlock,
+  BlockType,
+} from '../types/analystBlocks'
 
 export interface ModuleContext {
   module: string
@@ -18,6 +22,16 @@ export interface AnalystChatRequest {
   conversation_history?: Array<{ role: string; content: string }>
   conversation_id?: number
   module_context?: ModuleContext
+  /** Row id of a clarion_briefs record. Set when the user reached the
+   *  analyst by clicking on a daily brief — backend prepends the brief
+   *  body to the system prompt so Clarion expands on it instead of
+   *  re-deriving. */
+  context_brief_id?: number
+  /** Row id of a synth_report_takeaways record. Set when the user
+   *  reached the analyst by clicking on an insight or recommended
+   *  action — backend prepends the takeaway content to the system
+   *  prompt for the same grounding reason. */
+  context_takeaway_id?: number
 }
 
 export interface AnalystDataSummary {
@@ -34,6 +48,10 @@ export interface AnalystStreamCallbacks {
   onDataSummary?: (data: AnalystDataSummary) => void
   /** Called for each text chunk of Claude's response */
   onChunk: (text: string) => void
+  /** V3 structured block — fully assembled (start+payload merged).
+   * Only fires when the server has ANALYST_V3_EMIT_BLOCKS=true. Safe to
+   * ignore; the `content` stream still carries Claude's prose. */
+  onBlock?: (block: AnalystBlock) => void
   /** Called when the stream completes */
   onDone: () => void
   /** Called on error */
@@ -85,6 +103,19 @@ class AnalystApiService {
     const decoder = new TextDecoder()
     if (!reader) throw new Error('Response body is not readable')
 
+    // In-flight block envelopes keyed by block_id. Assembled from the
+    // block_start + block_payload pair and emitted at block_end. This lets the
+    // UI render a block as a single unit instead of plumbing three phases.
+    const pendingBlocks = new Map<
+      string,
+      {
+        block_type: BlockType
+        title: string
+        subtitle?: string
+        payload?: Record<string, unknown>
+      }
+    >()
+
     let buffer = ''
     while (true) {
       const { value, done } = await reader.read()
@@ -118,6 +149,38 @@ class AnalystApiService {
           case 'content':
             callbacks.onChunk(event.text as string)
             break
+          case 'block_start': {
+            const id = event.block_id as string
+            pendingBlocks.set(id, {
+              block_type: event.block_type as BlockType,
+              title: (event.title as string) ?? '',
+              subtitle: event.subtitle as string | undefined,
+            })
+            break
+          }
+          case 'block_payload': {
+            const id = event.block_id as string
+            const existing = pendingBlocks.get(id)
+            if (existing) {
+              existing.payload = event.payload as Record<string, unknown>
+            }
+            break
+          }
+          case 'block_end': {
+            const id = event.block_id as string
+            const assembled = pendingBlocks.get(id)
+            pendingBlocks.delete(id)
+            if (!assembled || !assembled.payload) break
+            const block = {
+              block_id: id,
+              block_type: assembled.block_type,
+              title: assembled.title,
+              subtitle: assembled.subtitle,
+              ...assembled.payload,
+            } as unknown as AnalystBlock
+            callbacks.onBlock?.(block)
+            break
+          }
           case 'done':
             callbacks.onDone()
             break

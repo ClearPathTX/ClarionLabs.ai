@@ -540,11 +540,11 @@ export const SaaSUnifiedSettings = () => {
 
   const statusColor = (status: string) => {
     switch (status) {
-      case 'active': return 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30'
-      case 'trialing': return 'text-cyan-400 bg-cyan-500/10 border-cyan-500/30'
-      case 'trial_expired': case 'canceled': return 'text-red-400 bg-red-500/10 border-red-500/30'
-      case 'past_due': return 'text-amber-400 bg-amber-500/10 border-amber-500/30'
-      default: return 'text-gray-400 bg-gray-500/10 border-gray-500/30'
+      case 'active': return 'text-(--ok) bg-(--ok-soft) border-(--ok-line)'
+      case 'trialing': return 'text-(--accent) bg-(--accent-soft) border-(--accent-line)'
+      case 'trial_expired': case 'canceled': return 'text-(--crit) bg-(--crit-soft) border-(--crit-line)'
+      case 'past_due': return 'text-(--warn) bg-(--warn-soft) border-(--warn-line)'
+      default: return 'text-(--ink-mute) bg-(--surface-3) border-(--hairline)'
     }
   }
 
@@ -556,29 +556,29 @@ export const SaaSUnifiedSettings = () => {
   // ===========================================================================
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900">
+    <div className="min-h-screen bg-(--canvas)">
       {/* Header */}
-      <header className="bg-navy-900/80 border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-40 backdrop-blur-xl">
+      <header className="bg-(--surface) border-b border-(--accent-line) px-6 py-4 sticky top-0 z-40 backdrop-blur-xl">
         <div className="max-w-6xl mx-auto flex items-center justify-between">
           <div className="flex items-center gap-4">
             <button
               onClick={() => navigate('/saas/dashboard')}
-              className="flex items-center gap-3 p-2 -ml-2 hover:bg-navy-700/50 rounded-xl transition-colors group"
+              className="flex items-center gap-3 p-2 -ml-2 hover:bg-(--surface-3)/50 rounded-xl transition-colors group"
               title="Back to Dashboard"
             >
               <div className="relative">
                 <div className="absolute -inset-1 bg-clarion-rose-soft rounded-xl opacity-30 group-hover:opacity-60 blur transition duration-300" />
                 <span className="relative inline-flex"><ClarionMark size={36} /></span>
               </div>
-              <ArrowLeft className="w-4 h-4 text-gray-400 group-hover:text-cyan-400 transition-colors" />
+              <ArrowLeft className="w-4 h-4 text-(--ink-mute) group-hover:text-(--accent) transition-colors" />
             </button>
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center">
-                <SettingsIcon className="w-5 h-5 text-white" />
+              <div className="w-10 h-10 rounded-xl bg-(--accent) flex items-center justify-center">
+                <SettingsIcon className="w-5 h-5 text-(--ink)" />
               </div>
               <div>
-                <h1 className="text-xl font-bold text-white">Settings</h1>
-                <p className="text-xs text-gray-400">Manage your account, connections & organization</p>
+                <h1 className="text-xl font-bold text-(--ink)">Settings</h1>
+                <p className="text-xs text-(--ink-mute)">Manage your account, connections & organization</p>
               </div>
             </div>
           </div>
@@ -589,39 +589,43 @@ export const SaaSUnifiedSettings = () => {
       {/* Main Content */}
       <main className="max-w-6xl mx-auto px-6 py-6">
         {successMessage && (
-          <div className="mb-4 p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-emerald-400 flex items-center gap-2 text-sm">
+          <div className="mb-4 p-3 bg-(--ok-soft) border border-(--ok-line) rounded-xl text-(--ok) flex items-center gap-2 text-sm">
             <Check className="w-4 h-4" />
             {successMessage}
           </div>
         )}
         {errorMessage && (
-          <div className="mb-4 p-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-400 flex items-center gap-2 text-sm">
+          <div className="mb-4 p-3 bg-(--crit-soft) border border-(--crit-line) rounded-xl text-(--crit) flex items-center gap-2 text-sm">
             <AlertCircle className="w-4 h-4" />
             {errorMessage}
           </div>
         )}
 
+        <style>{`
+          .saas-settings-nav-scroll::-webkit-scrollbar { display: none; }
+          .saas-settings-nav-scroll { scrollbar-width: none; }
+        `}</style>
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-          {/* Sidebar Navigation */}
+          {/* Sidebar Navigation (vertical at lg+, horizontal scroll strip below lg) */}
           <div className="lg:col-span-1">
-            <div className="sticky top-24">
-              <nav className="space-y-1">
+            <div className="lg:sticky lg:top-24">
+              <nav className="saas-settings-nav-scroll flex flex-row overflow-x-auto -mx-4 px-4 gap-2 lg:flex-col lg:overflow-visible lg:mx-0 lg:px-0 lg:gap-0 lg:space-y-1">
                 {visibleTabs.map((tab) => {
                   const Icon = tab.icon
                   return (
                     <button
                       key={tab.id}
                       onClick={() => handleTabChange(tab.id)}
-                      className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl transition-all ${
+                      className={`flex items-center gap-3 px-4 py-3 rounded-2xl whitespace-nowrap shrink-0 transition-all lg:w-full lg:shrink ${
                         activeTab === tab.id
-                          ? 'bg-gradient-to-r from-cyan-500/20 to-blue-500/10 text-cyan-400'
-                          : 'text-gray-400 hover:text-white hover:bg-white/5'
+                          ? 'bg-(--accent-soft) text-(--accent)'
+                          : 'text-(--ink-mute) hover:text-(--ink) hover:bg-(--ink)/5'
                       }`}
                     >
-                      <Icon className="w-5 h-5" />
+                      <Icon className="w-5 h-5 shrink-0" />
                       <span className="text-sm font-medium">{tab.label}</span>
                       {tab.adminOnly && (
-                        <Shield className="w-3 h-3 text-amber-500/60 ml-auto" />
+                        <Shield className="w-3 h-3 text-(--warn)/60 ml-auto" />
                       )}
                     </button>
                   )
@@ -639,12 +643,12 @@ export const SaaSUnifiedSettings = () => {
                 {isEmailVerified === false && (
                   <EmailVerificationBanner email={email} isVerified={isEmailVerified} />
                 )}
-                <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+                <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
                   <div className="flex items-center gap-3 mb-5">
-                    <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20">
-                      <User className="w-5 h-5 text-white" />
+                    <div className="w-10 h-10 rounded-2xl bg-(--accent) flex items-center justify-center shadow-(--shadow-md)">
+                      <User className="w-5 h-5 text-(--ink)" />
                     </div>
-                    <h3 className="text-lg font-semibold text-white">Profile Information</h3>
+                    <h3 className="text-lg font-semibold text-(--ink)">Profile Information</h3>
                   </div>
                   <div className="space-y-4">
                     <div className="grid grid-cols-2 gap-4">
@@ -652,7 +656,7 @@ export const SaaSUnifiedSettings = () => {
                       <Input label="Last Name" value={lastName} onChange={(e) => setLastName(e.target.value)} placeholder="Last name" />
                     </div>
                     <Input label="Email" type="email" value={email} disabled placeholder="your@email.com" />
-                    <p className="text-xs text-gray-500">Email changes require contacting support</p>
+                    <p className="text-xs text-(--ink-mute)">Email changes require contacting support</p>
                     <TimezoneSelect
                       authMode="saas"
                       initialTimezone={userTimezone}
@@ -663,12 +667,12 @@ export const SaaSUnifiedSettings = () => {
 
                 <DataExportButton authMode="saas" />
 
-                <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+                <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
                   <div className="flex items-center gap-3 mb-5">
-                    <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center shadow-lg shadow-amber-500/20">
-                      <Lock className="w-5 h-5 text-white" />
+                    <div className="w-10 h-10 rounded-2xl bg-(--warn) flex items-center justify-center shadow-(--shadow-md)">
+                      <Lock className="w-5 h-5 text-(--ink)" />
                     </div>
-                    <h3 className="text-lg font-semibold text-white">Change Password</h3>
+                    <h3 className="text-lg font-semibold text-(--ink)">Change Password</h3>
                   </div>
                   <div className="space-y-4">
                     <Input label="Current Password" type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} placeholder="Enter current password" />
@@ -687,42 +691,42 @@ export const SaaSUnifiedSettings = () => {
             {/* ═══════════════ Facility / B.E.N. ═══════════════ */}
             {activeTab === 'facility' && (
               <>
-                <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+                <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
                   <div className="flex items-center gap-3 mb-6">
-                    <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-purple-500 to-pink-600 flex items-center justify-center shadow-lg shadow-purple-500/20">
-                      <Building2 className="w-6 h-6 text-white" />
+                    <div className="w-12 h-12 rounded-2xl bg-(--accent-2) flex items-center justify-center shadow-(--shadow-md)">
+                      <Building2 className="w-6 h-6 text-(--ink)" />
                     </div>
                     <div>
-                      <h3 className="text-lg font-semibold text-white">Facility Configuration</h3>
-                      <p className="text-sm text-gray-400">Configure your facility's information for insurance eligibility checks (B.E.N.)</p>
+                      <h3 className="text-lg font-semibold text-(--ink)">Facility Configuration</h3>
+                      <p className="text-sm text-(--ink-mute)">Configure your facility's information for insurance eligibility checks (B.E.N.)</p>
                     </div>
                   </div>
                   <div className="space-y-6">
                     {facilitySettings.is_configured ? (
-                      <div className="p-4 bg-emerald-500/10 rounded-2xl flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-xl bg-emerald-500/20 flex items-center justify-center">
-                          <Shield className="w-5 h-5 text-emerald-400" />
+                      <div className="p-4 bg-(--ok-soft) rounded-2xl flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-(--ok-soft) flex items-center justify-center">
+                          <Shield className="w-5 h-5 text-(--ok)" />
                         </div>
                         <div>
-                          <p className="text-emerald-400 font-medium">Facility Configured</p>
-                          <p className="text-sm text-gray-400">Your facility information is set up for insurance eligibility checks.</p>
+                          <p className="text-(--ok) font-medium">Facility Configured</p>
+                          <p className="text-sm text-(--ink-mute)">Your facility information is set up for insurance eligibility checks.</p>
                         </div>
                       </div>
                     ) : (
-                      <div className="p-4 bg-amber-500/10 rounded-2xl flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-xl bg-amber-500/20 flex items-center justify-center">
-                          <AlertCircle className="w-5 h-5 text-amber-400" />
+                      <div className="p-4 bg-(--warn-soft) rounded-2xl flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-(--warn-soft) flex items-center justify-center">
+                          <AlertCircle className="w-5 h-5 text-(--warn)" />
                         </div>
                         <div>
-                          <p className="text-amber-400 font-medium">Configuration Required</p>
-                          <p className="text-sm text-gray-400">Enter your facility's NPI and details to enable accurate insurance eligibility checks.</p>
+                          <p className="text-(--warn) font-medium">Configuration Required</p>
+                          <p className="text-sm text-(--ink-mute)">Enter your facility's NPI and details to enable accurate insurance eligibility checks.</p>
                         </div>
                       </div>
                     )}
 
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-2">
-                        National Provider Identifier (NPI) <span className="text-red-400">*</span>
+                      <label className="block text-sm font-medium text-(--ink-soft) mb-2">
+                        National Provider Identifier (NPI) <span className="text-(--crit)">*</span>
                       </label>
                       <Input
                         value={facilitySettings.facility_npi || ''}
@@ -730,23 +734,23 @@ export const SaaSUnifiedSettings = () => {
                         placeholder="10-digit NPI (e.g., 1234567890)"
                         maxLength={10}
                       />
-                      <p className="text-xs text-gray-400 mt-1">
+                      <p className="text-xs text-(--ink-mute) mt-1">
                         Your facility's 10-digit NPI number. Find it at{' '}
-                        <a href="https://npiregistry.cms.hhs.gov/" target="_blank" rel="noopener noreferrer" className="text-primary-400 hover:underline">NPI Registry</a>
+                        <a href="https://npiregistry.cms.hhs.gov/" target="_blank" rel="noopener noreferrer" className="text-(--accent) hover:underline">NPI Registry</a>
                       </p>
                     </div>
 
                     <Input label="Facility Name" value={facilitySettings.facility_name || ''} onChange={(e) => setFacilitySettings({ ...facilitySettings, facility_name: e.target.value })} placeholder="Your Rehab Center Name, LLC" />
 
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-2">Provider Taxonomy Code</label>
+                      <label className="block text-sm font-medium text-(--ink-soft) mb-2">Provider Taxonomy Code</label>
                       <Input value={facilitySettings.facility_taxonomy || ''} onChange={(e) => setFacilitySettings({ ...facilitySettings, facility_taxonomy: e.target.value })} placeholder="e.g., 261QR0405X (Residential Substance Abuse)" />
-                      <p className="text-xs text-gray-400 mt-1">Common codes: 261QR0405X (Residential Substance Abuse), 324500000X (Substance Abuse Rehab)</p>
+                      <p className="text-xs text-(--ink-mute) mt-1">Common codes: 261QR0405X (Residential Substance Abuse), 324500000X (Substance Abuse Rehab)</p>
                     </div>
 
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-2">Facility Address</label>
-                      <textarea value={facilitySettings.facility_address || ''} onChange={(e) => setFacilitySettings({ ...facilitySettings, facility_address: e.target.value })} placeholder={'123 Main Street\nSuite 100\nCity, State 12345'} rows={3} className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring resize-none" />
+                      <label className="block text-sm font-medium text-(--ink-soft) mb-2">Facility Address</label>
+                      <textarea value={facilitySettings.facility_address || ''} onChange={(e) => setFacilitySettings({ ...facilitySettings, facility_address: e.target.value })} placeholder={'123 Main Street\nSuite 100\nCity, State 12345'} rows={3} className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring resize-none" />
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -754,24 +758,24 @@ export const SaaSUnifiedSettings = () => {
                       <Input label="Tax ID / EIN (Optional)" value={facilitySettings.facility_tax_id || ''} onChange={(e) => setFacilitySettings({ ...facilitySettings, facility_tax_id: e.target.value })} placeholder="12-3456789" />
                     </div>
 
-                    <div className="pt-4 border-t border-navy-500/30">
-                      <label className="block text-sm font-medium text-gray-300 mb-3">Services Offered</label>
-                      <p className="text-xs text-gray-400 mb-4">Select the services your facility provides. B.E.N. will only check coverage for these services.</p>
+                    <div className="pt-4 border-t border-(--hairline)">
+                      <label className="block text-sm font-medium text-(--ink-soft) mb-3">Services Offered</label>
+                      <p className="text-xs text-(--ink-mute) mb-4">Select the services your facility provides. B.E.N. will only check coverage for these services.</p>
                       {['Residential', 'Inpatient', 'Outpatient', 'PHP/IOP', 'General'].map((category) => (
                         <div key={category} className="mb-4">
-                          <p className="text-xs font-medium text-gray-500 uppercase tracking-wider mb-2">{category}</p>
+                          <p className="text-xs font-medium text-(--ink-mute) uppercase tracking-wider mb-2">{category}</p>
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                             {SERVICE_OPTIONS.filter((s) => s.category === category).map((service) => {
                               const isSelected = facilitySettings.facility_service_codes?.includes(service.code) || false
                               return (
-                                <label key={service.code} className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-all ${isSelected ? 'bg-primary-500/10 border-primary-500/50 text-white' : 'bg-navy-800/50 border-navy-500/30 text-gray-400 hover:border-navy-400/50'}`}>
+                                <label key={service.code} className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-all ${isSelected ? 'bg-(--accent-soft) border-(--accent-line) text-(--ink)' : 'bg-(--surface-2) border-(--hairline) text-(--ink-mute) hover:border-(--hairline-2)'}`}>
                                   <input type="checkbox" checked={isSelected} onChange={(e) => {
                                     const currentCodes = facilitySettings.facility_service_codes || []
                                     setFacilitySettings({ ...facilitySettings, facility_service_codes: e.target.checked ? [...currentCodes, service.code] : currentCodes.filter((c) => c !== service.code) })
-                                  }} className="w-4 h-4 rounded border-gray-500 bg-navy-700 text-primary-500 focus:ring-primary-500 focus:ring-offset-0" />
+                                  }} className="w-4 h-4 rounded border-(--hairline-2) bg-(--surface-3) text-(--accent) focus:ring-(--accent) focus:ring-offset-0" />
                                   <div className="flex-1">
                                     <span className="text-sm">{service.label}</span>
-                                    <span className="text-xs text-gray-500 ml-2">({service.code})</span>
+                                    <span className="text-xs text-(--ink-mute) ml-2">({service.code})</span>
                                   </div>
                                 </label>
                               )
@@ -779,7 +783,7 @@ export const SaaSUnifiedSettings = () => {
                           </div>
                         </div>
                       ))}
-                      <p className="text-xs text-gray-400 mt-2">{facilitySettings.facility_service_codes?.length || 0} service(s) selected</p>
+                      <p className="text-xs text-(--ink-mute) mt-2">{facilitySettings.facility_service_codes?.length || 0} service(s) selected</p>
                     </div>
 
                     <Button onClick={handleSaveFacilitySettings} isLoading={isFacilityLoading} className="w-full sm:w-auto">
@@ -790,15 +794,15 @@ export const SaaSUnifiedSettings = () => {
                 </div>
 
                 {/* Service Rates */}
-                <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+                <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
                   <div className="flex items-center justify-between mb-6">
                     <div className="flex items-center gap-3">
-                      <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-500 to-green-600 flex items-center justify-center shadow-lg shadow-emerald-500/20">
-                        <DollarSign className="w-6 h-6 text-white" />
+                      <div className="w-12 h-12 rounded-2xl bg-(--ok) flex items-center justify-center shadow-(--shadow-md)">
+                        <DollarSign className="w-6 h-6 text-(--ink)" />
                       </div>
                       <div>
-                        <h3 className="text-lg font-semibold text-white">Service Rates</h3>
-                        <p className="text-sm text-gray-400">Set your daily rates to calculate patient cost estimates</p>
+                        <h3 className="text-lg font-semibold text-(--ink)">Service Rates</h3>
+                        <p className="text-sm text-(--ink-mute)">Set your daily rates to calculate patient cost estimates</p>
                       </div>
                     </div>
                     {serviceRates.length === 0 && (
@@ -810,12 +814,12 @@ export const SaaSUnifiedSettings = () => {
                   </div>
                   <div className="mt-5">
                     {isServiceRatesLoading ? (
-                      <div className="text-center py-8 text-gray-400">
-                        <div className="animate-spin w-8 h-8 border-2 border-primary-500 border-t-transparent rounded-full mx-auto mb-3"></div>
+                      <div className="text-center py-8 text-(--ink-mute)">
+                        <div className="animate-spin w-8 h-8 border-2 border-(--accent) border-t-transparent rounded-full mx-auto mb-3"></div>
                         <p>Loading service rates...</p>
                       </div>
                     ) : serviceRates.length === 0 ? (
-                      <div className="text-center py-8 text-gray-400">
+                      <div className="text-center py-8 text-(--ink-mute)">
                         <DollarSign className="w-12 h-12 mx-auto mb-3 opacity-50" />
                         <p>No service rates configured</p>
                         <p className="text-sm mt-1">Click "Add Default Services" to get started</p>
@@ -823,39 +827,39 @@ export const SaaSUnifiedSettings = () => {
                     ) : (
                       <div className="space-y-3">
                         {serviceRates.map((service) => (
-                          <div key={service.id} className={`p-4 rounded-lg border transition-all ${service.is_active ? 'bg-navy-800/50 border-navy-500/30' : 'bg-navy-800/30 border-navy-500/20 opacity-60'}`}>
+                          <div key={service.id} className={`p-4 rounded-lg border transition-all ${service.is_active ? 'bg-(--surface-2) border-(--hairline)' : 'bg-(--surface-2) border-(--hairline) opacity-60'}`}>
                             <div className="flex items-center justify-between">
                               <div className="flex-1">
                                 <div className="flex items-center gap-2 mb-1">
-                                  <span className="font-medium text-white">{service.service_name}</span>
-                                  <span className="px-2 py-0.5 text-xs bg-primary-500/20 text-primary-400 rounded">{service.service_code}</span>
-                                  <span className="px-2 py-0.5 text-xs bg-navy-600 text-gray-300 rounded">{service.service_category}</span>
+                                  <span className="font-medium text-(--ink)">{service.service_name}</span>
+                                  <span className="px-2 py-0.5 text-xs bg-(--accent-soft) text-(--accent) rounded">{service.service_code}</span>
+                                  <span className="px-2 py-0.5 text-xs bg-(--surface-3) text-(--ink-soft) rounded">{service.service_category}</span>
                                 </div>
-                                {service.requires_prior_auth && <p className="text-xs text-yellow-400">Requires Prior Auth</p>}
+                                {service.requires_prior_auth && <p className="text-xs text-(--warn)">Requires Prior Auth</p>}
                               </div>
                               {editingServiceId === service.id ? (
                                 <div className="flex items-center gap-3">
                                   <div className="flex items-center gap-2">
-                                    <span className="text-sm text-gray-400">$</span>
-                                    <input type="number" value={editingRate} onChange={(e) => setEditingRate(parseFloat(e.target.value) || 0)} className="w-24 px-2 py-1 bg-navy-700 border border-navy-500 rounded text-white text-right" placeholder="0.00" />
-                                    <span className="text-sm text-gray-400">/day</span>
+                                    <span className="text-sm text-(--ink-mute)">$</span>
+                                    <input type="number" value={editingRate} onChange={(e) => setEditingRate(parseFloat(e.target.value) || 0)} className="w-24 px-2 py-1 bg-(--surface-3) border border-(--hairline) rounded text-(--ink) text-right" placeholder="0.00" />
+                                    <span className="text-sm text-(--ink-mute)">/day</span>
                                   </div>
                                   <div className="flex items-center gap-2">
-                                    <Calendar className="w-4 h-4 text-gray-400" />
-                                    <input type="number" value={editingStayDays} onChange={(e) => setEditingStayDays(parseInt(e.target.value) || 0)} className="w-16 px-2 py-1 bg-navy-700 border border-navy-500 rounded text-white text-right" placeholder="30" />
-                                    <span className="text-sm text-gray-400">days</span>
+                                    <Calendar className="w-4 h-4 text-(--ink-mute)" />
+                                    <input type="number" value={editingStayDays} onChange={(e) => setEditingStayDays(parseInt(e.target.value) || 0)} className="w-16 px-2 py-1 bg-(--surface-3) border border-(--hairline) rounded text-(--ink) text-right" placeholder="30" />
+                                    <span className="text-sm text-(--ink-mute)">days</span>
                                   </div>
-                                  <button onClick={() => handleSaveServiceRate(service.id)} className="p-1 text-green-400 hover:text-green-300"><Check className="w-5 h-5" /></button>
-                                  <button onClick={() => setEditingServiceId(null)} className="p-1 text-gray-400 hover:text-gray-300"><X className="w-5 h-5" /></button>
+                                  <button onClick={() => handleSaveServiceRate(service.id)} className="p-1 text-(--ok) hover:text-(--ok)"><Check className="w-5 h-5" /></button>
+                                  <button onClick={() => setEditingServiceId(null)} className="p-1 text-(--ink-mute) hover:text-(--ink-soft)"><X className="w-5 h-5" /></button>
                                 </div>
                               ) : (
                                 <div className="flex items-center gap-4">
                                   <div className="text-right">
-                                    <p className="text-lg font-semibold text-white">${service.daily_rate.toLocaleString()}<span className="text-sm text-gray-400">/day</span></p>
-                                    {service.typical_stay_days && <p className="text-xs text-gray-400">~{service.typical_stay_days} day stay = ${(service.daily_rate * service.typical_stay_days).toLocaleString()}</p>}
+                                    <p className="text-lg font-semibold text-(--ink)">${service.daily_rate.toLocaleString()}<span className="text-sm text-(--ink-mute)">/day</span></p>
+                                    {service.typical_stay_days && <p className="text-xs text-(--ink-mute)">~{service.typical_stay_days} day stay = ${(service.daily_rate * service.typical_stay_days).toLocaleString()}</p>}
                                   </div>
-                                  <button onClick={() => { setEditingServiceId(service.id); setEditingRate(service.daily_rate); setEditingStayDays(service.typical_stay_days || 30) }} className="p-2 text-gray-400 hover:text-primary-400 hover:bg-primary-500/10 rounded transition-colors"><Edit2 className="w-4 h-4" /></button>
-                                  <button onClick={() => handleDeleteService(service.id)} className="p-2 text-gray-400 hover:text-red-400 hover:bg-red-500/10 rounded transition-colors"><Trash2 className="w-4 h-4" /></button>
+                                  <button onClick={() => { setEditingServiceId(service.id); setEditingRate(service.daily_rate); setEditingStayDays(service.typical_stay_days || 30) }} className="p-2 text-(--ink-mute) hover:text-(--accent) hover:bg-(--accent-soft) rounded transition-colors"><Edit2 className="w-4 h-4" /></button>
+                                  <button onClick={() => handleDeleteService(service.id)} className="p-2 text-(--ink-mute) hover:text-(--crit) hover:bg-(--crit-soft) rounded transition-colors"><Trash2 className="w-4 h-4" /></button>
                                 </div>
                               )}
                             </div>
@@ -878,24 +882,24 @@ export const SaaSUnifiedSettings = () => {
             {activeTab === 'preferences' && (
               <div className="space-y-4">
                 {/* Dashboard Preferences */}
-                <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+                <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
                   <div className="flex items-center gap-3 mb-6">
-                    <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-blue-500/20">
-                      <Database className="w-6 h-6 text-white" />
+                    <div className="w-12 h-12 rounded-2xl bg-(--accent) flex items-center justify-center shadow-(--shadow-md)">
+                      <Database className="w-6 h-6 text-(--ink)" />
                     </div>
                     <div>
-                      <h3 className="text-lg font-semibold text-white">Dashboard Preferences</h3>
-                      <p className="text-sm text-gray-400">Customize your dashboard experience</p>
+                      <h3 className="text-lg font-semibold text-(--ink)">Dashboard Preferences</h3>
+                      <p className="text-sm text-(--ink-mute)">Customize your dashboard experience</p>
                     </div>
                   </div>
                   <div className="space-y-6">
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-2">Default Date Range</label>
+                      <label className="block text-sm font-medium text-(--ink-soft) mb-2">Default Date Range</label>
                       <Select
                         value={userPrefs?.default_date_range ?? '30'}
                         onValueChange={(v) => updatePrefs({ default_date_range: v })}
                       >
-                        <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
+                        <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring">
                           <SelectValue placeholder="Select date range" />
                         </SelectTrigger>
                         <SelectContent>
@@ -907,12 +911,12 @@ export const SaaSUnifiedSettings = () => {
                       </Select>
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-2">Export Format</label>
+                      <label className="block text-sm font-medium text-(--ink-soft) mb-2">Export Format</label>
                       <Select
                         value={userPrefs?.export_format ?? 'csv'}
                         onValueChange={(v) => updatePrefs({ export_format: v })}
                       >
-                        <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
+                        <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring">
                           <SelectValue placeholder="Select format" />
                         </SelectTrigger>
                         <SelectContent>
@@ -923,21 +927,21 @@ export const SaaSUnifiedSettings = () => {
                       </Select>
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-2">Language</label>
+                      <label className="block text-sm font-medium text-(--ink-soft) mb-2">Language</label>
                       <Select value={userPrefs?.locale ?? 'en-US'} disabled>
-                        <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
+                        <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
                           <SelectItem value="en-US">English (United States)</SelectItem>
                         </SelectContent>
                       </Select>
-                      <p className="text-xs text-gray-500 mt-2">More languages coming soon.</p>
+                      <p className="text-xs text-(--ink-mute) mt-2">More languages coming soon.</p>
                     </div>
-                    <div className="flex items-center justify-between p-4 bg-white/5 rounded-2xl">
+                    <div className="flex items-center justify-between p-4 bg-(--ink)/5 rounded-2xl">
                       <div>
-                        <div className="text-sm font-medium text-white">Auto-refresh Data</div>
-                        <div className="text-xs text-gray-400">Automatically refresh dashboard data every 5 minutes</div>
+                        <div className="text-sm font-medium text-(--ink)">Auto-refresh Data</div>
+                        <div className="text-xs text-(--ink-mute)">Automatically refresh dashboard data every 5 minutes</div>
                       </div>
                       <label className="relative inline-flex items-center cursor-pointer">
                         <input
@@ -946,13 +950,13 @@ export const SaaSUnifiedSettings = () => {
                           onChange={(e) => updatePrefs({ auto_refresh: e.target.checked })}
                           className="sr-only peer"
                         />
-                        <div className="w-11 h-6 bg-gray-700 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-primary-500 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-500"></div>
+                        <div className="w-11 h-6 bg-(--surface-3) peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-(--accent) rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-(--surface) after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-(--surface) after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-(--accent)"></div>
                       </label>
                     </div>
-                    <div className="flex items-center justify-between p-4 bg-white/5 rounded-2xl">
+                    <div className="flex items-center justify-between p-4 bg-(--ink)/5 rounded-2xl">
                       <div>
-                        <div className="text-sm font-medium text-white">Reduce motion</div>
-                        <div className="text-xs text-gray-400">Minimize animations and transitions app-wide</div>
+                        <div className="text-sm font-medium text-(--ink)">Reduce motion</div>
+                        <div className="text-xs text-(--ink-mute)">Minimize animations and transitions app-wide</div>
                       </div>
                       <label className="relative inline-flex items-center cursor-pointer">
                         <input
@@ -961,26 +965,26 @@ export const SaaSUnifiedSettings = () => {
                           onChange={(e) => updatePrefs({ reduced_motion: e.target.checked })}
                           className="sr-only peer"
                         />
-                        <div className="w-11 h-6 bg-gray-700 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-primary-500 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-500"></div>
+                        <div className="w-11 h-6 bg-(--surface-3) peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-(--accent) rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-(--surface) after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-(--surface) after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-(--accent)"></div>
                       </label>
                     </div>
-                    <p className="text-xs text-gray-500">Preferences save automatically and follow you to other devices.</p>
+                    <p className="text-xs text-(--ink-mute)">Preferences save automatically and follow you to other devices.</p>
                   </div>
                 </div>
 
                 {/* Email Management */}
-                <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+                <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
                   <div className="flex items-center gap-3 mb-6">
-                    <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-pink-500 to-rose-600 flex items-center justify-center shadow-lg shadow-pink-500/20">
-                      <Mail className="w-6 h-6 text-white" />
+                    <div className="w-12 h-12 rounded-2xl bg-(--accent-2) flex items-center justify-center shadow-(--shadow-md)">
+                      <Mail className="w-6 h-6 text-(--ink)" />
                     </div>
                     <div>
-                      <h3 className="text-lg font-semibold text-white">Email Management</h3>
-                      <p className="text-sm text-gray-400">Add and manage email addresses for receiving notifications</p>
+                      <h3 className="text-lg font-semibold text-(--ink)">Email Management</h3>
+                      <p className="text-sm text-(--ink-mute)">Add and manage email addresses for receiving notifications</p>
                     </div>
                   </div>
                   <div className="space-y-6">
-                    <div className="p-4 bg-white/5 rounded-2xl">
+                    <div className="p-4 bg-(--ink)/5 rounded-2xl">
                       <div className="flex gap-2">
                         <Input placeholder="Enter email address" type="email" value={newEmailAddress} onChange={(e) => setNewEmailAddress(e.target.value)} className="flex-1" />
                         <Button onClick={handleAddEmail} isLoading={isAddingEmail} className="flex-shrink-0">
@@ -991,37 +995,37 @@ export const SaaSUnifiedSettings = () => {
                     </div>
                     <div className="space-y-3">
                       {emailPreferences.length === 0 ? (
-                        <div className="text-center py-8 text-gray-400">
+                        <div className="text-center py-8 text-(--ink-mute)">
                           <Mail className="w-12 h-12 mx-auto mb-3 opacity-50" />
                           <p>No email addresses added yet</p>
                           <p className="text-sm mt-1">Add an email address above to receive notifications</p>
                         </div>
                       ) : (
                         emailPreferences.map((emailPref) => (
-                          <div key={emailPref.id} className="p-4 bg-white/5 rounded-2xl">
+                          <div key={emailPref.id} className="p-4 bg-(--ink)/5 rounded-2xl">
                             <div className="flex items-start justify-between">
                               <div className="flex-1">
                                 <div className="flex items-center gap-2 mb-2">
-                                  <Mail className="w-4 h-4 text-pink-400" />
-                                  <span className="font-medium text-white">{emailPref.email}</span>
-                                  {emailPref.is_primary && <span className="px-2 py-0.5 text-xs bg-pink-500/20 text-pink-400 rounded">Primary</span>}
+                                  <Mail className="w-4 h-4 text-(--accent-2)" />
+                                  <span className="font-medium text-(--ink)">{emailPref.email}</span>
+                                  {emailPref.is_primary && <span className="px-2 py-0.5 text-xs bg-(--accent-2-soft) text-(--accent-2) rounded">Primary</span>}
                                 </div>
                                 <div className="space-y-2 ml-6">
-                                  <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">
-                                    <input type="checkbox" checked={emailPref.email_notifications_enabled} onChange={(e) => handleToggleEmailPref(emailPref.id, 'email_notifications_enabled', e.target.checked)} className="rounded text-primary-500 focus:ring-primary-500" />
+                                  <label className="flex items-center gap-2 text-sm text-(--ink-soft) cursor-pointer">
+                                    <input type="checkbox" checked={emailPref.email_notifications_enabled} onChange={(e) => handleToggleEmailPref(emailPref.id, 'email_notifications_enabled', e.target.checked)} className="rounded text-(--accent) focus:ring-(--accent)" />
                                     Email Notifications
                                   </label>
-                                  <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">
-                                    <input type="checkbox" checked={emailPref.campaign_alerts_enabled} onChange={(e) => handleToggleEmailPref(emailPref.id, 'campaign_alerts_enabled', e.target.checked)} className="rounded text-primary-500 focus:ring-primary-500" />
+                                  <label className="flex items-center gap-2 text-sm text-(--ink-soft) cursor-pointer">
+                                    <input type="checkbox" checked={emailPref.campaign_alerts_enabled} onChange={(e) => handleToggleEmailPref(emailPref.id, 'campaign_alerts_enabled', e.target.checked)} className="rounded text-(--accent) focus:ring-(--accent)" />
                                     Campaign Alerts
                                   </label>
-                                  <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">
-                                    <input type="checkbox" checked={emailPref.weekly_digest_enabled} onChange={(e) => handleToggleEmailPref(emailPref.id, 'weekly_digest_enabled', e.target.checked)} className="rounded text-primary-500 focus:ring-primary-500" />
+                                  <label className="flex items-center gap-2 text-sm text-(--ink-soft) cursor-pointer">
+                                    <input type="checkbox" checked={emailPref.weekly_digest_enabled} onChange={(e) => handleToggleEmailPref(emailPref.id, 'weekly_digest_enabled', e.target.checked)} className="rounded text-(--accent) focus:ring-(--accent)" />
                                     Weekly Digest
                                   </label>
                                 </div>
                               </div>
-                              <button onClick={() => handleDeleteEmail(emailPref.id)} className="text-gray-400 hover:text-red-400 transition-colors">
+                              <button onClick={() => handleDeleteEmail(emailPref.id)} className="text-(--ink-mute) hover:text-(--crit) transition-colors">
                                 <Trash2 className="w-4 h-4" />
                               </button>
                             </div>
@@ -1033,15 +1037,15 @@ export const SaaSUnifiedSettings = () => {
                 </div>
 
                 {/* Campaign Alerts */}
-                <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+                <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
                   <div className="flex items-center justify-between mb-6">
                     <div className="flex items-center gap-3">
-                      <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center shadow-lg shadow-amber-500/20">
-                        <Bell className="w-6 h-6 text-white" />
+                      <div className="w-12 h-12 rounded-2xl bg-(--warn) flex items-center justify-center shadow-(--shadow-md)">
+                        <Bell className="w-6 h-6 text-(--ink)" />
                       </div>
                       <div>
-                        <h3 className="text-lg font-semibold text-white">Campaign Alerts</h3>
-                        <p className="text-sm text-gray-400">Set up alerts for campaign performance thresholds</p>
+                        <h3 className="text-lg font-semibold text-(--ink)">Campaign Alerts</h3>
+                        <p className="text-sm text-(--ink-mute)">Set up alerts for campaign performance thresholds</p>
                       </div>
                     </div>
                     <Button onClick={() => setShowAlertForm(!showAlertForm)} size="sm">
@@ -1051,16 +1055,16 @@ export const SaaSUnifiedSettings = () => {
                   </div>
                   <div className="space-y-6">
                     {showAlertForm && (
-                      <div className="p-5 bg-white/5 rounded-2xl space-y-4">
-                        <h4 className="font-medium text-white">Create New Alert</h4>
+                      <div className="p-5 bg-(--ink)/5 rounded-2xl space-y-4">
+                        <h4 className="font-medium text-(--ink)">Create New Alert</h4>
                         <div>
-                          <label className="block text-sm font-medium text-gray-300 mb-2">Campaign <span className="text-red-400">*</span></label>
+                          <label className="block text-sm font-medium text-(--ink-soft) mb-2">Campaign <span className="text-(--crit)">*</span></label>
                           <Select value={newAlert.campaign_id === 0 ? '__none__' : newAlert.campaign_id.toString()} onValueChange={(val) => {
                             const campaignId = val === '__none__' ? 0 : parseInt(val)
                             const campaign = availableCampaigns.find((c) => c.campaign_id === campaignId)
                             setNewAlert({ ...newAlert, campaign_id: campaignId, campaign_name: campaign?.campaign_name || '' })
                           }}>
-                            <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
+                            <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring">
                               <SelectValue placeholder="Select a campaign" />
                             </SelectTrigger>
                             <SelectContent>
@@ -1075,9 +1079,9 @@ export const SaaSUnifiedSettings = () => {
                         </div>
                         <div className="grid grid-cols-2 gap-4">
                           <div>
-                            <label className="block text-sm font-medium text-gray-300 mb-2">Metric</label>
+                            <label className="block text-sm font-medium text-(--ink-soft) mb-2">Metric</label>
                             <Select value={newAlert.alert_type} onValueChange={(val) => setNewAlert({ ...newAlert, alert_type: val })}>
-                              <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring"><SelectValue placeholder="Select metric" /></SelectTrigger>
+                              <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring"><SelectValue placeholder="Select metric" /></SelectTrigger>
                               <SelectContent>
                                 <SelectItem value="cost">Cost</SelectItem>
                                 <SelectItem value="conversions">Conversions</SelectItem>
@@ -1090,9 +1094,9 @@ export const SaaSUnifiedSettings = () => {
                             </Select>
                           </div>
                           <div>
-                            <label className="block text-sm font-medium text-gray-300 mb-2">Condition</label>
+                            <label className="block text-sm font-medium text-(--ink-soft) mb-2">Condition</label>
                             <Select value={newAlert.comparison_operator} onValueChange={(val) => setNewAlert({ ...newAlert, comparison_operator: val })}>
-                              <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring"><SelectValue placeholder="Select condition" /></SelectTrigger>
+                              <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring"><SelectValue placeholder="Select condition" /></SelectTrigger>
                               <SelectContent>
                                 <SelectItem value=">">Greater than</SelectItem>
                                 <SelectItem value="<">Less than</SelectItem>
@@ -1104,9 +1108,9 @@ export const SaaSUnifiedSettings = () => {
                         </div>
                         <Input label="Threshold Value" type="number" placeholder="Enter threshold value" value={newAlert.threshold_value} onChange={(e) => setNewAlert({ ...newAlert, threshold_value: parseFloat(e.target.value) })} />
                         <div>
-                          <label className="block text-sm font-medium text-gray-300 mb-2">Notification Method</label>
+                          <label className="block text-sm font-medium text-(--ink-soft) mb-2">Notification Method</label>
                           <Select value={newAlert.notification_method} onValueChange={(val) => setNewAlert({ ...newAlert, notification_method: val })}>
-                            <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring"><SelectValue placeholder="Select method" /></SelectTrigger>
+                            <SelectTrigger className="w-full px-4 py-2 bg-background border border-(--hairline) text-(--ink) rounded-lg focus-ring"><SelectValue placeholder="Select method" /></SelectTrigger>
                             <SelectContent>
                               <SelectItem value="both">Email & In-App</SelectItem>
                               <SelectItem value="email">Email Only</SelectItem>
@@ -1122,33 +1126,33 @@ export const SaaSUnifiedSettings = () => {
                     )}
                     <div className="space-y-3">
                       {campaignAlerts.length === 0 ? (
-                        <div className="text-center py-8 text-gray-400">
+                        <div className="text-center py-8 text-(--ink-mute)">
                           <Bell className="w-12 h-12 mx-auto mb-3 opacity-50" />
                           <p>No campaign alerts configured</p>
                           <p className="text-sm mt-1">Create an alert to get notified about campaign performance</p>
                         </div>
                       ) : (
                         campaignAlerts.map((alert) => (
-                          <div key={alert.id} className={`p-4 rounded-lg border transition-all ${alert.is_active ? 'bg-navy-800/50 border-navy-500/30' : 'bg-navy-800/30 border-navy-500/20 opacity-60'}`}>
+                          <div key={alert.id} className={`p-4 rounded-lg border transition-all ${alert.is_active ? 'bg-(--surface-2) border-(--hairline)' : 'bg-(--surface-2) border-(--hairline) opacity-60'}`}>
                             <div className="flex items-start justify-between">
                               <div className="flex-1">
                                 <div className="flex items-center gap-2 mb-2">
-                                  <TrendingUp className="w-4 h-4 text-primary-400" />
-                                  <span className="font-medium text-white">{alert.campaign_name || 'All Campaigns'}</span>
-                                  <span className="px-2 py-0.5 text-xs bg-primary-500/20 text-primary-400 rounded">{alert.alert_type.toUpperCase()}</span>
+                                  <TrendingUp className="w-4 h-4 text-(--accent)" />
+                                  <span className="font-medium text-(--ink)">{alert.campaign_name || 'All Campaigns'}</span>
+                                  <span className="px-2 py-0.5 text-xs bg-(--accent-soft) text-(--accent) rounded">{alert.alert_type.toUpperCase()}</span>
                                 </div>
-                                <p className="text-sm text-gray-300 ml-6">Alert when {alert.alert_type} is {alert.comparison_operator} {alert.threshold_value}</p>
+                                <p className="text-sm text-(--ink-soft) ml-6">Alert when {alert.alert_type} is {alert.comparison_operator} {alert.threshold_value}</p>
                                 <div className="flex items-center gap-4 ml-6 mt-2">
-                                  <span className="text-xs text-gray-400">Method: {alert.notification_method}</span>
-                                  <span className="text-xs text-gray-400">Created: {new Date(alert.created_at).toLocaleDateString()}</span>
+                                  <span className="text-xs text-(--ink-mute)">Method: {alert.notification_method}</span>
+                                  <span className="text-xs text-(--ink-mute)">Created: {new Date(alert.created_at).toLocaleDateString()}</span>
                                 </div>
                               </div>
                               <div className="flex items-center gap-2">
                                 <label className="relative inline-flex items-center cursor-pointer">
                                   <input type="checkbox" checked={alert.is_active} onChange={() => handleToggleAlert(alert.id, alert.is_active)} className="sr-only peer" />
-                                  <div className="w-9 h-5 bg-gray-700 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-primary-500 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-primary-500"></div>
+                                  <div className="w-9 h-5 bg-(--surface-3) peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-(--accent) rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-(--surface) after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-(--surface) after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-(--accent)"></div>
                                 </label>
-                                <button onClick={() => handleDeleteAlert(alert.id)} className="text-gray-400 hover:text-red-400 transition-colors"><Trash2 className="w-4 h-4" /></button>
+                                <button onClick={() => handleDeleteAlert(alert.id)} className="text-(--ink-mute) hover:text-(--crit) transition-colors"><Trash2 className="w-4 h-4" /></button>
                               </div>
                             </div>
                           </div>
@@ -1165,31 +1169,31 @@ export const SaaSUnifiedSettings = () => {
               <>
                 <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-4">
                   {[
-                    { label: 'Total Tokens', value: tokenUsageApi.formatTokens(usageSummary?.total_tokens || 0), icon: Zap, gradient: 'from-cyan-500 to-blue-600', shadow: 'shadow-cyan-500/20' },
-                    { label: 'Total Cost', value: usageSummary?.total_cost_usd || '$0.00', icon: DollarSign, gradient: 'from-emerald-500 to-green-600', shadow: 'shadow-emerald-500/20' },
-                    { label: 'API Calls', value: usageSummary?.total_api_calls?.toLocaleString() || '0', icon: BarChart3, gradient: 'from-violet-500 to-purple-600', shadow: 'shadow-violet-500/20' },
-                    { label: 'Avg Cost/Call', value: tokenUsageApi.formatCost(usageSummary?.avg_cost_per_call_cents || 0), icon: Clock, gradient: 'from-amber-500 to-orange-600', shadow: 'shadow-amber-500/20' },
-                  ].map(({ label, value, icon: Icon, gradient, shadow }) => (
-                    <div key={label} className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-5 backdrop-blur-sm">
+                    { label: 'Total Tokens',  value: tokenUsageApi.formatTokens(usageSummary?.total_tokens || 0),                       icon: Zap,        tone: 'bg-(--accent)' },
+                    { label: 'Total Cost',    value: usageSummary?.total_cost_usd || '$0.00',                                            icon: DollarSign, tone: 'bg-(--ok)' },
+                    { label: 'API Calls',     value: usageSummary?.total_api_calls?.toLocaleString() || '0',                            icon: BarChart3,  tone: 'bg-(--accent-2)' },
+                    { label: 'Avg Cost/Call', value: tokenUsageApi.formatCost(usageSummary?.avg_cost_per_call_cents || 0),               icon: Clock,      tone: 'bg-(--warn)' },
+                  ].map(({ label, value, icon: Icon, tone }) => (
+                    <div key={label} className="bg-(--surface) rounded-3xl p-5 backdrop-blur-sm">
                       <div className="flex items-center gap-3">
-                        <div className={`w-12 h-12 rounded-2xl bg-gradient-to-br ${gradient} flex items-center justify-center shadow-lg ${shadow}`}>
+                        <div className={`w-12 h-12 rounded-2xl ${tone} flex items-center justify-center shadow-(--shadow-md)`}>
                           <Icon className="w-6 h-6 text-white" />
                         </div>
                         <div>
-                          <p className="text-xs text-gray-400">{label}</p>
-                          <p className="text-xl font-bold text-white">{isUsageLoading ? '...' : value}</p>
+                          <p className="text-xs text-(--ink-mute)">{label}</p>
+                          <p className="text-xl font-bold text-(--ink)">{isUsageLoading ? '...' : value}</p>
                         </div>
                       </div>
                     </div>
                   ))}
                 </div>
 
-                <div className="bg-gradient-to-br from-navy-800/60 to-navy-900/40 rounded-3xl p-5 mb-4 backdrop-blur-sm">
+                <div className="bg-(--surface) rounded-3xl p-5 mb-4 backdrop-blur-sm">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-white font-medium">Time Period</h3>
+                    <h3 className="text-(--ink) font-medium">Time Period</h3>
                     <div className="flex gap-2">
                       {[7, 14, 30, 90].map((days) => (
-                        <button key={days} onClick={() => setUsageDays(days)} className={`px-4 py-2 rounded-xl text-sm font-medium transition-all ${usageDays === days ? 'bg-gradient-to-r from-cyan-500 to-blue-500 text-white shadow-lg shadow-cyan-500/25' : 'bg-white/5 text-gray-400 hover:text-white hover:bg-white/10'}`}>
+                        <button key={days} onClick={() => setUsageDays(days)} className={`px-4 py-2 rounded-xl text-sm font-medium transition-all ${usageDays === days ? 'bg-(--accent) text-(--accent-ink) shadow-(--shadow-md)' : 'bg-(--ink)/5 text-(--ink-mute) hover:text-(--ink) hover:bg-(--ink)/10'}`}>
                           {days}d
                         </button>
                       ))}
@@ -1197,19 +1201,19 @@ export const SaaSUnifiedSettings = () => {
                   </div>
                 </div>
 
-                <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 mb-4 backdrop-blur-sm">
+                <div className="bg-(--surface) rounded-3xl p-6 mb-4 backdrop-blur-sm">
                   <div className="flex items-center gap-3 mb-5">
-                    <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20">
-                      <TrendingUp className="w-5 h-5 text-white" />
+                    <div className="w-10 h-10 rounded-2xl bg-(--accent) flex items-center justify-center shadow-(--shadow-md)">
+                      <TrendingUp className="w-5 h-5 text-(--ink)" />
                     </div>
-                    <h3 className="text-lg font-semibold text-white">Daily Token Usage</h3>
+                    <h3 className="text-lg font-semibold text-(--ink)">Daily Token Usage</h3>
                   </div>
                   {isUsageLoading ? (
-                    <div className="h-64 flex items-center justify-center text-gray-400">
-                      <div className="animate-spin w-8 h-8 border-2 border-cyan-500 border-t-transparent rounded-full"></div>
+                    <div className="h-64 flex items-center justify-center text-(--ink-mute)">
+                      <div className="animate-spin w-8 h-8 border-2 border-(--accent) border-t-transparent rounded-full"></div>
                     </div>
                   ) : dailyTrend.length === 0 ? (
-                    <div className="h-64 flex items-center justify-center text-gray-400 text-center">
+                    <div className="h-64 flex items-center justify-center text-(--ink-mute) text-center">
                       <div>
                         <BarChart3 className="w-12 h-12 mx-auto mb-3 opacity-50" />
                         <p>No usage data available</p>
@@ -1220,32 +1224,32 @@ export const SaaSUnifiedSettings = () => {
                     <div className="h-64">
                       <ResponsiveContainer width="100%" height="100%">
                         <LineChart data={dailyTrend}>
-                          <CartesianGrid strokeDasharray="3 3" stroke="#374151" />
-                          <XAxis dataKey="date" stroke="#9CA3AF" tick={{ fill: '#9CA3AF', fontSize: 12 }} tickFormatter={(value: string) => new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} />
-                          <YAxis stroke="#9CA3AF" tick={{ fill: '#9CA3AF', fontSize: 12 }} tickFormatter={(value: number) => tokenUsageApi.formatTokens(value)} />
-                          <Tooltip contentStyle={{ backgroundColor: '#1F2937', border: '1px solid #374151', borderRadius: '8px' }} labelStyle={{ color: '#9CA3AF' }} formatter={(value: number, name: string) => [name === 'total_tokens' ? tokenUsageApi.formatTokens(value) : tokenUsageApi.formatCost(value), name === 'total_tokens' ? 'Tokens' : 'Cost']} />
+                          <CartesianGrid strokeDasharray="3 3" stroke="var(--hairline-2)" />
+                          <XAxis dataKey="date" stroke="var(--ink-mute)" tick={{ fill: 'var(--ink-mute)', fontSize: 12 }} tickFormatter={(value: string) => new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} />
+                          <YAxis stroke="var(--ink-mute)" tick={{ fill: 'var(--ink-mute)', fontSize: 12 }} tickFormatter={(value: number) => tokenUsageApi.formatTokens(value)} />
+                          <Tooltip contentStyle={{ backgroundColor: 'var(--surface-2)', border: '1px solid var(--hairline-2)', borderRadius: '8px' }} labelStyle={{ color: 'var(--ink-mute)' }} formatter={(value: number, name: string) => [name === 'total_tokens' ? tokenUsageApi.formatTokens(value) : tokenUsageApi.formatCost(value), name === 'total_tokens' ? 'Tokens' : 'Cost']} />
                           <Legend />
-                          <Line type="monotone" dataKey="total_tokens" name="Tokens" stroke="#06B6D4" strokeWidth={2} dot={{ fill: '#06B6D4', strokeWidth: 2 }} />
-                          <Line type="monotone" dataKey="total_cost_cents" name="Cost (cents)" stroke="#10B981" strokeWidth={2} dot={{ fill: '#10B981', strokeWidth: 2 }} />
+                          <Line type="monotone" dataKey="total_tokens" name="Tokens" stroke="var(--accent)" strokeWidth={2} dot={{ fill: 'var(--accent)', strokeWidth: 2 }} />
+                          <Line type="monotone" dataKey="total_cost_cents" name="Cost (cents)" stroke="var(--ok)" strokeWidth={2} dot={{ fill: 'var(--ok)', strokeWidth: 2 }} />
                         </LineChart>
                       </ResponsiveContainer>
                     </div>
                   )}
                 </div>
 
-                <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+                <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
                   <div className="flex items-center gap-3 mb-5">
-                    <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-purple-500 to-pink-600 flex items-center justify-center shadow-lg shadow-purple-500/20">
-                      <Coins className="w-5 h-5 text-white" />
+                    <div className="w-10 h-10 rounded-2xl bg-(--accent-2) flex items-center justify-center shadow-(--shadow-md)">
+                      <Coins className="w-5 h-5 text-(--ink)" />
                     </div>
-                    <h3 className="text-lg font-semibold text-white">Usage by Feature</h3>
+                    <h3 className="text-lg font-semibold text-(--ink)">Usage by Feature</h3>
                   </div>
                   {isUsageLoading ? (
-                    <div className="py-8 text-center text-gray-400">
-                      <div className="animate-spin w-8 h-8 border-2 border-purple-500 border-t-transparent rounded-full mx-auto"></div>
+                    <div className="py-8 text-center text-(--ink-mute)">
+                      <div className="animate-spin w-8 h-8 border-2 border-(--accent-2) border-t-transparent rounded-full mx-auto"></div>
                     </div>
                   ) : usageByEndpoint.length === 0 ? (
-                    <div className="py-8 text-center text-gray-400">
+                    <div className="py-8 text-center text-(--ink-mute)">
                       <Coins className="w-12 h-12 mx-auto mb-3 opacity-50" />
                       <p>No usage data yet</p>
                     </div>
@@ -1255,18 +1259,18 @@ export const SaaSUnifiedSettings = () => {
                         const maxTokens = Math.max(...usageByEndpoint.map((e) => e.total_tokens))
                         const percentage = (endpoint.total_tokens / maxTokens) * 100
                         return (
-                          <div key={index} className="p-4 bg-white/5 rounded-2xl">
+                          <div key={index} className="p-4 bg-(--ink)/5 rounded-2xl">
                             <div className="flex items-center justify-between mb-2">
-                              <span className="text-white font-medium">{tokenUsageApi.getEndpointName(endpoint.endpoint)}</span>
-                              <span className="text-emerald-400 font-semibold">{endpoint.total_cost_usd}</span>
+                              <span className="text-(--ink) font-medium">{tokenUsageApi.getEndpointName(endpoint.endpoint)}</span>
+                              <span className="text-(--ok) font-semibold">{endpoint.total_cost_usd}</span>
                             </div>
-                            <div className="flex items-center gap-4 text-sm text-gray-400">
+                            <div className="flex items-center gap-4 text-sm text-(--ink-mute)">
                               <span>{endpoint.total_calls} calls</span>
                               <span>{tokenUsageApi.formatTokens(endpoint.total_tokens)} tokens</span>
                               <span>{Math.round(endpoint.avg_tokens_per_call)} avg/call</span>
                             </div>
-                            <div className="mt-3 h-2 bg-navy-700 rounded-full overflow-hidden">
-                              <div className="h-full bg-gradient-to-r from-cyan-500 to-purple-500 rounded-full transition-all" style={{ width: `${percentage}%` }} />
+                            <div className="mt-3 h-2 bg-(--surface-3) rounded-full overflow-hidden">
+                              <div className="h-full bg-(--accent) rounded-full transition-all" style={{ width: `${percentage}%` }} />
                             </div>
                           </div>
                         )
@@ -1288,29 +1292,29 @@ export const SaaSUnifiedSettings = () => {
             {activeTab === 'billing' && isAdmin && overview && (
               <div className="space-y-6">
                 {/* Current Plan */}
-                <div className="bg-navy-800/50 border border-navy-600/30 rounded-xl p-6">
-                  <h3 className="text-lg font-bold text-white mb-4">Current Plan</h3>
+                <div className="bg-(--surface-2) border border-(--hairline) rounded-xl p-6">
+                  <h3 className="text-lg font-bold text-(--ink) mb-4">Current Plan</h3>
                   <div className="space-y-3">
                     <div className="flex justify-between">
-                      <span className="text-sm text-gray-400">Plan</span>
-                      <span className="text-sm text-white font-medium capitalize">{overview.subscription.tier}</span>
+                      <span className="text-sm text-(--ink-mute)">Plan</span>
+                      <span className="text-sm text-(--ink) font-medium capitalize">{overview.subscription.tier}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-sm text-gray-400">Status</span>
+                      <span className="text-sm text-(--ink-mute)">Status</span>
                       <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${statusColor(overview.subscription.status)}`}>
                         {overview.subscription.status.replace('_', ' ')}
                       </span>
                     </div>
                     {overview.subscription.current_period_end && (
                       <div className="flex justify-between">
-                        <span className="text-sm text-gray-400">{overview.subscription.cancel_at_period_end ? 'Access Until' : 'Next Billing'}</span>
-                        <span className="text-sm text-white">{new Date(overview.subscription.current_period_end).toLocaleDateString()}</span>
+                        <span className="text-sm text-(--ink-mute)">{overview.subscription.cancel_at_period_end ? 'Access Until' : 'Next Billing'}</span>
+                        <span className="text-sm text-(--ink)">{new Date(overview.subscription.current_period_end).toLocaleDateString()}</span>
                       </div>
                     )}
                     {overview.trial.days_remaining !== null && (
                       <div className="flex justify-between">
-                        <span className="text-sm text-gray-400">Trial</span>
-                        <span className={`text-sm font-medium ${overview.trial.is_expired ? 'text-red-400' : 'text-cyan-400'}`}>
+                        <span className="text-sm text-(--ink-mute)">Trial</span>
+                        <span className={`text-sm font-medium ${overview.trial.is_expired ? 'text-(--crit)' : 'text-(--accent)'}`}>
                           {overview.trial.is_expired ? 'Expired' : `${overview.trial.days_remaining} days remaining`}
                         </span>
                       </div>
@@ -1319,33 +1323,33 @@ export const SaaSUnifiedSettings = () => {
 
                   {isActive && !isTrialingOrFree && (
                     <div className="mt-6">
-                      <button onClick={handleManageSubscription} disabled={portalLoading} className="flex items-center gap-2 px-5 py-2.5 bg-cyan-500/20 text-cyan-300 text-sm font-medium rounded-lg border border-cyan-500/30 hover:bg-cyan-500/30 transition-colors disabled:opacity-50">
+                      <button onClick={handleManageSubscription} disabled={portalLoading} className="flex items-center gap-2 px-5 py-2.5 bg-(--accent-soft) text-(--accent) text-sm font-medium rounded-lg border border-(--accent-line) hover:bg-(--accent)/30 transition-colors disabled:opacity-50">
                         {portalLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ExternalLink className="w-4 h-4" />}
                         Manage Subscription
                       </button>
-                      <p className="text-xs text-gray-500 mt-2">Update payment method, view invoices, or cancel</p>
+                      <p className="text-xs text-(--ink-mute) mt-2">Update payment method, view invoices, or cancel</p>
                     </div>
                   )}
                 </div>
 
                 {/* Upgrade Card */}
                 {isTrialingOrFree && (
-                  <div className="bg-gradient-to-br from-cyan-500/5 to-blue-500/5 border border-cyan-500/20 rounded-xl p-6">
+                  <div className="bg-(--accent-soft) border border-(--accent-line) rounded-xl p-6">
                     <div className="flex items-center gap-3 mb-4">
-                      <div className="p-2 rounded-lg bg-cyan-500/10"><Zap className="w-5 h-5 text-cyan-400" /></div>
+                      <div className="p-2 rounded-lg bg-(--accent-soft)"><Zap className="w-5 h-5 text-(--accent)" /></div>
                       <div>
-                        <h3 className="text-lg font-bold text-white">Standard Plan</h3>
-                        <p className="text-sm text-gray-400">$500/month</p>
+                        <h3 className="text-lg font-bold text-(--ink)">Standard Plan</h3>
+                        <p className="text-sm text-(--ink-mute)">$500/month</p>
                       </div>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-6">
                       {PLAN_FEATURES.map((feature, i) => (
-                        <div key={i} className="flex items-center gap-2 text-sm text-gray-300">
-                          <CheckCircle2 className="w-4 h-4 text-cyan-400 shrink-0" />{feature}
+                        <div key={i} className="flex items-center gap-2 text-sm text-(--ink-soft)">
+                          <CheckCircle2 className="w-4 h-4 text-(--accent) shrink-0" />{feature}
                         </div>
                       ))}
                     </div>
-                    <button onClick={handleUpgrade} disabled={checkoutLoading} className="w-full sm:w-auto px-8 py-3 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white text-sm font-bold rounded-lg transition-all disabled:opacity-50 flex items-center justify-center gap-2">
+                    <button onClick={handleUpgrade} disabled={checkoutLoading} className="w-full sm:w-auto px-8 py-3 bg-(--accent) hover:brightness-110 text-(--accent-ink) text-sm font-bold rounded-lg transition-all disabled:opacity-50 flex items-center justify-center gap-2">
                       {checkoutLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />}
                       {checkoutLoading ? 'Redirecting to checkout...' : 'Upgrade to Standard'}
                     </button>
@@ -1353,8 +1357,8 @@ export const SaaSUnifiedSettings = () => {
                 )}
 
                 {/* Add-on Modules */}
-                <div className="bg-navy-800/50 border border-navy-600/30 rounded-xl p-6">
-                  <h3 className="text-sm font-semibold text-white mb-4">Add-On Modules</h3>
+                <div className="bg-(--surface-2) border border-(--hairline) rounded-xl p-6">
+                  <h3 className="text-sm font-semibold text-(--ink) mb-4">Add-On Modules</h3>
                   <div className="space-y-3">
                     {[
                       { key: 'ben', name: 'B.E.N. (Benefits Eligibility Navigator)', desc: 'Automated insurance verification' },
@@ -1362,15 +1366,15 @@ export const SaaSUnifiedSettings = () => {
                     ].map(({ key, name, desc }) => {
                       const active = overview.add_ons[key]
                       return (
-                        <div key={key} className={`flex items-center justify-between px-4 py-4 rounded-lg border ${active ? 'bg-emerald-500/5 border-emerald-500/20' : 'bg-navy-900/30 border-navy-600/20'}`}>
+                        <div key={key} className={`flex items-center justify-between px-4 py-4 rounded-lg border ${active ? 'bg-(--ok-soft) border-(--ok-line)' : 'bg-(--surface) border-(--hairline)'}`}>
                           <div>
-                            <div className="text-sm font-medium text-white">{name}</div>
-                            <div className="text-xs text-gray-500 mt-0.5">{desc}</div>
+                            <div className="text-sm font-medium text-(--ink)">{name}</div>
+                            <div className="text-xs text-(--ink-mute) mt-0.5">{desc}</div>
                           </div>
                           {active ? (
-                            <span className="text-xs font-medium text-emerald-400 bg-emerald-500/20 px-2.5 py-0.5 rounded-full">Active</span>
+                            <span className="text-xs font-medium text-(--ok) bg-(--ok-soft) px-2.5 py-0.5 rounded-full">Active</span>
                           ) : (
-                            <button onClick={() => { setContactSalesAddon(name); setShowContactSales(true) }} className="text-xs text-cyan-400 hover:text-cyan-300 px-3 py-1.5 rounded-lg border border-cyan-500/20 hover:bg-cyan-500/10 transition-colors">
+                            <button onClick={() => { setContactSalesAddon(name); setShowContactSales(true) }} className="text-xs text-(--accent) hover:text-(--accent) px-3 py-1.5 rounded-lg border border-(--accent-line) hover:bg-(--accent-soft) transition-colors">
                               Contact Sales
                             </button>
                           )}
@@ -1381,22 +1385,22 @@ export const SaaSUnifiedSettings = () => {
                 </div>
 
                 {/* Billing History */}
-                <div className="bg-navy-800/50 border border-navy-600/30 rounded-xl p-6">
-                  <h3 className="text-sm font-semibold text-white mb-4">Billing History</h3>
+                <div className="bg-(--surface-2) border border-(--hairline) rounded-xl p-6">
+                  <h3 className="text-sm font-semibold text-(--ink) mb-4">Billing History</h3>
                   {billingLoading ? (
-                    <div className="flex items-center justify-center py-8"><Loader2 className="w-5 h-5 text-gray-500 animate-spin" /></div>
+                    <div className="flex items-center justify-center py-8"><Loader2 className="w-5 h-5 text-(--ink-mute) animate-spin" /></div>
                   ) : billingHistory.length === 0 ? (
-                    <p className="text-sm text-gray-500 text-center py-6">No billing events yet</p>
+                    <p className="text-sm text-(--ink-mute) text-center py-6">No billing events yet</p>
                   ) : (
                     <div className="space-y-2">
                       {billingHistory.map((event) => (
-                        <div key={event.id} className="flex items-center justify-between px-4 py-3 rounded-lg bg-navy-900/30 border border-navy-700/20">
+                        <div key={event.id} className="flex items-center justify-between px-4 py-3 rounded-lg bg-(--surface) border border-(--hairline)">
                           <div>
-                            <div className="text-sm text-white capitalize">{event.event_type.replace('_', ' ')}</div>
-                            <div className="text-xs text-gray-500">{new Date(event.created_at).toLocaleDateString()}</div>
+                            <div className="text-sm text-(--ink) capitalize">{event.event_type.replace('_', ' ')}</div>
+                            <div className="text-xs text-(--ink-mute)">{new Date(event.created_at).toLocaleDateString()}</div>
                           </div>
                           {event.amount_cents != null && (
-                            <span className="text-sm font-medium text-white">${(event.amount_cents / 100).toFixed(2)} {event.currency?.toUpperCase()}</span>
+                            <span className="text-sm font-medium text-(--ink)">${(event.amount_cents / 100).toFixed(2)} {event.currency?.toUpperCase()}</span>
                           )}
                         </div>
                       ))}
@@ -1410,32 +1414,32 @@ export const SaaSUnifiedSettings = () => {
             {activeTab === 'organization' && isAdmin && (
               <div className="space-y-6">
                 {settingsLoading ? (
-                  <div className="flex items-center justify-center py-16"><Loader2 className="w-8 h-8 text-gray-500 animate-spin" /></div>
+                  <div className="flex items-center justify-center py-16"><Loader2 className="w-8 h-8 text-(--ink-mute) animate-spin" /></div>
                 ) : orgSettings && (
                   <>
                     {settingsError && (
-                      <div className="mb-4 flex items-center gap-2 p-3 bg-amber-500/10 border border-amber-500/30 rounded-lg">
-                        <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-                        <span className="text-sm text-amber-300">{settingsError}</span>
-                        <button onClick={() => { setSettingsError(null); loadOrgSettings() }} className="ml-auto text-xs text-cyan-400 hover:text-cyan-300">Retry</button>
+                      <div className="mb-4 flex items-center gap-2 p-3 bg-(--warn-soft) border border-(--warn-line) rounded-lg">
+                        <AlertTriangle className="w-4 h-4 text-(--warn) shrink-0" />
+                        <span className="text-sm text-(--warn)">{settingsError}</span>
+                        <button onClick={() => { setSettingsError(null); loadOrgSettings() }} className="ml-auto text-xs text-(--accent) hover:text-(--accent)">Retry</button>
                       </div>
                     )}
 
                     {/* Timezone */}
-                    <div className="bg-navy-800/50 border border-navy-600/30 rounded-xl p-6">
-                      <h3 className="text-sm font-semibold text-white mb-4 flex items-center gap-2">
-                        <Globe className="w-4 h-4 text-cyan-400" />Timezone
+                    <div className="bg-(--surface-2) border border-(--hairline) rounded-xl p-6">
+                      <h3 className="text-sm font-semibold text-(--ink) mb-4 flex items-center gap-2">
+                        <Globe className="w-4 h-4 text-(--accent)" />Timezone
                       </h3>
-                      <select value={orgSettings.timezone} onChange={(e) => setOrgSettings({ ...orgSettings, timezone: e.target.value })} className="w-full max-w-xs px-4 py-2.5 bg-navy-900/50 border border-navy-600/50 rounded-lg text-white text-sm focus:border-cyan-500/50 focus:outline-none">
+                      <select value={orgSettings.timezone} onChange={(e) => setOrgSettings({ ...orgSettings, timezone: e.target.value })} className="w-full max-w-xs px-4 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) text-sm focus:border-(--accent) focus:outline-none">
                         {TIMEZONES.map(tz => <option key={tz.value} value={tz.value}>{tz.label}</option>)}
                       </select>
-                      <p className="text-xs text-gray-500 mt-2">Used for report scheduling and data display</p>
+                      <p className="text-xs text-(--ink-mute) mt-2">Used for report scheduling and data display</p>
                     </div>
 
                     {/* Notifications */}
-                    <div className="bg-navy-800/50 border border-navy-600/30 rounded-xl p-6">
-                      <h3 className="text-sm font-semibold text-white mb-4 flex items-center gap-2">
-                        <Bell className="w-4 h-4 text-cyan-400" />Notifications
+                    <div className="bg-(--surface-2) border border-(--hairline) rounded-xl p-6">
+                      <h3 className="text-sm font-semibold text-(--ink) mb-4 flex items-center gap-2">
+                        <Bell className="w-4 h-4 text-(--accent)" />Notifications
                       </h3>
                       <div className="space-y-4">
                         {[
@@ -1447,7 +1451,7 @@ export const SaaSUnifiedSettings = () => {
                           <label key={key} className="flex items-start gap-4 cursor-pointer group">
                             <div className="pt-0.5">
                               <div
-                                className={`w-10 h-6 rounded-full transition-colors relative cursor-pointer ${orgSettings.notifications[key] ? 'bg-cyan-500' : 'bg-navy-600'}`}
+                                className={`w-10 h-6 rounded-full transition-colors relative cursor-pointer ${orgSettings.notifications[key] ? 'bg-(--accent)' : 'bg-(--surface-3)'}`}
                                 onClick={() => setOrgSettings({ ...orgSettings, notifications: { ...orgSettings.notifications, [key]: !orgSettings.notifications[key] } })}
                               >
                                 <div className={`absolute top-1 w-4 h-4 rounded-full bg-white transition-transform ${orgSettings.notifications[key] ? 'translate-x-5' : 'translate-x-1'}`} />
@@ -1455,10 +1459,10 @@ export const SaaSUnifiedSettings = () => {
                             </div>
                             <div className="flex-1">
                               <div className="flex items-center gap-2">
-                                <NotifIcon className="w-4 h-4 text-gray-400" />
-                                <span className="text-sm font-medium text-white">{label}</span>
+                                <NotifIcon className="w-4 h-4 text-(--ink-mute)" />
+                                <span className="text-sm font-medium text-(--ink)">{label}</span>
                               </div>
-                              <p className="text-xs text-gray-500 mt-0.5">{desc}</p>
+                              <p className="text-xs text-(--ink-mute) mt-0.5">{desc}</p>
                             </div>
                           </label>
                         ))}
@@ -1466,48 +1470,48 @@ export const SaaSUnifiedSettings = () => {
                     </div>
 
                     {/* Branding */}
-                    <div className="bg-navy-800/50 border border-navy-600/30 rounded-xl p-6">
-                      <h3 className="text-sm font-semibold text-white mb-4 flex items-center gap-2">
-                        <Palette className="w-4 h-4 text-cyan-400" />Branding
+                    <div className="bg-(--surface-2) border border-(--hairline) rounded-xl p-6">
+                      <h3 className="text-sm font-semibold text-(--ink) mb-4 flex items-center gap-2">
+                        <Palette className="w-4 h-4 text-(--accent)" />Branding
                       </h3>
                       <div className="space-y-4">
                         <div>
-                          <label className="block text-xs font-medium text-gray-400 mb-1.5">Primary Color</label>
+                          <label className="block text-xs font-medium text-(--ink-mute) mb-1.5">Primary Color</label>
                           <div className="flex items-center gap-3">
-                            <input type="color" value={orgSettings.branding.primary_color} onChange={(e) => setOrgSettings({ ...orgSettings, branding: { ...orgSettings.branding, primary_color: e.target.value } })} className="w-10 h-10 rounded-lg border border-navy-600/50 bg-navy-900/50 cursor-pointer" />
-                            <input type="text" value={orgSettings.branding.primary_color} onChange={(e) => setOrgSettings({ ...orgSettings, branding: { ...orgSettings.branding, primary_color: e.target.value } })} placeholder="#06b6d4" className="w-32 px-3 py-2 bg-navy-900/50 border border-navy-600/50 rounded-lg text-white text-sm focus:border-cyan-500/50 focus:outline-none" />
+                            <input type="color" value={orgSettings.branding.primary_color} onChange={(e) => setOrgSettings({ ...orgSettings, branding: { ...orgSettings.branding, primary_color: e.target.value } })} className="w-10 h-10 rounded-lg border border-(--hairline) bg-(--surface) cursor-pointer" />
+                            <input type="text" value={orgSettings.branding.primary_color} onChange={(e) => setOrgSettings({ ...orgSettings, branding: { ...orgSettings.branding, primary_color: e.target.value } })} placeholder="#06b6d4" className="w-32 px-3 py-2 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) text-sm focus:border-(--accent) focus:outline-none" />
                           </div>
-                          <p className="text-xs text-gray-500 mt-1.5">Used for branded reports and client-facing pages</p>
+                          <p className="text-xs text-(--ink-mute) mt-1.5">Used for branded reports and client-facing pages</p>
                         </div>
                         <div>
-                          <label className="block text-xs font-medium text-gray-400 mb-1.5">Logo URL</label>
-                          <input type="url" value={orgSettings.branding.logo_url || ''} onChange={(e) => setOrgSettings({ ...orgSettings, branding: { ...orgSettings.branding, logo_url: e.target.value || null } })} placeholder="https://example.com/logo.png" className="w-full max-w-md px-4 py-2.5 bg-navy-900/50 border border-navy-600/50 rounded-lg text-white text-sm focus:border-cyan-500/50 focus:outline-none" />
-                          <p className="text-xs text-gray-500 mt-1.5">URL to your company logo (PNG, SVG, or JPG)</p>
+                          <label className="block text-xs font-medium text-(--ink-mute) mb-1.5">Logo URL</label>
+                          <input type="url" value={orgSettings.branding.logo_url || ''} onChange={(e) => setOrgSettings({ ...orgSettings, branding: { ...orgSettings.branding, logo_url: e.target.value || null } })} placeholder="https://example.com/logo.png" className="w-full max-w-md px-4 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) text-sm focus:border-(--accent) focus:outline-none" />
+                          <p className="text-xs text-(--ink-mute) mt-1.5">URL to your company logo (PNG, SVG, or JPG)</p>
                         </div>
                       </div>
                     </div>
 
                     {/* Data Retention */}
-                    <div className="bg-navy-800/50 border border-navy-600/30 rounded-xl p-6">
-                      <h3 className="text-sm font-semibold text-white mb-4 flex items-center gap-2">
-                        <Database className="w-4 h-4 text-cyan-400" />Data Retention
+                    <div className="bg-(--surface-2) border border-(--hairline) rounded-xl p-6">
+                      <h3 className="text-sm font-semibold text-(--ink) mb-4 flex items-center gap-2">
+                        <Database className="w-4 h-4 text-(--accent)" />Data Retention
                       </h3>
-                      <select value={orgSettings.data_retention.months} onChange={(e) => setOrgSettings({ ...orgSettings, data_retention: { months: parseInt(e.target.value) } })} className="w-full max-w-xs px-4 py-2.5 bg-navy-900/50 border border-navy-600/50 rounded-lg text-white text-sm focus:border-cyan-500/50 focus:outline-none">
+                      <select value={orgSettings.data_retention.months} onChange={(e) => setOrgSettings({ ...orgSettings, data_retention: { months: parseInt(e.target.value) } })} className="w-full max-w-xs px-4 py-2.5 bg-(--surface) border border-(--hairline) rounded-lg text-(--ink) text-sm focus:border-(--accent) focus:outline-none">
                         <option value={6}>6 months</option>
                         <option value={12}>12 months</option>
                         <option value={24}>24 months</option>
                         <option value={36}>36 months</option>
                       </select>
-                      <p className="text-xs text-gray-500 mt-2">How long historical data is retained before automatic cleanup</p>
+                      <p className="text-xs text-(--ink-mute) mt-2">How long historical data is retained before automatic cleanup</p>
                     </div>
 
                     {/* Save */}
                     <div className="flex items-center gap-3">
-                      <button onClick={handleSaveOrgSettings} disabled={settingsSaving} className="px-6 py-2.5 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white text-sm font-semibold rounded-lg transition-all disabled:opacity-50 flex items-center gap-2">
+                      <button onClick={handleSaveOrgSettings} disabled={settingsSaving} className="px-6 py-2.5 bg-(--accent) hover:brightness-110 text-(--accent-ink) text-sm font-semibold rounded-lg transition-all disabled:opacity-50 flex items-center gap-2">
                         {settingsSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : settingsSaved ? <Check className="w-4 h-4" /> : null}
                         {settingsSaving ? 'Saving...' : settingsSaved ? 'Saved!' : 'Save Settings'}
                       </button>
-                      {settingsSaved && <span className="text-sm text-emerald-400">Settings saved successfully</span>}
+                      {settingsSaved && <span className="text-sm text-(--ok)">Settings saved successfully</span>}
                     </div>
                   </>
                 )}

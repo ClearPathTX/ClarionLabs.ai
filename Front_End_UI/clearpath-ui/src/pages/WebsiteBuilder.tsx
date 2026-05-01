@@ -30,10 +30,7 @@ import {
 } from 'lucide-react'
 import { Button } from '../components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
-import { ProfileButton } from '../components/ProfileButton'
-import { BackButton } from '../components/navigation/BackButton'
-import { HomeLogo } from '../components/navigation/HomeLogo'
-import { ModuleHeader } from '../components/navigation/ModuleHeader'
+import { GlobalNav } from '../components/navigation/GlobalNav'
 import { websiteBuilderApi } from '../services/websiteBuilderApi'
 import {
   SectionToolbox,
@@ -1126,16 +1123,7 @@ export const WebsiteBuilder = () => {
   return (
     <div className="min-h-screen bg-gray-950">
       {/* Header */}
-      <header className="sticky top-0 z-10 border-b border-gray-800 bg-gray-900/95 backdrop-blur">
-        <div className="max-w-[1920px] mx-auto px-4 h-14 flex items-center justify-between">
-          <div className="flex items-center gap-3 min-w-0">
-            <BackButton />
-            <HomeLogo size="sm" />
-            <ModuleHeader title="Website Builder" size="sm" />
-          </div>
-          <ProfileButton />
-        </div>
-      </header>
+      <GlobalNav />
 
       {/* Main Content */}
       <main className={viewMode === 'builder' ? '' : 'max-w-7xl mx-auto p-6'}>

@@ -11,10 +11,7 @@ import {
 } from 'lucide-react'
 import { Button } from '../components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
-import { ProfileButton } from '../components/ProfileButton'
-import { BackButton } from '../components/navigation/BackButton'
-import { HomeLogo } from '../components/navigation/HomeLogo'
-import { ModuleHeader } from '../components/navigation/ModuleHeader'
+import { GlobalNav } from '../components/navigation/GlobalNav'
 import { API_URL } from '../config'
 
 interface Sitelink {
@@ -507,21 +504,11 @@ export const GoogleAdsGenerator = () => {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900">
-      {/* Header */}
-      <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-50 relative shadow-lg shadow-cyan-500/5">
-        <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/30 to-transparent"></div>
+      <GlobalNav module={{ title: 'Google Ads Generator' }} />
 
+      {/* Tabs sub-header */}
+      <div className="px-6 py-4">
         <div className="max-w-7xl mx-auto">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-3 min-w-0">
-              <BackButton />
-              <HomeLogo />
-              <ModuleHeader title="Google Ads Generator" subtitle="AI-Powered Ad Content Creation" />
-            </div>
-            <ProfileButton />
-          </div>
-
-          {/* Tabs - Inside Header like MetaDashboard */}
           <div className="flex gap-2 bg-navy-800/50 p-1 rounded-2xl border border-cyan-500/20 w-fit">
             <button
               onClick={() => setActiveTab('headlines')}
@@ -558,9 +545,7 @@ export const GoogleAdsGenerator = () => {
             </button>
           </div>
         </div>
-
-        <div className="absolute bottom-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/20 to-transparent"></div>
-      </header>
+      </div>
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-6 py-6">

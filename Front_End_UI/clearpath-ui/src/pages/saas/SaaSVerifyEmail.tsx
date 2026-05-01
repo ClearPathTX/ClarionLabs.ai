@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { COLOR_AUTH as COLOR, ROLE_AUTH as ROLE, TYPE } from '../../lib/clarion-tokens'
+import { TYPE, useAuthPalette } from '../../lib/clarion-tokens'
 import { Btn, Eyebrow } from '../../components/auth/AuthPrimitives'
 import { ClarionMark, ClarionMarkSpin } from '../../components/brand/ClarionMark'
 import { saasApi } from '../../services/saasApi'
@@ -36,6 +36,7 @@ const friendlyErrorCopy = (raw: string): string => {
 }
 
 export const SaaSVerifyEmail = () => {
+  const { COLOR, ROLE } = useAuthPalette()
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const token = searchParams.get('token')
@@ -145,7 +146,7 @@ export const SaaSVerifyEmail = () => {
             <h1
               style={{
                 margin: 0,
-                fontSize: TYPE.h1Compact.size,
+                fontSize: 'clamp(22px, 2.2vw, 36px)',
                 fontWeight: TYPE.h1Compact.weight,
                 letterSpacing: TYPE.h1Compact.tracking,
                 lineHeight: TYPE.h1Compact.leading,
@@ -162,7 +163,7 @@ export const SaaSVerifyEmail = () => {
                 lineHeight: 1.55,
               }}
             >
-              {hasSession ? 'Taking you to your dashboard...' : message}
+              {hasSession ? 'Taking you to your dashboard…' : message}
             </p>
             {!hasSession && (
               <div style={{ width: '100%', marginTop: 6 }}>
@@ -187,7 +188,7 @@ export const SaaSVerifyEmail = () => {
             <h1
               style={{
                 margin: 0,
-                fontSize: TYPE.h1Compact.size,
+                fontSize: 'clamp(22px, 2.2vw, 36px)',
                 fontWeight: TYPE.h1Compact.weight,
                 letterSpacing: TYPE.h1Compact.tracking,
                 lineHeight: TYPE.h1Compact.leading,

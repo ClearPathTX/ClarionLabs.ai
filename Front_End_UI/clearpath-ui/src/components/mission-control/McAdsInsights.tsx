@@ -30,11 +30,16 @@ import type {
 export interface McAdsInsightsProps {
   data: AdsInsightsResponse | null
   loading?: boolean
-  /** Seed Clarion with a question (used by featured-card click → ask). */
-  onAsk: (query: string) => void
-  /** Open SynthReport (empty-state fallback for first-time users). */
-  onOpenSynth: () => void
-  /** Open the Pulse / Signal view — the primary CTA. */
+  /** Seed Clarion with a question. Optional `ctx` carries grounding ids
+   *  (briefId / takeawayId) so the analyst can pull the original artifact
+   *  and expand on it rather than re-deriving from raw data. */
+  onAsk: (
+    query: string,
+    ctx?: { briefId?: number | null; takeawayId?: number | null }
+  ) => void
+  /** Open the Pulse / Signal view — the primary (and only) CTA, including
+   *  on the empty state. SynthReport isn't a manual entry point for end
+   *  users, so the empty state no longer offers it. */
   onOpenPulse: () => void
 }
 
@@ -121,7 +126,6 @@ export function McAdsInsights({
   data,
   loading,
   onAsk,
-  onOpenSynth,
   onOpenPulse,
 }: McAdsInsightsProps) {
   if (loading) {
@@ -171,27 +175,17 @@ export function McAdsInsights({
             <h3 className="mc-signal-empty-title">No fresh signal yet</h3>
             <p className="mc-signal-empty-text">
               Clarion produces a fresh read every Monday from your last 30 days
-              of Google, Meta, and Salesforce activity. Open Pulse to check what's
-              there now, or generate a one-off in SynthReport.
+              of Google, Meta, and Salesforce activity. Open Pulse to check
+              what's there so far.
             </p>
-            <div className="mc-signal-empty-ctas">
-              <button
-                type="button"
-                className="mc-signal-cta mc-signal-cta-primary"
-                onClick={onOpenPulse}
-              >
-                Open Pulse
-                <McIcon name="chevron-right" size={12} />
-              </button>
-              <button
-                type="button"
-                className="mc-signal-cta mc-signal-cta-ghost"
-                onClick={onOpenSynth}
-              >
-                <McIcon name="sparkles" size={12} />
-                Generate in SynthReport
-              </button>
-            </div>
+            <button
+              type="button"
+              className="mc-signal-cta mc-signal-cta-primary"
+              onClick={onOpenPulse}
+            >
+              Open Pulse
+              <McIcon name="chevron-right" size={12} />
+            </button>
           </div>
         </div>
       </section>
@@ -204,6 +198,11 @@ export function McAdsInsights({
   const sev = countBySeverity(insights)
   const featuredInsight = pickFeaturedInsight(insights)
   const featuredAction = pickFeaturedAction(actions)
+  // Anchor for grounding: when the user clicks "Ask Clarion" on the
+  // featured insight or action card, we forward the parent
+  // synth_report_takeaways row id so Clarion expands on the original
+  // takeaway instead of re-deriving from raw data.
+  const takeawayId = data!.takeaway_id ?? null
   const reportLabel = data!.report_type
     ? REPORT_TYPE_LABEL[data!.report_type] || 'All ad platforms'
     : 'All ad platforms'
@@ -276,26 +275,45 @@ export function McAdsInsights({
 
       <div className="mc-signal-features">
         {featuredInsight ? (
-          <button
-            type="button"
+          <div
             className="mc-signal-feature"
             data-kind="insight"
             data-severity={(featuredInsight.severity || 'info') as BriefSeverity}
-            onClick={onOpenPulse}
-            onAuxClick={() =>
-              onAsk(`Tell me more about this insight: ${featuredInsight.title}`)
-            }
-            title="Open Pulse for the full insight (middle-click: ask Clarion instead)"
           >
-            <div className="mc-signal-feature-head">
-              <span className="mc-signal-feature-eyebrow">
-                Top insight · {SEVERITY_LABEL[(featuredInsight.severity || 'info') as BriefSeverity]}
-              </span>
-              <McIcon name="arrow-right" size={11} />
+            {/* Card body is the primary "open Pulse" target. The Ask Clarion
+                pill below is a separate action — explicit and discoverable
+                instead of the old hidden middle-click affordance. */}
+            <button
+              type="button"
+              className="mc-signal-feature-body-btn"
+              onClick={onOpenPulse}
+              title="Open Pulse for the full insight"
+            >
+              <div className="mc-signal-feature-head">
+                <span className="mc-signal-feature-eyebrow">
+                  Top insight · {SEVERITY_LABEL[(featuredInsight.severity || 'info') as BriefSeverity]}
+                </span>
+                <McIcon name="arrow-right" size={11} />
+              </div>
+              <h4 className="mc-signal-feature-title">{featuredInsight.title}</h4>
+              <p className="mc-signal-feature-body">{featuredInsight.body}</p>
+            </button>
+            <div className="mc-signal-feature-foot">
+              <button
+                type="button"
+                className="mc-signal-ask"
+                onClick={() =>
+                  onAsk(
+                    `Expand on this insight from your weekly read: "${featuredInsight.title}". ${featuredInsight.body}`,
+                    { takeawayId }
+                  )
+                }
+              >
+                <McIcon name="sparkles" size={11} />
+                Ask Clarion
+              </button>
             </div>
-            <h4 className="mc-signal-feature-title">{featuredInsight.title}</h4>
-            <p className="mc-signal-feature-body">{featuredInsight.body}</p>
-          </button>
+          </div>
         ) : (
           <div className="mc-signal-feature mc-signal-feature-empty">
             No insights this cycle.
@@ -303,29 +321,45 @@ export function McAdsInsights({
         )}
 
         {featuredAction ? (
-          <button
-            type="button"
+          <div
             className="mc-signal-feature"
             data-kind="action"
             data-tone={priorityTone(featuredAction.priority)}
-            onClick={onOpenPulse}
-            onAuxClick={() =>
-              onAsk(`Walk me through how to: ${featuredAction.action}`)
-            }
-            title="Open Pulse for the full action plan (middle-click: ask Clarion instead)"
           >
-            <div className="mc-signal-feature-head">
-              <span className="mc-signal-feature-eyebrow">
-                Top action · {priorityPill(featuredAction.priority)}
-                {featuredAction.timeline ? ` · ${featuredAction.timeline}` : ''}
-              </span>
-              <McIcon name="arrow-right" size={11} />
+            <button
+              type="button"
+              className="mc-signal-feature-body-btn"
+              onClick={onOpenPulse}
+              title="Open Pulse for the full action plan"
+            >
+              <div className="mc-signal-feature-head">
+                <span className="mc-signal-feature-eyebrow">
+                  Top action · {priorityPill(featuredAction.priority)}
+                  {featuredAction.timeline ? ` · ${featuredAction.timeline}` : ''}
+                </span>
+                <McIcon name="arrow-right" size={11} />
+              </div>
+              <div className="mc-signal-feature-title">{featuredAction.action}</div>
+              {featuredAction.impact && (
+                <p className="mc-signal-feature-body">{featuredAction.impact}</p>
+              )}
+            </button>
+            <div className="mc-signal-feature-foot">
+              <button
+                type="button"
+                className="mc-signal-ask"
+                onClick={() =>
+                  onAsk(
+                    `Walk me through how to act on this recommendation from your weekly read: ${featuredAction.action}`,
+                    { takeawayId }
+                  )
+                }
+              >
+                <McIcon name="sparkles" size={11} />
+                Ask Clarion
+              </button>
             </div>
-            <div className="mc-signal-feature-title">{featuredAction.action}</div>
-            {featuredAction.impact && (
-              <p className="mc-signal-feature-body">{featuredAction.impact}</p>
-            )}
-          </button>
+          </div>
         ) : (
           <div className="mc-signal-feature mc-signal-feature-empty">
             No recommended actions this cycle.

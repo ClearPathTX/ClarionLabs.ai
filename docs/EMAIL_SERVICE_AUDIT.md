@@ -236,7 +236,7 @@ Code is complete and tested locally. **Outstanding work is AWS-side**, per
 3. Create SES Configuration Set with Hard Bounce + Complaint event destination
 4. Add the 4 env vars to `clearpath/staging/env` then `clearpath/prod/env`
    in Secrets Manager and rotate ECS tasks
-5. Run migration `151_email_bounce_handling` via ECS one-off task
+5. Run migration `155_email_bounce_handling` via ECS one-off task
 6. Smoke test on staging via `bounce@simulator.amazonses.com` and
    `complaint@simulator.amazonses.com`
 

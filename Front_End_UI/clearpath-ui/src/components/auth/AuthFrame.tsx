@@ -1,7 +1,31 @@
 import React from 'react';
-import { COLOR_AUTH as COLOR, FONT, ROLE_AUTH as ROLE, LAYOUT } from '../../lib/clarion-tokens';
+import { FONT, LAYOUT, useAuthPalette } from '../../lib/clarion-tokens';
+import { useTheme } from '../../context/ThemeContext';
 import { AuthLockup } from './AuthLockup';
 import { LiveProductStage } from './LiveProductStage';
+
+/* ============================================================
+ * useAuthCompact — viewport detector shared by AuthFrame and its
+ * form children (SignIn / SignUpAccount / SignUpConnect / PasswordReset).
+ * Returns `true` when the viewport is narrow OR short enough that
+ * fixed-pixel typography and gaps would overflow without scroll.
+ * ============================================================ */
+export function useAuthCompact(): boolean {
+  const [compact, setCompact] = React.useState<boolean>(false);
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia('(max-width: 1280px), (max-height: 800px)');
+    const handle = (e: MediaQueryListEvent | MediaQueryList) => setCompact(e.matches);
+    handle(mql);
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', handle as (e: MediaQueryListEvent) => void);
+      return () => mql.removeEventListener('change', handle as (e: MediaQueryListEvent) => void);
+    }
+    mql.addListener(handle as (e: MediaQueryListEvent) => void);
+    return () => mql.removeListener(handle as (e: MediaQueryListEvent) => void);
+  }, []);
+  return compact;
+}
 
 /* ============================================================
  * ClarionLabs Auth · Frame
@@ -31,64 +55,79 @@ export interface AuthFrameProps {
 }
 
 export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFrameProps) {
-  const h = tall ? LAYOUT.heightTall : LAYOUT.heightShort;
+  const { COLOR, ROLE } = useAuthPalette();
+  const { theme } = useTheme();
+  const isDark = theme === 'dark';
+  // `tall` is retained for caller compatibility; LAYOUT.heightShort/Tall
+  // are no longer applied as `min-height` because that forced page-level
+  // scroll on 13" laptops (762px viewport vs. 820/920 floor). Inner panes
+  // get `overflow: auto` instead so content can scroll within if needed.
+  void tall;
+  // Compact = viewport is tight (≤1280 wide OR ≤800 tall). Tightens
+  // internal padding, lockup size, and downstream stage rendering.
+  const isCompact = useAuthCompact();
 
-  // Auth surface is locked to light mode. Force the design-system body
-  // class for the duration of the mount so var(--canvas)/var(--ink)/etc.
-  // resolve to the light palette regardless of the user's saved theme.
-  //
-  // On unmount, snapshot whichever mode class was on the body BEFORE we
-  // touched it and put exactly that back — never leave the body with no
-  // mode class, or every CSS var falls back to undefined and the whole
-  // dashboard renders unstyled (the "glitched login → light dashboard"
-  // bug). If the prior state had no class either, leave it alone.
-  React.useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const body = document.body;
-    const hadLight = body.classList.contains('mode-light');
-    const hadDark = body.classList.contains('mode-dark');
-    body.classList.add('mode-light');
-    body.classList.remove('mode-dark');
-    return () => {
-      if (!hadLight) body.classList.remove('mode-light');
-      if (hadDark) body.classList.add('mode-dark');
-    };
-  }, []);
+  // Per-theme atmospheric values. Halos are tuned a bit hotter on dark
+  // canvas (the absorbing navy needs more lift than the bright canvas
+  // does) and the grain flips polarity so the multiply→screen swap
+  // keeps it visible in both modes.
+  const stageHalos = isDark
+    ? `radial-gradient(900px 600px at 18% 32%, rgba(0,195,180,0.20), transparent 60%),
+       radial-gradient(700px 500px at 82% 78%, rgba(255,71,137,0.15), transparent 65%),
+       radial-gradient(1200px 800px at 50% 100%, rgba(0,195,180,0.08), transparent 70%)`
+    : `radial-gradient(900px 600px at 18% 32%, rgba(0,139,130,0.16), transparent 60%),
+       radial-gradient(700px 500px at 82% 78%, rgba(224,23,102,0.10), transparent 65%),
+       radial-gradient(1200px 800px at 50% 100%, rgba(12,26,42,0.05), transparent 70%)`;
+
+  const formPaneBg = isDark
+    ? 'linear-gradient(135deg, #060d1a 0%, #0d1d35 50%, #060d1a 100%)'
+    : 'linear-gradient(135deg, #ffffff 0%, #f2f7fb 50%, #e8f1f6 100%)';
+
+  const formPaneTint = isDark
+    ? 'radial-gradient(ellipse 80% 50% at 80% 110%, rgba(0,195,180,0.12), transparent 70%)'
+    : 'radial-gradient(ellipse 80% 50% at 80% 110%, rgba(0,139,130,0.14), transparent 70%)';
+
+  // Theme is now global — ThemeContext owns the body class and the auth
+  // surface follows along. The auth palette (COLOR/ROLE) is wired through
+  // useAuthPalette() inside the components below so colors flip with the
+  // user's saved theme.
 
   // Mobile-first SSR-safe: assume narrow until mount confirms otherwise.
   const [isWide, setIsWide] = React.useState<boolean>(false);
 
   React.useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mql = window.matchMedia('(min-width: 1100px)');
-    const handle = (e: MediaQueryListEvent | MediaQueryList) => setIsWide(e.matches);
-    handle(mql);
-    if (typeof mql.addEventListener === 'function') {
-      mql.addEventListener('change', handle as (e: MediaQueryListEvent) => void);
-      return () => mql.removeEventListener('change', handle as (e: MediaQueryListEvent) => void);
+    const mqlWide = window.matchMedia('(min-width: 1100px)');
+    const handleWide = (e: MediaQueryListEvent | MediaQueryList) => setIsWide(e.matches);
+    handleWide(mqlWide);
+    if (typeof mqlWide.addEventListener === 'function') {
+      mqlWide.addEventListener('change', handleWide as (e: MediaQueryListEvent) => void);
+      return () => mqlWide.removeEventListener('change', handleWide as (e: MediaQueryListEvent) => void);
     }
-    // Safari fallback
-    mql.addListener(handle as (e: MediaQueryListEvent) => void);
-    return () => mql.removeListener(handle as (e: MediaQueryListEvent) => void);
+    mqlWide.addListener(handleWide as (e: MediaQueryListEvent) => void);
+    return () => mqlWide.removeListener(handleWide as (e: MediaQueryListEvent) => void);
   }, []);
 
-  // Wide: fill the viewport, keep the locked column ratio.
-  // Narrow: form-only fallback per the handoff spec.
+  // Wide: split-screen at 100vh. Narrow: form-only column at min-height: 100vh.
+  // We dropped `minHeight: h` because LAYOUT.heightShort/Tall (820/920) forced
+  // page-level scroll on 13" laptops; instead inner panes get `overflow: auto`
+  // so a particularly tall form (e.g. SignUpAccount) can scroll within itself.
   const outerStyle: React.CSSProperties = isWide
     ? {
-        position: 'relative', width: '100%', height: '100vh', minHeight: h, overflow: 'hidden',
+        position: 'relative', width: '100%', height: '100vh', overflow: 'hidden',
         background: COLOR.canvas, color: COLOR.ink,
         fontFamily: FONT.sans,
         display: 'grid', gridTemplateColumns: LAYOUT.splitColumns,
       }
     : {
-        position: 'relative', width: '100%', height: '100vh', minHeight: h, overflow: 'hidden',
+        position: 'relative', width: '100%', minHeight: '100vh', overflow: 'visible',
         background: COLOR.canvas, color: COLOR.ink,
         fontFamily: FONT.sans,
         display: 'grid', gridTemplateColumns: '1fr',
       };
 
-  const rightPaneFormPadX = isWide ? LAYOUT.formPadX : 24;
+  const framePad = isCompact ? 20 : LAYOUT.framePad;
+  const rightPaneFormPadX = isWide ? (isCompact ? 32 : LAYOUT.formPadX) : 24;
 
   return (
     <div data-screen-label={label} style={outerStyle}>
@@ -100,28 +139,27 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
        */}
       {isWide ? (
         <div style={{
-          position: 'relative', overflow: 'hidden',
+          position: 'relative', overflow: 'auto',
           borderRight: `1px solid ${COLOR.hairline}`,
           background: COLOR.stageGrad,
           display: 'grid',
           gridTemplateRows: 'auto 1fr auto',
-          padding: LAYOUT.framePad,
+          padding: framePad,
+          gap: isCompact ? 12 : 0,
         }}>
-          {/* Ambient glow background — pulled toward warm white with deeper
-              teal/rose tints for AAA contrast on light mode. */}
+          {/* Ambient glow background — three radial halos along a
+              diagonal. Tuned per-theme so warmth reads correctly on
+              both canvases (light: deeper accents for AAA contrast;
+              dark: hotter alpha so the navy doesn't absorb them). */}
           <div style={{
             position: 'absolute', inset: 0, pointerEvents: 'none',
-            background:
-              `radial-gradient(900px 600px at 18% 32%, rgba(0,139,130,0.16), transparent 60%),
-               radial-gradient(700px 500px at 82% 78%, rgba(224,23,102,0.10), transparent 65%),
-               radial-gradient(1200px 800px at 50% 100%, rgba(12,26,42,0.05), transparent 70%)`,
+            background: stageHalos,
           }} />
 
-          {/* Top — lockup, left-aligned. Sized up + animated so the brand
-              reads as the hero of the stage, layered on top of the existing
-              ambient glows (not replacing them). */}
+          {/* Top — lockup, left-aligned. `sm` size in compact mode so the
+              brand doesn't dominate cramped 13" stages. */}
           <div style={{ position: 'relative', zIndex: 2 }}>
-            <AuthLockup accent={ROLE.logo} size="lg" animated />
+            <AuthLockup accent={ROLE.logo} size={isCompact ? 'sm' : 'md'} animated />
           </div>
 
           {/* Middle — briefing card + module strip + demo CTA, centered. */}
@@ -129,22 +167,24 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
             position: 'relative', zIndex: 2,
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             width: '100%',
+            minHeight: 0,
           }}>
-            <div style={{ width: '100%', maxWidth: 720 }}>
+            <div style={{ width: '100%', maxWidth: isCompact ? 560 : 720 }}>
               <LiveProductStage
                 accent={ROLE.eyebrow}
                 indicator={ROLE.indicator}
                 showDemo
                 onDemoClick={onDemoClick}
+                compact={isCompact}
               />
             </div>
           </div>
 
           {/* Bottom — tagline + compliance line, left-aligned */}
-          <div style={{ position: 'relative', zIndex: 2, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ position: 'relative', zIndex: 2, display: 'flex', flexDirection: 'column', gap: isCompact ? 8 : 12 }}>
             <div style={{
               fontFamily: FONT.sans,
-              fontSize: 22, fontWeight: 600, letterSpacing: '-0.015em',
+              fontSize: 'clamp(16px, 1.6vw, 22px)', fontWeight: 600, letterSpacing: '-0.015em',
               lineHeight: 1.3, color: COLOR.ink, maxWidth: 480,
             }}>
               One signal. Every channel. Every facility.
@@ -162,32 +202,43 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
         </div>
       ) : null}
 
-      {/* RIGHT — Form pane (light gradient + grain) */}
+      {/* RIGHT — Form pane. Gradient + tint flip per theme; grain
+          polarity flips too (black/multiply on light → white/screen
+          on dark) so the texture stays visible in both modes.
+          overflow:auto so a tall form (e.g. SignUpAccount with all 5
+          fields) scrolls inside the pane rather than pushing the page
+          below the fold on a 13" laptop. */}
       <div style={{
-        position: 'relative', overflow: 'hidden',
+        position: 'relative', overflow: 'auto',
         width: isWide ? undefined : '100%',
         display: 'flex', flexDirection: 'column', justifyContent: 'center',
-        background: 'linear-gradient(135deg, #ffffff 0%, #f2f7fb 50%, #e8f1f6 100%)',
+        background: formPaneBg,
       }}>
         {/* Color tint — soft teal pulled in from the bottom-right */}
         <div style={{
           position: 'absolute', inset: 0, pointerEvents: 'none',
-          background: 'radial-gradient(ellipse 80% 50% at 80% 110%, rgba(0,139,130,0.14), transparent 70%)',
+          background: formPaneTint,
         }} />
-        {/* SVG grain — subtle, multiply blends well on light surfaces */}
+        {/* SVG grain — black/multiply on light, white/screen on dark
+            so the texture remains a subtle warming layer in both modes
+            instead of disappearing or over-darkening on the navy. */}
         <svg style={{
           position: 'absolute', inset: 0, width: '100%', height: '100%',
-          pointerEvents: 'none', opacity: 0.10, mixBlendMode: 'multiply',
+          pointerEvents: 'none',
+          opacity: isDark ? 0.06 : 0.10,
+          mixBlendMode: isDark ? 'screen' : 'multiply',
         }}>
           <filter id="auth-grain">
             <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves={2} seed={3} stitchTiles="stitch" />
-            <feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.5 0" />
+            {isDark
+              ? <feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.5 0" />
+              : <feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.5 0" />}
           </filter>
           <rect width="100%" height="100%" filter="url(#auth-grain)" />
         </svg>
         <div style={{
           flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
-          padding: `40px ${rightPaneFormPadX}px`, position: 'relative', zIndex: 2,
+          padding: `clamp(16px, 2vw, 36px) ${rightPaneFormPadX}px`, position: 'relative', zIndex: 2,
         }}>
           {children}
         </div>

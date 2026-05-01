@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import { ClarionMark } from '../brand/ClarionMark'
+import { McIcon } from './McIcon'
+import { McBriefModal } from './McBriefModal'
 import {
   commandCenterApi,
   type ModuleBriefsResponse,
@@ -79,6 +81,13 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
     () => readCached<ModuleBriefsResponse>('briefs')
   )
 
+  // Brief modal — opened when the user clicks a daily-briefing card body.
+  // Holds the (brief, source) pair so the modal can render the source pill
+  // and pass the right grounding id to the "Ask Clarion to expand" CTA.
+  const [briefModal, setBriefModal] = useState<
+    { brief: ModuleBrief; source: 'META' | 'GOOGLE' | 'CALLS' } | null
+  >(null)
+
   useEffect(() => {
     let cancelled = false
 
@@ -135,19 +144,36 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
   const generatedAgo = formatGenerated(activeData?.generated_at ?? null)
   const synthPath = analystPath.startsWith('/saas/') ? '/saas/synth-report' : '/synth-report'
 
-  const seedClarion = (q: string) => {
+  // seedClarion + helpers below all forward optional grounding ids
+  // (context_brief_id / context_takeaway_id) so the analyst can pull the
+  // referenced artifact and expand on it instead of re-deriving from raw
+  // data. The active takeaway's id is the natural anchor for insight /
+  // action click; briefId comes from the daily brief card.
+  const seedClarion = (
+    q: string,
+    ctx?: { briefId?: number | null; takeawayId?: number | null }
+  ) => {
     const trimmed = q.trim()
     if (!trimmed) return
-    navigate(`${analystPath}?q=${encodeURIComponent(trimmed)}`)
+    const params = new URLSearchParams({ q: trimmed })
+    if (ctx?.briefId)    params.set('context_brief_id',    String(ctx.briefId))
+    if (ctx?.takeawayId) params.set('context_takeaway_id', String(ctx.takeawayId))
+    navigate(`${analystPath}?${params.toString()}`)
   }
+  // TakeawaysData (from synthReportApi) carries the row id directly as `id`.
+  // The dashboard signal preview reads its takeaway id off command-center's
+  // `takeaway_id` field — different name, same row in synth_report_takeaways.
+  const activeTakeawayId = activeData?.id ?? null
   const handleAskInsight = (insight: TakeawayInsight) => {
     seedClarion(
-      `Expand on this ${SOURCE_LABEL[activeSource]} insight from your ${windowSel} analysis: "${insight.title}". ${insight.body}`
+      `Expand on this ${SOURCE_LABEL[activeSource]} insight from your ${windowSel} analysis: "${insight.title}". ${insight.body}`,
+      { takeawayId: activeTakeawayId }
     )
   }
   const handleAskAction = (action: TakeawayAction) => {
     seedClarion(
-      `Walk me through how to act on this ${SOURCE_LABEL[activeSource]} recommendation from your ${windowSel} analysis: ${action.action}`
+      `Walk me through how to act on this ${SOURCE_LABEL[activeSource]} recommendation from your ${windowSel} analysis: ${action.action}`,
+      { takeawayId: activeTakeawayId }
     )
   }
 
@@ -271,6 +297,7 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
                 source={source}
                 brief={brief}
                 onAsk={seedClarion}
+                onOpenModal={(b) => setBriefModal({ brief: b, source })}
               />
             )
           })}
@@ -278,6 +305,20 @@ export function McPulseView({ analystPath }: McPulseViewProps) {
       </section>
 
       </div>
+
+      {/* Brief modal — full body + supporting numbers + Ask Clarion CTA.
+          Mounted at the section root so it overlays the whole Pulse view. */}
+      {briefModal && (
+        <McBriefModal
+          brief={briefModal.brief}
+          source={briefModal.source}
+          onClose={() => setBriefModal(null)}
+          onAsk={(q, ctx) => {
+            setBriefModal(null)
+            seedClarion(q, ctx)
+          }}
+        />
+      )}
     </section>
   )
 }
@@ -345,6 +386,12 @@ function PulseHeroBody({
               </div>
               <h4 className="pulse-card-title">{it.title}</h4>
               <p className="pulse-card-body">{it.body}</p>
+              {/* Visual affordance — the whole card is the click target,
+                  but the pill makes the "ask Clarion" intent explicit. */}
+              <span className="pulse-card-ask" aria-hidden>
+                <McIcon name="sparkles" size={11} />
+                Ask Clarion
+              </span>
             </button>
           )
         })}
@@ -379,6 +426,10 @@ function PulseHeroBody({
                   {it.impact}
                 </div>
               )}
+              <span className="pulse-card-ask" aria-hidden>
+                <McIcon name="sparkles" size={11} />
+                Ask Clarion
+              </span>
             </button>
           )
         })}
@@ -393,32 +444,59 @@ function BriefCard({
   source,
   brief,
   onAsk,
+  onOpenModal,
 }: {
   source: 'META' | 'GOOGLE' | 'CALLS'
   brief: ModuleBrief
-  onAsk: (q: string) => void
+  /** Seeds the analyst with a follow-up question grounded in this brief. */
+  onAsk: (q: string, ctx: { briefId: number }) => void
+  /** Opens the in-app full-brief modal — replaces the previous fake
+   *  "Read the full brief →" affordance that just routed to the analyst. */
+  onOpenModal: (brief: ModuleBrief) => void
 }) {
   const severity = brief.severity || 'info'
   return (
-    <button
-      type="button"
-      className="pulse-brief"
-      data-state={severity}
-      onClick={() => onAsk(brief.seed_question)}
-      title={brief.headline}
-    >
-      <div className="pulse-brief-row">
-        <span className="pulse-source-pill" data-source={source}>{source}</span>
-        {severity === 'urgent' && <span className="pulse-urgent">Urgent</span>}
-        {severity === 'watch' && <span className="pulse-watch">Watch</span>}
-      </div>
-      <h4 className="pulse-brief-headline">{brief.headline}</h4>
-      <p className="pulse-brief-body">{brief.body}</p>
+    <div className="pulse-brief" data-state={severity}>
+      {/* Body click → modal with the un-clamped body + supporting numbers.
+          Separate from the "Ask Clarion" foot pill so users can read the
+          full brief without auto-routing to a chat. */}
+      <button
+        type="button"
+        className="pulse-brief-body-btn"
+        onClick={() => onOpenModal(brief)}
+        title="Read the full brief"
+      >
+        <div className="pulse-brief-row">
+          <span className="pulse-source-pill" data-source={source}>{source}</span>
+          {severity === 'urgent' && <span className="pulse-urgent">Urgent</span>}
+          {severity === 'watch' && <span className="pulse-watch">Watch</span>}
+        </div>
+        <h4 className="pulse-brief-headline">{brief.headline}</h4>
+        <p className="pulse-brief-body">{brief.body}</p>
+        {/* Explicit "this expands" affordance — sits inside the body button so
+            the user can see at rest that clicking opens more content. The
+            arrow + uppercase label match the visual vocabulary of the rest
+            of the dashboard's "open" CTAs. */}
+        <span className="pulse-brief-expand-hint">
+          Read the full brief
+          <McIcon name="arrow-right" size={10} />
+        </span>
+      </button>
       <div className="pulse-brief-foot">
-        <span className="pulse-brief-link">Read the full brief →</span>
+        <button
+          type="button"
+          className="pulse-brief-ask"
+          onClick={(e) => {
+            e.stopPropagation()
+            onAsk(brief.seed_question, { briefId: brief.id })
+          }}
+        >
+          <McIcon name="sparkles" size={11} />
+          Ask Clarion
+        </button>
         <span className="pulse-brief-stamp">{formatBriefStamp(brief.generated_at)}</span>
       </div>
-    </button>
+    </div>
   )
 }
 

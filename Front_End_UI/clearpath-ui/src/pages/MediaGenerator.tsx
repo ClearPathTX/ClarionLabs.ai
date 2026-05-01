@@ -20,9 +20,7 @@ import { AdsStep } from '../components/campaign-builder/AdsStep'
 import { SummaryStep } from '../components/campaign-builder/SummaryStep'
 import { Button } from '../components/ui/Button'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
-import { ProfileButton } from '../components/ProfileButton'
-import { BackButton } from '../components/navigation/BackButton'
-import { HomeLogo } from '../components/navigation/HomeLogo'
+import { GlobalNav } from '../components/navigation/GlobalNav'
 import { mediaApi } from '../services/mediaApi'
 import { API_URL } from '../config'
 import type { CreationMode } from '../hooks/useMediaGeneration'
@@ -40,21 +38,10 @@ export const MediaGenerator = () => {
 
   return (
     <div className="h-screen flex flex-col hexagon-bg">
-      {/* Header */}
-      <header className="relative flex-shrink-0">
-        {/* Animated top accent */}
-        <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-rose-500 to-transparent opacity-50" />
-
-        <div className="bg-navy-900/80 backdrop-blur-2xl border-b border-white/[0.06] px-6 py-3">
-          <div className="max-w-full flex items-center justify-between">
-            <div className="flex items-center gap-3 min-w-0">
-              <BackButton />
-              <HomeLogo size="sm" />
-              <div className="hidden sm:block">
-                <h1 className="text-sm font-bold gradient-text tracking-tight">Meta Ad Creator</h1>
-              </div>
-            </div>
-
+      <GlobalNav
+        module={{ title: 'Meta Ad Creator' }}
+        actions={
+          <>
             {/* Mode Toggle — modern segmented control */}
             <div className="flex items-center bg-white/[0.04] rounded-full p-1 border border-white/[0.08]">
               {([
@@ -78,23 +65,20 @@ export const MediaGenerator = () => {
               ))}
             </div>
 
-            <div className="flex items-center gap-2">
-              {creationMode === 'chat' && (
-                <Button
-                  variant="tertiary"
-                  size="sm"
-                  onClick={media.handleClearChat}
-                  className="rounded-full hover:shadow-lg hover:shadow-red-500/40 hover:scale-105 active:scale-95 transition-all duration-200"
-                >
-                  <Trash2 className="w-4 h-4 mr-2" />
-                  Clear
-                </Button>
-              )}
-              <ProfileButton />
-            </div>
-          </div>
-        </div>
-      </header>
+            {creationMode === 'chat' && (
+              <Button
+                variant="tertiary"
+                size="sm"
+                onClick={media.handleClearChat}
+                className="rounded-full hover:shadow-lg hover:shadow-red-500/40 hover:scale-105 active:scale-95 transition-all duration-200"
+              >
+                <Trash2 className="w-4 h-4 mr-2" />
+                Clear
+              </Button>
+            )}
+          </>
+        }
+      />
 
       <main className="flex-1 flex overflow-hidden">
         {/* Editor mode takes full width — no right panel */}

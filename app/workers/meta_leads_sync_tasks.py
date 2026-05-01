@@ -406,18 +406,14 @@ def sync_single_form_task(self, form_id: str, facility_name: str, days_back: int
             except Exception as e:
                 logger.warning(f"CTM forward bookkeeping failed (non-fatal): {e}")
 
-        # Queue welcome messages for newly synced leads
-        if synced > 0:
+        # Queue welcome messages for leads created in THIS sync run only.
+        # Using new_lead_ids (not a broad NULL query) prevents re-queuing old leads.
+        if new_lead_ids:
             try:
                 from app.workers.mac_mini_polling_tasks import send_welcome_message
-                new_leads = db.query(PowerDialerLead).filter(
-                    PowerDialerLead.form_id == form_id,
-                    PowerDialerLead.organization_id == sync_org_id,
-                    PowerDialerLead.welcome_message_sent_at.is_(None),
-                ).all()
-                for lead in new_leads:
+                for lead_id in new_lead_ids:
                     send_welcome_message.delay(
-                        lead_id=lead.id,
+                        lead_id=lead_id,
                         organization_id=sync_org_id,
                     )
             except Exception as e:

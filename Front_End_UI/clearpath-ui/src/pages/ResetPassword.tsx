@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { COLOR_AUTH as COLOR, ROLE_AUTH as ROLE, TYPE } from '../lib/clarion-tokens'
+import { TYPE, useAuthPalette } from '../lib/clarion-tokens'
 import { AuthFrame } from '../components/auth/AuthFrame'
 import { Field, Input as AuthInput, Btn, Eyebrow, PasswordRules } from '../components/auth/AuthPrimitives'
 import { ClarionMarkSpin } from '../components/brand/ClarionMark'
@@ -21,6 +21,7 @@ type PageState = 'loading' | 'valid' | 'invalid' | 'success'
  * one, so we build the update form by hand here).
  * ============================================================ */
 export const ResetPassword = () => {
+  const { COLOR, ROLE } = useAuthPalette()
   const navigate = useNavigate()
   const toast = useToast()
   const [searchParams] = useSearchParams()
@@ -179,7 +180,7 @@ export const ResetPassword = () => {
           <h1
             style={{
               margin: 0,
-              fontSize: TYPE.h1Compact.size,
+              fontSize: 'clamp(22px, 2.2vw, 36px)',
               fontWeight: TYPE.h1Compact.weight,
               letterSpacing: TYPE.h1Compact.tracking,
               lineHeight: TYPE.h1Compact.leading,
@@ -240,7 +241,7 @@ export const ResetPassword = () => {
           <h1
             style={{
               margin: 0,
-              fontSize: TYPE.h1Compact.size,
+              fontSize: 'clamp(22px, 2.2vw, 36px)',
               fontWeight: TYPE.h1Compact.weight,
               letterSpacing: TYPE.h1Compact.tracking,
               lineHeight: TYPE.h1Compact.leading,
@@ -286,7 +287,7 @@ export const ResetPassword = () => {
           <h1
             style={{
               margin: 0,
-              fontSize: TYPE.h1Compact.size,
+              fontSize: 'clamp(22px, 2.2vw, 36px)',
               fontWeight: TYPE.h1Compact.weight,
               letterSpacing: TYPE.h1Compact.tracking,
               lineHeight: TYPE.h1Compact.leading,

@@ -256,19 +256,27 @@ def test_state_of_business_chip_set_is_ads_focused():
 
 def test_ads_insights_empty_payload_shape():
     """Empty-state payload still has the keys the frontend reads, so the
-    component can render the CTA without null-checks throwing."""
+    component can render the CTA without null-checks throwing.
+
+    `takeaway_id` / `takeaway_ids` were added when the analyst grounding
+    contract landed — the dashboard signal preview reads them when the
+    user clicks "Ask Clarion" on a top-insight or top-action card and
+    forwards the id as `?context_takeaway_id=` on the URL."""
     from app.routes.command_center_api import _empty_ads_insights
 
     payload = _empty_ads_insights()
     expected = {
         "state", "report_type", "generated_at", "period_start",
         "period_end", "model_used", "insights", "recommended_actions",
+        "takeaway_id", "takeaway_ids",
     }
     assert set(payload.keys()) == expected
     assert payload["state"] == "empty"
     assert payload["report_type"] is None
     assert payload["insights"] == []
     assert payload["recommended_actions"] == []
+    assert payload["takeaway_id"] is None
+    assert payload["takeaway_ids"] == {"google": None, "meta": None}
 
 
 def test_coerce_jsonb_list_handles_string_list_none_garbage():

@@ -104,27 +104,27 @@ const AddFormsModal = ({
       onClick={onClose}
     >
       <div
-        className="bg-navy-900 border border-navy-700/60 rounded-2xl shadow-2xl w-full max-w-2xl max-h-[80vh] flex flex-col"
+        className="bg-(--surface) border border-(--hairline-2) rounded-2xl shadow-2xl w-full max-w-2xl max-h-[80vh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="p-5 border-b border-navy-700/40">
-          <h3 className="text-lg font-semibold text-white">
+        <div className="p-5 border-b border-(--hairline)">
+          <h3 className="text-lg font-semibold text-(--ink)">
             Add Meta forms to "{reactor.name || reactor.ctm_reactor_id}"
           </h3>
-          <p className="text-xs text-gray-400 mt-1">
+          <p className="text-xs text-(--ink-mute) mt-1">
             Selected forms will be linked to this reactor and use its URL.
           </p>
         </div>
 
-        <div className="p-4 border-b border-navy-700/40">
+        <div className="p-4 border-b border-(--hairline)">
           <div className="relative">
-            <Search className="w-4 h-4 text-gray-500 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-(--ink-mute) absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search by form name, page, or form ID…"
-              className="w-full pl-9 pr-3 py-2 bg-navy-800/80 border border-navy-600/40 rounded-xl text-sm text-gray-200 placeholder:text-gray-500 focus:outline-none focus:border-cyan-500/50"
+              className="w-full pl-9 pr-3 py-2 bg-(--surface-2) border border-(--hairline) rounded-xl text-sm text-(--ink-soft) placeholder:text-(--ink-mute) focus:outline-none focus:border-(--accent)"
               autoFocus
             />
           </div>
@@ -132,7 +132,7 @@ const AddFormsModal = ({
 
         <div className="flex-1 overflow-y-auto p-2">
           {candidates.length === 0 ? (
-            <p className="text-sm text-gray-400 text-center py-8">
+            <p className="text-sm text-(--ink-mute) text-center py-8">
               {query ? 'No forms match your search.' : 'All forms are already linked to this reactor.'}
             </p>
           ) : (
@@ -151,33 +151,33 @@ const AddFormsModal = ({
                       onClick={() => toggle(form.form_id)}
                       className={`w-full flex items-start gap-3 px-3 py-2 rounded-xl text-left transition-all ${
                         isChecked
-                          ? 'bg-cyan-500/10 border border-cyan-500/40'
-                          : 'border border-transparent hover:bg-navy-800/60'
+                          ? 'bg-(--accent-soft) border border-(--accent-line)'
+                          : 'border border-transparent hover:bg-(--surface-2)'
                       }`}
                     >
                       <div
                         className={`w-4 h-4 mt-0.5 rounded border shrink-0 flex items-center justify-center ${
                           isChecked
-                            ? 'bg-cyan-500 border-cyan-500'
-                            : 'border-gray-500'
+                            ? 'bg-(--accent) border-(--accent)'
+                            : 'border-(--hairline-2)'
                         }`}
                       >
-                        {isChecked && <Check className="w-3 h-3 text-white" />}
+                        {isChecked && <Check className="w-3 h-3 text-(--ink)" />}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="text-sm text-white truncate">
+                        <div className="text-sm text-(--ink) truncate">
                           {form.form_name || form.form_id}
                         </div>
-                        <div className="text-[11px] text-gray-500 mt-0.5">
+                        <div className="text-[11px] text-(--ink-mute) mt-0.5">
                           {form.page_name || form.page_id || '—'}
                           {currentReactor && (
-                            <span className="text-amber-400">
+                            <span className="text-(--warn)">
                               {' · currently on '}
                               {currentReactor}
                             </span>
                           )}
                           {hasCustomUrl && (
-                            <span className="text-amber-400"> · has custom URL override</span>
+                            <span className="text-(--warn)"> · has custom URL override</span>
                           )}
                         </div>
                       </div>
@@ -189,8 +189,8 @@ const AddFormsModal = ({
           )}
         </div>
 
-        <div className="p-4 border-t border-navy-700/40 flex items-center justify-between">
-          <span className="text-xs text-gray-400">
+        <div className="p-4 border-t border-(--hairline) flex items-center justify-between">
+          <span className="text-xs text-(--ink-mute)">
             {selected.size} selected
             {selected.size > 0 && ` of ${candidates.length} visible`}
           </span>
@@ -566,35 +566,35 @@ export const MetaFormsSettings = ({
     return (
       <div
         key={form.id}
-        className="rounded-xl bg-navy-800/40 border border-navy-700/30 p-3"
+        className="rounded-xl bg-(--surface-2) border border-(--hairline) p-3"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex items-center flex-wrap gap-2">
-              <span className="text-sm text-white truncate">
+              <span className="text-sm text-(--ink) truncate">
                 {form.form_name || form.form_id}
               </span>
               <span
                 className={`px-2 py-0.5 rounded-full text-[10px] ${
                   form.forwarding_enabled
-                    ? 'bg-emerald-500/20 text-emerald-400'
-                    : 'bg-gray-500/20 text-gray-400'
+                    ? 'bg-(--ok-soft) text-(--ok)'
+                    : 'bg-(--surface-3) text-(--ink-mute)'
                 }`}
               >
                 {form.forwarding_enabled ? 'Forwarding ON' : 'Off'}
               </span>
               {hasError && (
-                <span className="px-2 py-0.5 rounded-full text-[10px] bg-red-500/20 text-red-400 flex items-center gap-1">
+                <span className="px-2 py-0.5 rounded-full text-[10px] bg-(--crit-soft) text-(--crit) flex items-center gap-1">
                   <AlertCircle className="w-2.5 h-2.5" />
                   {form.forward_error_count} err
                 </span>
               )}
             </div>
-            <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-gray-500">
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-(--ink-mute)">
               <span>{form.page_name || form.page_id || '—'}</span>
               <button
                 onClick={() => copyToClipboard(form.form_id)}
-                className="font-mono hover:text-gray-200 flex items-center gap-1"
+                className="font-mono hover:text-(--ink-soft) flex items-center gap-1"
                 title="Copy form_id"
               >
                 {form.form_id}
@@ -612,8 +612,8 @@ export const MetaFormsSettings = ({
               disabled={isSaving}
               className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all disabled:opacity-50 ${
                 form.forwarding_enabled
-                  ? 'bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30'
-                  : 'bg-navy-700/60 text-gray-300 hover:bg-navy-700'
+                  ? 'bg-(--ok-soft) text-(--ok) hover:bg-(--ok-soft)'
+                  : 'bg-(--surface-3) text-(--ink-soft) hover:bg-(--surface-3)'
               }`}
             >
               {form.forwarding_enabled ? 'Disable' : 'Enable'}
@@ -621,7 +621,7 @@ export const MetaFormsSettings = ({
             <button
               onClick={() => runTest(form)}
               disabled={isTesting || !form.ctm_receiver_url}
-              className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-cyan-500/15 text-cyan-300 hover:bg-cyan-500/25 transition-all disabled:opacity-50 flex items-center gap-1"
+              className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-(--accent-soft) text-(--accent) hover:bg-(--accent-soft) transition-all disabled:opacity-50 flex items-center gap-1"
             >
               <PlayCircle className="w-3 h-3" />
               {isTesting ? '…' : 'Test'}
@@ -630,7 +630,7 @@ export const MetaFormsSettings = ({
               <button
                 onClick={() => unlinkForm(form)}
                 disabled={isSaving}
-                className="p-1 rounded-lg text-gray-500 hover:text-red-400 hover:bg-red-500/10 disabled:opacity-50"
+                className="p-1 rounded-lg text-(--ink-mute) hover:text-(--crit) hover:bg-(--crit-soft) disabled:opacity-50"
                 title="Unlink from reactor"
               >
                 <Unlink className="w-3.5 h-3.5" />
@@ -647,7 +647,7 @@ export const MetaFormsSettings = ({
                 if (e.target.value) linkFormToReactor(form, e.target.value)
               }}
               disabled={isSaving}
-              className="w-full text-xs bg-navy-900/60 border border-navy-600/40 rounded-lg px-2 py-1.5 text-gray-200 focus:outline-none focus:border-cyan-500/50 disabled:opacity-50"
+              className="w-full text-xs bg-(--surface) border border-(--hairline) rounded-lg px-2 py-1.5 text-(--ink-soft) focus:outline-none focus:border-(--accent) disabled:opacity-50"
             >
               <option value="">Assign to reactor…</option>
               {reactors
@@ -692,7 +692,7 @@ export const MetaFormsSettings = ({
               </div>
             ) : (
               <div className="flex items-center gap-2">
-                <code className="flex-1 text-[11px] text-gray-400 bg-navy-900/40 rounded-lg px-2 py-1 truncate">
+                <code className="flex-1 text-[11px] text-(--ink-mute) bg-(--surface) rounded-lg px-2 py-1 truncate">
                   {form.ctm_receiver_url}
                 </code>
                 <Button
@@ -708,7 +708,7 @@ export const MetaFormsSettings = ({
         )}
 
         {form.last_forward_error && (
-          <div className="mt-2 rounded-lg bg-red-500/10 border border-red-500/20 px-2.5 py-1.5 text-[11px] text-red-300 flex items-start gap-2">
+          <div className="mt-2 rounded-lg bg-(--crit-soft) border border-(--crit-line) px-2.5 py-1.5 text-[11px] text-(--crit) flex items-start gap-2">
             <AlertCircle className="w-3 h-3 mt-0.5 shrink-0" />
             <div className="min-w-0">
               <span className="font-medium">
@@ -718,7 +718,7 @@ export const MetaFormsSettings = ({
                   : ''}
                 {': '}
               </span>
-              <span className="text-red-200/80 break-words">
+              <span className="text-(--crit)/80 break-words">
                 {form.last_forward_error}
               </span>
             </div>
@@ -729,8 +729,8 @@ export const MetaFormsSettings = ({
           <div
             className={`mt-2 rounded-lg px-2.5 py-1.5 text-[11px] border ${
               lastResult.ok
-                ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-300'
-                : 'bg-red-500/10 border-red-500/20 text-red-300'
+                ? 'bg-(--ok-soft) border-(--ok-line) text-(--ok)'
+                : 'bg-(--crit-soft) border-(--crit-line) text-(--crit)'
             }`}
           >
             <div className="flex items-center gap-2 font-medium">
@@ -757,15 +757,15 @@ export const MetaFormsSettings = ({
   // Render
   // ==========================================================================
   return (
-    <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+    <div className="bg-(--surface) rounded-3xl p-6 backdrop-blur-sm">
       <div className="flex items-center justify-between mb-6">
         <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20">
-            <Zap className="w-6 h-6 text-white" />
+          <div className="w-12 h-12 rounded-2xl bg-(--accent) flex items-center justify-center shadow-(--shadow-md)">
+            <Zap className="w-6 h-6 text-(--ink)" />
           </div>
           <div>
-            <h3 className="text-lg font-semibold text-white">Meta Forms → CTM</h3>
-            <p className="text-sm text-gray-400">
+            <h3 className="text-lg font-semibold text-(--ink)">Meta Forms → CTM</h3>
+            <p className="text-sm text-(--ink-mute)">
               Map Meta lead forms to CTM FormReactors. Replaces the old Zapier automation.
             </p>
           </div>
@@ -774,7 +774,7 @@ export const MetaFormsSettings = ({
           <button
             onClick={handleRefresh}
             disabled={refreshing}
-            className="px-3 py-2 rounded-xl text-xs text-gray-300 hover:text-white hover:bg-white/5 transition-all flex items-center gap-2 disabled:opacity-50"
+            className="px-3 py-2 rounded-xl text-xs text-(--ink-soft) hover:text-(--ink) hover:bg-white/5 transition-all flex items-center gap-2 disabled:opacity-50"
             title="Re-scan Meta for new forms"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
@@ -783,7 +783,7 @@ export const MetaFormsSettings = ({
           <button
             onClick={handleReactorsSync}
             disabled={reactorsSyncing}
-            className="px-3 py-2 rounded-xl text-xs text-gray-300 hover:text-white hover:bg-white/5 transition-all flex items-center gap-2 disabled:opacity-50"
+            className="px-3 py-2 rounded-xl text-xs text-(--ink-soft) hover:text-(--ink) hover:bg-white/5 transition-all flex items-center gap-2 disabled:opacity-50"
             title="Pull the latest FormReactor list from CTM"
           >
             <RefreshCw
@@ -796,37 +796,37 @@ export const MetaFormsSettings = ({
 
       {/* Stat strip */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
-        <div className="rounded-2xl bg-navy-700/40 p-4">
-          <p className="text-[11px] uppercase tracking-wider text-gray-400">Reactors</p>
-          <p className="mt-1 text-2xl font-semibold text-white">
+        <div className="rounded-2xl bg-(--surface-3) p-4">
+          <p className="text-[11px] uppercase tracking-wider text-(--ink-mute)">Reactors</p>
+          <p className="mt-1 text-2xl font-semibold text-(--ink)">
             {stats.reactorsTotal}
           </p>
-          <p className="text-[11px] text-gray-500">
+          <p className="text-[11px] text-(--ink-mute)">
             {stats.reactorsWithUrl} with URL
           </p>
         </div>
-        <div className="rounded-2xl bg-navy-700/40 p-4">
-          <p className="text-[11px] uppercase tracking-wider text-gray-400">
+        <div className="rounded-2xl bg-(--surface-3) p-4">
+          <p className="text-[11px] uppercase tracking-wider text-(--ink-mute)">
             Meta forms linked
           </p>
-          <p className="mt-1 text-2xl font-semibold text-cyan-400">
+          <p className="mt-1 text-2xl font-semibold text-(--accent)">
             {stats.formsLinked}
           </p>
-          <p className="text-[11px] text-gray-500">of {forms.length} total</p>
+          <p className="text-[11px] text-(--ink-mute)">of {forms.length} total</p>
         </div>
-        <div className="rounded-2xl bg-navy-700/40 p-4">
-          <p className="text-[11px] uppercase tracking-wider text-gray-400">
+        <div className="rounded-2xl bg-(--surface-3) p-4">
+          <p className="text-[11px] uppercase tracking-wider text-(--ink-mute)">
             Unassigned
           </p>
-          <p className="mt-1 text-2xl font-semibold text-amber-400">
+          <p className="mt-1 text-2xl font-semibold text-(--warn)">
             {stats.formsUnassigned}
           </p>
         </div>
-        <div className="rounded-2xl bg-navy-700/40 p-4">
-          <p className="text-[11px] uppercase tracking-wider text-gray-400">
+        <div className="rounded-2xl bg-(--surface-3) p-4">
+          <p className="text-[11px] uppercase tracking-wider text-(--ink-mute)">
             Forwarding on
           </p>
-          <p className="mt-1 text-2xl font-semibold text-emerald-400">
+          <p className="mt-1 text-2xl font-semibold text-(--ok)">
             {stats.forwardingOn}
           </p>
         </div>
@@ -834,29 +834,29 @@ export const MetaFormsSettings = ({
 
       {/* Unassigned forms */}
       {unassignedForms.length > 0 && (
-        <div className="mb-6 rounded-2xl border border-amber-500/30 bg-amber-500/5">
+        <div className="mb-6 rounded-2xl border border-(--warn-line) bg-(--warn-soft)">
           <button
             onClick={() => setUnassignedOpen((v) => !v)}
             className="w-full flex items-center justify-between px-4 py-3 text-left"
           >
             <div className="flex items-center gap-2">
               {unassignedOpen ? (
-                <ChevronDown className="w-4 h-4 text-amber-300" />
+                <ChevronDown className="w-4 h-4 text-(--warn)" />
               ) : (
-                <ChevronRight className="w-4 h-4 text-amber-300" />
+                <ChevronRight className="w-4 h-4 text-(--warn)" />
               )}
-              <AlertCircle className="w-4 h-4 text-amber-300" />
-              <span className="font-medium text-amber-200">
+              <AlertCircle className="w-4 h-4 text-(--warn)" />
+              <span className="font-medium text-(--warn)">
                 Unassigned Meta forms ({unassignedForms.length})
               </span>
             </div>
-            <span className="text-[11px] text-amber-200/60">
+            <span className="text-[11px] text-(--warn)/60">
               Pick a reactor to link each form below
             </span>
           </button>
 
           {unassignedOpen && (
-            <div className="border-t border-amber-500/20 p-3 space-y-2">
+            <div className="border-t border-(--warn-line) p-3 space-y-2">
               {unassignedForms.map((f) =>
                 renderFormRow(f, { showReactorPicker: true }),
               )}
@@ -867,12 +867,12 @@ export const MetaFormsSettings = ({
 
       {/* Reactors list */}
       {reactorsLoading || loading ? (
-        <div className="py-12 text-center text-gray-400">
-          <div className="animate-spin w-8 h-8 border-2 border-cyan-500 border-t-transparent rounded-full mx-auto"></div>
+        <div className="py-12 text-center text-(--ink-mute)">
+          <div className="animate-spin w-8 h-8 border-2 border-(--accent) border-t-transparent rounded-full mx-auto"></div>
           <p className="mt-3 text-sm">Loading…</p>
         </div>
       ) : reactors.length === 0 ? (
-        <div className="py-12 text-center text-gray-400 rounded-2xl border border-navy-700/40">
+        <div className="py-12 text-center text-(--ink-mute) rounded-2xl border border-(--hairline)">
           <Link2 className="w-10 h-10 mx-auto mb-3 opacity-30" />
           <p className="text-sm">No CTM FormReactors synced yet</p>
           <p className="text-xs mt-1">Click "Sync from CTM" to pull the list.</p>
@@ -889,8 +889,8 @@ export const MetaFormsSettings = ({
                 key={r.id}
                 className={`rounded-2xl border overflow-hidden ${
                   r.is_active
-                    ? 'bg-navy-800/40 border-navy-700/40'
-                    : 'bg-navy-800/20 border-navy-700/20 opacity-60'
+                    ? 'bg-(--surface-2) border-(--hairline)'
+                    : 'bg-(--surface-2) border-(--hairline) opacity-60'
                 }`}
               >
                 {/* Reactor header */}
@@ -898,30 +898,30 @@ export const MetaFormsSettings = ({
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <div className="w-8 h-8 rounded-lg bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center shrink-0">
-                          <Link2 className="w-4 h-4 text-cyan-400" />
+                        <div className="w-8 h-8 rounded-lg bg-(--accent-soft) border border-(--accent-line) flex items-center justify-center shrink-0">
+                          <Link2 className="w-4 h-4 text-(--accent)" />
                         </div>
-                        <h4 className="text-base font-semibold text-white truncate">
+                        <h4 className="text-base font-semibold text-(--ink) truncate">
                           {r.name || r.ctm_reactor_id}
                         </h4>
                         {!r.is_active && (
-                          <span className="text-[10px] uppercase tracking-wider text-gray-500 bg-gray-500/10 px-1.5 py-0.5 rounded-full">
+                          <span className="text-[10px] uppercase tracking-wider text-(--ink-mute) bg-(--surface-3) px-1.5 py-0.5 rounded-full">
                             inactive
                           </span>
                         )}
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-300 border border-cyan-500/20">
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-(--accent-soft) text-(--accent) border border-(--accent-line)">
                           {linkedForms.length} form{linkedForms.length === 1 ? '' : 's'}
                         </span>
                         {!r.receiver_url && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/20">
+                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-(--warn-soft) text-(--warn) border border-(--warn-line)">
                             URL not set
                           </span>
                         )}
                       </div>
-                      <div className="mt-1 ml-10 text-[11px] text-gray-500 font-mono truncate">
+                      <div className="mt-1 ml-10 text-[11px] text-(--ink-mute) font-mono truncate">
                         {r.ctm_reactor_id}
                         {r.tracking_source && (
-                          <span className="text-gray-600">
+                          <span className="text-(--ink-mute)">
                             {' · '}
                             {r.tracking_source}
                           </span>
@@ -958,9 +958,9 @@ export const MetaFormsSettings = ({
                       </div>
                     ) : (
                       <div className="flex items-center gap-2">
-                        <code className="flex-1 text-[11px] text-gray-400 bg-navy-900/60 rounded-lg px-2 py-1.5 truncate">
+                        <code className="flex-1 text-[11px] text-(--ink-mute) bg-(--surface) rounded-lg px-2 py-1.5 truncate">
                           {r.receiver_url || (
-                            <span className="text-gray-500">
+                            <span className="text-(--ink-mute)">
                               Not set — paste URL to activate this reactor
                             </span>
                           )}
@@ -976,7 +976,7 @@ export const MetaFormsSettings = ({
                           <button
                             onClick={() => clearReactorUrl(r)}
                             disabled={isReactorSaving}
-                            className="p-1.5 rounded-lg text-gray-400 hover:text-red-400 hover:bg-red-500/10 transition-all disabled:opacity-50"
+                            className="p-1.5 rounded-lg text-(--ink-mute) hover:text-(--crit) hover:bg-(--crit-soft) transition-all disabled:opacity-50"
                             title="Remove URL"
                           >
                             <X className="w-4 h-4" />
@@ -997,11 +997,11 @@ export const MetaFormsSettings = ({
                 )}
 
                 {/* Add forms footer */}
-                <div className="px-4 py-3 border-t border-navy-700/30 bg-navy-900/20">
+                <div className="px-4 py-3 border-t border-(--hairline) bg-(--surface)">
                   <button
                     onClick={() => setAddFormsReactor(r)}
                     disabled={!r.receiver_url}
-                    className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs text-cyan-300 hover:text-cyan-200 hover:bg-cyan-500/5 transition-all disabled:opacity-50 disabled:cursor-not-allowed border border-dashed border-navy-600/40 hover:border-cyan-500/30"
+                    className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs text-(--accent) hover:text-(--accent) hover:bg-(--accent-soft) transition-all disabled:opacity-50 disabled:cursor-not-allowed border border-dashed border-(--hairline) hover:border-(--accent-line)"
                     title={!r.receiver_url ? 'Set the reactor URL first' : 'Link Meta forms to this reactor'}
                   >
                     <Plus className="w-3.5 h-3.5" />
@@ -1016,28 +1016,28 @@ export const MetaFormsSettings = ({
 
       {/* Custom URL overrides (rare) */}
       {customUrlForms.length > 0 && (
-        <div className="mt-6 rounded-2xl border border-navy-700/40 bg-navy-800/30">
+        <div className="mt-6 rounded-2xl border border-(--hairline) bg-(--surface-2)">
           <button
             onClick={() => setCustomOpen((v) => !v)}
             className="w-full flex items-center justify-between px-4 py-3 text-left"
           >
             <div className="flex items-center gap-2">
               {customOpen ? (
-                <ChevronDown className="w-4 h-4 text-gray-400" />
+                <ChevronDown className="w-4 h-4 text-(--ink-mute)" />
               ) : (
-                <ChevronRight className="w-4 h-4 text-gray-400" />
+                <ChevronRight className="w-4 h-4 text-(--ink-mute)" />
               )}
-              <span className="font-medium text-gray-200">
+              <span className="font-medium text-(--ink-soft)">
                 Custom URL overrides ({customUrlForms.length})
               </span>
             </div>
-            <span className="text-[11px] text-gray-500">
+            <span className="text-[11px] text-(--ink-mute)">
               Forms using a pasted URL outside the reactor picker
             </span>
           </button>
 
           {customOpen && (
-            <div className="border-t border-navy-700/40 p-3 space-y-2">
+            <div className="border-t border-(--hairline) p-3 space-y-2">
               {customUrlForms.map((f) =>
                 renderFormRow(f, {
                   showReactorPicker: true,

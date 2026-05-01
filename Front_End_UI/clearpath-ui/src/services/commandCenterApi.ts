@@ -151,6 +151,13 @@ export interface AdsInsightsResponse {
   model_used: string | null
   insights: AdsInsight[]
   recommended_actions: AdsRecommendedAction[]
+  /** Row id of the underlying synth_report_takeaways record. Frontend
+   *  passes this back to the analyst as `context_takeaway_id` so Clarion
+   *  expands on the original takeaway instead of re-deriving. For merged
+   *  reports this is the freshest source's id; per-platform ids live in
+   *  `takeaway_ids`. Null in the empty state. */
+  takeaway_id: number | null
+  takeaway_ids: { google: number | null; meta: number | null }
 }
 
 // ---------------------------------------------------------------------------
@@ -164,6 +171,10 @@ export type ModuleBriefSlug = 'meta' | 'googleads' | 'ctm'
 /** One brief row, scoped to a module. `null` when no fresh brief exists
  *  for that module today (launcher card defaults to a green dot). */
 export interface ModuleBrief {
+  /** Row id of the underlying clarion_briefs record. Frontend passes this
+   *  to the analyst as `context_brief_id` so Clarion can expand on the
+   *  original brief instead of re-deriving from raw data. */
+  id: number
   severity: BriefSeverity
   headline: string
   body: string

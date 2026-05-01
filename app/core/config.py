@@ -440,6 +440,14 @@ class Settings(BaseSettings):
     # device outbound-queue returns empty (queued rows remain and resume on unpause).
     SMS_SENDING_PAUSED: bool = os.getenv("SMS_SENDING_PAUSED", "false").lower() == "true"
 
+    # Comma-separated list of facility_name values to exclude from the SMS inbox.
+    # Leads from these facilities will not appear in the messenger leads list and
+    # cannot be messaged. Case-insensitive matching.
+    # Example: SMS_EXCLUDED_FACILITIES=White Light,White Light Recovery
+    SMS_EXCLUDED_FACILITIES: list = [
+        f.strip().lower() for f in os.getenv("SMS_EXCLUDED_FACILITIES", "White Light").split(",") if f.strip()
+    ]
+
     # SSH Configuration for Mac mini fleet
     MAC_MINI_SSH_USER: str = os.getenv("MAC_MINI_SSH_USER", "bencastro")
     MAC_MINI_SSH_KEY_PATH: str = os.getenv("MAC_MINI_SSH_KEY_PATH", "/home/ubuntu/.ssh/mac_mini_fleet")

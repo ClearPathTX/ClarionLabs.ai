@@ -1,14 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { COLOR_AUTH as COLOR, ROLE_AUTH as ROLE, TYPE } from '../lib/clarion-tokens'
+import { TYPE, useAuthPalette } from '../lib/clarion-tokens'
 import { AuthFrame } from '../components/auth/AuthFrame'
 import { Field, Input, Btn, Eyebrow, Icon } from '../components/auth/AuthPrimitives'
 import { LoginSplash } from '../components/auth/LoginSplash'
-import { ForgotPasswordModal } from '../components/auth/ForgotPasswordModal'
 import { authApi } from '../services/authApi'
 import { saasApi } from '../services/saasApi'
 
 export const Login = () => {
+  const { COLOR, ROLE } = useAuthPalette()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const redirectPath = searchParams.get('redirect')
@@ -17,7 +17,6 @@ export const Login = () => {
   const [password, setPassword] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [isDemoLoading, setIsDemoLoading] = useState(false)
-  const [showForgotPassword, setShowForgotPassword] = useState(false)
   const [showSplash, setShowSplash] = useState(false)
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({})
 
@@ -152,7 +151,7 @@ export const Login = () => {
             <h1
               style={{
                 margin: 0,
-                fontSize: TYPE.h1.size,
+                fontSize: 'clamp(24px, 2.4vw, 38px)',
                 fontWeight: TYPE.h1.weight,
                 letterSpacing: TYPE.h1.tracking,
                 lineHeight: TYPE.h1.leading,
@@ -256,7 +255,7 @@ export const Login = () => {
                     <a
                       onClick={(e) => {
                         e.preventDefault()
-                        setShowForgotPassword(true)
+                        navigate('/forgot-password')
                       }}
                       style={{
                         color: ROLE.link,
@@ -330,11 +329,6 @@ export const Login = () => {
           </div>
         </div>
       </AuthFrame>
-
-      <ForgotPasswordModal
-        isOpen={showForgotPassword}
-        onClose={() => setShowForgotPassword(false)}
-      />
 
       {showSplash && <LoginSplash />}
     </>
