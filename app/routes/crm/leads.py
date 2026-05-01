@@ -150,6 +150,10 @@ async def get_leads(
                 or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None))
             )
 
+        # Exclude raw CTM call-only records — these are bulk-synced by CPTS Backend
+        # and contain no usable CRM data (no name, email, assignee, or VOB).
+        query = query.filter(CRMLead.status != "call_only")
+
         # Apply filters
         if status:
             query = query.filter(CRMLead.status == status)
