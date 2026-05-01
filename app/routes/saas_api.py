@@ -21,7 +21,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, 
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from loguru import logger
-from sqlalchemy import func as sa_func
+from sqlalchemy import func as sa_func, null as sql_null
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -1409,7 +1409,12 @@ async def activate_google_ads_accounts(
                 "customer_name": existing.customer_name,
             })
         elif cached_meta:
-            # Create new DB row — account was only in Redis cache until now
+            # Create new DB row — account was only in Redis cache until now.
+            # historical_sync_status uses sql_null() (not Python None): the
+            # column has Python default='pending', and SQLAlchemy converts
+            # explicit None back to that default at flush. sql_null() forces
+            # a real NULL into the INSERT so CPTS's auto-create poller
+            # (which filters historical_sync_status IS NULL) sees it.
             new_acct = OrganizationGoogleAdsAccount(
                 organization_id=org_id,
                 customer_id=cid,
@@ -1418,7 +1423,7 @@ async def activate_google_ads_accounts(
                 sync_enabled=True,
                 is_manager_account=cached_meta.get("is_manager_account", False),
                 access_level=cached_meta.get("access_level", "standalone"),
-                historical_sync_status=None,  # CPTS detects NULL → creates chunked backfill
+                historical_sync_status=sql_null(),
                 oauth_connection_id=conn_id,
             )
             db.add(new_acct)
@@ -1640,6 +1645,8 @@ async def activate_ga4_properties(
                 "property_name": existing.property_name,
             })
         elif cached_meta:
+            # See activate_google_ads_accounts comment — sql_null() is required
+            # to bypass the Column(default='pending') override at flush.
             new_prop = OrganizationGA4Account(
                 organization_id=org_id,
                 property_id=prop_id,
@@ -1648,7 +1655,7 @@ async def activate_ga4_properties(
                 account_name=cached_meta.get("account_name"),
                 is_active=True,
                 sync_enabled=True,
-                historical_sync_status=None,  # CPTS detects NULL → creates chunked backfill
+                historical_sync_status=sql_null(),
                 oauth_connection_id=conn_id,
             )
             db.add(new_prop)
@@ -3414,6 +3421,9 @@ async def select_meta_ad_account(
         ).first()
 
         if not meta_account:
+            # See activate_google_ads_accounts — sql_null() bypasses the
+            # Column(default='pending') override at flush so Meta Pipeline's
+            # NULL-trigger contract is honoured.
             meta_account = OrganizationMetaAdsAccount(
                 organization_id=org_id,
                 account_id=account_id,
@@ -3421,7 +3431,7 @@ async def select_meta_ad_account(
                 is_active=True,
                 sync_enabled=True,
                 oauth_connection_id=connection.id,
-                historical_sync_status=None,
+                historical_sync_status=sql_null(),
             )
             db.add(meta_account)
         else:
@@ -4352,10 +4362,10 @@ async def _discover_salesforce_objects_async(
                         organization_id=organization_id,
                         object_api_name=sf_object_name,
                         sync_enabled=True,
-                        # NULL historical_sync_status is the trigger for
-                        # _create_salesforce_backfill_jobs on the CPTS side
-                        # (matches Google Ads/GA4 NULL convention).
-                        historical_sync_status=None,
+                        # See activate_google_ads_accounts — sql_null() bypasses
+                        # the Column(default='pending') override at flush so the
+                        # NULL-trigger contract for CPTS works.
+                        historical_sync_status=sql_null(),
                     )
                     db.add(obj_row)
                 obj_row.object_label = describe.get("label")
