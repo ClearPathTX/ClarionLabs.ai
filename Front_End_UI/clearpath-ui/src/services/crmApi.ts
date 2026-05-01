@@ -2982,8 +2982,13 @@ export interface ImportJobStatus {
 
 export const importWizardApi = {
   /**
-   * Upload and analyze a ZIP/CSV file.
-   * Uses XMLHttpRequest for upload progress tracking.
+   * Upload a ZIP/CSV file and poll for analysis results.
+   *
+   * Phase 1 (0-50%): XHR upload to POST /import-wizard/analyze — returns session_id immediately.
+   * Phase 2 (50-100%): Poll GET /import-wizard/analyze-status/{session_id} until done.
+   *
+   * This two-phase approach avoids ALB/proxy idle-timeout on large files where
+   * the server-side analysis (row counting, S3 upload) can take 60+ seconds.
    */
   analyze(
     file: File,
@@ -2995,33 +3000,67 @@ export const importWizardApi = {
       const formData = new FormData()
       formData.append('file', file)
 
-      // Upload progress (0-90%)
+      // Upload progress (0-50%)
       xhr.upload.onprogress = (e) => {
         if (e.lengthComputable && onProgress) {
-          const pct = Math.round((e.loaded / e.total) * 90)
+          const pct = Math.round((e.loaded / e.total) * 50)
           onProgress('uploading', pct)
         }
       }
 
-      // Upload complete — server is now analyzing
       xhr.upload.onload = () => {
-        if (onProgress) onProgress('analyzing', 95)
+        if (onProgress) onProgress('uploading', 50)
       }
 
       xhr.onload = () => {
         if (xhr.status >= 200 && xhr.status < 300) {
-          if (onProgress) onProgress('analyzing', 100)
+          let body: { session_id: string; status: string }
           try {
-            resolve(JSON.parse(xhr.responseText))
+            body = JSON.parse(xhr.responseText)
           } catch {
             reject(new Error('Invalid response from server'))
+            return
           }
+
+          // Poll for analysis result
+          if (onProgress) onProgress('analyzing', 55)
+          let attempts = 0
+          const maxAttempts = 150 // 5 min at 2s intervals
+          const poll = async () => {
+            attempts++
+            try {
+              const r = await apiFetch(
+                `${API_BASE_URL}/crm/import-wizard/analyze-status/${body.session_id}`,
+                { headers: _authHeaders() },
+              )
+              const data = await r.json()
+
+              if (data.status === 'done') {
+                if (onProgress) onProgress('analyzing', 100)
+                resolve(data.result as ImportAnalysisResponse)
+              } else if (data.status === 'failed') {
+                reject(new Error(data.error || 'Analysis failed'))
+              } else if (attempts >= maxAttempts) {
+                reject(new Error('Analysis timed out'))
+              } else {
+                // Still analyzing — update progress bar and poll again
+                if (onProgress) {
+                  const pct = Math.min(55 + Math.round((attempts / maxAttempts) * 40), 95)
+                  onProgress('analyzing', pct)
+                }
+                setTimeout(poll, 2000)
+              }
+            } catch (e: any) {
+              reject(new Error(e.message || 'Analysis failed'))
+            }
+          }
+          setTimeout(poll, 2000)
         } else {
           try {
             const err = JSON.parse(xhr.responseText)
-            reject(new Error(err.detail || `Analysis failed (${xhr.status})`))
+            reject(new Error(err.detail || `Upload failed (${xhr.status})`))
           } catch {
-            reject(new Error(`Analysis failed (${xhr.status})`))
+            reject(new Error(`Upload failed (${xhr.status})`))
           }
         }
       }
@@ -3030,7 +3069,7 @@ export const importWizardApi = {
       xhr.ontimeout = () => reject(new Error('Upload timed out'))
 
       xhr.open('POST', `${API_BASE_URL}/crm/import-wizard/analyze`)
-      xhr.timeout = 600000 // 10 minutes
+      xhr.timeout = 120000 // 2 min for the upload phase only; polling is separate
       xhr.setRequestHeader('Authorization', token ? `Bearer ${token}` : '')
       xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest')
       xhr.send(formData)

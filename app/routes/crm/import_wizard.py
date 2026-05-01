@@ -21,7 +21,7 @@ import zipfile
 from datetime import datetime
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Path, Query, Request, UploadFile
 from loguru import logger
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -54,9 +54,11 @@ _S3_IMPORT_PREFIX = "crm-imports"
 # Redis key prefixes and TTLs
 _SESSION_PREFIX = "import_session:"
 _PROGRESS_PREFIX = "import_progress:"
+_ANALYZE_PREFIX = "import_analyze:"   # async analyze job status
 _SESSION_TTL = 3600        # 1 hour for session metadata
 _PROGRESS_TTL = 7200       # 2 hours for progress data
 _RESULT_TTL = 7200         # 2 hours for completed results
+_ANALYZE_TTL = 3600        # 1 hour for analyze results
 
 # Chunk size for streaming file writes (10MB)
 _UPLOAD_CHUNK_SIZE = 10 * 1024 * 1024
@@ -170,6 +172,12 @@ class ImportExecuteResponse(BaseModel):
     results: List[ObjectImportResult]
     total_created: int = 0
     total_errors: int = 0
+
+
+class AnalyzeStartResponse(BaseModel):
+    """Returned immediately by POST /import-wizard/analyze while analysis runs in background."""
+    session_id: str
+    status: str = "analyzing"
 
 
 class ImportJobStartResponse(BaseModel):
@@ -372,64 +380,74 @@ def _get_progress(job_id: str) -> Optional[dict]:
         return None
 
 
+def _store_analyze_status(session_id: str, data: dict):
+    """Store async analyze job status in Redis."""
+    r = get_redis_client()
+    if not r:
+        return
+    try:
+        r.setex(f"{_ANALYZE_PREFIX}{session_id}", _ANALYZE_TTL, json.dumps(data))
+    except Exception as e:
+        logger.warning(f"Failed to store analyze status: {e}")
+
+
+def _get_analyze_status(session_id: str) -> Optional[dict]:
+    """Retrieve async analyze job status from Redis."""
+    r = get_redis_client()
+    if not r:
+        return None
+    try:
+        raw = r.get(f"{_ANALYZE_PREFIX}{session_id}")
+        return json.loads(raw) if raw else None
+    except Exception:
+        return None
+
+
 # In-memory fallback for dev when Redis is unavailable
 _in_memory_sessions: Dict[str, dict] = {}
 
 
 # =============================================================================
-# ENDPOINTS
+# ANALYZE BACKGROUND WORKER
 # =============================================================================
 
-@router.post("/import-wizard/analyze", response_model=ImportAnalysisResponse)
-async def analyze_import(
-    request: Request,
-    file: UploadFile = File(...),
-    app_db: Session = Depends(get_db),
-    db: Session = Depends(get_db),
-    user: Optional[User] = Depends(get_user_or_api_key),
+def _run_analyze_background(
+    session_id: str,
+    file_path: str,
+    filename: str,
+    org_id: str,
+    user_id: Optional[str],
 ):
-    """Upload a ZIP or CSV file and analyze it for import.
+    """Heavy analysis work — runs in a thread pool after the HTTP response is sent.
 
-    Streams the file to disk (not RAM), then extracts only sample rows for
-    field mapping. Supports Salesforce Weekly Exports up to 500MB.
+    Reads the ZIP/CSV, counts rows, generates mappings, uploads to S3, and
+    stores the completed ImportAnalysisResponse (as JSON) under the analyze
+    status Redis key so the polling endpoint can return it.
     """
-    org_id = get_org_id_for_user(user, app_db)
-    if not org_id:
-        org_id = _ensure_org_for_user(user, app_db)
+    from app.db.session import SessionLocal
+    from app.services.crm_import_mapper import FILENAME_TO_OBJECT, SKIPPABLE_OBJECTS
 
-    session_id = str(uuid.uuid4())
-    filename = file.filename or "upload"
-    is_zip = filename.lower().endswith(".zip")
+    try:
+        is_zip = filename.lower().endswith(".zip")
 
-    # Stream file to disk — never hold 270MB+ in RAM
-    file_path = _save_upload_to_disk(file, session_id)
-    file_size = os.path.getsize(file_path)
-    logger.info(f"Import upload saved: {file_path} ({file_size / 1024 / 1024:.1f} MB)")
+        # Detect by magic bytes if extension is ambiguous
+        if not is_zip:
+            with open(file_path, "rb") as f:
+                is_zip = f.read(4) == b"PK\x03\x04"
 
-    # Detect if it's a ZIP by magic bytes if extension is ambiguous
-    if not is_zip:
-        with open(file_path, "rb") as f:
-            magic = f.read(4)
-        is_zip = magic == b"PK\x03\x04"
+        csv_files_info: Dict[str, dict] = {}
+        skipped_objects: List[str] = []
+        source_crm_columns: List[str] = []
 
-    # Extract and analyze CSVs
-    csv_files_info: Dict[str, dict] = {}  # filename → {sample_rows, row_count, columns}
-    skipped_objects: List[str] = []
-    source_crm_columns: List[str] = []
-
-    if is_zip:
-        try:
-            from app.services.crm_import_mapper import FILENAME_TO_OBJECT, SKIPPABLE_OBJECTS
+        if is_zip:
             with zipfile.ZipFile(file_path) as zf:
                 all_entries = zf.namelist()
-                logger.info(f"ZIP contains {len(all_entries)} entries: {all_entries[:20]}")
                 all_csv_names = [
                     os.path.basename(n) for n in all_entries
                     if n.lower().endswith(".csv") and not n.endswith("/") and os.path.basename(n)
                 ]
-                logger.info(f"CSV basenames found: {all_csv_names[:20]}")
+                logger.info(f"[analyze bg] ZIP has {len(all_entries)} entries, {len(all_csv_names)} CSVs")
 
-                # Detect source CRM from first CSV's headers
                 for name in zf.namelist():
                     if name.lower().endswith(".csv") and not name.endswith("/"):
                         try:
@@ -440,7 +458,6 @@ async def analyze_import(
                         except Exception:
                             continue
 
-                # Extract ONLY importable CSVs — sample rows + streaming row count
                 for name in zf.namelist():
                     if name.endswith("/") or not name.lower().endswith(".csv"):
                         continue
@@ -448,10 +465,7 @@ async def analyze_import(
                     if not basename:
                         continue
                     stem = os.path.splitext(basename)[0].lower().strip()
-                    logger.debug(f"ZIP entry: name={name!r}, basename={basename!r}, stem={stem!r}")
-
                     if stem in FILENAME_TO_OBJECT:
-                        # Read only first ~200KB for sample parsing (100 rows)
                         csv_head = zf.read(name)[:200 * 1024]
                         sample_rows = _parse_csv_sample(csv_head, max_rows=100)
                         if sample_rows:
@@ -465,141 +479,210 @@ async def analyze_import(
                     elif stem in SKIPPABLE_OBJECTS:
                         skipped_objects.append(basename)
 
-        except zipfile.BadZipFile:
-            _cleanup_session_files(session_id)
-            raise HTTPException(status_code=400, detail="Invalid ZIP file")
+            if not csv_files_info:
+                _store_analyze_status(session_id, {
+                    "status": "failed",
+                    "error": (
+                        f"No importable objects found in ZIP ({len(all_csv_names)} CSVs total). "
+                        f"Expected Lead.csv, Contact.csv, Account.csv, or Opportunity.csv."
+                    ),
+                })
+                _cleanup_session_files(session_id)
+                return
 
-        if not csv_files_info:
+        elif filename.lower().endswith(".csv"):
+            sample_rows = _parse_csv_sample(file_path, max_rows=100)
+            if sample_rows:
+                row_count = _count_rows_streaming(file_path)
+                csv_files_info[filename] = {
+                    "sample_rows": sample_rows,
+                    "row_count": row_count,
+                    "columns": list(sample_rows[0].keys()),
+                    "zip_entry_name": None,
+                }
+        else:
+            _store_analyze_status(session_id, {
+                "status": "failed",
+                "error": "Unsupported file format. Upload a ZIP or CSV file.",
+            })
             _cleanup_session_files(session_id)
-            raise HTTPException(
-                status_code=400,
-                detail=f"No importable objects found in ZIP ({len(all_csv_names)} CSVs total). "
-                       f"Expected Lead.csv, Contact.csv, Account.csv, or Opportunity.csv.",
+            return
+
+        all_columns = list(source_crm_columns) or (
+            list(next(iter(csv_files_info.values()))["columns"]) if csv_files_info else []
+        )
+        source_crm = detect_source_crm(filename, all_columns)
+
+        warnings = []
+        if skipped_objects:
+            warnings.append(
+                f"{len(skipped_objects)} object type(s) skipped (e.g. {', '.join(skipped_objects[:3])})"
             )
-    elif filename.lower().endswith(".csv"):
-        sample_rows = _parse_csv_sample(file_path, max_rows=100)
-        if sample_rows:
-            row_count = _count_rows_streaming(file_path)
-            csv_files_info[filename] = {
-                "sample_rows": sample_rows,
-                "row_count": row_count,
-                "columns": list(sample_rows[0].keys()),
-                "zip_entry_name": None,
-            }
-    else:
-        _cleanup_session_files(session_id)
-        raise HTTPException(status_code=400, detail="Unsupported file format. Upload a ZIP or CSV file.")
 
-    # Detect source CRM
-    all_columns = list(source_crm_columns)
-    if not all_columns and csv_files_info:
-        first_info = next(iter(csv_files_info.values()))
-        all_columns = first_info["columns"]
-    source_crm = detect_source_crm(filename, all_columns)
+        zip_entries = {}
+        detected_objects = []
 
-    # Analyze each CSV
-    detected_objects = []
-    warnings = []
+        db = SessionLocal()
+        try:
+            for fname, info in csv_files_info.items():
+                obj_type, warning = detect_object_type(fname)
+                if warning:
+                    warnings.append(warning)
+                if not obj_type:
+                    continue
 
-    if skipped_objects:
-        warnings.append(
-            f"{len(skipped_objects)} object type(s) skipped (e.g. {', '.join(skipped_objects[:3])})"
+                zip_entries[fname] = info.get("zip_entry_name")
+                mappings = generate_field_mappings(obj_type, info["columns"], info["sample_rows"], source_crm)
+
+                try:
+                    custom_defs = (
+                        db.query(CRMCustomFieldDefinition)
+                        .filter(
+                            CRMCustomFieldDefinition.organization_id == org_id,
+                            CRMCustomFieldDefinition.object_type == obj_type,
+                            CRMCustomFieldDefinition.is_active == True,
+                        )
+                        .all()
+                    )
+                    custom_def_dicts = [
+                        {"field_name": d.field_name, "field_label": d.field_label, "field_type": d.field_type}
+                        for d in custom_defs
+                    ]
+                except Exception:
+                    custom_def_dicts = []
+
+                targets = get_available_targets(obj_type, custom_def_dicts)
+                detected_objects.append({
+                    "filename": fname,
+                    "object_type": obj_type,
+                    "row_count": info["row_count"],
+                    "columns": info["columns"],
+                    "mappings": mappings,
+                    "available_targets": targets,
+                })
+        finally:
+            db.close()
+
+        if not detected_objects:
+            _store_analyze_status(session_id, {"status": "failed", "error": "No importable objects found."})
+            _cleanup_session_files(session_id)
+            return
+
+        # Upload to S3 so Celery workers can access the file
+        s3_key = None
+        try:
+            s3_key = _upload_to_s3(file_path, session_id)
+        except Exception as e:
+            logger.error(f"[analyze bg] S3 upload failed for session {session_id}: {e}")
+            _store_analyze_status(session_id, {"status": "failed", "error": "Failed to store import file. Please try again."})
+            _cleanup_session_files(session_id)
+            return
+        finally:
+            _cleanup_session_files(session_id)
+
+        # Persist session metadata for the execute phase
+        session_data = {
+            "org_id": org_id,
+            "user_id": user_id,
+            "s3_key": s3_key,
+            "is_zip": is_zip,
+            "original_filename": filename,
+            "source_crm": source_crm,
+            "zip_entries": zip_entries,
+            "row_counts": {fname: info["row_count"] for fname, info in csv_files_info.items()},
+            "created_at": datetime.utcnow().isoformat(),
+        }
+        stored = _store_session_metadata(session_id, session_data)
+        if not stored:
+            _in_memory_sessions[session_id] = session_data
+
+        logger.info(
+            f"[analyze bg] session={session_id}, source={source_crm}, "
+            f"objects={[o['object_type'] for o in detected_objects]}, "
+            f"total_rows={sum(info['row_count'] for info in csv_files_info.values()):,}"
         )
 
-    # Track zip entry names for execution phase
-    zip_entries = {}
+        # Store completed result for polling
+        _store_analyze_status(session_id, {
+            "status": "done",
+            "result": {
+                "session_id": session_id,
+                "source_crm": source_crm,
+                "detected_objects": detected_objects,
+                "warnings": warnings,
+            },
+        })
 
-    for fname, info in csv_files_info.items():
-        obj_type, warning = detect_object_type(fname)
-        if warning:
-            warnings.append(warning)
-        if not obj_type:
-            continue
-
-        columns = info["columns"]
-        sample_rows = info["sample_rows"]
-        zip_entries[fname] = info.get("zip_entry_name")
-
-        # Generate field mapping suggestions
-        mappings = generate_field_mappings(obj_type, columns, sample_rows, source_crm)
-
-        # Get available target fields (native + custom)
-        try:
-            custom_defs = (
-                db.query(CRMCustomFieldDefinition)
-                .filter(
-                    CRMCustomFieldDefinition.organization_id == org_id,
-                    CRMCustomFieldDefinition.object_type == obj_type,
-                    CRMCustomFieldDefinition.is_active == True,
-                )
-                .all()
-            )
-            custom_def_dicts = [
-                {"field_name": d.field_name, "field_label": d.field_label, "field_type": d.field_type}
-                for d in custom_defs
-            ]
-        except Exception:
-            custom_def_dicts = []
-
-        targets = get_available_targets(obj_type, custom_def_dicts)
-
-        detected_objects.append(DetectedObjectResponse(
-            filename=fname,
-            object_type=obj_type,
-            row_count=info["row_count"],
-            columns=columns,
-            mappings=[FieldMappingResponse(**m) for m in mappings],
-            available_targets=[TargetFieldInfo(**t) for t in targets],
-        ))
-
-    if not detected_objects:
-        _cleanup_session_files(session_id)
-        raise HTTPException(status_code=400, detail="No importable objects found.")
-
-    # Upload file to S3 so Celery workers (different ECS tasks) can access it.
-    # Local /tmp file is only safe within the same container/request.
-    s3_key = None
-    try:
-        s3_key = _upload_to_s3(file_path, session_id)
     except Exception as e:
-        logger.error(f"S3 upload failed for import session {session_id}: {e}")
+        logger.exception(f"[analyze bg] Unexpected error for session {session_id}: {e}")
         _cleanup_session_files(session_id)
-        raise HTTPException(status_code=500, detail="Failed to store import file. Please try again.")
-    finally:
-        # Always delete local temp — Celery will download from S3
-        _cleanup_session_files(session_id)
+        _store_analyze_status(session_id, {"status": "failed", "error": str(e)})
 
-    # Store S3 key (not local file path) in Redis session
-    session_data = {
-        "org_id": org_id,
-        "user_id": user.id if user else None,
-        "s3_key": s3_key,
-        "is_zip": is_zip,
-        "original_filename": filename,
-        "source_crm": source_crm,
-        "zip_entries": zip_entries,
-        "row_counts": {fname: info["row_count"] for fname, info in csv_files_info.items()},
-        "created_at": datetime.utcnow().isoformat(),
-    }
 
-    stored = _store_session_metadata(session_id, session_data)
-    if not stored:
-        logger.warning("Redis unavailable — import session stored in memory only")
-        _in_memory_sessions[session_id] = session_data
+# =============================================================================
+# ENDPOINTS
+# =============================================================================
 
-    logger.info(
-        f"Import analysis: session={session_id}, source={source_crm}, "
-        f"objects={[o.object_type for o in detected_objects]}, "
-        f"total_rows={sum(info['row_count'] for info in csv_files_info.values()):,}, "
-        f"org={org_id}"
-    )
+@router.post("/import-wizard/analyze", response_model=AnalyzeStartResponse)
+async def analyze_import(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    app_db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Upload a ZIP or CSV file and start async analysis.
 
-    return ImportAnalysisResponse(
+    Returns immediately with session_id + status="analyzing".
+    Poll GET /import-wizard/analyze-status/{session_id} for results.
+    Supports Salesforce Weekly Exports up to 500MB.
+    """
+    org_id = get_org_id_for_user(user, app_db)
+    if not org_id:
+        org_id = _ensure_org_for_user(user, app_db)
+
+    session_id = str(uuid.uuid4())
+    filename = file.filename or "upload"
+
+    # Save file to disk within this request — file object is only valid here
+    file_path = _save_upload_to_disk(file, session_id)
+    file_size = os.path.getsize(file_path)
+    logger.info(f"Import upload saved: {file_path} ({file_size / 1024 / 1024:.1f} MB), session={session_id}")
+
+    # Mark as "analyzing" immediately so the status endpoint returns something
+    _store_analyze_status(session_id, {"status": "analyzing"})
+
+    # Schedule the heavy work (row counting, S3 upload, mapping generation) AFTER
+    # the response is sent. FastAPI runs plain `def` background tasks in a thread pool,
+    # so this won't block the event loop or the ALB health checks.
+    background_tasks.add_task(
+        _run_analyze_background,
         session_id=session_id,
-        source_crm=source_crm,
-        detected_objects=detected_objects,
-        warnings=warnings,
+        file_path=file_path,
+        filename=filename,
+        org_id=org_id,
+        user_id=user.id if user else None,
     )
+
+    return AnalyzeStartResponse(session_id=session_id, status="analyzing")
+
+
+@router.get("/import-wizard/analyze-status/{session_id}")
+async def analyze_status(
+    session_id: str = Path(...),
+    user: Optional[User] = Depends(get_user_or_api_key),
+):
+    """Poll for async analyze job status.
+
+    Returns:
+      {"status": "analyzing"}                            — still running
+      {"status": "done", "result": ImportAnalysisResponse}  — finished
+      {"status": "failed", "error": "..."}              — failed
+    """
+    data = _get_analyze_status(session_id)
+    if data is None:
+        raise HTTPException(status_code=404, detail="Analyze session not found or expired.")
+    return data
 
 
 @router.post("/import-wizard/execute", response_model=ImportJobStartResponse)
