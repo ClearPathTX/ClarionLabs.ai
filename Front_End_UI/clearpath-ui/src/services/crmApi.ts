@@ -3069,7 +3069,7 @@ export const importWizardApi = {
       xhr.ontimeout = () => reject(new Error('Upload timed out'))
 
       xhr.open('POST', `${API_BASE_URL}/crm/import-wizard/analyze`)
-      xhr.timeout = 120000 // 2 min for the upload phase only; polling is separate
+      xhr.timeout = 600000 // 10 min — large ZIPs (250MB+) can take several minutes to upload
       xhr.setRequestHeader('Authorization', token ? `Bearer ${token}` : '')
       xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest')
       xhr.send(formData)
