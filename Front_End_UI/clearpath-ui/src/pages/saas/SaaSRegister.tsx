@@ -585,11 +585,11 @@ export const SaaSRegister = () => {
         last_name: lastName,
       } as Parameters<typeof saasApi.register>[0])
 
-      // Billing disabled: skip Step 3 entirely and land the user on the
-      // dashboard. The org is already in trialing status from /register so
-      // the 14-day trial is active. Re-enables when VITE_BILLING_ENABLED=true.
+      // Billing disabled: skip subscription creation, but still show step 2
+      // so the user can connect services. Step 3 (Stripe payment) is skipped
+      // by handleStep2Launch when BILLING_ENABLED is false.
       if (!BILLING_ENABLED) {
-        handlePaymentSuccess()
+        setStep(2)
         return
       }
 
@@ -608,6 +608,12 @@ export const SaaSRegister = () => {
   // ----- Step 2 → Step 3 advance. No backend calls — provisioning + Stripe
   // subscription happened on step 1. This is a stateless transition.
   const handleStep2Launch = () => {
+    // Billing disabled: there's no Stripe step; the trial is already active.
+    // Skip step 3 and land on the dashboard.
+    if (!BILLING_ENABLED) {
+      handlePaymentSuccess()
+      return
+    }
     if (!clientSecret) {
       toast.error('Subscription not ready — returning to step 1.')
       setStep(1)
