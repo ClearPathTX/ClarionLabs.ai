@@ -1398,8 +1398,11 @@ async def activate_google_ads_accounts(
             if cached_meta:
                 existing.customer_name = cached_meta.get("customer_name", existing.customer_name)
                 existing.access_level = cached_meta.get("access_level", existing.access_level)
-            if existing.historical_sync_status in ("awaiting_selection", None):
-                existing.historical_sync_status = None  # CPTS detects NULL → creates chunked backfill
+            # CPTS detects NULL historical_sync_status → creates chunked backfill.
+            # Set unconditionally because CPTS may have pre-created the row during
+            # discovery with the server-side default ('pending'), which doesn't
+            # match the awaiting_selection/None guard and would never trigger backfill.
+            existing.historical_sync_status = None
             activated.append({
                 "customer_id": existing.customer_id,
                 "customer_name": existing.customer_name,
@@ -1627,7 +1630,10 @@ async def activate_ga4_properties(
                 existing.property_name = cached_meta.get("property_name", existing.property_name)
                 existing.account_name = cached_meta.get("account_name", existing.account_name)
                 existing.account_id = cached_meta.get("account_id", existing.account_id)
-            existing.historical_sync_status = None  # CPTS detects NULL → creates chunked backfill
+            # CPTS detects NULL historical_sync_status → creates chunked backfill.
+            # Set unconditionally; the row may have been pre-created by CPTS
+            # during discovery with the server-side default ('pending').
+            existing.historical_sync_status = None
             activated.append({
                 "property_id": existing.property_id,
                 "property_name": existing.property_name,
@@ -3412,6 +3418,7 @@ async def select_meta_ad_account(
                 is_active=True,
                 sync_enabled=True,
                 oauth_connection_id=connection.id,
+                historical_sync_status=None,  # Meta pipeline detects NULL → creates chunked backfill
             )
             db.add(meta_account)
         else:
@@ -3419,6 +3426,7 @@ async def select_meta_ad_account(
             meta_account.oauth_connection_id = connection.id
             meta_account.is_active = True
             meta_account.sync_enabled = True
+            meta_account.historical_sync_status = None  # Trigger Meta pipeline backfill
 
         # Meta pipeline detects accounts with historical_sync_status IS NULL
         # and creates properly chunked backfill jobs with dynamic date detection
