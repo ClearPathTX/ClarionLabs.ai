@@ -388,6 +388,42 @@ export const SaaSRegister = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  /* On step 2 mount, seed connectionStates from the backend so prior
+   * connections stay visible across OAuth bounce-backs. Without this, an
+   * OAuth round-trip wipes React state and previously-connected tiles
+   * revert to idle. The bounce-back parser above runs first; we don't
+   * overwrite anything it already set. */
+  useEffect(() => {
+    if (initialStep !== 2 && !hasOAuthBounceBack) return
+    let cancelled = false
+    ;(async () => {
+      try {
+        const status = await saasApi.getConnectionStatus()
+        if (cancelled) return
+        const services: SourceId[] = ['google_ads', 'ga4', 'meta_ads', 'salesforce', 'ctm']
+        setConnectionStates((prev) => {
+          const next = { ...prev }
+          for (const svc of services) {
+            if (next[svc]) continue // bounce-back parser wins
+            const s = (status as unknown as Record<string, { connected?: boolean }>)[svc]
+            if (s?.connected) {
+              const accounts = status.connections
+                .filter((c) => c.service === svc && c.connected)
+                .reduce((acc, c) => acc + (c.discovered_accounts_count || 0), 0)
+              next[svc] = { status: 'connected', accounts: accounts || undefined }
+            }
+          }
+          return next
+        })
+      } catch (err) {
+        // Non-fatal: tiles render as idle and the user can click to connect.
+        console.warn('[register] failed to load existing connections:', err)
+      }
+    })()
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   /* Discovery polling — mirrors SaaSConnections.startDiscoveryPolling.
    * Polls every 3s until all platforms hit a terminal status. For
    * google_ads + ga4 with status === 'pending_selection', opens the
