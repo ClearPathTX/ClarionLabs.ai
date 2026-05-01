@@ -256,6 +256,17 @@ class Settings(BaseSettings):
     FROM_EMAIL: str = os.getenv("FROM_EMAIL", "noreply@clearpath.com")
     FROM_NAME: str = os.getenv("FROM_NAME", "ClarionLabs.AI")
 
+    # AWS SES bounce/complaint pipeline
+    # SMTP transport stays as-is; these settings drive the SNS-fed feedback loop.
+    AWS_REGION: str = os.getenv("AWS_REGION", "us-east-2")
+    AWS_SES_BOUNCE_TOPIC_ARN: Optional[str] = os.getenv("AWS_SES_BOUNCE_TOPIC_ARN")
+    AWS_SES_CONFIGURATION_SET: Optional[str] = os.getenv("AWS_SES_CONFIGURATION_SET")
+    # Set to "false" only in tests/CI so we can POST synthetic SNS payloads
+    # without forging a real signing certificate.
+    AWS_SES_SIGNATURE_VERIFY_ENABLED: bool = os.getenv(
+        "AWS_SES_SIGNATURE_VERIFY_ENABLED", "true"
+    ).lower() == "true"
+
     # Frontend URL (for password reset and email links)
     FRONTEND_URL: str = os.getenv("FRONTEND_URL", "https://www.clarionlabs.ai")
 

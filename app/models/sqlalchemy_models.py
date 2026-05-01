@@ -6182,3 +6182,44 @@ class CRMPreScreenRecord(Base):
         Index("ix_crm_pre_screen_org_lead", "organization_id", "lead_id"),
         Index("ix_crm_pre_screen_status", "organization_id", "status"),
     )
+
+
+# ---------------------------------------------------------------------------
+# Email delivery feedback (SES → SNS → webhook)
+# ---------------------------------------------------------------------------
+# email_delivery_events: forensic log of every bounce/complaint we receive.
+# email_suppressions:    the gate consulted by EmailService.send_email().
+# Both are global (no organization_id) — SES treats us as one sender account
+# and we do not partition reputation per tenant.
+
+class EmailDeliveryEvent(Base):
+    """Audit log of SES delivery notifications received via SNS."""
+    __tablename__ = "email_delivery_events"
+
+    id = Column(String(36), primary_key=True)
+    sns_message_id = Column(String(128), nullable=False, unique=True, index=True)
+    event_type = Column(String(32), nullable=False)  # Bounce | Complaint | Delivery
+    bounce_type = Column(String(32), nullable=True)  # Permanent | Transient | Undetermined
+    bounce_subtype = Column(String(64), nullable=True)
+    complaint_feedback_type = Column(String(64), nullable=True)
+    recipient_email = Column(String(320), nullable=False, index=True)
+    original_message_id = Column(String(128), nullable=True)
+    payload = Column(JSONB, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class EmailSuppression(Base):
+    """Recipients that should not be sent to.
+
+    Populated by the SES webhook on permanent bounces and any complaint.
+    Consulted by EmailService.send_email() before every send.
+    """
+    __tablename__ = "email_suppressions"
+
+    id = Column(String(36), primary_key=True)
+    email = Column(String(320), nullable=False, unique=True, index=True)
+    reason = Column(String(32), nullable=False)  # hard_bounce | complaint | manual
+    # Soft pointer to the originating event row — no FK, so we can purge old
+    # events without breaking the suppression record.
+    source_event_id = Column(String(36), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
