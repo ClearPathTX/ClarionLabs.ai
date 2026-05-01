@@ -21,7 +21,6 @@ from sqlalchemy.orm import Session, joinedload
 
 from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, get_contact_or_403
 from app.db.session import get_db
-from app.db.crm_session import get_crm_db
 from app.models.crm_models import CRMLead, CRMContact, CRMNote
 from app.models.sqlalchemy_models import User, OrganizationMember
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE, ACTION_VIEW
@@ -86,7 +85,7 @@ async def get_lead_notes(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Get notes for a lead, ordered newest first. Includes threaded replies."""
@@ -170,7 +169,7 @@ async def create_lead_note(
     lead_id: int = Path(..., description="Lead ID"),
     note_data: NoteCreate = ...,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Add a note to a lead."""
@@ -264,7 +263,7 @@ async def update_lead_note(
     note_id: str = Path(...),
     note_data: NoteUpdate = ...,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Edit a note. Users can only edit their own notes (unless admin)."""
@@ -317,7 +316,7 @@ async def delete_lead_note(
     lead_id: int = Path(...),
     note_id: str = Path(...),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Delete a note. Users can only delete their own notes (unless admin)."""
@@ -377,7 +376,7 @@ async def get_contact_notes(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Get notes for a nurture contact."""
@@ -431,7 +430,7 @@ async def create_contact_note(
     contact_id: str = Path(...),
     note_data: NoteCreate = ...,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Add a note to a nurture contact."""
@@ -496,7 +495,7 @@ class TeamMemberResponse(BaseModel):
 async def get_team_members(
     request: Request,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Get organization team members for lead assignment dropdown."""

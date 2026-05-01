@@ -178,23 +178,7 @@ class LeadDetail(BaseModel):
     subscriber_dob: Optional[str] = None
     subscriber_employer: Optional[str] = None
 
-    # VOB Per Facility
-    live_vob_maple_moon: Optional[bool] = False
-    live_vob_momentous: Optional[bool] = False
-    live_vob_quest2recovery: Optional[bool] = False
-    live_vob_spark_to_recovery: Optional[bool] = False
-    live_vob_simonds: Optional[bool] = False
-    live_vob_quest_bh: Optional[bool] = False
-    live_vob_forward_recovery: Optional[bool] = False
-    live_vob_new_beginnings: Optional[bool] = False
-    live_vob_bright_mission: Optional[bool] = False
-    live_vob_golden_road: Optional[bool] = False
-    live_vob_nectar: Optional[bool] = False
-    live_vob_pathways: Optional[bool] = False
-    live_vob_wellness_haven: Optional[bool] = False
-    live_vob_flagler: Optional[bool] = False
-    live_vob_prism: Optional[bool] = False
-    # Multi-org facility VOB flags (JSONB — replaces hardcoded live_vob_* booleans)
+    # VOB flags — JSONB keyed by facility slug
     facility_vob_flags: Optional[Dict[str, bool]] = None
     assessment_status: Optional[str] = None
 
@@ -247,25 +231,7 @@ class LeadDetail(BaseModel):
     current_medications: Optional[str] = None
     current_legal_issues: Optional[str] = None
 
-    # Admit Alert Per Facility
-    admit_alert_maple_moon: Optional[bool] = False
-    admit_alert_momentous: Optional[bool] = False
-    admit_alert_quest2recovery: Optional[bool] = False
-    admit_alert_spark_to_recovery: Optional[bool] = False
-    admit_alert_simonds: Optional[bool] = False
-    admit_alert_quest_bh: Optional[bool] = False
-    admit_alert_forward_recovery: Optional[bool] = False
-    admit_alert_new_beginnings: Optional[bool] = False
-    admit_alert_nectar: Optional[bool] = False
-    admit_alert_pathways: Optional[bool] = False
-    admit_alert_wellness_haven: Optional[bool] = False
-    admit_alert_flagler: Optional[bool] = False
-    admit_alert_prism: Optional[bool] = False
-    admit_alert_golden_road: Optional[bool] = False
-    admit_alert_west_hollywood: Optional[bool] = False
-    admit_alert_mindfree: Optional[bool] = False
-    admit_alert_bright_mission: Optional[bool] = False
-    # Multi-org facility admit alert flags (JSONB — replaces hardcoded admit_alert_* booleans)
+    # Admit alert flags — JSONB keyed by facility slug
     facility_admit_alerts: Optional[Dict[str, bool]] = None
 
     # Data completeness indicators
@@ -427,23 +393,7 @@ class LeadUpdateRequest(BaseModel):
     subscriber_dob: Optional[str] = None
     subscriber_employer: Optional[str] = None
 
-    # VOB Per Facility
-    live_vob_maple_moon: Optional[bool] = None
-    live_vob_momentous: Optional[bool] = None
-    live_vob_quest2recovery: Optional[bool] = None
-    live_vob_spark_to_recovery: Optional[bool] = None
-    live_vob_simonds: Optional[bool] = None
-    live_vob_quest_bh: Optional[bool] = None
-    live_vob_forward_recovery: Optional[bool] = None
-    live_vob_new_beginnings: Optional[bool] = None
-    live_vob_bright_mission: Optional[bool] = None
-    live_vob_golden_road: Optional[bool] = None
-    live_vob_nectar: Optional[bool] = None
-    live_vob_pathways: Optional[bool] = None
-    live_vob_wellness_haven: Optional[bool] = None
-    live_vob_flagler: Optional[bool] = None
-    live_vob_prism: Optional[bool] = None
-    # Multi-org facility VOB flags (JSONB)
+    # VOB flags — JSONB keyed by facility slug
     facility_vob_flags: Optional[Dict[str, bool]] = None
     assessment_status: Optional[str] = None
 
@@ -496,25 +446,7 @@ class LeadUpdateRequest(BaseModel):
     current_medications: Optional[str] = None
     current_legal_issues: Optional[str] = None
 
-    # Admit Alert Per Facility
-    admit_alert_maple_moon: Optional[bool] = None
-    admit_alert_momentous: Optional[bool] = None
-    admit_alert_quest2recovery: Optional[bool] = None
-    admit_alert_spark_to_recovery: Optional[bool] = None
-    admit_alert_simonds: Optional[bool] = None
-    admit_alert_quest_bh: Optional[bool] = None
-    admit_alert_forward_recovery: Optional[bool] = None
-    admit_alert_new_beginnings: Optional[bool] = None
-    admit_alert_nectar: Optional[bool] = None
-    admit_alert_pathways: Optional[bool] = None
-    admit_alert_wellness_haven: Optional[bool] = None
-    admit_alert_flagler: Optional[bool] = None
-    admit_alert_prism: Optional[bool] = None
-    admit_alert_golden_road: Optional[bool] = None
-    admit_alert_west_hollywood: Optional[bool] = None
-    admit_alert_mindfree: Optional[bool] = None
-    admit_alert_bright_mission: Optional[bool] = None
-    # Multi-org facility admit alert flags (JSONB)
+    # Admit alert flags — JSONB keyed by facility slug
     facility_admit_alerts: Optional[Dict[str, bool]] = None
 
     # HFA / Finance

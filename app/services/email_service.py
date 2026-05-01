@@ -1,4 +1,10 @@
-"""Email service for sending notifications"""
+"""Email service for sending notifications.
+
+All transactional + notification emails are wrapped in a shared Clarion
+shell so the brand mark, palette, typography, and footer stay consistent
+across the surface. Helpers below are deliberately table-based to maximize
+client compatibility (Outlook 365/desktop, Gmail mobile, Apple Mail).
+"""
 import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
@@ -6,10 +12,48 @@ from typing import List, Optional
 from loguru import logger
 
 from app.core.config import settings
+from app.services.email_suppression import is_suppressed
 
 
 class EmailService:
-    """Service for sending emails via SMTP"""
+    """Service for sending emails via SMTP."""
+
+    # ---- Brand assets ----
+    # Hosted via the same CloudFront distribution that serves the SPA
+    # (Front_End_UI/clearpath-ui/public/brand/), so the URL is stable across
+    # staging and prod and works in every email client. PNGs only — Outlook
+    # desktop won't render SVG.
+    BRAND_BASE_URL = "https://www.clarionlabs.ai/brand"
+    BRAND_MARK_URL = f"{BRAND_BASE_URL}/apple-touch-icon.png"
+
+    # ---- Clarion design tokens (light mode) ----
+    # Email always renders in light mode — most clients ignore prefers-color-scheme
+    # and the dark-mode variant looks broken when only half the styles flip.
+    CLARION_TEAL       = "#00c3b4"
+    CLARION_TEAL_INK   = "#00302c"
+    CLARION_TEAL_SOFT  = "#e6faf8"
+    CLARION_TEAL_LINE  = "#9be3da"
+
+    CLARION_INK        = "#0c1a2a"
+    CLARION_INK_SOFT   = "#3d4a5c"
+    CLARION_INK_MUTE   = "#7a8694"
+
+    CLARION_CANVAS     = "#e8f1f6"
+    CLARION_SURFACE    = "#ffffff"
+    CLARION_SURFACE_2  = "#f4f8fb"
+    CLARION_HAIRLINE   = "#dde7ef"
+
+    CLARION_OK         = "#0e8c52"
+    CLARION_OK_SOFT    = "#e1f4ea"
+    CLARION_WARN       = "#b86a00"
+    CLARION_WARN_SOFT  = "#fbf1de"
+    CLARION_CRIT       = "#d61f1f"
+    CLARION_CRIT_SOFT  = "#fbe5e5"
+
+    FONT_STACK = (
+        "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', "
+        "system-ui, Roboto, 'Helvetica Neue', Arial, sans-serif"
+    )
 
     def __init__(self):
         self.smtp_host = settings.SMTP_HOST
@@ -18,42 +62,41 @@ class EmailService:
         self.smtp_password = settings.SMTP_PASSWORD
         self.from_email = settings.FROM_EMAIL
         self.from_name = settings.FROM_NAME
+        self.ses_configuration_set = settings.AWS_SES_CONFIGURATION_SET
+
+    # =========================================================================
+    # SMTP transport
+    # =========================================================================
 
     def send_email(
         self,
         to_email: str,
         subject: str,
         body_html: str,
-        body_text: Optional[str] = None
+        body_text: Optional[str] = None,
     ) -> bool:
-        """
-        Send an email to a single recipient
+        """Send an email to a single recipient. Returns True on success."""
+        # Skip recipients SES has previously told us bounced or complained.
+        # Continuing to send to them degrades sender reputation and risks
+        # SES throttling/sandbox suspension.
+        if is_suppressed(to_email):
+            logger.warning(f"Skipping send to {to_email}: address is on the suppression list")
+            return False
 
-        Args:
-            to_email: Recipient email address
-            subject: Email subject
-            body_html: HTML body content
-            body_text: Plain text body content (optional fallback)
-
-        Returns:
-            bool: True if email sent successfully, False otherwise
-        """
         try:
             msg = MIMEMultipart('alternative')
             msg['Subject'] = subject
             msg['From'] = f"{self.from_name} <{self.from_email}>"
             msg['To'] = to_email
+            # Tag outbound mail with the SES Configuration Set so bounce/complaint
+            # events flow to our SNS topic. No-op if the env var isn't set.
+            if self.ses_configuration_set:
+                msg['X-SES-CONFIGURATION-SET'] = self.ses_configuration_set
 
-            # Add plain text part if provided
             if body_text:
-                part1 = MIMEText(body_text, 'plain')
-                msg.attach(part1)
+                msg.attach(MIMEText(body_text, 'plain'))
+            msg.attach(MIMEText(body_html, 'html'))
 
-            # Add HTML part
-            part2 = MIMEText(body_html, 'html')
-            msg.attach(part2)
-
-            # Send email
             with smtplib.SMTP(self.smtp_host, self.smtp_port) as server:
                 server.starttls()
                 server.login(self.smtp_user, self.smtp_password)
@@ -61,7 +104,6 @@ class EmailService:
 
             logger.info(f"Email sent successfully to {to_email}: {subject}")
             return True
-
         except Exception as e:
             logger.error(f"Failed to send email to {to_email}: {str(e)}")
             return False
@@ -71,30 +113,195 @@ class EmailService:
         to_emails: List[str],
         subject: str,
         body_html: str,
-        body_text: Optional[str] = None
+        body_text: Optional[str] = None,
     ) -> dict:
-        """
-        Send email to multiple recipients
-
-        Args:
-            to_emails: List of recipient email addresses
-            subject: Email subject
-            body_html: HTML body content
-            body_text: Plain text body content (optional fallback)
-
-        Returns:
-            dict: {"success": int, "failed": int, "failed_emails": List[str]}
-        """
+        """Iterate send_email per recipient. Returns success/failure counts."""
         results = {"success": 0, "failed": 0, "failed_emails": []}
-
         for email in to_emails:
             if self.send_email(email, subject, body_html, body_text):
                 results["success"] += 1
             else:
                 results["failed"] += 1
                 results["failed_emails"].append(email)
-
         return results
+
+    def send_bulk_email_branded(
+        self,
+        to_emails: List[str],
+        subject: str,
+        body_text: str,
+        preheader: Optional[str] = None,
+    ) -> dict:
+        """Send a branded CRM email blast using the Clarion email chrome.
+
+        Converts plain-text body to HTML, wraps it in the standard Clarion
+        branded shell (logo, footer, palette), then dispatches via send_bulk_email.
+        """
+        # Convert newlines to <br> for basic paragraph formatting
+        body_html_inner = (
+            f'<div style="font-family:{self.FONT_STACK}; font-size:15px; '
+            f'line-height:1.7; color:{self.CLARION_INK_SOFT};">'
+            + body_text.replace("\n\n", f'</div><div style="font-family:{self.FONT_STACK}; font-size:15px; line-height:1.7; color:{self.CLARION_INK_SOFT}; margin-top:14px;">')
+            .replace("\n", "<br>")
+            + "</div>"
+        )
+        unsubscribe_footer = (
+            f'<p style="margin:24px 0 0 0; font-family:{self.FONT_STACK}; '
+            f'font-size:11px; color:{self.CLARION_INK_MUTE}; text-align:center;">'
+            "You received this email from ClarionLabs. Reply with <em>unsubscribe</em> "
+            "in the subject line to opt out of future emails."
+            "</p>"
+        )
+        body_html = self._email_chrome(
+            preheader=preheader or subject,
+            body_html=body_html_inner + unsubscribe_footer,
+        )
+        return self.send_bulk_email(to_emails, subject, body_html, body_text)
+
+    # =========================================================================
+    # Branded chrome + reusable building blocks
+    # =========================================================================
+
+    @property
+    def _frontend_url(self) -> str:
+        from app.core.config import settings
+        return settings.FRONTEND_URL
+
+    def _email_chrome(self, preheader: str, body_html: str) -> str:
+        """Wrap body content in the standard Clarion email shell.
+
+        preheader: short summary shown next to the subject in the inbox preview;
+                   hidden in the body so it doesn't visibly duplicate the H1.
+        body_html: rendered content for the white surface card.
+        """
+        return f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ClarionLabs.AI</title>
+</head>
+<body style="margin:0; padding:0; background:{self.CLARION_CANVAS}; font-family:{self.FONT_STACK}; color:{self.CLARION_INK}; -webkit-font-smoothing:antialiased;">
+  <!-- Inbox-preview line. Hidden in body. -->
+  <div style="display:none; max-height:0; overflow:hidden; mso-hide:all;">
+    {preheader}
+  </div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:{self.CLARION_CANVAS}; padding:32px 16px;">
+    <tr><td align="center">
+      <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="max-width:600px; background:{self.CLARION_SURFACE}; border:1px solid {self.CLARION_HAIRLINE}; border-radius:16px; overflow:hidden;">
+        <!-- Header -->
+        <tr><td style="padding:22px 32px; border-bottom:1px solid {self.CLARION_HAIRLINE}; background:{self.CLARION_SURFACE};">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+            <tr>
+              <td width="40" valign="middle" style="width:40px;">
+                <img src="{self.BRAND_MARK_URL}" alt="" width="40" height="40" style="display:block; border:0; outline:none; text-decoration:none; border-radius:8px;" />
+              </td>
+              <td valign="middle" style="padding-left:14px;">
+                <span style="font-family:{self.FONT_STACK}; font-size:18px; font-weight:700; letter-spacing:-0.01em; color:{self.CLARION_INK};">ClarionLabs<span style="color:{self.CLARION_TEAL};">.AI</span></span>
+              </td>
+            </tr>
+          </table>
+        </td></tr>
+        <!-- Body -->
+        <tr><td style="padding:32px;">
+          {body_html}
+        </td></tr>
+        <!-- Footer -->
+        <tr><td style="padding:20px 32px; background:{self.CLARION_SURFACE_2}; border-top:1px solid {self.CLARION_HAIRLINE};">
+          <p style="margin:0 0 8px 0; font-family:{self.FONT_STACK}; font-size:13px; font-weight:500; color:{self.CLARION_INK_SOFT}; line-height:1.5;">
+            &mdash; The Clarion team
+          </p>
+          <p style="margin:0; font-family:{self.FONT_STACK}; font-size:11px; color:{self.CLARION_INK_MUTE}; line-height:1.6;">
+            ClarionLabs.AI &middot; AI-powered marketing analytics for behavioral health<br/>
+            Need help? <a href="mailto:support@clarionlabs.ai" style="color:{self.CLARION_TEAL}; text-decoration:none;">support@clarionlabs.ai</a>
+          </p>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>"""
+
+    def _clarion_button(self, label: str, url: str, tone: str = "primary") -> str:
+        """Render a centered CTA pill. tone: primary|crit|warn|ghost."""
+        if tone == "crit":
+            bg, ink, border = self.CLARION_CRIT, "#ffffff", self.CLARION_CRIT
+        elif tone == "warn":
+            bg, ink, border = self.CLARION_WARN, "#ffffff", self.CLARION_WARN
+        elif tone == "ghost":
+            bg, ink, border = self.CLARION_SURFACE, self.CLARION_TEAL, self.CLARION_TEAL_LINE
+        else:  # primary
+            bg, ink, border = self.CLARION_TEAL, "#ffffff", self.CLARION_TEAL
+        return f"""
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin:24px auto;">
+  <tr><td style="border-radius:10px; background:{bg}; border:1px solid {border};">
+    <a href="{url}" style="display:inline-block; padding:14px 28px; font-family:{self.FONT_STACK}; font-size:14px; font-weight:600; letter-spacing:-0.005em; color:{ink}; text-decoration:none; border-radius:10px;">
+      {label}
+    </a>
+  </td></tr>
+</table>"""
+
+    def _alert_box(self, message: str, tone: str = "info") -> str:
+        """Colored callout. tone: info|ok|warn|crit."""
+        if tone == "ok":
+            bg, line, ink = self.CLARION_OK_SOFT, self.CLARION_OK, self.CLARION_INK
+        elif tone == "warn":
+            bg, line, ink = self.CLARION_WARN_SOFT, self.CLARION_WARN, self.CLARION_INK
+        elif tone == "crit":
+            bg, line, ink = self.CLARION_CRIT_SOFT, self.CLARION_CRIT, self.CLARION_INK
+        else:  # info
+            bg, line, ink = self.CLARION_TEAL_SOFT, self.CLARION_TEAL, self.CLARION_INK
+        return f"""
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:18px 0;">
+  <tr><td style="background:{bg}; border-left:3px solid {line}; border-radius:8px; padding:14px 16px; font-family:{self.FONT_STACK}; font-size:14px; line-height:1.55; color:{ink};">
+    {message}
+  </td></tr>
+</table>"""
+
+    def _heading(self, text: str) -> str:
+        return (
+            f'<h1 style="margin:0 0 8px 0; font-family:{self.FONT_STACK}; '
+            f'font-size:22px; font-weight:700; letter-spacing:-0.015em; color:{self.CLARION_INK};">{text}</h1>'
+        )
+
+    def _paragraph(self, text: str) -> str:
+        return (
+            f'<p style="margin:0 0 14px 0; font-family:{self.FONT_STACK}; '
+            f'font-size:15px; line-height:1.6; color:{self.CLARION_INK_SOFT};">{text}</p>'
+        )
+
+    def _eyebrow(self, text: str) -> str:
+        return (
+            f'<p style="margin:0 0 8px 0; font-family:{self.FONT_STACK}; '
+            f'font-size:11px; font-weight:700; letter-spacing:0.18em; '
+            f'text-transform:uppercase; color:{self.CLARION_TEAL};">{text}</p>'
+        )
+
+    def _kpi_card(self, label: str, value: str, delta_html: str = "") -> str:
+        return f"""
+<td style="padding:6px;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:{self.CLARION_SURFACE_2}; border:1px solid {self.CLARION_HAIRLINE}; border-radius:10px;">
+    <tr><td style="padding:14px 16px;">
+      <div style="font-family:{self.FONT_STACK}; font-size:11px; font-weight:600; letter-spacing:0.08em; text-transform:uppercase; color:{self.CLARION_INK_MUTE};">{label}</div>
+      <div style="font-family:{self.FONT_STACK}; font-size:22px; font-weight:700; letter-spacing:-0.01em; color:{self.CLARION_INK}; padding-top:4px;">{value}{delta_html}</div>
+    </td></tr>
+  </table>
+</td>"""
+
+    def _wow_delta(self, pct: Optional[float]) -> str:
+        if pct is None:
+            return ""
+        color = self.CLARION_OK if pct >= 0 else self.CLARION_CRIT
+        arrow = "&uarr;" if pct >= 0 else "&darr;"
+        return (
+            f'<span style="display:inline-block; margin-left:6px; '
+            f'font-family:{self.FONT_STACK}; font-size:11px; font-weight:700; '
+            f'color:{color}; vertical-align:middle;">{arrow} {abs(pct):.1f}%</span>'
+        )
+
+    # =========================================================================
+    # Campaign alert
+    # =========================================================================
 
     def send_campaign_alert_email(
         self,
@@ -103,100 +310,55 @@ class EmailService:
         alert_type: str,
         threshold_value: float,
         current_value: float,
-        comparison: str
+        comparison: str,
     ) -> bool:
-        """
-        Send a campaign alert notification email
-
-        Args:
-            to_email: Recipient email
-            campaign_name: Name of the campaign
-            alert_type: Type of alert (cost, conversions, etc.)
-            threshold_value: The threshold that was exceeded
-            current_value: The current metric value
-            comparison: Comparison operator used
-
-        Returns:
-            bool: True if sent successfully
-        """
-        subject = f"Campaign Alert: {campaign_name} - {alert_type.upper()}"
-
-        body_html = f"""
-        <html>
-            <head>
-                <style>
-                    body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
-                    .container {{ max-width: 600px; margin: 0 auto; padding: 20px; }}
-                    .header {{ background: linear-gradient(135deg, #667eea 0%, #06b6d4 100%);
-                              color: white; padding: 20px; border-radius: 8px 8px 0 0; }}
-                    .content {{ background: #f9fafb; padding: 20px; border-radius: 0 0 8px 8px; }}
-                    .alert-box {{ background: #fee; border-left: 4px solid #ef4444; padding: 15px; margin: 20px 0; }}
-                    .metric {{ font-size: 24px; font-weight: bold; color: #ef4444; }}
-                    .footer {{ margin-top: 20px; padding-top: 20px; border-top: 1px solid #ddd;
-                              font-size: 12px; color: #666; }}
-                </style>
-            </head>
-            <body>
-                <div class="container">
-                    <div class="header">
-                        <h1 style="margin: 0;">Campaign Alert</h1>
-                    </div>
-                    <div class="content">
-                        <p>Hello,</p>
-                        <p>A campaign alert has been triggered for <strong>{campaign_name}</strong>.</p>
-
-                        <div class="alert-box">
-                            <h3 style="margin-top: 0;">Alert Details</h3>
-                            <p><strong>Metric:</strong> {alert_type.replace('_', ' ').title()}</p>
-                            <p><strong>Condition:</strong> {comparison} {threshold_value}</p>
-                            <p><strong>Current Value:</strong> <span class="metric">{current_value}</span></p>
-                        </div>
-
-                        <p>Please review your campaign performance and take appropriate action if needed.</p>
-
-                        <p>
-                            <a href="https://your-app-domain.com/analytics"
-                               style="background: #667eea; color: white; padding: 12px 24px;
-                                      text-decoration: none; border-radius: 6px; display: inline-block;">
-                                View Campaign Performance
-                            </a>
-                        </p>
-
-                        <div class="footer">
-                            <p>You're receiving this email because you have campaign alerts enabled.</p>
-                            <p>Manage your notification preferences in your account settings.</p>
-                        </div>
-                    </div>
-                </div>
-            </body>
-        </html>
-        """
-
-        body_text = f"""
-Campaign Alert: {campaign_name}
-
-A campaign alert has been triggered.
-
-Alert Details:
-- Metric: {alert_type.replace('_', ' ').title()}
-- Condition: {comparison} {threshold_value}
-- Current Value: {current_value}
-
-Please review your campaign performance and take appropriate action if needed.
-
-You're receiving this email because you have campaign alerts enabled.
-Manage your notification preferences in your account settings.
-        """
-
+        subject = f"Campaign Alert: {campaign_name} — {alert_type.upper()}"
+        body = (
+            self._eyebrow("Campaign alert")
+            + self._heading(f"{campaign_name}")
+            + self._paragraph(
+                f"A campaign alert has been triggered for <strong>{campaign_name}</strong>. "
+                "Review performance and take action if needed."
+            )
+            + f"""
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 18px 0;">
+  <tr><td style="background:{self.CLARION_CRIT_SOFT}; border-left:3px solid {self.CLARION_CRIT}; border-radius:8px; padding:16px;">
+    <div style="font-family:{self.FONT_STACK}; font-size:12px; font-weight:600; color:{self.CLARION_INK_MUTE}; text-transform:uppercase; letter-spacing:0.08em;">Alert details</div>
+    <p style="margin:8px 0 4px 0; font-family:{self.FONT_STACK}; font-size:14px; color:{self.CLARION_INK};"><strong>Metric:</strong> {alert_type.replace('_', ' ').title()}</p>
+    <p style="margin:0 0 4px 0; font-family:{self.FONT_STACK}; font-size:14px; color:{self.CLARION_INK};"><strong>Condition:</strong> {comparison} {threshold_value}</p>
+    <p style="margin:0; font-family:{self.FONT_STACK}; font-size:20px; font-weight:700; color:{self.CLARION_CRIT};">Current: {current_value}</p>
+  </td></tr>
+</table>"""
+            + self._clarion_button("View campaign performance", f"{self._frontend_url}/saas/dashboard")
+            + self._paragraph(
+                f'<span style="font-size:12px; color:{self.CLARION_INK_MUTE};">'
+                f"You're receiving this email because you have campaign alerts enabled. "
+                "Manage your notification preferences in your account settings.</span>"
+            )
+        )
+        body_html = self._email_chrome(
+            preheader=f"{alert_type} alert on {campaign_name}",
+            body_html=body,
+        )
+        body_text = (
+            f"Campaign Alert: {campaign_name}\n\n"
+            f"Metric: {alert_type.replace('_', ' ').title()}\n"
+            f"Condition: {comparison} {threshold_value}\n"
+            f"Current: {current_value}\n\n"
+            f"View at {self._frontend_url}/saas/dashboard\n"
+        )
         return self.send_email(to_email, subject, body_html, body_text)
+
+    # =========================================================================
+    # Weekly digest
+    # =========================================================================
 
     def send_weekly_digest_email(
         self,
         to_email: str,
         user_name: str,
-        summary_data: dict
+        summary_data: dict,
     ) -> bool:
-        """Send weekly performance digest email with KPIs, WoW changes, top campaigns, and AI analysis."""
         subject = "Your Weekly Campaign Performance Digest"
 
         total_spend = summary_data.get('total_spend', 0)
@@ -208,781 +370,227 @@ Manage your notification preferences in your account settings.
         top_campaigns = summary_data.get('top_campaigns', [])
         digest_text = summary_data.get('digest_text', '')
 
-        def _wow_badge(pct):
-            if pct is None:
-                return ""
-            color = "#10b981" if pct >= 0 else "#ef4444"
-            arrow = "\u2191" if pct >= 0 else "\u2193"
-            return (f'<span style="font-size: 12px; color: {color}; '
-                    f'font-weight: bold; margin-left: 6px;">'
-                    f'{arrow} {abs(pct):.1f}%</span>')
+        wow_spend = self._wow_delta(summary_data.get('wow_spend'))
+        wow_conv = self._wow_delta(summary_data.get('wow_conversions'))
+        wow_clicks = self._wow_delta(summary_data.get('wow_clicks'))
 
-        wow_spend = _wow_badge(summary_data.get('wow_spend'))
-        wow_conv = _wow_badge(summary_data.get('wow_conversions'))
-        wow_clicks = _wow_badge(summary_data.get('wow_clicks'))
+        # KPI grid (2 rows × 2 cells; each cell uses _kpi_card)
+        kpi_grid = f"""
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px -6px 16px -6px;">
+  <tr>
+    {self._kpi_card("Total spend", f"${total_spend:,.2f}", wow_spend)}
+    {self._kpi_card("Conversions", f"{total_conversions:,.0f}", wow_conv)}
+  </tr>
+  <tr>
+    {self._kpi_card("ROAS", f"{avg_roas:.2f}x")}
+    {self._kpi_card("Clicks", f"{total_clicks:,}", wow_clicks)}
+  </tr>
+</table>"""
 
-        # Top campaigns rows
+        # Leads block (only when present)
+        leads_html = ""
+        if total_leads > 0:
+            leads_html = f"""
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 -6px 16px -6px;">
+  <tr>
+    {self._kpi_card("New leads", f"{total_leads:,}")}
+    {self._kpi_card("Admitted", f"{total_admits:,}")}
+  </tr>
+</table>"""
+
+        # Top campaigns table
         campaigns_html = ""
         if top_campaigns:
             rows = ""
             for tc in top_campaigns:
                 rows += f"""
-                <tr>
-                    <td style="padding: 8px 12px; border-bottom: 1px solid #e5e7eb; font-size: 13px;
-                               color: #374151;">{tc['name']}</td>
-                    <td style="padding: 8px 12px; border-bottom: 1px solid #e5e7eb; font-size: 13px;
-                               color: #374151; text-align: right;">{tc['conversions']:.1f}</td>
-                    <td style="padding: 8px 12px; border-bottom: 1px solid #e5e7eb; font-size: 13px;
-                               color: #374151; text-align: right;">${tc['spend']:,.2f}</td>
-                </tr>"""
+<tr>
+  <td style="padding:10px 12px; border-bottom:1px solid {self.CLARION_HAIRLINE}; font-family:{self.FONT_STACK}; font-size:13px; color:{self.CLARION_INK};">{tc['name']}</td>
+  <td style="padding:10px 12px; border-bottom:1px solid {self.CLARION_HAIRLINE}; font-family:{self.FONT_STACK}; font-size:13px; color:{self.CLARION_INK}; text-align:right;">{tc['conversions']:.1f}</td>
+  <td style="padding:10px 12px; border-bottom:1px solid {self.CLARION_HAIRLINE}; font-family:{self.FONT_STACK}; font-size:13px; color:{self.CLARION_INK}; text-align:right;">${tc['spend']:,.2f}</td>
+</tr>"""
             campaigns_html = f"""
-            <div style="margin-top: 24px;">
-                <h3 style="color: #374151; font-size: 14px; text-transform: uppercase;
-                           letter-spacing: 0.5px; margin-bottom: 8px;">Top Campaigns</h3>
-                <table style="width: 100%; border-collapse: collapse; background: white;
-                              border-radius: 8px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
-                    <tr style="background: #f3f4f6;">
-                        <th style="padding: 8px 12px; text-align: left; font-size: 11px;
-                                   color: #6b7280; text-transform: uppercase;">Campaign</th>
-                        <th style="padding: 8px 12px; text-align: right; font-size: 11px;
-                                   color: #6b7280; text-transform: uppercase;">Conv.</th>
-                        <th style="padding: 8px 12px; text-align: right; font-size: 11px;
-                                   color: #6b7280; text-transform: uppercase;">Spend</th>
-                    </tr>
-                    {rows}
-                </table>
-            </div>"""
+<div style="margin:18px 0 8px 0; font-family:{self.FONT_STACK}; font-size:11px; font-weight:700; letter-spacing:0.12em; text-transform:uppercase; color:{self.CLARION_INK_MUTE};">Top campaigns</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:{self.CLARION_SURFACE}; border:1px solid {self.CLARION_HAIRLINE}; border-radius:10px; overflow:hidden;">
+  <tr style="background:{self.CLARION_SURFACE_2};">
+    <th style="padding:10px 12px; text-align:left; font-family:{self.FONT_STACK}; font-size:11px; font-weight:600; color:{self.CLARION_INK_MUTE}; text-transform:uppercase; letter-spacing:0.08em;">Campaign</th>
+    <th style="padding:10px 12px; text-align:right; font-family:{self.FONT_STACK}; font-size:11px; font-weight:600; color:{self.CLARION_INK_MUTE}; text-transform:uppercase; letter-spacing:0.08em;">Conv.</th>
+    <th style="padding:10px 12px; text-align:right; font-family:{self.FONT_STACK}; font-size:11px; font-weight:600; color:{self.CLARION_INK_MUTE}; text-transform:uppercase; letter-spacing:0.08em;">Spend</th>
+  </tr>
+  {rows}
+</table>"""
 
         # AI analysis section
         analysis_html = ""
         if digest_text:
-            # Convert markdown-style headers/bullets to simple HTML
-            formatted = digest_text.replace("## ", "<h4 style='color: #06b6d4; margin: 12px 0 6px;'>")
-            formatted = formatted.replace("\n- ", "\n<br>\u2022 ")
+            formatted = digest_text.replace("## ", f'<h4 style="color:{self.CLARION_TEAL}; margin:14px 0 6px 0; font-family:{self.FONT_STACK}; font-size:14px;">')
+            formatted = formatted.replace("\n- ", "\n<br/>&bull; ")
             analysis_html = f"""
-            <div style="margin-top: 24px; background: #f0f9ff; border-left: 4px solid #06b6d4;
-                        padding: 16px; border-radius: 0 8px 8px 0;">
-                <h3 style="color: #0891b2; font-size: 14px; margin: 0 0 8px 0;">AI Analysis</h3>
-                <div style="font-size: 13px; color: #374151; line-height: 1.7;">{formatted}</div>
-            </div>"""
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:18px 0 8px 0;">
+  <tr><td style="background:{self.CLARION_TEAL_SOFT}; border-left:3px solid {self.CLARION_TEAL}; border-radius:8px; padding:16px;">
+    <div style="font-family:{self.FONT_STACK}; font-size:11px; font-weight:700; letter-spacing:0.12em; text-transform:uppercase; color:{self.CLARION_TEAL};">AI analysis</div>
+    <div style="margin-top:6px; font-family:{self.FONT_STACK}; font-size:14px; color:{self.CLARION_INK}; line-height:1.7;">{formatted}</div>
+  </td></tr>
+</table>"""
 
-        # Leads section
-        leads_html = ""
-        if total_leads > 0:
-            leads_html = f"""
-            <div style="margin-top: 16px; display: flex; gap: 12px;">
-                <div style="flex: 1; background: white; border-radius: 8px; padding: 14px;
-                            box-shadow: 0 1px 3px rgba(0,0,0,0.08); text-align: center;">
-                    <div style="font-size: 11px; color: #6b7280; text-transform: uppercase;">New Leads</div>
-                    <div style="font-size: 24px; font-weight: bold; color: #06b6d4;">{total_leads:,}</div>
-                </div>
-                <div style="flex: 1; background: white; border-radius: 8px; padding: 14px;
-                            box-shadow: 0 1px 3px rgba(0,0,0,0.08); text-align: center;">
-                    <div style="font-size: 11px; color: #6b7280; text-transform: uppercase;">Admitted</div>
-                    <div style="font-size: 24px; font-weight: bold; color: #10b981;">{total_admits:,}</div>
-                </div>
-            </div>"""
+        body = (
+            self._eyebrow("Weekly digest")
+            + self._heading(f"Hi {user_name},")
+            + self._paragraph("Here's your campaign performance summary for the past 7 days.")
+            + kpi_grid
+            + leads_html
+            + campaigns_html
+            + analysis_html
+            + self._clarion_button("View full dashboard", f"{self._frontend_url}/saas/dashboard")
+            + f"""
+<p style="margin:18px 0 0 0; font-family:{self.FONT_STACK}; font-size:12px; color:{self.CLARION_INK_MUTE}; text-align:center;">
+  You're receiving this because weekly digests are enabled.
+  <a href="{self._frontend_url}/saas/admin?tab=settings" style="color:{self.CLARION_TEAL}; text-decoration:none;">Manage preferences</a>
+</p>"""
+        )
 
-        body_html = f"""
-        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
-            <div style="background: linear-gradient(135deg, #06b6d4, #3b82f6); color: white;
-                        padding: 30px; border-radius: 8px 8px 0 0; text-align: center;">
-                <h1 style="margin: 0; font-size: 22px;">Weekly Performance Digest</h1>
-                <p style="margin: 5px 0 0 0; opacity: 0.9; font-size: 14px;">
-                    Your campaign summary for the past 7 days
-                </p>
-            </div>
-            <div style="background: #f9fafb; padding: 24px; border-radius: 0 0 8px 8px;">
-                <p style="color: #374151;">Hi {user_name},</p>
-
-                <!-- KPI Cards Grid -->
-                <div style="display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px;">
-                    <div style="flex: 1; min-width: 120px; background: white; border-radius: 8px;
-                                padding: 14px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
-                        <div style="font-size: 11px; color: #6b7280; text-transform: uppercase;">Total Spend</div>
-                        <div style="font-size: 24px; font-weight: bold; color: #06b6d4;">
-                            ${total_spend:,.2f}{wow_spend}
-                        </div>
-                    </div>
-                    <div style="flex: 1; min-width: 120px; background: white; border-radius: 8px;
-                                padding: 14px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
-                        <div style="font-size: 11px; color: #6b7280; text-transform: uppercase;">Conversions</div>
-                        <div style="font-size: 24px; font-weight: bold; color: #06b6d4;">
-                            {total_conversions:,.0f}{wow_conv}
-                        </div>
-                    </div>
-                    <div style="flex: 1; min-width: 120px; background: white; border-radius: 8px;
-                                padding: 14px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
-                        <div style="font-size: 11px; color: #6b7280; text-transform: uppercase;">ROAS</div>
-                        <div style="font-size: 24px; font-weight: bold; color: #06b6d4;">
-                            {avg_roas:.2f}x
-                        </div>
-                    </div>
-                    <div style="flex: 1; min-width: 120px; background: white; border-radius: 8px;
-                                padding: 14px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
-                        <div style="font-size: 11px; color: #6b7280; text-transform: uppercase;">Clicks</div>
-                        <div style="font-size: 24px; font-weight: bold; color: #06b6d4;">
-                            {total_clicks:,}{wow_clicks}
-                        </div>
-                    </div>
-                </div>
-
-                {leads_html}
-                {campaigns_html}
-                {analysis_html}
-
-                <div style="text-align: center; margin: 30px 0 10px 0;">
-                    <a href="{self._frontend_url}/saas/dashboard"
-                       style="background: linear-gradient(135deg, #06b6d4, #3b82f6); color: white;
-                              padding: 14px 32px; border-radius: 8px; text-decoration: none;
-                              font-weight: bold; display: inline-block;">
-                        View Full Dashboard
-                    </a>
-                </div>
-
-                <div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid #e5e7eb;
-                            font-size: 12px; color: #9ca3af; text-align: center;">
-                    <p>ClarionLabs.AI \u2014 AI-Powered Marketing Analytics</p>
-                    <p>You're receiving this because weekly digests are enabled.
-                    <a href="{self._frontend_url}/saas/admin?tab=settings"
-                       style="color: #06b6d4;">Manage preferences</a></p>
-                </div>
-            </div>
-        </div>
-        """
-
-        body_text = f"""
-Weekly Performance Digest
-
-Hi {user_name},
-
-Here's your weekly campaign performance summary:
-
-Total Spend: ${total_spend:,.2f}
-Total Conversions: {total_conversions:,.0f}
-ROAS: {avg_roas:.2f}x
-Total Clicks: {total_clicks:,}
-New Leads: {total_leads:,}
-Admitted: {total_admits:,}
-
-{digest_text}
-
-View full dashboard at: {self._frontend_url}/saas/dashboard
-
-You're receiving this because weekly digests are enabled in your preferences.
-        """
-
+        body_html = self._email_chrome(
+            preheader=f"${total_spend:,.0f} spend, {total_conversions:.0f} conversions, {total_clicks:,} clicks this week",
+            body_html=body,
+        )
+        body_text = (
+            f"Weekly Performance Digest\n\n"
+            f"Hi {user_name},\n\n"
+            f"Total Spend: ${total_spend:,.2f}\n"
+            f"Total Conversions: {total_conversions:,.0f}\n"
+            f"ROAS: {avg_roas:.2f}x\n"
+            f"Total Clicks: {total_clicks:,}\n"
+            f"New Leads: {total_leads:,}\n"
+            f"Admitted: {total_admits:,}\n\n"
+            f"{digest_text}\n\n"
+            f"View dashboard: {self._frontend_url}/saas/dashboard\n"
+        )
         return self.send_email(to_email, subject, body_html, body_text)
+
+    # =========================================================================
+    # Email verification
+    # =========================================================================
 
     def send_verification_email(
         self,
         to_email: str,
         verification_token: str,
-        user_name: str = None
+        user_name: Optional[str] = None,
     ) -> bool:
-        """
-        Send email verification link for SaaS user registration
-
-        Args:
-            to_email: Email to verify
-            verification_token: Verification token
-            user_name: User's name for personalization (optional)
-
-        Returns:
-            bool: True if sent successfully
-        """
-        frontend_url = getattr(settings, 'FRONTEND_URL', 'https://www.clarionlabs.ai')
-        verification_url = f"{frontend_url}/verify-email?token={verification_token}"
+        verification_url = f"{self._frontend_url}/verify-email?token={verification_token}"
         display_name = user_name or "there"
         subject = "Verify Your Email Address"
 
-        body_html = f"""
-        <html>
-            <head>
-                <style>
-                    body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
-                    .container {{ max-width: 600px; margin: 0 auto; padding: 20px; }}
-                    .header {{ background: linear-gradient(135deg, #667eea 0%, #06b6d4 100%);
-                              color: white; padding: 20px; border-radius: 8px 8px 0 0; text-align: center; }}
-                    .content {{ background: #f9fafb; padding: 30px; border-radius: 0 0 8px 8px; }}
-                    .button {{ background: #667eea; color: white; padding: 14px 28px;
-                              text-decoration: none; border-radius: 6px; display: inline-block;
-                              font-weight: bold; }}
-                    .footer {{ margin-top: 20px; padding-top: 20px; border-top: 1px solid #ddd;
-                              font-size: 12px; color: #666; }}
-                </style>
-            </head>
-            <body>
-                <div class="container">
-                    <div class="header">
-                        <h1 style="margin: 0;">Verify Your Email</h1>
-                    </div>
-                    <div class="content">
-                        <p>Hi {display_name},</p>
-                        <p>Thank you for signing up for ClarionLabs.AI! Please click the button below to verify your email address:</p>
-
-                        <p style="text-align: center; margin: 30px 0;">
-                            <a href="{verification_url}" class="button">Verify Email Address</a>
-                        </p>
-
-                        <p>Or copy and paste this link into your browser:</p>
-                        <p style="word-break: break-all; color: #667eea;">{verification_url}</p>
-
-                        <div class="footer">
-                            <p>If you didn't add this email address, you can safely ignore this message.</p>
-                            <p>This verification link will expire in 24 hours.</p>
-                        </div>
-                    </div>
-                </div>
-            </body>
-        </html>
-        """
-
-        body_text = f"""
-Verify Your Email Address
-
-Thank you for adding this email address to your ClearPath account!
-
-Please verify your email by clicking this link:
-{verification_url}
-
-If you didn't add this email address, you can safely ignore this message.
-This verification link will expire in 24 hours.
-        """
-
+        body = (
+            self._eyebrow("One quick step")
+            + self._heading("Verify your email")
+            + self._paragraph(f"Hi {display_name},")
+            + self._paragraph(
+                "Thanks for signing up for ClarionLabs.AI. Click the button below to verify your email address."
+            )
+            + self._clarion_button("Verify email address", verification_url)
+            + self._paragraph(
+                f'Or copy and paste this link into your browser:<br/>'
+                f'<a href="{verification_url}" style="color:{self.CLARION_TEAL}; word-break:break-all; font-size:13px;">{verification_url}</a>'
+            )
+            + self._alert_box(
+                "If you didn't add this email address, you can safely ignore this message. "
+                "This link will expire in 24 hours.",
+                tone="info",
+            )
+        )
+        body_html = self._email_chrome(
+            preheader="Verify your email to activate your ClarionLabs.AI account.",
+            body_html=body,
+        )
+        body_text = (
+            f"Verify Your Email Address\n\n"
+            f"Hi {display_name},\n\n"
+            f"Click this link to verify your email:\n{verification_url}\n\n"
+            f"If you didn't add this email address, you can safely ignore this message.\n"
+            f"This link expires in 24 hours.\n"
+        )
         return self.send_email(to_email, subject, body_html, body_text)
+
+    # =========================================================================
+    # Password reset & change confirmation
+    # =========================================================================
 
     def send_password_reset_email(
         self,
         to_email: str,
         user_name: str,
-        reset_token: str
+        reset_token: str,
     ) -> bool:
-        """
-        Send password reset link email
-
-        Args:
-            to_email: User's email address
-            user_name: User's display name
-            reset_token: JWT token for password reset
-
-        Returns:
-            bool: True if sent successfully
-        """
-        frontend_url = getattr(settings, 'FRONTEND_URL', 'https://www.clarionlabs.ai')
-        reset_url = f"{frontend_url}/reset-password?token={reset_token}"
-
+        reset_url = f"{self._frontend_url}/reset-password?token={reset_token}"
         subject = "Reset Your ClarionLabs.AI Password"
 
-        body_html = f"""
-        <html>
-            <head>
-                <style>
-                    body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
-                    .container {{ max-width: 600px; margin: 0 auto; padding: 20px; }}
-                    .header {{ background: linear-gradient(135deg, #667eea 0%, #06b6d4 100%);
-                              color: white; padding: 30px; border-radius: 8px 8px 0 0; text-align: center; }}
-                    .content {{ background: #f9fafb; padding: 30px; border-radius: 0 0 8px 8px; }}
-                    .button {{ background: linear-gradient(135deg, #667eea 0%, #06b6d4 100%);
-                              color: white; padding: 14px 28px;
-                              text-decoration: none; border-radius: 6px; display: inline-block;
-                              font-weight: bold; }}
-                    .footer {{ margin-top: 20px; padding-top: 20px; border-top: 1px solid #ddd;
-                              font-size: 12px; color: #666; }}
-                    .warning {{ background: #fef3cd; border-left: 4px solid #ffc107;
-                               padding: 12px; margin: 20px 0; font-size: 14px; }}
-                </style>
-            </head>
-            <body>
-                <div class="container">
-                    <div class="header">
-                        <h1 style="margin: 0;">Password Reset Request</h1>
-                    </div>
-                    <div class="content">
-                        <p>Hi {user_name},</p>
-                        <p>We received a request to reset your ClarionLabs.AI password. Click the button below to create a new password:</p>
-
-                        <p style="text-align: center; margin: 30px 0;">
-                            <a href="{reset_url}" class="button">Reset Password</a>
-                        </p>
-
-                        <div class="warning">
-                            <strong>This link will expire in 1 hour.</strong><br>
-                            If you didn't request this password reset, you can safely ignore this email.
-                        </div>
-
-                        <p>Or copy and paste this link into your browser:</p>
-                        <p style="word-break: break-all; color: #667eea; font-size: 12px;">{reset_url}</p>
-
-                        <div class="footer">
-                            <p>This is an automated message from ClarionLabs.AI</p>
-                            <p>If you're having trouble, contact support@clarionlabs.ai</p>
-                        </div>
-                    </div>
-                </div>
-            </body>
-        </html>
-        """
-
-        body_text = f"""
-Password Reset Request
-
-Hi {user_name},
-
-We received a request to reset your ClarionLabs.AI password.
-
-Click this link to reset your password:
-{reset_url}
-
-This link will expire in 1 hour.
-
-If you didn't request this password reset, you can safely ignore this email.
-
-- The ClarionLabs.AI Team
-        """
-
+        body = (
+            self._eyebrow("Password reset")
+            + self._heading("Reset your password")
+            + self._paragraph(f"Hi {user_name},")
+            + self._paragraph(
+                "We received a request to reset your password. Click the button below to set a new one."
+            )
+            + self._clarion_button("Reset password", reset_url)
+            + self._alert_box(
+                "<strong>This link will expire in 1 hour.</strong> If you didn't request a reset, "
+                "you can safely ignore this email.",
+                tone="warn",
+            )
+            + self._paragraph(
+                f'Or copy and paste this link into your browser:<br/>'
+                f'<a href="{reset_url}" style="color:{self.CLARION_TEAL}; word-break:break-all; font-size:12px;">{reset_url}</a>'
+            )
+        )
+        body_html = self._email_chrome(
+            preheader="Reset your ClarionLabs.AI password (link expires in 1 hour).",
+            body_html=body,
+        )
+        body_text = (
+            f"Password Reset Request\n\n"
+            f"Hi {user_name},\n\n"
+            f"Reset your password: {reset_url}\n\n"
+            f"This link expires in 1 hour. If you didn't request this, you can ignore this email.\n"
+        )
         return self.send_email(to_email, subject, body_html, body_text)
 
     def send_password_changed_email(
         self,
         to_email: str,
-        user_name: Optional[str] = None
+        user_name: Optional[str] = None,
     ) -> bool:
-        """
-        Send confirmation that password was changed
-
-        Args:
-            to_email: User's email address
-            user_name: User's display name (optional)
-
-        Returns:
-            bool: True if sent successfully
-        """
         subject = "Your ClarionLabs.AI Password Was Changed"
         display_name = user_name or "there"
 
-        body_html = f"""
-        <html>
-            <head>
-                <style>
-                    body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
-                    .container {{ max-width: 600px; margin: 0 auto; padding: 20px; }}
-                    .header {{ background: linear-gradient(135deg, #667eea 0%, #06b6d4 100%);
-                              color: white; padding: 30px; border-radius: 8px 8px 0 0; text-align: center; }}
-                    .content {{ background: #f9fafb; padding: 30px; border-radius: 0 0 8px 8px; }}
-                    .success {{ background: #d4edda; border-left: 4px solid #28a745;
-                               padding: 12px; margin: 20px 0; }}
-                    .warning {{ background: #fef3cd; border-left: 4px solid #ffc107;
-                               padding: 12px; margin: 20px 0; font-size: 14px; }}
-                </style>
-            </head>
-            <body>
-                <div class="container">
-                    <div class="header">
-                        <h1 style="margin: 0;">Password Changed</h1>
-                    </div>
-                    <div class="content">
-                        <p>Hi {display_name},</p>
-
-                        <div class="success">
-                            Your ClarionLabs.AI password has been successfully changed.
-                        </div>
-
-                        <div class="warning">
-                            <strong>Didn't make this change?</strong><br>
-                            If you didn't reset your password, please contact our support team immediately at support@clarionlabs.ai
-                        </div>
-
-                        <p>You can now log in with your new password.</p>
-                    </div>
-                </div>
-            </body>
-        </html>
-        """
-
-        body_text = f"""
-Password Changed Successfully
-
-Hi {display_name},
-
-Your ClarionLabs.AI password has been successfully changed.
-
-If you didn't make this change, please contact support immediately at support@clarionlabs.ai
-
-You can now log in with your new password.
-
-- The ClarionLabs.AI Team
-        """
-
+        body = (
+            self._eyebrow("Confirmation")
+            + self._heading("Password changed")
+            + self._paragraph(f"Hi {display_name},")
+            + self._alert_box("Your ClarionLabs.AI password has been successfully changed.", tone="ok")
+            + self._alert_box(
+                "<strong>Didn't make this change?</strong> If you didn't reset your password, "
+                "please contact support immediately at "
+                f'<a href="mailto:support@clarionlabs.ai" style="color:{self.CLARION_TEAL}; text-decoration:none;">support@clarionlabs.ai</a>.',
+                tone="warn",
+            )
+            + self._paragraph("You can now log in with your new password.")
+        )
+        body_html = self._email_chrome(
+            preheader="Your ClarionLabs.AI password was changed.",
+            body_html=body,
+        )
+        body_text = (
+            f"Password Changed Successfully\n\n"
+            f"Hi {display_name},\n\n"
+            f"Your ClarionLabs.AI password has been changed.\n\n"
+            f"If you didn't make this change, contact support@clarionlabs.ai immediately.\n"
+        )
         return self.send_email(to_email, subject, body_html, body_text)
 
-    def send_account_lockout_email(
-        self,
-        to_email: str,
-        user_name: Optional[str] = None,
-        lockout_minutes: int = 1,
-        ip_address: Optional[str] = None,
-    ) -> bool:
-        """Send notification that account has been temporarily locked."""
-        subject = "ClarionLabs.AI — Account Temporarily Locked"
-        display_name = user_name or "there"
-        ip_info = f" from IP address {ip_address}" if ip_address else ""
-
-        body_html = f"""
-        <html>
-            <head>
-                <style>
-                    body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
-                    .container {{ max-width: 600px; margin: 0 auto; padding: 20px; }}
-                    .header {{ background: linear-gradient(135deg, #ef4444 0%, #f59e0b 100%);
-                              color: white; padding: 30px; border-radius: 8px 8px 0 0; text-align: center; }}
-                    .content {{ background: #f9fafb; padding: 30px; border-radius: 0 0 8px 8px; }}
-                    .warning {{ background: #fef3cd; border-left: 4px solid #ffc107;
-                               padding: 12px; margin: 20px 0; }}
-                    .info {{ background: #d1ecf1; border-left: 4px solid #17a2b8;
-                            padding: 12px; margin: 20px 0; font-size: 14px; }}
-                </style>
-            </head>
-            <body>
-                <div class="container">
-                    <div class="header">
-                        <h1 style="margin: 0;">Account Temporarily Locked</h1>
-                    </div>
-                    <div class="content">
-                        <p>Hi {display_name},</p>
-                        <div class="warning">
-                            Your ClarionLabs.AI account has been temporarily locked due to
-                            multiple failed login attempts{ip_info}.
-                        </div>
-                        <p>Your account will automatically unlock in
-                        <strong>{lockout_minutes} minute{'s' if lockout_minutes != 1 else ''}</strong>.</p>
-                        <div class="info">
-                            <strong>What to do:</strong><br>
-                            &bull; Wait for the lockout to expire, then try again<br>
-                            &bull; If you forgot your password, use the "Forgot Password" link on the login page<br>
-                            &bull; If this wasn't you, contact your administrator or support@clarionlabs.ai
-                        </div>
-                    </div>
-                </div>
-            </body>
-        </html>
-        """
-
-        body_text = f"""Account Temporarily Locked
-
-Hi {display_name},
-
-Your ClarionLabs.AI account has been temporarily locked due to multiple failed login attempts{ip_info}.
-
-Your account will automatically unlock in {lockout_minutes} minute{'s' if lockout_minutes != 1 else ''}.
-
-What to do:
-- Wait for the lockout to expire, then try again
-- If you forgot your password, use the "Forgot Password" link on the login page
-- If this wasn't you, contact your administrator or support@clarionlabs.ai
-
-- The ClarionLabs.AI Team
-        """
-
-        return self.send_email(to_email, subject, body_html, body_text)
-
-    def send_trial_expiring_email(
-        self,
-        to_email: str,
-        user_name: str,
-        org_name: str,
-        days_remaining: int
-    ) -> bool:
-        """Send trial expiration warning email."""
-        subject = f"Your ClarionLabs.AI trial expires in {days_remaining} day{'s' if days_remaining != 1 else ''}"
-        body_html = f"""
-        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
-            <h2 style="color: #0891b2;">Your Free Trial is Ending Soon</h2>
-            <p>Hi {user_name},</p>
-            <p>Your ClarionLabs.AI free trial for <strong>{org_name}</strong> expires in
-            <strong>{days_remaining} day{'s' if days_remaining != 1 else ''}</strong>.</p>
-            <p>To keep your campaigns optimized and your data flowing, upgrade to the Standard plan today.</p>
-            <div style="text-align: center; margin: 30px 0;">
-                <a href="{self._frontend_url}/saas/admin?tab=billing"
-                   style="background: linear-gradient(135deg, #06b6d4, #3b82f6); color: white;
-                          padding: 14px 32px; border-radius: 8px; text-decoration: none;
-                          font-weight: bold; display: inline-block;">
-                    Upgrade Now — $500/mo
-                </a>
-            </div>
-            <p style="color: #6b7280; font-size: 14px;">
-                After your trial ends, you'll still be able to view your data but won't be able to
-                create or modify records until you upgrade.
-            </p>
-            <p>- The ClarionLabs.AI Team</p>
-        </div>
-        """
-        return self.send_email(to_email, subject, body_html)
-
-    def send_trial_expired_email(
-        self,
-        to_email: str,
-        user_name: str,
-        org_name: str,
-    ) -> bool:
-        """Send trial expired notification email."""
-        subject = "Your ClarionLabs.AI free trial has expired"
-        body_html = f"""
-        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
-            <h2 style="color: #ef4444;">Your Free Trial Has Expired</h2>
-            <p>Hi {user_name},</p>
-            <p>Your ClarionLabs.AI free trial for <strong>{org_name}</strong> has expired.</p>
-            <p>Your data is safe — you can still log in and view everything. However, creating or
-            modifying records is paused until you upgrade.</p>
-            <div style="text-align: center; margin: 30px 0;">
-                <a href="{self._frontend_url}/saas/admin?tab=billing"
-                   style="background: linear-gradient(135deg, #06b6d4, #3b82f6); color: white;
-                          padding: 14px 32px; border-radius: 8px; text-decoration: none;
-                          font-weight: bold; display: inline-block;">
-                    Upgrade Now — $500/mo
-                </a>
-            </div>
-            <p>- The ClarionLabs.AI Team</p>
-        </div>
-        """
-        return self.send_email(to_email, subject, body_html)
-
-    def send_invitation_email(
-        self,
-        to_email: str,
-        org_name: str,
-        inviter_name: str,
-        role: str,
-        accept_url: str,
-    ) -> bool:
-        """Send team invitation email."""
-        subject = f"You've been invited to join {org_name} on ClarionLabs.AI"
-        body_html = f"""
-        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
-            <h2 style="color: #0891b2;">You're Invited!</h2>
-            <p>Hi there,</p>
-            <p><strong>{inviter_name}</strong> has invited you to join <strong>{org_name}</strong>
-            on ClarionLabs.AI as a <strong>{role}</strong>.</p>
-            <div style="text-align: center; margin: 30px 0;">
-                <a href="{accept_url}"
-                   style="background: linear-gradient(135deg, #06b6d4, #3b82f6); color: white;
-                          padding: 14px 32px; border-radius: 8px; text-decoration: none;
-                          font-weight: bold; display: inline-block;">
-                    Accept Invitation
-                </a>
-            </div>
-            <p style="color: #6b7280; font-size: 14px;">
-                This invitation expires in 7 days. If you didn't expect this email, you can ignore it.
-            </p>
-            <p>- The ClarionLabs.AI Team</p>
-        </div>
-        """
-        return self.send_email(to_email, subject, body_html)
-
-    @property
-    def _frontend_url(self) -> str:
-        """Get frontend URL from settings."""
-        from app.core.config import settings
-        return settings.FRONTEND_URL
-
-    def _onboarding_email_wrapper(self, title: str, body_content: str) -> str:
-        """Wrap onboarding email body content in the standard template."""
-        return f"""
-        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
-            <div style="background: linear-gradient(135deg, #06b6d4, #3b82f6); color: white;
-                        padding: 30px; border-radius: 8px 8px 0 0; text-align: center;">
-                <h1 style="margin: 0; font-size: 22px;">{title}</h1>
-            </div>
-            <div style="background: #f9fafb; padding: 30px; border-radius: 0 0 8px 8px;">
-                {body_content}
-                <div style="margin-top: 30px; padding-top: 20px; border-top: 1px solid #e5e7eb;
-                            font-size: 12px; color: #9ca3af; text-align: center;">
-                    <p>ClarionLabs.AI — AI-Powered Marketing Analytics</p>
-                    <p>Questions? Reply to this email or reach us at support@clarionlabs.ai</p>
-                </div>
-            </div>
-        </div>
-        """
-
-    def _onboarding_cta_button(self, label: str, url: str) -> str:
-        """Generate a styled CTA button for onboarding emails."""
-        return f"""
-        <div style="text-align: center; margin: 30px 0;">
-            <a href="{url}"
-               style="background: linear-gradient(135deg, #06b6d4, #3b82f6); color: white;
-                      padding: 14px 32px; border-radius: 8px; text-decoration: none;
-                      font-weight: bold; display: inline-block;">
-                {label}
-            </a>
-        </div>
-        """
-
-    def send_welcome_email(
-        self,
-        to_email: str,
-        user_name: str,
-        org_name: str,
-    ) -> bool:
-        """Day 0: Welcome email sent immediately after registration."""
-        subject = "Welcome to ClarionLabs.AI \u2014 Let's Get Started"
-        display_name = user_name or "there"
-        body = f"""
-            <p>Hi {display_name},</p>
-            <p>Welcome to ClarionLabs.AI! Your organization <strong>{org_name}</strong> is set up
-            and ready to go.</p>
-            <p>Here's what to do next:</p>
-            <ol style="color: #374151; line-height: 2;">
-                <li><strong>Connect a platform</strong> \u2014 Link Google Ads, Meta Ads, or GA4</li>
-                <li><strong>Invite your team</strong> \u2014 Add colleagues to collaborate</li>
-                <li><strong>Explore AI insights</strong> \u2014 Ask questions about your data</li>
-            </ol>
-            {self._onboarding_cta_button("Go to Your Dashboard", f"{self._frontend_url}/saas/dashboard")}
-            <p style="color: #6b7280; font-size: 14px;">
-                Your 14-day free trial is now active. You have full access to all features.
-            </p>
-            <p>We're excited to have you on board!</p>
-            <p>\u2014 The ClarionLabs.AI Team</p>
-        """
-        body_html = self._onboarding_email_wrapper("Welcome to ClarionLabs.AI", body)
-        return self.send_email(to_email, subject, body_html)
-
-    def send_connect_platforms_email(
-        self,
-        to_email: str,
-        user_name: str,
-    ) -> bool:
-        """Day 1: Nudge to connect their first ad platform."""
-        subject = "Connect Your First Platform in 2 Minutes"
-        display_name = user_name or "there"
-        body = f"""
-            <p>Hi {display_name},</p>
-            <p>The fastest way to unlock ClarionLabs.AI is to connect your first advertising platform.
-            It takes about 2 minutes.</p>
-            <p>We support:</p>
-            <ul style="color: #374151; line-height: 2;">
-                <li><strong>Google Ads</strong> \u2014 Campaign performance, search terms, conversions</li>
-                <li><strong>Meta Ads</strong> \u2014 Facebook & Instagram campaigns, creatives, audiences</li>
-                <li><strong>Google Analytics 4</strong> \u2014 Website traffic and conversion data</li>
-            </ul>
-            <p>Once connected, your data starts syncing automatically \u2014 no manual uploads needed.</p>
-            {self._onboarding_cta_button("Connect a Platform", f"{self._frontend_url}/saas/connections")}
-            <p>\u2014 The ClarionLabs.AI Team</p>
-        """
-        body_html = self._onboarding_email_wrapper("Connect Your Data", body)
-        return self.send_email(to_email, subject, body_html)
-
-    def send_invite_team_email(
-        self,
-        to_email: str,
-        user_name: str,
-        org_name: str,
-    ) -> bool:
-        """Day 3: Encourage inviting team members."""
-        subject = "Your Team is Missing Out"
-        display_name = user_name or "there"
-        body = f"""
-            <p>Hi {display_name},</p>
-            <p>ClarionLabs.AI works best as a team tool. Invite your colleagues to
-            <strong>{org_name}</strong> so everyone can access the same insights.</p>
-            <p>Team members can:</p>
-            <ul style="color: #374151; line-height: 2;">
-                <li>Ask the AI Analyst questions about your campaigns</li>
-                <li>View real-time performance dashboards</li>
-                <li>Receive automated alerts and weekly digests</li>
-            </ul>
-            {self._onboarding_cta_button("Invite Team Members", f"{self._frontend_url}/saas/admin?tab=team")}
-            <p style="color: #6b7280; font-size: 14px;">
-                You can add up to 10 team members on your current plan.
-            </p>
-            <p>\u2014 The ClarionLabs.AI Team</p>
-        """
-        body_html = self._onboarding_email_wrapper("Collaborate With Your Team", body)
-        return self.send_email(to_email, subject, body_html)
-
-    def send_first_insights_email(
-        self,
-        to_email: str,
-        user_name: str,
-    ) -> bool:
-        """Day 5: Notify that first insights are ready (only sent if sync completed)."""
-        subject = "Your First Insights Are Ready"
-        display_name = user_name or "there"
-        body = f"""
-            <p>Hi {display_name},</p>
-            <p>Great news \u2014 your data has synced and your AI-powered insights are ready!</p>
-            <p>Try asking the AI Analyst things like:</p>
-            <ul style="color: #374151; line-height: 2;">
-                <li>"Which campaigns had the best ROAS this week?"</li>
-                <li>"Show me my top converting search terms"</li>
-                <li>"How is my spend trending month over month?"</li>
-            </ul>
-            <p>The more data that flows in, the smarter the insights get.</p>
-            {self._onboarding_cta_button("Ask the AI Analyst", f"{self._frontend_url}/saas/analyst")}
-            <p>\u2014 The ClarionLabs.AI Team</p>
-        """
-        body_html = self._onboarding_email_wrapper("Your Insights Are Ready", body)
-        return self.send_email(to_email, subject, body_html)
-
-    def send_power_features_email(
-        self,
-        to_email: str,
-        user_name: str,
-    ) -> bool:
-        """Day 7: Highlight lesser-known features."""
-        subject = "5 Things Most Users Miss"
-        display_name = user_name or "there"
-        body = f"""
-            <p>Hi {display_name},</p>
-            <p>You've been using ClarionLabs.AI for a week \u2014 here are some features
-            you might not have tried yet:</p>
-            <ol style="color: #374151; line-height: 2.2;">
-                <li><strong>Weekly Digests</strong> \u2014 Automated performance summaries delivered
-                    to your inbox every Monday</li>
-                <li><strong>Campaign Alerts</strong> \u2014 Get notified when spend or conversions
-                    cross your thresholds</li>
-                <li><strong>Cross-Platform Analysis</strong> \u2014 Compare Google Ads vs Meta Ads
-                    performance side by side</li>
-                <li><strong>Natural Language Queries</strong> \u2014 Ask complex questions in plain
-                    English and get instant answers</li>
-                <li><strong>BAA Compliance</strong> \u2014 HIPAA-compliant data handling with
-                    signed Business Associate Agreements</li>
-            </ol>
-            {self._onboarding_cta_button("Explore Features", f"{self._frontend_url}/saas/dashboard")}
-            <p>\u2014 The ClarionLabs.AI Team</p>
-        """
-        body_html = self._onboarding_email_wrapper("Get More From ClarionLabs.AI", body)
-        return self.send_email(to_email, subject, body_html)
-
-    def send_checkin_email(
-        self,
-        to_email: str,
-        user_name: str,
-        org_name: str,
-    ) -> bool:
-        """Day 10: Personal check-in email."""
-        subject = "How's It Going? We're Here to Help"
-        display_name = user_name or "there"
-        body = f"""
-            <p>Hi {display_name},</p>
-            <p>You've had <strong>{org_name}</strong> on ClarionLabs.AI for 10 days now.
-            How's everything going?</p>
-            <p>If you have any questions about setup, features, or best practices \u2014 we're
-            here to help. Just reply to this email and a real person will get back to you.</p>
-            <p>A few things to check on:</p>
-            <ul style="color: #374151; line-height: 2;">
-                <li>Are all your ad accounts connected and syncing?</li>
-                <li>Have you tried the AI Analyst yet?</li>
-                <li>Is your team set up with the right access levels?</li>
-            </ul>
-            {self._onboarding_cta_button("View Your Dashboard", f"{self._frontend_url}/saas/dashboard")}
-            <p style="color: #6b7280; font-size: 14px;">
-                Your free trial has a few days left. Upgrade anytime to keep your data flowing.
-            </p>
-            <p>\u2014 The ClarionLabs.AI Team</p>
-        """
-        body_html = self._onboarding_email_wrapper("Quick Check-In", body)
-        return self.send_email(to_email, subject, body_html)
-
+    # =========================================================================
+    # Account lockout
+    # =========================================================================
 
     def send_account_lockout_email(
         self,
@@ -992,98 +600,331 @@ What to do:
         lockout_duration_minutes: int = 1,
         lockout_number: int = 1,
     ) -> bool:
-        """
-        Send notification that an account has been locked due to failed login attempts.
-
-        Args:
-            to_email: User's email address
-            user_name: User's display name (optional)
-            ip_address: IP address of the failed attempts
-            lockout_duration_minutes: How long the account is locked
-            lockout_number: Which lockout this is (1st, 2nd, etc.)
-
-        Returns:
-            bool: True if sent successfully
-        """
+        """Notify user that their account has been locked from failed logins."""
         subject = "Security Alert: Your ClarionLabs.AI Account Has Been Locked"
         display_name = user_name or "there"
-        ip_info = f" from IP address <strong>{ip_address}</strong>" if ip_address else ""
+        ip_info = f' from IP address <strong>{ip_address}</strong>' if ip_address else ''
+        plural = "s" if lockout_duration_minutes != 1 else ""
 
-        body_html = f"""
-        <html>
-            <head>
-                <style>
-                    body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
-                    .container {{ max-width: 600px; margin: 0 auto; padding: 20px; }}
-                    .header {{ background: linear-gradient(135deg, #e53e3e 0%, #c53030 100%);
-                              color: white; padding: 30px; border-radius: 8px 8px 0 0; text-align: center; }}
-                    .content {{ background: #f9fafb; padding: 30px; border-radius: 0 0 8px 8px; }}
-                    .alert {{ background: #fed7d7; border-left: 4px solid #e53e3e;
-                             padding: 12px; margin: 20px 0; }}
-                    .info {{ background: #e2e8f0; border-left: 4px solid #4a5568;
-                            padding: 12px; margin: 20px 0; font-size: 14px; }}
-                    .warning {{ background: #fef3cd; border-left: 4px solid #ffc107;
-                               padding: 12px; margin: 20px 0; font-size: 14px; }}
-                </style>
-            </head>
-            <body>
-                <div class="container">
-                    <div class="header">
-                        <h1 style="margin: 0;">Account Locked</h1>
-                    </div>
-                    <div class="content">
-                        <p>Hi {display_name},</p>
-
-                        <div class="alert">
-                            Your ClarionLabs.AI account has been temporarily locked after multiple
-                            failed login attempts{ip_info}.
-                        </div>
-
-                        <div class="info">
-                            <strong>Lockout details:</strong><br>
-                            Duration: <strong>{lockout_duration_minutes} minute{"s" if lockout_duration_minutes != 1 else ""}</strong><br>
-                            Lockout #{lockout_number} &mdash; repeated lockouts increase the duration.
-                        </div>
-
-                        <p>Your account will automatically unlock after the lockout period.
-                        If you need immediate access, contact your administrator.</p>
-
-                        <div class="warning">
-                            <strong>Wasn't you?</strong><br>
-                            If you did not attempt to log in, someone may be trying to access your
-                            account. We recommend changing your password as soon as the lockout expires.
-                        </div>
-                    </div>
-                </div>
-            </body>
-        </html>
-        """
-
-        body_text = f"""
-Security Alert: Account Locked
-
-Hi {display_name},
-
-Your ClarionLabs.AI account has been temporarily locked after multiple failed login attempts{f" from IP address {ip_address}" if ip_address else ""}.
-
-Lockout details:
-- Duration: {lockout_duration_minutes} minute{"s" if lockout_duration_minutes != 1 else ""}
-- Lockout #{lockout_number} — repeated lockouts increase the duration.
-
-Your account will automatically unlock after the lockout period.
-If you need immediate access, contact your administrator.
-
-If you did not attempt to log in, someone may be trying to access your account.
-We recommend changing your password as soon as the lockout expires.
-
-- The ClarionLabs.AI Team
-        """
-
+        body = (
+            self._eyebrow("Security alert")
+            + self._heading("Account temporarily locked")
+            + self._paragraph(f"Hi {display_name},")
+            + self._alert_box(
+                f"Your ClarionLabs.AI account has been temporarily locked after multiple "
+                f"failed login attempts{ip_info}.",
+                tone="crit",
+            )
+            + f"""
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 18px 0;">
+  <tr><td style="background:{self.CLARION_SURFACE_2}; border:1px solid {self.CLARION_HAIRLINE}; border-radius:8px; padding:14px 16px;">
+    <div style="font-family:{self.FONT_STACK}; font-size:12px; font-weight:700; letter-spacing:0.08em; text-transform:uppercase; color:{self.CLARION_INK_MUTE};">Lockout details</div>
+    <p style="margin:6px 0 0 0; font-family:{self.FONT_STACK}; font-size:14px; color:{self.CLARION_INK};">Duration: <strong>{lockout_duration_minutes} minute{plural}</strong></p>
+    <p style="margin:0; font-family:{self.FONT_STACK}; font-size:14px; color:{self.CLARION_INK};">Lockout #{lockout_number} &mdash; repeated lockouts increase the duration.</p>
+  </td></tr>
+</table>"""
+            + self._paragraph(
+                "Your account will automatically unlock after the lockout period. "
+                "If you need immediate access, contact your administrator."
+            )
+            + self._alert_box(
+                "<strong>Wasn't you?</strong> If you didn't attempt to log in, someone may be "
+                "trying to access your account. Change your password as soon as the lockout expires.",
+                tone="warn",
+            )
+        )
+        body_html = self._email_chrome(
+            preheader=f"Your account is locked for {lockout_duration_minutes} minute{plural}.",
+            body_html=body,
+        )
+        body_text = (
+            f"Security Alert: Account Locked\n\n"
+            f"Hi {display_name},\n\n"
+            f"Your account is temporarily locked after multiple failed login attempts"
+            f"{f' from IP {ip_address}' if ip_address else ''}.\n\n"
+            f"Duration: {lockout_duration_minutes} minute{plural}\n"
+            f"Lockout #{lockout_number}\n\n"
+            f"If this wasn't you, change your password as soon as the lockout expires.\n"
+        )
         return self.send_email(to_email, subject, body_html, body_text)
 
+    # =========================================================================
+    # Trial lifecycle
+    # =========================================================================
+
+    def send_trial_expiring_email(
+        self,
+        to_email: str,
+        user_name: str,
+        org_name: str,
+        days_remaining: int,
+    ) -> bool:
+        plural = "s" if days_remaining != 1 else ""
+        subject = f"Your ClarionLabs.AI trial expires in {days_remaining} day{plural}"
+        body = (
+            self._eyebrow("Trial expiring soon")
+            + self._heading(f"{days_remaining} day{plural} left on your trial")
+            + self._paragraph(f"Hi {user_name},")
+            + self._paragraph(
+                f"Your ClarionLabs.AI free trial for <strong>{org_name}</strong> expires "
+                f"in <strong>{days_remaining} day{plural}</strong>. Upgrade to keep your "
+                "campaigns optimized and your data flowing."
+            )
+            + self._clarion_button("Upgrade to Standard", f"{self._frontend_url}/saas/admin?tab=billing")
+            + self._paragraph(
+                f'<span style="font-size:13px; color:{self.CLARION_INK_MUTE};">'
+                "After your trial ends, you'll still be able to view your data but won't "
+                "be able to create or modify records until you upgrade.</span>"
+            )
+        )
+        body_html = self._email_chrome(
+            preheader=f"Your free trial for {org_name} ends in {days_remaining} day{plural}.",
+            body_html=body,
+        )
+        return self.send_email(to_email, subject, body_html)
+
+    def send_trial_expired_email(
+        self,
+        to_email: str,
+        user_name: str,
+        org_name: str,
+    ) -> bool:
+        subject = "Your ClarionLabs.AI free trial has expired"
+        body = (
+            self._eyebrow("Trial ended")
+            + self._heading("Your free trial has expired")
+            + self._paragraph(f"Hi {user_name},")
+            + self._paragraph(
+                f"Your free trial for <strong>{org_name}</strong> has expired. Your data "
+                "is safe &mdash; you can still log in and view everything. However, "
+                "creating or modifying records is paused until you upgrade."
+            )
+            + self._clarion_button("Upgrade now", f"{self._frontend_url}/saas/admin?tab=billing")
+        )
+        body_html = self._email_chrome(
+            preheader=f"Your trial for {org_name} has expired. Upgrade to continue.",
+            body_html=body,
+        )
+        return self.send_email(to_email, subject, body_html)
 
     # =========================================================================
-    # GDPR/CCPA DELETION EMAILS
+    # Team invitation
+    # =========================================================================
+
+    def send_invitation_email(
+        self,
+        to_email: str,
+        org_name: str,
+        inviter_name: str,
+        role: str,
+        accept_url: str,
+    ) -> bool:
+        subject = f"You've been invited to join {org_name} on ClarionLabs.AI"
+        body = (
+            self._eyebrow("Team invitation")
+            + self._heading(f"Join {org_name}")
+            + self._paragraph(f"Hi there,")
+            + self._paragraph(
+                f"<strong>{inviter_name}</strong> has invited you to join "
+                f"<strong>{org_name}</strong> on ClarionLabs.AI as a <strong>{role}</strong>."
+            )
+            + self._clarion_button("Accept invitation", accept_url)
+            + self._paragraph(
+                f'<span style="font-size:13px; color:{self.CLARION_INK_MUTE};">'
+                "This invitation expires in 7 days. If you didn't expect this email, "
+                "you can safely ignore it.</span>"
+            )
+        )
+        body_html = self._email_chrome(
+            preheader=f"{inviter_name} invited you to {org_name} as {role}.",
+            body_html=body,
+        )
+        return self.send_email(to_email, subject, body_html)
+
+    # =========================================================================
+    # Onboarding drip — shared CTA wrapper
+    # =========================================================================
+
+    def _onboarding_email_wrapper(self, title: str, body_content: str) -> str:
+        """Legacy entry point kept for callers; defers to the Clarion shell."""
+        body = self._eyebrow("Get started") + self._heading(title) + body_content
+        return self._email_chrome(preheader=title, body_html=body)
+
+    def _onboarding_cta_button(self, label: str, url: str) -> str:
+        return self._clarion_button(label, url)
+
+    def send_welcome_email(
+        self,
+        to_email: str,
+        user_name: str,
+        org_name: str,
+    ) -> bool:
+        subject = "Welcome to ClarionLabs.AI — Let's Get Started"
+        display_name = user_name or "there"
+        body_content = (
+            self._paragraph(f"Hi {display_name},")
+            + self._paragraph(
+                f"Welcome to ClarionLabs.AI. Your organization "
+                f"<strong>{org_name}</strong> is set up and ready to go."
+            )
+            + self._paragraph("Here's what to do next:")
+            + f"""
+<ol style="margin:0 0 18px 0; padding-left:20px; font-family:{self.FONT_STACK}; font-size:15px; color:{self.CLARION_INK_SOFT}; line-height:2;">
+  <li><strong>Connect a platform</strong> &mdash; Link Google Ads, Meta Ads, or GA4</li>
+  <li><strong>Invite your team</strong> &mdash; Add colleagues to collaborate</li>
+  <li><strong>Explore AI insights</strong> &mdash; Ask questions about your data</li>
+</ol>"""
+            + self._clarion_button("Go to your dashboard", f"{self._frontend_url}/saas/dashboard")
+            + self._alert_box(
+                "Your 14-day free trial is now active. You have full access to all features.",
+                tone="info",
+            )
+            + self._paragraph("We're excited to have you on board.")
+        )
+        body_html = self._onboarding_email_wrapper("Welcome to ClarionLabs.AI", body_content)
+        return self.send_email(to_email, subject, body_html)
+
+    def send_connect_platforms_email(
+        self,
+        to_email: str,
+        user_name: str,
+    ) -> bool:
+        subject = "Connect Your First Platform in 2 Minutes"
+        display_name = user_name or "there"
+        body_content = (
+            self._paragraph(f"Hi {display_name},")
+            + self._paragraph(
+                "The fastest way to unlock ClarionLabs.AI is to connect your first "
+                "advertising platform. It takes about 2 minutes."
+            )
+            + self._paragraph("We support:")
+            + f"""
+<ul style="margin:0 0 18px 0; padding-left:20px; font-family:{self.FONT_STACK}; font-size:15px; color:{self.CLARION_INK_SOFT}; line-height:2;">
+  <li><strong>Google Ads</strong> &mdash; Campaign performance, search terms, conversions</li>
+  <li><strong>Meta Ads</strong> &mdash; Facebook &amp; Instagram campaigns, creatives, audiences</li>
+  <li><strong>Google Analytics 4</strong> &mdash; Website traffic and conversion data</li>
+</ul>"""
+            + self._paragraph("Once connected, your data starts syncing automatically — no manual uploads needed.")
+            + self._clarion_button("Connect a platform", f"{self._frontend_url}/saas/connections")
+        )
+        body_html = self._onboarding_email_wrapper("Connect your data", body_content)
+        return self.send_email(to_email, subject, body_html)
+
+    def send_invite_team_email(
+        self,
+        to_email: str,
+        user_name: str,
+        org_name: str,
+    ) -> bool:
+        subject = "Your Team is Missing Out"
+        display_name = user_name or "there"
+        body_content = (
+            self._paragraph(f"Hi {display_name},")
+            + self._paragraph(
+                f"ClarionLabs.AI works best as a team tool. Invite your colleagues to "
+                f"<strong>{org_name}</strong> so everyone can access the same insights."
+            )
+            + self._paragraph("Team members can:")
+            + f"""
+<ul style="margin:0 0 18px 0; padding-left:20px; font-family:{self.FONT_STACK}; font-size:15px; color:{self.CLARION_INK_SOFT}; line-height:2;">
+  <li>Ask the AI Analyst questions about your campaigns</li>
+  <li>View real-time performance dashboards</li>
+  <li>Receive automated alerts and weekly digests</li>
+</ul>"""
+            + self._clarion_button("Invite team members", f"{self._frontend_url}/saas/admin?tab=team")
+            + self._paragraph(
+                f'<span style="font-size:13px; color:{self.CLARION_INK_MUTE};">'
+                "You can add up to 10 team members on your current plan.</span>"
+            )
+        )
+        body_html = self._onboarding_email_wrapper("Collaborate with your team", body_content)
+        return self.send_email(to_email, subject, body_html)
+
+    def send_first_insights_email(
+        self,
+        to_email: str,
+        user_name: str,
+    ) -> bool:
+        subject = "Your First Insights Are Ready"
+        display_name = user_name or "there"
+        body_content = (
+            self._paragraph(f"Hi {display_name},")
+            + self._paragraph("Great news — your data has synced and your AI-powered insights are ready.")
+            + self._paragraph("Try asking the AI Analyst things like:")
+            + f"""
+<ul style="margin:0 0 18px 0; padding-left:20px; font-family:{self.FONT_STACK}; font-size:15px; color:{self.CLARION_INK_SOFT}; line-height:2;">
+  <li>"Which campaigns had the best ROAS this week?"</li>
+  <li>"Show me my top converting search terms"</li>
+  <li>"How is my spend trending month over month?"</li>
+</ul>"""
+            + self._paragraph("The more data that flows in, the smarter the insights get.")
+            + self._clarion_button("Ask the AI Analyst", f"{self._frontend_url}/saas/analyst")
+        )
+        body_html = self._onboarding_email_wrapper("Your insights are ready", body_content)
+        return self.send_email(to_email, subject, body_html)
+
+    def send_power_features_email(
+        self,
+        to_email: str,
+        user_name: str,
+    ) -> bool:
+        subject = "5 Things Most Users Miss"
+        display_name = user_name or "there"
+        body_content = (
+            self._paragraph(f"Hi {display_name},")
+            + self._paragraph(
+                "You've been using ClarionLabs.AI for a week — here are some features "
+                "you might not have tried yet:"
+            )
+            + f"""
+<ol style="margin:0 0 18px 0; padding-left:20px; font-family:{self.FONT_STACK}; font-size:15px; color:{self.CLARION_INK_SOFT}; line-height:2;">
+  <li><strong>Weekly Digests</strong> &mdash; Automated performance summaries delivered every Monday</li>
+  <li><strong>Campaign Alerts</strong> &mdash; Get notified when spend or conversions cross your thresholds</li>
+  <li><strong>Cross-Platform Analysis</strong> &mdash; Compare Google Ads vs Meta Ads side by side</li>
+  <li><strong>Natural Language Queries</strong> &mdash; Ask complex questions in plain English</li>
+  <li><strong>BAA Compliance</strong> &mdash; HIPAA-compliant data handling with signed BAAs</li>
+</ol>"""
+            + self._clarion_button("Explore features", f"{self._frontend_url}/saas/dashboard")
+        )
+        body_html = self._onboarding_email_wrapper("Get more from ClarionLabs.AI", body_content)
+        return self.send_email(to_email, subject, body_html)
+
+    def send_checkin_email(
+        self,
+        to_email: str,
+        user_name: str,
+        org_name: str,
+    ) -> bool:
+        subject = "How's It Going? We're Here to Help"
+        display_name = user_name or "there"
+        body_content = (
+            self._paragraph(f"Hi {display_name},")
+            + self._paragraph(
+                f"You've had <strong>{org_name}</strong> on ClarionLabs.AI for 10 days now. "
+                "How's everything going?"
+            )
+            + self._paragraph(
+                "If you have any questions about setup, features, or best practices &mdash; "
+                "we're here to help. Just reply to this email and a real person will get back to you."
+            )
+            + self._paragraph("A few things to check on:")
+            + f"""
+<ul style="margin:0 0 18px 0; padding-left:20px; font-family:{self.FONT_STACK}; font-size:15px; color:{self.CLARION_INK_SOFT}; line-height:2;">
+  <li>Are all your ad accounts connected and syncing?</li>
+  <li>Have you tried the AI Analyst yet?</li>
+  <li>Is your team set up with the right access levels?</li>
+</ul>"""
+            + self._clarion_button("View your dashboard", f"{self._frontend_url}/saas/dashboard")
+            + self._paragraph(
+                f'<span style="font-size:13px; color:{self.CLARION_INK_MUTE};">'
+                "Your free trial has a few days left. Upgrade anytime to keep your data flowing.</span>"
+            )
+        )
+        body_html = self._onboarding_email_wrapper("Quick check-in", body_content)
+        return self.send_email(to_email, subject, body_html)
+
+    # =========================================================================
+    # GDPR/CCPA deletion lifecycle
     # =========================================================================
 
     def send_deletion_requested_email(
@@ -1092,71 +933,42 @@ We recommend changing your password as soon as the lockout expires.
         user_name: Optional[str] = None,
         scheduled_date: Optional[str] = None,
     ) -> bool:
-        """Send confirmation that account deletion has been requested."""
         subject = "ClarionLabs.AI — Account Deletion Requested"
         display_name = user_name or "there"
-        cancel_url = f"{settings.FRONTEND_URL}/auth/cancel-deletion"
+        cancel_url = f"{self._frontend_url}/auth/cancel-deletion"
 
-        body_html = f"""
-        <html>
-            <head>
-                <style>
-                    body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
-                    .container {{ max-width: 600px; margin: 0 auto; padding: 20px; }}
-                    .header {{ background: linear-gradient(135deg, #ef4444 0%, #f59e0b 100%);
-                              color: white; padding: 30px; border-radius: 8px 8px 0 0; text-align: center; }}
-                    .content {{ background: #f9fafb; padding: 30px; border-radius: 0 0 8px 8px; }}
-                    .warning {{ background: #fef3cd; border-left: 4px solid #ffc107;
-                               padding: 12px; margin: 20px 0; }}
-                    .info {{ background: #d1ecf1; border-left: 4px solid #17a2b8;
-                            padding: 12px; margin: 20px 0; font-size: 14px; }}
-                </style>
-            </head>
-            <body>
-                <div class="container">
-                    <div class="header">
-                        <h1 style="margin: 0;">Account Deletion Requested</h1>
-                    </div>
-                    <div class="content">
-                        <p>Hi {display_name},</p>
-
-                        <div class="warning">
-                            <strong>Your account is scheduled for deletion on {scheduled_date}.</strong><br>
-                            All your data will be permanently removed after this date.
-                        </div>
-
-                        <div class="info">
-                            <strong>Changed your mind?</strong><br>
-                            You can cancel this request at any time before the scheduled date by
-                            <a href="{cancel_url}" style="color: #06b6d4;">clicking here</a>
-                            or logging in and visiting your account settings.
-                        </div>
-
-                        <p>If you did not request this deletion, please contact us immediately at
-                        support@clarionlabs.ai</p>
-
-                        <p>&mdash; The ClarionLabs.AI Team</p>
-                    </div>
-                </div>
-            </body>
-        </html>
-        """
-
-        body_text = f"""
-Account Deletion Requested
-
-Hi {display_name},
-
-Your account is scheduled for deletion on {scheduled_date}.
-All your data will be permanently removed after this date.
-
-Changed your mind? Cancel at: {cancel_url}
-
-If you did not request this, contact support@clarionlabs.ai immediately.
-
-- The ClarionLabs.AI Team
-        """
-
+        body = (
+            self._eyebrow("Account deletion")
+            + self._heading("Deletion requested")
+            + self._paragraph(f"Hi {display_name},")
+            + self._alert_box(
+                f"<strong>Your account is scheduled for deletion on {scheduled_date}.</strong><br/>"
+                "All your data will be permanently removed after this date.",
+                tone="warn",
+            )
+            + self._alert_box(
+                f'<strong>Changed your mind?</strong> Cancel the request any time before '
+                f'the scheduled date by <a href="{cancel_url}" style="color:{self.CLARION_TEAL}; text-decoration:none;">clicking here</a> '
+                "or logging in and visiting your account settings.",
+                tone="info",
+            )
+            + self._clarion_button("Cancel deletion", cancel_url, tone="ghost")
+            + self._paragraph(
+                "If you didn't request this deletion, please contact us immediately at "
+                f'<a href="mailto:support@clarionlabs.ai" style="color:{self.CLARION_TEAL}; text-decoration:none;">support@clarionlabs.ai</a>.'
+            )
+        )
+        body_html = self._email_chrome(
+            preheader=f"Your account will be deleted on {scheduled_date}.",
+            body_html=body,
+        )
+        body_text = (
+            f"Account Deletion Requested\n\n"
+            f"Hi {display_name},\n\n"
+            f"Your account is scheduled for deletion on {scheduled_date}.\n\n"
+            f"Cancel at: {cancel_url}\n\n"
+            f"If you didn't request this, contact support@clarionlabs.ai immediately.\n"
+        )
         return self.send_email(to_email, subject, body_html, body_text)
 
     def send_deletion_cancelled_email(
@@ -1164,55 +976,28 @@ If you did not request this, contact support@clarionlabs.ai immediately.
         to_email: str,
         user_name: Optional[str] = None,
     ) -> bool:
-        """Send confirmation that account deletion was cancelled."""
         subject = "ClarionLabs.AI — Account Deletion Cancelled"
         display_name = user_name or "there"
 
-        body_html = f"""
-        <html>
-            <head>
-                <style>
-                    body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
-                    .container {{ max-width: 600px; margin: 0 auto; padding: 20px; }}
-                    .header {{ background: linear-gradient(135deg, #667eea 0%, #06b6d4 100%);
-                              color: white; padding: 30px; border-radius: 8px 8px 0 0; text-align: center; }}
-                    .content {{ background: #f9fafb; padding: 30px; border-radius: 0 0 8px 8px; }}
-                    .success {{ background: #d4edda; border-left: 4px solid #28a745;
-                               padding: 12px; margin: 20px 0; }}
-                </style>
-            </head>
-            <body>
-                <div class="container">
-                    <div class="header">
-                        <h1 style="margin: 0;">Deletion Cancelled</h1>
-                    </div>
-                    <div class="content">
-                        <p>Hi {display_name},</p>
-
-                        <div class="success">
-                            Your account deletion has been cancelled. Your account is fully active again.
-                        </div>
-
-                        <p>All your data remains intact. You can continue using ClarionLabs.AI as normal.</p>
-
-                        <p>&mdash; The ClarionLabs.AI Team</p>
-                    </div>
-                </div>
-            </body>
-        </html>
-        """
-
-        body_text = f"""
-Account Deletion Cancelled
-
-Hi {display_name},
-
-Your account deletion has been cancelled. Your account is fully active again.
-All your data remains intact.
-
-- The ClarionLabs.AI Team
-        """
-
+        body = (
+            self._eyebrow("Account deletion")
+            + self._heading("Deletion cancelled")
+            + self._paragraph(f"Hi {display_name},")
+            + self._alert_box(
+                "Your account deletion has been cancelled. Your account is fully active again.",
+                tone="ok",
+            )
+            + self._paragraph("All your data remains intact. You can continue using ClarionLabs.AI as normal.")
+        )
+        body_html = self._email_chrome(
+            preheader="Your account is active again.",
+            body_html=body,
+        )
+        body_text = (
+            f"Account Deletion Cancelled\n\n"
+            f"Hi {display_name},\n\n"
+            f"Your account deletion has been cancelled. Your account is fully active.\n"
+        )
         return self.send_email(to_email, subject, body_html, body_text)
 
     def send_deletion_reminder_email(
@@ -1221,60 +1006,35 @@ All your data remains intact.
         user_name: Optional[str] = None,
         days_remaining: int = 7,
     ) -> bool:
-        """Send reminder that account will be deleted soon."""
-        subject = f"ClarionLabs.AI — Account Deletion in {days_remaining} Day{'s' if days_remaining != 1 else ''}"
+        plural = "s" if days_remaining != 1 else ""
+        subject = f"ClarionLabs.AI — Account Deletion in {days_remaining} Day{plural}"
         display_name = user_name or "there"
-        cancel_url = f"{settings.FRONTEND_URL}/auth/cancel-deletion"
+        cancel_url = f"{self._frontend_url}/auth/cancel-deletion"
 
-        body_html = f"""
-        <html>
-            <head>
-                <style>
-                    body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
-                    .container {{ max-width: 600px; margin: 0 auto; padding: 20px; }}
-                    .header {{ background: linear-gradient(135deg, #ef4444 0%, #f59e0b 100%);
-                              color: white; padding: 30px; border-radius: 8px 8px 0 0; text-align: center; }}
-                    .content {{ background: #f9fafb; padding: 30px; border-radius: 0 0 8px 8px; }}
-                    .warning {{ background: #fef3cd; border-left: 4px solid #ffc107;
-                               padding: 12px; margin: 20px 0; }}
-                </style>
-            </head>
-            <body>
-                <div class="container">
-                    <div class="header">
-                        <h1 style="margin: 0;">Deletion Reminder</h1>
-                    </div>
-                    <div class="content">
-                        <p>Hi {display_name},</p>
-
-                        <div class="warning">
-                            <strong>Your account will be permanently deleted in {days_remaining} day{'s' if days_remaining != 1 else ''}.</strong><br>
-                            Once deleted, your data cannot be recovered.
-                        </div>
-
-                        <p>If you'd like to keep your account, you can cancel the deletion by
-                        <a href="{cancel_url}" style="color: #06b6d4;">clicking here</a>.</p>
-
-                        <p>&mdash; The ClarionLabs.AI Team</p>
-                    </div>
-                </div>
-            </body>
-        </html>
-        """
-
-        body_text = f"""
-Account Deletion Reminder
-
-Hi {display_name},
-
-Your account will be permanently deleted in {days_remaining} day{'s' if days_remaining != 1 else ''}.
-Once deleted, your data cannot be recovered.
-
-Cancel at: {cancel_url}
-
-- The ClarionLabs.AI Team
-        """
-
+        body = (
+            self._eyebrow("Reminder")
+            + self._heading(f"Deletion in {days_remaining} day{plural}")
+            + self._paragraph(f"Hi {display_name},")
+            + self._alert_box(
+                f"<strong>Your account will be permanently deleted in {days_remaining} day{plural}.</strong><br/>"
+                "Once deleted, your data cannot be recovered.",
+                tone="warn",
+            )
+            + self._paragraph(
+                "If you'd like to keep your account, you can cancel the deletion below."
+            )
+            + self._clarion_button("Keep my account", cancel_url)
+        )
+        body_html = self._email_chrome(
+            preheader=f"Your account will be deleted in {days_remaining} day{plural}.",
+            body_html=body,
+        )
+        body_text = (
+            f"Account Deletion Reminder\n\n"
+            f"Hi {display_name},\n\n"
+            f"Your account will be permanently deleted in {days_remaining} day{plural}.\n\n"
+            f"Keep your account: {cancel_url}\n"
+        )
         return self.send_email(to_email, subject, body_html, body_text)
 
 

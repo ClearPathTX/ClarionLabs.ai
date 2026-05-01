@@ -49,7 +49,9 @@ RUN useradd -m -u 1000 celeryuser && chown -R celeryuser:celeryuser /app \
 USER celeryuser
 
 # Run Celery worker
-# -Q celery,critical: consume both the default queue and the critical queue (mac_mini,
-# dialer, webhook tasks). 'batch' tasks (ML, digests, embeddings) are intentionally
+# -Q celery,critical,cpts: consume the default queue + critical queue (mac_mini,
+# dialer, webhook tasks) + the cpts cross-codebase queue (CPTS dispatches tasks
+# like saas.salesforce_initial_setup that need to run inside this codebase's
+# session/RLS context). 'batch' tasks (ML, digests, embeddings) are intentionally
 # excluded here to prevent long-running jobs from starving real-time lead contact tasks.
-CMD ["celery", "-A", "app.worker", "worker", "--loglevel=info", "--concurrency=4", "-Q", "celery,critical"]
+CMD ["celery", "-A", "app.worker", "worker", "--loglevel=info", "--concurrency=4", "-Q", "celery,critical,cpts"]

@@ -193,23 +193,7 @@ export interface LeadDetail {
   sec_plan_type: string | null
   sec_provider_phone: string | null
 
-  // VOB Per Facility
-  live_vob_maple_moon: boolean
-  live_vob_momentous: boolean
-  live_vob_quest2recovery: boolean
-  live_vob_spark_to_recovery: boolean
-  live_vob_simonds: boolean
-  live_vob_quest_bh: boolean
-  live_vob_forward_recovery: boolean
-  live_vob_new_beginnings: boolean
-  live_vob_bright_mission: boolean
-  live_vob_golden_road: boolean
-  live_vob_nectar: boolean
-  live_vob_pathways: boolean
-  live_vob_wellness_haven: boolean
-  live_vob_flagler: boolean
-  live_vob_prism: boolean
-  // Multi-org facility VOB flags (JSONB — replaces hardcoded live_vob_* booleans)
+  // VOB flags — JSONB keyed by facility slug
   facility_vob_flags?: Record<string, boolean> | null
   assessment_status: string | null
 
@@ -262,25 +246,7 @@ export interface LeadDetail {
   current_medications: string | null
   current_legal_issues: string | null
 
-  // Admit Alert Per Facility
-  admit_alert_maple_moon: boolean
-  admit_alert_momentous: boolean
-  admit_alert_quest2recovery: boolean
-  admit_alert_spark_to_recovery: boolean
-  admit_alert_simonds: boolean
-  admit_alert_quest_bh: boolean
-  admit_alert_forward_recovery: boolean
-  admit_alert_new_beginnings: boolean
-  admit_alert_nectar: boolean
-  admit_alert_pathways: boolean
-  admit_alert_wellness_haven: boolean
-  admit_alert_flagler: boolean
-  admit_alert_prism: boolean
-  admit_alert_golden_road: boolean
-  admit_alert_west_hollywood: boolean
-  admit_alert_mindfree: boolean
-  admit_alert_bright_mission: boolean
-  // Multi-org facility admit alert flags (JSONB — replaces hardcoded admit_alert_* booleans)
+  // Admit alert flags — JSONB keyed by facility slug
   facility_admit_alerts?: Record<string, boolean> | null
 
   // Data completeness indicators
@@ -727,22 +693,6 @@ export interface LeadUpdateRequest {
   sec_plan_type?: string
   sec_provider_phone?: string
 
-  // VOB Per Facility
-  live_vob_maple_moon?: boolean
-  live_vob_momentous?: boolean
-  live_vob_quest2recovery?: boolean
-  live_vob_spark_to_recovery?: boolean
-  live_vob_simonds?: boolean
-  live_vob_quest_bh?: boolean
-  live_vob_forward_recovery?: boolean
-  live_vob_new_beginnings?: boolean
-  live_vob_bright_mission?: boolean
-  live_vob_golden_road?: boolean
-  live_vob_nectar?: boolean
-  live_vob_pathways?: boolean
-  live_vob_wellness_haven?: boolean
-  live_vob_flagler?: boolean
-  live_vob_prism?: boolean
   assessment_status?: string
 
   // Financials
@@ -794,24 +744,9 @@ export interface LeadUpdateRequest {
   current_medications?: string
   current_legal_issues?: string
 
-  // Admit Alert Per Facility
-  admit_alert_maple_moon?: boolean
-  admit_alert_momentous?: boolean
-  admit_alert_quest2recovery?: boolean
-  admit_alert_spark_to_recovery?: boolean
-  admit_alert_simonds?: boolean
-  admit_alert_quest_bh?: boolean
-  admit_alert_forward_recovery?: boolean
-  admit_alert_new_beginnings?: boolean
-  admit_alert_nectar?: boolean
-  admit_alert_pathways?: boolean
-  admit_alert_wellness_haven?: boolean
-  admit_alert_flagler?: boolean
-  admit_alert_prism?: boolean
-  admit_alert_golden_road?: boolean
-  admit_alert_west_hollywood?: boolean
-  admit_alert_mindfree?: boolean
-  admit_alert_bright_mission?: boolean
+  // Admit alert and VOB flags — JSONB keyed by facility slug
+  facility_vob_flags?: Record<string, boolean>
+  facility_admit_alerts?: Record<string, boolean>
 
   // HFA / Finance
   total_amount_collected?: number
@@ -1062,20 +997,20 @@ class CRMApiService {
     return response.json()
   }
 
-  /** Bulk "Send Email" — stub queues outbound email (SES dispatch deferred). */
+  /** Bulk "Send Email" — dispatches branded SES email to selected leads. */
   async bulkSendLeadEmail(
     lead_ids: number[],
     subject: string,
     body: string,
-  ): Promise<{ queued_count: number; skipped_no_email: number }> {
+  ): Promise<{ sent_count: number; failed_count: number; skipped_no_email: number }> {
     const response = await apiFetch(`${this.baseUrl}/leads/bulk/send-email`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify({ lead_ids, subject, body }),
     })
     if (!response.ok) {
-      const error = await response.json().catch(() => ({ detail: 'Failed to queue email' }))
-      throw new Error(error.detail || 'Failed to queue email')
+      const error = await response.json().catch(() => ({ detail: 'Failed to send email' }))
+      throw new Error(error.detail || 'Failed to send email')
     }
     return response.json()
   }
@@ -2899,13 +2834,13 @@ export const contactApi = {
     contact_ids: string[],
     subject: string,
     body: string,
-  ): Promise<{ queued_count: number; skipped_no_email: number }> {
+  ): Promise<{ sent_count: number; failed_count: number; skipped_no_email: number }> {
     const r = await apiFetch(`${_contactBase}/contacts/bulk/send-email`, {
       method: 'POST',
       headers: _authHeaders(),
       body: JSON.stringify({ contact_ids, subject, body }),
     })
-    if (!r.ok) throw new Error('Failed to queue email')
+    if (!r.ok) throw new Error('Failed to send email')
     return r.json()
   },
 
@@ -3047,8 +2982,13 @@ export interface ImportJobStatus {
 
 export const importWizardApi = {
   /**
-   * Upload and analyze a ZIP/CSV file.
-   * Uses XMLHttpRequest for upload progress tracking.
+   * Upload a ZIP/CSV file and poll for analysis results.
+   *
+   * Phase 1 (0-50%): XHR upload to POST /import-wizard/analyze — returns session_id immediately.
+   * Phase 2 (50-100%): Poll GET /import-wizard/analyze-status/{session_id} until done.
+   *
+   * This two-phase approach avoids ALB/proxy idle-timeout on large files where
+   * the server-side analysis (row counting, S3 upload) can take 60+ seconds.
    */
   analyze(
     file: File,
@@ -3060,33 +3000,67 @@ export const importWizardApi = {
       const formData = new FormData()
       formData.append('file', file)
 
-      // Upload progress (0-90%)
+      // Upload progress (0-50%)
       xhr.upload.onprogress = (e) => {
         if (e.lengthComputable && onProgress) {
-          const pct = Math.round((e.loaded / e.total) * 90)
+          const pct = Math.round((e.loaded / e.total) * 50)
           onProgress('uploading', pct)
         }
       }
 
-      // Upload complete — server is now analyzing
       xhr.upload.onload = () => {
-        if (onProgress) onProgress('analyzing', 95)
+        if (onProgress) onProgress('uploading', 50)
       }
 
       xhr.onload = () => {
         if (xhr.status >= 200 && xhr.status < 300) {
-          if (onProgress) onProgress('analyzing', 100)
+          let body: { session_id: string; status: string }
           try {
-            resolve(JSON.parse(xhr.responseText))
+            body = JSON.parse(xhr.responseText)
           } catch {
             reject(new Error('Invalid response from server'))
+            return
           }
+
+          // Poll for analysis result
+          if (onProgress) onProgress('analyzing', 55)
+          let attempts = 0
+          const maxAttempts = 150 // 5 min at 2s intervals
+          const poll = async () => {
+            attempts++
+            try {
+              const r = await apiFetch(
+                `${API_BASE_URL}/crm/import-wizard/analyze-status/${body.session_id}`,
+                { headers: _authHeaders() },
+              )
+              const data = await r.json()
+
+              if (data.status === 'done') {
+                if (onProgress) onProgress('analyzing', 100)
+                resolve(data.result as ImportAnalysisResponse)
+              } else if (data.status === 'failed') {
+                reject(new Error(data.error || 'Analysis failed'))
+              } else if (attempts >= maxAttempts) {
+                reject(new Error('Analysis timed out'))
+              } else {
+                // Still analyzing — update progress bar and poll again
+                if (onProgress) {
+                  const pct = Math.min(55 + Math.round((attempts / maxAttempts) * 40), 95)
+                  onProgress('analyzing', pct)
+                }
+                setTimeout(poll, 2000)
+              }
+            } catch (e: any) {
+              reject(new Error(e.message || 'Analysis failed'))
+            }
+          }
+          setTimeout(poll, 2000)
         } else {
           try {
             const err = JSON.parse(xhr.responseText)
-            reject(new Error(err.detail || `Analysis failed (${xhr.status})`))
+            reject(new Error(err.detail || `Upload failed (${xhr.status})`))
           } catch {
-            reject(new Error(`Analysis failed (${xhr.status})`))
+            reject(new Error(`Upload failed (${xhr.status})`))
           }
         }
       }
@@ -3095,7 +3069,7 @@ export const importWizardApi = {
       xhr.ontimeout = () => reject(new Error('Upload timed out'))
 
       xhr.open('POST', `${API_BASE_URL}/crm/import-wizard/analyze`)
-      xhr.timeout = 600000 // 10 minutes
+      xhr.timeout = 120000 // 2 min for the upload phase only; polling is separate
       xhr.setRequestHeader('Authorization', token ? `Bearer ${token}` : '')
       xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest')
       xhr.send(formData)

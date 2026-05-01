@@ -85,9 +85,6 @@ import { SaaSDashboard } from './pages/saas/SaaSDashboard'
 import SaaSCheckoutSuccess from './pages/saas/SaaSCheckoutSuccess'
 import { MetaAccountPicker } from './pages/saas/MetaAccountPicker'
 import { MetaPagePicker } from './pages/saas/MetaPagePicker'
-import { PreviewIndex } from './pages/dev/PreviewIndex'
-import { PreviewSignUpConnect } from './pages/dev/PreviewSignUpConnect'
-import { PreviewAccountPicker } from './pages/dev/PreviewAccountPicker'
 import { SaaSMetaDashboard } from './pages/saas/SaaSMetaDashboard'
 import { SaaSGoogleAdsDashboard } from './pages/saas/SaaSGoogleAdsDashboard'
 import { SaaSSyncDashboard } from './pages/saas/SaaSSyncDashboard'
@@ -161,6 +158,24 @@ const MediaGeneratorGuard = ({ children }: { children: React.ReactNode }) => {
     return <Navigate to="/media-generator" replace />
   }
   return <>{children}</>
+}
+
+// Salesforce OAuth landing — CPTS hardcodes its post-Salesforce-OAuth redirect
+// to /saas/salesforce-mapping. If a `sf_oauth_return` flag is set in localStorage
+// (e.g. registration step 2), bounce the user back there with `?salesforce=connected`
+// so the mapping setup happens later from settings, not blocking the connect flow.
+// Without the flag, fall through to the settings → mappings tab as before.
+const SalesforceMappingLanding = () => {
+  let ret: string | null = null
+  try {
+    ret = localStorage.getItem('sf_oauth_return')
+    if (ret) localStorage.removeItem('sf_oauth_return')
+  } catch { /* localStorage unavailable */ }
+  if (ret) {
+    const sep = ret.includes('?') ? '&' : '?'
+    return <Navigate to={`${ret}${sep}salesforce=connected`} replace />
+  }
+  return <Navigate to="/saas/settings?tab=mappings" replace />
 }
 
 function App() {
@@ -294,23 +309,12 @@ function App() {
         <Route path="/saas/dashboard" element={<SaaSProtectedRoute><SaaSDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/settings" element={<SaaSProtectedRoute><SaaSUnifiedSettings /></SaaSProtectedRoute>} />
         <Route path="/saas/connections" element={<Navigate to="/saas/settings?tab=connections" replace />} />
-        <Route path="/saas/salesforce-mapping" element={<Navigate to="/saas/settings?tab=mappings" replace />} />
+        <Route path="/saas/salesforce-mapping" element={<SalesforceMappingLanding />} />
         <Route path="/saas/profile" element={<Navigate to="/saas/settings?tab=account" replace />} />
         <Route path="/saas/billing/success" element={<SaaSProtectedRoute><SaaSCheckoutSuccess /></SaaSProtectedRoute>} />
         <Route path="/saas/meta-accounts" element={<SaaSProtectedRoute><MetaAccountPicker /></SaaSProtectedRoute>} />
         <Route path="/saas/meta-pages" element={<SaaSProtectedRoute><MetaPagePicker /></SaaSProtectedRoute>} />
         <Route path="/saas/meta-leads" element={<Navigate to="/saas/meta?tab=leads" replace />} />
-
-        {/* Dev preview routes — public, no auth gate. Each surface uses
-            mock data so the new UI can be inspected without running through
-            OAuth or signup. The Meta picker routes here mount the same
-            components as /saas/meta-* but with `?preview=1` baked in to
-            short-circuit the data fetch. */}
-        <Route path="/dev/preview" element={<PreviewIndex />} />
-        <Route path="/dev/preview/sign-up-connect" element={<PreviewSignUpConnect />} />
-        <Route path="/dev/preview/account-picker" element={<PreviewAccountPicker />} />
-        <Route path="/dev/preview/meta-accounts" element={<MetaAccountPicker />} />
-        <Route path="/dev/preview/meta-pages" element={<MetaPagePicker />} />
 
         {/* SaaS App routes - same components but with SaaS auth */}
         <Route path="/saas/analyst" element={<SaaSProtectedRoute><AnalystPage /></SaaSProtectedRoute>} />

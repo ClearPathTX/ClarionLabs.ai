@@ -12,8 +12,11 @@ import { saasApi } from '../../services/saasApi'
  * — this is a one-off confirmation page, not part of a multi-
  * step flow. Minimal centered shell on var(--canvas). The mark
  * is shown on every state at 56px so the brand identity holds.
- * Auto-redirects to /saas/dashboard if the user is already
- * authenticated, otherwise surfaces a Continue → /login CTA.
+ *
+ * When a SaaS session token is already present, we treat verify
+ * as inline confirmation and auto-redirect into /saas/dashboard
+ * after REDIRECT_DELAY_MS instead of asking the user to click
+ * through to sign-in.
  * ============================================================ */
 
 const REDIRECT_DELAY_MS = 1500

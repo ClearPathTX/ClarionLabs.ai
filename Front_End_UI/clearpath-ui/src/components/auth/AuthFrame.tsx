@@ -132,20 +132,28 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
   return (
     <div data-screen-label={label} style={outerStyle}>
       {/* LEFT — Stage (hidden on narrow viewports).
-          Three rows:
-            - top:    lockup, left-aligned in the gutter
-            - middle: briefing card + module strip + demo CTA, centered and scaled up
-            - bottom: tagline + compliance line, left-aligned in the gutter
+          Flex column with three logical zones:
+            - lockup at top
+            - LiveProductStage immediately below (tight against lockup)
+            - flex:1 spacer pushes the tagline + compliance line to the bottom
+          We switched away from `gridTemplateRows: auto 1fr auto + center` because
+          the prior layout pooled empty space both above AND below the centered
+          stage on common 1280–1440 × 800–900 laptops, making the briefing card
+          read as "floating" with awkward gaps to the lockup and tagline. The
+          flex-column treatment packs lockup + stage at the top, anchors the
+          tagline to the bottom, and absorbs leftover height into a single
+          continuous gap rather than two awkward ones.
        */}
       {isWide ? (
         <div style={{
           position: 'relative', overflow: 'auto',
           borderRight: `1px solid ${COLOR.hairline}`,
           background: COLOR.stageGrad,
-          display: 'grid',
-          gridTemplateRows: 'auto 1fr auto',
+          display: 'flex',
+          flexDirection: 'column',
           padding: framePad,
-          gap: isCompact ? 12 : 0,
+          gap: isCompact ? 18 : 28,
+          minHeight: 0,
         }}>
           {/* Ambient glow background — three radial halos along a
               diagonal. Tuned per-theme so warmth reads correctly on
@@ -158,16 +166,20 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
 
           {/* Top — lockup, left-aligned. `sm` size in compact mode so the
               brand doesn't dominate cramped 13" stages. */}
-          <div style={{ position: 'relative', zIndex: 2 }}>
+          <div style={{ position: 'relative', zIndex: 2, flexShrink: 0 }}>
             <AuthLockup accent={ROLE.logo} size={isCompact ? 'sm' : 'md'} animated />
           </div>
 
-          {/* Middle — briefing card + module strip + demo CTA, centered. */}
+          {/* LiveProductStage — sits immediately below the lockup so the
+              two read as a continuous brand+preview block. The wrapper
+              clips its width but doesn't grab vertical space; if the
+              stage is shorter than the viewport, the spacer below
+              absorbs the leftover. */}
           <div style={{
             position: 'relative', zIndex: 2,
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            display: 'flex', justifyContent: 'center',
             width: '100%',
-            minHeight: 0,
+            flexShrink: 0,
           }}>
             <div style={{ width: '100%', maxWidth: isCompact ? 560 : 720 }}>
               <LiveProductStage
@@ -180,11 +192,16 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
             </div>
           </div>
 
-          {/* Bottom — tagline + compliance line, left-aligned */}
-          <div style={{ position: 'relative', zIndex: 2, display: 'flex', flexDirection: 'column', gap: isCompact ? 8 : 12 }}>
+          {/* Spacer — eats the leftover height. Without this the bottom
+              row would butt up against the stage on tall viewports. */}
+          <div style={{ flex: 1, minHeight: 16 }} aria-hidden />
+
+          {/* Bottom — tagline + compliance line, left-aligned. Anchored
+              to the bottom of the column by the spacer above. */}
+          <div style={{ position: 'relative', zIndex: 2, display: 'flex', flexDirection: 'column', gap: isCompact ? 8 : 12, flexShrink: 0 }}>
             <div style={{
               fontFamily: FONT.sans,
-              fontSize: 'clamp(16px, 1.6vw, 22px)', fontWeight: 600, letterSpacing: '-0.015em',
+              fontSize: 'clamp(15px, 1.4vw, 19px)', fontWeight: 600, letterSpacing: '-0.015em',
               lineHeight: 1.3, color: COLOR.ink, maxWidth: 480,
             }}>
               One signal. Every channel. Every facility.

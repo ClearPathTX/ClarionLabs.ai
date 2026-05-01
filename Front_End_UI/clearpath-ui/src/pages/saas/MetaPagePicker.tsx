@@ -25,22 +25,6 @@ interface MetaPage {
   leads_count: number
 }
 
-// ============================================================
-// Preview-mode mock data (?preview=1). Used by /dev/preview/*
-// to inspect the redesign without running through OAuth.
-// ============================================================
-const MOCK_META_PAGES: MetaPage[] = [
-  // Already-subscribed pages (top section)
-  { id: 'pg_1234567890', name: 'ClearPath Behavioral Health', has_leadgen_forms: true, is_selected: false, is_subscribed: true, leads_count: 287 },
-  { id: 'pg_2345678901', name: 'Flagler Detox Center',         has_leadgen_forms: true, is_selected: false, is_subscribed: true, leads_count: 142 },
-  // Available pages (bottom section)
-  { id: 'pg_4815162342', name: 'ClearPath · Outpatient Programs', has_leadgen_forms: true,  is_selected: false, is_subscribed: false, leads_count: 0 },
-  { id: 'pg_7188491234', name: 'ClearPath · Telehealth',          has_leadgen_forms: true,  is_selected: false, is_subscribed: false, leads_count: 0 },
-  { id: 'pg_5503291234', name: 'Flagler · Aftercare Resources',   has_leadgen_forms: true,  is_selected: false, is_subscribed: false, leads_count: 0 },
-  { id: 'pg_6603305678', name: 'ClearPath · Family Resources',    has_leadgen_forms: false, is_selected: false, is_subscribed: false, leads_count: 0 },
-  { id: 'pg_9921007890', name: 'Legacy Brand Page',               has_leadgen_forms: false, is_selected: false, is_subscribed: false, leads_count: 0 },
-]
-
 /* ============================================================
  * Local visual primitives — Clarion design-system tokens.
  * Kept inline (not exported) so this page remains a single-file
@@ -187,15 +171,6 @@ export const MetaPagePicker = () => {
   }, [])
 
   const loadPages = async () => {
-    // ?preview=1 — render with mock data (no auth, no network). Used by
-    // the dev preview routes so the redesign can be inspected without
-    // running through OAuth.
-    if (searchParams.get('preview') === '1') {
-      setPages(MOCK_META_PAGES)
-      setSelectedIds(new Set(['pg_4815162342']))
-      setLoading(false)
-      return
-    }
     try {
       setError(null)
       const data = await saasApi.getMetaPages(connectionId)
@@ -216,10 +191,12 @@ export const MetaPagePicker = () => {
   }
 
   const togglePage = (id: string) => {
-    // Don't allow toggling already-connected pages (use disconnect instead)
+    // Don't allow toggling already-connected pages (use disconnect instead).
+    // Pages without leadgen forms ARE selectable — orgs commonly subscribe a
+    // page first and add forms later. The "No leadgen forms" pill is an
+    // informational hint, not a gate.
     const page = pages.find((p) => p.id === id)
     if (page?.is_subscribed) return
-    if (page && !page.has_leadgen_forms) return
 
     setSelectedIds((prev) => {
       const next = new Set(prev)
@@ -234,13 +211,12 @@ export const MetaPagePicker = () => {
 
   const unconnectedPages = pages.filter((p) => !p.is_subscribed)
   const connectedPages = pages.filter((p) => p.is_subscribed)
-  const pagesWithForms = unconnectedPages.filter((p) => p.has_leadgen_forms)
 
   const toggleAll = () => {
-    if (selectedIds.size === pagesWithForms.length) {
+    if (selectedIds.size === unconnectedPages.length) {
       setSelectedIds(new Set())
     } else {
-      setSelectedIds(new Set(pagesWithForms.map((p) => p.id)))
+      setSelectedIds(new Set(unconnectedPages.map((p) => p.id)))
     }
   }
 
@@ -420,7 +396,7 @@ export const MetaPagePicker = () => {
     )
   }
 
-  const allSelected = pagesWithForms.length > 0 && selectedIds.size === pagesWithForms.length
+  const allSelected = unconnectedPages.length > 0 && selectedIds.size === unconnectedPages.length
 
   /* ── Main picker ────────────────────────────────────── */
   return (
@@ -658,7 +634,7 @@ export const MetaPagePicker = () => {
                 <hr style={HAIRLINE_DIVIDER} />
 
                 {/* Select All */}
-                {pagesWithForms.length > 1 && (
+                {unconnectedPages.length > 1 && (
                   <div
                     style={{
                       marginBottom: 12,
@@ -711,7 +687,7 @@ export const MetaPagePicker = () => {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 24 }}>
                   {unconnectedPages.map((page) => {
                     const isSelected = selectedIds.has(page.id)
-                    const disabled = !page.has_leadgen_forms
+                    const disabled = false
                     return (
                       <div
                         key={page.id}

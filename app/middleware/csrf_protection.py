@@ -44,6 +44,7 @@ _EXEMPT_PATH_PREFIXES = (
     "/meta-leads/sync-all",
     "/auto-dialer/webhook/",
     "/live-coach/webhook/",
+    "/webhooks/ses",
     # Mac Mini device agents — server-to-server with X-Device-Key auth, not browsers
     "/device/",
     # Public website intake — unauthenticated form submissions from external websites

@@ -23,7 +23,6 @@ from sqlalchemy.orm import Session
 
 from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403
 from app.db.session import get_db
-from app.db.crm_session import get_crm_db
 from app.models.sqlalchemy_models import CRMPreScreenRecord, CRMEnhancement as CRMLead, CRMLeadNote as CRMNote, User
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE
 
@@ -177,7 +176,7 @@ async def list_pre_screens(
     request: Request,
     lead_id: int = Path(...),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user=Depends(get_user_or_api_key),
 ):
     """List all pre-screen records for a lead."""
@@ -210,7 +209,7 @@ async def create_pre_screen(
     lead_id: int = Path(...),
     data: PreScreenCreate = ...,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user=Depends(get_user_or_api_key),
 ):
     """Create a new pre-screen record for a lead (starts as draft)."""
@@ -252,7 +251,7 @@ async def update_pre_screen(
     prescreen_id: str = Path(...),
     data: PreScreenUpdate = ...,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user=Depends(get_user_or_api_key),
 ):
     """Update a pre-screen record. Status transitions are validated."""
@@ -294,7 +293,7 @@ async def send_to_clinical(
     prescreen_id: str = Path(...),
     data: SendToClinicalRequest = ...,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user=Depends(get_user_or_api_key),
 ):
     """
@@ -369,7 +368,7 @@ async def clear_pre_screen(
     lead_id: int = Path(...),
     prescreen_id: str = Path(...),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user=Depends(get_user_or_api_key),
 ):
     """

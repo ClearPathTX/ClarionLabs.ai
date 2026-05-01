@@ -2,14 +2,14 @@
 CRM Lead Export and Related Leads API endpoints.
 
 Provides:
-- CSV export of CRM leads with all current filters
+- CSV export of CRM leads with all current filters (true DB-cursor streaming, no row cap)
 - Related leads lookup by phone/email hash
 """
 
 import csv
 import io
 from datetime import datetime
-from typing import List, Optional
+from typing import Generator, List, Optional
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
@@ -19,7 +19,6 @@ from sqlalchemy.orm import Session
 
 from .helpers import get_user_or_api_key, get_org_id_for_user
 from app.db.session import get_db
-from app.db.crm_session import get_crm_db
 from app.models.crm_models import CRMLead
 from app.models.sqlalchemy_models import User
 from app.core.tenant import get_tenant_context, TenantContext, org_query
@@ -43,7 +42,7 @@ async def export_leads_csv(
     admitted: Optional[bool] = Query(None),
     campaign_id: Optional[int] = Query(None),
     lead_source: Optional[str] = Query(None),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
 ):
     """Export CRM leads as CSV with current filters applied."""
@@ -57,6 +56,78 @@ async def export_leads_csv(
         logger.exception(f"CSV export failed for org {tenant.org_id}: {e}")
         from fastapi import HTTPException
         raise HTTPException(status_code=500, detail=f"CSV export failed: {type(e).__name__}: {e}")
+
+
+_CSV_HEADERS = [
+    "ID", "Lead ID", "Status", "Campaign", "Ad Group", "Source",
+    "Contact Name", "Contact Phone", "Contact Email",
+    "City", "State", "ZIP",
+    "VOB Verified", "Admitted", "Disposition", "Facility",
+    "Lead Score", "Rate",
+    "Patient Name", "Patient DOB", "Patient Gender",
+    "Insurance", "Policy Number",
+    "Created At", "Last Activity",
+]
+
+# Number of ORM objects to fetch from the DB cursor per round-trip.
+# Keeps memory flat regardless of total export size.
+_CHUNK_SIZE = 500
+
+
+def _lead_to_row(lead) -> list:
+    return [
+        lead.id,
+        lead.lead_id or "",
+        lead.status or "",
+        lead.campaign_name or "",
+        lead.ad_group_name or "",
+        lead.lead_source or "",
+        lead.contact_name or "",
+        lead.contact_phone or "",
+        lead.contact_email or "",
+        lead.contact_city or "",
+        lead.contact_state or "",
+        lead.contact_zip or "",
+        "Yes" if lead.vob_verified else "No",
+        "Yes" if lead.admitted else "No",
+        lead.disposition or "",
+        lead.facility_name or "",
+        lead.lead_score or "",
+        lead.rate or "",
+        lead.patient_name or "",
+        getattr(lead, "patient_dob", "") or "",
+        getattr(lead, "patient_gender", "") or "",
+        lead.insurance_name or "",
+        lead.policy_number or "",
+        lead.created_at.strftime("%Y-%m-%d %H:%M") if lead.created_at else "",
+        lead.last_activity_at.strftime("%Y-%m-%d %H:%M") if lead.last_activity_at else "",
+    ]
+
+
+def _csv_row_generator(query) -> Generator[str, None, None]:
+    """Yield CSV rows as strings, streaming from the DB cursor in chunks.
+
+    Uses yield_per so SQLAlchemy fetches _CHUNK_SIZE rows per round-trip
+    instead of loading the full result set into memory.
+    """
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+
+    # Header
+    writer.writerow(_CSV_HEADERS)
+    buf.seek(0)
+    yield buf.read()
+
+    row_count = 0
+    for lead in query.yield_per(_CHUNK_SIZE):
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(_lead_to_row(lead))
+        buf.seek(0)
+        yield buf.read()
+        row_count += 1
+
+    logger.info(f"CSV export stream complete: {row_count} rows")
 
 
 def _export_leads_csv_impl(
@@ -94,59 +165,12 @@ def _export_leads_csv_impl(
         query = query.filter(CRMLead.lead_source == lead_source)
 
     query = query.order_by(CRMLead.created_at.desc())
-    leads = query.limit(10000).all()
 
-    logger.info(f"CSV export: {len(leads)} leads for org {tenant.org_id}")
-
-    output = io.StringIO()
-    writer = csv.writer(output)
-
-    # Header row
-    writer.writerow([
-        "ID", "Lead ID", "Status", "Campaign", "Ad Group", "Source",
-        "Contact Name", "Contact Phone", "Contact Email",
-        "City", "State", "ZIP",
-        "VOB Verified", "Admitted", "Disposition", "Facility",
-        "Lead Score", "Rate",
-        "Patient Name", "Patient DOB", "Patient Gender",
-        "Insurance", "Policy Number",
-        "Created At", "Last Activity",
-    ])
-
-    for lead in leads:
-        writer.writerow([
-            lead.id,
-            lead.lead_id or "",
-            lead.status or "",
-            lead.campaign_name or "",
-            lead.ad_group_name or "",
-            lead.lead_source or "",
-            lead.contact_name or "",
-            lead.contact_phone or "",
-            lead.contact_email or "",
-            lead.contact_city or "",
-            lead.contact_state or "",
-            lead.contact_zip or "",
-            "Yes" if lead.vob_verified else "No",
-            "Yes" if lead.admitted else "No",
-            lead.disposition or "",
-            lead.facility_name or "",
-            lead.lead_score or "",
-            lead.rate or "",
-            lead.patient_name or "",
-            getattr(lead, "patient_dob", "") or "",
-            getattr(lead, "patient_gender", "") or "",
-            lead.insurance_name or "",
-            lead.policy_number or "",
-            lead.created_at.strftime("%Y-%m-%d %H:%M") if lead.created_at else "",
-            lead.last_activity_at.strftime("%Y-%m-%d %H:%M") if lead.last_activity_at else "",
-        ])
-
-    output.seek(0)
-    filename = f"crm-leads-export-{datetime.utcnow().strftime('%Y-%m-%d')}.csv"
+    filename = f"crm-leads-export-{datetime.utcnow().strftime('%Y-%m-%d-%H%M%S')}.csv"
+    logger.info(f"CSV export started for org {tenant.org_id}")
 
     return StreamingResponse(
-        iter([output.getvalue()]),
+        _csv_row_generator(query),
         media_type="text/csv",
         headers={"Content-Disposition": f"attachment; filename={filename}"},
     )

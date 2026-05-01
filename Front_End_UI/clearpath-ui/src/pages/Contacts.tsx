@@ -518,7 +518,7 @@ export const Contacts = () => {
           if (!subject) return
           const body = prompt('Email body?') || ''
           const res = await contactApi.bulkSendEmail(Array.from(selected), subject, body)
-          alert(`Queued ${res.queued_count} (skipped ${res.skipped_no_email} with no email)`)
+          alert(`Sent ${res.sent_count} emails${res.failed_count ? ` (${res.failed_count} failed)` : ''} — ${res.skipped_no_email} skipped (no email)`)
           loadContacts()
         }}
       >

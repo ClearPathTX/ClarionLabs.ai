@@ -14,7 +14,6 @@ from sqlalchemy.orm import Session
 
 from .helpers import get_user_or_api_key, get_org_id_for_user, require_role
 from app.db.session import get_db
-from app.db.crm_session import get_crm_db
 from app.models.sqlalchemy_models import (
     User, CRMTeamGroup, CRMTeamGroupMember, OrganizationMember,
 )
@@ -79,7 +78,7 @@ class TeamGroupMembersAddResponse(BaseModel):
 async def list_team_groups(
     include_inactive: bool = Query(False),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """List all team groups for the org."""
@@ -113,7 +112,7 @@ async def create_team_group(
     request: Request,
     data: TeamGroupCreate,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Create a new team group (admin only)."""
@@ -157,7 +156,7 @@ async def update_team_group(
     group_id: int = Path(...),
     data: TeamGroupUpdate = ...,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Update a team group (admin only)."""
@@ -207,7 +206,7 @@ async def delete_team_group(
     request: Request,
     group_id: int = Path(...),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Deactivate a team group (admin only). Does not delete — sets is_active=False."""
@@ -238,7 +237,7 @@ async def delete_team_group(
 async def list_group_members(
     group_id: int = Path(...),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """List members of a team group."""
@@ -283,7 +282,7 @@ async def add_group_members(
     group_id: int = Path(...),
     data: TeamGroupMemberAdd = ...,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Add members to a team group (admin only). Skips duplicates."""
@@ -338,7 +337,7 @@ async def remove_group_member(
     group_id: int = Path(...),
     member_user_id: int = Path(...),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Remove a member from a team group (admin only)."""

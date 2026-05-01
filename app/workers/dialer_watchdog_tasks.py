@@ -2,12 +2,21 @@
 Celery task: dialer watchdog.
 
 Hard-kills calls for reps whose browser has gone away while the dialer is
-parked on `awaiting_decision=True`. The dialing loop's own CLIENT_STALL
-recovery fires at 75s, but the in-flight Twilio call leg keeps ringing or
-drops to voicemail in the dead browser the whole time. This task is a
-shorter, narrower safety net that hangs up the active call and clears
-state once the rep has been silent for >30s, so the next rep (or the
-same rep on a fresh tab) can pick up where things left off.
+parked on `awaiting_decision=True` AND no active call has actually bridged
+to the rep yet. The dialing loop's own CLIENT_STALL recovery fires at 75s,
+but the in-flight Twilio call leg keeps ringing or drops to voicemail in
+the dead browser the whole time. This task is a narrower safety net that
+hangs up the active call and clears state once the rep has been silent
+beyond the threshold.
+
+Two guards keep this from killing live conversations:
+  * rep_connected=True on any active call means the rep's softphone has
+    actually answered and audio is flowing — Twilio's WebRTC continues
+    fine even when the tab is backgrounded, so the heartbeat going stale
+    is meaningless.
+  * The threshold sits above Chrome's backgrounded-tab setInterval throttle
+    floor (~60s) so a rep glancing at Salesforce or notes mid-call doesn't
+    age out and lose the call.
 """
 
 from loguru import logger
@@ -15,14 +24,17 @@ from loguru import logger
 from app.workers.celery_app import celery_app
 
 
-_STUCK_HEARTBEAT_THRESHOLD = 30  # seconds
+# 90s > Chrome's ~60s backgrounded-tab setInterval throttle floor.
+# Lines up with the dialing-loop's 75s CLIENT_HEARTBEAT_TIMEOUT_SECONDS.
+_STUCK_HEARTBEAT_THRESHOLD = 90  # seconds
 
 
 @celery_app.task(name="app.workers.dialer_watchdog_tasks.kill_stuck_calls")
 def kill_stuck_calls() -> dict:
     """
     Force-clear awaiting_decision + hang up active Twilio calls for any rep
-    whose client heartbeat is stale beyond the threshold.
+    whose client heartbeat is stale beyond the threshold AND who has no
+    rep-connected call in progress.
     """
     from app.services.dialer_redis_store import get_dialer_store
     from app.core.config import settings
@@ -38,6 +50,7 @@ def kill_stuck_calls() -> dict:
     twilio_client = None
     cleared = 0
     hangups = 0
+    skipped_live = 0
 
     for rep_id in rep_ids:
         try:
@@ -50,6 +63,27 @@ def kill_stuck_calls() -> dict:
                 continue
 
             sids = store.get_active_call_sids(rep_id)
+
+            # Skip if the rep is in a real conversation. rep_connected flips
+            # True on dial-status=completed (rep softphone answered) and the
+            # WebRTC audio path is independent of the heartbeat-polling tab.
+            has_live_call = False
+            for sid in sids:
+                try:
+                    result = store.get_active_call(sid)
+                    if result and getattr(result[1], "rep_connected", False):
+                        has_live_call = True
+                        break
+                except Exception as e:
+                    logger.warning(f"[WATCHDOG] Failed to inspect call {sid} for rep {rep_id}: {e}")
+            if has_live_call:
+                logger.info(
+                    f"[WATCHDOG] Rep {rep_id} heartbeat stale ({heartbeat_age:.0f}s) but "
+                    f"rep_connected=True on active call — leaving live conversation alone"
+                )
+                skipped_live += 1
+                continue
+
             logger.warning(
                 f"[WATCHDOG] Rep {rep_id} awaiting_decision=True with stale heartbeat "
                 f"({heartbeat_age:.0f}s) — hanging up {len(sids)} active call(s) and clearing state"
@@ -78,4 +112,5 @@ def kill_stuck_calls() -> dict:
         "reps_checked": len(rep_ids),
         "reps_cleared": cleared,
         "hangups": hangups,
+        "skipped_live": skipped_live,
     }

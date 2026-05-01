@@ -43,6 +43,17 @@ router = APIRouter(prefix="/saas/billing", tags=["SaaS Billing"])
 
 STRIPE_WEBHOOK_SECRET = os.getenv("STRIPE_WEBHOOK_SECRET")
 
+
+def _require_billing_enabled() -> None:
+    """Guard for mutating billing endpoints. Returns 503 while
+    settings.BILLING_ENABLED is false so a misbehaving frontend can't trigger
+    Stripe API calls before the merchant account is set up."""
+    if not settings.BILLING_ENABLED:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Billing temporarily disabled",
+        )
+
 # Replay prevention constants
 STRIPE_WEBHOOK_REDIS_PREFIX = "stripe_webhook:"
 STRIPE_WEBHOOK_EVENT_TTL = 86400  # 24 hours
@@ -133,7 +144,8 @@ def _get_user_org(user_id: int, db: Session) -> Organization:
 @router.post("/create-customer", response_model=CreateCustomerResponse)
 async def create_stripe_customer(
     current_user: User = Depends(get_current_saas_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: None = Depends(_require_billing_enabled),
 ):
     """
     Create a Stripe customer for the authenticated user's organization.
@@ -170,7 +182,8 @@ async def create_stripe_customer(
 @router.post("/create-subscription", response_model=CreateSubscriptionResponse)
 async def create_subscription(
     current_user: User = Depends(get_current_saas_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: None = Depends(_require_billing_enabled),
 ):
     """
     Create a Stripe subscription with an incomplete payment intent.
@@ -226,7 +239,8 @@ async def create_subscription(
 async def create_checkout_session(
     request: CheckoutSessionRequest,
     current_user: User = Depends(get_current_saas_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: None = Depends(_require_billing_enabled),
 ):
     """
     Create a Stripe Checkout session for subscription signup.
@@ -403,7 +417,8 @@ async def get_subscription_status(
 async def create_customer_portal_session(
     request: PortalSessionRequest,
     current_user: User = Depends(get_current_saas_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: None = Depends(_require_billing_enabled),
 ):
     """
     Create a Stripe Customer Portal session.

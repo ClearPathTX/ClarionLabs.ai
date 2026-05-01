@@ -13,7 +13,6 @@ from sqlalchemy.orm import Session
 
 from .helpers import get_user_or_api_key, get_org_id_for_user
 from app.db.session import get_db
-from app.db.crm_session import get_crm_db
 from app.models.crm_models import CRMAuditLog
 from app.models.sqlalchemy_models import User
 
@@ -55,7 +54,7 @@ async def get_lead_field_history(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Get change history for a specific field on a lead."""
@@ -79,7 +78,7 @@ async def get_contact_field_history(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Get change history for a specific field on a contact."""

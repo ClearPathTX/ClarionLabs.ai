@@ -324,24 +324,7 @@ class CRMEnhancement(Base):
     sec_plan_type = Column(String(100))
     sec_provider_phone = Column(String(50))
 
-    # VOB (Verification of Benefits) - Per Facility Checkboxes
-    live_vob_maple_moon = Column(Boolean, default=False)
-    live_vob_momentous = Column(Boolean, default=False)
-    live_vob_quest2recovery = Column(Boolean, default=False)
-    live_vob_spark_to_recovery = Column(Boolean, default=False)
-    live_vob_simonds = Column(Boolean, default=False)
-    live_vob_quest_bh = Column(Boolean, default=False)
-    live_vob_forward_recovery = Column(Boolean, default=False)
-    live_vob_new_beginnings = Column(Boolean, default=False)
-    live_vob_bright_mission = Column(Boolean, default=False)
-    live_vob_golden_road = Column(Boolean, default=False)
-    live_vob_nectar = Column(Boolean, default=False)
-    live_vob_pathways = Column(Boolean, default=False)
-    live_vob_wellness_haven = Column(Boolean, default=False)
-    live_vob_flagler = Column(Boolean, default=False)
-    live_vob_prism = Column(Boolean, default=False)
-
-    # Multi-org facility flags (replaces hardcoded live_vob_* / admit_alert_* booleans)
+    # VOB flags — stored in facility_vob_flags JSONB (boolean columns retired, still in DB)
     facility_vob_flags = Column(JSONB, default=dict, server_default='{}')
     facility_admit_alerts = Column(JSONB, default=dict, server_default='{}')
 
@@ -409,24 +392,7 @@ class CRMEnhancement(Base):
     current_medications = Column(Text)
     current_legal_issues = Column(Text)
 
-    # Admit Alert Checkboxes (Per Facility)
-    admit_alert_maple_moon = Column(Boolean, default=False)
-    admit_alert_momentous = Column(Boolean, default=False)
-    admit_alert_quest2recovery = Column(Boolean, default=False)
-    admit_alert_spark_to_recovery = Column(Boolean, default=False)
-    admit_alert_simonds = Column(Boolean, default=False)
-    admit_alert_quest_bh = Column(Boolean, default=False)
-    admit_alert_forward_recovery = Column(Boolean, default=False)
-    admit_alert_new_beginnings = Column(Boolean, default=False)
-    admit_alert_nectar = Column(Boolean, default=False)
-    admit_alert_pathways = Column(Boolean, default=False)
-    admit_alert_wellness_haven = Column(Boolean, default=False)
-    admit_alert_flagler = Column(Boolean, default=False)
-    admit_alert_prism = Column(Boolean, default=False)
-    admit_alert_golden_road = Column(Boolean, default=False)
-    admit_alert_west_hollywood = Column(Boolean, default=False)
-    admit_alert_mindfree = Column(Boolean, default=False)
-    admit_alert_bright_mission = Column(Boolean, default=False)
+    # Admit alert flags — stored in facility_admit_alerts JSONB (boolean columns retired, still in DB)
 
     # Refer Out / INN Transfer
     refer_out_insurance_type = Column(String(100))
@@ -6182,3 +6148,78 @@ class CRMPreScreenRecord(Base):
         Index("ix_crm_pre_screen_org_lead", "organization_id", "lead_id"),
         Index("ix_crm_pre_screen_status", "organization_id", "status"),
     )
+
+
+class CRMImportJob(Base):
+    """Persistent import job tracking — survives Redis TTL expiry.
+
+    Created when an import is dispatched, updated at each batch commit,
+    and used as a fallback when Redis progress key has expired.
+    """
+    __tablename__ = "crm_import_jobs"
+
+    id = Column(String(36), primary_key=True)  # job_id UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, index=True)
+    created_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+
+    status = Column(String(20), nullable=False, default='queued')
+    # queued | running | completed | failed
+    current_object = Column(String(50), nullable=True)
+    rows_processed = Column(Integer, default=0)
+    rows_total = Column(Integer, default=0)
+    objects_completed = Column(JSON, nullable=True)
+    error_message = Column(Text, nullable=True)
+    results = Column(JSON, nullable=True)
+
+    source_crm = Column(String(50), nullable=True)
+    original_filename = Column(String(500), nullable=True)
+
+    started_at = Column(DateTime, nullable=True)
+    completed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        Index("ix_crm_import_jobs_org_created", "organization_id", "created_at"),
+        Index("ix_crm_import_jobs_status", "status"),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Email delivery feedback (SES → SNS → webhook)
+# ---------------------------------------------------------------------------
+# email_delivery_events: forensic log of every bounce/complaint we receive.
+# email_suppressions:    the gate consulted by EmailService.send_email().
+# Both are global (no organization_id) — SES treats us as one sender account
+# and we do not partition reputation per tenant.
+
+class EmailDeliveryEvent(Base):
+    """Audit log of SES delivery notifications received via SNS."""
+    __tablename__ = "email_delivery_events"
+
+    id = Column(String(36), primary_key=True)
+    sns_message_id = Column(String(128), nullable=False, unique=True, index=True)
+    event_type = Column(String(32), nullable=False)  # Bounce | Complaint | Delivery
+    bounce_type = Column(String(32), nullable=True)  # Permanent | Transient | Undetermined
+    bounce_subtype = Column(String(64), nullable=True)
+    complaint_feedback_type = Column(String(64), nullable=True)
+    recipient_email = Column(String(320), nullable=False, index=True)
+    original_message_id = Column(String(128), nullable=True)
+    payload = Column(JSONB, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class EmailSuppression(Base):
+    """Recipients that should not be sent to.
+
+    Populated by the SES webhook on permanent bounces and any complaint.
+    Consulted by EmailService.send_email() before every send.
+    """
+    __tablename__ = "email_suppressions"
+
+    id = Column(String(36), primary_key=True)
+    email = Column(String(320), nullable=False, unique=True, index=True)
+    reason = Column(String(32), nullable=False)  # hard_bounce | complaint | manual
+    # Soft pointer to the originating event row — no FK, so we can purge old
+    # events without breaking the suppression record.
+    source_event_id = Column(String(36), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)

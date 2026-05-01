@@ -6,7 +6,7 @@ import {
   useStripe,
   useElements,
 } from '@stripe/react-stripe-js'
-import { loadStripe } from '@stripe/stripe-js'
+import { loadStripe, type Stripe } from '@stripe/stripe-js'
 import { FONT, TYPE, useAuthPalette } from '../../lib/clarion-tokens'
 import { SignUpAccount } from '../../components/auth/SignUpAccount'
 import { SignUpConnect, type SourceId, type ConnectionState } from '../../components/auth/SignUpConnect'
@@ -17,10 +17,16 @@ import { useToast } from '../../components/ui/Toast'
 import { saasApi } from '../../services/saasApi'
 import type { DiscoveredGoogleAdsAccount, DiscoveredGA4Property, DiscoveryPlatformStatus } from '../../services/saasApi'
 import { validatePassword } from '../../lib/passwordValidation'
+import { BILLING_ENABLED } from '../../lib/featureFlags'
 import { AccountPicker } from '../../components/saas/AccountPicker'
 import { CTMCredentialsModal } from '../../components/saas/CTMCredentialsModal'
 
-const stripePromise = loadStripe(import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY || '')
+// Lazy-init Stripe.js. While billing is disabled we never load it, so the
+// SDK isn't pulled into the bundle's runtime path and there's no console
+// warning from passing an empty publishable key.
+const stripePromise: Promise<Stripe | null> | null = BILLING_ENABLED
+  ? loadStripe(import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY || '')
+  : null
 
 type Step = 1 | 2 | 3
 
@@ -233,7 +239,28 @@ export const SaaSRegister = () => {
   // page can be viewed without filling step 1. Submitting from there will
   // fail (no account data) — view-only.
   const stepParam = searchParams.get('step')
-  const initialStep: Step = stepParam === '2' ? 2 : stepParam === '3' ? 3 : 1
+  // OAuth bounce-back: CPTS appends `?{service}=connected` to the redirect_after
+  // URL. We pass an absolute origin URL with no query string (see handleStep2Connect)
+  // so the result is `https://www.clarionlabs.ai/saas/register?google_ads=connected`
+  // — no `?step=2`. Infer step 2 from any `*_connected` / `*_error` param so the
+  // user lands back on the connect tiles instead of step 1.
+  const hasOAuthBounceBack = (
+    ['google_ads', 'ga4', 'meta_ads', 'salesforce', 'ctm'] as const
+  ).some((s) => {
+    const v = searchParams.get(s)
+    return v === 'connected' || v === 'error'
+  })
+  // Refresh-on-step-2 survives via the JWT — once step 1 stores it, an in-flight
+  // user refreshing the connect page should land back on step 2, not step 1.
+  // Invitation flows skip step 2 entirely, so the token alone shouldn't promote
+  // the step there.
+  const hasExistingToken = (() => {
+    try { return !!localStorage.getItem('saas_token') } catch { return false }
+  })()
+  const initialStep: Step =
+    stepParam === '3' ? 3
+    : stepParam === '2' || hasOAuthBounceBack || (hasExistingToken && !invitationToken) ? 2
+    : 1
   const [step, setStep] = useState<Step>(initialStep)
   const [isLoading, setIsLoading] = useState(false)
   // formData was used to defer registration until step 2. Now we register
@@ -242,6 +269,19 @@ export const SaaSRegister = () => {
   // that one call. Type retained for invitation-token branch readability.
   const [clientSecret, setClientSecret] = useState('')
   const [showSplash, setShowSplash] = useState(false)
+
+  // Loaded once on mount when ?invitation_token=... is present. Drives the
+  // invitation-aware version of SignUpAccount (locked email, hidden company
+  // field, "Join {org}" headline). Null until resolved; on error we redirect
+  // to /saas/invite/accept so the dedicated error UI shows the right copy.
+  const [invitationPreview, setInvitationPreview] = useState<{
+    org_name: string
+    role: string
+    inviter_name: string | null
+    email: string
+    expires_at: string
+    status: string
+  } | null>(null)
 
   // Connection state for step 2's tiles. Pre-populated from URL params after
   // an OAuth callback bounces back to /saas/register?step=2&{service}=connected.
@@ -274,15 +314,37 @@ export const SaaSRegister = () => {
   const discoveryPollRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   // Clear any existing SaaS auth data on mount so registration is fresh.
-  // EXCEPT when the URL says ?step=2 — that's an OAuth bounce-back; the user
-  // is already provisioned and we need their JWT to fetch account counts.
+  // EXCEPT when this is an OAuth bounce-back, an explicit ?step=2, or the user
+  // already has a token (refresh-during-step-2) — the user is already provisioned
+  // and we need their JWT to fetch account counts.
   useEffect(() => {
-    if (stepParam === '2') return
+    if (initialStep === 2 || initialStep === 3) return
     localStorage.removeItem('saas_token')
     localStorage.removeItem('saas_refresh_token')
     localStorage.removeItem('saas_user')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // Resolve invitation metadata for invitee registrations. On any failure
+  // (404 invalid, 410 expired/accepted/revoked) bounce to the dedicated
+  // accept page so the user sees the right error state instead of a
+  // half-broken registration form.
+  useEffect(() => {
+    if (!invitationToken) return
+    let cancelled = false
+    saasApi.previewInvitation(invitationToken)
+      .then((preview) => {
+        if (!cancelled) setInvitationPreview(preview)
+      })
+      .catch((err) => {
+        if (cancelled) return
+        const msg = err instanceof Error ? err.message : 'Invalid invitation'
+        toast.error(msg)
+        navigate(`/saas/invite/accept?token=${encodeURIComponent(invitationToken)}`)
+      })
+    return () => { cancelled = true }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [invitationToken])
 
   /* OAuth bounce-back parser — mirrors SaaSConnections lines 177-199.
    * The backend appends UNDERSCORED params (?google_ads=connected,
@@ -316,18 +378,59 @@ export const SaaSRegister = () => {
       // Strip the per-service params from the URL but keep step=2 if present.
       const newQs = sp.toString()
       window.history.replaceState({}, '', `${window.location.pathname}${newQs ? '?' + newQs : ''}`)
-      // Mark each as 'connecting' immediately so the user sees motion while
-      // discovery polls. Then start polling.
+      // Meta is owned by ClarionLabs (not CPTS) and finishes its account-picker
+      // step server-side before bouncing back here, so it's already fully
+      // connected at this point. The discovery-status endpoint only knows about
+      // google_ads + ga4 — polling on meta_ads would never terminate.
+      const metaJustConnected = justConnected.includes('meta_ads')
+      const platformsToPoll = justConnected.filter((p) => p !== 'meta_ads')
       setConnectionStates((prev) => {
         const next = { ...prev }
-        for (const id of justConnected) next[id] = { status: 'connecting' }
+        if (metaJustConnected) next.meta_ads = { status: 'connected' }
+        for (const id of platformsToPoll) next[id] = { status: 'connecting' }
         return next
       })
-      startDiscoveryPolling(justConnected)
+      if (platformsToPoll.length > 0) startDiscoveryPolling(platformsToPoll)
     }
     return () => {
       if (discoveryPollRef.current) clearInterval(discoveryPollRef.current)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  /* On step 2 mount, seed connectionStates from the backend so prior
+   * connections stay visible across OAuth bounce-backs. Without this, an
+   * OAuth round-trip wipes React state and previously-connected tiles
+   * revert to idle. The bounce-back parser above runs first; we don't
+   * overwrite anything it already set. */
+  useEffect(() => {
+    if (initialStep !== 2 && !hasOAuthBounceBack) return
+    let cancelled = false
+    ;(async () => {
+      try {
+        const status = await saasApi.getConnectionStatus()
+        if (cancelled) return
+        const services: SourceId[] = ['google_ads', 'ga4', 'meta_ads', 'salesforce', 'ctm']
+        setConnectionStates((prev) => {
+          const next = { ...prev }
+          for (const svc of services) {
+            if (next[svc]) continue // bounce-back parser wins
+            const s = (status as unknown as Record<string, { connected?: boolean }>)[svc]
+            if (s?.connected) {
+              const accounts = status.connections
+                .filter((c) => c.service === svc && c.connected)
+                .reduce((acc, c) => acc + (c.discovered_accounts_count || 0), 0)
+              next[svc] = { status: 'connected', accounts: accounts || undefined }
+            }
+          }
+          return next
+        })
+      } catch (err) {
+        // Non-fatal: tiles render as idle and the user can click to connect.
+        console.warn('[register] failed to load existing connections:', err)
+      }
+    })()
+    return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -464,7 +567,13 @@ export const SaaSRegister = () => {
     const firstName = String(fd.get('firstName') || '').trim()
     const lastName = String(fd.get('lastName') || '').trim()
     const companyName = String(fd.get('org') || '').trim()
-    const email = String(fd.get('email') || '').trim()
+    // For invited users the email field is readOnly and the invitation is
+    // bound to that exact address — trust the preview, not the FormData
+    // (defends against devtools tampering; backend would reject mismatches
+    // anyway, but this gives a clearer client-side experience).
+    const email = invitationPreview
+      ? invitationPreview.email
+      : String(fd.get('email') || '').trim()
     const password = String(fd.get('password') || '')
     const confirm = String(fd.get('passwordConfirm') || '')
 
@@ -538,6 +647,16 @@ export const SaaSRegister = () => {
         first_name: firstName,
         last_name: lastName,
       } as Parameters<typeof saasApi.register>[0])
+
+      // Billing disabled: skip subscription creation, but still show step 2
+      // so the user can connect services. Step 3 (Stripe payment) is skipped
+      // by handleStep2Launch when BILLING_ENABLED is false.
+      if (!BILLING_ENABLED) {
+        setStep(2)
+        return
+      }
+
+      // Create subscription and get client_secret for embedded payment.
       const { client_secret } = await saasApi.createSubscription()
       setClientSecret(client_secret)
       setStep(2)
@@ -552,6 +671,12 @@ export const SaaSRegister = () => {
   // ----- Step 2 → Step 3 advance. No backend calls — provisioning + Stripe
   // subscription happened on step 1. This is a stateless transition.
   const handleStep2Launch = () => {
+    // Billing disabled: there's no Stripe step; the trial is already active.
+    // Skip step 3 and land on the dashboard.
+    if (!BILLING_ENABLED) {
+      handlePaymentSuccess()
+      return
+    }
     if (!clientSecret) {
       toast.error('Subscription not ready — returning to step 1.')
       setStep(1)
@@ -586,9 +711,22 @@ export const SaaSRegister = () => {
       // pages know to send the user back here when they finish (or cancel).
       // The flag is cleared by whichever picker page consumes it.
       if (id === 'meta_ads') {
-        try { localStorage.setItem('meta_oauth_return', '/saas/register?step=2') } catch { /* noop */ }
+        try { localStorage.setItem('meta_oauth_return', '/saas/register') } catch { /* noop */ }
       }
-      const url = await saasApi.getOAuthUrl(slug, '/saas/register?step=2')
+      // Salesforce: CPTS lands the user on /saas/salesforce-mapping post-OAuth.
+      // Mapping setup is non-blocking for registration — the user can configure
+      // it later from settings. The SalesforceMappingLanding route component
+      // consumes this flag and redirects back here with ?salesforce=connected.
+      if (id === 'salesforce') {
+        try { localStorage.setItem('sf_oauth_return', '/saas/register') } catch { /* noop */ }
+      }
+      // CPTS appends `?{service}=connected` naively to redirect_after, so we
+      // pass an absolute frontend URL with NO query string. A relative path
+      // would get prepended with api.clarionlabs.ai (CPTS's own host); a path
+      // with `?step=2` would yield `?step=2?google_ads=connected` (two `?`).
+      // Step 2 is inferred from `*_connected` params — see initialStep.
+      const redirectAfter = `${window.location.origin}/saas/register`
+      const url = await saasApi.getOAuthUrl(slug, redirectAfter)
       window.location.href = url
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'OAuth not available'
@@ -644,6 +782,12 @@ export const SaaSRegister = () => {
           <SignUpAccount
             onContinue={handleStep1Continue}
             onSignInLink={() => navigate('/saas/login')}
+            invitation={invitationPreview ? {
+              orgName: invitationPreview.org_name,
+              role: invitationPreview.role,
+              inviterName: invitationPreview.inviter_name,
+              lockedEmail: invitationPreview.email,
+            } : undefined}
           />
           {isLoading ? (
             <div

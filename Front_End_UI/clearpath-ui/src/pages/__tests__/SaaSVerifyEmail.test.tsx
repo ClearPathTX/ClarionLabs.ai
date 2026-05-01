@@ -37,13 +37,13 @@ describe('SaaSVerifyEmail page', () => {
   it('shows the verifying state on initial render', () => {
     vi.mocked(saasApi.verifyEmail).mockReturnValue(new Promise(() => {}))
     renderVerify()
-    expect(screen.getByText('Verifying your email...')).toBeInTheDocument()
+    expect(screen.getByText('Confirming your email...')).toBeInTheDocument()
   })
 
   it('shows error when no token is in the URL', async () => {
     renderVerify('')
     await waitFor(() => {
-      expect(screen.getByText('Verification Failed')).toBeInTheDocument()
+      expect(screen.getByText("We couldn't verify.")).toBeInTheDocument()
     })
     expect(screen.getByText('No verification token provided.')).toBeInTheDocument()
     expect(saasApi.verifyEmail).not.toHaveBeenCalled()
@@ -59,7 +59,7 @@ describe('SaaSVerifyEmail page', () => {
     renderVerify()
 
     await waitFor(() => {
-      expect(screen.getByText('Email Verified!')).toBeInTheDocument()
+      expect(screen.getByText("You're in.")).toBeInTheDocument()
     })
     expect(screen.getByText('Taking you to your dashboard...')).toBeInTheDocument()
     expect(mockNavigate).not.toHaveBeenCalled()
@@ -73,7 +73,7 @@ describe('SaaSVerifyEmail page', () => {
     )
   })
 
-  it('shows the Continue to Login button on success when no session exists', async () => {
+  it('shows the sign-in button on success when no session exists', async () => {
     vi.mocked(saasApi.verifyEmail).mockResolvedValue({
       message: 'Email verified successfully',
       verified: true,
@@ -82,10 +82,10 @@ describe('SaaSVerifyEmail page', () => {
     renderVerify()
 
     await waitFor(() => {
-      expect(screen.getByText('Email Verified!')).toBeInTheDocument()
+      expect(screen.getByText("You're in.")).toBeInTheDocument()
     })
     expect(
-      screen.getByRole('button', { name: /continue to login/i })
+      screen.getByRole('button', { name: /continue to sign-in/i })
     ).toBeInTheDocument()
     expect(screen.queryByText('Taking you to your dashboard...')).not.toBeInTheDocument()
     expect(mockNavigate).not.toHaveBeenCalled()
@@ -99,7 +99,7 @@ describe('SaaSVerifyEmail page', () => {
     renderVerify()
 
     await waitFor(() => {
-      expect(screen.getByText('Verification Failed')).toBeInTheDocument()
+      expect(screen.getByText("We couldn't verify.")).toBeInTheDocument()
     })
     expect(
       screen.getByText(
@@ -119,7 +119,7 @@ describe('SaaSVerifyEmail page', () => {
     renderVerify()
 
     await waitFor(() => {
-      expect(screen.getByText('Verification Failed')).toBeInTheDocument()
+      expect(screen.getByText("We couldn't verify.")).toBeInTheDocument()
     })
     expect(
       screen.getByText(
@@ -134,7 +134,7 @@ describe('SaaSVerifyEmail page', () => {
     renderVerify()
 
     await waitFor(() => {
-      expect(screen.getByText('Verification Failed')).toBeInTheDocument()
+      expect(screen.getByText("We couldn't verify.")).toBeInTheDocument()
     })
     expect(screen.getByText('Server unreachable')).toBeInTheDocument()
   })

@@ -33,6 +33,7 @@ import { PasswordStrengthMeter } from '../../components/ui/PasswordStrengthMeter
 import { validatePassword } from '../../lib/passwordValidation'
 import { TIMEZONES, DEFAULT_TIMEZONE } from '../../constants/timezones'
 import { usePreferences } from '../../hooks/usePreferences'
+import { BILLING_ENABLED } from '../../lib/featureFlags'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -1321,7 +1322,7 @@ export const SaaSUnifiedSettings = () => {
                     )}
                   </div>
 
-                  {isActive && !isTrialingOrFree && (
+                  {BILLING_ENABLED && isActive && !isTrialingOrFree && (
                     <div className="mt-6">
                       <button onClick={handleManageSubscription} disabled={portalLoading} className="flex items-center gap-2 px-5 py-2.5 bg-(--accent-soft) text-(--accent) text-sm font-medium rounded-lg border border-(--accent-line) hover:bg-(--accent)/30 transition-colors disabled:opacity-50">
                         {portalLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ExternalLink className="w-4 h-4" />}
@@ -1332,8 +1333,26 @@ export const SaaSUnifiedSettings = () => {
                   )}
                 </div>
 
-                {/* Upgrade Card */}
-                {isTrialingOrFree && (
+                {/* Upgrade Card — gated on BILLING_ENABLED. While off, show
+                    a placeholder so admins understand billing is intentional
+                    rather than broken. */}
+                {!BILLING_ENABLED ? (
+                  <div className="bg-(--surface-2) border border-(--hairline) rounded-xl p-6">
+                    <div className="flex items-center gap-3 mb-3">
+                      <div className="p-2 rounded-lg bg-(--accent-soft)"><Clock className="w-5 h-5 text-(--accent)" /></div>
+                      <div>
+                        <h3 className="text-lg font-bold text-(--ink)">Billing setup in progress</h3>
+                        <p className="text-sm text-(--ink-mute)">Self-serve upgrade is coming soon</p>
+                      </div>
+                    </div>
+                    <p className="text-sm text-(--ink-soft) leading-relaxed">
+                      We're finishing the merchant-account setup for self-serve billing.
+                      In the meantime your 14-day trial is active and you have full
+                      access to every feature. We'll email you the moment paid plans
+                      go live — no action needed from you.
+                    </p>
+                  </div>
+                ) : isTrialingOrFree && (
                   <div className="bg-(--accent-soft) border border-(--accent-line) rounded-xl p-6">
                     <div className="flex items-center gap-3 mb-4">
                       <div className="p-2 rounded-lg bg-(--accent-soft)"><Zap className="w-5 h-5 text-(--accent)" /></div>

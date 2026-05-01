@@ -38,7 +38,6 @@ from .schemas import (
 from .helpers import get_user_or_api_key, get_org_id_for_user, get_lead_or_403, require_role
 from app.core.security import get_api_key, get_current_user
 from app.db.session import get_db
-from app.db.crm_session import get_crm_db
 from app.models.crm_models import CRMLead, CRMNote
 from app.models.sqlalchemy_models import User, CallLevelData, PowerDialerLead
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
@@ -97,7 +96,7 @@ async def get_leads(
     sort_by: str = Query("lead_created_at", description="Sort field"),
     sort_order: str = Query("desc", description="Sort order (asc/desc)"),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -150,6 +149,10 @@ async def get_leads(
             query = query.filter(
                 or_(CRMLead.is_deleted == False, CRMLead.is_deleted.is_(None))
             )
+
+        # Exclude raw CTM call-only records — these are bulk-synced by CPTS Backend
+        # and contain no usable CRM data (no name, email, assignee, or VOB).
+        query = query.filter(CRMLead.status != "call_only")
 
         # Apply filters
         if status:
@@ -293,7 +296,7 @@ async def get_deleted_leads(
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(50, ge=1, le=100, description="Items per page"),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -407,7 +410,7 @@ async def get_my_leads(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Salesforce-parity "My Leads" dashboard endpoint.
@@ -517,7 +520,8 @@ class BulkLeadEmailRequest(BaseModel):
 
 
 class BulkLeadEmailResponse(BaseModel):
-    queued_count: int
+    sent_count: int
+    failed_count: int
     skipped_no_email: int
 
 
@@ -526,7 +530,7 @@ async def bulk_assign_lead_label(
     request: Request,
     data: BulkLeadLabelRequest,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Add a label/tag to many leads at once (matches Salesforce "Assign Label")."""
@@ -561,19 +565,22 @@ async def bulk_send_lead_email(
     request: Request,
     data: BulkLeadEmailRequest,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
-    """Send an email blast to selected leads via SMTP.
+    """Send a branded email blast to selected leads via SES SMTP.
 
     Matches the "Send Email" bulk action on the Salesforce list view.
     Skips leads without email or with email_opt_in=False.
+    SMTP calls are dispatched in a thread pool executor so the async handler
+    is not blocked during delivery.
     """
+    import asyncio
     from app.services.email_service import email_service
 
     org_id = get_org_id_for_user(user, app_db)
     if not data.lead_ids:
-        return BulkLeadEmailResponse(queued_count=0, skipped_no_email=0)
+        return BulkLeadEmailResponse(sent_count=0, failed_count=0, skipped_no_email=0)
 
     query = db.query(CRMLead).filter(CRMLead.id.in_(data.lead_ids))
     if org_id:
@@ -581,7 +588,6 @@ async def bulk_send_lead_email(
     leads = query.all()
 
     now = datetime.now()
-    queued = 0
     skipped = 0
     send_list = []
 
@@ -589,53 +595,49 @@ async def bulk_send_lead_email(
         if not lead.contact_email:
             skipped += 1
             continue
-        # Respect opt-out
         if lead.email_opt_in is False:
             skipped += 1
             continue
         send_list.append(lead)
 
-    # Build HTML with unsubscribe footer
-    body_html = f"""<div style="font-family: sans-serif; max-width: 600px; margin: 0 auto;">
-{data.body.replace(chr(10), '<br>')}
-<hr style="margin-top: 32px; border: none; border-top: 1px solid #ddd;">
-<p style="font-size: 11px; color: #888; text-align: center;">
-You received this email from ClarionLabs. If you no longer wish to receive emails,
-please reply with "unsubscribe" in the subject line.
-</p>
-</div>"""
-
-    # Send emails
+    sent = failed = 0
     emails = [lead.contact_email for lead in send_list]
     if emails:
-        result = email_service.send_bulk_email(
-            to_emails=emails,
-            subject=data.subject,
-            body_html=body_html,
-            body_text=data.body,
+        # Run blocking SMTP calls in a thread pool so we don't stall the event loop.
+        # For large lists this can take tens of seconds — keeping it off the async thread
+        # prevents starving other concurrent requests.
+        loop = asyncio.get_event_loop()
+        result = await loop.run_in_executor(
+            None,
+            lambda: email_service.send_bulk_email_branded(
+                to_emails=emails,
+                subject=data.subject,
+                body_text=data.body,
+            ),
         )
-        queued = result.get("success", 0)
+        sent = result.get("success", 0)
         failed = result.get("failed", 0)
-        if failed > 0:
-            logger.warning(f"[bulk_send_lead_email] {failed} emails failed: {result.get('failed_emails', [])}")
-    else:
-        queued = 0
+        if failed:
+            logger.warning(
+                f"[bulk_send_lead_email] {failed} failed: {result.get('failed_emails', [])}"
+            )
 
-    # Update activity timestamps
+    # Update activity timestamps only for leads where send was attempted
     for lead in send_list:
         lead.last_activity_at = now
         lead.updated_at = now
     db.commit()
 
     logger.info(
-        f"[bulk_send_lead_email] sent={queued} skipped={skipped} "
+        f"[bulk_send_lead_email] sent={sent} failed={failed} skipped={skipped} "
         f"subject={data.subject!r}"
     )
     log_audit(
         db, org_id, user.id if user else None, ACTION_UPDATE, "CRMLead_bulk_email",
-        resource_id=f"bulk_email:{queued}", ip_address=get_client_ip(request),
+        resource_id=f"bulk_email:{sent}", ip_address=get_client_ip(request),
+        changes={"sent": sent, "failed": failed, "skipped": skipped},
     )
-    return BulkLeadEmailResponse(queued_count=queued, skipped_no_email=skipped)
+    return BulkLeadEmailResponse(sent_count=sent, failed_count=failed, skipped_no_email=skipped)
 
 
 # =============================================================================
@@ -652,7 +654,7 @@ class LeadImportResponse(BaseModel):
 async def import_leads_csv(
     request: Request,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Import leads from a CSV file.
@@ -784,7 +786,7 @@ async def get_lead_by_id(
     request: Request,
     lead_id: int = Path(..., description="Lead database ID"),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -896,7 +898,7 @@ async def create_lead(
     lead_data: LeadCreateRequest,
     request: Request,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -982,7 +984,7 @@ async def bulk_update_leads(
     bulk_data: BulkUpdateRequest,
     request: Request,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -1078,7 +1080,7 @@ async def bulk_delete_leads(
     bulk_data: BulkDeleteRequest,
     request: Request,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -1149,7 +1151,7 @@ async def delete_lead(
     request: Request,
     lead_id: int = Path(..., description="Lead database ID"),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -1190,7 +1192,7 @@ async def restore_lead(
     request: Request,
     lead_id: int = Path(..., description="Lead database ID"),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -1322,7 +1324,7 @@ async def update_lead_status(
     lead_id: int = Path(..., description="Lead database ID"),
     update_data: LeadUpdateRequest = None,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -1494,7 +1496,7 @@ async def get_lead_calls(
     request: Request,
     lead_id: int = Path(..., description="Lead database ID"),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -1548,7 +1550,7 @@ async def send_lead_email(
     lead_id: int = Path(...),
     data: SendEmailRequest = ...,
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Send an email to a lead and log it as a note."""
@@ -1646,7 +1648,7 @@ async def get_admit_readiness(
     request: Request,
     lead_id: int = Path(..., description="Lead database ID"),
     app_db: Session = Depends(get_db),
-    db: Session = Depends(get_crm_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key),
 ):
     """Return a checklist of pre-admit requirements and whether each is met."""

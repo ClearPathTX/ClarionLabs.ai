@@ -18,11 +18,6 @@ import type { MetaLead, MetaLeadsStats } from '../services/powerDialerLeadsApi'
 // Helpers
 // =============================================================================
 
-const cleanPII = (val: string | null | undefined): string | null => {
-  if (!val) return null
-  if (val.startsWith('gAAAAA') || (val.length > 100 && /^[A-Za-z0-9+/=_-]+$/.test(val))) return null
-  return val
-}
 
 // =============================================================================
 // Kanban DnD Components
@@ -124,7 +119,7 @@ function KanbanCard({ lead, crmBase, navigate }: {
           className="text-xs font-medium text-white truncate max-w-[160px] cursor-pointer hover:text-cyan-400"
           onClick={(e) => { e.stopPropagation(); navigate(`${crmBase}/leads/${lead.id}`) }}
         >
-          {cleanPII(lead.contact_name) || lead.lead_id || `Lead #${lead.id}`}
+          {lead.contact_name || lead.lead_id || `Lead #${lead.id}`}
         </span>
         <GripVertical className="w-3 h-3 text-gray-600 group-hover:text-gray-400" />
       </div>
@@ -1130,7 +1125,7 @@ export const CRM = () => {
                   <div className="p-3 rounded-lg border border-cyan-500/50 bg-gray-800 shadow-2xl shadow-cyan-500/20 w-72 opacity-90">
                     <div className="flex items-center justify-between mb-1.5">
                       <span className="text-xs font-medium text-white truncate max-w-[160px]">
-                        {cleanPII(draggedLead.contact_name) || draggedLead.lead_id || `Lead #${draggedLead.id}`}
+                        {draggedLead.contact_name || draggedLead.lead_id || `Lead #${draggedLead.id}`}
                       </span>
                       <GripVertical className="w-3 h-3 text-cyan-400" />
                     </div>
@@ -1211,7 +1206,7 @@ export const CRM = () => {
                       ltfu_potential: { bg: 'bg-orange-500/20', text: 'text-orange-300', border: 'border-orange-500/30' },
                     }
                     const statusStyle = statusColors[lead.status?.toLowerCase() || ''] || { bg: 'bg-gray-500/20', text: 'text-gray-300', border: 'border-gray-500/30' }
-                    const leadName = cleanPII(lead.contact_name)
+                    const leadName = lead.contact_name
 
                     return (
                       <tr
@@ -1242,12 +1237,12 @@ export const CRM = () => {
                         )}
                         {visibleColumns.includes('phone') && (
                           <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
-                            <span className="text-sm text-gray-300">{cleanPII(lead.contact_phone) || '-'}</span>
+                            <span className="text-sm text-gray-300">{lead.contact_phone || '-'}</span>
                           </td>
                         )}
                         {visibleColumns.includes('email') && (
                           <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`${crmBase}/leads/${lead.id}`)}>
-                            <span className="text-sm text-gray-300">{(lead as any).contact_email ? cleanPII((lead as any).contact_email) || '-' : '-'}</span>
+                            <span className="text-sm text-gray-300">{(lead as any).contact_email || '-'}</span>
                           </td>
                         )}
                         {visibleColumns.includes('status') && (
@@ -1950,7 +1945,7 @@ export const CRM = () => {
           const body = window.prompt('Email body:') || ''
           try {
             const res = await crmApi.bulkSendLeadEmail(Array.from(selectedLeadIds), subject, body)
-            alert(`Queued ${res.queued_count} emails.`)
+            alert(`Sent ${res.sent_count} emails${res.failed_count ? ` (${res.failed_count} failed)` : ''}.`)
             setSelectedLeadIds(new Set())
           } catch (e: any) { alert(e?.message || 'Failed') }
         }}
