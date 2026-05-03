@@ -1,4 +1,5 @@
 import type { HeadlineBlock } from '../../../types/analystBlocks'
+import { ConfidenceChip } from '../ConfidenceChip'
 import { PinButton } from '../PinButton'
 
 /**
@@ -49,8 +50,13 @@ export function HeadlineBlockView({
         />
       </div>
       <h2 className="cla-headline-title">
-        <span className="hl">{block.highlight}</span>
-        {block.body ? <span> — {block.body}</span> : null}
+        <span className="hl">
+          {block.highlight}
+          {block.confidence_reasoning ? (
+            <ConfidenceChip reasoning={block.confidence_reasoning} size="md" />
+          ) : null}
+        </span>
+        {block.body ? <span> &mdash; {block.body}</span> : null}
       </h2>
     </div>
   )

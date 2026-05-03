@@ -37,6 +37,10 @@ class KpiItem(BaseModel):
     # "up is good" vs "up is bad": lets the frontend pick a color.
     delta_is_good: Optional[bool] = None
     format: Optional[Literal["currency", "percent", "number", "duration"]] = None
+    # Phase 1 Track C — hover-tooltip reasoning rendered next to the value
+    # by the ConfidenceChip frontend component. Built from sample size +
+    # freshness + classify() band; None means no chip.
+    confidence_reasoning: Optional[str] = None
 
 
 class TableColumn(BaseModel):
@@ -93,6 +97,9 @@ class HeadlineBlock(BlockEnvelope):
     sentiment: Literal["up", "down", "neutral"] = "neutral"
     confidence: Literal["high", "medium", "low"] = "medium"
     date_range: Optional[str] = None
+    # Phase 1 Track C — hover-tooltip reasoning rendered next to the
+    # highlight by the ConfidenceChip component. None means no chip.
+    confidence_reasoning: Optional[str] = None
 
 
 class KpiBlock(BlockEnvelope):

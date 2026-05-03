@@ -23,6 +23,13 @@ class MessageCreate(BaseModel):
     role: str
     content: str
     data_summary: Optional[dict] = None
+    # Phase 1 Track C — resolved date range echoed by the analyst this
+    # turn ({"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}). Persisted to
+    # Message.time_window so the chip survives a page refresh.
+    time_window: Optional[dict] = None
+    # Phase 1 Track C — per-block confidence reasoning strings keyed by
+    # block_id. Mirrors Message.confidence_reasoning JSONB.
+    confidence_reasoning: Optional[dict] = None
     error: bool = False
 
 
@@ -31,6 +38,8 @@ class MessageResponse(BaseModel):
     role: str
     content: str
     data_summary: Optional[dict] = None
+    time_window: Optional[dict] = None
+    confidence_reasoning: Optional[dict] = None
     error: bool
     created_at: datetime
 
@@ -263,6 +272,16 @@ async def create_conversation(
                 data_summary=msg_data.data_summary,
                 error=msg_data.error
             )
+            # Phase 1 Track C — set trust metadata defensively so the
+            # endpoint still works if the migration hasn't landed yet on
+            # this DB (CPTS shares the schema and may lag).
+            if msg_data.time_window is not None and hasattr(message, "time_window"):
+                message.time_window = msg_data.time_window
+            if (
+                msg_data.confidence_reasoning is not None
+                and hasattr(message, "confidence_reasoning")
+            ):
+                message.confidence_reasoning = msg_data.confidence_reasoning
             db.add(message)
             messages.append(message)
 
@@ -454,6 +473,16 @@ async def add_message(
             data_summary=message_data.data_summary,
             error=message_data.error
         )
+        # Phase 1 Track C — set trust metadata defensively so the
+        # endpoint still works if the migration hasn't landed yet on
+        # this DB (CPTS shares the schema and may lag).
+        if message_data.time_window is not None and hasattr(message, "time_window"):
+            message.time_window = message_data.time_window
+        if (
+            message_data.confidence_reasoning is not None
+            and hasattr(message, "confidence_reasoning")
+        ):
+            message.confidence_reasoning = message_data.confidence_reasoning
         db.add(message)
         db.flush()  # Get the ID without committing
 
