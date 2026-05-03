@@ -7,7 +7,10 @@ export type BlockType =
   | 'table'
   | 'chart'
   | 'recommendations'
-  | 'data_summary';
+  | 'data_summary'
+  | 'methodology_callout';
+
+export type MethodologySeverity = 'info' | 'warn' | 'critical';
 
 export type DeltaDirection = 'up' | 'down' | 'flat';
 export type Severity = 'high' | 'medium' | 'low';
@@ -109,13 +112,25 @@ export interface DataSummaryBlock extends BlockEnvelopeBase {
   freshness?: Record<string, unknown>;
 }
 
+// Auto-surfaced data-quality caveat fired by app/llm/methodology_rules.py.
+// Phase 1 Track B. Field names mirror MethodologyCalloutBlock in
+// app/llm/block_schemas.py.
+export interface MethodologyCalloutBlock extends BlockEnvelopeBase {
+  block_type: 'methodology_callout';
+  severity: MethodologySeverity;
+  platform: string;
+  body: string;
+  trigger_rule: string;
+}
+
 export type AnalystBlock =
   | HeadlineBlock
   | KpiBlock
   | TableBlock
   | ChartBlock
   | RecommendationsBlock
-  | DataSummaryBlock;
+  | DataSummaryBlock
+  | MethodologyCalloutBlock;
 
 // ---------- SSE event shapes ----------
 
