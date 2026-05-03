@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import sqlalchemy as sa
 from sqlalchemy import Column, Integer, String, Float, DateTime, Date, ForeignKey, ForeignKeyConstraint, Text, Boolean, BigInteger, Double, \
     Index, UniqueConstraint, Numeric, func, JSON
-from sqlalchemy.dialects.postgresql import JSONB, ARRAY
+from sqlalchemy.dialects.postgresql import JSONB, ARRAY, TSVECTOR
 
 # Optional pgvector support (for RAG/embeddings)
 try:
@@ -778,6 +778,7 @@ class Message(Base):
     content = Column(Text, nullable=False)
     data_summary = Column(JSONB, nullable=True)  # Stores the data_summary from AI responses
     recommendations = Column(JSONB, nullable=True)  # Stores recommendations given in this message
+    search_vector = Column(TSVECTOR, nullable=True)  # maintained by trigger messages_search_vector_trigger
     error = Column(Boolean, default=False)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
 

@@ -20,7 +20,7 @@ from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker, Session
 from sqlalchemy.pool import StaticPool
 from sqlalchemy.ext.compiler import compiles
-from sqlalchemy.dialects.postgresql import JSONB, ARRAY
+from sqlalchemy.dialects.postgresql import JSONB, ARRAY, TSVECTOR
 from fastapi.testclient import TestClient
 
 # ---------------------------------------------------------------------------
@@ -33,6 +33,13 @@ def _compile_jsonb_sqlite(type_, compiler, **kw):
 
 @compiles(ARRAY, "sqlite")
 def _compile_array_sqlite(type_, compiler, **kw):
+    return "TEXT"
+
+
+@compiles(TSVECTOR, "sqlite")
+def _compile_tsvector_sqlite(type_, compiler, **kw):
+    # Postgres-only column. Treat as plain TEXT under SQLite so model load works
+    # for unit tests; the column is nullable and unused outside FTS code paths.
     return "TEXT"
 
 import json as _json
@@ -170,6 +177,14 @@ app.include_router(messenger_api.router)
 app.include_router(saas_invitation_api.router)
 app.include_router(saas_api.router)
 app.include_router(ben_router)
+
+
+# ---------------------------------------------------------------------------
+# Plugins
+# ---------------------------------------------------------------------------
+# Postgres-backed fixtures (pg_db, pg_seed) for tests that need real Postgres
+# features like full-text search. Auto-skips when TEST_PG_URL is unset.
+pytest_plugins = ["tests.fixtures.postgres"]
 
 
 # ---------------------------------------------------------------------------
