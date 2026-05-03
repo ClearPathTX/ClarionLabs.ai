@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional
 
 from loguru import logger
 
+from app.llm import methodology_rules
 from app.llm.block_schemas import (
     Block,
     BlockEnvelope,
@@ -29,6 +30,7 @@ from app.llm.block_schemas import (
     HeadlineBlock,
     KpiBlock,
     KpiItem,
+    MethodologyCalloutBlock,
     RecommendationItem,
     RecommendationsBlock,
     TableBlock,
@@ -78,6 +80,39 @@ def _fmt_ratio(v: Optional[float]) -> str:
 
 def _provenance(tool: str, tool_input: Dict[str, Any]) -> Dict[str, Any]:
     return {"tool_name": tool, "tool_input": tool_input}
+
+
+def _build_callout_blocks(tool_output: Dict[str, Any]) -> List[Block]:
+    """Run methodology rules against a tool_output and wrap any fired callouts
+    as MethodologyCalloutBlock instances.
+
+    Synthesizes the fetched-summary shape rules expect (`{"tool": ...,
+    "summary": ...}`) directly from the tool_output, so adapters don't need
+    a separate fetched_summaries argument plumbed through.
+    """
+    tool = tool_output.get("tool", "")
+    data = tool_output.get("data") or {}
+    summary = data.get("summary") if isinstance(data, dict) else None
+    rule_input: Dict[str, Any] = {
+        "tool": tool,
+        "summary": summary if isinstance(summary, dict) else {},
+    }
+    callouts = methodology_rules.evaluate(rule_input)
+    blocks: List[Block] = []
+    prov = _provenance(tool, tool_output.get("tool_input") or {})
+    for c in callouts:
+        blocks.append(
+            MethodologyCalloutBlock(
+                block_id=_new_block_id(),
+                title="Methodology note",
+                provenance=prov,
+                severity=c.severity,  # type: ignore[arg-type]
+                platform=c.platform,
+                body=c.body,
+                trigger_rule=c.trigger_rule,
+            )
+        )
+    return blocks
 
 
 # ---------- Google Ads ----------
@@ -182,6 +217,7 @@ def adapt_google_ads(tool_output: Dict[str, Any]) -> List[Block]:
                 )
             )
 
+    out.extend(_build_callout_blocks(tool_output))
     return out
 
 
@@ -293,6 +329,7 @@ def adapt_meta_ads(tool_output: Dict[str, Any]) -> List[Block]:
                 )
             )
 
+    out.extend(_build_callout_blocks(tool_output))
     return out
 
 
@@ -435,6 +472,7 @@ def adapt_salesforce(tool_output: Dict[str, Any]) -> List[Block]:
             )
         )
 
+    out.extend(_build_callout_blocks(tool_output))
     return out
 
 
@@ -529,6 +567,7 @@ def adapt_dialer(tool_output: Dict[str, Any]) -> List[Block]:
             )
         )
 
+    out.extend(_build_callout_blocks(tool_output))
     return out
 
 

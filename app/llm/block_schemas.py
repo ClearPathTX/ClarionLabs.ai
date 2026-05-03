@@ -24,6 +24,7 @@ BlockType = Literal[
     "chart",
     "recommendations",
     "data_summary",
+    "methodology_callout",
 ]
 
 
@@ -130,6 +131,20 @@ class DataSummaryBlock(BlockEnvelope):
     freshness: Optional[dict] = None
 
 
+class MethodologyCalloutBlock(BlockEnvelope):
+    """Auto-surfaced data-quality caveat fired by app.llm.methodology_rules.
+
+    Phase 1 Track B. Lives in the same SSE pipeline as every other block —
+    no special-case handling in analyst_api.py. Field names mirror
+    `MethodologyCallout` in methodology_rules.py so emission is a one-liner.
+    """
+    block_type: Literal["methodology_callout"] = "methodology_callout"
+    severity: Literal["info", "warn", "critical"]
+    platform: str
+    body: str
+    trigger_rule: str  # rule id for telemetry — never shown to users
+
+
 Block = (
     HeadlineBlock
     | KpiBlock
@@ -137,6 +152,7 @@ Block = (
     | ChartBlock
     | RecommendationsBlock
     | DataSummaryBlock
+    | MethodologyCalloutBlock
 )
 
 
