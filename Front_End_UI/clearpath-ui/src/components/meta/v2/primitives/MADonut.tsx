@@ -2,6 +2,8 @@ interface MADonutProps {
   value: number
   max?: number
   size?: number
+  /** Foreground arc color. Defaults to the Clarion teal via
+   *  `var(--accent)` so the donut flips with the theme. */
   color?: string
   label: string
   sub?: string
@@ -11,7 +13,7 @@ export const MADonut = ({
   value,
   max = 100,
   size = 72,
-  color = '#00e6e6',
+  color = 'var(--accent)',
   label,
   sub,
 }: MADonutProps) => {
@@ -34,7 +36,7 @@ export const MADonut = ({
           cy={size / 2}
           r={r}
           fill="none"
-          stroke="rgba(30,58,95,0.4)"
+          stroke="var(--hairline-2)"
           strokeWidth="5"
         />
         <circle
@@ -54,8 +56,8 @@ export const MADonut = ({
           style={{
             fontSize: 15,
             fontWeight: 700,
-            color: '#fff',
-            fontFamily: "'JetBrains Mono', monospace",
+            color: 'var(--ink)',
+            fontFamily: 'var(--f-mono)',
           }}
         >
           {label}
@@ -64,7 +66,7 @@ export const MADonut = ({
           <div
             style={{
               fontSize: 9,
-              color: '#8b95a5',
+              color: 'var(--ink-mute)',
               letterSpacing: '0.08em',
               textTransform: 'uppercase',
             }}

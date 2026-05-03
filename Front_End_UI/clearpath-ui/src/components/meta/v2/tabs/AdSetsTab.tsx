@@ -2,15 +2,25 @@ import { AdSetsSummaryStrip } from '../adsets/AdSetsSummaryStrip'
 import { FatigueWatchlist } from '../adsets/FatigueWatchlist'
 import { FrequencyHeatmapPanel } from '../adsets/FrequencyHeatmapPanel'
 import { AdSetsManagerTable } from '../adsets/AdSetsManagerTable'
+import { DeviceOSBreakdownPanel } from '../breakdowns'
 
 interface AdSetsTabProps {
   accountId?: string
   days: number
+  placement?: string
+  device?: string
   refreshNonce?: number
 }
 
-export const AdSetsTab = ({ accountId, days, refreshNonce }: AdSetsTabProps) => {
+export const AdSetsTab = ({
+  accountId,
+  days,
+  placement,
+  device,
+  refreshNonce,
+}: AdSetsTabProps) => {
   const common = { accountId, days, refreshNonce }
+  const breakdownProps = { accountId, days, placement, device, refreshNonce }
   return (
     <>
       <AdSetsSummaryStrip {...common} />
@@ -35,6 +45,9 @@ export const AdSetsTab = ({ accountId, days, refreshNonce }: AdSetsTabProps) => 
         <p>Ranked by spend</p>
       </div>
       <AdSetsManagerTable {...common} />
+
+      {/* === Workstream C breakdowns === */}
+      <DeviceOSBreakdownPanel {...breakdownProps} />
     </>
   )
 }

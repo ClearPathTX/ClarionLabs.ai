@@ -269,6 +269,56 @@ export interface ChannelValueRow {
   roas: number
 }
 
+export interface DayDeviceCell {
+  day_of_week: string
+  device: string | null
+  impressions: number
+  clicks: number
+  cost: number
+  conversions: number
+}
+
+export interface QualityScoreTrendPoint {
+  date: string
+  avg_quality_score: number
+  keyword_count: number
+}
+
+export interface KeywordRecommendation {
+  id: number
+  search_term: string
+  campaign_id: string
+  campaign_name: string
+  opportunity_score: number
+  confidence: number
+  conversions: number
+  cost: number
+  ctr: number
+  cpa: number
+  volume: number
+  recommended_match_type: string | null
+  estimated_monthly_impact: number
+  status: string
+  created_at: string
+}
+
+export interface NegativeKeywordRecommendation {
+  id: number
+  search_term: string
+  campaign_id: string
+  campaign_name: string
+  risk_score: number
+  confidence: number
+  clicks: number
+  cost: number
+  conversions: number
+  reason: string | null
+  recommended_match_type: string | null
+  estimated_monthly_savings: number
+  status: string
+  created_at: string
+}
+
 export interface GoogleAdsApiOptions {
   days?: number
   start_date?: string
@@ -494,6 +544,38 @@ class GoogleAdsDashboardApiService {
   }
   getGA4SessionsVsClicks(options: GoogleAdsApiOptions = {}): Promise<GA4Envelope<{ date: string; google_ads_clicks: number; ga4_sessions: number; match_rate: number }>> {
     return this.fetch('/ga4/sessions-vs-clicks', options)
+  }
+
+  // ---- Drill-down (V2) ----
+  getDayDeviceBreakdown(options: GoogleAdsApiOptions = {}): Promise<DayDeviceCell[]> {
+    return this.fetch('/day-device-breakdown', options)
+  }
+  getQualityScoreTrend(options: GoogleAdsApiOptions = {}): Promise<QualityScoreTrendPoint[]> {
+    return this.fetch('/keywords/quality-score-trend', options)
+  }
+  getSearchTermRecommendations(options: GoogleAdsApiOptions = {}, status = 'pending'): Promise<KeywordRecommendation[]> {
+    const params = this.buildParams(options)
+    params.append('status', status)
+    const url = `${this.baseUrl}/google-ads-dashboard/search-term-recommendations?${params.toString()}`
+    return apiFetch(url, {
+      method: 'GET',
+      headers: { Authorization: this.authHeader(), 'Content-Type': 'application/json' },
+    }).then(res => {
+      if (!res.ok) throw new Error(`Failed to fetch search term recommendations: ${res.statusText}`)
+      return res.json()
+    })
+  }
+  getSearchTermNegativeRecommendations(options: GoogleAdsApiOptions = {}, status = 'pending'): Promise<NegativeKeywordRecommendation[]> {
+    const params = this.buildParams(options)
+    params.append('status', status)
+    const url = `${this.baseUrl}/google-ads-dashboard/search-term-recommendations/negatives?${params.toString()}`
+    return apiFetch(url, {
+      method: 'GET',
+      headers: { Authorization: this.authHeader(), 'Content-Type': 'application/json' },
+    }).then(res => {
+      if (!res.ok) throw new Error(`Failed to fetch negative recommendations: ${res.statusText}`)
+      return res.json()
+    })
   }
 
   // ---- Exports ----

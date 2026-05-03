@@ -1,75 +1,76 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
-import { DrillHeader } from '../components/googleads/DrillHeader'
-import { KeywordsTable, SearchTermsTable, TableCard } from '../components/googleads/ScopedTables'
-import { formatCurrency, formatNumber } from '../lib/utils'
+import {
+  DollarSign,
+  Eye,
+  MousePointerClick,
+  Activity,
+  CheckCircle2,
+  Target,
+  TrendingUp,
+  Smartphone,
+} from 'lucide-react'
+import '../styles/clarion-tokens.css'
+import '../styles/google-ads-v2.css'
+import { GlobalNav } from '../components/navigation/GlobalNav'
+import { GADrillHeader } from '../components/google-ads/v2/shared/GADrillHeader'
+import { GAKPI } from '../components/google-ads/v2/shared/GAKPI'
+import { PanelLoading, PanelError } from '../components/google-ads/v2/shared/PanelStates'
 import {
   googleAdsDashboardApi,
   type AdDetail,
-  type KeywordRow,
-  type SearchTermRow,
   type GoogleAdsApiOptions,
 } from '../services/googleAdsDashboardApi'
+import {
+  fmtCurrency,
+  fmtCompact,
+  fmtPct,
+  fmtX,
+} from '../components/google-ads/v2/shared/format'
 
 export const GoogleAdsAdDetail = () => {
-  const { campaignId = '', adGroupId = '', adId = '' } = useParams<{
+  const { campaignId, adGroupId, adId } = useParams<{
     campaignId: string
     adGroupId: string
     adId: string
   }>()
   const [searchParams] = useSearchParams()
-
-  const customerId = searchParams.get('customer_id') || ''
-  const days = Number(searchParams.get('days') || 30)
-  const startDate = searchParams.get('start_date') || undefined
-  const endDate = searchParams.get('end_date') || undefined
-
-  const scopedOptions = useMemo<GoogleAdsApiOptions>(
-    () => ({
-      campaign_id: campaignId,
-      ad_group_id: adGroupId,
-      ad_id: adId,
-      customer_id: customerId || undefined,
-      days: startDate && endDate ? undefined : days,
-      start_date: startDate,
-      end_date: endDate,
-    }),
-    [campaignId, adGroupId, adId, customerId, days, startDate, endDate],
-  )
+  const customerId = searchParams.get('customer_id') ?? ''
+  const days = searchParams.get('days') ?? '30'
+  const startDate = searchParams.get('start_date') ?? ''
+  const endDate = searchParams.get('end_date') ?? ''
 
   const [detail, setDetail] = useState<AdDetail | null>(null)
-  const [keywords, setKeywords] = useState<KeywordRow[]>([])
-  const [searchTerms, setSearchTerms] = useState<SearchTermRow[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
+  const apiOptions = useMemo<GoogleAdsApiOptions>(() => {
+    const opts: GoogleAdsApiOptions = {}
+    if (days === 'custom' && startDate && endDate) {
+      opts.start_date = startDate
+      opts.end_date = endDate
+    } else {
+      opts.days = Number(days) || 30
+    }
+    if (customerId) opts.customer_id = customerId
+    return opts
+  }, [days, startDate, endDate, customerId])
+
   useEffect(() => {
+    if (!adId) return
     let cancelled = false
     setLoading(true)
     setError(null)
-    const detailOpts: GoogleAdsApiOptions = {
-      customer_id: customerId || undefined,
-      days: startDate && endDate ? undefined : days,
-      start_date: startDate,
-      end_date: endDate,
-    }
-    Promise.all([
-      googleAdsDashboardApi.getAdDetail(adId, detailOpts),
-      // Keywords scoped to this ad's ad group — Google Ads doesn't attribute
-      // keywords to specific ads, so ad_group is the right grain.
-      googleAdsDashboardApi.getKeywords(scopedOptions),
-      googleAdsDashboardApi.getSearchTerms(scopedOptions),
-    ])
-      .then(([d, kw, st]) => {
-        if (cancelled) return
-        setDetail(d)
-        setKeywords(kw)
-        setSearchTerms(st)
+    googleAdsDashboardApi
+      .getAdDetail(adId, apiOptions)
+      .then(d => {
+        if (!cancelled) setDetail(d)
       })
       .catch(err => {
-        if (cancelled) return
-        console.error('Ad detail load error', err)
-        setError('Could not load this ad — it may have been deleted or moved.')
+        if (!cancelled) {
+          console.error('Ad detail load failed', err)
+          setError('Could not load ad detail')
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -77,126 +78,208 @@ export const GoogleAdsAdDetail = () => {
     return () => {
       cancelled = true
     }
-  }, [adId, customerId, days, startDate, endDate, scopedOptions])
+  }, [adId, apiOptions])
 
-  const navQuery = useMemo(() => {
-    const p = new URLSearchParams()
-    if (customerId) p.set('customer_id', customerId)
-    if (startDate && endDate) {
-      p.set('start_date', startDate)
-      p.set('end_date', endDate)
-    } else {
-      p.set('days', String(days))
-    }
-    return p.toString()
-  }, [customerId, days, startDate, endDate])
-
-  // Transform the ad's KPI fields into the shape DrillHeader expects. The
-  // /ads/:id/detail endpoint returns current-window aggregates without
-  // WoW deltas, so we pass delta=0. If a future iteration adds comparison
-  // windows this is the place to thread the delta in.
-  const headerKpis = detail
-    ? {
-        spend: { value: detail.spend, delta: 0, prev_value: 0 },
-        clicks: { value: detail.clicks, delta: 0, prev_value: 0 },
-        impressions: { value: detail.impressions, delta: 0, prev_value: 0 },
-        ctr: { value: detail.ctr, delta: 0, prev_value: 0 },
-        cpc: { value: detail.cpc, delta: 0, prev_value: 0 },
-        conversions: { value: detail.conversions, delta: 0, prev_value: 0 },
-        cost_per_conversion: { value: detail.cost_per_conversion, delta: 0, prev_value: 0 },
-        roas: { value: detail.roas, delta: 0, prev_value: 0 },
-      }
-    : null
-
-  const title = detail?.headline?.trim() || `Ad ${adId}`
+  const backQuery = searchParams.toString()
+  const adGroupBack = `/google-ads-dashboard/campaign/${campaignId}/ad-group/${adGroupId}?${backQuery}`
+  const campaignBack = `/google-ads-dashboard/campaign/${campaignId}?${backQuery}`
 
   return (
-    <div className="min-h-screen bg-background p-6">
-      <div className="max-w-[1440px] mx-auto">
-        <DrillHeader
+    <div className="gads-v2">
+      <GlobalNav
+        module={{ title: 'Google Ads', path: '/google-ads-dashboard' }}
+        trailing={[
+          { label: `Campaign ${campaignId}`, path: campaignBack },
+          { label: `Ad group ${adGroupId}`, path: adGroupBack },
+          { label: `Ad ${adId}` },
+        ]}
+      />
+
+      <div className="gads-page">
+        <GADrillHeader
           breadcrumb={[
-            { label: 'Google Ads', to: `/google-ads-dashboard?${navQuery}` },
-            {
-              label: detail?.campaign_name || 'Campaign',
-              to: `/google-ads-dashboard/campaign/${campaignId}?${navQuery}`,
-            },
-            {
-              label: detail?.ad_group_name || 'Ad Group',
-              to: `/google-ads-dashboard/campaign/${campaignId}/ad-group/${adGroupId}?${navQuery}`,
-            },
-            { label: title },
+            { label: 'Google Ads', to: `/google-ads-dashboard?${backQuery}` },
+            { label: `Campaign ${campaignId}`, to: campaignBack },
+            { label: `Ad group ${adGroupId}`, to: adGroupBack },
+            { label: `Ad ${adId}` },
           ]}
-          title={title}
-          subtitle={`Ad ID ${adId}`}
-          kpis={headerKpis}
+          title={detail?.headline ?? `Ad ${adId}`}
+          subtitle={
+            detail
+              ? `${detail.ad_type ?? '—'} · ${detail.ad_strength ?? '—'} strength`
+              : undefined
+          }
+          backTo={adGroupBack}
         />
 
-        {loading && <div className="text-sm text-slate-400 py-8 text-center">Loading…</div>}
-        {error && <div className="text-sm text-rose-400 py-8 text-center">{error}</div>}
-
+        {loading && <PanelLoading height={120} rows={2} />}
+        {error && <PanelError message={error} />}
         {!loading && !error && detail && (
-          <div className="space-y-6">
-            {/* Creative */}
-            <div className="bg-slate-900/60 border border-cyan-500/20 rounded-lg p-5">
-              <h3 className="text-sm font-semibold text-slate-200 mb-4">Creative</h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <Field label="Headline" value={detail.headline} />
-                <Field label="Ad type" value={detail.ad_type} />
-                <Field label="Description 1" value={detail.description_1} />
-                <Field label="Description 2" value={detail.description_2} />
-                <Field label="Ad strength" value={detail.ad_strength} />
-                <Field label="Status" value={detail.ad_status} />
+          <>
+            <div
+              className="gads-kpi-row"
+              style={{ gridTemplateColumns: 'repeat(4, 1fr)', marginBottom: 28 }}
+            >
+              <GAKPI label="Spend" value={fmtCurrency(detail.spend)} icon={DollarSign} />
+              <GAKPI
+                label="Clicks"
+                value={fmtCompact(detail.clicks)}
+                icon={MousePointerClick}
+              />
+              <GAKPI
+                label="Impressions"
+                value={fmtCompact(detail.impressions)}
+                icon={Eye}
+              />
+              <GAKPI label="CTR" value={fmtPct(detail.ctr)} icon={Activity} />
+              <GAKPI
+                label="CPC"
+                value={detail.cpc === 0 ? '—' : `$${detail.cpc.toFixed(2)}`}
+                icon={DollarSign}
+                accent="var(--accent-2)"
+              />
+              <GAKPI
+                label="Conversions"
+                value={fmtCompact(detail.conversions)}
+                icon={CheckCircle2}
+                accent="var(--ok)"
+              />
+              <GAKPI
+                label="Cost / Conv"
+                value={
+                  detail.cost_per_conversion === 0
+                    ? '—'
+                    : fmtCurrency(detail.cost_per_conversion)
+                }
+                icon={Target}
+                accent="var(--accent-2)"
+              />
+              <GAKPI
+                label="ROAS"
+                value={detail.roas === 0 ? '—' : fmtX(detail.roas)}
+                icon={TrendingUp}
+                accent="var(--ok)"
+              />
+            </div>
+
+            <div className="gads-sec-head">
+              <h2>Ad copy</h2>
+              <div className="gads-sec-rule" />
+            </div>
+            <div className="gads-panel" style={{ marginBottom: 28 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div>
+                  <div
+                    style={{
+                      fontSize: 10.5,
+                      color: 'var(--ink-mute)',
+                      letterSpacing: '0.14em',
+                      textTransform: 'uppercase',
+                      fontWeight: 600,
+                      marginBottom: 4,
+                    }}
+                  >
+                    Headline
+                  </div>
+                  <div style={{ fontSize: 17, color: 'var(--accent)', fontWeight: 600 }}>
+                    {detail.headline ?? '—'}
+                  </div>
+                </div>
+                {detail.description_1 && (
+                  <div>
+                    <div
+                      style={{
+                        fontSize: 10.5,
+                        color: 'var(--ink-mute)',
+                        letterSpacing: '0.14em',
+                        textTransform: 'uppercase',
+                        fontWeight: 600,
+                        marginBottom: 4,
+                      }}
+                    >
+                      Description 1
+                    </div>
+                    <div style={{ fontSize: 14, color: 'var(--ink)' }}>
+                      {detail.description_1}
+                    </div>
+                  </div>
+                )}
+                {detail.description_2 && (
+                  <div>
+                    <div
+                      style={{
+                        fontSize: 10.5,
+                        color: 'var(--ink-mute)',
+                        letterSpacing: '0.14em',
+                        textTransform: 'uppercase',
+                        fontWeight: 600,
+                        marginBottom: 4,
+                      }}
+                    >
+                      Description 2
+                    </div>
+                    <div style={{ fontSize: 14, color: 'var(--ink)' }}>
+                      {detail.description_2}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
-            {/* Device breakdown */}
-            <TableCard title="Performance by device">
-              <table className="w-full text-sm">
-                <thead className="text-xs text-slate-400 border-b border-slate-800">
-                  <tr>
-                    <th className="text-left py-2 px-2">Device</th>
-                    <th className="text-right py-2 px-2">Spend</th>
-                    <th className="text-right py-2 px-2">Clicks</th>
-                    <th className="text-right py-2 px-2">Impressions</th>
-                    <th className="text-right py-2 px-2">Conversions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {detail.devices.length === 0 && (
+            <div className="gads-sec-head">
+              <h2>Device performance</h2>
+              <div className="gads-sec-rule" />
+            </div>
+            <div className="gads-panel" style={{ padding: 0, overflow: 'hidden' }}>
+              {detail.devices.length === 0 ? (
+                <div className="gads-empty">No device-level data for this window.</div>
+              ) : (
+                <table className="gads-table">
+                  <thead>
                     <tr>
-                      <td colSpan={5} className="text-center text-slate-500 py-6">
-                        No device-level data in this window.
-                      </td>
+                      <th>Device</th>
+                      <th className="r">Spend</th>
+                      <th className="r">Impr.</th>
+                      <th className="r">Clicks</th>
+                      <th className="r">CTR</th>
+                      <th className="r">Conv.</th>
                     </tr>
-                  )}
-                  {detail.devices.map((d, i) => (
-                    <tr key={i} className="border-b border-slate-800/60">
-                      <td className="py-2 px-2 text-slate-200">{d.device || '—'}</td>
-                      <td className="py-2 px-2 text-right font-mono text-slate-200">{formatCurrency(d.spend)}</td>
-                      <td className="py-2 px-2 text-right font-mono text-slate-300">{formatNumber(d.clicks)}</td>
-                      <td className="py-2 px-2 text-right font-mono text-slate-300">{formatNumber(d.impressions)}</td>
-                      <td className="py-2 px-2 text-right font-mono text-slate-200">{d.conversions.toFixed(1)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </TableCard>
-
-            {/* Keywords that could have triggered this ad (ad-group scoped) */}
-            <KeywordsTable rows={keywords} showAdGroupCol={false} />
-
-            {/* Search terms that appeared in the same ad group */}
-            <SearchTermsTable rows={searchTerms} />
-          </div>
+                  </thead>
+                  <tbody>
+                    {detail.devices.map(d => (
+                      <tr key={d.device ?? 'unknown'}>
+                        <td className="gads-table-row-primary">
+                          <span
+                            style={{
+                              display: 'inline-flex',
+                              gap: 6,
+                              alignItems: 'center',
+                            }}
+                          >
+                            <Smartphone size={13} style={{ color: 'var(--accent)' }} />
+                            {(d.device ?? 'OTHER')
+                              .toLowerCase()
+                              .replace(/^./, c => c.toUpperCase())}
+                          </span>
+                        </td>
+                        <td className="r gads-mono">{fmtCurrency(d.spend)}</td>
+                        <td className="r gads-mono">{fmtCompact(d.impressions)}</td>
+                        <td className="r gads-mono">{fmtCompact(d.clicks)}</td>
+                        <td className="r gads-mono">
+                          {d.impressions > 0
+                            ? fmtPct((d.clicks / d.impressions) * 100)
+                            : '—'}
+                        </td>
+                        <td className="r gads-mono">{fmtCompact(d.conversions)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </>
         )}
       </div>
     </div>
   )
 }
-
-const Field = ({ label, value }: { label: string; value: string | null | undefined }) => (
-  <div>
-    <div className="text-xs text-slate-400 uppercase tracking-wider mb-1">{label}</div>
-    <div className="text-sm text-slate-200">{value?.trim() || '—'}</div>
-  </div>
-)

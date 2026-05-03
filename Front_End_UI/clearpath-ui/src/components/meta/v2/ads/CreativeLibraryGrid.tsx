@@ -1,13 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowUpDown, Play } from 'lucide-react'
+import { ArrowRight, ArrowUpDown, Play } from 'lucide-react'
 import {
   metaAdsApi,
   type MetaAd,
 } from '../../../../services/metaAdsApi'
+import { MADrawer } from '../primitives'
 
 interface Props {
   accountId?: string
   days: number
+  /** Placement / device URL filters threaded through to API calls. */
+  placement?: string
+  device?: string
   refreshNonce?: number
 }
 
@@ -74,19 +78,40 @@ const statusOf = (rank: number, total: number): 'top' | 'ok' | 'warn' => {
   return 'ok'
 }
 
-export const CreativeLibraryGrid = ({ accountId, days, refreshNonce }: Props) => {
+export const CreativeLibraryGrid = ({
+  accountId,
+  days,
+  placement,
+  device,
+  refreshNonce,
+}: Props) => {
   const [ads, setAds] = useState<MetaAd[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [filter, setFilter] = useState<FormatFilter>('all')
   const [sortKey, setSortKey] = useState<SortKey>('cpl')
 
+  // Reverse-link drawer state — clicking a creative card's footer link opens
+  // a drawer listing all other ads that reuse this creative.
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [drawerCreative, setDrawerCreative] = useState<MetaAd | null>(null)
+  const [drawerAds, setDrawerAds] = useState<MetaAd[] | null>(null)
+  const [drawerLoading, setDrawerLoading] = useState(false)
+
   useEffect(() => {
     let cancelled = false
     setLoading(true)
     setError(null)
     metaAdsApi
-      .getAdsWithVisuals({ account_id: accountId || undefined, days }, 60)
+      .getAdsWithVisuals(
+        {
+          account_id: accountId || undefined,
+          days,
+          placement: placement && placement !== 'all' ? placement : undefined,
+          device: device && device !== 'all' ? device : undefined,
+        },
+        60,
+      )
       .then(r => {
         if (!cancelled) setAds(r)
       })
@@ -101,7 +126,35 @@ export const CreativeLibraryGrid = ({ accountId, days, refreshNonce }: Props) =>
     return () => {
       cancelled = true
     }
-  }, [accountId, days, refreshNonce])
+  }, [accountId, days, placement, device, refreshNonce])
+
+  const openCreativeDrawer = (creative: MetaAd): void => {
+    setDrawerCreative(creative)
+    setDrawerOpen(true)
+    setDrawerAds(null)
+    setDrawerLoading(true)
+    // The current MetaAd shape doesn't expose creative_id, image_hash, or
+    // video_id — so for now we use ad_id as the lookup token. The service
+    // method will fall back to whatever identifier the backend exposes (and
+    // there's a TODO in metaAdsApi.ts to back this with a real endpoint).
+    metaAdsApi
+      .getAdsByCreative(creative.ad_id, {
+        account_id: accountId || undefined,
+        days,
+        placement: placement && placement !== 'all' ? placement : undefined,
+        device: device && device !== 'all' ? device : undefined,
+      })
+      .then(rows => {
+        // Hide the source creative itself from the list.
+        const others = rows.filter(r => r.ad_id !== creative.ad_id)
+        setDrawerAds(others)
+      })
+      .catch(err => {
+        console.error('getAdsByCreative failed', err)
+        setDrawerAds([])
+      })
+      .finally(() => setDrawerLoading(false))
+  }
 
   const sorted = useMemo(() => {
     const filtered = ads.filter(a => matchesFormat(a, filter))
@@ -257,12 +310,166 @@ export const CreativeLibraryGrid = ({ accountId, days, refreshNonce }: Props) =>
                       </b>
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => openCreativeDrawer(a)}
+                    style={{
+                      marginTop: 8,
+                      width: '100%',
+                      padding: '6px 8px',
+                      fontSize: 10.5,
+                      color: 'var(--ink-soft, #b8c1cc)',
+                      background: 'transparent',
+                      border: '1px solid var(--hairline, rgba(30,58,95,0.45))',
+                      borderRadius: 'var(--r-md, 6px)',
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 6,
+                      letterSpacing: '0.02em',
+                      transition: 'background 120ms ease-out, color 120ms ease-out',
+                    }}
+                    onMouseEnter={e => {
+                      e.currentTarget.style.background =
+                        'var(--surface-2, rgba(30,58,95,0.25))'
+                      e.currentTarget.style.color = 'var(--ink, #e6edf3)'
+                    }}
+                    onMouseLeave={e => {
+                      e.currentTarget.style.background = 'transparent'
+                      e.currentTarget.style.color = 'var(--ink-soft, #b8c1cc)'
+                    }}
+                  >
+                    View ads using this
+                    <ArrowRight size={11} />
+                  </button>
                 </div>
               </div>
             )
           })}
         </div>
       )}
+
+      <MADrawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        title={
+          drawerCreative
+            ? `Ads using "${drawerCreative.ad_name}"`
+            : 'Ads using this creative'
+        }
+        subtitle={drawerCreative ? drawerCreative.campaign_name : undefined}
+      >
+        {drawerLoading && (
+          <div style={{ color: 'var(--ink-mute, #8b95a5)', fontSize: 13 }}>
+            Looking up other ads using this creative…
+          </div>
+        )}
+        {!drawerLoading && drawerAds && drawerAds.length === 0 && (
+          <div
+            style={{
+              color: 'var(--ink-mute, #8b95a5)',
+              fontSize: 13,
+              lineHeight: 1.5,
+            }}
+          >
+            No other ads share this creative in the selected window.
+            <div
+              style={{
+                marginTop: 12,
+                padding: 10,
+                fontSize: 11,
+                color: 'var(--ink-mute, #8b95a5)',
+                background: 'var(--surface-2, rgba(30,58,95,0.25))',
+                border: '1px solid var(--hairline, rgba(30,58,95,0.45))',
+                borderRadius: 'var(--r-md, 8px)',
+              }}
+            >
+              Note: a dedicated <code>/meta/creative/&#123;creative_id&#125;/ads</code> endpoint is
+              not yet wired — this view filters client-side from the visible
+              ad list. Backend support is tracked as a TODO.
+            </div>
+          </div>
+        )}
+        {!drawerLoading && drawerAds && drawerAds.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {drawerAds.map(ad => (
+              <div
+                key={ad.ad_id}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: 10,
+                  background: 'var(--surface-2, rgba(30,58,95,0.18))',
+                  border: '1px solid var(--hairline, rgba(30,58,95,0.3))',
+                  borderRadius: 'var(--r-md, 8px)',
+                }}
+              >
+                {ad.thumbnail_url ? (
+                  <img
+                    src={ad.thumbnail_url}
+                    alt=""
+                    style={{
+                      width: 40,
+                      height: 40,
+                      borderRadius: 6,
+                      objectFit: 'cover',
+                    }}
+                  />
+                ) : (
+                  <div
+                    style={{
+                      width: 40,
+                      height: 40,
+                      borderRadius: 6,
+                      background: 'linear-gradient(135deg,#1e3a5f,#0080ff)',
+                      opacity: 0.5,
+                    }}
+                  />
+                )}
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div
+                    style={{
+                      fontSize: 12.5,
+                      color: 'var(--ink, #e6edf3)',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                    }}
+                  >
+                    {ad.ad_name}
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 10.5,
+                      color: 'var(--ink-mute, #8b95a5)',
+                    }}
+                  >
+                    {ad.campaign_name}
+                  </div>
+                </div>
+                <div style={{ textAlign: 'right' }}>
+                  <div
+                    className="ma-mono"
+                    style={{ fontSize: 12, color: 'var(--ink, #e6edf3)' }}
+                  >
+                    {ad.cpl > 0 ? fmtCurrency(ad.cpl) : '—'}
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 10,
+                      color: 'var(--ink-mute, #8b95a5)',
+                    }}
+                  >
+                    {ad.leads} leads · {fmtCurrency(ad.spend)}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </MADrawer>
     </div>
   )
 }

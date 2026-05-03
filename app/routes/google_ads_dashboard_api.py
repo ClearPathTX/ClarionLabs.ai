@@ -28,6 +28,8 @@ from app.models.sqlalchemy_models import (
     AdsPerformance,
     ConversionAction,
     OrganizationGA4Account,
+    SearchTermKeywordRecommendation,
+    SearchTermNegativeKeywordRecommendation,
 )
 
 router = APIRouter(prefix="/google-ads-dashboard", tags=["Google Ads Dashboard"])
@@ -1917,3 +1919,240 @@ async def ga4_sessions_vs_clicks(
     except Exception as e:
         logger.warning(f"GA4 sessions-vs-clicks query failed: {e}")
         return _ga4_unavailable_response()
+
+
+# =============================================================================
+# Drill-down endpoints (V2)
+# =============================================================================
+
+class DayHourCell(BaseModel):
+    day_of_week: str
+    device: Optional[str]
+    impressions: int
+    clicks: int
+    cost: float
+    conversions: float
+
+
+@router.get("/day-device-breakdown", response_model=List[DayHourCell])
+async def day_device_breakdown(
+    days: Optional[int] = Query(30),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    customer_id: Optional[int] = Query(None),
+    campaign_id: Optional[int] = Query(None),
+    ad_group_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """Day-of-week × device performance breakdown.
+
+    AdGroupPerformance is the lowest-grain table that carries both `device`
+    and `day_of_week`. Hour-of-day is not available on Google Ads tables —
+    use the GA4 hourly endpoint for that.
+    """
+    start, end = resolve_date_range(days, start_date, end_date)
+    q = (
+        db.query(
+            AdGroupPerformance.day_of_week,
+            AdGroupPerformance.device,
+            func.coalesce(func.sum(AdGroupPerformance.impressions), 0).label("impressions"),
+            func.coalesce(func.sum(AdGroupPerformance.clicks), 0).label("clicks"),
+            func.coalesce(func.sum(AdGroupPerformance.cost_micros), 0).label("cost_micros"),
+            func.coalesce(func.sum(AdGroupPerformance.conversions), 0).label("conversions"),
+        )
+        .filter(
+            AdGroupPerformance.organization_id == tenant.org_id,
+            AdGroupPerformance.date >= start,
+            AdGroupPerformance.date <= end,
+        )
+        .group_by(AdGroupPerformance.day_of_week, AdGroupPerformance.device)
+    )
+    q = _apply_optional_filters(
+        q, AdGroupPerformance,
+        customer_id=customer_id,
+        campaign_id=campaign_id,
+        ad_group_id=ad_group_id,
+    )
+    return [
+        DayHourCell(
+            day_of_week=r.day_of_week or "UNKNOWN",
+            device=r.device,
+            impressions=int(r.impressions or 0),
+            clicks=int(r.clicks or 0),
+            cost=micros_to_dollars(r.cost_micros),
+            conversions=float(r.conversions or 0),
+        )
+        for r in q.all()
+    ]
+
+
+class QualityScoreTrendPoint(BaseModel):
+    date: str
+    avg_quality_score: float
+    keyword_count: int
+
+
+@router.get("/keywords/quality-score-trend", response_model=List[QualityScoreTrendPoint])
+async def keyword_quality_score_trend(
+    days: Optional[int] = Query(30),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    customer_id: Optional[int] = Query(None),
+    campaign_id: Optional[int] = Query(None),
+    ad_group_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """Average keyword quality score over time. Useful for spotting drift."""
+    start, end = resolve_date_range(days, start_date, end_date)
+    q = (
+        db.query(
+            func.date(KeywordPerformance.date).label("d"),
+            func.avg(KeywordPerformance.quality_score).label("avg_qs"),
+            func.count(func.distinct(KeywordPerformance.keyword_text)).label("kw_count"),
+        )
+        .filter(
+            KeywordPerformance.organization_id == tenant.org_id,
+            KeywordPerformance.date >= start,
+            KeywordPerformance.date <= end,
+            KeywordPerformance.quality_score.isnot(None),
+        )
+        .group_by(func.date(KeywordPerformance.date))
+        .order_by(func.date(KeywordPerformance.date))
+    )
+    if customer_id is not None:
+        q = q.filter(KeywordPerformance.customer_id == str(customer_id))
+    if campaign_id is not None:
+        q = q.filter(KeywordPerformance.campaign_id == campaign_id)
+    if ad_group_id is not None:
+        q = q.filter(KeywordPerformance.ad_group_id == ad_group_id)
+    return [
+        QualityScoreTrendPoint(
+            date=r.d.isoformat() if hasattr(r.d, "isoformat") else str(r.d),
+            avg_quality_score=float(r.avg_qs or 0),
+            keyword_count=int(r.kw_count or 0),
+        )
+        for r in q.all()
+    ]
+
+
+class KeywordRecommendation(BaseModel):
+    id: int
+    search_term: str
+    campaign_id: str
+    campaign_name: str
+    opportunity_score: float
+    confidence: float
+    conversions: int
+    cost: float
+    ctr: float
+    cpa: float
+    volume: int
+    recommended_match_type: Optional[str]
+    estimated_monthly_impact: float
+    status: str
+    created_at: datetime
+
+
+class NegativeKeywordRecommendation(BaseModel):
+    id: int
+    search_term: str
+    campaign_id: str
+    campaign_name: str
+    risk_score: float
+    confidence: float
+    clicks: int
+    cost: float
+    conversions: int
+    reason: Optional[str]
+    recommended_match_type: Optional[str]
+    estimated_monthly_savings: float
+    status: str
+    created_at: datetime
+
+
+@router.get("/search-term-recommendations", response_model=List[KeywordRecommendation])
+async def search_term_recommendations(
+    campaign_id: Optional[int] = Query(None),
+    status: str = Query("pending"),
+    limit: int = Query(50),
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """Search terms that should be promoted to keywords. Sorted by opportunity score."""
+    q = (
+        db.query(SearchTermKeywordRecommendation)
+        .filter(
+            SearchTermKeywordRecommendation.organization_id == tenant.org_id,
+            SearchTermKeywordRecommendation.status == status,
+        )
+        .order_by(desc(SearchTermKeywordRecommendation.opportunity_score))
+        .limit(limit)
+    )
+    if campaign_id is not None:
+        q = q.filter(SearchTermKeywordRecommendation.campaign_id == campaign_id)
+    return [
+        KeywordRecommendation(
+            id=r.id,
+            search_term=r.search_term,
+            campaign_id=str(r.campaign_id),
+            campaign_name=r.campaign_name,
+            opportunity_score=float(r.opportunity_score),
+            confidence=float(r.confidence),
+            conversions=int(r.conversions or 0),
+            cost=float(r.cost or 0),
+            ctr=float(r.ctr or 0),
+            cpa=float(r.cpa or 0),
+            volume=int(r.volume or 0),
+            recommended_match_type=r.recommended_match_type,
+            estimated_monthly_impact=float(r.estimated_monthly_impact or 0),
+            status=r.status,
+            created_at=r.created_at,
+        )
+        for r in q.all()
+    ]
+
+
+@router.get(
+    "/search-term-recommendations/negatives",
+    response_model=List[NegativeKeywordRecommendation],
+)
+async def search_term_negative_recommendations(
+    campaign_id: Optional[int] = Query(None),
+    status: str = Query("pending"),
+    limit: int = Query(50),
+    db: Session = Depends(get_db),
+    tenant: TenantContext = Depends(get_tenant_context),
+):
+    """Search terms that should become negative keywords. Sorted by risk score."""
+    q = (
+        db.query(SearchTermNegativeKeywordRecommendation)
+        .filter(
+            SearchTermNegativeKeywordRecommendation.organization_id == tenant.org_id,
+            SearchTermNegativeKeywordRecommendation.status == status,
+        )
+        .order_by(desc(SearchTermNegativeKeywordRecommendation.risk_score))
+        .limit(limit)
+    )
+    if campaign_id is not None:
+        q = q.filter(SearchTermNegativeKeywordRecommendation.campaign_id == campaign_id)
+    return [
+        NegativeKeywordRecommendation(
+            id=r.id,
+            search_term=r.search_term,
+            campaign_id=str(r.campaign_id),
+            campaign_name=r.campaign_name,
+            risk_score=float(r.risk_score),
+            confidence=float(r.confidence),
+            clicks=int(r.clicks or 0),
+            cost=float(r.cost or 0),
+            conversions=int(r.conversions or 0),
+            reason=r.reason,
+            recommended_match_type=r.recommended_match_type,
+            estimated_monthly_savings=float(r.estimated_monthly_savings or 0),
+            status=r.status,
+            created_at=r.created_at,
+        )
+        for r in q.all()
+    ]

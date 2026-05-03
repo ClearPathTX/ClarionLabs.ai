@@ -9,6 +9,10 @@ import {
 interface Props {
   accountId?: string
   days: number
+  /** Placement filter — accepted for prop pass-through. */
+  placement?: string
+  /** Device filter — accepted for prop pass-through. */
+  device?: string
   refreshNonce?: number
 }
 

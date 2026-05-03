@@ -8,12 +8,20 @@ import {
 interface Props {
   accountId?: string
   days: number
+  placement?: string
+  device?: string
   refreshNonce?: number
 }
 
 type GeoMode = 'states' | 'cities'
 
-export const TopGeographies = ({ accountId, days, refreshNonce }: Props) => {
+export const TopGeographies = ({
+  accountId,
+  days,
+  placement,
+  device,
+  refreshNonce,
+}: Props) => {
   const [mode, setMode] = useState<GeoMode>('states')
   const [states, setStates] = useState<StatePerformance[]>([])
   const [cities, setCities] = useState<CityPerformance[]>([])
@@ -24,9 +32,15 @@ export const TopGeographies = ({ accountId, days, refreshNonce }: Props) => {
     let cancelled = false
     setLoading(true)
     setError(null)
+    const opts = {
+      account_id: accountId || undefined,
+      days,
+      ...(placement && placement !== 'all' ? { placement } : {}),
+      ...(device && device !== 'all' ? { device } : {}),
+    } as Parameters<typeof metaAdsApi.getStatePerformance>[0]
     Promise.all([
-      metaAdsApi.getStatePerformance({ account_id: accountId || undefined, days }),
-      metaAdsApi.getCityPerformance({ account_id: accountId || undefined, days }),
+      metaAdsApi.getStatePerformance(opts),
+      metaAdsApi.getCityPerformance(opts),
     ])
       .then(([s, c]) => {
         if (cancelled) return
@@ -44,7 +58,7 @@ export const TopGeographies = ({ accountId, days, refreshNonce }: Props) => {
     return () => {
       cancelled = true
     }
-  }, [accountId, days, refreshNonce])
+  }, [accountId, days, placement, device, refreshNonce])
 
   const rows = useMemo(() => {
     if (mode === 'states') {
@@ -92,13 +106,17 @@ export const TopGeographies = ({ accountId, days, refreshNonce }: Props) => {
       </div>
 
       {loading && (
-        <div style={{ padding: '24px 0', color: '#8b95a5', fontSize: 13 }}>Loading…</div>
+        <div style={{ padding: '24px 0', color: 'var(--ink-mute)', fontSize: 13 }}>
+          Loading…
+        </div>
       )}
       {error && !loading && (
-        <div style={{ padding: '24px 0', color: '#ff8a8a', fontSize: 13 }}>{error}</div>
+        <div style={{ padding: '24px 0', color: 'var(--crit)', fontSize: 13 }}>
+          {error}
+        </div>
       )}
       {!loading && !error && rows.length === 0 && (
-        <div style={{ padding: '24px 0', color: '#8b95a5', fontSize: 13 }}>
+        <div style={{ padding: '24px 0', color: 'var(--ink-mute)', fontSize: 13 }}>
           No geographic data for this window.
         </div>
       )}
@@ -109,7 +127,7 @@ export const TopGeographies = ({ accountId, days, refreshNonce }: Props) => {
           <div key={r.name} className="ma-geobar">
             <span
               style={{
-                color: '#e6edf3',
+                color: 'var(--ink)',
                 fontSize: 12,
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
@@ -124,7 +142,7 @@ export const TopGeographies = ({ accountId, days, refreshNonce }: Props) => {
             </div>
             <span
               className="ma-mono"
-              style={{ color: '#fff', fontSize: 12, textAlign: 'right' }}
+              style={{ color: 'var(--ink)', fontSize: 12, textAlign: 'right' }}
             >
               {r.cpl > 0 ? `$${r.cpl.toFixed(0)}` : '—'}
             </span>

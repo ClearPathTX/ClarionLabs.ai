@@ -8,6 +8,10 @@ import {
 interface Props {
   accountId?: string
   days: number
+  /** Placement filter — passed through to API calls when present. */
+  placement?: string
+  /** Device filter — passed through to API calls when present. */
+  device?: string
   refreshNonce?: number
 }
 

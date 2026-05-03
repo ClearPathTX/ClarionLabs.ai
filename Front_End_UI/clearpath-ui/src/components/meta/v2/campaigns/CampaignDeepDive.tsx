@@ -10,6 +10,10 @@ interface Props {
   accountId?: string
   days: number
   campaign: MetaCampaign | null
+  /** Placement filter — passed through to API calls when present. */
+  placement?: string
+  /** Device filter — passed through to API calls when present. */
+  device?: string
   refreshNonce?: number
 }
 

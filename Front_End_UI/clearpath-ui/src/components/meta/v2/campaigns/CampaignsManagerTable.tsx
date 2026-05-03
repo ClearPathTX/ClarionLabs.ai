@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import {
   BarChart3,
   Check,
+  ChevronRight,
   Copy,
   MoreHorizontal,
   Pause,
@@ -11,6 +12,8 @@ import {
 import {
   metaAdsApi,
   type CampaignPacingData,
+  type MetaAd,
+  type MetaAdSet,
   type MetaCampaign,
 } from '../../../../services/metaAdsApi'
 
@@ -19,6 +22,10 @@ type StatusFilter = 'all' | 'active' | 'paused' | 'issues'
 interface Props {
   accountId?: string
   days: number
+  /** Placement filter forwarded into every drill-down API call. */
+  placement?: string
+  /** Device filter forwarded into every drill-down API call. */
+  device?: string
   refreshNonce?: number
   /** Selected campaign row for the deep-dive panel below (uncontrolled: we own it). */
   onSelectCampaign?: (campaign: MetaCampaign | null) => void
@@ -96,6 +103,8 @@ const classify = (pacingPct: number | undefined, status: string): StatusFilter =
 export const CampaignsManagerTable = ({
   accountId,
   days,
+  placement,
+  device,
   refreshNonce,
   onSelectCampaign,
 }: Props) => {
@@ -109,12 +118,45 @@ export const CampaignsManagerTable = ({
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [focusedId, setFocusedId] = useState<string | null>(null)
 
+  /**
+   * Drill-down state. Keys are `${level}:${id}` so a campaign and an ad-set
+   * with colliding numeric IDs never confuse each other.
+   */
+  const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
+  const [adsetsByCampaign, setAdsetsByCampaign] = useState<Record<string, MetaAdSet[]>>(
+    {},
+  )
+  const [adsByAdset, setAdsByAdset] = useState<Record<string, MetaAd[]>>({})
+  const [adsetLoading, setAdsetLoading] = useState<Set<string>>(new Set())
+  const [adsLoading, setAdsLoading] = useState<Set<string>>(new Set())
+
+  // Build the options object once per render so child fetches stay consistent.
+  const drillOpts = useMemo(
+    () => ({
+      account_id: accountId || undefined,
+      days,
+      placement: placement && placement !== 'all' ? placement : undefined,
+      device: device && device !== 'all' ? device : undefined,
+    }),
+    [accountId, days, placement, device],
+  )
+
   useEffect(() => {
     let cancelled = false
     setLoading(true)
     setError(null)
+    // Reset cascade state whenever the underlying account/window/filter changes
+    // — stale ad-sets from a different account would be misleading.
+    setExpandedRows(new Set())
+    setAdsetsByCampaign({})
+    setAdsByAdset({})
     Promise.all([
-      metaAdsApi.getCampaigns({ account_id: accountId || undefined, days }),
+      metaAdsApi.getCampaigns({
+        account_id: accountId || undefined,
+        days,
+        placement: drillOpts.placement,
+        device: drillOpts.device,
+      }),
       metaAdsApi.getPacingData(accountId || undefined),
     ])
       .then(([c, p]) => {
@@ -140,7 +182,7 @@ export const CampaignsManagerTable = ({
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [accountId, days, refreshNonce])
+  }, [accountId, days, placement, device, refreshNonce])
 
   const pacingById = useMemo(() => {
     const m = new Map<string, CampaignPacingData>()
@@ -205,6 +247,72 @@ export const CampaignsManagerTable = ({
   const focus = (c: MetaCampaign) => {
     setFocusedId(c.campaign_id)
     onSelectCampaign?.(c)
+  }
+
+  // ---------- Drill-down helpers ----------
+
+  const isExpanded = (level: 'campaign' | 'adset', id: string): boolean =>
+    expandedRows.has(`${level}:${id}`)
+
+  const toggleExpand = (level: 'campaign' | 'adset', id: string): void => {
+    const key = `${level}:${id}`
+    const next = new Set(expandedRows)
+    if (next.has(key)) {
+      next.delete(key)
+    } else {
+      next.add(key)
+    }
+    setExpandedRows(next)
+
+    // Lazy-load child rows on first expand. Cache afterwards.
+    if (!expandedRows.has(key)) {
+      if (level === 'campaign' && !adsetsByCampaign[id]) {
+        setAdsetLoading(prev => {
+          const ns = new Set(prev)
+          ns.add(id)
+          return ns
+        })
+        metaAdsApi
+          .getAdSetsForCampaign(id, drillOpts)
+          .then(rows => {
+            setAdsetsByCampaign(prev => ({ ...prev, [id]: rows }))
+          })
+          .catch(err => {
+            console.error('Drill-down ad-sets load failed', err)
+            setAdsetsByCampaign(prev => ({ ...prev, [id]: [] }))
+          })
+          .finally(() => {
+            setAdsetLoading(prev => {
+              const ns = new Set(prev)
+              ns.delete(id)
+              return ns
+            })
+          })
+      }
+      if (level === 'adset' && !adsByAdset[id]) {
+        setAdsLoading(prev => {
+          const ns = new Set(prev)
+          ns.add(id)
+          return ns
+        })
+        metaAdsApi
+          .getAdsForAdSet(id, drillOpts)
+          .then(rows => {
+            setAdsByAdset(prev => ({ ...prev, [id]: rows }))
+          })
+          .catch(err => {
+            console.error('Drill-down ads load failed', err)
+            setAdsByAdset(prev => ({ ...prev, [id]: [] }))
+          })
+          .finally(() => {
+            setAdsLoading(prev => {
+              const ns = new Set(prev)
+              ns.delete(id)
+              return ns
+            })
+          })
+      }
+    }
   }
 
   return (
@@ -301,6 +409,7 @@ export const CampaignsManagerTable = ({
         <table className="ma-table">
           <thead>
             <tr>
+              <th style={{ width: 28, paddingRight: 0 }} aria-label="Expand" />
               <th style={{ width: 36, paddingRight: 0 }}>
                 <div
                   className={`ma-checkbox ${allSelected ? 'on' : ''}`}
@@ -325,119 +434,416 @@ export const CampaignsManagerTable = ({
             {filtered.map(({ campaign: c, pacingPct, pacingRow }) => {
               const isSelected = selected.has(c.campaign_id)
               const isFocused = focusedId === c.campaign_id
+              const campOpen = isExpanded('campaign', c.campaign_id)
+              const childAdsets = adsetsByCampaign[c.campaign_id] ?? []
+              const adsetsLoadingNow = adsetLoading.has(c.campaign_id)
+              const TOTAL_COLS = 9
               return (
-                <tr
-                  key={c.campaign_id}
-                  style={{
-                    background: isFocused ? 'rgba(0,230,230,0.05)' : undefined,
-                    cursor: 'pointer',
-                  }}
-                  onClick={() => focus(c)}
-                >
-                  <td onClick={e => e.stopPropagation()}>
-                    <div
-                      className={`ma-checkbox ${isSelected ? 'on' : ''}`}
-                      onClick={() => toggleOne(c.campaign_id)}
-                      role="checkbox"
-                      aria-checked={isSelected}
+                <Fragment key={c.campaign_id}>
+                  <tr
+                    style={{
+                      background: isFocused ? 'rgba(0,230,230,0.05)' : undefined,
+                      cursor: 'pointer',
+                    }}
+                    onClick={() => focus(c)}
+                  >
+                    <td
+                      onClick={e => {
+                        e.stopPropagation()
+                        toggleExpand('campaign', c.campaign_id)
+                      }}
+                      style={{ paddingRight: 0 }}
                     >
-                      {isSelected && <Check size={10} />}
-                    </div>
-                  </td>
-                  <td>
-                    <div className="ma-table-row-primary">
-                      <span
+                      <button
+                        type="button"
+                        className="ma-iconbtn"
+                        title={campOpen ? 'Collapse ad sets' : 'Expand ad sets'}
+                        aria-expanded={campOpen}
+                        style={{
+                          width: 22,
+                          height: 22,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          padding: 0,
+                        }}
+                      >
+                        <ChevronRight
+                          size={12}
+                          style={{
+                            transform: campOpen ? 'rotate(90deg)' : 'rotate(0deg)',
+                            transition: 'transform 140ms ease-out',
+                          }}
+                        />
+                      </button>
+                    </td>
+                    <td onClick={e => e.stopPropagation()}>
+                      <div
+                        className={`ma-checkbox ${isSelected ? 'on' : ''}`}
+                        onClick={() => toggleOne(c.campaign_id)}
+                        role="checkbox"
+                        aria-checked={isSelected}
+                      >
+                        {isSelected && <Check size={10} />}
+                      </div>
+                    </td>
+                    <td>
+                      <div className="ma-table-row-primary">
+                        <span
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 8,
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <span
+                            className={`ma-pill ${statusPillClass(pacingPct, c.status)}`}
+                            style={{ padding: '2px 7px' }}
+                          >
+                            <span className="ma-chip-dot" />
+                            {statusLabel(pacingPct, c.status)}
+                          </span>
+                          <span>{c.campaign_name}</span>
+                        </span>
+                        {pacingRow && (
+                          <span className="ma-table-row-secondary">
+                            {pacingRow.budget_type === 'none'
+                              ? 'No budget set'
+                              : `${fmtCurrency(pacingRow.budget_amount)} ${pacingRow.budget_type}`}
+                            {' · '}
+                            {pacingRow.data_label}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="r">
+                      <div
                         style={{
                           display: 'flex',
-                          alignItems: 'center',
-                          gap: 8,
-                          flexWrap: 'wrap',
+                          flexDirection: 'column',
+                          alignItems: 'flex-end',
+                          gap: 3,
                         }}
                       >
                         <span
-                          className={`ma-pill ${statusPillClass(pacingPct, c.status)}`}
-                          style={{ padding: '2px 7px' }}
+                          className="ma-mono"
+                          style={{ color: '#fff', fontWeight: 600 }}
                         >
-                          <span className="ma-chip-dot" />
-                          {statusLabel(pacingPct, c.status)}
+                          {fmtCurrency(c.spend)}
                         </span>
-                        <span>{c.campaign_name}</span>
+                        {pacingPct !== undefined && <PacingBar v={pacingPct} />}
+                      </div>
+                    </td>
+                    <td className="r ma-mono" style={{ color: '#b8c1cc', fontSize: 12 }}>
+                      {fmtCompact(c.impressions)}
+                      <br />
+                      <span style={{ fontSize: 10, opacity: 0.7 }}>
+                        {fmtCompact(c.clicks)} clicks
                       </span>
-                      {pacingRow && (
-                        <span className="ma-table-row-secondary">
-                          {pacingRow.budget_type === 'none'
-                            ? 'No budget set'
-                            : `${fmtCurrency(pacingRow.budget_amount)} ${pacingRow.budget_type}`}
-                          {' · '}
-                          {pacingRow.data_label}
-                        </span>
-                      )}
-                    </div>
-                  </td>
-                  <td className="r">
-                    <div
+                    </td>
+                    <td className="r ma-mono" style={{ color: '#b8c1cc' }}>
+                      {c.ctr.toFixed(2)}%
+                    </td>
+                    <td
+                      className="r ma-mono"
+                      style={{ color: '#fff', fontWeight: 600 }}
+                    >
+                      {c.leads || '—'}
+                    </td>
+                    <td
+                      className="r ma-mono"
                       style={{
-                        display: 'flex',
-                        flexDirection: 'column',
-                        alignItems: 'flex-end',
-                        gap: 3,
+                        color:
+                          c.cpl === 0 ? '#8b95a5' : c.cpl > 120 ? '#ff8a8a' : '#00e6e6',
                       }}
                     >
-                      <span
-                        className="ma-mono"
-                        style={{ color: '#fff', fontWeight: 600 }}
+                      {c.cpl ? fmtCurrency(c.cpl) : '—'}
+                    </td>
+                    <td className="r" onClick={e => e.stopPropagation()}>
+                      <div className="ma-row-actions">
+                        <button
+                          className="ma-iconbtn"
+                          type="button"
+                          title="Focus deep-dive"
+                          onClick={() => focus(c)}
+                        >
+                          <BarChart3 size={12} />
+                        </button>
+                        <button
+                          className="ma-iconbtn"
+                          type="button"
+                          title="More"
+                          disabled
+                        >
+                          <MoreHorizontal size={12} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+
+                  {/* Drill-down: ad-sets under this campaign */}
+                  {campOpen && adsetsLoadingNow && (
+                    <tr key={`${c.campaign_id}-loading`}>
+                      <td
+                        colSpan={TOTAL_COLS}
+                        style={{
+                          padding: '10px 14px 10px 56px',
+                          color: '#8b95a5',
+                          fontSize: 12,
+                          background: 'var(--surface-2, rgba(30,58,95,0.18))',
+                        }}
                       >
-                        {fmtCurrency(c.spend)}
-                      </span>
-                      {pacingPct !== undefined && <PacingBar v={pacingPct} />}
-                    </div>
-                  </td>
-                  <td className="r ma-mono" style={{ color: '#b8c1cc', fontSize: 12 }}>
-                    {fmtCompact(c.impressions)}
-                    <br />
-                    <span style={{ fontSize: 10, opacity: 0.7 }}>
-                      {fmtCompact(c.clicks)} clicks
-                    </span>
-                  </td>
-                  <td className="r ma-mono" style={{ color: '#b8c1cc' }}>
-                    {c.ctr.toFixed(2)}%
-                  </td>
-                  <td
-                    className="r ma-mono"
-                    style={{ color: '#fff', fontWeight: 600 }}
-                  >
-                    {c.leads || '—'}
-                  </td>
-                  <td
-                    className="r ma-mono"
-                    style={{
-                      color:
-                        c.cpl === 0 ? '#8b95a5' : c.cpl > 120 ? '#ff8a8a' : '#00e6e6',
-                    }}
-                  >
-                    {c.cpl ? fmtCurrency(c.cpl) : '—'}
-                  </td>
-                  <td className="r" onClick={e => e.stopPropagation()}>
-                    <div className="ma-row-actions">
-                      <button
-                        className="ma-iconbtn"
-                        type="button"
-                        title="Focus deep-dive"
-                        onClick={() => focus(c)}
-                      >
-                        <BarChart3 size={12} />
-                      </button>
-                      <button
-                        className="ma-iconbtn"
-                        type="button"
-                        title="More"
-                        disabled
-                      >
-                        <MoreHorizontal size={12} />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
+                        Loading ad sets…
+                      </td>
+                    </tr>
+                  )}
+                  {campOpen &&
+                    !adsetsLoadingNow &&
+                    childAdsets.length === 0 && (
+                      <tr key={`${c.campaign_id}-empty`}>
+                        <td
+                          colSpan={TOTAL_COLS}
+                          style={{
+                            padding: '10px 14px 10px 56px',
+                            color: '#8b95a5',
+                            fontSize: 12,
+                            background: 'var(--surface-2, rgba(30,58,95,0.18))',
+                          }}
+                        >
+                          No ad sets in this window.
+                        </td>
+                      </tr>
+                    )}
+                  {campOpen &&
+                    !adsetsLoadingNow &&
+                    childAdsets.map(as => {
+                      const adsOpen = isExpanded('adset', as.adset_id)
+                      const childAds = adsByAdset[as.adset_id] ?? []
+                      const adsLoadingNow = adsLoading.has(as.adset_id)
+                      return (
+                        <Fragment key={`as-${as.adset_id}`}>
+                          <tr
+                            style={{
+                              background: 'var(--surface-2, rgba(30,58,95,0.18))',
+                            }}
+                          >
+                            <td
+                              onClick={e => {
+                                e.stopPropagation()
+                                toggleExpand('adset', as.adset_id)
+                              }}
+                              style={{ paddingLeft: 28, paddingRight: 0 }}
+                            >
+                              <button
+                                type="button"
+                                className="ma-iconbtn"
+                                title={adsOpen ? 'Collapse ads' : 'Expand ads'}
+                                aria-expanded={adsOpen}
+                                style={{
+                                  width: 20,
+                                  height: 20,
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  padding: 0,
+                                }}
+                              >
+                                <ChevronRight
+                                  size={11}
+                                  style={{
+                                    transform: adsOpen
+                                      ? 'rotate(90deg)'
+                                      : 'rotate(0deg)',
+                                    transition: 'transform 140ms ease-out',
+                                  }}
+                                />
+                              </button>
+                            </td>
+                            <td />
+                            <td>
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  paddingLeft: 8,
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    color: '#b8c1cc',
+                                    fontSize: 12.5,
+                                    fontWeight: 500,
+                                  }}
+                                >
+                                  {as.adset_name}
+                                </span>
+                                <span
+                                  style={{ color: '#8b95a5', fontSize: 10.5 }}
+                                >
+                                  Ad set
+                                </span>
+                              </div>
+                            </td>
+                            <td className="r ma-mono" style={{ color: '#b8c1cc' }}>
+                              {fmtCurrency(as.spend)}
+                            </td>
+                            <td
+                              className="r ma-mono"
+                              style={{ color: '#b8c1cc', fontSize: 12 }}
+                            >
+                              {fmtCompact(as.impressions)}
+                            </td>
+                            <td className="r ma-mono" style={{ color: '#b8c1cc' }}>
+                              {as.ctr.toFixed(2)}%
+                            </td>
+                            <td className="r ma-mono" style={{ color: '#b8c1cc' }}>
+                              {as.leads || '—'}
+                            </td>
+                            <td
+                              className="r ma-mono"
+                              style={{
+                                color: as.cpl === 0 ? '#8b95a5' : '#00e6e6',
+                              }}
+                            >
+                              {as.cpl ? fmtCurrency(as.cpl) : '—'}
+                            </td>
+                            <td />
+                          </tr>
+
+                          {/* Drill-down: ads under this ad set */}
+                          {adsOpen && adsLoadingNow && (
+                            <tr key={`${as.adset_id}-loading`}>
+                              <td
+                                colSpan={TOTAL_COLS}
+                                style={{
+                                  padding: '8px 14px 8px 84px',
+                                  color: '#8b95a5',
+                                  fontSize: 12,
+                                  background:
+                                    'var(--surface-2, rgba(30,58,95,0.22))',
+                                }}
+                              >
+                                Loading ads…
+                              </td>
+                            </tr>
+                          )}
+                          {adsOpen && !adsLoadingNow && childAds.length === 0 && (
+                            <tr key={`${as.adset_id}-empty`}>
+                              <td
+                                colSpan={TOTAL_COLS}
+                                style={{
+                                  padding: '8px 14px 8px 84px',
+                                  color: '#8b95a5',
+                                  fontSize: 12,
+                                  background:
+                                    'var(--surface-2, rgba(30,58,95,0.22))',
+                                }}
+                              >
+                                No ads matched this ad set in the selected
+                                window.
+                              </td>
+                            </tr>
+                          )}
+                          {adsOpen &&
+                            !adsLoadingNow &&
+                            childAds.map(ad => (
+                              <tr
+                                key={`ad-${ad.ad_id}`}
+                                style={{
+                                  background:
+                                    'var(--surface-2, rgba(30,58,95,0.22))',
+                                }}
+                              >
+                                <td />
+                                <td />
+                                <td>
+                                  <div
+                                    style={{
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: 10,
+                                      paddingLeft: 36,
+                                    }}
+                                  >
+                                    {ad.thumbnail_url ? (
+                                      <img
+                                        src={ad.thumbnail_url}
+                                        alt=""
+                                        style={{
+                                          width: 32,
+                                          height: 32,
+                                          borderRadius: 6,
+                                          objectFit: 'cover',
+                                          border:
+                                            '1px solid var(--hairline, rgba(30,58,95,0.45))',
+                                        }}
+                                      />
+                                    ) : (
+                                      <div
+                                        style={{
+                                          width: 32,
+                                          height: 32,
+                                          borderRadius: 6,
+                                          background:
+                                            'linear-gradient(135deg,#1e3a5f,#0080ff)',
+                                          opacity: 0.5,
+                                        }}
+                                      />
+                                    )}
+                                    <div
+                                      style={{
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        minWidth: 0,
+                                      }}
+                                    >
+                                      <span
+                                        title={ad.ad_name}
+                                        style={{
+                                          color: '#b8c1cc',
+                                          fontSize: 12,
+                                          whiteSpace: 'nowrap',
+                                          overflow: 'hidden',
+                                          textOverflow: 'ellipsis',
+                                          maxWidth: 320,
+                                        }}
+                                      >
+                                        {ad.ad_name}
+                                      </span>
+                                      <span
+                                        style={{ color: '#8b95a5', fontSize: 10 }}
+                                      >
+                                        Ad
+                                      </span>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="r ma-mono" style={{ color: '#b8c1cc' }}>
+                                  {fmtCurrency(ad.spend)}
+                                </td>
+                                <td />
+                                <td className="r ma-mono" style={{ color: '#b8c1cc' }}>
+                                  {ad.ctr.toFixed(2)}%
+                                </td>
+                                <td className="r ma-mono" style={{ color: '#b8c1cc' }}>
+                                  {ad.leads || '—'}
+                                </td>
+                                <td
+                                  className="r ma-mono"
+                                  style={{
+                                    color: ad.cpl === 0 ? '#8b95a5' : '#00e6e6',
+                                  }}
+                                >
+                                  {ad.cpl ? fmtCurrency(ad.cpl) : '—'}
+                                </td>
+                                <td />
+                              </tr>
+                            ))}
+                        </Fragment>
+                      )
+                    })}
+                </Fragment>
               )
             })}
           </tbody>

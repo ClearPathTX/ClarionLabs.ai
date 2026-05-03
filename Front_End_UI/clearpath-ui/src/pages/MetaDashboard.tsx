@@ -12,7 +12,8 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import '../styles/meta-v2-tokens.css'
-import { AppTopBar } from '../components/AppTopBar'
+import { GlobalNav } from '../components/navigation/GlobalNav'
+import { ClarionMark } from '../components/brand/ClarionMark'
 import { MAFilters, MASelect } from '../components/meta/v2/primitives'
 import { OverviewTab } from '../components/meta/v2/tabs/OverviewTab'
 import { CampaignsTab } from '../components/meta/v2/tabs/CampaignsTab'
@@ -70,6 +71,7 @@ export const MetaDashboard = () => {
   const accountId = searchParams.get('account_id') || ''
   const days = Number(searchParams.get('days') || '30')
   const placement = searchParams.get('placement') || 'all'
+  const device = searchParams.get('device') || 'all'
 
   const setParam = (key: string, value: string | null) => {
     const next = new URLSearchParams(searchParams)
@@ -118,18 +120,25 @@ export const MetaDashboard = () => {
   )
 
   return (
-    <div className="meta-v2">
-      {/* Global nav: back button, CLARION brand, module switcher, notification bell,
-          profile dropdown. Auto-picks SaaS vs rep variant by route. */}
-      <AppTopBar />
+    <div className="cla cla-cp mc-shell meta-v2">
+      {/* Global nav: ClarionMark, breadcrumb (Home > Meta Ads), module
+          switcher, profile dropdown. Same header used by Analyst V3 and
+          Google Ads V2 so the dashboard reads as a sibling surface. */}
+      <GlobalNav module={{ title: 'Meta Ads' }} />
 
-      {/* Meta-specific secondary bar: title eyebrow + pill tab nav */}
+      {/* Meta-specific secondary bar: ClarionMark + eyebrow + pill tabs.
+          Eyebrow uses the .cla-eyebrow dot pattern accented with --mod-meta
+          via the .meta-eyebrow rule in meta-v2-tokens.css. */}
       <div className="ma-subnav">
         <div className="ma-subnav-title">
-          <h1 className="ma-subnav-title-text">Meta Ads</h1>
-          <p className="ma-subnav-sub">
-            FACEBOOK · INSTAGRAM · MESSENGER · AUDIENCE NETWORK
-          </p>
+          <ClarionMark size={28} />
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <span className="meta-eyebrow">Performance Console</span>
+            <h1 className="ma-subnav-title-text">Meta Ads</h1>
+            <p className="ma-subnav-sub">
+              FACEBOOK · INSTAGRAM · MESSENGER · AUDIENCE NETWORK
+            </p>
+          </div>
         </div>
         <div className="ma-tabs" role="tablist">
           {TABS.map(t => {
@@ -195,6 +204,7 @@ export const MetaDashboard = () => {
               accountId={accountId}
               days={days}
               placement={placement}
+              device={device}
               refreshNonce={refreshNonce}
             />
           )}
@@ -202,6 +212,8 @@ export const MetaDashboard = () => {
             <CampaignsTab
               accountId={accountId}
               days={days}
+              placement={placement}
+              device={device}
               refreshNonce={refreshNonce}
             />
           )}
@@ -209,16 +221,26 @@ export const MetaDashboard = () => {
             <AdSetsTab
               accountId={accountId}
               days={days}
+              placement={placement}
+              device={device}
               refreshNonce={refreshNonce}
             />
           )}
           {activeTab === 'ads' && (
-            <AdsTab accountId={accountId} days={days} refreshNonce={refreshNonce} />
+            <AdsTab
+              accountId={accountId}
+              days={days}
+              placement={placement}
+              device={device}
+              refreshNonce={refreshNonce}
+            />
           )}
           {activeTab === 'audiences' && (
             <AudiencesTab
               accountId={accountId}
               days={days}
+              placement={placement}
+              device={device}
               refreshNonce={refreshNonce}
             />
           )}
