@@ -25,14 +25,19 @@ from app.llm.block_schemas import (
     ChartBlock,
     ChartSeries,
     ChartSeriesPoint,
+    ComparisonSide,
+    ComparisonSummaryBlock,
     DataSummaryBlock,
     HeadlineBlock,
+    KeyTakeawaysBlock,
     KpiBlock,
     KpiItem,
     RecommendationItem,
     RecommendationsBlock,
     TableBlock,
     TableColumn,
+    TrendInflectionPoint,
+    TrendSummaryBlock,
 )
 
 
@@ -532,6 +537,294 @@ def adapt_dialer(tool_output: Dict[str, Any]) -> List[Block]:
     return out
 
 
+# ---------- Phase 2: emit_takeaways synthesis tool ----------
+
+_VALID_INTENTS = {
+    "comparison",
+    "trend",
+    "diagnostic",
+    "kpi_check",
+    "how_to",
+    "unknown",
+}
+
+
+def _coerce_kpi_items(metrics: Any) -> List[KpiItem]:
+    """Best-effort coerce model-supplied metrics into KpiItem instances.
+
+    Accepts a list of {label, value} dicts. Anything that doesn't have both
+    fields is dropped silently — adapters must never raise.
+    """
+    if not isinstance(metrics, list):
+        return []
+    out: List[KpiItem] = []
+    for m in metrics:
+        if not isinstance(m, dict):
+            continue
+        label = m.get("label")
+        value = m.get("value")
+        if not isinstance(label, str) or not label.strip():
+            continue
+        if value is None:
+            continue
+        try:
+            out.append(KpiItem(label=label, value=str(value)))
+        except Exception:  # defensive: pydantic validation, etc.
+            continue
+    return out
+
+
+def _build_comparison_block(
+    tool_input: Dict[str, Any],
+    prov: Dict[str, Any],
+    date_hint: Optional[str],
+) -> Optional[ComparisonSummaryBlock]:
+    """Project tool_input.comparison into a ComparisonSummaryBlock.
+
+    Returns None if the comparison field is missing, malformed, or has fewer
+    than two well-formed sides.
+    """
+    comp = tool_input.get("comparison")
+    if not isinstance(comp, dict):
+        return None
+    sides_in = comp.get("sides")
+    if not isinstance(sides_in, list):
+        return None
+
+    coerced_sides: List[ComparisonSide] = []
+    for s in sides_in:
+        if not isinstance(s, dict):
+            continue
+        label = s.get("label")
+        value = s.get("value")
+        if not isinstance(label, str) or not label.strip():
+            continue
+        if value is None:
+            continue
+        try:
+            coerced_sides.append(
+                ComparisonSide(
+                    label=label,
+                    value=str(value),
+                    metrics=_coerce_kpi_items(s.get("metrics")),
+                )
+            )
+        except Exception:
+            continue
+
+    if len(coerced_sides) < 2:
+        return None
+
+    # Cap at 4 to satisfy the schema's max_length.
+    coerced_sides = coerced_sides[:4]
+
+    # Verdict: prefer the comparison-scoped verdict, then the top-level one.
+    verdict = comp.get("verdict") or tool_input.get("verdict") or ""
+    if not isinstance(verdict, str) or not verdict.strip():
+        # Synthesize a minimal verdict so the schema is satisfied.
+        verdict = f"{coerced_sides[0].label} vs {coerced_sides[1].label}"
+
+    metric = comp.get("metric") if isinstance(comp.get("metric"), str) else None
+    winner = comp.get("winner_label") if isinstance(comp.get("winner_label"), str) else None
+
+    try:
+        return ComparisonSummaryBlock(
+            block_id=_new_block_id(),
+            title="Comparison",
+            subtitle=metric or date_hint,
+            provenance=prov,
+            sides=coerced_sides,
+            winner_label=winner,
+            verdict=verdict,
+            metric=metric,
+            date_range=date_hint,
+        )
+    except Exception:
+        return None
+
+
+def _build_trend_block(
+    tool_input: Dict[str, Any],
+    prov: Dict[str, Any],
+    date_hint: Optional[str],
+) -> Optional[TrendSummaryBlock]:
+    """Project tool_input.trend into a TrendSummaryBlock.
+
+    Returns None when the trend field is missing or has no valid direction.
+    Series defaults to a single empty placeholder so the pydantic min_length=1
+    constraint is honored even when the model didn't pass series data — the
+    frontend's TrendSummaryBlockView is expected to gracefully handle empty
+    series data.
+    """
+    trend = tool_input.get("trend")
+    if not isinstance(trend, dict):
+        return None
+    direction = trend.get("direction")
+    if direction not in ("up", "down", "flat", "mixed"):
+        return None
+
+    # Coerce inflection points
+    inflections: List[TrendInflectionPoint] = []
+    raw_pts = trend.get("inflection_points")
+    if isinstance(raw_pts, list):
+        for p in raw_pts:
+            if not isinstance(p, dict):
+                continue
+            x = p.get("x")
+            label = p.get("label")
+            if x is None or not isinstance(label, str) or not label.strip():
+                continue
+            d = p.get("direction")
+            if d not in ("up", "down", "flat", None):
+                d = None
+            try:
+                inflections.append(
+                    TrendInflectionPoint(x=x, label=label, direction=d)
+                )
+            except Exception:
+                continue
+
+    # Coerce series — schema requires min_length=1, so we always supply at
+    # least one. Track 3 (frontend) renders gracefully when the series is empty.
+    series_in = trend.get("series")
+    coerced_series: List[ChartSeries] = []
+    if isinstance(series_in, list):
+        for s in series_in:
+            if not isinstance(s, dict):
+                continue
+            name = s.get("name")
+            data = s.get("data")
+            if not isinstance(name, str) or not name.strip():
+                continue
+            points: List[ChartSeriesPoint] = []
+            if isinstance(data, list):
+                for pt in data:
+                    if not isinstance(pt, dict):
+                        continue
+                    if pt.get("x") is None or pt.get("y") is None:
+                        continue
+                    try:
+                        points.append(
+                            ChartSeriesPoint(x=pt["x"], y=float(pt["y"]))
+                        )
+                    except (TypeError, ValueError):
+                        continue
+            try:
+                coerced_series.append(ChartSeries(name=name, data=points))
+            except Exception:
+                continue
+    if not coerced_series:
+        # Placeholder series so min_length=1 is satisfied. The frontend
+        # treats empty data as "no chart".
+        coerced_series = [ChartSeries(name="series", data=[])]
+
+    metric = trend.get("metric") if isinstance(trend.get("metric"), str) else None
+    magnitude = trend.get("magnitude") if isinstance(trend.get("magnitude"), str) else None
+
+    try:
+        return TrendSummaryBlock(
+            block_id=_new_block_id(),
+            title="Trend",
+            subtitle=metric or date_hint,
+            provenance=prov,
+            direction=direction,
+            magnitude=magnitude,
+            series=coerced_series,
+            inflection_points=inflections,
+            metric=metric,
+            date_range=date_hint,
+        )
+    except Exception:
+        return None
+
+
+def adapt_emit_takeaways(tool_output: Dict[str, Any]) -> List[Block]:
+    """Adapt the synthesis-tool's input into one or more blocks.
+
+    `tool_output` shape (consistent with other adapters):
+      {
+        "tool": "emit_takeaways",
+        "platform": ...,        # may be missing
+        "tool_input": { ... },  # what Claude passed to emit_takeaways
+        "summary": ...          # may be present from executor wrapping
+      }
+
+    Always emits a KeyTakeawaysBlock. Conditionally emits a
+    ComparisonSummaryBlock when `tool_input.comparison.sides` is provided
+    with len >= 2, and a TrendSummaryBlock when `tool_input.trend` is
+    provided with at least direction set.
+
+    Returns blocks in this order: [comparison_or_trend?, takeaways].
+    Why: the comparison/trend blocks are hoisted into the hero by the
+    frontend (Track 3) — emitting them first means they reach the client
+    before the takeaways block.
+    """
+    out: List[Block] = []
+    tool_input = tool_output.get("tool_input") or {}
+    if not isinstance(tool_input, dict):
+        return out
+
+    prov = _provenance(tool_output.get("tool", "emit_takeaways"), tool_input)
+    date_hint = _date_hint(tool_input)
+
+    # ── Hero block first (comparison or trend) ─────────────────────────────
+    # Emit at most one hero — if the model supplied both (unusual), prefer
+    # comparison because the classifier should have picked one or the other.
+    comparison_block = _build_comparison_block(tool_input, prov, date_hint)
+    if comparison_block is not None:
+        out.append(comparison_block)
+    else:
+        trend_block = _build_trend_block(tool_input, prov, date_hint)
+        if trend_block is not None:
+            out.append(trend_block)
+
+    # ── Takeaways block (always emitted when bullets are well-formed) ──────
+    raw_takeaways = tool_input.get("takeaways")
+    if not isinstance(raw_takeaways, list):
+        return out  # No bullets = no takeaways block (still keep any hero)
+
+    # Coerce to non-empty strings; cap to 6 (schema max_length).
+    bullets: List[str] = []
+    for t in raw_takeaways:
+        if isinstance(t, str) and t.strip():
+            bullets.append(t.strip())
+        elif t is not None:
+            s = str(t).strip()
+            if s:
+                bullets.append(s)
+        if len(bullets) >= 6:
+            break
+    if not bullets:
+        return out  # min_length=1 in the schema — nothing to emit
+
+    intent_in = tool_input.get("intent")
+    if intent_in not in _VALID_INTENTS:
+        intent_in = "unknown"
+
+    verdict_in = tool_input.get("verdict")
+    if not isinstance(verdict_in, str) or not verdict_in.strip():
+        verdict_in = None
+
+    try:
+        out.append(
+            KeyTakeawaysBlock(
+                block_id=_new_block_id(),
+                title="Key takeaways",
+                subtitle=date_hint,
+                provenance=prov,
+                takeaways=bullets,
+                verdict=verdict_in,
+                intent=intent_in,
+            )
+        )
+    except Exception as e:
+        logger.warning(
+            f"adapt_emit_takeaways: failed to build KeyTakeawaysBlock: {e}"
+        )
+
+    return out
+
+
 # ---------- Dispatcher ----------
 
 ADAPTER_BY_TOOL = {
@@ -541,6 +834,7 @@ ADAPTER_BY_TOOL = {
     "fetch_salesforce_data": adapt_salesforce,
     "search_call_notes": adapt_call_notes,
     "fetch_dialer_analytics": adapt_dialer,
+    "emit_takeaways": adapt_emit_takeaways,
 }
 
 

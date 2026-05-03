@@ -883,6 +883,7 @@ The org's configured mappings (which Salesforce values map to which funnel stage
 - When comparing Google Ads conversion tracking (pixel/CRM upload admits) vs Salesforce funnel admits, note they measure different things: Google tracks click-attributed conversions, SF tracks pipeline stage progression. The numbers WILL differ.
 """
 
+
 # ==============================================================================
 # MARKETING ANALYTICS HELPER FUNCTIONS
 # ==============================================================================
@@ -1092,5 +1093,63 @@ MODULE_CONTEXT_ADDENDA = {
     "outcomes": (
         "The user is on the Outcomes Dashboard tracking admissions and conversion funnel performance. "
         "Prioritize fetch_salesforce_data for admission rates, funnel conversion, and stage drop-off analysis."
+    ),
+}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Phase 2: Response templates by query intent
+# ─────────────────────────────────────────────────────────────────────────────
+# These addenda are appended to the system prompt by the analyst route when
+# Phase 2 is enabled and the query classifier identifies a recognized intent.
+# Each template tells Clarion how to *structure* its response for that intent
+# — most importantly, when (and what) to pass to the `emit_takeaways` synthesis
+# tool that drives the hero card. Keep these short: 5–8 lines each. The
+# addendum is appended as-is, so the leading newline is added by the caller.
+RESPONSE_TEMPLATE_ADDENDA: dict[str, str] = {
+    "comparison": (
+        "This is a comparison query. Lead the response by calling `emit_takeaways` "
+        "with: a one-line `verdict` (e.g. 'Meta CPL beats Google by $48'), 3–5 "
+        "takeaway bullets, and a `comparison` field that includes both sides "
+        "(label, headline value, and supporting metrics) plus the verdict. "
+        "Then narrate the differences and what's driving them, calling out the "
+        "magnitude of the gap. End with drill-down recommendations if useful. "
+        "Do NOT lead with a single-channel summary — the hero must show both "
+        "sides head-to-head before any narration."
+    ),
+    "trend": (
+        "This is a trend query. Call `emit_takeaways` with 3–5 bullets covering "
+        "direction, magnitude, and any inflection points (notable shifts in the "
+        "series). Include a `trend` field with `direction` (one of 'up', 'down', "
+        "'flat', or 'mixed'), `magnitude` (e.g. '+34%' or '-$2,400'), and "
+        "`inflection_points` (each with x, label, and direction). Then narrate "
+        "the drivers behind the trend — what changed, when, and why it matters. "
+        "If you have daily series data, include it under `trend.series` so the "
+        "hero can render the chart inline."
+    ),
+    "diagnostic": (
+        "This is a diagnostic query — the user is asking why something happened. "
+        "Call `emit_takeaways` with `verdict` set to your hypothesis (the most "
+        "likely cause stated as a single line), takeaway bullets that walk the "
+        "evidence, and end the takeaways list with a recommendation bullet. Then "
+        "narrate the diagnostic reasoning chain explicitly: hypothesis → "
+        "evidence → conclusion → action. Be honest about uncertainty: if the "
+        "data supports multiple hypotheses, say so before committing to one."
+    ),
+    "kpi_check": (
+        "This is a KPI check — the user wants a number. Call `emit_takeaways` "
+        "with 1–3 short bullets covering the number, its delta vs the prior "
+        "period (when computable), and one line of context. Keep narration "
+        "brief — the number IS the answer. Do not turn a KPI question into a "
+        "full report; if the user wants more, they will ask."
+    ),
+    "how_to": (
+        "This is a how-to question. Skip data fetches unless the user "
+        "explicitly asked for them — most how-to answers come from your own "
+        "knowledge of the platform, not live data. Call `emit_takeaways` with "
+        "3–5 stepwise bullets summarizing the procedure (each bullet a single "
+        "step). Then narrate the steps with whatever detail is needed. Do not "
+        "invent data points — if the user asks for facility-specific numbers, "
+        "answer the procedural part first and offer to pull data as a follow-up."
     ),
 }

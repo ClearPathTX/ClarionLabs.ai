@@ -30,7 +30,12 @@ from app.llm.analyst_tools import (
     get_analyst_tool_definitions,
     AnalystToolExecutor,
 )
-from app.llm.prompts import AGENTIC_ANALYST_SYSTEM_PROMPT, MODULE_CONTEXT_ADDENDA
+from app.llm.prompts import (
+    AGENTIC_ANALYST_SYSTEM_PROMPT,
+    MODULE_CONTEXT_ADDENDA,
+    RESPONSE_TEMPLATE_ADDENDA,
+)
+from app.llm.query_classifier import classify_query
 from app.llm.block_adapters import (
     adapt_tool_output,
     build_data_summary_block,
@@ -50,6 +55,17 @@ def _blocks_enabled() -> bool:
     V3 is the live frontend; set ANALYST_V3_EMIT_BLOCKS=false to revert the
     SSE stream to its pre-V3 shape if a regression surfaces."""
     return os.getenv("ANALYST_V3_EMIT_BLOCKS", "true").lower() in ("1", "true", "yes")
+
+
+def _phase2_enabled() -> bool:
+    """Feature flag gate for Phase 2 (query classification + response templates).
+
+    When OFF (default): system-prompt assembly is identical to today —
+    classify_query is NOT called, no template addendum is appended, and the
+    `intent` field on the data_summary event payload is absent. Flip on with
+    `ANALYST_PHASE2_ENABLED=1`.
+    """
+    return os.getenv("ANALYST_PHASE2_ENABLED", "0") == "1"
 
 
 router = APIRouter()
@@ -322,6 +338,36 @@ async def analyst_chat_stream(
     if grounding:
         system_prompt += grounding
 
+    # ── Phase 2: query classification + response template ──────────────────
+    # When the flag is OFF, this entire block is skipped — the prompt and
+    # data_summary event are byte-identical to today. When ON, we classify
+    # the query, append the matching template addendum to the system prompt,
+    # and stash the intent so it can ride along on the data_summary event.
+    classified_intent: Optional[str] = None
+    if _phase2_enabled():
+        try:
+            classification = await classify_query(
+                request.message, conversation_history
+            )
+            classified_intent = classification.intent
+            template_addendum = RESPONSE_TEMPLATE_ADDENDA.get(
+                classification.intent
+            )
+            if template_addendum:
+                system_prompt += (
+                    f"\n\n## RESPONSE TEMPLATE ({classification.intent})\n"
+                    f"{template_addendum}"
+                )
+            logger.info(
+                f"Phase 2 classification: intent={classification.intent} "
+                f"confidence={classification.confidence:.2f} "
+                f"source={classification.source}"
+            )
+        except Exception as e:  # noqa: BLE001
+            # Never let classification break the chat — fall through cleanly.
+            logger.warning(f"Phase 2 classify_query failed: {e}")
+            classified_intent = None
+
     async def event_stream():
         try:
             data_summary_sent = False
@@ -408,6 +454,11 @@ async def analyst_chat_stream(
                     # After tool "done" events, send aggregated data_summary
                     if status == "done" and executor.fetched_summaries and not data_summary_sent:
                         summary = _build_data_summary(executor.fetched_summaries)
+                        # Phase 2: forward classified intent on the data_summary
+                        # event. Frontend ignores unknown keys, so this is a
+                        # backwards-compatible additive change.
+                        if classified_intent is not None:
+                            summary["intent"] = classified_intent
                         yield (
                             f"data: {json.dumps({'type': 'data_summary', 'data': summary})}\n\n"
                         )
@@ -424,6 +475,10 @@ async def analyst_chat_stream(
                     # Send data_summary before first text chunk if not sent yet
                     if executor.fetched_summaries and not data_summary_sent:
                         summary = _build_data_summary(executor.fetched_summaries)
+                        # Phase 2: forward classified intent on the data_summary
+                        # event (additive — legacy clients ignore unknown keys).
+                        if classified_intent is not None:
+                            summary["intent"] = classified_intent
                         yield (
                             f"data: {json.dumps({'type': 'data_summary', 'data': summary})}\n\n"
                         )

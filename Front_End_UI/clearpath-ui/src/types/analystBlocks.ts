@@ -7,7 +7,21 @@ export type BlockType =
   | 'table'
   | 'chart'
   | 'recommendations'
-  | 'data_summary';
+  | 'data_summary'
+  | 'takeaways'
+  | 'comparison_summary'
+  | 'trend_summary';
+
+// Phase 2: classifier intents — mirrored from app/llm/block_schemas.py.
+export type QueryIntent =
+  | 'comparison'
+  | 'trend'
+  | 'diagnostic'
+  | 'kpi_check'
+  | 'how_to'
+  | 'unknown';
+
+export type TrendDirection = 'up' | 'down' | 'flat' | 'mixed';
 
 export type DeltaDirection = 'up' | 'down' | 'flat';
 export type Severity = 'high' | 'medium' | 'low';
@@ -109,13 +123,56 @@ export interface DataSummaryBlock extends BlockEnvelopeBase {
   freshness?: Record<string, unknown>;
 }
 
+// ---------- Phase 2 ----------
+
+export interface ComparisonSide {
+  label: string;
+  value: string;
+  metrics: KpiItem[];
+}
+
+export interface TrendInflectionPoint {
+  x: string | number;
+  label: string;
+  direction?: DeltaDirection;
+}
+
+export interface KeyTakeawaysBlock extends BlockEnvelopeBase {
+  block_type: 'takeaways';
+  takeaways: string[];
+  verdict?: string;
+  intent: QueryIntent;
+}
+
+export interface ComparisonSummaryBlock extends BlockEnvelopeBase {
+  block_type: 'comparison_summary';
+  sides: ComparisonSide[];
+  winner_label?: string;
+  verdict: string;
+  metric?: string;
+  date_range?: string;
+}
+
+export interface TrendSummaryBlock extends BlockEnvelopeBase {
+  block_type: 'trend_summary';
+  direction: TrendDirection;
+  magnitude?: string;
+  series: ChartSeries[];
+  inflection_points: TrendInflectionPoint[];
+  metric?: string;
+  date_range?: string;
+}
+
 export type AnalystBlock =
   | HeadlineBlock
   | KpiBlock
   | TableBlock
   | ChartBlock
   | RecommendationsBlock
-  | DataSummaryBlock;
+  | DataSummaryBlock
+  | KeyTakeawaysBlock
+  | ComparisonSummaryBlock
+  | TrendSummaryBlock;
 
 // ---------- SSE event shapes ----------
 

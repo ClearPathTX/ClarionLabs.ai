@@ -5,6 +5,9 @@ import { TableBlockView } from './TableBlockView'
 import { ChartBlockView } from './ChartBlockView'
 import { RecommendationsBlockView } from './RecommendationsBlockView'
 import { DataSummaryBlockView } from './DataSummaryBlockView'
+import { KeyTakeawaysBlockView } from './KeyTakeawaysBlockView'
+import { ComparisonSummaryBlockView } from './ComparisonSummaryBlockView'
+import { TrendSummaryBlockView } from './TrendSummaryBlockView'
 
 interface BlockDispatcherProps {
   block: AnalystBlock
@@ -27,6 +30,12 @@ export function BlockDispatcher(props: BlockDispatcherProps) {
       return <RecommendationsBlockView {...props} block={props.block} />
     case 'data_summary':
       return <DataSummaryBlockView {...props} block={props.block} />
+    case 'takeaways':
+      return <KeyTakeawaysBlockView {...props} block={props.block} />
+    case 'comparison_summary':
+      return <ComparisonSummaryBlockView {...props} block={props.block} />
+    case 'trend_summary':
+      return <TrendSummaryBlockView {...props} block={props.block} />
     default:
       return null
   }
