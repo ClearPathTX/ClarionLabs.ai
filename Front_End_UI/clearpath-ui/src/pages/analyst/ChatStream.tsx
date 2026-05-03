@@ -25,6 +25,13 @@ interface ChatStreamProps {
   onChipClick: (chip: string) => void
   /** Per-message regenerate callback wired up by AnalystV3. */
   onRegenerate?: (messageId: string | number) => void
+  /** Phase 1 Track C — time-window adjustment on a previous user
+   *  message. Replays the turn with the new range. */
+  onChangeTimeWindow?: (
+    messageId: string | number,
+    start: string,
+    end: string
+  ) => void
   /** Banner / notice rendered immediately above the composer (e.g. error retry). */
   composerBanner?: React.ReactNode
   /** Fired after a successful conversation patch so the parent can refresh sidebar lists. */
@@ -77,6 +84,7 @@ export function ChatStream({
   suggestionChips,
   onChipClick,
   onRegenerate,
+  onChangeTimeWindow,
   composerBanner,
   onConversationUpdated,
 }: ChatStreamProps) {
@@ -206,6 +214,8 @@ export function ChatStream({
               onRegenerate={onRegenerate}
               regenerateDisabled={isStreaming}
               onChipClick={onChipClick}
+              onChangeTimeWindow={onChangeTimeWindow}
+              timeWindowDisabled={isStreaming}
             />
           )
         })}

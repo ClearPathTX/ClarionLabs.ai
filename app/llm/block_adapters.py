@@ -36,6 +36,7 @@ from app.llm.block_schemas import (
     TableBlock,
     TableColumn,
 )
+from app.llm.kpi_baselines import classify
 
 
 def _new_block_id() -> str:
@@ -115,6 +116,145 @@ def _build_callout_blocks(tool_output: Dict[str, Any]) -> List[Block]:
     return blocks
 
 
+# ---------- Confidence reasoning ----------
+#
+# For Phase 1 Track C: every numeric KPI/Headline gets an optional one-line
+# explanation of why the number is what it is. The string is rendered by
+# ConfidenceChip's hover tooltip on the frontend. We build it from three
+# signals already present in the fetcher's summary dict:
+#
+#   1. Sample size — total leads / total clicks / total calls (pick the
+#      most relevant for the platform).
+#   2. Freshness — `last_synced_at` / `days_stale` from the freshness keys
+#      already extracted by `_extract_freshness`. Missing-day flags from
+#      `warnings` / `anomaly_flags` add a caveat when present.
+#   3. Optional band context — if the metric has a baseline in
+#      kpi_baselines.yaml AND the value falls in the "review" or "action"
+#      band, mention the band so the user understands why we flagged it.
+#
+# Each helper returns a string OR None. `None` means "no chip" — the
+# frontend hides the icon entirely.
+
+def _sample_size_phrase(
+    summary: Dict[str, Any],
+    *,
+    primary_keys: tuple[str, ...],
+    label: str,
+) -> Optional[str]:
+    """Find the first non-zero key from `primary_keys` and format
+    "based on N {label}". Returns None if every candidate is zero/missing."""
+    for k in primary_keys:
+        v = summary.get(k)
+        if isinstance(v, (int, float)) and v > 0:
+            try:
+                return f"based on {int(v):,} {label}"
+            except (TypeError, ValueError):
+                continue
+    return None
+
+
+def _freshness_phrase(summary: Dict[str, Any]) -> Optional[str]:
+    """Return a short phrase about freshness if the data is stale.
+    Reads the same shapes as `_extract_freshness` does for the
+    DataSummaryBlock — keeps phrasing consistent across surfaces."""
+    fresh = _extract_freshness(summary)
+    if not fresh:
+        return None
+    days = fresh.get("days_stale")
+    if isinstance(days, (int, float)):
+        days_int = int(days)
+        if days_int <= 0:
+            return "data is current"
+        if days_int == 1:
+            return "data is 1 day old"
+        if days_int <= 3:
+            return f"data is {days_int} days old"
+        return f"data is {days_int} days stale"
+    return None
+
+
+def _missing_days_phrase(summary: Dict[str, Any]) -> Optional[str]:
+    """Surface a missing-days caveat if the warnings/anomaly_flags hint at
+    it. We don't try to be clever — any `missing` substring in a warning
+    string is enough to mention it."""
+    warnings = _extract_warnings(summary)
+    for w in warnings:
+        wl = w.lower()
+        if "missing" in wl or "gap" in wl or "incomplete" in wl:
+            return w
+    return None
+
+
+# Map a (platform_short, summary_key) → (kpi_baselines platform, metric)
+# tuple. Only metrics with bands defined in kpi_baselines.yaml need to be
+# here — others won't get a band hint. Lower-case "platform_short" is the
+# platform key used in summary dicts (e.g. "google", "meta").
+_BAND_METRIC_MAP: Dict[tuple[str, str], tuple[str, str]] = {
+    ("google_ads", "overall_cpa"): ("google_ads", "cpa"),
+    ("google_ads", "overall_ctr"): ("google_ads", "ctr"),
+    ("meta_ads", "overall_cpl"): ("meta_ads", "cpl"),
+    ("meta_ads", "overall_ctr"): ("meta_ads", "ctr"),
+    ("meta_ads", "overall_cpm"): ("meta_ads", "cpm"),
+    ("meta_ads", "overall_frequency"): ("meta_ads", "frequency"),
+    ("ctm", "answer_rate"): ("ctm", "connect_rate"),
+    ("ctm", "transfer_rate"): ("ctm", "transfer_rate"),
+}
+
+
+def _band_phrase(platform: str, summary_key: str, value: Optional[float]) -> Optional[str]:
+    """If the metric maps to a baseline AND the value falls in a 'review'
+    or 'action' band, return a short qualifier. We deliberately stay
+    silent for 'good'/'excellent' — the chip is meant to flag concern,
+    not boast."""
+    if value is None:
+        return None
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    pair = _BAND_METRIC_MAP.get((platform, summary_key))
+    if not pair:
+        return None
+    bp, bm = pair
+    res = classify(bp, bm, v)
+    if not res:
+        return None
+    if res.band not in ("review", "action"):
+        return None
+    return f"{res.band_label.lower()} band for behavioral health"
+
+
+def _build_confidence_reasoning(
+    summary: Dict[str, Any],
+    *,
+    sample_keys: tuple[str, ...],
+    sample_label: str,
+    band_platform: Optional[str] = None,
+    band_summary_key: Optional[str] = None,
+) -> Optional[str]:
+    """Assemble a one-line reasoning string.
+
+    Returns None when none of the signals fire — the chip then renders
+    nothing for that metric (preserves the no-chip default)."""
+    parts: List[str] = []
+    sp = _sample_size_phrase(summary, primary_keys=sample_keys, label=sample_label)
+    if sp:
+        parts.append(sp)
+    fp = _freshness_phrase(summary)
+    if fp:
+        parts.append(fp)
+    mp = _missing_days_phrase(summary)
+    if mp:
+        parts.append(mp)
+    if band_platform and band_summary_key:
+        bp = _band_phrase(band_platform, band_summary_key, summary.get(band_summary_key))
+        if bp:
+            parts.append(bp)
+    if not parts:
+        return None
+    return "; ".join(parts)
+
+
 # ---------- Google Ads ----------
 
 def adapt_google_ads(tool_output: Dict[str, Any]) -> List[Block]:
@@ -133,30 +273,71 @@ def adapt_google_ads(tool_output: Dict[str, Any]) -> List[Block]:
     date_range = tool_output.get("tool_input", {}) or {}
     date_hint = _date_hint(date_range)
 
+    # Build reasoning helpers for Google Ads — sample size keyed off
+    # total_clicks (the most visible volume signal for search), and the
+    # band-aware metrics are CTR + CPA.
+    def _g_reason(band_key: Optional[str]) -> Optional[str]:
+        return _build_confidence_reasoning(
+            summary,
+            sample_keys=("total_clicks", "total_conversions", "total_leads"),
+            sample_label="clicks",
+            band_platform="google_ads" if band_key else None,
+            band_summary_key=band_key,
+        )
+
     kpi_items: List[KpiItem] = []
     if "total_cost" in summary:
         kpi_items.append(
-            KpiItem(label="Total spend", value=_fmt_currency(summary.get("total_cost")), format="currency")
+            KpiItem(
+                label="Total spend",
+                value=_fmt_currency(summary.get("total_cost")),
+                format="currency",
+                confidence_reasoning=_g_reason(None),
+            )
         )
     if "total_clicks" in summary:
         kpi_items.append(
-            KpiItem(label="Clicks", value=_fmt_int(summary.get("total_clicks")), format="number")
+            KpiItem(
+                label="Clicks",
+                value=_fmt_int(summary.get("total_clicks")),
+                format="number",
+                confidence_reasoning=_g_reason(None),
+            )
         )
     if "total_conversions" in summary:
         kpi_items.append(
-            KpiItem(label="Conversions", value=_fmt_ratio(summary.get("total_conversions")), format="number")
+            KpiItem(
+                label="Conversions",
+                value=_fmt_ratio(summary.get("total_conversions")),
+                format="number",
+                confidence_reasoning=_g_reason(None),
+            )
         )
     if "overall_ctr" in summary:
         kpi_items.append(
-            KpiItem(label="CTR", value=_fmt_pct(summary.get("overall_ctr")), format="percent")
+            KpiItem(
+                label="CTR",
+                value=_fmt_pct(summary.get("overall_ctr")),
+                format="percent",
+                confidence_reasoning=_g_reason("overall_ctr"),
+            )
         )
     if "overall_cpa" in summary:
         kpi_items.append(
-            KpiItem(label="CPA", value=_fmt_currency(summary.get("overall_cpa")), format="currency")
+            KpiItem(
+                label="CPA",
+                value=_fmt_currency(summary.get("overall_cpa")),
+                format="currency",
+                confidence_reasoning=_g_reason("overall_cpa"),
+            )
         )
     if "overall_roas" in summary:
         kpi_items.append(
-            KpiItem(label="ROAS", value=_fmt_ratio(summary.get("overall_roas")))
+            KpiItem(
+                label="ROAS",
+                value=_fmt_ratio(summary.get("overall_roas")),
+                confidence_reasoning=_g_reason(None),
+            )
         )
     if kpi_items:
         out.append(
@@ -250,19 +431,46 @@ def adapt_meta_ads(tool_output: Dict[str, Any]) -> List[Block]:
     prov = _provenance(tool_output["tool"], tool_output.get("tool_input") or {})
     date_hint = _date_hint(tool_output.get("tool_input") or {})
 
+    def _m_reason(band_key: Optional[str]) -> Optional[str]:
+        return _build_confidence_reasoning(
+            summary,
+            sample_keys=("total_leads", "total_clicks", "total_impressions"),
+            sample_label="leads",
+            band_platform="meta_ads" if band_key else None,
+            band_summary_key=band_key,
+        )
+
     kpi_items: List[KpiItem] = []
     if "total_spend" in summary:
-        kpi_items.append(KpiItem(label="Spend", value=_fmt_currency(summary.get("total_spend")), format="currency"))
+        kpi_items.append(KpiItem(
+            label="Spend", value=_fmt_currency(summary.get("total_spend")),
+            format="currency", confidence_reasoning=_m_reason(None),
+        ))
     if "total_leads" in summary:
-        kpi_items.append(KpiItem(label="Leads", value=_fmt_int(summary.get("total_leads")), format="number"))
+        kpi_items.append(KpiItem(
+            label="Leads", value=_fmt_int(summary.get("total_leads")),
+            format="number", confidence_reasoning=_m_reason(None),
+        ))
     if summary.get("overall_cpl") is not None:
-        kpi_items.append(KpiItem(label="CPL", value=_fmt_currency(summary.get("overall_cpl")), format="currency"))
+        kpi_items.append(KpiItem(
+            label="CPL", value=_fmt_currency(summary.get("overall_cpl")),
+            format="currency", confidence_reasoning=_m_reason("overall_cpl"),
+        ))
     if "overall_ctr" in summary:
-        kpi_items.append(KpiItem(label="CTR", value=_fmt_pct(summary.get("overall_ctr")), format="percent"))
+        kpi_items.append(KpiItem(
+            label="CTR", value=_fmt_pct(summary.get("overall_ctr")),
+            format="percent", confidence_reasoning=_m_reason("overall_ctr"),
+        ))
     if "overall_frequency" in summary:
-        kpi_items.append(KpiItem(label="Frequency", value=_fmt_ratio(summary.get("overall_frequency"))))
+        kpi_items.append(KpiItem(
+            label="Frequency", value=_fmt_ratio(summary.get("overall_frequency")),
+            confidence_reasoning=_m_reason("overall_frequency"),
+        ))
     if "total_impressions" in summary:
-        kpi_items.append(KpiItem(label="Impressions", value=_fmt_int(summary.get("total_impressions")), format="number"))
+        kpi_items.append(KpiItem(
+            label="Impressions", value=_fmt_int(summary.get("total_impressions")),
+            format="number", confidence_reasoning=_m_reason(None),
+        ))
     if kpi_items:
         out.append(
             KpiBlock(
@@ -527,15 +735,36 @@ def adapt_dialer(tool_output: Dict[str, Any]) -> List[Block]:
 
     summary = data.get("summary") or {}
     if isinstance(summary, dict) and summary:
+        def _d_reason(band_key: Optional[str]) -> Optional[str]:
+            return _build_confidence_reasoning(
+                summary,
+                sample_keys=("total_calls",),
+                sample_label="calls",
+                band_platform="ctm" if band_key else None,
+                band_summary_key=band_key,
+            )
+
         items = []
         if "total_calls" in summary:
-            items.append(KpiItem(label="Total calls", value=_fmt_int(summary.get("total_calls")), format="number"))
+            items.append(KpiItem(
+                label="Total calls", value=_fmt_int(summary.get("total_calls")),
+                format="number", confidence_reasoning=_d_reason(None),
+            ))
         if "answer_rate" in summary:
-            items.append(KpiItem(label="Answer rate", value=_fmt_pct(summary.get("answer_rate")), format="percent"))
+            items.append(KpiItem(
+                label="Answer rate", value=_fmt_pct(summary.get("answer_rate")),
+                format="percent", confidence_reasoning=_d_reason("answer_rate"),
+            ))
         if "transfer_rate" in summary:
-            items.append(KpiItem(label="Transfer rate", value=_fmt_pct(summary.get("transfer_rate")), format="percent"))
+            items.append(KpiItem(
+                label="Transfer rate", value=_fmt_pct(summary.get("transfer_rate")),
+                format="percent", confidence_reasoning=_d_reason("transfer_rate"),
+            ))
         if "active_reps" in summary:
-            items.append(KpiItem(label="Active reps", value=_fmt_int(summary.get("active_reps")), format="number"))
+            items.append(KpiItem(
+                label="Active reps", value=_fmt_int(summary.get("active_reps")),
+                format="number", confidence_reasoning=_d_reason(None),
+            ))
         if items:
             out.append(
                 KpiBlock(
@@ -826,6 +1055,8 @@ def synthesize_headline(
     highlight: Optional[str] = None
     platforms: List[str] = []
     date_range_label: Optional[str] = None
+    # Reasoning for the highlight chip — populated alongside `highlight`.
+    headline_reasoning: Optional[str] = None
 
     for s in fetched_summaries:
         platform = s.get("platform") or s.get("tool") or "unknown"
@@ -847,6 +1078,13 @@ def synthesize_headline(
                     f"Google Ads spent {_fmt_currency(cost)} with "
                     f"{_fmt_ratio(convs) if convs is not None else '—'} conversions."
                 )
+                headline_reasoning = _build_confidence_reasoning(
+                    summary,
+                    sample_keys=("total_clicks", "total_conversions"),
+                    sample_label="clicks",
+                    band_platform="google_ads",
+                    band_summary_key="overall_cpa",
+                )
         if platform == "meta" and not highlight:
             spend = summary.get("total_spend")
             leads = summary.get("total_leads")
@@ -857,6 +1095,13 @@ def synthesize_headline(
                     f"Meta spent {_fmt_currency(spend)} on {_fmt_int(leads)} leads "
                     f"at {_fmt_currency(cpl)} CPL."
                 )
+                headline_reasoning = _build_confidence_reasoning(
+                    summary,
+                    sample_keys=("total_leads", "total_clicks"),
+                    sample_label="leads",
+                    band_platform="meta_ads",
+                    band_summary_key="overall_cpl",
+                )
         if platform == "power_dialer" and not highlight:
             total_calls = summary.get("total_calls")
             answer_rate = summary.get("answer_rate")
@@ -865,6 +1110,13 @@ def synthesize_headline(
                 body_parts.append(
                     f"Dialer made {_fmt_int(total_calls)} calls with "
                     f"{_fmt_pct(answer_rate)} answered."
+                )
+                headline_reasoning = _build_confidence_reasoning(
+                    summary,
+                    sample_keys=("total_calls",),
+                    sample_label="calls",
+                    band_platform="ctm",
+                    band_summary_key="answer_rate",
                 )
 
     if not highlight:
@@ -882,6 +1134,7 @@ def synthesize_headline(
         sentiment="neutral",
         confidence="medium",
         date_range=date_range_label,
+        confidence_reasoning=headline_reasoning,
     )
 
 

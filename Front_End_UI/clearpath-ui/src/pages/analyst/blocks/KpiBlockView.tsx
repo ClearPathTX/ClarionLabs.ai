@@ -1,5 +1,6 @@
 import { ArrowUp, ArrowDown, Minus } from 'lucide-react'
 import type { KpiBlock } from '../../../types/analystBlocks'
+import { ConfidenceChip } from '../ConfidenceChip'
 import { PinButton } from '../PinButton'
 import { SectionHeader } from './SectionHeader'
 
@@ -34,7 +35,12 @@ export function KpiBlockView({
           {block.items.map((item, idx) => (
             <div key={`${item.label}-${idx}`} className="cla-kpi">
               <span className="cla-kpi-label">{item.label}</span>
-              <span className="cla-kpi-value">{item.value}</span>
+              <span className="cla-kpi-value">
+                {item.value}
+                {item.confidence_reasoning ? (
+                  <ConfidenceChip reasoning={item.confidence_reasoning} />
+                ) : null}
+              </span>
               {item.delta ? (
                 <span
                   className={

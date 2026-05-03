@@ -28,6 +28,10 @@ export interface KpiItem {
   delta_direction?: DeltaDirection;
   delta_is_good?: boolean;
   format?: ValueFormat;
+  /** Phase 1 Track C — one-line reasoning rendered by ConfidenceChip's
+   *  hover tooltip next to the value. Built from sample size, freshness,
+   *  and classify() band on the backend. Optional / additive. */
+  confidence_reasoning?: string;
 }
 
 export interface TableColumn {
@@ -75,6 +79,9 @@ export interface HeadlineBlock extends BlockEnvelopeBase {
   sentiment: Sentiment;
   confidence: Confidence;
   date_range?: string;
+  /** Phase 1 Track C — reasoning rendered next to the highlight by
+   *  ConfidenceChip. Optional / additive. */
+  confidence_reasoning?: string;
 }
 
 export interface KpiBlock extends BlockEnvelopeBase {

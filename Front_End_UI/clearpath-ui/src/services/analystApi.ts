@@ -52,6 +52,9 @@ export interface AnalystStreamCallbacks {
    * Only fires when the server has ANALYST_V3_EMIT_BLOCKS=true. Safe to
    * ignore; the `content` stream still carries Claude's prose. */
   onBlock?: (block: AnalystBlock) => void
+  /** Phase 1 Track C — fired once per turn the moment any tool resolves
+   *  a date range. Drives the TimeWindowChip under the user message. */
+  onTimeWindow?: (start: string, end: string) => void
   /** Called when the stream completes */
   onDone: () => void
   /** Called on error */
@@ -145,6 +148,9 @@ class AnalystApiService {
             break
           case 'data_summary':
             callbacks.onDataSummary?.(event.data as AnalystDataSummary)
+            break
+          case 'time_window':
+            callbacks.onTimeWindow?.(event.start as string, event.end as string)
             break
           case 'content':
             callbacks.onChunk(event.text as string)

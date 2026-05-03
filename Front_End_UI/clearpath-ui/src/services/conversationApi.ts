@@ -13,6 +13,12 @@ export interface Message {
   role: 'user' | 'assistant'
   content: string
   data_summary?: any
+  /** Phase 1 Track C — resolved date range echoed by the analyst this
+   *  turn. Persisted so the TimeWindowChip survives page refresh. */
+  time_window?: { start: string; end: string }
+  /** Phase 1 Track C — per-block reasoning strings keyed by block_id.
+   *  Persisted so ConfidenceChips survive page refresh. */
+  confidence_reasoning?: Record<string, string>
   error?: boolean
   created_at?: string
 }
