@@ -1,0 +1,303 @@
+# KPI Baselines — Behavioral Health Marketing
+# ============================================
+# Encodes "what good and bad look like" for each platform metric so the
+# AI Analyst can qualify quantitative claims (e.g. "$187 CPL is high for
+# behavioral health") instead of reporting numbers neutrally.
+#
+# These are GLOBAL DEFAULTS for the behavioral-health vertical. No per-org
+# overrides in v1 — the loader exposes a hook for that in a future phase.
+#
+# DRAFT — sensible starting numbers based on industry chatter and the
+# existing inline thresholds scattered through prompts.py. ALL BANDS NEED
+# HUMAN REVIEW before tuning is locked in. Tag the reviewer in the PR that
+# sets `last_reviewed`.
+#
+# Schema:
+#   platform.metric:
+#     unit:        usd | percent | ratio | seconds | days | count
+#     direction:   higher_is_better | lower_is_better
+#     bands:       ordered list, each with a `tier` and a numeric range
+#     rationale:   one-line "why" used in tooltips and prompt rationale
+#
+# Bands are inclusive on the lower bound, exclusive on the upper bound.
+# `min` omitted == -inf · `max` omitted == +inf. The first matching band
+# wins, evaluated in declaration order.
+version: 1
+vertical: behavioral_health
+last_reviewed: null  # set this when a domain expert signs off
+
+# ----------------------------------------------------------------------
+# Meta Ads
+# ----------------------------------------------------------------------
+meta_ads:
+  cpl:
+    unit: usd
+    direction: lower_is_better
+    rationale: "Cost per Meta-attributed lead. Rehab/behavioral health runs higher than general lead gen."
+    bands:
+      - { tier: excellent, max: 30,  label: "Excellent for behavioral health" }
+      - { tier: good,      min: 30,  max: 50,  label: "Good for behavioral health" }
+      - { tier: review,    min: 50,  max: 75,  label: "Worth reviewing creative + targeting" }
+      - { tier: action,    min: 75,            label: "High — investigate creative fatigue or audience fit" }
+
+  ctr:
+    unit: percent
+    direction: higher_is_better
+    rationale: "Click-through rate on Meta ads. Behavioral health CTRs run lower than e-comm."
+    bands:
+      - { tier: action,    max: 0.5,           label: "Low — creative or relevance issue" }
+      - { tier: review,    min: 0.5, max: 1.0, label: "Below target" }
+      - { tier: good,      min: 1.0, max: 2.0, label: "On target" }
+      - { tier: excellent, min: 2.0,           label: "Excellent for behavioral health" }
+
+  cpm:
+    unit: usd
+    direction: lower_is_better
+    rationale: "Cost per 1,000 impressions. Behavioral-health auctions are competitive — expect $20-$50."
+    bands:
+      - { tier: excellent, max: 20,            label: "Excellent for behavioral health" }
+      - { tier: good,      min: 20, max: 35,   label: "On target" }
+      - { tier: review,    min: 35, max: 60,   label: "Elevated CPM — audience saturation likely" }
+      - { tier: action,    min: 60,            label: "High — narrow audience or fatigued creative" }
+
+  frequency:
+    unit: ratio
+    direction: lower_is_better
+    rationale: "Avg impressions per user. Above 4 strongly correlates with creative fatigue + CPL drift."
+    bands:
+      - { tier: excellent, max: 1.5,           label: "Healthy reach" }
+      - { tier: good,      min: 1.5, max: 2.5, label: "Acceptable" }
+      - { tier: review,    min: 2.5, max: 4.0, label: "Watch for fatigue" }
+      - { tier: action,    min: 4.0,           label: "Creative fatigue likely — refresh ads" }
+
+  hook_rate:
+    unit: percent
+    direction: higher_is_better
+    rationale: "% of impressions that drove a 3-second video view. Strong indicator of creative quality."
+    bands:
+      - { tier: action,    max: 15,            label: "Weak hook — first 3 seconds aren't landing" }
+      - { tier: review,    min: 15, max: 25,   label: "Below target" }
+      - { tier: good,      min: 25, max: 35,   label: "On target" }
+      - { tier: excellent, min: 35,            label: "Strong creative hook" }
+
+  completion_rate:
+    unit: percent
+    direction: higher_is_better
+    rationale: "% of video views that reached completion. Below 15% suggests message-mismatch or length."
+    bands:
+      - { tier: action,    max: 15,            label: "Low completion — message or length issue" }
+      - { tier: review,    min: 15, max: 25,   label: "Below target" }
+      - { tier: good,      min: 25, max: 40,   label: "On target" }
+      - { tier: excellent, min: 40,            label: "Strong message retention" }
+
+  thruplay_rate:
+    unit: percent
+    direction: higher_is_better
+    rationale: "% of impressions that reached 15s or video end. Meta's optimization signal."
+    bands:
+      - { tier: action,    max: 8,             label: "Low ThruPlay — optimization will struggle" }
+      - { tier: review,    min: 8,  max: 15,   label: "Below target" }
+      - { tier: good,      min: 15, max: 25,   label: "On target" }
+      - { tier: excellent, min: 25,            label: "Excellent ThruPlay rate" }
+
+  audience_overlap:
+    unit: percent
+    direction: lower_is_better
+    rationale: "% of users seeing multiple ad sets. Above 25% means ad sets are competing with each other."
+    bands:
+      - { tier: excellent, max: 10,            label: "Audiences are well-segmented" }
+      - { tier: good,      min: 10, max: 20,   label: "Acceptable overlap" }
+      - { tier: review,    min: 20, max: 30,   label: "Audience saturation building" }
+      - { tier: action,    min: 30,            label: "Ad sets competing — consolidate" }
+
+  creative_fatigue_days:
+    unit: days
+    direction: lower_is_better
+    rationale: "Days a creative has run before performance decay sets in for behavioral-health audiences."
+    bands:
+      - { tier: excellent, max: 14,            label: "Fresh" }
+      - { tier: good,      min: 14, max: 28,   label: "Within healthy lifecycle" }
+      - { tier: review,    min: 28, max: 45,   label: "Aging — plan refresh" }
+      - { tier: action,    min: 45,            label: "Long in-flight — fatigue almost certain" }
+
+# ----------------------------------------------------------------------
+# Google Ads
+# ----------------------------------------------------------------------
+google_ads:
+  cpl:
+    unit: usd
+    direction: lower_is_better
+    rationale: "Cost per Google-attributed lead. Higher than Meta because intent-based traffic costs more."
+    bands:
+      - { tier: excellent, max: 80,            label: "Excellent for behavioral health" }
+      - { tier: good,      min: 80,  max: 150, label: "On target for paid search" }
+      - { tier: review,    min: 150, max: 220, label: "Elevated — audit keywords + match types" }
+      - { tier: action,    min: 220,           label: "High — likely broad-match leakage or low quality score" }
+
+  cpa:
+    unit: usd
+    direction: lower_is_better
+    rationale: "Cost per admit (admit-attributed). The truer success metric than CPL."
+    bands:
+      - { tier: excellent, max: 1500,          label: "Strong cost per admit" }
+      - { tier: good,      min: 1500, max: 3000, label: "On target" }
+      - { tier: review,    min: 3000, max: 5000, label: "Elevated — admit pipeline needs attention" }
+      - { tier: action,    min: 5000,          label: "High — verify admit attribution + lead quality" }
+
+  ctr_search:
+    unit: percent
+    direction: higher_is_better
+    rationale: "Search-network CTR. Behavioral-health intent terms should beat 5%."
+    bands:
+      - { tier: action,    max: 2,             label: "Low — keyword/ad relevance issue" }
+      - { tier: review,    min: 2,  max: 4,    label: "Below target" }
+      - { tier: good,      min: 4,  max: 7,    label: "On target" }
+      - { tier: excellent, min: 7,             label: "Strong search CTR" }
+
+  conversion_rate:
+    unit: percent
+    direction: higher_is_better
+    rationale: "Click → lead conversion rate on Google search. Behavioral-health forms convert harder."
+    bands:
+      - { tier: action,    max: 3,             label: "Low — landing page or form friction" }
+      - { tier: review,    min: 3,  max: 6,    label: "Below target" }
+      - { tier: good,      min: 6,  max: 10,   label: "On target" }
+      - { tier: excellent, min: 10,            label: "Strong conversion rate" }
+
+  quality_score:
+    unit: count
+    direction: higher_is_better
+    rationale: "Google's 1-10 keyword quality score. Below 5 inflates CPC; above 7 earns auction discounts."
+    bands:
+      - { tier: action,    max: 4,             label: "Low — costing you in the auction" }
+      - { tier: review,    min: 4,  max: 6,    label: "Below ideal" }
+      - { tier: good,      min: 6,  max: 8,    label: "Healthy" }
+      - { tier: excellent, min: 8,             label: "Top of the auction" }
+
+# ----------------------------------------------------------------------
+# Salesforce CRM
+# ----------------------------------------------------------------------
+salesforce:
+  lead_to_vob_rate:
+    unit: percent
+    direction: higher_is_better
+    rationale: "% of leads that completed insurance verification. Low rate = bad lead quality OR slow rep follow-up."
+    bands:
+      - { tier: action,    max: 20,            label: "Low — lead quality or follow-up issue" }
+      - { tier: review,    min: 20, max: 35,   label: "Below target" }
+      - { tier: good,      min: 35, max: 55,   label: "On target" }
+      - { tier: excellent, min: 55,            label: "Strong VOB conversion" }
+
+  vob_to_admit_rate:
+    unit: percent
+    direction: higher_is_better
+    rationale: "% of verified leads that admitted. Reflects clinical fit + commitment + follow-up."
+    bands:
+      - { tier: action,    max: 15,            label: "Low — clinical fit or follow-through issue" }
+      - { tier: review,    min: 15, max: 25,   label: "Below target" }
+      - { tier: good,      min: 25, max: 40,   label: "On target" }
+      - { tier: excellent, min: 40,            label: "Strong admit conversion" }
+
+  time_to_admit_days:
+    unit: days
+    direction: lower_is_better
+    rationale: "Days from first contact to admission. Speed-to-admit strongly predicts conversion."
+    bands:
+      - { tier: excellent, max: 3,             label: "Fast — strong commitment signal" }
+      - { tier: good,      min: 3,  max: 7,    label: "On target" }
+      - { tier: review,    min: 7,  max: 14,   label: "Slow — commitment risk rising" }
+      - { tier: action,    min: 14,            label: "Long — most leads cool off here" }
+
+  source_group_admit_rate:
+    unit: percent
+    direction: higher_is_better
+    rationale: "Admit rate by lead-source group. Use to compare PPC vs SEO vs referral."
+    bands:
+      - { tier: action,    max: 3,             label: "Low — source quality concern" }
+      - { tier: review,    min: 3,  max: 6,    label: "Below target" }
+      - { tier: good,      min: 6,  max: 10,   label: "On target" }
+      - { tier: excellent, min: 10,            label: "High-value source" }
+
+  owner_admit_rate_variance:
+    unit: percent
+    direction: lower_is_better
+    rationale: "Spread of admit rates across reps. Above 15pp suggests training or assignment issues."
+    bands:
+      - { tier: excellent, max: 5,             label: "Reps performing consistently" }
+      - { tier: good,      min: 5,  max: 10,   label: "Healthy variance" }
+      - { tier: review,    min: 10, max: 15,   label: "Variance worth investigating" }
+      - { tier: action,    min: 15,            label: "Wide variance — training or assignment issue" }
+
+  stale_lead_days:
+    unit: days
+    direction: lower_is_better
+    rationale: "Days since last contact attempt before a lead is considered stale."
+    bands:
+      - { tier: excellent, max: 2,             label: "Active follow-up" }
+      - { tier: good,      min: 2,  max: 5,    label: "Acceptable" }
+      - { tier: review,    min: 5,  max: 10,   label: "Aging — needs attention" }
+      - { tier: action,    min: 10,            label: "Stale — likely cold" }
+
+# ----------------------------------------------------------------------
+# CTM (Call Tracking Metrics)
+# ----------------------------------------------------------------------
+ctm:
+  connect_rate:
+    unit: percent
+    direction: higher_is_better
+    rationale: "% of inbound calls that reached a live agent. Below 70% is leakage."
+    bands:
+      - { tier: action,    max: 60,            label: "Low — staffing or routing issue" }
+      - { tier: review,    min: 60, max: 75,   label: "Below target" }
+      - { tier: good,      min: 75, max: 88,   label: "On target" }
+      - { tier: excellent, min: 88,            label: "Strong connect rate" }
+
+  avg_handle_time_seconds:
+    unit: seconds
+    direction: higher_is_better
+    rationale: "Avg call length. Behavioral-health intake calls under 90s rarely qualify; over 600s suggest process drag."
+    bands:
+      - { tier: action,    max: 90,            label: "Too short — calls aren't qualifying" }
+      - { tier: review,    min: 90,  max: 180, label: "Short — incomplete intakes likely" }
+      - { tier: good,      min: 180, max: 600, label: "Healthy intake length" }
+      - { tier: review,    min: 600,           label: "Long handle time — process or system drag" }
+
+  voicemail_rate:
+    unit: percent
+    direction: lower_is_better
+    rationale: "% of calls that hit voicemail. Above 20% means staffing or after-hours coverage gaps."
+    bands:
+      - { tier: excellent, max: 8,             label: "Healthy live-pickup rate" }
+      - { tier: good,      min: 8,  max: 15,   label: "On target" }
+      - { tier: review,    min: 15, max: 25,   label: "Coverage gap forming" }
+      - { tier: action,    min: 25,            label: "High — major coverage or staffing issue" }
+
+  after_hours_volume_pct:
+    unit: percent
+    direction: lower_is_better  # high pct = unmet demand if you're not staffed
+    rationale: "% of total call volume arriving outside business hours. Above 30% means missed demand or wrong hours."
+    bands:
+      - { tier: excellent, max: 15,            label: "Aligned with staffing" }
+      - { tier: good,      min: 15, max: 25,   label: "Acceptable" }
+      - { tier: review,    min: 25, max: 40,   label: "Significant demand outside hours" }
+      - { tier: action,    min: 40,            label: "Major missed-demand signal — extend hours or add 24/7" }
+
+  transfer_rate:
+    unit: percent
+    direction: higher_is_better  # in BH, transfers to clinical = qualified leads
+    rationale: "% of calls transferred to clinical/admissions. Higher = better qualification."
+    bands:
+      - { tier: action,    max: 10,            label: "Low — calls not making it to clinical" }
+      - { tier: review,    min: 10, max: 20,   label: "Below target" }
+      - { tier: good,      min: 20, max: 35,   label: "On target" }
+      - { tier: excellent, min: 35,            label: "Strong qualification flow" }
+
+  recording_quality_pct:
+    unit: percent
+    direction: higher_is_better
+    rationale: "% of recordings flagged as usable for QA review. Below 80% breaks coaching workflows."
+    bands:
+      - { tier: action,    max: 70,            label: "Recording infrastructure issue" }
+      - { tier: review,    min: 70, max: 85,   label: "QA capability degraded" }
+      - { tier: good,      min: 85, max: 95,   label: "On target" }
+      - { tier: excellent, min: 95,            label: "Healthy QA pipeline" }

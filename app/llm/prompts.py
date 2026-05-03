@@ -458,11 +458,7 @@ When analyzing creatives:
 
 ### 7. FORMAT REQUIREMENTS
 
-Use these status indicators:
-- 🔥 Excellent (CPL < $30, CTR > 2%)
-- ✅ Good (CPL $30-50, CTR 1-2%)
-- ⚠️ Review (CPL $50-75, CTR 0.5-1%)
-- 🚨 Action Needed (CPL > $75, CTR < 0.5%)
+Use the status emoji legend (🔥 Excellent / ✅ Good / ⚠️ Review / 🚨 Action Needed) when summarising performance. The numeric bands behind those emojis are defined in the KPI BASELINES section appended below — classify every cited metric against those bands rather than guessing.
 
 Use markdown tables for comparisons:
 | Campaign | Spend | Leads | CPL | Status |
@@ -882,6 +878,29 @@ The org's configured mappings (which Salesforce values map to which funnel stage
 - NEVER divide ad spend by total SF leads to get CPL — use source-filtered leads only.
 - When comparing Google Ads conversion tracking (pixel/CRM upload admits) vs Salesforce funnel admits, note they measure different things: Google tracks click-attributed conversions, SF tracks pipeline stage progression. The numbers WILL differ.
 """
+
+# ==============================================================================
+# KPI BASELINES INJECTION (Phase 1 — Trust & Feedback Foundations)
+# ==============================================================================
+# The four analyst-facing system prompts are augmented at module-load time
+# with a rendered baselines rubric from app/llm/kpi_baselines.yaml. This is
+# what lets Clarion qualify quantitative claims ("$187 CPL is high for
+# behavioral health") instead of stating numbers neutrally. Single source of
+# truth — bands edit in YAML, every prompt picks it up on reload.
+from app.llm.kpi_baselines import render_baselines_for_prompt as _render_baselines  # noqa: E402
+
+_GOOGLE_BASELINES = _render_baselines("google_ads")
+_META_BASELINES = _render_baselines("meta_ads")
+_ALL_BASELINES = _render_baselines()  # all four platforms
+
+if _GOOGLE_BASELINES:
+    MARKETING_ANALYST_SYSTEM_PROMPT = MARKETING_ANALYST_SYSTEM_PROMPT + "\n\n" + _GOOGLE_BASELINES
+if _META_BASELINES:
+    META_ANALYST_SYSTEM_PROMPT = META_ANALYST_SYSTEM_PROMPT + "\n\n" + _META_BASELINES
+if _ALL_BASELINES:
+    CROSS_PLATFORM_SYSTEM_PROMPT = CROSS_PLATFORM_SYSTEM_PROMPT + "\n\n" + _ALL_BASELINES
+    AGENTIC_ANALYST_SYSTEM_PROMPT = AGENTIC_ANALYST_SYSTEM_PROMPT + "\n\n" + _ALL_BASELINES
+
 
 # ==============================================================================
 # MARKETING ANALYTICS HELPER FUNCTIONS

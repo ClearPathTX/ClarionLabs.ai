@@ -778,6 +778,12 @@ class Message(Base):
     content = Column(Text, nullable=False)
     data_summary = Column(JSONB, nullable=True)  # Stores the data_summary from AI responses
     recommendations = Column(JSONB, nullable=True)  # Stores recommendations given in this message
+    # Phase 1 trust metadata — written by Track C (time_window from the
+    # resolved date range echo) and Track B (methodology_callouts from the
+    # rules engine). Both nullable; frontend tolerates missing values.
+    time_window = Column(JSONB, nullable=True)  # {"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}
+    methodology_callouts = Column(JSONB, nullable=True)  # list of MethodologyCallout dicts
+    confidence_reasoning = Column(JSONB, nullable=True)  # per-block-id reasoning strings
     error = Column(Boolean, default=False)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
 
