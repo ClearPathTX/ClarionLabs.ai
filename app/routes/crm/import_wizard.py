@@ -146,7 +146,7 @@ class ConfirmedFieldMapping(BaseModel):
 class ObjectImportConfig(BaseModel):
     object_type: str = Field(
         ...,
-        pattern="^(lead|contact|account|opportunity|vob|pre_screen|task|opportunity_history|substance|medication|treatment_stay|hospitalization)$",
+        pattern="^(lead|contact|account|opportunity|vob|pre_screen|pitch_note|task|opportunity_history|substance|medication|treatment_stay|hospitalization)$",
     )
     filename: str
     mode: str = Field(default="upsert", pattern="^(insert|upsert)$")
@@ -1217,7 +1217,7 @@ async def get_target_fields(
     request: Request,
     object_type: str = Path(
         ...,
-        pattern="^(lead|contact|account|opportunity|vob|pre_screen|task|opportunity_history|substance|medication|treatment_stay|hospitalization)$",
+        pattern="^(lead|contact|account|opportunity|vob|pre_screen|pitch_note|task|opportunity_history|substance|medication|treatment_stay|hospitalization)$",
     ),
     app_db: Session = Depends(get_db),
     db: Session = Depends(get_db),
