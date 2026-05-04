@@ -4,6 +4,7 @@ import {
   type CityPerformance,
   type StatePerformance,
 } from '../../../../services/metaAdsApi'
+import { useDrillState } from '../primitives'
 
 interface Props {
   accountId?: string
@@ -22,6 +23,7 @@ export const TopGeographies = ({
   device,
   refreshNonce,
 }: Props) => {
+  const drill = useDrillState()
   const [mode, setMode] = useState<GeoMode>('states')
   const [states, setStates] = useState<StatePerformance[]>([])
   const [cities, setCities] = useState<CityPerformance[]>([])
@@ -67,6 +69,9 @@ export const TopGeographies = ({
         spend: s.spend,
         cpl: s.cpl,
         leads: s.leads,
+        // Carry state_code so the row can open the AudienceDetailDrawer.
+        // Cities don't drill (no per-city detail in the drawer today).
+        drillId: s.state_code as string | null,
       }))
     }
     return cities.slice(0, 8).map(c => ({
@@ -74,6 +79,7 @@ export const TopGeographies = ({
       spend: c.spend,
       cpl: c.cpl,
       leads: c.leads,
+      drillId: null,
     }))
   }, [mode, states, cities])
 
@@ -123,8 +129,43 @@ export const TopGeographies = ({
 
       {!loading && rows.length > 0 && rows.map(r => {
         const pct = maxSpend > 0 ? (r.spend / maxSpend) * 100 : 0
+        const clickable = r.drillId !== null
         return (
-          <div key={r.name} className="ma-geobar">
+          <div
+            key={r.name}
+            className="ma-geobar"
+            role={clickable ? 'button' : undefined}
+            tabIndex={clickable ? 0 : undefined}
+            onClick={
+              clickable
+                ? () => drill.openDrawer({ kind: 'state', id: r.drillId as string })
+                : undefined
+            }
+            onKeyDown={
+              clickable
+                ? e => {
+                    if (e.key === 'Enter' || e.key === ' ')
+                      drill.openDrawer({ kind: 'state', id: r.drillId as string })
+                  }
+                : undefined
+            }
+            title={clickable ? `Click for ${r.name} detail` : r.name}
+            style={clickable ? { cursor: 'pointer', borderRadius: 4 } : undefined}
+            onMouseEnter={
+              clickable
+                ? e => {
+                    e.currentTarget.style.background = 'var(--surface-2)'
+                  }
+                : undefined
+            }
+            onMouseLeave={
+              clickable
+                ? e => {
+                    e.currentTarget.style.background = 'transparent'
+                  }
+                : undefined
+            }
+          >
             <span
               style={{
                 color: 'var(--ink)',

@@ -156,6 +156,7 @@ export interface CampaignPacingData {
 export interface MetaAd {
   ad_id: string
   ad_name: string
+  campaign_id?: string
   campaign_name: string
   leads: number
   cpl: number

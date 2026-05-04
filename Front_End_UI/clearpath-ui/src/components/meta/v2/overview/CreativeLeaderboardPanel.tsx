@@ -110,7 +110,30 @@ export const CreativeLeaderboardPanel = ({ accountId, days, refreshNonce }: Prop
                 <div className="ma-ad-card-body">
                   <div className="ma-ad-card-title">{c.ad_name}</div>
                   <div className="ma-ad-card-meta">
-                    <span>{c.campaign_name}</span>
+                    {c.campaign_name && c.campaign_id ? (
+                      <a
+                        href="#"
+                        onClick={e => {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          drill.focusOn(
+                            'campaign',
+                            c.campaign_id ?? null,
+                            { switchTab: 'campaigns' },
+                          )
+                        }}
+                        style={{
+                          color: 'var(--ink-soft)',
+                          textDecoration: 'none',
+                          borderBottom: '1px dashed var(--hairline-2)',
+                        }}
+                        title="View this campaign on the Campaigns tab"
+                      >
+                        {c.campaign_name}
+                      </a>
+                    ) : (
+                      <span>{c.campaign_name}</span>
+                    )}
                     {c.media_type && (
                       <>
                         <span>·</span>
