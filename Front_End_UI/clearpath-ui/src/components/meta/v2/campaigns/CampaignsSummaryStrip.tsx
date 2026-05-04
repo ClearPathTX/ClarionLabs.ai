@@ -53,20 +53,20 @@ const Card = ({ stat }: { stat: Stat }) => {
         }}
       >
         <div className="ma-kpi-label">{stat.label}</div>
-        <Icon size={14} color="#8b95a5" />
+        <Icon size={14} style={{ color: 'var(--ink-mute)' }} />
       </div>
       <div
         className="ma-mono"
         style={{
           fontSize: 22,
-          color: '#fff',
+          color: 'var(--ink)',
           fontWeight: 600,
           letterSpacing: '-0.02em',
         }}
       >
         {stat.value}
         {stat.total !== undefined && (
-          <span style={{ color: '#8b95a5', fontSize: 14, fontWeight: 400 }}>
+          <span style={{ color: 'var(--ink-mute)', fontSize: 14, fontWeight: 400 }}>
             {' '}/ {stat.total}
           </span>
         )}

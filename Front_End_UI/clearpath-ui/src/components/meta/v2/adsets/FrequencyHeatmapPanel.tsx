@@ -83,7 +83,7 @@ export const FrequencyHeatmapPanel = ({ accountId, refreshNonce }: Props) => {
             gap: 10,
             alignItems: 'center',
             fontSize: 10.5,
-            color: '#8b95a5',
+            color: 'var(--ink-mute)',
           }}
         >
           {legend.map(l => (
@@ -106,13 +106,13 @@ export const FrequencyHeatmapPanel = ({ accountId, refreshNonce }: Props) => {
       </div>
 
       {loading && (
-        <div style={{ padding: '24px 0', color: '#8b95a5', fontSize: 13 }}>Loading…</div>
+        <div style={{ padding: '24px 0', color: 'var(--ink-mute)', fontSize: 13 }}>Loading…</div>
       )}
       {error && !loading && (
         <div style={{ padding: '24px 0', color: '#ff8a8a', fontSize: 13 }}>{error}</div>
       )}
       {!loading && !error && data && data.audiences.length === 0 && (
-        <div style={{ padding: '24px 0', color: '#8b95a5', fontSize: 13 }}>
+        <div style={{ padding: '24px 0', color: 'var(--ink-mute)', fontSize: 13 }}>
           Not enough data to build the heatmap.
         </div>
       )}
@@ -131,7 +131,7 @@ export const FrequencyHeatmapPanel = ({ accountId, refreshNonce }: Props) => {
               key={day}
               style={{
                 textAlign: 'center',
-                color: '#8b95a5',
+                color: 'var(--ink-mute)',
                 fontFamily: "'JetBrains Mono', monospace",
                 fontSize: 10,
               }}

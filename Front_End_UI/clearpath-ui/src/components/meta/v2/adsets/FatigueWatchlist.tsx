@@ -57,7 +57,7 @@ export const FatigueWatchlist = ({ accountId, days, refreshNonce }: Props) => {
   if (loading) {
     return (
       <div className="ma-panel">
-        <div style={{ padding: '24px 0', color: '#8b95a5', fontSize: 13 }}>Loading…</div>
+        <div style={{ padding: '24px 0', color: 'var(--ink-mute)', fontSize: 13 }}>Loading…</div>
       </div>
     )
   }
@@ -71,7 +71,7 @@ export const FatigueWatchlist = ({ accountId, days, refreshNonce }: Props) => {
   if (rows.length === 0) {
     return (
       <div className="ma-panel">
-        <div style={{ padding: '24px 0', color: '#8b95a5', fontSize: 13 }}>
+        <div style={{ padding: '24px 0', color: 'var(--ink-mute)', fontSize: 13 }}>
           No ad sets flagged for fatigue. All frequencies healthy.
         </div>
       </div>
@@ -98,10 +98,10 @@ export const FatigueWatchlist = ({ accountId, days, refreshNonce }: Props) => {
               }}
             >
               <div>
-                <div style={{ fontSize: 13, color: '#fff', fontWeight: 500 }}>
+                <div style={{ fontSize: 13, color: 'var(--ink)', fontWeight: 500 }}>
                   {r.adset_name}
                 </div>
-                <div style={{ fontSize: 10.5, color: '#8b95a5' }}>
+                <div style={{ fontSize: 10.5, color: 'var(--ink-mute)' }}>
                   Running {r.days_running} day{r.days_running === 1 ? '' : 's'}
                   {r.campaign_name ? ` · ${r.campaign_name}` : ''}
                 </div>
@@ -125,7 +125,7 @@ export const FatigueWatchlist = ({ accountId, days, refreshNonce }: Props) => {
                 <div
                   style={{
                     fontSize: 9,
-                    color: '#8b95a5',
+                    color: 'var(--ink-mute)',
                     letterSpacing: '0.08em',
                     textTransform: 'uppercase',
                   }}
@@ -154,7 +154,7 @@ export const FatigueWatchlist = ({ accountId, days, refreshNonce }: Props) => {
               </div>
               <div
                 className="ma-mono"
-                style={{ textAlign: 'right', fontSize: 13, color: '#fff' }}
+                style={{ textAlign: 'right', fontSize: 13, color: 'var(--ink)' }}
               >
                 {r.cpl > 0 ? `$${r.cpl.toFixed(0)}` : '—'}
               </div>

@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
+import { ChevronRight } from 'lucide-react'
 import {
   metaDashboardV2Api,
   type AdSetRow,
   type LearningLabel,
 } from '../../../../services/metaDashboardV2Api'
+import { metaAdsApi, type MetaAd } from '../../../../services/metaAdsApi'
 
 interface Props {
   accountId?: string
@@ -36,15 +38,28 @@ const fmtCompact = (n: number | null): string => {
       : n.toLocaleString(undefined, { maximumFractionDigits: 0 })
 }
 
-export const AdSetsManagerTable = ({ accountId, days, refreshNonce }: Props) => {
+export const AdSetsManagerTable = ({
+  accountId,
+  days,
+  placement,
+  device,
+  refreshNonce,
+}: Props) => {
   const [rows, setRows] = useState<AdSetRow[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+
+  // Drill-down: which ad-sets are expanded, and their child ads.
+  const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  const [adsByAdset, setAdsByAdset] = useState<Record<string, MetaAd[]>>({})
+  const [adsLoading, setAdsLoading] = useState<Set<string>>(new Set())
 
   useEffect(() => {
     let cancelled = false
     setLoading(true)
     setError(null)
+    setExpanded(new Set())
+    setAdsByAdset({})
     metaDashboardV2Api
       .getAdSets({ account_id: accountId || undefined, days, limit: 100 })
       .then(r => {
@@ -63,16 +78,53 @@ export const AdSetsManagerTable = ({ accountId, days, refreshNonce }: Props) => 
     }
   }, [accountId, days, refreshNonce])
 
+  const toggleExpand = (adsetId: string): void => {
+    const next = new Set(expanded)
+    const wasOpen = next.has(adsetId)
+    if (wasOpen) next.delete(adsetId)
+    else next.add(adsetId)
+    setExpanded(next)
+    // Lazy-load on first expand. Cache after.
+    if (!wasOpen && !adsByAdset[adsetId]) {
+      setAdsLoading(prev => {
+        const ns = new Set(prev)
+        ns.add(adsetId)
+        return ns
+      })
+      metaAdsApi
+        .getAdsForAdSet(adsetId, {
+          account_id: accountId || undefined,
+          days,
+          placement: placement && placement !== 'all' ? placement : undefined,
+          device: device && device !== 'all' ? device : undefined,
+        })
+        .then(ads => {
+          setAdsByAdset(prev => ({ ...prev, [adsetId]: ads }))
+        })
+        .catch(err => {
+          console.error('Ad-set drill-down ads load failed', err)
+          setAdsByAdset(prev => ({ ...prev, [adsetId]: [] }))
+        })
+        .finally(() => {
+          setAdsLoading(prev => {
+            const ns = new Set(prev)
+            ns.delete(adsetId)
+            return ns
+          })
+        })
+    }
+  }
+
   return (
     <div className="ma-panel" style={{ padding: 0, overflow: 'hidden' }}>
       {loading && (
-        <div style={{ padding: 24, color: '#8b95a5', fontSize: 13 }}>Loading…</div>
+        <div style={{ padding: 24, color: 'var(--ink-mute)', fontSize: 13 }}>Loading…</div>
       )}
       {error && !loading && (
-        <div style={{ padding: 24, color: '#ff8a8a', fontSize: 13 }}>{error}</div>
+        <div style={{ padding: 24, color: 'var(--crit)', fontSize: 13 }}>{error}</div>
       )}
       {!loading && !error && rows.length === 0 && (
-        <div style={{ padding: 24, color: '#8b95a5', fontSize: 13 }}>
+        <div style={{ padding: 24, color: 'var(--ink-mute)', fontSize: 13 }}>
           No ad sets for this window.
         </div>
       )}
@@ -81,6 +133,7 @@ export const AdSetsManagerTable = ({ accountId, days, refreshNonce }: Props) => 
         <table className="ma-table">
           <thead>
             <tr>
+              <th style={{ width: 28, paddingRight: 0 }} aria-label="Expand" />
               <th>Ad set</th>
               <th>Campaign</th>
               <th>Learning</th>
@@ -97,47 +150,198 @@ export const AdSetsManagerTable = ({ accountId, days, refreshNonce }: Props) => 
             {rows.map(a => {
               const pill = LEARNING_PILL[a.learning_label]
               const freqColor =
-                a.frequency > 4 ? '#ff8a8a' : a.frequency > 3 ? '#f5c85d' : '#9ccc65'
+                a.frequency > 4
+                  ? 'var(--crit)'
+                  : a.frequency > 3
+                    ? 'var(--warn)'
+                    : 'var(--ok)'
+              const isOpen = expanded.has(a.adset_id)
+              const childAds = adsByAdset[a.adset_id] ?? []
+              const adsLoadingNow = adsLoading.has(a.adset_id)
+              const TOTAL_COLS = 11
               return (
-                <tr key={a.adset_id}>
-                  <td style={{ color: '#fff', fontWeight: 500 }}>{a.adset_name}</td>
-                  <td style={{ color: '#b8c1cc', fontSize: 12 }}>
-                    {a.campaign_name ?? '—'}
-                  </td>
-                  <td>
-                    <span className={`ma-pill ${pill.cls}`}>
-                      <span className="ma-chip-dot" />
-                      {pill.label}
-                    </span>
-                  </td>
-                  <td className="r ma-mono" style={{ color: '#b8c1cc' }}>
-                    {fmtCompact(a.audience_size)}
-                  </td>
-                  <td
-                    className="r ma-mono"
-                    style={{ color: freqColor, fontWeight: 600 }}
+                <Fragment key={a.adset_id}>
+                  <tr
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => toggleExpand(a.adset_id)}
+                    title="Click to drill into this ad set's ads"
                   >
-                    {a.frequency > 0 ? a.frequency.toFixed(1) : '—'}
-                  </td>
-                  <td className="r ma-mono" style={{ color: '#b8c1cc' }}>
-                    {fmtCompact(a.reach)}
-                  </td>
-                  <td className="r ma-mono" style={{ color: '#fff' }}>
-                    {fmtCurrency(a.spend)}
-                  </td>
-                  <td className="r ma-mono" style={{ color: '#b8c1cc' }}>
-                    {a.ctr.toFixed(2)}%
-                  </td>
-                  <td
-                    className="r ma-mono"
-                    style={{ color: '#fff', fontWeight: 600 }}
-                  >
-                    {a.leads || '—'}
-                  </td>
-                  <td className="r ma-mono" style={{ color: '#00e6e6' }}>
-                    {a.cpl > 0 ? fmtCurrency(a.cpl) : '—'}
-                  </td>
-                </tr>
+                    <td style={{ paddingRight: 0 }}>
+                      <button
+                        type="button"
+                        className="ma-iconbtn"
+                        title={isOpen ? 'Collapse ads' : 'Expand ads'}
+                        aria-expanded={isOpen}
+                        style={{
+                          width: 22,
+                          height: 22,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          padding: 0,
+                        }}
+                      >
+                        <ChevronRight
+                          size={12}
+                          style={{
+                            transform: isOpen ? 'rotate(90deg)' : 'rotate(0deg)',
+                            transition: 'transform 140ms ease-out',
+                          }}
+                        />
+                      </button>
+                    </td>
+                    <td style={{ color: 'var(--ink)', fontWeight: 500 }}>
+                      {a.adset_name}
+                    </td>
+                    <td style={{ color: 'var(--ink-soft)', fontSize: 12 }}>
+                      {a.campaign_name ?? '—'}
+                    </td>
+                    <td>
+                      <span className={`ma-pill ${pill.cls}`}>
+                        <span className="ma-chip-dot" />
+                        {pill.label}
+                      </span>
+                    </td>
+                    <td className="r ma-mono" style={{ color: 'var(--ink-soft)' }}>
+                      {fmtCompact(a.audience_size)}
+                    </td>
+                    <td
+                      className="r ma-mono"
+                      style={{ color: freqColor, fontWeight: 600 }}
+                    >
+                      {a.frequency > 0 ? a.frequency.toFixed(1) : '—'}
+                    </td>
+                    <td className="r ma-mono" style={{ color: 'var(--ink-soft)' }}>
+                      {fmtCompact(a.reach)}
+                    </td>
+                    <td className="r ma-mono" style={{ color: 'var(--ink)', fontWeight: 600 }}>
+                      {fmtCurrency(a.spend)}
+                    </td>
+                    <td className="r ma-mono" style={{ color: 'var(--ink-soft)' }}>
+                      {a.ctr.toFixed(2)}%
+                    </td>
+                    <td
+                      className="r ma-mono"
+                      style={{ color: 'var(--ink)', fontWeight: 600 }}
+                    >
+                      {a.leads || '—'}
+                    </td>
+                    <td
+                      className="r ma-mono"
+                      style={{
+                        color: a.cpl > 0 ? 'var(--accent)' : 'var(--ink-mute)',
+                        fontWeight: 600,
+                      }}
+                    >
+                      {a.cpl > 0 ? fmtCurrency(a.cpl) : '—'}
+                    </td>
+                  </tr>
+
+                  {isOpen && adsLoadingNow && (
+                    <tr>
+                      <td
+                        colSpan={TOTAL_COLS}
+                        style={{
+                          padding: '10px 14px 10px 56px',
+                          color: 'var(--ink-mute)',
+                          fontSize: 12,
+                          background: 'var(--surface-2)',
+                        }}
+                      >
+                        Loading ads…
+                      </td>
+                    </tr>
+                  )}
+                  {isOpen && !adsLoadingNow && childAds.length === 0 && (
+                    <tr>
+                      <td
+                        colSpan={TOTAL_COLS}
+                        style={{
+                          padding: '10px 14px 10px 56px',
+                          color: 'var(--ink-mute)',
+                          fontSize: 12,
+                          background: 'var(--surface-2)',
+                        }}
+                      >
+                        No ads matched this ad set in the selected window.
+                      </td>
+                    </tr>
+                  )}
+                  {isOpen &&
+                    !adsLoadingNow &&
+                    childAds.map(ad => (
+                      <tr
+                        key={`ad-${ad.ad_id}`}
+                        style={{ background: 'var(--surface-2)' }}
+                      >
+                        <td />
+                        <td>
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 10,
+                              paddingLeft: 18,
+                            }}
+                          >
+                            {ad.thumbnail_url ? (
+                              <img
+                                src={ad.thumbnail_url}
+                                alt=""
+                                style={{
+                                  width: 28,
+                                  height: 28,
+                                  borderRadius: 5,
+                                  objectFit: 'cover',
+                                  border: '1px solid var(--hairline)',
+                                }}
+                              />
+                            ) : (
+                              <div
+                                style={{
+                                  width: 28,
+                                  height: 28,
+                                  borderRadius: 5,
+                                  background: 'var(--surface-3)',
+                                }}
+                              />
+                            )}
+                            <span
+                              title={ad.ad_name}
+                              style={{
+                                color: 'var(--ink-soft)',
+                                fontSize: 12,
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                maxWidth: 220,
+                              }}
+                            >
+                              {ad.ad_name}
+                            </span>
+                          </div>
+                        </td>
+                        <td colSpan={5} />
+                        <td className="r ma-mono" style={{ color: 'var(--ink-soft)' }}>
+                          {fmtCurrency(ad.spend)}
+                        </td>
+                        <td className="r ma-mono" style={{ color: 'var(--ink-soft)' }}>
+                          {ad.ctr.toFixed(2)}%
+                        </td>
+                        <td className="r ma-mono" style={{ color: 'var(--ink-soft)' }}>
+                          {ad.leads || '—'}
+                        </td>
+                        <td
+                          className="r ma-mono"
+                          style={{
+                            color: ad.cpl > 0 ? 'var(--accent)' : 'var(--ink-mute)',
+                          }}
+                        >
+                          {ad.cpl > 0 ? fmtCurrency(ad.cpl) : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                </Fragment>
               )
             })}
           </tbody>

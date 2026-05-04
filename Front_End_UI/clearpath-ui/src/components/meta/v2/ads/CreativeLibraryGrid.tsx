@@ -187,13 +187,13 @@ export const CreativeLibraryGrid = ({
             margin: 0,
             fontSize: 22,
             fontWeight: 600,
-            color: '#fff',
+            color: 'var(--ink)',
             letterSpacing: '-0.015em',
           }}
         >
           Creative library
         </h2>
-        <span style={{ color: '#8b95a5', fontSize: 12 }}>
+        <span style={{ color: 'var(--ink-mute)', fontSize: 12 }}>
           {total} ad{total === 1 ? '' : 's'}
         </span>
         <div style={{ flex: 1 }} />
@@ -230,7 +230,7 @@ export const CreativeLibraryGrid = ({
       </div>
 
       {loading && (
-        <div className="ma-panel" style={{ padding: 24, color: '#8b95a5', fontSize: 13 }}>
+        <div className="ma-panel" style={{ padding: 24, color: 'var(--ink-mute)', fontSize: 13 }}>
           Loading creatives…
         </div>
       )}
@@ -240,7 +240,7 @@ export const CreativeLibraryGrid = ({
         </div>
       )}
       {!loading && !error && total === 0 && (
-        <div className="ma-panel" style={{ padding: 24, color: '#8b95a5', fontSize: 13 }}>
+        <div className="ma-panel" style={{ padding: 24, color: 'var(--ink-mute)', fontSize: 13 }}>
           No creatives match the current filter.
         </div>
       )}
@@ -291,7 +291,7 @@ export const CreativeLibraryGrid = ({
                     {a.ad_name}
                   </div>
                   <div
-                    style={{ fontSize: 10.5, color: '#8b95a5', marginBottom: 8 }}
+                    style={{ fontSize: 10.5, color: 'var(--ink-mute)', marginBottom: 8 }}
                     title={a.campaign_name}
                   >
                     {a.campaign_name}

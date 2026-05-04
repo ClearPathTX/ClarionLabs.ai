@@ -63,15 +63,15 @@ export const AdSetsSummaryStrip = ({ accountId, days, refreshNonce }: Props) => 
 
   const freqColor =
     sum.avg_frequency > 0 && sum.avg_frequency <= sum.freq_target
-      ? '#9ccc65'
+      ? 'var(--ok)'
       : sum.avg_frequency > sum.freq_target
-        ? '#f5c85d'
-        : '#8b95a5'
+        ? 'var(--warn)'
+        : 'var(--ink-mute)'
 
   const stages = [
-    { label: 'Active', count: sum.active_count, color: '#6B9D3E' },
-    { label: 'Learning', count: sum.learning_count, color: '#00e6e6' },
-    { label: 'Limited', count: sum.limited_count, color: '#f5c85d' },
+    { label: 'Active', count: sum.active_count, color: 'var(--ok)' },
+    { label: 'Learning', count: sum.learning_count, color: 'var(--accent)' },
+    { label: 'Limited', count: sum.limited_count, color: 'var(--warn)' },
   ]
 
   return (
@@ -92,14 +92,17 @@ export const AdSetsSummaryStrip = ({ accountId, days, refreshNonce }: Props) => 
                 style={{
                   flex: 1,
                   padding: '8px 12px',
-                  background: `linear-gradient(90deg, ${s.color}33, ${s.color}11)`,
-                  border: `1px solid ${s.color}55`,
+                  background: 'var(--surface-2)',
+                  border: '1px solid var(--hairline)',
+                  borderLeft: `3px solid ${s.color}`,
                   borderRadius: 8,
                   display: 'flex',
                   justifyContent: 'space-between',
                 }}
               >
-                <span style={{ fontSize: 11, color: '#fff' }}>{s.label}</span>
+                <span style={{ fontSize: 11, color: 'var(--ink)', fontWeight: 500 }}>
+                  {s.label}
+                </span>
                 <span
                   className="ma-mono"
                   style={{ fontSize: 11, color: s.color, fontWeight: 600 }}
@@ -108,7 +111,7 @@ export const AdSetsSummaryStrip = ({ accountId, days, refreshNonce }: Props) => 
                 </span>
               </div>
               {i < stages.length - 1 && (
-                <ChevronRight size={12} color="#8b95a5" />
+                <ChevronRight size={12} style={{ color: 'var(--ink-mute)' }} />
               )}
             </div>
           ))}
@@ -119,11 +122,11 @@ export const AdSetsSummaryStrip = ({ accountId, days, refreshNonce }: Props) => 
         <div className="ma-kpi-label">Ad sets</div>
         <div
           className="ma-mono"
-          style={{ fontSize: 22, color: '#fff', fontWeight: 600, marginTop: 6 }}
+          style={{ fontSize: 22, color: 'var(--ink)', fontWeight: 600, marginTop: 6 }}
         >
           {sum.total_ad_sets}
         </div>
-        <div style={{ fontSize: 10.5, color: '#8b95a5', marginTop: 2 }}>
+        <div style={{ fontSize: 10.5, color: 'var(--ink-mute)', marginTop: 2 }}>
           {sum.active_count} active · {sum.paused_count} paused
         </div>
       </div>
@@ -136,7 +139,7 @@ export const AdSetsSummaryStrip = ({ accountId, days, refreshNonce }: Props) => 
         >
           {sum.avg_frequency.toFixed(1)}
         </div>
-        <div style={{ fontSize: 10.5, color: '#8b95a5', marginTop: 2 }}>
+        <div style={{ fontSize: 10.5, color: 'var(--ink-mute)', marginTop: 2 }}>
           Target &lt; {sum.freq_target.toFixed(1)}
         </div>
       </div>
@@ -145,11 +148,11 @@ export const AdSetsSummaryStrip = ({ accountId, days, refreshNonce }: Props) => 
         <div className="ma-kpi-label">Total reach</div>
         <div
           className="ma-mono"
-          style={{ fontSize: 22, color: '#00e6e6', fontWeight: 600, marginTop: 6 }}
+          style={{ fontSize: 22, color: 'var(--accent)', fontWeight: 600, marginTop: 6 }}
         >
           {sum.total_reach > 0 ? fmtCompact(sum.total_reach) : '—'}
         </div>
-        <div style={{ fontSize: 10.5, color: '#8b95a5', marginTop: 2 }}>
+        <div style={{ fontSize: 10.5, color: 'var(--ink-mute)', marginTop: 2 }}>
           Across all ad sets
         </div>
       </div>

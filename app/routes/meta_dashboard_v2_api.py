@@ -1068,7 +1068,16 @@ async def get_ads_format_mix(
     ad_ids = [r.ad_id for r in rows if r.ad_id]
     media_by_ad: dict[str, str] = {}
     if ad_ids:
-        for a in db.query(MetaAdsAd.ad_id, MetaAdsAd.media_type).filter(
+        # Pipeline often leaves MetaAdsAd.media_type NULL even when the
+        # creative knows the type. Coalesce with MetaAdsCreative.creative_type
+        # via the creative_id FK so we don't bucket everything as 'unknown'.
+        from app.models.sqlalchemy_models import MetaAdsCreative
+        for a in db.query(
+            MetaAdsAd.ad_id,
+            func.coalesce(MetaAdsAd.media_type, MetaAdsCreative.creative_type).label('media_type'),
+        ).outerjoin(
+            MetaAdsCreative, MetaAdsAd.creative_id == MetaAdsCreative.creative_id,
+        ).filter(
             MetaAdsAd.organization_id == tenant.org_id,
             MetaAdsAd.ad_id.in_(ad_ids),
         ).all():
