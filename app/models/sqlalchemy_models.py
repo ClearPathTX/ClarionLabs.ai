@@ -5489,6 +5489,13 @@ class OrganizationMetaLead(Base):
     promoted_lead_id = Column(Integer, nullable=True)  # ID in power_dialer_leads if promoted
 
     # Timestamps
+    # NOTE: created_at is a naive DateTime (not DateTime(timezone=True)) but
+    # the column is implicitly UTC — the default=datetime.utcnow contract
+    # locks all writes to UTC, and synth_report / meta_attribution_fetcher
+    # apply UTC bounds derived from the org's TZ on top of that. Any new
+    # writer must use datetime.utcnow (or aware-then-converted-to-UTC) to
+    # preserve this. A follow-up should switch to DateTime(timezone=True)
+    # for symmetry with the SF lead/opp timestamps.
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
