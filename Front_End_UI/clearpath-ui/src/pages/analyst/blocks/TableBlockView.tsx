@@ -36,13 +36,17 @@ function eyebrowFromTitle(title: string): string {
 export function TableBlockView({
   block,
   projectId,
+  projectName,
   sourceMessageId,
   sourceConversationId,
+  onViewPinned,
 }: {
   block: TableBlock
   projectId: number | null
+  projectName?: string | null
   sourceMessageId?: number
   sourceConversationId?: number
+  onViewPinned?: () => void
 }) {
   const numericFmts: CellFormat[] = ['currency', 'percent', 'number']
   return (
@@ -55,8 +59,10 @@ export function TableBlockView({
           <PinButton
             block={block}
             projectId={projectId}
+            projectName={projectName}
             sourceMessageId={sourceMessageId}
             sourceConversationId={sourceConversationId}
+            onViewPinned={onViewPinned}
           />
         }
       />

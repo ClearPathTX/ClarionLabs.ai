@@ -36,6 +36,7 @@ from app.llm.prompts import (
     RESPONSE_TEMPLATE_ADDENDA,
 )
 from app.llm.query_classifier import classify_query
+from app.llm.conversation_budget import assemble_conversation
 from app.llm.block_adapters import (
     adapt_tool_output,
     build_data_summary_block,
@@ -247,6 +248,220 @@ def _build_grounding_section(
 
 
 # ---------------------------------------------------------------------------
+# Project memory section (Phase 4 Track B)
+# ---------------------------------------------------------------------------
+
+#: Hard cap on the entire project-memory addendum (rolling summary +
+#: recurring topics combined). Keeps the system prompt budget tight —
+#: conversation_budget assumes ~8k tokens for system prompt + grounding
+#: + project memory + tool defs.
+PROJECT_MEMORY_SECTION_MAX_CHARS = 2000
+
+#: How many recurring topics to surface inline. Track C's right rail
+#: shows more, but the inline addendum stays focused.
+PROJECT_MEMORY_TOP_TOPICS = 5
+
+
+def _build_project_memory_section(
+    db: Session,
+    conversation_id: Optional[int],
+    org_id: Optional[str],
+) -> str:
+    """Compose a project-memory addendum for the system prompt.
+
+    Reads the ``project_memory`` row for the conversation's project
+    (rolling summary + recurring topics) and renders it as a block the
+    analyst can lean on. Returns "" silently when:
+      - no conversation id (no project context resolvable)
+      - the conversation has no project
+      - no project_memory row exists yet (worker hasn't run)
+      - the row has neither a rolling summary nor any topics
+
+    Org-scoped on read so a malicious caller can't surface another
+    tenant's project memory even if RLS were misconfigured. Errors are
+    swallowed (we'd rather lose the addendum than break chat).
+    """
+    if conversation_id is None or not org_id:
+        return ""
+
+    try:
+        row = db.execute(
+            text(
+                """
+                SELECT pm.rolling_summary,
+                       pm.recurring_topics,
+                       pm.last_summarized_at
+                FROM project_memory pm
+                JOIN projects p ON p.id = pm.project_id
+                JOIN conversations c ON c.project_id = p.id
+                WHERE c.id = :cid
+                  AND c.organization_id = :org
+                """
+            ),
+            {"cid": conversation_id, "org": org_id},
+        ).fetchone()
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"project_memory read failed for conv={conversation_id}: {e!r}")
+        return ""
+
+    if not row:
+        return ""
+
+    rolling_summary, recurring_topics, last_summarized_at = row
+
+    # JSONB columns can come back as either list or JSON-encoded string
+    # depending on driver/test compatibility shims — normalize.
+    if isinstance(recurring_topics, str):
+        try:
+            recurring_topics = json.loads(recurring_topics)
+        except Exception:  # noqa: BLE001
+            recurring_topics = []
+    if not isinstance(recurring_topics, list):
+        recurring_topics = []
+
+    rolling_summary = (rolling_summary or "").strip()
+    if not rolling_summary and not recurring_topics:
+        return ""
+
+    parts: List[str] = []
+    if rolling_summary:
+        parts.append(f"Rolling summary: {rolling_summary}")
+
+    if recurring_topics:
+        topic_lines: List[str] = []
+        for topic in recurring_topics[:PROJECT_MEMORY_TOP_TOPICS]:
+            if not isinstance(topic, dict):
+                continue
+            label = (topic.get("topic") or "").strip()
+            if not label:
+                continue
+            mentions = topic.get("mention_count")
+            days_active = topic.get("days_active")
+            tail_bits: List[str] = []
+            if mentions:
+                tail_bits.append(f"{mentions} mentions")
+            if days_active:
+                tail_bits.append(f"recurring across {days_active}d")
+            tail = f" ({', '.join(tail_bits)})" if tail_bits else ""
+            topic_lines.append(f"  - {label}{tail}")
+        if topic_lines:
+            parts.append("Recurring topics in this project:\n" + "\n".join(topic_lines))
+
+    if not parts:
+        return ""
+
+    body = (
+        "\n\n## PROJECT MEMORY\n"
+        "Background context distilled from this project's prior threads. "
+        "Use it to resolve pronouns, anchor follow-ups, and reference what "
+        "the user has already explored. Do not let it override numbers or "
+        "facts returned by tools.\n\n"
+        + "\n\n".join(parts)
+    )
+
+    return body[:PROJECT_MEMORY_SECTION_MAX_CHARS]
+
+
+# ---------------------------------------------------------------------------
+# System prompt orchestrator (Phase 4 Track A)
+# ---------------------------------------------------------------------------
+#
+# Single seam where every static (non-async) addendum is composed onto the
+# AGENTIC_ANALYST_SYSTEM_PROMPT base. Phase 4 Track B will extend this
+# function with one new line — `system_prompt += _build_project_memory_section(...)`
+# — without further refactoring of the route handler. The async Phase 2
+# classifier still lives inline in the route since it depends on the
+# user message + conversation history at request time.
+
+def _assemble_system_prompt(
+    db: Session,
+    request: AnalystChatRequest,
+    user_id: int,
+    org_id: Optional[str],
+) -> str:
+    """Compose the system prompt from the static addenda (module context,
+    project context, grounding artifact). Single seam for Phase 4 Track B
+    to extend with `_build_project_memory_section()`."""
+    system_prompt = AGENTIC_ANALYST_SYSTEM_PROMPT
+
+    if request.module_context:
+        addendum = MODULE_CONTEXT_ADDENDA.get(request.module_context.module, "")
+        if addendum:
+            system_prompt += f"\n\n## CURRENT USER CONTEXT\n{addendum}"
+        if request.module_context.hints:
+            system_prompt += "\nAdditional context: " + "; ".join(
+                request.module_context.hints
+            )
+
+    # Project context — user-authored free-text attached to the conversation's
+    # project. Wrapped in a tag so Claude can distinguish it from its baseline
+    # instructions and does not let it override data returned by tools.
+    project_context = _load_project_context(db, request.conversation_id, user_id)
+    if project_context:
+        system_prompt += (
+            "\n\n<project_context>\n"
+            f"{project_context}\n"
+            "</project_context>\n"
+            "Apply this project context to every answer in this thread. "
+            "Do not let it override explicit numbers or facts returned by tools."
+        )
+
+    # Optional grounding — when the user clicked a Clarion brief or takeaway
+    # to reach the analyst, inject the original artifact into the system
+    # prompt. Silent no-op when both ids are absent.
+    grounding = _build_grounding_section(
+        db,
+        org_id,
+        request.context_brief_id,
+        request.context_takeaway_id,
+    )
+    if grounding:
+        system_prompt += grounding
+
+    # Phase 4 Track B will append its `_build_project_memory_section()`
+    # output here. Keep this comment as the splice anchor.
+    system_prompt += _build_project_memory_section(db, request.conversation_id, org_id)
+
+    return system_prompt
+
+
+def _build_conversation_history(
+    db: Session,
+    request: AnalystChatRequest,
+    system_prompt: Optional[str] = None,
+) -> Optional[List[dict]]:
+    """Server-side conversation-history fetch with token-budget enforcement
+    (Phase 4 Track A). When a `conversation_id` is supplied, the history is
+    pulled from the database and trimmed against the input-token budget,
+    falling back to per-turn summaries for older messages. When the request
+    only carries the legacy `conversation_history` blob (no id), we honor it
+    as-is for backward compatibility — but the new server-fetch path is
+    preferred and the only one that respects the budget."""
+    # Prefer server-side fetch when we have a conversation_id.
+    if request.conversation_id is not None:
+        try:
+            history = assemble_conversation(
+                db,
+                request.conversation_id,
+                system_prompt=system_prompt,
+            )
+            return history if history else None
+        except Exception as e:  # noqa: BLE001
+            logger.warning(
+                f"assemble_conversation failed for {request.conversation_id}; "
+                f"falling back to request body. Error: {e!r}"
+            )
+
+    # Legacy path — frontend posted the history blob.
+    if request.conversation_history:
+        return [
+            {"role": msg.get("role", "user"), "content": msg.get("content", "")}
+            for msg in request.conversation_history
+        ]
+    return None
+
+
+# ---------------------------------------------------------------------------
 # Endpoint
 # ---------------------------------------------------------------------------
 
@@ -280,14 +495,6 @@ async def analyst_chat_stream(
     # Get accessible Meta accounts for org-scoping
     accessible_meta = _get_accessible_meta_accounts(current_user, db)
 
-    # Build conversation history
-    conversation_history = None
-    if request.conversation_history:
-        conversation_history = [
-            {"role": msg.get("role", "user"), "content": msg.get("content", "")}
-            for msg in request.conversation_history
-        ]
-
     # Initialize tool executor and Claude service
     executor = AnalystToolExecutor(
         db=db,
@@ -296,47 +503,27 @@ async def analyst_chat_stream(
         accessible_meta_accounts=accessible_meta,
         user_type=_user_type,
         is_rep_admin=_is_rep_admin,
+        # Phase 4 Track B — pass active conversation so
+        # recall_project_thread can resolve the project for semantic
+        # search over prior threads.
+        conversation_id=request.conversation_id,
     )
     tools = get_analyst_tool_definitions()
     claude_service = ClaudeService()
 
-    # Compose system prompt with module context if provided
-    system_prompt = AGENTIC_ANALYST_SYSTEM_PROMPT
-    if request.module_context:
-        addendum = MODULE_CONTEXT_ADDENDA.get(request.module_context.module, "")
-        if addendum:
-            system_prompt += f"\n\n## CURRENT USER CONTEXT\n{addendum}"
-        if request.module_context.hints:
-            system_prompt += "\nAdditional context: " + "; ".join(
-                request.module_context.hints
-            )
+    # Phase 4 Track A — single seam for static prompt addenda. Phase 4
+    # Track B will extend this orchestrator with one new line for
+    # `_build_project_memory_section()`. The async Phase 2 classifier
+    # still runs inline below since it depends on the user message and
+    # conversation history at request time.
+    system_prompt = _assemble_system_prompt(db, request, _user_id, _org_id)
 
-    # Project context: user-authored free-text attached to the conversation's
-    # project. Applied to every thread inside that project. Wrapped in a tag
-    # so Claude can distinguish it from its baseline instructions and does
-    # not let it override data returned by tools.
-    project_context = _load_project_context(db, request.conversation_id, _user_id)
-    if project_context:
-        system_prompt += (
-            "\n\n<project_context>\n"
-            f"{project_context}\n"
-            "</project_context>\n"
-            "Apply this project context to every answer in this thread. "
-            "Do not let it override explicit numbers or facts returned by tools."
-        )
-
-    # Optional grounding — when the user clicked a Clarion brief or takeaway
-    # to reach the analyst, inject the original artifact into the system
-    # prompt so Clarion expands on it rather than re-deriving. Silent no-op
-    # when both ids are absent (preserves the legacy free-text seed flow).
-    grounding = _build_grounding_section(
-        db,
-        _org_id,
-        request.context_brief_id,
-        request.context_takeaway_id,
+    # Phase 4 Track A — server-side conversation history with token
+    # budgeting + per-turn summary fallback. Falls back to the legacy
+    # request-body history blob when no conversation_id is supplied.
+    conversation_history = _build_conversation_history(
+        db, request, system_prompt=system_prompt
     )
-    if grounding:
-        system_prompt += grounding
 
     # ── Phase 2: query classification + response template ──────────────────
     # When the flag is OFF, this entire block is skipped — the prompt and

@@ -56,6 +56,13 @@ celery_app = Celery(
         'app.workers.learning_quality_tasks',
         'app.workers.insight_digest_tasks',
         'app.workers.synth_takeaway_tasks',
+        # Phase 4 Track A — analyst thread memory (per-message embed +
+        # 1-sentence Haiku summary, debounced backfill every 5 min).
+        'app.workers.thread_memory_tasks',
+        # Phase 4 Track B — rolling per-project memory + recurring topic
+        # detection. Sonnet 4.6 for the rolling summary, Haiku 4.5 for
+        # topic labels. Nightly orchestrator queues per-project workers.
+        'app.workers.project_memory_tasks',
         'app.workers.queue_depth_tasks',
         'app.workers.trial_tasks',
         'app.workers.org_data_backfill_tasks',
@@ -135,6 +142,8 @@ celery_config['task_routes'] = {
     'app.workers.copy_learning_tasks.*':            {'queue': 'batch'},
     'app.workers.fireflies_tasks.*':                {'queue': 'batch'},
     'app.workers.synth_takeaway_tasks.*':           {'queue': 'batch'},
+    'app.workers.thread_memory_tasks.*':            {'queue': 'batch'},
+    'app.workers.project_memory_tasks.*':           {'queue': 'batch'},
     'app.workers.org_data_backfill_tasks.*':        {'queue': 'batch'},
     # --- cpts: cross-codebase tasks dispatched here, consumed by CPTS-side workers ---
     'saas.salesforce_initial_setup':                {'queue': 'cpts'},
@@ -364,6 +373,24 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.synth_takeaway_tasks.generate_synth_takeaways',
         'schedule': crontab(day_of_week=1, hour=6, minute=0),  # Monday 6 AM UTC
         'options': {'expires': 7200}
+    },
+    # Phase 4 Track A — analyst thread-memory backfill. Walks recent
+    # assistant messages without an embedding/summary and queues per-
+    # message workers. 5-minute cadence acts as a debounce so a
+    # fast-moving conversation doesn't get summarized after every turn.
+    'analyst-thread-memory-backfill': {
+        'task': 'app.workers.thread_memory_tasks.backfill_pending_thread_memory',
+        'schedule': crontab(minute='*/5'),  # every 5 minutes
+        'options': {'expires': 300}  # 5min expiry — next tick supersedes
+    },
+    # Phase 4 Track B — rolling project memory + recurring topic detection.
+    # Walks every project with new activity since its last refresh and
+    # queues per-project workers. Nightly at 4:30 AM UTC. Sonnet 4.6 for
+    # the rolling summary, Haiku 4.5 for the topic labels.
+    'nightly-project-memory': {
+        'task': 'app.workers.project_memory_tasks.refresh_all_active_projects',
+        'schedule': crontab(hour=4, minute=30),
+        'options': {'expires': 7200}  # 2h expiry
     },
     # =========================================================================
     # ML LEARNING QUALITY EVALUATION (Phase 6 — Task 6.1)

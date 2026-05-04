@@ -37,6 +37,7 @@ export interface AnalystMessage {
 interface MessageBubbleProps {
   message: AnalystMessage
   projectId: number | null
+  projectName?: string | null
   conversationId?: number | null
   /**
    * Persistent (DB) message id. Applied as `data-message-id` to the outer
@@ -60,6 +61,9 @@ interface MessageBubbleProps {
   ) => void
   /** Disable time-window chip while another stream is in flight. */
   timeWindowDisabled?: boolean
+  /** Phase 4 Track C — forwarded to PinButton via BlockDispatcher.
+   *  AnalystV3 wires it to open the right rail. */
+  onViewPinned?: () => void
 }
 
 function formatTime(ts?: string): string {
@@ -84,6 +88,7 @@ function partsToPlainText(parts: MessagePart[]): string {
 export function MessageBubble({
   message,
   projectId,
+  projectName,
   conversationId,
   messageId,
   onRegenerate,
@@ -91,6 +96,7 @@ export function MessageBubble({
   onChipClick,
   onChangeTimeWindow,
   timeWindowDisabled,
+  onViewPinned,
 }: MessageBubbleProps) {
   const isUser = message.role === 'user'
   const isAssistant = message.role === 'assistant'
@@ -149,8 +155,10 @@ export function MessageBubble({
                 key={block.block_id || idx}
                 block={block}
                 projectId={projectId}
+                projectName={projectName}
                 sourceMessageId={typeof message.id === 'number' ? message.id : undefined}
                 sourceConversationId={conversationId ?? undefined}
+                onViewPinned={onViewPinned}
               />
             )
           })}

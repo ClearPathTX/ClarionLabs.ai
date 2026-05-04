@@ -61,13 +61,17 @@ function pickSeriesColor(seriesName: string, fallback: string): string {
 export function ChartBlockView({
   block,
   projectId,
+  projectName,
   sourceMessageId,
   sourceConversationId,
+  onViewPinned,
 }: {
   block: ChartBlock
   projectId: number | null
+  projectName?: string | null
   sourceMessageId?: number
   sourceConversationId?: number
+  onViewPinned?: () => void
 }) {
   const merged = mergeSeriesByX(block)
   const seriesNames = block.series.map((s) => s.name)
@@ -209,8 +213,10 @@ export function ChartBlockView({
           <PinButton
             block={block}
             projectId={projectId}
+            projectName={projectName}
             sourceMessageId={sourceMessageId}
             sourceConversationId={sourceConversationId}
+            onViewPinned={onViewPinned}
           />
         }
       />

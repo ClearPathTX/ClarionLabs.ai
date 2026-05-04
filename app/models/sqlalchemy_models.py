@@ -707,6 +707,14 @@ class Project(Base):
 
     conversations = relationship("Conversation", back_populates="project")
     pinned_artifacts = relationship("PinnedArtifact", back_populates="project", cascade="all, delete-orphan")
+    # Phase 4 Track B — rolling project memory + recurring topics. One-to-one,
+    # CASCADE-deleted with the project. Worker writes; chat reads.
+    memory = relationship(
+        "ProjectMemory",
+        back_populates="project",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
 
     __table_args__ = (
         Index('ix_project_org_user_archived', 'organization_id', 'user_id', 'is_archived'),
@@ -767,6 +775,63 @@ class PinnedArtifact(Base):
     )
 
 
+class ProjectMemory(Base):
+    """Phase 4 Track B — rolling per-project memory.
+
+    One row per project (UNIQUE(project_id)). The
+    ``refresh_project_memory`` worker (``app.workers.project_memory_tasks``)
+    runs nightly per project that has new activity since
+    ``last_summarized_at`` and updates:
+
+      - ``rolling_summary``      Sonnet 4.6 paragraph distilling the
+                                 project's recent activity.
+      - ``recurring_topics``     JSONB list — one entry per cluster
+                                 surfaced by ``find_semantic_clusters``
+                                 over ``messages.embedding`` for this
+                                 project's threads. Each entry carries
+                                 ``{topic, last_seen, mention_count,
+                                 thread_ids, days_active}``.
+      - ``last_summarized_at`` / ``last_summarized_message_id``
+                                 watermark used by the worker for
+                                 idempotency (skip when no new activity).
+
+    Read by:
+      - ``analyst_api._build_project_memory_section`` (system-prompt
+        addendum — top of every chat turn in a project's threads).
+      - Track C's ``/projects/{id}/knowledge-panel`` endpoint (frontend
+        right rail).
+    """
+    __tablename__ = "project_memory"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    project_id = Column(
+        Integer,
+        ForeignKey('projects.id', ondelete='CASCADE'),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    organization_id = Column(String(36), nullable=False)
+    rolling_summary = Column(Text, nullable=True)
+    # JSONB array of {topic, last_seen, mention_count, thread_ids, days_active}.
+    # Default at the column level so SQLite tests get an empty list back too.
+    recurring_topics = Column(JSONB, nullable=True, default=list)
+    last_summarized_at = Column(DateTime(timezone=True), nullable=True)
+    last_summarized_message_id = Column(
+        Integer,
+        ForeignKey('messages.id', ondelete='SET NULL'),
+        nullable=True,
+    )
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+    project = relationship("Project", back_populates="memory")
+
+
 class Message(Base):
     """Stores individual messages within conversations"""
     __tablename__ = "messages"
@@ -788,6 +853,17 @@ class Message(Base):
     # `messages_search_vector_trigger`. Indexed via GIN; backed by
     # alembic 157_add_message_search_index.
     search_vector = Column(TSVECTOR, nullable=True)
+    # Phase 4 Track A — thread-memory substrate. One embedding per Q-A
+    # pair (user message + assistant summary, concatenated) so semantic
+    # recall across project threads works without per-message vectors.
+    # `summary` is the Haiku-generated ~1-sentence distillation of the
+    # assistant turn, used as fallback content when conversation_budget
+    # replaces older messages with their summary. All three are nullable;
+    # the thread_memory_tasks worker backfills async on a debounced
+    # schedule (5min after the last message in a thread).
+    embedding = Column(Vector(1536), nullable=True)
+    summary = Column(Text, nullable=True)
+    summary_generated_at = Column(DateTime(timezone=True), nullable=True)
     error = Column(Boolean, default=False)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
 
