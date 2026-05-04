@@ -42,6 +42,24 @@ def _compile_tsvector_sqlite(type_, compiler, **kw):
     # for unit tests; the column is nullable and unused outside FTS code paths.
     return "TEXT"
 
+
+# Phase 4 Track A — pgvector compatibility shim for SQLite tests. The
+# Message.embedding column is `Vector(1536)` in production, but SQLite
+# can't store the pgvector type. Treat it as TEXT — column is nullable
+# and the conversation_budget assembler doesn't read embeddings, so
+# unit tests can persist Message rows without the embedding column
+# breaking schema creation.
+try:
+    from pgvector.sqlalchemy import Vector as _PgVector
+
+    @compiles(_PgVector, "sqlite")
+    def _compile_pgvector_sqlite(type_, compiler, **kw):
+        return "TEXT"
+except ImportError:
+    # pgvector not installed — `sqlalchemy_models.py` already substitutes
+    # a `_TextVector` fallback in that case, so no shim needed here.
+    pass
+
 import json as _json
 # Monkey-patch ARRAY bind/result processors so Python lists survive SQLite.
 _orig_array_bind = ARRAY.bind_processor
@@ -94,6 +112,11 @@ from app.models.sqlalchemy_models import (
     Conversation, Message, Notification, CampaignAlert,
     UserEmailPreference, MessageTemplate, LLMTokenUsage,
     AdGroupPerformance, FacilityService,
+    # Project / PinnedArtifact — needed because Conversation.project_id
+    # FKs to projects, and PinnedArtifact FKs to projects + messages.
+    # Even nullable FKs require the target table to exist under SQLite
+    # foreign-key enforcement.
+    Project, PinnedArtifact,
     # Audit log (used by create endpoints via log_audit)
     AuditLog,
     # CRM models
@@ -125,8 +148,13 @@ _TEST_TABLES = [
     AdGroupPerformance.__table__,
     CampaignAlert.__table__,
     UserEmailPreference.__table__,
+    # Projects must come before Conversation since Conversation.project_id
+    # references it. PinnedArtifact comes after Message because it
+    # references both projects and messages.
+    Project.__table__,
     Conversation.__table__,
     Message.__table__,
+    PinnedArtifact.__table__,
     Notification.__table__,
     MessageTemplate.__table__,
     LLMTokenUsage.__table__,

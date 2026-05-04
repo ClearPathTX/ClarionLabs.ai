@@ -788,6 +788,17 @@ class Message(Base):
     # `messages_search_vector_trigger`. Indexed via GIN; backed by
     # alembic 157_add_message_search_index.
     search_vector = Column(TSVECTOR, nullable=True)
+    # Phase 4 Track A — thread-memory substrate. One embedding per Q-A
+    # pair (user message + assistant summary, concatenated) so semantic
+    # recall across project threads works without per-message vectors.
+    # `summary` is the Haiku-generated ~1-sentence distillation of the
+    # assistant turn, used as fallback content when conversation_budget
+    # replaces older messages with their summary. All three are nullable;
+    # the thread_memory_tasks worker backfills async on a debounced
+    # schedule (5min after the last message in a thread).
+    embedding = Column(Vector(1536), nullable=True)
+    summary = Column(Text, nullable=True)
+    summary_generated_at = Column(DateTime(timezone=True), nullable=True)
     error = Column(Boolean, default=False)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
 
