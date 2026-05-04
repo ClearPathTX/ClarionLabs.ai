@@ -26,17 +26,21 @@ interface TestState {
   body: string | null
 }
 
-// Reactor list sorting + filtering. Default `health` matches the prior backend
-// ordering (active first, then alphabetical) so existing users see the same
-// list when the controls aren't touched.
+// Reactor list sorting + filtering.
+//
+// "Newest first" means newest first_seen_at — when our daily CTM sync first
+// observed the reactor. CTM's API does not expose a real created_at on
+// FormReactor objects (verified against both list and detail endpoints), so
+// first_seen_at is the closest proxy we have. For reactors that existed
+// before our sync started, all collapse to the day of our first sync run.
 type ReactorSortKey =
-  | 'health'        // active first → with-URL → alphabetical
-  | 'name'          // A → Z
-  | 'created_desc'  // newest first
-  | 'created_asc'   // oldest first
-  | 'synced_desc'   // most recently synced from CTM
-  | 'most_linked'   // most linked Meta forms first
-  | 'least_linked'  // fewest linked first (find unused reactors)
+  | 'first_seen_desc' // newest first (default)
+  | 'first_seen_asc'  // oldest first
+  | 'health'          // active+URL → active no URL → inactive, alpha within
+  | 'name'            // A → Z
+  | 'synced_desc'     // most recently re-synced from CTM
+  | 'most_linked'     // most linked Meta forms first
+  | 'least_linked'    // fewest linked first (find unused reactors)
 
 type ReactorFilterKey =
   | 'all'
@@ -47,14 +51,16 @@ type ReactorFilterKey =
   | 'unused'        // linked_forms_count === 0
 
 const REACTOR_SORT_OPTIONS: { id: ReactorSortKey; label: string }[] = [
-  { id: 'health', label: 'Health (default)' },
+  { id: 'first_seen_desc', label: 'Newest first' },
+  { id: 'first_seen_asc', label: 'Oldest first' },
+  { id: 'health', label: 'Health' },
   { id: 'name', label: 'Name (A → Z)' },
-  { id: 'created_desc', label: 'Newest first' },
-  { id: 'created_asc', label: 'Oldest first' },
   { id: 'synced_desc', label: 'Recently synced' },
   { id: 'most_linked', label: 'Most linked forms' },
   { id: 'least_linked', label: 'Fewest linked forms' },
 ]
+
+const DATE_SORTS: ReactorSortKey[] = ['first_seen_desc', 'first_seen_asc']
 
 const REACTOR_FILTER_OPTIONS: { id: ReactorFilterKey; label: string }[] = [
   { id: 'all', label: 'All' },
@@ -281,7 +287,7 @@ export const MetaFormsSettings = ({
   const [editingCustomUrlFor, setEditingCustomUrlFor] = useState<string | null>(null)
   const [customUrlDraft, setCustomUrlDraft] = useState('')
   const [search, setSearch] = useState('')
-  const [reactorSort, setReactorSort] = useState<ReactorSortKey>('health')
+  const [reactorSort, setReactorSort] = useState<ReactorSortKey>('first_seen_desc')
   const [reactorFilter, setReactorFilter] = useState<ReactorFilterKey>('all')
 
   const flash = (kind: 'success' | 'error', text: string) => {
@@ -649,11 +655,19 @@ export const MetaFormsSettings = ({
       case 'name':
         sorted.sort(cmpName)
         break
-      case 'created_desc':
-        sorted.sort((a, b) => ts(b.created_at) - ts(a.created_at) || cmpName(a, b))
+      case 'first_seen_desc':
+        sorted.sort(
+          (a, b) =>
+            ts(b.first_seen_at || b.created_at) - ts(a.first_seen_at || a.created_at) ||
+            cmpName(a, b),
+        )
         break
-      case 'created_asc':
-        sorted.sort((a, b) => ts(a.created_at) - ts(b.created_at) || cmpName(a, b))
+      case 'first_seen_asc':
+        sorted.sort(
+          (a, b) =>
+            ts(a.first_seen_at || a.created_at) - ts(b.first_seen_at || b.created_at) ||
+            cmpName(a, b),
+        )
         break
       case 'synced_desc':
         sorted.sort((a, b) => ts(b.last_synced_at) - ts(a.last_synced_at) || cmpName(a, b))
@@ -667,6 +681,35 @@ export const MetaFormsSettings = ({
     }
     return sorted
   }, [reactors, formsByReactor, search, reactorFilter, reactorSort])
+
+  // When sorting by first_seen, bucket reactors by the day we first observed
+  // them in CTM. Other sort modes render flat (no grouping) so we don't
+  // imply a date-based ordering when the user picked, say, alphabetical.
+  const reactorGroups = useMemo(() => {
+    if (!DATE_SORTS.includes(reactorSort)) {
+      return [{ key: '__flat__', label: '', items: visibleReactors }]
+    }
+    const fmt = (iso: string | null): string => {
+      const d = iso ? new Date(iso) : null
+      if (!d || isNaN(d.getTime())) return 'Unknown'
+      return d.toLocaleDateString(undefined, {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+      })
+    }
+    const groups: { key: string; label: string; items: typeof visibleReactors }[] = []
+    let current: { key: string; label: string; items: typeof visibleReactors } | null = null
+    for (const r of visibleReactors) {
+      const key = fmt(r.first_seen_at || r.created_at)
+      if (!current || current.key !== key) {
+        current = { key, label: key, items: [] }
+        groups.push(current)
+      }
+      current.items.push(r)
+    }
+    return groups
+  }, [visibleReactors, reactorSort])
 
   // Per-reactor linked-form filter: when search is active, show only the
   // matching linked forms inside each reactor card. When the reactor itself
@@ -1075,6 +1118,21 @@ export const MetaFormsSettings = ({
         </div>
       )}
 
+      {/* Honest caveat: CTM's API doesn't return creation timestamps for
+          FormReactors, so "first seen" is when our daily sync first observed
+          the reactor. Reactors that already existed when our sync started
+          will all share the same first-seen date — they cluster in one group. */}
+      {!reactorsLoading && !loading && reactors.length > 0 && DATE_SORTS.includes(reactorSort) && (
+        <div className="mb-3 text-[11px] text-(--ink-mute) flex items-start gap-1.5">
+          <AlertCircle className="w-3 h-3 mt-0.5 shrink-0 opacity-60" />
+          <span>
+            Sorted by when our daily sync first observed each reactor. CTM's API
+            doesn't expose actual creation dates for FormReactors, so reactors
+            that pre-date our sync are grouped on a single date.
+          </span>
+        </div>
+      )}
+
       {/* Reactors list */}
       {reactorsLoading || loading ? (
         <div className="py-12 text-center text-(--ink-mute)">
@@ -1106,8 +1164,21 @@ export const MetaFormsSettings = ({
           </button>
         </div>
       ) : (
-        <div className="space-y-3">
-          {visibleReactors.map((r) => {
+        <div className="space-y-6">
+          {reactorGroups.map((group) => (
+            <div key={group.key}>
+              {group.label && (
+                <div className="px-1 mb-2 flex items-baseline gap-2">
+                  <span className="text-xs uppercase tracking-wide text-(--ink-mute)">
+                    First seen {group.label}
+                  </span>
+                  <span className="text-[11px] text-(--ink-mute) opacity-70">
+                    · {group.items.length} reactor{group.items.length === 1 ? '' : 's'}
+                  </span>
+                </div>
+              )}
+              <div className="space-y-3">
+                {group.items.map((r) => {
             const isEditing = editingReactorId === r.id
             const isReactorSaving = savingReactorId === r.id
             const linkedForms = linkedFormsForReactor(r)
@@ -1149,9 +1220,13 @@ export const MetaFormsSettings = ({
                       <div className="mt-1 ml-10 text-[11px] text-(--ink-mute) flex flex-wrap items-center gap-x-2 gap-y-0.5">
                         <span className="font-mono truncate">{r.ctm_reactor_id}</span>
                         {r.tracking_source && <span>· {r.tracking_source}</span>}
-                        {r.created_at && (
-                          <span title={new Date(r.created_at).toLocaleString()}>
-                            · Added {formatTimestamp(r.created_at)}
+                        {(r.first_seen_at || r.created_at) && (
+                          <span
+                            title={`First seen by our sync at ${new Date(
+                              r.first_seen_at || r.created_at || '',
+                            ).toLocaleString()}. CTM does not expose its own creation timestamp.`}
+                          >
+                            · First seen {formatTimestamp(r.first_seen_at || r.created_at)}
                           </span>
                         )}
                         {r.last_synced_at && (
@@ -1243,7 +1318,10 @@ export const MetaFormsSettings = ({
                 </div>
               </div>
             )
-          })}
+                })}
+              </div>
+            </div>
+          ))}
         </div>
       )}
 
