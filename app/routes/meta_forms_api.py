@@ -82,6 +82,9 @@ class MetaFormOut(BaseModel):
     forwarding_enabled: bool
     first_seen_at: Optional[datetime] = None
     last_seen_at: Optional[datetime] = None
+    # Meta's actual creation timestamp from Graph API (created_time on the
+    # leadgen form). Drives the date sort + grouping in the UI form picker.
+    meta_created_time: Optional[datetime] = None
     last_forwarded_at: Optional[datetime] = None
     last_forward_error: Optional[str] = None
     last_forward_status_code: Optional[int] = None
@@ -162,6 +165,7 @@ def _serialize_form(form: MetaLeadForm, page_name: Optional[str]) -> MetaFormOut
         forwarding_enabled=bool(form.forwarding_enabled),
         first_seen_at=form.first_seen_at,
         last_seen_at=form.last_seen_at,
+        meta_created_time=form.meta_created_time,
         last_forwarded_at=form.last_forwarded_at,
         last_forward_error=form.last_forward_error,
         last_forward_status_code=form.last_forward_status_code,

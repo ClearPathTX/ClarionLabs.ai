@@ -26,21 +26,17 @@ interface TestState {
   body: string | null
 }
 
-// Reactor list sorting + filtering.
-//
-// "Newest first" means newest first_seen_at — when our daily CTM sync first
-// observed the reactor. CTM's API does not expose a real created_at on
-// FormReactor objects (verified against both list and detail endpoints), so
-// first_seen_at is the closest proxy we have. For reactors that existed
-// before our sync started, all collapse to the day of our first sync run.
+// Reactor list sorting + filtering. CTM's FormReactor API does not return a
+// creation timestamp (verified against both list and detail endpoints), so we
+// don't offer a "newest first" sort here — there's no truthful field to drive
+// it. Sort is health-first by default; date-driven grouping lives on the Meta
+// forms list instead, where Meta's Graph API exposes a real created_time.
 type ReactorSortKey =
-  | 'first_seen_desc' // newest first (default)
-  | 'first_seen_asc'  // oldest first
-  | 'health'          // active+URL → active no URL → inactive, alpha within
-  | 'name'            // A → Z
-  | 'synced_desc'     // most recently re-synced from CTM
-  | 'most_linked'     // most linked Meta forms first
-  | 'least_linked'    // fewest linked first (find unused reactors)
+  | 'health'         // active+URL → active no URL → inactive, alpha within (default)
+  | 'name'           // A → Z
+  | 'synced_desc'    // most recently re-synced from CTM
+  | 'most_linked'    // most linked Meta forms first
+  | 'least_linked'   // fewest linked first (find unused reactors)
 
 type ReactorFilterKey =
   | 'all'
@@ -51,16 +47,12 @@ type ReactorFilterKey =
   | 'unused'        // linked_forms_count === 0
 
 const REACTOR_SORT_OPTIONS: { id: ReactorSortKey; label: string }[] = [
-  { id: 'first_seen_desc', label: 'Newest first' },
-  { id: 'first_seen_asc', label: 'Oldest first' },
-  { id: 'health', label: 'Health' },
+  { id: 'health', label: 'Health (default)' },
   { id: 'name', label: 'Name (A → Z)' },
   { id: 'synced_desc', label: 'Recently synced' },
   { id: 'most_linked', label: 'Most linked forms' },
   { id: 'least_linked', label: 'Fewest linked forms' },
 ]
-
-const DATE_SORTS: ReactorSortKey[] = ['first_seen_desc', 'first_seen_asc']
 
 const REACTOR_FILTER_OPTIONS: { id: ReactorFilterKey; label: string }[] = [
   { id: 'all', label: 'All' },
@@ -78,6 +70,49 @@ const formatTimestamp = (value: string | null | undefined): string => {
   } catch {
     return value
   }
+}
+
+const formatDay = (value: string | null | undefined): string => {
+  if (!value) return 'Unknown date'
+  const d = new Date(value)
+  if (isNaN(d.getTime())) return 'Unknown date'
+  return d.toLocaleDateString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  })
+}
+
+/**
+ * Sort Meta forms by Meta's own created_time (newest first) and group by day.
+ * Forms missing meta_created_time bucket into "Unknown date" at the end.
+ *
+ * Used by every form list in this page — the AddFormsModal picker, the
+ * unassigned-forms section, the linked-forms-in-reactor list, and the
+ * custom-URL overrides list. The grouping makes it obvious when the user
+ * is looking at a recently-added form vs a legacy one.
+ */
+function sortAndGroupFormsByCreated(
+  forms: MetaForm[],
+): { label: string; items: MetaForm[] }[] {
+  const ts = (s: string | null) => (s ? new Date(s).getTime() : 0)
+  const sorted = [...forms].sort((a, b) => {
+    const diff = ts(b.meta_created_time) - ts(a.meta_created_time)
+    if (diff !== 0) return diff
+    // Stable secondary: name ascending so within-day order is predictable
+    return (a.form_name || a.form_id).localeCompare(b.form_name || b.form_id)
+  })
+  const groups: { label: string; items: MetaForm[] }[] = []
+  let current: { label: string; items: MetaForm[] } | null = null
+  for (const f of sorted) {
+    const label = formatDay(f.meta_created_time)
+    if (!current || current.label !== label) {
+      current = { label, items: [] }
+      groups.push(current)
+    }
+    current.items.push(f)
+  }
+  return groups
 }
 
 // ============================================================================
@@ -110,19 +145,26 @@ const AddFormsModal = ({
     return m
   }, [allReactors])
 
-  const candidates = useMemo(() => {
+  const candidateGroups = useMemo(() => {
     // Show every form NOT already linked to this reactor.
     // Includes forms currently linked elsewhere — selecting them re-assigns.
-    const pool = allForms.filter((f) => f.ctm_form_reactor_id !== reactor.id)
-    if (!query.trim()) return pool
+    let pool = allForms.filter((f) => f.ctm_form_reactor_id !== reactor.id)
     const q = query.trim().toLowerCase()
-    return pool.filter(
-      (f) =>
-        (f.form_name || '').toLowerCase().includes(q) ||
-        (f.page_name || '').toLowerCase().includes(q) ||
-        f.form_id.toLowerCase().includes(q),
-    )
+    if (q) {
+      pool = pool.filter(
+        (f) =>
+          (f.form_name || '').toLowerCase().includes(q) ||
+          (f.page_name || '').toLowerCase().includes(q) ||
+          f.form_id.toLowerCase().includes(q),
+      )
+    }
+    return sortAndGroupFormsByCreated(pool)
   }, [allForms, reactor.id, query])
+
+  const candidateCount = useMemo(
+    () => candidateGroups.reduce((acc, g) => acc + g.items.length, 0),
+    [candidateGroups],
+  )
 
   const toggle = (formId: string) => {
     setSelected((prev) => {
@@ -176,22 +218,33 @@ const AddFormsModal = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-2">
-          {candidates.length === 0 ? (
+          {candidateCount === 0 ? (
             <p className="text-sm text-(--ink-mute) text-center py-8">
               {query ? 'No forms match your search.' : 'All forms are already linked to this reactor.'}
             </p>
           ) : (
-            <ul className="space-y-1">
-              {candidates.map((form) => {
-                const isChecked = selected.has(form.form_id)
-                const currentReactor = form.ctm_form_reactor_id
-                  ? reactorNameById.get(form.ctm_form_reactor_id)
-                  : null
-                const hasCustomUrl =
-                  !form.ctm_form_reactor_id && !!form.ctm_receiver_url
+            <div className="space-y-3">
+              {candidateGroups.map((group) => (
+                <div key={group.label}>
+                  <div className="px-2 mb-1 flex items-baseline gap-2">
+                    <span className="text-[11px] uppercase tracking-wide text-(--ink-mute)">
+                      Created {group.label}
+                    </span>
+                    <span className="text-[10px] text-(--ink-mute) opacity-70">
+                      · {group.items.length} form{group.items.length === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                  <ul className="space-y-1">
+                    {group.items.map((form) => {
+                      const isChecked = selected.has(form.form_id)
+                      const currentReactor = form.ctm_form_reactor_id
+                        ? reactorNameById.get(form.ctm_form_reactor_id)
+                        : null
+                      const hasCustomUrl =
+                        !form.ctm_form_reactor_id && !!form.ctm_receiver_url
 
-                return (
-                  <li key={form.id}>
+                      return (
+                        <li key={form.id}>
                     <button
                       onClick={() => toggle(form.form_id)}
                       className={`w-full flex items-start gap-3 px-3 py-2 rounded-xl text-left transition-all ${
@@ -229,15 +282,18 @@ const AddFormsModal = ({
                     </button>
                   </li>
                 )
-              })}
-            </ul>
+                    })}
+                  </ul>
+                </div>
+              ))}
+            </div>
           )}
         </div>
 
         <div className="p-4 border-t border-(--hairline) flex items-center justify-between">
           <span className="text-xs text-(--ink-mute)">
             {selected.size} selected
-            {selected.size > 0 && ` of ${candidates.length} visible`}
+            {selected.size > 0 && ` of ${candidateCount} visible`}
           </span>
           <div className="flex items-center gap-2">
             <Button onClick={onClose} variant="secondary" size="sm" disabled={saving}>
@@ -287,7 +343,7 @@ export const MetaFormsSettings = ({
   const [editingCustomUrlFor, setEditingCustomUrlFor] = useState<string | null>(null)
   const [customUrlDraft, setCustomUrlDraft] = useState('')
   const [search, setSearch] = useState('')
-  const [reactorSort, setReactorSort] = useState<ReactorSortKey>('first_seen_desc')
+  const [reactorSort, setReactorSort] = useState<ReactorSortKey>('health')
   const [reactorFilter, setReactorFilter] = useState<ReactorFilterKey>('all')
 
   const flash = (kind: 'success' | 'error', text: string) => {
@@ -655,20 +711,6 @@ export const MetaFormsSettings = ({
       case 'name':
         sorted.sort(cmpName)
         break
-      case 'first_seen_desc':
-        sorted.sort(
-          (a, b) =>
-            ts(b.first_seen_at || b.created_at) - ts(a.first_seen_at || a.created_at) ||
-            cmpName(a, b),
-        )
-        break
-      case 'first_seen_asc':
-        sorted.sort(
-          (a, b) =>
-            ts(a.first_seen_at || a.created_at) - ts(b.first_seen_at || b.created_at) ||
-            cmpName(a, b),
-        )
-        break
       case 'synced_desc':
         sorted.sort((a, b) => ts(b.last_synced_at) - ts(a.last_synced_at) || cmpName(a, b))
         break
@@ -682,34 +724,6 @@ export const MetaFormsSettings = ({
     return sorted
   }, [reactors, formsByReactor, search, reactorFilter, reactorSort])
 
-  // When sorting by first_seen, bucket reactors by the day we first observed
-  // them in CTM. Other sort modes render flat (no grouping) so we don't
-  // imply a date-based ordering when the user picked, say, alphabetical.
-  const reactorGroups = useMemo(() => {
-    if (!DATE_SORTS.includes(reactorSort)) {
-      return [{ key: '__flat__', label: '', items: visibleReactors }]
-    }
-    const fmt = (iso: string | null): string => {
-      const d = iso ? new Date(iso) : null
-      if (!d || isNaN(d.getTime())) return 'Unknown'
-      return d.toLocaleDateString(undefined, {
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric',
-      })
-    }
-    const groups: { key: string; label: string; items: typeof visibleReactors }[] = []
-    let current: { key: string; label: string; items: typeof visibleReactors } | null = null
-    for (const r of visibleReactors) {
-      const key = fmt(r.first_seen_at || r.created_at)
-      if (!current || current.key !== key) {
-        current = { key, label: key, items: [] }
-        groups.push(current)
-      }
-      current.items.push(r)
-    }
-    return groups
-  }, [visibleReactors, reactorSort])
 
   // Per-reactor linked-form filter: when search is active, show only the
   // matching linked forms inside each reactor card. When the reactor itself
@@ -792,8 +806,13 @@ export const MetaFormsSettings = ({
                 {form.form_id}
                 <Copy className="w-3 h-3" />
               </button>
+              {form.meta_created_time && (
+                <span title={`Form created in Meta on ${new Date(form.meta_created_time).toLocaleString()}`}>
+                  Created {formatDay(form.meta_created_time)}
+                </span>
+              )}
               {form.last_forwarded_at && (
-                <span>Last: {formatTimestamp(form.last_forwarded_at)}</span>
+                <span>Last forward: {formatTimestamp(form.last_forwarded_at)}</span>
               )}
             </div>
           </div>
@@ -1073,10 +1092,20 @@ export const MetaFormsSettings = ({
           </button>
 
           {(unassignedOpen || searchActive) && (
-            <div className="border-t border-(--warn-line) p-3 space-y-2">
-              {filteredUnassigned.map((f) =>
-                renderFormRow(f, { showReactorPicker: true }),
-              )}
+            <div className="border-t border-(--warn-line) p-3 space-y-3">
+              {sortAndGroupFormsByCreated(filteredUnassigned).map((group) => (
+                <div key={group.label} className="space-y-2">
+                  <div className="px-1 flex items-baseline gap-2">
+                    <span className="text-[11px] uppercase tracking-wide text-(--warn)/80">
+                      Created {group.label}
+                    </span>
+                    <span className="text-[10px] text-(--warn)/60">
+                      · {group.items.length} form{group.items.length === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                  {group.items.map((f) => renderFormRow(f, { showReactorPicker: true }))}
+                </div>
+              ))}
             </div>
           )}
         </div>
@@ -1118,20 +1147,6 @@ export const MetaFormsSettings = ({
         </div>
       )}
 
-      {/* Honest caveat: CTM's API doesn't return creation timestamps for
-          FormReactors, so "first seen" is when our daily sync first observed
-          the reactor. Reactors that already existed when our sync started
-          will all share the same first-seen date — they cluster in one group. */}
-      {!reactorsLoading && !loading && reactors.length > 0 && DATE_SORTS.includes(reactorSort) && (
-        <div className="mb-3 text-[11px] text-(--ink-mute) flex items-start gap-1.5">
-          <AlertCircle className="w-3 h-3 mt-0.5 shrink-0 opacity-60" />
-          <span>
-            Sorted by when our daily sync first observed each reactor. CTM's API
-            doesn't expose actual creation dates for FormReactors, so reactors
-            that pre-date our sync are grouped on a single date.
-          </span>
-        </div>
-      )}
 
       {/* Reactors list */}
       {reactorsLoading || loading ? (
@@ -1164,21 +1179,8 @@ export const MetaFormsSettings = ({
           </button>
         </div>
       ) : (
-        <div className="space-y-6">
-          {reactorGroups.map((group) => (
-            <div key={group.key}>
-              {group.label && (
-                <div className="px-1 mb-2 flex items-baseline gap-2">
-                  <span className="text-xs uppercase tracking-wide text-(--ink-mute)">
-                    First seen {group.label}
-                  </span>
-                  <span className="text-[11px] text-(--ink-mute) opacity-70">
-                    · {group.items.length} reactor{group.items.length === 1 ? '' : 's'}
-                  </span>
-                </div>
-              )}
-              <div className="space-y-3">
-                {group.items.map((r) => {
+        <div className="space-y-3">
+          {visibleReactors.map((r) => {
             const isEditing = editingReactorId === r.id
             const isReactorSaving = savingReactorId === r.id
             const linkedForms = linkedFormsForReactor(r)
@@ -1217,21 +1219,12 @@ export const MetaFormsSettings = ({
                           </span>
                         )}
                       </div>
-                      <div className="mt-1 ml-10 text-[11px] text-(--ink-mute) flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                        <span className="font-mono truncate">{r.ctm_reactor_id}</span>
-                        {r.tracking_source && <span>· {r.tracking_source}</span>}
-                        {(r.first_seen_at || r.created_at) && (
-                          <span
-                            title={`First seen by our sync at ${new Date(
-                              r.first_seen_at || r.created_at || '',
-                            ).toLocaleString()}. CTM does not expose its own creation timestamp.`}
-                          >
-                            · First seen {formatTimestamp(r.first_seen_at || r.created_at)}
-                          </span>
-                        )}
-                        {r.last_synced_at && (
-                          <span title={new Date(r.last_synced_at).toLocaleString()}>
-                            · Synced {formatTimestamp(r.last_synced_at)}
+                      <div className="mt-1 ml-10 text-[11px] text-(--ink-mute) font-mono truncate">
+                        {r.ctm_reactor_id}
+                        {r.tracking_source && (
+                          <span className="text-(--ink-mute)">
+                            {' · '}
+                            {r.tracking_source}
                           </span>
                         )}
                       </div>
@@ -1295,12 +1288,22 @@ export const MetaFormsSettings = ({
                   </div>
                 </div>
 
-                {/* Linked forms list */}
+                {/* Linked forms list — grouped by Meta-side created_time */}
                 {linkedForms.length > 0 && (
-                  <div className="px-4 pb-3 space-y-2">
-                    {linkedForms.map((f) =>
-                      renderFormRow(f, { showUnlinkButton: true }),
-                    )}
+                  <div className="px-4 pb-3 space-y-3">
+                    {sortAndGroupFormsByCreated(linkedForms).map((group) => (
+                      <div key={group.label} className="space-y-2">
+                        <div className="px-1 flex items-baseline gap-2">
+                          <span className="text-[11px] uppercase tracking-wide text-(--ink-mute)">
+                            Created {group.label}
+                          </span>
+                          <span className="text-[10px] text-(--ink-mute) opacity-70">
+                            · {group.items.length} form{group.items.length === 1 ? '' : 's'}
+                          </span>
+                        </div>
+                        {group.items.map((f) => renderFormRow(f, { showUnlinkButton: true }))}
+                      </div>
+                    ))}
                   </div>
                 )}
 
@@ -1318,10 +1321,7 @@ export const MetaFormsSettings = ({
                 </div>
               </div>
             )
-                })}
-              </div>
-            </div>
-          ))}
+          })}
         </div>
       )}
 
@@ -1352,13 +1352,25 @@ export const MetaFormsSettings = ({
           </button>
 
           {(customOpen || searchActive) && (
-            <div className="border-t border-(--hairline) p-3 space-y-2">
-              {filteredCustomUrlForms.map((f) =>
-                renderFormRow(f, {
-                  showReactorPicker: true,
-                  showCustomUrlEditor: true,
-                }),
-              )}
+            <div className="border-t border-(--hairline) p-3 space-y-3">
+              {sortAndGroupFormsByCreated(filteredCustomUrlForms).map((group) => (
+                <div key={group.label} className="space-y-2">
+                  <div className="px-1 flex items-baseline gap-2">
+                    <span className="text-[11px] uppercase tracking-wide text-(--ink-mute)">
+                      Created {group.label}
+                    </span>
+                    <span className="text-[10px] text-(--ink-mute) opacity-70">
+                      · {group.items.length} form{group.items.length === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                  {group.items.map((f) =>
+                    renderFormRow(f, {
+                      showReactorPicker: true,
+                      showCustomUrlEditor: true,
+                    }),
+                  )}
+                </div>
+              ))}
             </div>
           )}
         </div>

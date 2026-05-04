@@ -26,6 +26,7 @@ export interface MetaForm {
   forwarding_enabled: boolean
   first_seen_at: string | null
   last_seen_at: string | null
+  meta_created_time: string | null  // From Meta Graph API; drives the date sort/group
   last_forwarded_at: string | null
   last_forward_error: string | null
   last_forward_status_code: number | null

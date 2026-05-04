@@ -5531,6 +5531,11 @@ class MetaLeadForm(Base):
     # Discovery bookkeeping
     first_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     last_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    # Meta's own creation timestamp from Graph API (`created_time` on the
+    # leadgen form). NOT a DB-row timestamp — sourced from Meta directly.
+    # Nullable for forms ingested before this column existed; the next
+    # discovery sync will populate it via the upsert path.
+    meta_created_time = Column(DateTime, nullable=True)
 
     # CTM forwarding config
     ctm_receiver_url = Column(Text, nullable=True)
