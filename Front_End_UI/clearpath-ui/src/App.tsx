@@ -111,6 +111,7 @@ import { HelpWidget } from './components/saas/HelpWidget'
 import { AnalystWidgetProvider } from './contexts/AnalystWidgetContext'
 import { AnalystWidgetGlobal } from './components/AnalystWidgetGlobal'
 const MLVersioning = lazyNamed(() => import('./pages/MLVersioning'), 'MLVersioning')
+const MetaCtmPage = lazyNamed(() => import('./pages/MetaCtmPage'), 'MetaCtmPage')
 import { authApi } from './services/authApi'
 
 const DIALER_MODE = import.meta.env.VITE_DIALER_MODE || 'ctm'
@@ -245,7 +246,7 @@ function App() {
         {/* CRM - accessible to reps (but still requires auth) */}
         <Route path="/crm" element={<ProtectedRoute><MediaGeneratorGuard><CRMHome /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/opportunities" element={<ProtectedRoute><MediaGeneratorGuard><Opportunities /></MediaGeneratorGuard></ProtectedRoute>} />
-        <Route path="/crm/opportunities/:leadId" element={<ProtectedRoute><MediaGeneratorGuard><OpportunityDetail /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/opportunities/:id" element={<ProtectedRoute><MediaGeneratorGuard><OpportunityDetail /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/my-opportunities" element={<ProtectedRoute><MediaGeneratorGuard><MyLeads /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/contacts" element={<ProtectedRoute><MediaGeneratorGuard><Contacts /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/contacts/import" element={<ProtectedRoute><MediaGeneratorGuard><ContactImport /></MediaGeneratorGuard></ProtectedRoute>} />
@@ -336,6 +337,9 @@ function App() {
         {/* ML Model Versioning - admin only */}
         <Route path="/ml-versioning" element={<ProtectedRoute><AdminOnlyGuard><MLVersioning /></AdminOnlyGuard></ProtectedRoute>} />
 
+        {/* Meta → CTM forwarding (ClearPath internal admins only) */}
+        <Route path="/meta-ctm" element={<ProtectedRoute><AdminOnlyGuard><MetaCtmPage /></AdminOnlyGuard></ProtectedRoute>} />
+
         {/* Help center — accessible from both staff (/home) and SaaS (/saas/dashboard)
             surfaces. SaaSHelpCenter is content-only (no SaaS-specific guards in
             its body); it's wrapped in the matching auth route per surface. */}
@@ -378,7 +382,7 @@ function App() {
         <Route path="/saas/pulse" element={<SaaSProtectedRoute><SaaSDashboard initialView="pulse" /></SaaSProtectedRoute>} />
         <Route path="/saas/crm" element={<SaaSProtectedRoute><CRMHome /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/opportunities" element={<SaaSProtectedRoute><Opportunities /></SaaSProtectedRoute>} />
-        <Route path="/saas/crm/opportunities/:leadId" element={<SaaSProtectedRoute><OpportunityDetail /></SaaSProtectedRoute>} />
+        <Route path="/saas/crm/opportunities/:id" element={<SaaSProtectedRoute><OpportunityDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/my-opportunities" element={<SaaSProtectedRoute><MyLeads /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/contacts" element={<SaaSProtectedRoute><Contacts /></SaaSProtectedRoute>} />
         <Route path="/saas/crm/contacts/import" element={<SaaSProtectedRoute><ContactImport /></SaaSProtectedRoute>} />

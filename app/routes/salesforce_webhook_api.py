@@ -306,11 +306,12 @@ async def salesforce_dnc_webhook(
 
             # ================================================================
             # SPECIAL CASE: "Attempted Contact" or "Long Term Follow Up"
-            #   → (re)schedule lead for dialer in 5 min
-            # Both statuses reactivate the lead with the same logic. Age-group
-            # bucketing remains driven by the lead's original created_time —
-            # we do NOT touch it here, so a long-sitting lead will land in
-            # whichever bucket its actual age dictates.
+            #   → (re)schedule lead for dialer
+            #     - "attempted contact":   5 min  (rep is actively trying)
+            #     - "long term follow up": 7 days (cold-list, don't churn)
+            # Age-group bucketing remains driven by the lead's original
+            # created_time — we do NOT touch it here, so a long-sitting lead
+            # will land in whichever bucket its actual age dictates.
             # ================================================================
             if status in ("attempted contact", "long term follow up"):
                 ac_query = db.query(PowerDialerLead).filter(match_filter)
@@ -323,7 +324,10 @@ async def salesforce_dnc_webhook(
                     continue
 
                 now = datetime.utcnow()
-                activate_at = now + timedelta(minutes=5)
+                if status == "long term follow up":
+                    activate_at = now + timedelta(days=7)
+                else:
+                    activate_at = now + timedelta(minutes=5)
                 for lead in matching_leads:
                     lead.sf_status_override = raw_status
                     lead.updated_at = now

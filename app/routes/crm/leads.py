@@ -436,7 +436,6 @@ async def get_my_leads(
             filters.append(or_(
                 CRMLead.lead_owner_user_id == user.id,
                 CRMLead.assigned_to_user_id == user.id,
-                CRMLead.created_by_user_id == user.id,
             ))
         days = _CREATED_RANGES.get(created, 90)
         if days is not None:

@@ -32,6 +32,7 @@ from .workflows import router as workflows_router
 from .ctm_lead_sync import router as ctm_lead_sync_router
 from .team_groups import router as team_groups_router
 from .pre_screen import router as pre_screen_router
+from .opportunities import router as opportunities_router
 
 # Create main router with prefix
 router = APIRouter(prefix="/crm", tags=["CRM"])
@@ -59,3 +60,4 @@ router.include_router(workflows_router)
 router.include_router(ctm_lead_sync_router)
 router.include_router(team_groups_router)
 router.include_router(pre_screen_router)
+router.include_router(opportunities_router)

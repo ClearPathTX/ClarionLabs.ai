@@ -426,3 +426,190 @@ class TestFetchLeadLifecycle:
         assert result["total_leads"] == 0
         assert result["converted_count"] == 0
         assert result["avg_days_to_convert"] is None
+
+
+# ===========================================================================
+# Tests — Bug 8 (PR #183 §2.1): status/stage_status funnel precedence
+# ===========================================================================
+#
+# Regression: `status='Open' + stage_status='Closed'` (where the org maps
+# "Open" → new and "Closed" → admitted) was silently dropped because
+# `.get(status) or .get(stage_status)` short-circuits on the first truthy
+# match. The fix picks the more-advanced stage between the two.
+
+
+class _StubSFContext:
+    """Minimal sf_context stub for fetcher funnel tests.
+
+    Mirrors the lookup dicts produced by OrgSFContext without requiring a
+    real DB round-trip for mapping tables.
+    """
+
+    def __init__(self, lead_value_to_funnel, source_value_to_group=None):
+        self.lead_value_to_funnel = lead_value_to_funnel
+        self.source_value_to_group = source_value_to_group or {}
+        self.source_group_labels = {}
+        self.source_groups = []
+
+    def get_source_values_for_group(self, group_name):
+        return [sv for sv, gn in self.source_value_to_group.items() if gn == group_name]
+
+
+FUNNEL_ORG_ID = "org-sf-test-funnel-0001"
+
+
+@pytest.fixture
+def funnel_db(session_factory):
+    """Separate session + seed for funnel precedence tests.
+
+    Isolated from the autouse `seed_data` fixture so we have a clean 5-lead
+    dataset with the exact status/stage_status combos needed to assert the
+    off-by-one regression.
+    """
+    session = session_factory()
+
+    session.query(OrganizationSalesforceLead).filter(
+        OrganizationSalesforceLead.organization_id == FUNNEL_ORG_ID
+    ).delete(synchronize_session=False)
+    session.query(Organization).filter(
+        Organization.id == FUNNEL_ORG_ID
+    ).delete(synchronize_session=False)
+    session.flush()
+
+    session.add(Organization(id=FUNNEL_ORG_ID, name="Funnel Test", slug="funnel-test"))
+    session.flush()
+
+    base = datetime(2026, 4, 1)
+    # 5 leads covering the mix in Matt's Flagler scenario:
+    #   Lead A: status=Open, stage_status=Closed          -> should count as admitted (BUG)
+    #   Lead B: status=Open, stage_status=Pending VOB     -> should count as pending_vob
+    #   Lead C: status=Admitted, stage_status=Admitted    -> admitted
+    #   Lead D: status=Open, stage_status=None            -> NOT counted (no mapped stage)
+    #   Lead E: status=Qualified, stage_status=Viable VOB -> viable_vob (tie-break: Viable VOB > Qualified)
+    rows = [
+        ("A", "Open", "Closed"),
+        ("B", "Open", "Pending VOB"),
+        ("C", "Admitted", "Admitted"),
+        ("D", "Open", None),
+        ("E", "Qualified", "Viable VOB"),
+    ]
+    for code, status, stage_status in rows:
+        session.add(OrganizationSalesforceLead(
+            organization_id=FUNNEL_ORG_ID,
+            salesforce_id=f"00Q-funnel-{code}",
+            first_name=f"F{code}",
+            last_name=f"L{code}",
+            status=status,
+            stage_status=stage_status,
+            lead_source="Google Ads",
+            created_date=base,
+        ))
+    session.flush()
+    yield session
+    session.rollback()
+    session.close()
+
+
+class TestFunnelStagePrecedence:
+    """Covers bug 8 — status/stage_status short-circuit off-by-one."""
+
+    def _context(self):
+        # "Open" and "Qualified" are mapped to early stages to force the bug
+        # (the legacy short-circuit would return the early stage).
+        return _StubSFContext(
+            lead_value_to_funnel={
+                "Open": "new",
+                "Qualified": "pending_vob",
+                "Pending VOB": "pending_vob",
+                "Viable VOB": "viable_vob",
+                "Closed": "admitted",
+                "Admitted": "admitted",
+            },
+            source_value_to_group={"Google Ads": "google_ads"},
+        )
+
+    def test_resolve_helper_prefers_advanced_stage(self):
+        """Direct unit test for the helper utility."""
+        from app.services.sf_mapping_context import resolve_lead_funnel_stage
+
+        mapping = {
+            "Open": "new",
+            "Closed": "admitted",
+            "Pending VOB": "pending_vob",
+            "Viable VOB": "viable_vob",
+        }
+        # status=Open (new), stage_status=Closed (admitted) -> admitted wins
+        assert resolve_lead_funnel_stage(mapping, "Open", "Closed") == "admitted"
+        # status=Closed (admitted), stage_status=Open (new) -> admitted wins
+        assert resolve_lead_funnel_stage(mapping, "Closed", "Open") == "admitted"
+        # Only one mapped -> that one wins
+        assert resolve_lead_funnel_stage(mapping, "Open", None) == "new"
+        assert resolve_lead_funnel_stage(mapping, None, "Viable VOB") == "viable_vob"
+        # Neither mapped
+        assert resolve_lead_funnel_stage(mapping, "Unknown", "AlsoUnknown") is None
+        assert resolve_lead_funnel_stage(mapping, None, None) is None
+        # Ordering: pending_vob < viable_vob < pitched < admitted
+        assert resolve_lead_funnel_stage(mapping, "Pending VOB", "Viable VOB") == "viable_vob"
+
+    def test_fetcher_counts_admit_when_status_maps_new(self, funnel_db):
+        """The critical regression: status='Open' + stage_status='Closed' must admit."""
+        helper = SFHelper(funnel_db, FUNNEL_ORG_ID)
+        ctx = self._context()
+        result = _run(helper.fetch_salesforce_leads(
+            date(2026, 4, 1), date(2026, 4, 30), sf_context=ctx,
+        ))
+
+        funnel = result["funnel_distribution"]
+        # 2 admits: Lead A (Open/Closed) and Lead C (Admitted/Admitted)
+        assert funnel["admitted"]["count"] == 2, (
+            "Lead A with status='Open' (maps to new) + stage_status='Closed' "
+            "(maps to admitted) must be counted as admitted, not silently dropped."
+        )
+
+    def test_fetcher_admit_matches_direct_sql_aggregate(self, funnel_db):
+        """Admit count from fetcher == direct count of leads whose more-advanced mapped stage is 'admitted'."""
+        from app.services.sf_mapping_context import resolve_lead_funnel_stage
+
+        ctx = self._context()
+        helper = SFHelper(funnel_db, FUNNEL_ORG_ID)
+        result = _run(helper.fetch_salesforce_leads(
+            date(2026, 4, 1), date(2026, 4, 30), sf_context=ctx,
+        ))
+
+        # Direct aggregate: walk the raw leads and apply the precedence helper.
+        all_leads = funnel_db.query(OrganizationSalesforceLead).filter(
+            OrganizationSalesforceLead.organization_id == FUNNEL_ORG_ID,
+        ).all()
+        expected_admits = sum(
+            1 for l in all_leads
+            if resolve_lead_funnel_stage(ctx.lead_value_to_funnel, l.status, l.stage_status) == "admitted"
+        )
+
+        assert result["funnel_distribution"]["admitted"]["count"] == expected_admits
+
+    def test_fetcher_viable_vob_tie_break(self, funnel_db):
+        """status=Qualified (pending_vob) vs stage_status=Viable VOB (viable_vob) -> viable_vob wins.
+
+        viable_vob is cumulative (= raw viable_vob + pitched + admitted), so
+        Lead E's raw stage (viable_vob) + admits (2) rolls up to 3.
+        """
+        helper = SFHelper(funnel_db, FUNNEL_ORG_ID)
+        ctx = self._context()
+        result = _run(helper.fetch_salesforce_leads(
+            date(2026, 4, 1), date(2026, 4, 30), sf_context=ctx,
+        ))
+        funnel = result["funnel_distribution"]
+        # Lead E raw viable_vob=1. Cumulative viable_vob = 1 + pitched(0) + admitted(2) = 3.
+        assert funnel["viable_vob"]["count"] == 3
+
+    def test_source_breakdown_also_counts_admit(self, funnel_db):
+        """The source-breakdown path has its own resolve call — verify same fix applies."""
+        helper = SFHelper(funnel_db, FUNNEL_ORG_ID)
+        ctx = self._context()
+        result = _run(helper.fetch_salesforce_source_breakdown(
+            ctx, date(2026, 4, 1), date(2026, 4, 30),
+        ))
+        google_row = [g for g in result["source_groups"] if g["group_name"] == "google_ads"][0]
+        # All 5 leads are lead_source='Google Ads' in this fixture.
+        assert google_row["total"] == 5
+        assert google_row["admitted"] == 2

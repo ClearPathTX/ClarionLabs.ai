@@ -1,110 +1,281 @@
 """
-Test State-Level Call Metrics
-Verify that state-level call duration aggregation works correctly
+Tests for call_fetcher state sort + source filter (ClickUp 86e0tmned / bugs 2b, 2c).
+
+Uses SQLite in-memory to verify:
+  - state_metrics is sorted by call_count DESC by default (bug 2c)
+  - state_sort_by="avg_duration" falls back to legacy behaviour
+  - source_filter="google_ads" filters to gclid/utm_source/tracking_source
+  - source_filter="meta" filters to facebook/meta/instagram variants
+  - source_filter=None keeps all calls (default)
 """
 
-import sys
+import os
+
+os.environ.setdefault("SECRET_KEY", "test-secret-key-minimum-32-chars-long-for-testing")
+os.environ.setdefault("ENVIRONMENT", "development")
+os.environ.setdefault("POSTGRES_PASSWORD", "testpassword")
+os.environ.setdefault("POSTGRES_SERVER", "localhost")
+os.environ.setdefault("POSTGRES_DB", "clarion_postgres")
+
 import asyncio
-from datetime import datetime, timedelta
-sys.path.insert(0, '/Users/bencastro/Documents/ClearPath/clearpath-ml-analytics')
+from datetime import date, datetime
 
-from app.db.session import SessionLocal
-from app.llm.data_fetcher import EnhancedDataFetcher
+import pytest
+from sqlalchemy import BigInteger, create_engine, event
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 
-async def test_state_metrics():
-    """Test state-level call metrics aggregation"""
-    print("=" * 80)
-    print("Testing State-Level Call Metrics")
-    print("=" * 80)
+@compiles(JSONB, "sqlite")
+def _compile_jsonb_sqlite(type_, compiler, **kw):
+    return "TEXT"
 
-    # Create database session
-    db = SessionLocal()
 
+@compiles(ARRAY, "sqlite")
+def _compile_array_sqlite(type_, compiler, **kw):
+    return "TEXT"
+
+
+@compiles(BigInteger, "sqlite")
+def _compile_bigint_sqlite(type_, compiler, **kw):
+    return "INTEGER"
+
+
+from app.llm.fetchers.call_fetcher import CallFetcherMixin
+from app.models.sqlalchemy_models import Base, CallLevelData
+
+engine = create_engine(
+    "sqlite:///:memory:",
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
+)
+
+
+@event.listens_for(engine, "connect")
+def _set_sqlite_pragma(dbapi_connection, connection_record):
+    cursor = dbapi_connection.cursor()
+    cursor.execute("PRAGMA foreign_keys=OFF")
+    cursor.close()
+
+
+TestSession = sessionmaker(bind=engine)
+
+ORG_ID = "org-state-test-001"
+
+
+class _Fetcher(CallFetcherMixin):
+    def __init__(self, db, organization_id=None):
+        self.db = db
+        self.organization_id = organization_id
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _create_tables():
+    Base.metadata.create_all(bind=engine, tables=[CallLevelData.__table__])
+    yield
+    Base.metadata.drop_all(bind=engine, tables=[CallLevelData.__table__])
+
+
+@pytest.fixture
+def db():
+    session = TestSession()
+    yield session
+    session.rollback()
+    session.execute(CallLevelData.__table__.delete())
+    session.commit()
+    session.close()
+
+
+def _make_call(db, **overrides):
+    defaults = {
+        "call_id": None,
+        "organization_id": ORG_ID,
+        "direction": "inbound",
+        "call_duration_seconds": 120,
+        "call_datetime": datetime(2026, 3, 1, 10, 0, 0),
+        "call_outcome": "connected",
+    }
+    defaults.update(overrides)
+    call = CallLevelData(**defaults)
+    db.add(call)
+    db.flush()
+    return call
+
+
+def _run(coro):
+    loop = asyncio.new_event_loop()
     try:
-        # Initialize data fetcher
-        data_fetcher = EnhancedDataFetcher(db)
+        return loop.run_until_complete(coro)
+    finally:
+        loop.close()
 
-        # Set date range (last 30 days)
-        end_date = datetime.now()
-        start_date = end_date - timedelta(days=30)
 
-        print(f"\nFetching call data from {start_date.date()} to {end_date.date()}")
-        print("-" * 80)
+# ============================================================================
+# Bug 2c — state_metrics sort default
+# ============================================================================
 
-        # Fetch call data with new state metrics
-        call_data = await data_fetcher.fetch_call_data(
-            campaign_ids=None,  # All campaigns
-            start_date=start_date,
-            end_date=end_date,
-            limit=500
+
+class TestStateSortByCallCountDefault:
+    def test_default_sort_is_call_count_desc(self, db):
+        # NY: 3 calls of 60s → avg 60s, count 3
+        for cid in range(1, 4):
+            _make_call(db, call_id=cid, state="NY", call_duration_seconds=60)
+        # CA: 1 call of 600s → avg 600s, count 1. Under OLD behaviour (avg
+        # duration sort), CA would be first. Under new behaviour (count),
+        # NY leads.
+        _make_call(db, call_id=10, state="CA", call_duration_seconds=600)
+        db.commit()
+
+        fetcher = _Fetcher(db, ORG_ID)
+        result = _run(fetcher.fetch_call_data(None, date(2026, 2, 28), date(2026, 3, 2)))
+        state_metrics = result.get("state_metrics", [])
+        assert state_metrics, "state_metrics should not be empty"
+        assert state_metrics[0]["state"] == "NY"
+        assert state_metrics[0]["call_count"] == 3
+        counts = [s["call_count"] for s in state_metrics]
+        assert counts == sorted(counts, reverse=True)
+
+    def test_explicit_avg_duration_sort(self, db):
+        for cid in range(1, 4):
+            _make_call(db, call_id=cid, state="NY", call_duration_seconds=60)
+        _make_call(db, call_id=10, state="CA", call_duration_seconds=600)
+        db.commit()
+
+        fetcher = _Fetcher(db, ORG_ID)
+        result = _run(
+            fetcher.fetch_call_data(
+                None, date(2026, 2, 28), date(2026, 3, 2),
+                state_sort_by="avg_duration",
+            )
+        )
+        state_metrics = result.get("state_metrics", [])
+        assert state_metrics[0]["state"] == "CA", (
+            "avg_duration sort should put CA (600s avg) above NY (60s avg)"
         )
 
-        # Display overall metrics
-        print(f"\n📊 OVERALL CALL METRICS:")
-        print(f"  Total Calls: {call_data.get('total_calls', 0)}")
-        print(f"  Average Duration: {call_data.get('average_duration_seconds', 0):.1f} seconds")
+    def test_unknown_sort_falls_back_to_call_count(self, db):
+        for cid in range(1, 4):
+            _make_call(db, call_id=cid, state="NY", call_duration_seconds=60)
+        _make_call(db, call_id=10, state="CA", call_duration_seconds=600)
+        db.commit()
 
-        # Display state-level metrics
-        state_metrics = call_data.get('state_metrics', [])
-        if state_metrics:
-            print(f"\n🗺️  STATE-LEVEL CALL METRICS (Top 10 by avg duration):")
-            print("-" * 80)
-            print(f"{'Rank':<6} {'State':<10} {'Call Count':<12} {'Avg Duration':<15} {'Total Duration'}")
-            print("-" * 80)
-
-            for idx, state_data in enumerate(state_metrics[:10], 1):
-                state = state_data.get('state', 'Unknown')
-                call_count = state_data.get('call_count', 0)
-                avg_duration = state_data.get('avg_duration_seconds', 0)
-                total_duration = state_data.get('total_duration_seconds', 0)
-
-                print(f"{idx:<6} {state:<10} {call_count:<12} {avg_duration:<15.1f} {total_duration}")
-
-            print("\n✅ State with LONGEST average call time:")
-            if state_metrics:
-                longest = state_metrics[0]
-                print(f"   {longest['state']}: {longest['avg_duration_seconds']:.1f} seconds "
-                      f"({longest['call_count']} calls)")
-
-            print("\n✅ State with SHORTEST average call time:")
-            if state_metrics:
-                shortest = state_metrics[-1]
-                print(f"   {shortest['state']}: {shortest['avg_duration_seconds']:.1f} seconds "
-                      f"({shortest['call_count']} calls)")
-        else:
-            print("\n⚠️  No state metrics found")
-
-        # Display city-level metrics
-        city_metrics = call_data.get('city_metrics', [])
-        if city_metrics:
-            print(f"\n🏙️  TOP CITIES BY CALL VOLUME:")
-            print("-" * 80)
-            print(f"{'Rank':<6} {'City':<20} {'State':<8} {'Calls':<8} {'Avg Duration'}")
-            print("-" * 80)
-
-            for idx, city_data in enumerate(city_metrics[:10], 1):
-                city = city_data.get('city', 'Unknown')
-                state = city_data.get('state', '')
-                call_count = city_data.get('call_count', 0)
-                avg_duration = city_data.get('avg_duration_seconds', 0)
-
-                print(f"{idx:<6} {city:<20} {state:<8} {call_count:<8} {avg_duration:.1f}s")
-        else:
-            print("\n⚠️  No city metrics found")
-
-        print("\n" + "=" * 80)
-        print("✅ TEST COMPLETED SUCCESSFULLY")
-        print("=" * 80)
-
-    except Exception as e:
-        print(f"\n❌ ERROR: {str(e)}")
-        import traceback
-        traceback.print_exc()
-
-    finally:
-        db.close()
+        fetcher = _Fetcher(db, ORG_ID)
+        result = _run(
+            fetcher.fetch_call_data(
+                None, date(2026, 2, 28), date(2026, 3, 2),
+                state_sort_by="nonsense",
+            )
+        )
+        state_metrics = result.get("state_metrics", [])
+        assert state_metrics[0]["state"] == "NY"
 
 
-if __name__ == "__main__":
-    asyncio.run(test_state_metrics())
+# ============================================================================
+# Bug 2b — source_filter kwarg
+# ============================================================================
+
+
+class TestSourceFilter:
+    def test_none_keeps_all_calls(self, db):
+        _make_call(db, call_id=1, state="NY", gclid="abc", call_duration_seconds=60)
+        _make_call(db, call_id=2, state="NY", utm_source="facebook", call_duration_seconds=60)
+        _make_call(db, call_id=3, state="NY", tracking_source="Direct", call_duration_seconds=60)
+        db.commit()
+
+        fetcher = _Fetcher(db, ORG_ID)
+        result = _run(fetcher.fetch_call_data(None, date(2026, 2, 28), date(2026, 3, 2)))
+        assert result["total_calls"] == 3
+
+    def test_google_ads_filter_matches_gclid(self, db):
+        _make_call(db, call_id=1, state="NY", gclid="xyz-click", call_duration_seconds=60)
+        _make_call(db, call_id=2, state="NY", utm_source="facebook", call_duration_seconds=60)
+        _make_call(db, call_id=3, state="NY", tracking_source="Direct", call_duration_seconds=60)
+        db.commit()
+
+        fetcher = _Fetcher(db, ORG_ID)
+        result = _run(
+            fetcher.fetch_call_data(
+                None, date(2026, 2, 28), date(2026, 3, 2),
+                source_filter="google_ads",
+            )
+        )
+        assert result["total_calls"] == 1
+
+    def test_google_ads_filter_matches_utm_source(self, db):
+        _make_call(db, call_id=1, state="NY", utm_source="google_cpc", call_duration_seconds=60)
+        _make_call(db, call_id=2, state="NY", utm_source="facebook", call_duration_seconds=60)
+        db.commit()
+
+        fetcher = _Fetcher(db, ORG_ID)
+        result = _run(
+            fetcher.fetch_call_data(
+                None, date(2026, 2, 28), date(2026, 3, 2),
+                source_filter="google_ads",
+            )
+        )
+        assert result["total_calls"] == 1
+
+    def test_google_ads_filter_matches_tracking_source(self, db):
+        _make_call(db, call_id=1, state="NY", tracking_source="Google Ads - Search", call_duration_seconds=60)
+        _make_call(db, call_id=2, state="NY", tracking_source="Direct", call_duration_seconds=60)
+        db.commit()
+
+        fetcher = _Fetcher(db, ORG_ID)
+        result = _run(
+            fetcher.fetch_call_data(
+                None, date(2026, 2, 28), date(2026, 3, 2),
+                source_filter="google_ads",
+            )
+        )
+        assert result["total_calls"] == 1
+
+    def test_meta_filter_matches_facebook_meta_instagram(self, db):
+        _make_call(db, call_id=1, state="NY", utm_source="facebook_cpc", call_duration_seconds=60)
+        _make_call(db, call_id=2, state="NY", utm_source="meta_ads", call_duration_seconds=60)
+        _make_call(db, call_id=3, state="NY", utm_source="instagram", call_duration_seconds=60)
+        _make_call(db, call_id=4, state="NY", utm_source="google_cpc", call_duration_seconds=60)
+        _make_call(db, call_id=5, state="NY", tracking_source="Facebook Ads", call_duration_seconds=60)
+        db.commit()
+
+        fetcher = _Fetcher(db, ORG_ID)
+        result = _run(
+            fetcher.fetch_call_data(
+                None, date(2026, 2, 28), date(2026, 3, 2),
+                source_filter="meta",
+            )
+        )
+        assert result["total_calls"] == 4
+
+    def test_unknown_filter_falls_back_to_none(self, db):
+        _make_call(db, call_id=1, state="NY", call_duration_seconds=60)
+        _make_call(db, call_id=2, state="NY", call_duration_seconds=60)
+        db.commit()
+
+        fetcher = _Fetcher(db, ORG_ID)
+        result = _run(
+            fetcher.fetch_call_data(
+                None, date(2026, 2, 28), date(2026, 3, 2),
+                source_filter="bogus",
+            )
+        )
+        assert result["total_calls"] == 2
+
+    def test_source_filter_applied_to_state_metrics(self, db):
+        # 2 Google calls in NY, 1 Meta call in CA. With google_ads filter,
+        # only NY should appear in state_metrics.
+        _make_call(db, call_id=1, state="NY", gclid="g1", call_duration_seconds=60)
+        _make_call(db, call_id=2, state="NY", gclid="g2", call_duration_seconds=60)
+        _make_call(db, call_id=3, state="CA", utm_source="facebook", call_duration_seconds=60)
+        db.commit()
+
+        fetcher = _Fetcher(db, ORG_ID)
+        result = _run(
+            fetcher.fetch_call_data(
+                None, date(2026, 2, 28), date(2026, 3, 2),
+                source_filter="google_ads",
+            )
+        )
+        states = {s["state"] for s in result.get("state_metrics", [])}
+        assert states == {"NY"}

@@ -1406,6 +1406,12 @@ export const AutoDialer = () => {
   // =========================================================================
 
   const handleStart = async () => {
+    // Unlock the SDK's AudioContext on this gesture. Browsers suspend any
+    // AudioContext created before the first user interaction; without this
+    // an auto-accepted incoming call plays silence into the rep's ears.
+    // This is the most reliable gesture in the dialer flow, so we anchor
+    // the unlock here in addition to the page-wide auto-unlock listener.
+    twilioDevice?.unlockAudio?.()
     try {
       const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/start`, {
         method: 'POST',

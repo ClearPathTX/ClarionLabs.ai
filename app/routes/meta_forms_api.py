@@ -7,7 +7,7 @@ email-to-CTM automation. Every endpoint is gated by get_current_clearpath_admin.
 """
 import os
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlencode
 
@@ -27,7 +27,16 @@ from app.models.sqlalchemy_models import (
     User,
 )
 from app.services.org_resolver import CLEARPATH_ORG_ID
-from app.workers.ctm_forward_tasks import build_ctm_formreactor_payload, _ctm_response_ok
+from app.workers.ctm_forward_tasks import (
+    BULK_RESYNC_MAX_DAYS,
+    BULK_RESYNC_MAX_LEADS,
+    _ctm_response_ok,
+    acquire_bulk_resync_lock,
+    build_ctm_formreactor_payload,
+    bulk_resync_form,
+    forward_lead_to_ctm,
+    release_bulk_resync_lock,
+)
 from app.workers.ctm_form_reactors_sync_tasks import sync_ctm_form_reactors
 from app.workers.meta_forms_discovery_tasks import (
     META_GRAPH_API_URL,
@@ -73,6 +82,9 @@ class MetaFormOut(BaseModel):
     forwarding_enabled: bool
     first_seen_at: Optional[datetime] = None
     last_seen_at: Optional[datetime] = None
+    # Meta's actual creation timestamp from Graph API (created_time on the
+    # leadgen form). Drives the date sort + grouping in the UI form picker.
+    meta_created_time: Optional[datetime] = None
     last_forwarded_at: Optional[datetime] = None
     last_forward_error: Optional[str] = None
     last_forward_status_code: Optional[int] = None
@@ -106,6 +118,8 @@ class CtmReactorOut(BaseModel):
     is_active: bool
     linked_forms_count: int = 0
     last_synced_at: Optional[datetime] = None
+    first_seen_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
 
 
 class CtmReactorUpdate(BaseModel):
@@ -151,6 +165,7 @@ def _serialize_form(form: MetaLeadForm, page_name: Optional[str]) -> MetaFormOut
         forwarding_enabled=bool(form.forwarding_enabled),
         first_seen_at=form.first_seen_at,
         last_seen_at=form.last_seen_at,
+        meta_created_time=form.meta_created_time,
         last_forwarded_at=form.last_forwarded_at,
         last_forward_error=form.last_forward_error,
         last_forward_status_code=form.last_forward_status_code,
@@ -466,6 +481,8 @@ def _serialize_reactor(reactor: CtmFormReactor, linked_count: int) -> CtmReactor
         is_active=bool(reactor.is_active),
         linked_forms_count=linked_count,
         last_synced_at=reactor.last_synced_at,
+        first_seen_at=reactor.first_seen_at,
+        created_at=reactor.created_at,
     )
 
 
@@ -577,3 +594,742 @@ async def refresh_ctm_reactors(
     """Enqueue a CTM FormReactor sync for the ClearPath org."""
     async_result = sync_ctm_form_reactors.delay(organization_id=CLEARPATH_ORG_ID)
     return RefreshResponse(queued=True, task_id=getattr(async_result, "id", None))
+
+
+# =============================================================================
+# Monitoring + manual sync (per-lead CTM forwarding state)
+# =============================================================================
+
+
+class FormLeadOut(BaseModel):
+    lead_id: int
+    name: Optional[str] = None
+    phone: Optional[str] = None
+    state: Optional[str] = None
+    created_at: Optional[datetime] = None
+    ctm_forward_status: Optional[str] = None  # success|failed|queued|skipped|None
+    ctm_forwarded_at: Optional[datetime] = None
+    ctm_last_attempt_at: Optional[datetime] = None
+    ctm_attempt_count: int = 0
+    ctm_last_error: Optional[str] = None
+    ctm_last_status_code: Optional[int] = None
+
+
+class FormLeadsPage(BaseModel):
+    items: List[FormLeadOut]
+    total: int
+    limit: int
+    offset: int
+    page_stats: Dict[str, int]
+
+
+class FormSyncStats(BaseModel):
+    form_id: str
+    forwarding_enabled: bool
+    ctm_receiver_url_set: bool
+    total_leads: int
+    success_count: int
+    failed_count: int
+    queued_count: int
+    unknown_count: int
+    last_24h: Dict[str, int]
+    last_7d: Dict[str, int]
+    oldest_unsynced_at: Optional[datetime] = None
+    newest_failure_at: Optional[datetime] = None
+    latest_error: Optional[str] = None
+
+
+class ManualSyncRequest(BaseModel):
+    start: datetime
+    end: datetime
+    only_failed: bool = True
+    force: bool = False
+    override_disabled: bool = False
+
+
+class ManualSyncResponse(BaseModel):
+    queued: bool
+    task_id: Optional[str] = None
+    estimated_leads: int
+    message: Optional[str] = None
+
+
+class FormHealth(BaseModel):
+    form_id: str
+    form_name: Optional[str] = None
+    page_id: Optional[str] = None
+    page_name: Optional[str] = None
+    forwarding_enabled: bool
+    ctm_receiver_url_set: bool
+    success_24h: int
+    failed_24h: int
+    queued: int
+    last_forwarded_at: Optional[datetime] = None
+    latest_error: Optional[str] = None
+    health: str  # healthy|degraded|failing|inactive
+
+
+class MonitoringOverview(BaseModel):
+    forms: List[FormHealth]
+    totals: Dict[str, int]
+
+
+class SingleResyncRequest(BaseModel):
+    force: bool = False
+
+
+class BulkResyncRequest(BaseModel):
+    lead_ids: List[int] = Field(..., min_length=1, max_length=200)
+    force: bool = False
+
+
+class BulkResyncResponse(BaseModel):
+    queued: int
+    skipped_already_synced: int
+    missing: int
+    task_ids: List[str] = Field(default_factory=list)
+
+
+class LeadDetailResponse(BaseModel):
+    lead_id: int
+    form_id: Optional[str] = None
+    form_name: Optional[str] = None
+    page_id: Optional[str] = None
+    name: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    state: Optional[str] = None
+    facility_name: Optional[str] = None
+    campaign_id: Optional[str] = None
+    campaign_name: Optional[str] = None
+    ad_id: Optional[str] = None
+    ad_name: Optional[str] = None
+    created_at: Optional[datetime] = None
+    form_responses: Dict[str, Any] = Field(default_factory=dict)
+    ctm_forward_status: Optional[str] = None
+    ctm_forwarded_at: Optional[datetime] = None
+    ctm_last_attempt_at: Optional[datetime] = None
+    ctm_attempt_count: int = 0
+    ctm_last_error: Optional[str] = None
+    ctm_last_status_code: Optional[int] = None
+    ctm_receiver_url: Optional[str] = None  # masked (last 12 chars)
+    forwarding_enabled: bool = False
+    payload_pairs: List[List[str]] = Field(default_factory=list)
+    payload_body: str = ""
+
+
+def _serialize_lead(lead: PowerDialerLead) -> FormLeadOut:
+    # full_name and phone_number are EncryptedString — accessing attribute decrypts.
+    return FormLeadOut(
+        lead_id=lead.id,
+        name=lead.full_name or lead.contact_name,
+        phone=lead.phone_number,
+        state=lead.state,
+        created_at=lead.created_at,
+        ctm_forward_status=lead.ctm_forward_status,
+        ctm_forwarded_at=lead.ctm_forwarded_at,
+        ctm_last_attempt_at=lead.ctm_last_attempt_at,
+        ctm_attempt_count=lead.ctm_attempt_count or 0,
+        ctm_last_error=lead.ctm_last_error,
+        ctm_last_status_code=lead.ctm_last_status_code,
+    )
+
+
+def _bucket_status(s: Optional[str]) -> str:
+    if s is None:
+        return 'unknown'
+    if s in ('success', 'failed', 'queued', 'skipped'):
+        return s
+    return 'unknown'
+
+
+def _ensure_form_or_404(db: Session, form_id: str) -> MetaLeadForm:
+    form = (
+        db.query(MetaLeadForm)
+        .filter(
+            MetaLeadForm.organization_id == CLEARPATH_ORG_ID,
+            MetaLeadForm.form_id == form_id,
+        )
+        .first()
+    )
+    if not form:
+        raise HTTPException(status_code=404, detail="Meta form not found")
+    return form
+
+
+@router.get("/{form_id}/leads", response_model=FormLeadsPage)
+async def list_form_leads(
+    form_id: str,
+    status: str = "all",
+    start: Optional[datetime] = None,
+    end: Optional[datetime] = None,
+    limit: int = 50,
+    offset: int = 0,
+    q: Optional[str] = None,
+    current_user: User = Depends(get_current_clearpath_admin),
+    db: Session = Depends(get_db),
+):
+    """
+    Paginated lead list for a form, with per-lead CTM forwarding status.
+    `status` ∈ {all, success, failed, queued, skipped, unknown}. `unknown` =
+    pre-feature leads where ctm_forward_status is NULL.
+
+    `q`: optional search. If it contains 7+ digits we hash and exact-match on
+    `phone_number_hash` (full-corpus phone search). Non-digit queries are
+    returned unfiltered server-side — the UI does name search client-side on
+    the loaded page since `full_name` is encrypted at rest.
+    """
+    _ensure_form_or_404(db, form_id)
+
+    if limit < 1 or limit > 200:
+        raise HTTPException(status_code=400, detail="limit must be between 1 and 200")
+    if offset < 0:
+        raise HTTPException(status_code=400, detail="offset must be >= 0")
+
+    base = (
+        db.query(PowerDialerLead)
+        .filter(
+            PowerDialerLead.organization_id == CLEARPATH_ORG_ID,
+            PowerDialerLead.form_id == form_id,
+        )
+    )
+    if start is not None:
+        base = base.filter(PowerDialerLead.created_at >= start)
+    if end is not None:
+        base = base.filter(PowerDialerLead.created_at <= end)
+
+    # Phone-hash search: when q has at least 7 digits, normalize to 10 digits
+    # (US format) and HMAC the same way meta_leads_webhook_tasks does at write
+    # time, then exact-match on phone_number_hash.
+    if q:
+        digits = ''.join(c for c in q if c.isdigit())
+        if len(digits) >= 7:
+            from app.core.pii_encryption import compute_pii_hash
+            # Match write-side normalization: strip US country code, take last 10
+            normalized = digits
+            if len(normalized) == 11 and normalized.startswith('1'):
+                normalized = normalized[1:]
+            normalized = normalized[-10:] if len(normalized) >= 10 else normalized
+            phone_hash = compute_pii_hash(normalized, "phone")
+            if phone_hash:
+                base = base.filter(PowerDialerLead.phone_number_hash == phone_hash)
+
+    status = (status or "all").lower()
+    valid_statuses = {"all", "success", "failed", "queued", "skipped", "unknown"}
+    if status not in valid_statuses:
+        raise HTTPException(
+            status_code=400,
+            detail=f"status must be one of {sorted(valid_statuses)}",
+        )
+
+    filtered = base
+    if status == "unknown":
+        filtered = filtered.filter(PowerDialerLead.ctm_forward_status.is_(None))
+    elif status != "all":
+        filtered = filtered.filter(PowerDialerLead.ctm_forward_status == status)
+
+    total = filtered.count()
+    items = (
+        filtered.order_by(PowerDialerLead.created_at.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+
+    # Page-wide totals (unfiltered by status, so the UI can show "X of Y" tabs).
+    from sqlalchemy import func as sa_func, case
+    page_counts_q = base.with_entities(
+        PowerDialerLead.ctm_forward_status,
+        sa_func.count(PowerDialerLead.id),
+    ).group_by(PowerDialerLead.ctm_forward_status).all()
+    page_stats: Dict[str, int] = {"success": 0, "failed": 0, "queued": 0, "skipped": 0, "unknown": 0}
+    for raw_status, count in page_counts_q:
+        page_stats[_bucket_status(raw_status)] = page_stats.get(_bucket_status(raw_status), 0) + int(count)
+
+    return FormLeadsPage(
+        items=[_serialize_lead(l) for l in items],
+        total=total,
+        limit=limit,
+        offset=offset,
+        page_stats=page_stats,
+    )
+
+
+@router.get("/{form_id}/sync-stats", response_model=FormSyncStats)
+async def get_form_sync_stats(
+    form_id: str,
+    current_user: User = Depends(get_current_clearpath_admin),
+    db: Session = Depends(get_db),
+):
+    """Aggregate CTM forwarding stats for a single form."""
+    form = _ensure_form_or_404(db, form_id)
+    from sqlalchemy import func as sa_func
+
+    base = db.query(PowerDialerLead).filter(
+        PowerDialerLead.organization_id == CLEARPATH_ORG_ID,
+        PowerDialerLead.form_id == form_id,
+    )
+
+    counts_q = (
+        base.with_entities(PowerDialerLead.ctm_forward_status, sa_func.count(PowerDialerLead.id))
+        .group_by(PowerDialerLead.ctm_forward_status)
+        .all()
+    )
+    stats: Dict[str, int] = {"success": 0, "failed": 0, "queued": 0, "skipped": 0, "unknown": 0}
+    for raw_status, count in counts_q:
+        stats[_bucket_status(raw_status)] += int(count)
+
+    now = datetime.utcnow()
+    cutoff_24h = now - timedelta(hours=24)
+    cutoff_7d = now - timedelta(days=7)
+
+    def _window_counts(cutoff: datetime) -> Dict[str, int]:
+        rows = (
+            base.with_entities(PowerDialerLead.ctm_forward_status, sa_func.count(PowerDialerLead.id))
+            .filter(PowerDialerLead.ctm_last_attempt_at >= cutoff)
+            .group_by(PowerDialerLead.ctm_forward_status)
+            .all()
+        )
+        out = {"success": 0, "failed": 0}
+        for raw_status, count in rows:
+            if raw_status == 'success':
+                out["success"] += int(count)
+            elif raw_status == 'failed':
+                out["failed"] += int(count)
+        return out
+
+    oldest_unsynced = (
+        base.filter(
+            (PowerDialerLead.ctm_forward_status.is_(None))
+            | (PowerDialerLead.ctm_forward_status == 'failed')
+        )
+        .order_by(PowerDialerLead.created_at.asc())
+        .first()
+    )
+    newest_failure = (
+        base.filter(PowerDialerLead.ctm_forward_status == 'failed')
+        .order_by(PowerDialerLead.ctm_last_attempt_at.desc().nullslast())
+        .first()
+    )
+
+    total = sum(stats.values())
+    return FormSyncStats(
+        form_id=form_id,
+        forwarding_enabled=bool(form.forwarding_enabled),
+        ctm_receiver_url_set=bool(form.ctm_receiver_url),
+        total_leads=total,
+        success_count=stats["success"],
+        failed_count=stats["failed"],
+        queued_count=stats["queued"],
+        unknown_count=stats["unknown"],
+        last_24h=_window_counts(cutoff_24h),
+        last_7d=_window_counts(cutoff_7d),
+        oldest_unsynced_at=oldest_unsynced.created_at if oldest_unsynced else None,
+        newest_failure_at=newest_failure.ctm_last_attempt_at if newest_failure else None,
+        latest_error=form.last_forward_error,
+    )
+
+
+@router.post("/{form_id}/manual-sync", response_model=ManualSyncResponse)
+async def manual_sync_form(
+    form_id: str,
+    payload: ManualSyncRequest,
+    current_user: User = Depends(get_current_clearpath_admin),
+    db: Session = Depends(get_db),
+):
+    """
+    Manually re-fire CTM forwarding for leads received in [start, end].
+    Defaults to only_failed=True so already-synced leads are skipped.
+    """
+    form = _ensure_form_or_404(db, form_id)
+
+    if payload.end <= payload.start:
+        raise HTTPException(status_code=400, detail="end must be after start")
+    span = payload.end - payload.start
+    if span > timedelta(days=BULK_RESYNC_MAX_DAYS):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Date range exceeds {BULK_RESYNC_MAX_DAYS} days. Narrow the window.",
+        )
+
+    if not form.ctm_receiver_url:
+        raise HTTPException(status_code=400, detail="No ctm_receiver_url configured for this form")
+
+    if not form.forwarding_enabled and not payload.override_disabled:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Forwarding is disabled for this form. Toggle it on, or set "
+                "override_disabled=true to send anyway."
+            ),
+        )
+
+    # Build the same predicate set the bulk task will dispatch on, so the
+    # pre-count, the synchronous mark, and the task itself all see the same
+    # leads. Without `force`, success leads will be skipped — exclude them
+    # from the count too so the operator sees a truthful estimate.
+    predicates = [
+        PowerDialerLead.organization_id == CLEARPATH_ORG_ID,
+        PowerDialerLead.form_id == form_id,
+        PowerDialerLead.created_at >= payload.start,
+        PowerDialerLead.created_at <= payload.end,
+    ]
+    if payload.only_failed:
+        predicates.append(
+            (PowerDialerLead.ctm_forward_status.is_(None))
+            | (PowerDialerLead.ctm_forward_status.in_(['failed', 'queued', 'skipped']))
+        )
+    elif not payload.force:
+        # Don't count or mark already-synced leads — the task would skip them.
+        predicates.append(
+            (PowerDialerLead.ctm_forward_status.is_(None))
+            | (PowerDialerLead.ctm_forward_status != 'success')
+        )
+
+    estimated = db.query(PowerDialerLead).filter(*predicates).count()
+    if estimated > BULK_RESYNC_MAX_LEADS:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Range matches {estimated} leads which exceeds the {BULK_RESYNC_MAX_LEADS} "
+                "cap. Narrow the date range or split into multiple syncs."
+            ),
+        )
+
+    if not acquire_bulk_resync_lock(form_id):
+        raise HTTPException(
+            status_code=409,
+            detail="A manual sync is already in flight for this form. Wait for it to finish.",
+        )
+
+    try:
+        # Synchronous "queued" mark so the UI flips immediately on the next
+        # poll — without this, leads stay at their old status until Celery
+        # dequeues bulk_resync_form, which can be seconds to minutes.
+        now = datetime.utcnow()
+        db.query(PowerDialerLead).filter(*predicates).update(
+            {
+                PowerDialerLead.ctm_forward_status: 'queued',
+                PowerDialerLead.ctm_last_attempt_at: now,
+            },
+            synchronize_session=False,
+        )
+        db.commit()
+
+        async_result = bulk_resync_form.delay(
+            form_id=form_id,
+            organization_id=CLEARPATH_ORG_ID,
+            start_iso=payload.start.isoformat(),
+            end_iso=payload.end.isoformat(),
+            only_failed=payload.only_failed,
+            force=payload.force,
+            override_disabled=payload.override_disabled,
+            requested_by_user_id=current_user.id,
+        )
+    except Exception:
+        release_bulk_resync_lock(form_id)
+        raise
+
+    logger.info(
+        f"[meta-forms] user={current_user.id} manual-sync form={form_id} "
+        f"range=[{payload.start}, {payload.end}] only_failed={payload.only_failed} "
+        f"force={payload.force} override_disabled={payload.override_disabled} "
+        f"estimated={estimated}"
+    )
+    return ManualSyncResponse(
+        queued=True,
+        task_id=getattr(async_result, "id", None),
+        estimated_leads=estimated,
+        message=f"Queued {estimated} lead(s) for re-forwarding",
+    )
+
+
+@router.get("/monitoring/overview", response_model=MonitoringOverview)
+async def get_monitoring_overview(
+    current_user: User = Depends(get_current_clearpath_admin),
+    db: Session = Depends(get_db),
+):
+    """System-wide CTM forwarding health snapshot, one card per form."""
+    from sqlalchemy import func as sa_func
+
+    forms = (
+        db.query(MetaLeadForm)
+        .filter(MetaLeadForm.organization_id == CLEARPATH_ORG_ID)
+        .all()
+    )
+
+    page_names: Dict[str, str] = {}
+    if forms:
+        page_ids = [f.page_id for f in forms if f.page_id]
+        if page_ids:
+            pages = (
+                db.query(OrganizationMetaPage)
+                .filter(
+                    OrganizationMetaPage.organization_id == CLEARPATH_ORG_ID,
+                    OrganizationMetaPage.page_id.in_(set(page_ids)),
+                )
+                .all()
+            )
+            page_names = {p.page_id: (p.page_name or "") for p in pages}
+
+    cutoff_24h = datetime.utcnow() - timedelta(hours=24)
+
+    # Single query: per-form 24h counts grouped by status. Cheaper than N+1.
+    rows_24h = (
+        db.query(
+            PowerDialerLead.form_id,
+            PowerDialerLead.ctm_forward_status,
+            sa_func.count(PowerDialerLead.id),
+        )
+        .filter(
+            PowerDialerLead.organization_id == CLEARPATH_ORG_ID,
+            PowerDialerLead.ctm_last_attempt_at >= cutoff_24h,
+        )
+        .group_by(PowerDialerLead.form_id, PowerDialerLead.ctm_forward_status)
+        .all()
+    )
+    counts_24h: Dict[str, Dict[str, int]] = {}
+    for fid, raw_status, count in rows_24h:
+        if not fid:
+            continue
+        bucket = counts_24h.setdefault(fid, {"success": 0, "failed": 0, "queued": 0})
+        s = _bucket_status(raw_status)
+        if s in bucket:
+            bucket[s] += int(count)
+
+    # Per-form pending count (queued, all-time — pending shouldn't accumulate)
+    pending_rows = (
+        db.query(PowerDialerLead.form_id, sa_func.count(PowerDialerLead.id))
+        .filter(
+            PowerDialerLead.organization_id == CLEARPATH_ORG_ID,
+            PowerDialerLead.ctm_forward_status == 'queued',
+        )
+        .group_by(PowerDialerLead.form_id)
+        .all()
+    )
+    queued_by_form: Dict[str, int] = {fid: int(c) for fid, c in pending_rows if fid}
+
+    out_forms: List[FormHealth] = []
+    totals = {"success_24h": 0, "failed_24h": 0, "forms_failing": 0}
+    for f in forms:
+        bucket = counts_24h.get(f.form_id, {"success": 0, "failed": 0, "queued": 0})
+        success_24h = bucket["success"]
+        failed_24h = bucket["failed"]
+        queued = queued_by_form.get(f.form_id, 0)
+
+        if not f.forwarding_enabled or not f.ctm_receiver_url:
+            health = "inactive"
+        elif success_24h == 0 and failed_24h == 0:
+            health = "inactive"
+        elif failed_24h > 0 and success_24h == 0:
+            health = "failing"
+        elif failed_24h > 0:
+            health = "degraded"
+        else:
+            health = "healthy"
+
+        if health == "failing":
+            totals["forms_failing"] += 1
+        totals["success_24h"] += success_24h
+        totals["failed_24h"] += failed_24h
+
+        out_forms.append(
+            FormHealth(
+                form_id=f.form_id,
+                form_name=f.form_name,
+                page_id=f.page_id,
+                page_name=page_names.get(f.page_id or "", None),
+                forwarding_enabled=bool(f.forwarding_enabled),
+                ctm_receiver_url_set=bool(f.ctm_receiver_url),
+                success_24h=success_24h,
+                failed_24h=failed_24h,
+                queued=queued,
+                last_forwarded_at=f.last_forwarded_at,
+                latest_error=f.last_forward_error,
+                health=health,
+            )
+        )
+
+    # Sort: failing first (most urgent), then degraded, then by last activity desc.
+    health_order = {"failing": 0, "degraded": 1, "healthy": 2, "inactive": 3}
+    out_forms.sort(key=lambda f: (health_order.get(f.health, 4), -(f.success_24h + f.failed_24h)))
+
+    return MonitoringOverview(forms=out_forms, totals=totals)
+
+
+@router.post("/leads/{lead_id}/resync")
+async def resync_single_lead(
+    lead_id: int,
+    payload: SingleResyncRequest,
+    current_user: User = Depends(get_current_clearpath_admin),
+    db: Session = Depends(get_db),
+):
+    """One-shot retry for a single lead. Used by the per-row 'Retry' button."""
+    lead = (
+        db.query(PowerDialerLead)
+        .filter(
+            PowerDialerLead.id == lead_id,
+            PowerDialerLead.organization_id == CLEARPATH_ORG_ID,
+        )
+        .first()
+    )
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+    if not lead.form_id:
+        raise HTTPException(status_code=400, detail="Lead has no form_id")
+
+    # Mark queued so the UI sees instant feedback before Celery picks it up.
+    lead.ctm_forward_status = 'queued'
+    lead.ctm_last_attempt_at = datetime.utcnow()
+    db.commit()
+
+    async_result = forward_lead_to_ctm.apply_async(
+        kwargs={"lead_id": lead.id, "force": bool(payload.force)},
+    )
+    logger.info(
+        f"[meta-forms] user={current_user.id} single-resync lead={lead_id} "
+        f"force={payload.force}"
+    )
+    return {"task_id": getattr(async_result, "id", None), "status": "queued"}
+
+
+@router.post("/leads/bulk-resync", response_model=BulkResyncResponse)
+async def bulk_resync_leads(
+    payload: BulkResyncRequest,
+    current_user: User = Depends(get_current_clearpath_admin),
+    db: Session = Depends(get_db),
+):
+    """
+    Retry forwarding for an explicit list of lead ids (selected via checkboxes
+    in the UI). Skips already-synced unless `force=True`. Capped at 200 leads
+    per call so the UI selection model stays bounded; for larger replays use
+    the per-form `/manual-sync` endpoint with a date range.
+    """
+    leads = (
+        db.query(PowerDialerLead)
+        .filter(
+            PowerDialerLead.organization_id == CLEARPATH_ORG_ID,
+            PowerDialerLead.id.in_(payload.lead_ids),
+        )
+        .all()
+    )
+    found_ids = {l.id for l in leads}
+    missing = len(set(payload.lead_ids)) - len(found_ids)
+
+    queued = 0
+    skipped = 0
+    task_ids: List[str] = []
+    now = datetime.utcnow()
+
+    for i, lead in enumerate(leads):
+        if not lead.form_id:
+            skipped += 1
+            continue
+        if not payload.force and lead.ctm_forward_status == 'success':
+            skipped += 1
+            continue
+        lead.ctm_forward_status = 'queued'
+        lead.ctm_last_attempt_at = now
+        async_result = forward_lead_to_ctm.apply_async(
+            kwargs={"lead_id": lead.id, "force": bool(payload.force)},
+            countdown=i * 0.05,  # 50ms stagger — float; int() would burst 20 at once
+        )
+        tid = getattr(async_result, "id", None)
+        if tid:
+            task_ids.append(tid)
+        queued += 1
+
+    db.commit()
+
+    logger.info(
+        f"[meta-forms] user={current_user.id} bulk-resync leads={len(payload.lead_ids)} "
+        f"queued={queued} skipped_already_synced={skipped} missing={missing} "
+        f"force={payload.force}"
+    )
+    return BulkResyncResponse(
+        queued=queued,
+        skipped_already_synced=skipped,
+        missing=missing,
+        task_ids=task_ids,
+    )
+
+
+def _mask_url(url: Optional[str]) -> Optional[str]:
+    """Show only the tail of a CTM receiver URL — the API key in the query
+    string is sensitive even for admins, no need to render the full thing."""
+    if not url:
+        return url
+    return f"…{url[-32:]}" if len(url) > 32 else url
+
+
+@router.get("/leads/{lead_id}/detail", response_model=LeadDetailResponse)
+async def get_lead_detail(
+    lead_id: int,
+    current_user: User = Depends(get_current_clearpath_admin),
+    db: Session = Depends(get_db),
+):
+    """
+    Full lead detail + the exact form-encoded body that would be POSTed to CTM
+    on a forward. Powers the inspect-and-debug drawer in the UI. Read-only —
+    does NOT actually send anything.
+    """
+    lead = (
+        db.query(PowerDialerLead)
+        .filter(
+            PowerDialerLead.id == lead_id,
+            PowerDialerLead.organization_id == CLEARPATH_ORG_ID,
+        )
+        .first()
+    )
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    form: Optional[MetaLeadForm] = None
+    if lead.form_id:
+        form = (
+            db.query(MetaLeadForm)
+            .filter(
+                MetaLeadForm.organization_id == CLEARPATH_ORG_ID,
+                MetaLeadForm.form_id == lead.form_id,
+            )
+            .first()
+        )
+
+    payload_pairs = build_ctm_formreactor_payload(lead)
+    payload_body = urlencode(payload_pairs)
+    # Surface email even when buried in the form_responses dict — the payload
+    # builder pops it before we serialize, so we look it up separately for display.
+    responses = dict(lead.form_responses or {})
+    email_value = None
+    for key in ("email", "email_address", "work_email", "e_mail"):
+        if responses.get(key):
+            email_value = str(responses.get(key))
+            break
+
+    return LeadDetailResponse(
+        lead_id=lead.id,
+        form_id=lead.form_id,
+        form_name=lead.form_name or (form.form_name if form else None),
+        page_id=lead.form_id and form and form.page_id or None,
+        name=lead.full_name or lead.contact_name,
+        phone=lead.phone_number,
+        email=email_value,
+        state=lead.state,
+        facility_name=lead.facility_name,
+        campaign_id=lead.campaign_id,
+        campaign_name=lead.campaign_name,
+        ad_id=lead.ad_id,
+        ad_name=lead.ad_name,
+        created_at=lead.created_at,
+        form_responses=responses,
+        ctm_forward_status=lead.ctm_forward_status,
+        ctm_forwarded_at=lead.ctm_forwarded_at,
+        ctm_last_attempt_at=lead.ctm_last_attempt_at,
+        ctm_attempt_count=lead.ctm_attempt_count or 0,
+        ctm_last_error=lead.ctm_last_error,
+        ctm_last_status_code=lead.ctm_last_status_code,
+        ctm_receiver_url=_mask_url(form.ctm_receiver_url if form else None),
+        forwarding_enabled=bool(form.forwarding_enabled) if form else False,
+        payload_pairs=[[k, v] for k, v in payload_pairs],
+        payload_body=payload_body,
+    )

@@ -153,10 +153,14 @@ class CrossPlatformInsightsMixin:
                 return result
 
             async def _fetch_google():
+                # Pull conversions alongside performance so cross-platform CPL
+                # can use the category-filtered lead count (PR #183 §3.1)
+                # instead of raw all-category total_conversions.
                 result = await self.data_fetcher.fetch_comprehensive_data(
                     campaign_ids=final_google_ids,
                     start_date=start_date.date(),
                     end_date=end_date.date(),
+                    metrics_focus=['performance', 'conversions'],
                 )
                 logger.info(f"Google data fetched: {len(result.get('campaign_performance', []))} campaigns")
                 return result
@@ -414,12 +418,24 @@ class CrossPlatformInsightsMixin:
         if google_data and google_data.get("summary"):
             google_summary = google_data["summary"]
             comparison["platforms_available"].append("Google Ads")
+            # "leads" comes from conversion_actions filtered by category
+            # (PR #183 §3.1 — previously defaulted to PHONE_CALL_LEAD only).
+            # Falls back to total_conversions when conversion_actions isn't
+            # fetched or returns no categorized rows.
+            google_leads = google_summary.get("total_leads")
+            if google_leads is None:
+                google_leads = google_summary.get("total_conversions", 0)
+            google_cpl = google_summary.get("overall_cpl")
             comparison["google_summary"] = {
                 "spend": google_summary.get("total_cost", 0),
                 "conversions": google_summary.get("total_conversions", 0),
+                "leads": google_leads,
+                "leads_by_category": google_summary.get("leads_by_category"),
+                "lead_action_categories": google_summary.get("lead_action_categories"),
                 "impressions": google_summary.get("total_impressions", 0),
                 "clicks": google_summary.get("total_clicks", 0),
                 "cpa": google_summary.get("overall_cpa"),
+                "cpl": google_cpl,
                 "ctr": google_summary.get("overall_ctr", 0),
                 "roas": google_summary.get("overall_roas", 0),
                 "attribution_window": "30-day click"
@@ -431,31 +447,54 @@ class CrossPlatformInsightsMixin:
             google = comparison["google_summary"]
 
             total_spend = meta["spend"] + google["spend"]
-            total_leads_conversions = (meta.get("leads", 0) or 0) + (google.get("conversions", 0) or 0)
+            # Prefer category-filtered Google lead count over raw total_conversions
+            # (PR #183 §3.1). Falls through to conversions when no conversion_actions
+            # data is available (e.g., account-level lead-action rows missing).
+            google_leads = google.get("leads") or google.get("conversions", 0) or 0
+            meta_leads = meta.get("leads", 0) or 0
+            total_leads_conversions = meta_leads + google_leads
 
             comparison["unified_metrics"] = {
                 "total_combined_spend": round(total_spend, 2),
-                "total_combined_actions": total_leads_conversions,  # Meta leads + Google conversions
+                "total_combined_actions": total_leads_conversions,  # Meta leads + Google leads (category-filtered)
                 "spend_allocation": {
                     "meta_percent": round((meta["spend"] / total_spend * 100), 1) if total_spend > 0 else 0,
                     "google_percent": round((google["spend"] / total_spend * 100), 1) if total_spend > 0 else 0
                 },
                 "action_allocation": {
-                    "meta_percent": round(((meta.get("leads", 0) or 0) / total_leads_conversions * 100), 1) if total_leads_conversions > 0 else 0,
-                    "google_percent": round(((google.get("conversions", 0) or 0) / total_leads_conversions * 100), 1) if total_leads_conversions > 0 else 0
+                    "meta_percent": round((meta_leads / total_leads_conversions * 100), 1) if total_leads_conversions > 0 else 0,
+                    "google_percent": round((google_leads / total_leads_conversions * 100), 1) if total_leads_conversions > 0 else 0
                 }
             }
 
-            # Performance indicators
+            # Performance indicators — compare Meta CPL to Google CPL when available,
+            # falling back to CPA (all-conversion) when lead-action data is missing.
             meta_cpl = meta.get("cpl") or 0
+            google_cpl = google.get("cpl") or 0
             google_cpa = google.get("cpa") or 0
 
-            if meta_cpl and google_cpa:
+            if meta_cpl and google_cpl:
+                comparison["performance_indicators"]["cpl_comparison"] = {
+                    "meta_cpl": meta_cpl,
+                    "google_cpl": google_cpl,
+                    "difference_percent": round(((meta_cpl - google_cpl) / google_cpl * 100), 1) if google_cpl > 0 else 0,
+                    "note": (
+                        "Google CPL is based on conversion-action categories "
+                        f"{google.get('lead_action_categories') or ['PHONE_CALL_LEAD','SUBMIT_LEAD_FORM']}. "
+                        "Attribution windows differ - Meta (7d click/1d view) vs Google (30d click)."
+                    )
+                }
+            elif meta_cpl and google_cpa:
+                # Fallback: Meta CPL vs Google CPA (all conversions)
                 comparison["performance_indicators"]["cpl_cpa_comparison"] = {
                     "meta_cpl": meta_cpl,
                     "google_cpa": google_cpa,
                     "difference_percent": round(((meta_cpl - google_cpa) / google_cpa * 100), 1) if google_cpa > 0 else 0,
-                    "note": "Attribution windows differ - Meta (7d click/1d view) vs Google (30d click)"
+                    "note": (
+                        "Google CPA uses all conversion categories (fallback — no "
+                        "categorized lead conversions were available). "
+                        "Attribution windows differ - Meta (7d click/1d view) vs Google (30d click)."
+                    )
                 }
 
             # CTR comparison

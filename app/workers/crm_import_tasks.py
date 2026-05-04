@@ -39,8 +39,8 @@ def _update_progress(job_id: str, progress: dict):
     bind=True,
     queue="batch",
     max_retries=0,
-    time_limit=30 * 60,
-    soft_time_limit=25 * 60,
+    time_limit=180 * 60,     # 3 hours — large Salesforce exports (1M+ rows) need it
+    soft_time_limit=170 * 60,
     acks_late=True,
 )
 def run_crm_import(

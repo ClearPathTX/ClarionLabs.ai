@@ -369,6 +369,110 @@ class CampaignFetcherMixin:
             self.db.rollback()
             return []
 
+    async def fetch_google_daily_breakdown(
+        self,
+        campaign_ids: Optional[List[int]],
+        start_date: date_type,
+        end_date: date_type,
+        customer_ids: Optional[List[int]] = None,
+        limit: int = 2000,
+    ) -> List[Dict]:
+        """
+        Fetch per-day Google Ads campaign performance.
+
+        Groups `campaign_performance` rows by (date, campaign_id) and returns
+        one row per day per campaign with spend, clicks, conversions, and
+        impressions. Mirrors the Meta _fetch_daily_trends pattern but keeps
+        campaign-level granularity so "daily performance" questions can
+        surface per-campaign daily rows rather than an account-level aggregate.
+        """
+        try:
+            logger.info("=" * 80)
+            logger.info("FETCHING GOOGLE ADS DAILY BREAKDOWN")
+            logger.info(f"  Campaign IDs: {campaign_ids}")
+            logger.info(f"  Customer IDs: {customer_ids}")
+            logger.info(f"  Date Range: {start_date} to {end_date}")
+
+            query = self.db.query(
+                CampaignPerformance.date,
+                CampaignPerformance.customer_id,
+                CampaignPerformance.campaign_id,
+                CampaignPerformance.campaign_name,
+                func.sum(CampaignPerformance.impressions).label("impressions"),
+                func.sum(CampaignPerformance.clicks).label("clicks"),
+                func.sum(CampaignPerformance.cost_micros).label("cost_micros"),
+                func.sum(CampaignPerformance.conversions).label("conversions"),
+                func.sum(CampaignPerformance.conversion_value).label("conversion_value"),
+            ).filter(
+                CampaignPerformance.date >= start_date,
+                CampaignPerformance.date <= end_date,
+            )
+
+            if getattr(self, 'organization_id', None):
+                query = query.filter(
+                    CampaignPerformance.organization_id == self.organization_id
+                )
+
+            if customer_ids:
+                query = query.filter(
+                    CampaignPerformance.customer_id.in_(customer_ids)
+                )
+            if campaign_ids:
+                query = query.filter(
+                    CampaignPerformance.campaign_id.in_(campaign_ids)
+                )
+
+            query = query.group_by(
+                CampaignPerformance.date,
+                CampaignPerformance.customer_id,
+                CampaignPerformance.campaign_id,
+                CampaignPerformance.campaign_name,
+            ).order_by(
+                CampaignPerformance.date.asc(),
+                func.sum(CampaignPerformance.cost_micros).desc(),
+            ).limit(limit)
+
+            rows = query.all()
+
+            results: List[Dict] = []
+            for r in rows:
+                clicks = int(r.clicks or 0)
+                impressions = int(r.impressions or 0)
+                cost = float(r.cost_micros) / 1_000_000 if r.cost_micros else 0.0
+                conversions = float(r.conversions or 0)
+                conv_value = float(r.conversion_value or 0)
+
+                ctr = (clicks / impressions * 100) if impressions > 0 else 0.0
+                cpc = (cost / clicks) if clicks > 0 else 0.0
+                cpa = (cost / conversions) if conversions > 0 else 0.0
+                conv_rate = (conversions / clicks * 100) if clicks > 0 else 0.0
+
+                results.append({
+                    "date": r.date.isoformat() if r.date else None,
+                    "customer_id": r.customer_id,
+                    "campaign_id": r.campaign_id,
+                    "campaign_name": r.campaign_name,
+                    "impressions": impressions,
+                    "clicks": clicks,
+                    "cost": round(cost, 2),
+                    "conversions": round(conversions, 2),
+                    "conversion_value": round(conv_value, 2),
+                    "ctr": round(ctr, 2),
+                    "cpc": round(cpc, 2),
+                    "cpa": round(cpa, 2),
+                    "conversion_rate": round(conv_rate, 3),
+                })
+
+            logger.info(f"  Retrieved {len(results)} daily rows")
+            logger.info("=" * 80)
+
+            return results
+
+        except Exception as e:
+            logger.error(f"Error fetching Google daily breakdown: {str(e)}")
+            self.db.rollback()
+            return []
+
     def _aggregate_by_campaign(self, records: List[Dict], aggregation: str = 'average') -> List[Dict]:
         """
         Aggregate daily campaign records into campaign-level summaries.

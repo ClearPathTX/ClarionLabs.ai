@@ -14,7 +14,7 @@ Does NOT hard-delete forms that disappear from Meta — just leaves
 `last_seen_at` stale so operators can spot archived forms in the UI.
 """
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List, Optional
 
 import httpx
@@ -129,6 +129,26 @@ def _fetch_page_lead_forms(page_id: str, page_token: str) -> List[dict]:
     return all_forms
 
 
+def _parse_meta_created_time(value: Optional[str]) -> Optional[datetime]:
+    """Parse Meta's `created_time` ISO 8601 string into a naive UTC datetime
+    (matches the rest of the model's datetime fields, which are naive UTC)."""
+    if not value:
+        return None
+    try:
+        # Meta returns RFC3339 like "2025-04-12T10:34:56+0000". datetime
+        # accepts ":00" or "+0000" — normalize and strip tz to naive UTC.
+        s = str(value).strip().replace("Z", "+00:00")
+        # fromisoformat doesn't accept "+0000", needs "+00:00"
+        if len(s) >= 5 and (s[-5] in '+-') and s[-3] != ':':
+            s = s[:-2] + ':' + s[-2:]
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+        return dt
+    except Exception:
+        return None
+
+
 def _upsert_forms_for_page(db: Session, page: OrganizationMetaPage, forms: List[dict]) -> int:
     """Upsert a batch of forms discovered for a single page. Returns count touched."""
     touched = 0
@@ -139,6 +159,7 @@ def _upsert_forms_for_page(db: Session, page: OrganizationMetaPage, forms: List[
         if not form_id:
             continue
         form_name = form.get("name") or None
+        meta_created = _parse_meta_created_time(form.get("created_time"))
 
         existing = (
             db.query(MetaLeadForm)
@@ -155,6 +176,11 @@ def _upsert_forms_for_page(db: Session, page: OrganizationMetaPage, forms: List[
             existing.page_id_ref = page.id
             existing.last_seen_at = now
             existing.updated_at = now
+            # Backfill meta_created_time on existing rows whenever Meta returns
+            # one and ours is empty. Meta's value is immutable so we don't
+            # overwrite if we already have it.
+            if meta_created and existing.meta_created_time is None:
+                existing.meta_created_time = meta_created
         else:
             db.add(
                 MetaLeadForm(
@@ -165,6 +191,7 @@ def _upsert_forms_for_page(db: Session, page: OrganizationMetaPage, forms: List[
                     form_name=form_name,
                     first_seen_at=now,
                     last_seen_at=now,
+                    meta_created_time=meta_created,
                 )
             )
         touched += 1
