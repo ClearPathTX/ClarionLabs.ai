@@ -44,3 +44,15 @@ export const buildDrillQuery = (scope: PanelScope): string => {
 export interface PanelProps extends PanelScope {
   refreshNonce?: number
 }
+
+/* The dashboard is mounted at two paths: `/google-ads-dashboard` (internal
+ * users) and `/saas/analytics` (SaaS users). Drill links must stay on the
+ * same auth context — internal users navigating to a `/saas/analytics/...`
+ * URL would hit SaaSProtectedRoute and bounce, and vice versa. We sniff the
+ * current pathname rather than threading a prop through every panel. */
+export const getDashboardBasePath = (): string => {
+  if (typeof window === 'undefined') return '/google-ads-dashboard'
+  return window.location.pathname.startsWith('/saas/analytics')
+    ? '/saas/analytics'
+    : '/google-ads-dashboard'
+}

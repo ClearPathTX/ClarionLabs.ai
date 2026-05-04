@@ -12,7 +12,10 @@ import { DayDeviceHeatmap } from '../components/google-ads/v2/ad-groups/DayDevic
 import { KeywordsTable } from '../components/google-ads/v2/keywords/KeywordsTable'
 import { QualityScoreTrend } from '../components/google-ads/v2/keywords/QualityScoreTrend'
 import { SearchTermsTable } from '../components/google-ads/v2/search-terms/SearchTermsTable'
-import type { PanelProps } from '../components/google-ads/v2/shared/panelOptions'
+import {
+  getDashboardBasePath,
+  type PanelProps,
+} from '../components/google-ads/v2/shared/panelOptions'
 
 export const GoogleAdsAdGroupDetail = () => {
   const { campaignId, adGroupId } = useParams<{ campaignId: string; adGroupId: string }>()
@@ -36,12 +39,13 @@ export const GoogleAdsAdGroupDetail = () => {
   )
 
   const backQuery = searchParams.toString()
-  const campaignBack = `/google-ads-dashboard/campaign/${campaignId}?${backQuery}`
+  const basePath = getDashboardBasePath()
+  const campaignBack = `${basePath}/campaign/${campaignId}?${backQuery}`
 
   return (
     <div className="gads-v2">
       <GlobalNav
-        module={{ title: 'Google Ads', path: '/google-ads-dashboard' }}
+        module={{ title: 'Google Ads', path: basePath }}
         trailing={[
           { label: `Campaign ${campaignId}`, path: campaignBack },
           { label: `Ad group ${adGroupId}` },
@@ -51,7 +55,7 @@ export const GoogleAdsAdGroupDetail = () => {
       <div className="gads-page">
         <GADrillHeader
           breadcrumb={[
-            { label: 'Google Ads', to: `/google-ads-dashboard?${backQuery}` },
+            { label: 'Google Ads', to: `${basePath}?${backQuery}` },
             { label: `Campaign ${campaignId}`, to: campaignBack },
             { label: `Ad group ${adGroupId}` },
           ]}

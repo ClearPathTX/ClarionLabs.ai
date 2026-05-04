@@ -1,10 +1,19 @@
 import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { googleAdsDashboardApi, type LandingPageRow } from '../../../../services/googleAdsDashboardApi'
 import { PanelLoading, PanelError, PanelEmpty } from '../shared/PanelStates'
-import { buildOptions, type PanelProps } from '../shared/panelOptions'
+import {
+  buildOptions,
+  buildDrillQuery,
+  getDashboardBasePath,
+  type PanelProps,
+} from '../shared/panelOptions'
 import { fmtCompact, fmtPct } from '../shared/format'
 
 export const LandingPagesPanel = (scope: PanelProps) => {
+  const navigate = useNavigate()
+  const basePath = getDashboardBasePath()
+  const drillQuery = buildDrillQuery(scope)
   const [rows, setRows] = useState<LandingPageRow[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -73,7 +82,15 @@ export const LandingPagesPanel = (scope: PanelProps) => {
             </thead>
             <tbody>
               {rows.map((r, i) => (
-                <tr key={`${r.landing_page}-${i}`}>
+                <tr
+                  key={`${r.landing_page}-${i}`}
+                  className="gads-clickable"
+                  onClick={() => {
+                    const p = new URLSearchParams(drillQuery)
+                    p.set('url', r.landing_page)
+                    navigate(`${basePath}/landing-page?${p.toString()}`)
+                  }}
+                >
                   <td
                     className="gads-table-row-primary"
                     style={{

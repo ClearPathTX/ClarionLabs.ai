@@ -8,6 +8,7 @@ import { PanelLoading, PanelError, PanelEmpty } from '../shared/PanelStates'
 import {
   buildOptions,
   buildDrillQuery,
+  getDashboardBasePath,
   type PanelProps,
 } from '../shared/panelOptions'
 import { fmtCurrency, fmtCompact, fmtPct, fmtX } from '../shared/format'
@@ -60,6 +61,7 @@ export const TopCampaignsTable = (scope: PanelProps) => {
   ])
 
   const drillQuery = buildDrillQuery(scope)
+  const basePath = getDashboardBasePath()
 
   return (
     <div className="gads-panel" style={{ padding: 0, overflow: 'hidden' }}>
@@ -99,7 +101,7 @@ export const TopCampaignsTable = (scope: PanelProps) => {
                   className="gads-clickable"
                   onClick={() =>
                     navigate(
-                      `/google-ads-dashboard/campaign/${r.campaign_id}?${drillQuery}`,
+                      `${basePath}/campaign/${r.campaign_id}?${drillQuery}`,
                     )
                   }
                 >

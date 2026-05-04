@@ -12,7 +12,10 @@ import { DayDeviceHeatmap } from '../components/google-ads/v2/ad-groups/DayDevic
 import { KeywordsTable } from '../components/google-ads/v2/keywords/KeywordsTable'
 import { SearchTermsTable } from '../components/google-ads/v2/search-terms/SearchTermsTable'
 import { KeywordRecommendationsPanel } from '../components/google-ads/v2/search-terms/KeywordRecommendationsPanel'
-import type { PanelProps } from '../components/google-ads/v2/shared/panelOptions'
+import {
+  getDashboardBasePath,
+  type PanelProps,
+} from '../components/google-ads/v2/shared/panelOptions'
 
 export const GoogleAdsCampaignDetail = () => {
   const { campaignId } = useParams<{ campaignId: string }>()
@@ -35,24 +38,25 @@ export const GoogleAdsCampaignDetail = () => {
   )
 
   const backQuery = searchParams.toString()
+  const basePath = getDashboardBasePath()
 
   return (
     <div className="gads-v2">
       <GlobalNav
-        module={{ title: 'Google Ads', path: '/google-ads-dashboard' }}
+        module={{ title: 'Google Ads', path: basePath }}
         trailing={[{ label: `Campaign ${campaignId}` }]}
       />
 
       <div className="gads-page">
         <GADrillHeader
           breadcrumb={[
-            { label: 'Google Ads', to: `/google-ads-dashboard?${backQuery}` },
-            { label: 'Campaigns', to: `/google-ads-dashboard?tab=campaigns&${backQuery}` },
+            { label: 'Google Ads', to: `${basePath}?${backQuery}` },
+            { label: 'Campaigns', to: `${basePath}?tab=campaigns&${backQuery}` },
             { label: `Campaign ${campaignId}` },
           ]}
           title={`Campaign ${campaignId}`}
           subtitle="Performance, ad groups, keywords & search terms scoped to this campaign"
-          backTo={`/google-ads-dashboard?tab=campaigns&${backQuery}`}
+          backTo={`${basePath}?tab=campaigns&${backQuery}`}
         />
 
         <ExecutiveKPIGrid {...panelProps} />

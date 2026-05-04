@@ -27,6 +27,7 @@ import {
   fmtPct,
   fmtX,
 } from '../components/google-ads/v2/shared/format'
+import { getDashboardBasePath } from '../components/google-ads/v2/shared/panelOptions'
 
 export const GoogleAdsAdDetail = () => {
   const { campaignId, adGroupId, adId } = useParams<{
@@ -81,13 +82,14 @@ export const GoogleAdsAdDetail = () => {
   }, [adId, apiOptions])
 
   const backQuery = searchParams.toString()
-  const adGroupBack = `/google-ads-dashboard/campaign/${campaignId}/ad-group/${adGroupId}?${backQuery}`
-  const campaignBack = `/google-ads-dashboard/campaign/${campaignId}?${backQuery}`
+  const basePath = getDashboardBasePath()
+  const adGroupBack = `${basePath}/campaign/${campaignId}/ad-group/${adGroupId}?${backQuery}`
+  const campaignBack = `${basePath}/campaign/${campaignId}?${backQuery}`
 
   return (
     <div className="gads-v2">
       <GlobalNav
-        module={{ title: 'Google Ads', path: '/google-ads-dashboard' }}
+        module={{ title: 'Google Ads', path: basePath }}
         trailing={[
           { label: `Campaign ${campaignId}`, path: campaignBack },
           { label: `Ad group ${adGroupId}`, path: adGroupBack },
@@ -98,7 +100,7 @@ export const GoogleAdsAdDetail = () => {
       <div className="gads-page">
         <GADrillHeader
           breadcrumb={[
-            { label: 'Google Ads', to: `/google-ads-dashboard?${backQuery}` },
+            { label: 'Google Ads', to: `${basePath}?${backQuery}` },
             { label: `Campaign ${campaignId}`, to: campaignBack },
             { label: `Ad group ${adGroupId}`, to: adGroupBack },
             { label: `Ad ${adId}` },

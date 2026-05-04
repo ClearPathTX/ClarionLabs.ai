@@ -269,6 +269,108 @@ export interface ChannelValueRow {
   roas: number
 }
 
+export interface TriggeringSearchTermRow {
+  search_term: string
+  campaign_name: string | null
+  ad_network_type: string | null
+  impressions: number
+  clicks: number
+  cost: number
+  conversions: number
+  cost_per_conversion: number
+  ctr: number
+}
+
+export interface MatchedKeywordRow {
+  keyword_text: string
+  match_type: string | null
+  keyword_criterion_id: string | null
+  campaign_name: string | null
+  ad_group_name: string | null
+  impressions: number
+  clicks: number
+  cost: number
+  conversions: number
+}
+
+export interface ConversionActionTrendPoint {
+  date: string
+  conversions: number
+  conversion_value: number
+}
+
+export interface ConversionActionMeta {
+  conversion_action_id: string
+  conversion_action_name: string
+  category: string | null
+  action_type: string | null
+  origin: string | null
+  primary_for_goal: boolean
+  counting_type: string | null
+  attribution_model: string | null
+}
+
+export interface ConversionActionDetailResponse {
+  meta: ConversionActionMeta
+  trend: ConversionActionTrendPoint[]
+}
+
+export interface ConversionActionByCampaignRow {
+  campaign_id: string
+  campaign_name: string | null
+  conversions: number
+  conversion_value: number
+}
+
+export interface LandingPageTrendPoint {
+  date: string
+  sessions: number
+  active_users: number
+  engaged_sessions: number
+  bounce_rate: number
+  avg_session_duration: number
+  conversions: number
+}
+
+export interface LandingPageScrollBucket {
+  percent_scrolled: number
+  event_count: number
+}
+
+export interface LandingPageHourlyPoint {
+  hour: number
+  sessions: number
+  conversions: number
+}
+
+export interface LandingPageDetailResponse {
+  ga4_connected: boolean
+  trend: LandingPageTrendPoint[]
+  scroll_buckets: LandingPageScrollBucket[]
+  hourly: {
+    data: LandingPageHourlyPoint[]
+    landing_page_specific: boolean
+  }
+}
+
+export interface LandingPageAttributionData {
+  sessions: number
+  avg_bounce_rate: number
+  avg_engagement_rate: number
+  avg_session_duration: number
+  ga4_conversions: number
+  total_leads: number
+  vob_leads: number
+  admits: number
+  session_to_lead_rate: number
+  lead_to_admit_rate: number
+}
+
+export interface LandingPageAttributionResponse {
+  ga4_connected: boolean
+  data: LandingPageAttributionData | null
+}
+
 export interface DayDeviceCell {
   day_of_week: string
   device: string | null
@@ -400,9 +502,29 @@ class GoogleAdsDashboardApiService {
   }
 
   private async fetch<T>(endpoint: string, options: GoogleAdsApiOptions = {}, useCache = true): Promise<T> {
+    return this.fetchWithExtras<T>(endpoint, options, undefined, useCache)
+  }
+
+  /** Same caching path as fetch(), but allows extra query params not in
+   * GoogleAdsApiOptions (status filters, network, search-term values, etc.).
+   * The extras participate in the cache key so different combinations
+   * cache independently. Path interpolation can be done by the caller via
+   * `endpoint` (e.g. `/conversion-actions/${id}/detail`). */
+  private async fetchWithExtras<T>(
+    endpoint: string,
+    options: GoogleAdsApiOptions = {},
+    extras?: Record<string, string | number | boolean | undefined>,
+    useCache = true,
+  ): Promise<T> {
     const params = this.buildParams(options)
+    if (extras) {
+      for (const [k, v] of Object.entries(extras)) {
+        if (v === undefined || v === null || v === '') continue
+        params.append(k, String(v))
+      }
+    }
     const url = `${this.baseUrl}/google-ads-dashboard${endpoint}${params.toString() ? '?' + params.toString() : ''}`
-    const key = cacheKey(endpoint, options as Record<string, unknown>)
+    const key = cacheKey(endpoint, { ...options, ...(extras ?? {}) } as Record<string, unknown>)
     if (useCache) {
       const cached = getFromCache<T>(key)
       if (cached) return cached
@@ -456,36 +578,13 @@ class GoogleAdsDashboardApiService {
     return this.fetch('/ad-groups', options)
   }
   getAds(options: GoogleAdsApiOptions = {}, problemOnly = false): Promise<AdRow[]> {
-    const params = this.buildParams(options)
-    if (problemOnly) params.append('problem_only', 'true')
-    const url = `${this.baseUrl}/google-ads-dashboard/ads?${params.toString()}`
-    return apiFetch(url, {
-      method: 'GET',
-      headers: { Authorization: this.authHeader(), 'Content-Type': 'application/json' },
-    }).then(res => {
-      if (!res.ok) throw new Error(`Failed to fetch ads: ${res.statusText}`)
-      return res.json()
-    })
+    return this.fetchWithExtras('/ads', options, { problem_only: problemOnly ? 'true' : undefined })
   }
   getAdStrengthDistribution(options: GoogleAdsApiOptions = {}): Promise<AdStrengthBucket[]> {
     return this.fetch('/ad-strength-distribution', options)
   }
   getAdDetail(adId: string | number, options: GoogleAdsApiOptions = {}): Promise<AdDetail> {
-    const params = this.buildParams(options)
-    const url = `${this.baseUrl}/google-ads-dashboard/ads/${adId}/detail${params.toString() ? '?' + params.toString() : ''}`
-    const key = cacheKey(`/ads/${adId}/detail`, options as Record<string, unknown>)
-    const cached = getFromCache<AdDetail>(key)
-    if (cached) return Promise.resolve(cached)
-    return apiFetch(url, {
-      method: 'GET',
-      headers: { Authorization: this.authHeader(), 'Content-Type': 'application/json' },
-    }).then(res => {
-      if (!res.ok) throw new Error(`Failed to fetch ad detail: ${res.statusText}`)
-      return res.json()
-    }).then((data: AdDetail) => {
-      setInCache(key, data)
-      return data
-    })
+    return this.fetchWithExtras(`/ads/${adId}/detail`, options)
   }
 
   // ---- Keywords / Search Terms ----
@@ -496,16 +595,9 @@ class GoogleAdsDashboardApiService {
     return this.fetch('/quality-score-distribution', options)
   }
   getSearchTerms(options: GoogleAdsApiOptions = {}, network = 'SEARCH', wastedThreshold = 20): Promise<SearchTermRow[]> {
-    const params = this.buildParams(options)
-    params.append('network', network)
-    params.append('wasted_threshold', String(wastedThreshold))
-    const url = `${this.baseUrl}/google-ads-dashboard/search-terms?${params.toString()}`
-    return apiFetch(url, {
-      method: 'GET',
-      headers: { Authorization: this.authHeader(), 'Content-Type': 'application/json' },
-    }).then(res => {
-      if (!res.ok) throw new Error(`Failed to fetch search terms: ${res.statusText}`)
-      return res.json()
+    return this.fetchWithExtras('/search-terms', options, {
+      network,
+      wasted_threshold: wastedThreshold,
     })
   }
   getSearchTermsConverting(options: GoogleAdsApiOptions = {}): Promise<SearchTermRow[]> {
@@ -554,27 +646,62 @@ class GoogleAdsDashboardApiService {
     return this.fetch('/keywords/quality-score-trend', options)
   }
   getSearchTermRecommendations(options: GoogleAdsApiOptions = {}, status = 'pending'): Promise<KeywordRecommendation[]> {
-    const params = this.buildParams(options)
-    params.append('status', status)
-    const url = `${this.baseUrl}/google-ads-dashboard/search-term-recommendations?${params.toString()}`
-    return apiFetch(url, {
-      method: 'GET',
-      headers: { Authorization: this.authHeader(), 'Content-Type': 'application/json' },
-    }).then(res => {
-      if (!res.ok) throw new Error(`Failed to fetch search term recommendations: ${res.statusText}`)
-      return res.json()
-    })
+    return this.fetchWithExtras('/search-term-recommendations', options, { status })
   }
   getSearchTermNegativeRecommendations(options: GoogleAdsApiOptions = {}, status = 'pending'): Promise<NegativeKeywordRecommendation[]> {
-    const params = this.buildParams(options)
-    params.append('status', status)
-    const url = `${this.baseUrl}/google-ads-dashboard/search-term-recommendations/negatives?${params.toString()}`
-    return apiFetch(url, {
-      method: 'GET',
-      headers: { Authorization: this.authHeader(), 'Content-Type': 'application/json' },
-    }).then(res => {
-      if (!res.ok) throw new Error(`Failed to fetch negative recommendations: ${res.statusText}`)
-      return res.json()
+    return this.fetchWithExtras('/search-term-recommendations/negatives', options, { status })
+  }
+
+  // ---- Drill detail (Phase 2) ----
+  getKeywordTriggeringSearchTerms(
+    options: GoogleAdsApiOptions = {},
+    keywordText: string,
+    matchType?: string,
+  ): Promise<TriggeringSearchTermRow[]> {
+    return this.fetchWithExtras('/keywords/triggering-search-terms', options, {
+      keyword_text: keywordText,
+      match_type: matchType,
+    })
+  }
+
+  getSearchTermMatchedKeywords(
+    options: GoogleAdsApiOptions = {},
+    searchTerm: string,
+  ): Promise<MatchedKeywordRow[]> {
+    return this.fetchWithExtras('/search-terms/matched-keywords', options, {
+      search_term: searchTerm,
+    })
+  }
+
+  getConversionActionDetail(
+    actionId: string | number,
+    options: GoogleAdsApiOptions = {},
+  ): Promise<ConversionActionDetailResponse> {
+    return this.fetchWithExtras(`/conversion-actions/${actionId}/detail`, options)
+  }
+
+  getConversionActionByCampaign(
+    actionId: string | number,
+    options: GoogleAdsApiOptions = {},
+  ): Promise<ConversionActionByCampaignRow[]> {
+    return this.fetchWithExtras(`/conversion-actions/${actionId}/by-campaign`, options)
+  }
+
+  getLandingPageDetail(
+    options: GoogleAdsApiOptions = {},
+    landingPage: string,
+  ): Promise<LandingPageDetailResponse> {
+    return this.fetchWithExtras('/ga4/landing-pages/detail', options, {
+      landing_page: landingPage,
+    })
+  }
+
+  getLandingPageAttribution(
+    options: GoogleAdsApiOptions = {},
+    landingPage: string,
+  ): Promise<LandingPageAttributionResponse> {
+    return this.fetchWithExtras('/ga4/landing-pages/attribution', options, {
+      landing_page: landingPage,
     })
   }
 

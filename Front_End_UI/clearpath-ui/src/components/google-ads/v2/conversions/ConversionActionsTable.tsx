@@ -1,14 +1,23 @@
 import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { CheckCircle2 } from 'lucide-react'
 import {
   googleAdsDashboardApi,
   type ConversionActionRow,
 } from '../../../../services/googleAdsDashboardApi'
 import { PanelLoading, PanelError, PanelEmpty } from '../shared/PanelStates'
-import { buildOptions, type PanelProps } from '../shared/panelOptions'
+import {
+  buildOptions,
+  buildDrillQuery,
+  getDashboardBasePath,
+  type PanelProps,
+} from '../shared/panelOptions'
 import { fmtCurrency, fmtCompact } from '../shared/format'
 
 export const ConversionActionsTable = (scope: PanelProps) => {
+  const navigate = useNavigate()
+  const basePath = getDashboardBasePath()
+  const drillQuery = buildDrillQuery(scope)
   const [rows, setRows] = useState<ConversionActionRow[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -76,7 +85,15 @@ export const ConversionActionsTable = (scope: PanelProps) => {
           </thead>
           <tbody>
             {rows.map(r => (
-              <tr key={r.conversion_action_id}>
+              <tr
+                key={r.conversion_action_id}
+                className="gads-clickable"
+                onClick={() =>
+                  navigate(
+                    `${basePath}/conversion-action/${r.conversion_action_id}?${drillQuery}`,
+                  )
+                }
+              >
                 <td className="gads-table-row-primary">{r.conversion_action_name}</td>
                 <td>
                   <span className="gads-pill gads-pill-mute">{r.category ?? '—'}</span>

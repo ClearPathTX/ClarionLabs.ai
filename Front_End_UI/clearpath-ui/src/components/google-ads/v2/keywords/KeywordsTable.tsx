@@ -1,11 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Download } from 'lucide-react'
 import {
   googleAdsDashboardApi,
   type KeywordRow,
 } from '../../../../services/googleAdsDashboardApi'
 import { PanelLoading, PanelError, PanelEmpty } from '../shared/PanelStates'
-import { buildOptions, type PanelProps } from '../shared/panelOptions'
+import {
+  buildOptions,
+  buildDrillQuery,
+  getDashboardBasePath,
+  type PanelProps,
+} from '../shared/panelOptions'
 import { fmtCurrency, fmtCompact, fmtPct } from '../shared/format'
 
 const qsColor = (qs: number | null): string => {
@@ -16,6 +22,9 @@ const qsColor = (qs: number | null): string => {
 }
 
 export const KeywordsTable = (scope: PanelProps) => {
+  const navigate = useNavigate()
+  const basePath = getDashboardBasePath()
+  const drillQuery = buildDrillQuery(scope)
   const [rows, setRows] = useState<KeywordRow[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -119,7 +128,16 @@ export const KeywordsTable = (scope: PanelProps) => {
             </thead>
             <tbody>
               {filtered.map((r, i) => (
-                <tr key={`${r.keyword_text}-${i}`}>
+                <tr
+                  key={`${r.keyword_text}-${i}`}
+                  className="gads-clickable"
+                  onClick={() => {
+                    const p = new URLSearchParams(drillQuery)
+                    p.set('text', r.keyword_text)
+                    if (r.match_type) p.set('match_type', r.match_type)
+                    navigate(`${basePath}/keyword?${p.toString()}`)
+                  }}
+                >
                   <td className="gads-table-row-primary">{r.keyword_text}</td>
                   <td>
                     <span className="gads-pill gads-pill-mute">{r.match_type ?? '—'}</span>

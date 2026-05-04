@@ -1,19 +1,28 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { AlertTriangle, Download } from 'lucide-react'
 import {
   googleAdsDashboardApi,
   type SearchTermRow,
 } from '../../../../services/googleAdsDashboardApi'
 import { PanelLoading, PanelError, PanelEmpty } from '../shared/PanelStates'
-import { buildOptions, type PanelProps } from '../shared/panelOptions'
+import {
+  buildOptions,
+  buildDrillQuery,
+  getDashboardBasePath,
+  type PanelProps,
+} from '../shared/panelOptions'
 import { fmtCurrency, fmtCompact, fmtPct } from '../shared/format'
 
 interface Props extends PanelProps {
-  network?: 'SEARCH' | 'SEARCH_PARTNERS' | 'ALL'
+  network?: 'SEARCH' | 'SEARCH_PARTNERS' | 'YOUTUBE' | 'ALL'
   convertingOnly?: boolean
 }
 
 export const SearchTermsTable = ({ network = 'SEARCH', convertingOnly = false, ...scope }: Props) => {
+  const navigate = useNavigate()
+  const basePath = getDashboardBasePath()
+  const drillQuery = buildDrillQuery(scope)
   const [rows, setRows] = useState<SearchTermRow[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -134,7 +143,13 @@ export const SearchTermsTable = ({ network = 'SEARCH', convertingOnly = false, .
               {filtered.map((r, i) => (
                 <tr
                   key={`${r.search_term}-${i}`}
+                  className="gads-clickable"
                   style={r.is_wasted ? { background: 'var(--crit-soft)' } : undefined}
+                  onClick={() => {
+                    const p = new URLSearchParams(drillQuery)
+                    p.set('term', r.search_term)
+                    navigate(`${basePath}/search-term?${p.toString()}`)
+                  }}
                 >
                   <td className="gads-table-row-primary">
                     {r.is_wasted && (

@@ -55,6 +55,10 @@ import { GoogleAdsDashboard } from './pages/GoogleAdsDashboard'
 import { GoogleAdsCampaignDetail } from './pages/GoogleAdsCampaignDetail'
 import { GoogleAdsAdGroupDetail } from './pages/GoogleAdsAdGroupDetail'
 import { GoogleAdsAdDetail } from './pages/GoogleAdsAdDetail'
+import { GoogleAdsKeywordDetail } from './pages/GoogleAdsKeywordDetail'
+import { GoogleAdsSearchTermDetail } from './pages/GoogleAdsSearchTermDetail'
+import { GoogleAdsConversionActionDetail } from './pages/GoogleAdsConversionActionDetail'
+import { GoogleAdsLandingPageDetail } from './pages/GoogleAdsLandingPageDetail'
 import { BEN } from './pages/BEN'
 import { AutoDialer } from './pages/AutoDialer'
 import { ActivityDashboard } from './pages/ActivityDashboard'
@@ -249,6 +253,10 @@ function App() {
         <Route path="/google-ads-dashboard/campaign/:campaignId" element={<ProtectedRoute><RepGuard><GoogleAdsCampaignDetail /></RepGuard></ProtectedRoute>} />
         <Route path="/google-ads-dashboard/campaign/:campaignId/ad-group/:adGroupId" element={<ProtectedRoute><RepGuard><GoogleAdsAdGroupDetail /></RepGuard></ProtectedRoute>} />
         <Route path="/google-ads-dashboard/campaign/:campaignId/ad-group/:adGroupId/ad/:adId" element={<ProtectedRoute><RepGuard><GoogleAdsAdDetail /></RepGuard></ProtectedRoute>} />
+        <Route path="/google-ads-dashboard/keyword" element={<ProtectedRoute><RepGuard><GoogleAdsKeywordDetail /></RepGuard></ProtectedRoute>} />
+        <Route path="/google-ads-dashboard/search-term" element={<ProtectedRoute><RepGuard><GoogleAdsSearchTermDetail /></RepGuard></ProtectedRoute>} />
+        <Route path="/google-ads-dashboard/conversion-action/:actionId" element={<ProtectedRoute><RepGuard><GoogleAdsConversionActionDetail /></RepGuard></ProtectedRoute>} />
+        <Route path="/google-ads-dashboard/landing-page" element={<ProtectedRoute><RepGuard><GoogleAdsLandingPageDetail /></RepGuard></ProtectedRoute>} />
         <Route path="/ctm-dashboard" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><CTMDashboard /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/ctm-dashboard/agent/:agentName" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><CTMAgentProfile /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
 
@@ -319,6 +327,13 @@ function App() {
         {/* SaaS App routes - same components but with SaaS auth */}
         <Route path="/saas/analyst" element={<SaaSProtectedRoute><AnalystPage /></SaaSProtectedRoute>} />
         <Route path="/saas/analytics" element={<SaaSProtectedRoute><SaaSGoogleAdsDashboard /></SaaSProtectedRoute>} />
+        <Route path="/saas/analytics/campaign/:campaignId" element={<SaaSProtectedRoute><GoogleAdsCampaignDetail /></SaaSProtectedRoute>} />
+        <Route path="/saas/analytics/campaign/:campaignId/ad-group/:adGroupId" element={<SaaSProtectedRoute><GoogleAdsAdGroupDetail /></SaaSProtectedRoute>} />
+        <Route path="/saas/analytics/campaign/:campaignId/ad-group/:adGroupId/ad/:adId" element={<SaaSProtectedRoute><GoogleAdsAdDetail /></SaaSProtectedRoute>} />
+        <Route path="/saas/analytics/keyword" element={<SaaSProtectedRoute><GoogleAdsKeywordDetail /></SaaSProtectedRoute>} />
+        <Route path="/saas/analytics/search-term" element={<SaaSProtectedRoute><GoogleAdsSearchTermDetail /></SaaSProtectedRoute>} />
+        <Route path="/saas/analytics/conversion-action/:actionId" element={<SaaSProtectedRoute><GoogleAdsConversionActionDetail /></SaaSProtectedRoute>} />
+        <Route path="/saas/analytics/landing-page" element={<SaaSProtectedRoute><GoogleAdsLandingPageDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/recommendations" element={<SaaSProtectedRoute><Recommendations /></SaaSProtectedRoute>} />
         <Route path="/saas/outcomes" element={<SaaSProtectedRoute><OutcomesDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/campaign/:campaignId" element={<SaaSProtectedRoute><CampaignDetail /></SaaSProtectedRoute>} />
