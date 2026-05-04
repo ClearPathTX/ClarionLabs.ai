@@ -210,7 +210,8 @@ class CRMImportOrchestrator:
     IMPORT_ORDER = {
         "account": 0, "contact": 1, "lead": 2, "opportunity": 3,
         "vob": 4, "pre_screen": 5, "task": 6, "opportunity_history": 7,
-        "substance": 8, "medication": 9, "treatment_stay": 10, "hospitalization": 11,
+        "pitch_note": 8,
+        "substance": 9, "medication": 10, "treatment_stay": 11, "hospitalization": 12,
     }
 
     def __init__(self, db: Session, org_id: str, user_id: Optional[int],
@@ -507,6 +508,8 @@ class CRMImportOrchestrator:
             result = self._import_tasks(rows, field_map, custom_field_name_map, skip_cols, mode)
         elif object_type == "opportunity_history":
             result = self._import_opportunity_history(rows, field_map, custom_field_name_map, skip_cols, mode)
+        elif object_type == "pitch_note":
+            result = self._import_pitch_notes(rows, field_map, custom_field_name_map, skip_cols, mode)
         elif object_type in ("substance", "medication", "treatment_stay", "hospitalization"):
             result = self._import_secondary_object(rows, object_type)
         else:
@@ -979,6 +982,12 @@ class CRMImportOrchestrator:
         for i, row in enumerate(rows, start=2):
             try:
                 mapped = self._apply_mappings(row, field_map, custom_map, skip_cols)
+
+                # Assemble contact_name from separate first/last when mapped individually
+                first = mapped.pop("_first_name", "").strip()
+                last = mapped.pop("_last_name", "").strip()
+                if (first or last) and not mapped.get("contact_name"):
+                    mapped["contact_name"] = f"{first} {last}".strip()
 
                 sf_id = mapped.pop("_sf_id", None) or row.get("Id", "").strip() or None
 
@@ -1587,6 +1596,114 @@ class CRMImportOrchestrator:
             self.db.commit()
             self.db.expunge_all()
             self._report_progress("opportunity_history", batch_pending)
+
+        return {"created": created, "updated": 0, "skipped": skipped, "errors": errors[:50]}
+
+    # -------------------------------------------------------------------------
+    # PITCH NOTE IMPORT (Pitch_Note__c → crm_lead_notes)
+    # -------------------------------------------------------------------------
+
+    def _import_pitch_notes(
+        self,
+        rows,
+        field_map: Dict[str, str],
+        custom_map: Dict[str, str],
+        skip_cols: set,
+        mode: str,
+    ) -> dict:
+        """Import Salesforce Pitch_Note__c records into crm_lead_notes.
+
+        Each pitch note is stored as note_type='pitch_note'. Key fields are
+        preserved in metadata_json so they can be queried/displayed without
+        parsing free-text content. Unresolvable opportunity refs are allowed —
+        notes are stored with lead_id=NULL rather than dropped.
+        """
+        BATCH_SIZE = 2000
+        created, skipped = 0, 0
+        batch_pending = 0
+        errors = []
+
+        self._load_sf_id_maps()
+
+        for i, row in enumerate(rows, start=2):
+            try:
+                mapped = self._apply_mappings(row, field_map, custom_map, skip_cols)
+
+                opp_ref = mapped.pop("_opp_ref", None) or row.get("Opportunity__c", "").strip()
+                lead_id = self._resolve_sf_ref(opp_ref)
+
+                # Build readable content from pitch fields
+                lines = []
+                facility = mapped.get("pitched_facility", "").strip()
+                outcome = mapped.get("outcome", "").strip()
+                objection = mapped.get("primary_objection", "").strip()
+                secondary_obj = mapped.get("secondary_objection", "").strip()
+                explanation = mapped.get("objection_explanation", "").strip()
+                comments = mapped.get("comments", "").strip()
+
+                if facility:
+                    lines.append(f"Facility Pitched: {facility}")
+                if outcome:
+                    lines.append(f"Outcome: {outcome}")
+                if objection:
+                    lines.append(f"Primary Objection: {objection}")
+                if secondary_obj:
+                    lines.append(f"Secondary Objection: {secondary_obj}")
+                if explanation:
+                    lines.append(f"Explanation: {explanation}")
+                if comments:
+                    lines.append(f"Comments: {comments}")
+
+                content = "\n".join(lines) if lines else "(pitch note)"
+
+                note = CRMLeadNote(
+                    id=str(uuid.uuid4()),
+                    organization_id=self.org_id,
+                    lead_id=lead_id,  # nullable — orphan notes allowed
+                    user_id=self.user_id,
+                    content=content,
+                    note_type="pitch_note",
+                    metadata_json={
+                        "sf_pitch_note_id": row.get("Id", "") or None,
+                        "pitched_facility": facility or None,
+                        "outcome": outcome or None,
+                        "primary_objection": objection or None,
+                        "secondary_objection": secondary_obj or None,
+                        "ec_involved": mapped.get("ec_involved") or None,
+                        "ec_supportive": mapped.get("ec_supportive") or None,
+                        "oon_explained": mapped.get("oon_explained") or None,
+                        "attempted_pr_collection": mapped.get("attempted_pr_collection") or None,
+                        "attempted_travel_collection": mapped.get("attempted_travel_collection") or None,
+                        "discussed_los": mapped.get("discussed_los") or None,
+                        "location_disclosed": mapped.get("location_disclosed") or None,
+                        "sf_opp_id": opp_ref or None,
+                    },
+                    created_at=self._parse_datetime(mapped.get("created_at")) or datetime.utcnow(),
+                )
+                self.db.add(note)
+                created += 1
+                batch_pending += 1
+
+                if batch_pending >= BATCH_SIZE:
+                    self.db.commit()
+                    self.db.expunge_all()
+                    self._ensure_rls()
+                    self._report_progress("pitch_note", batch_pending)
+                    logger.info(f"Pitch note import batch commit: {created} created so far")
+                    batch_pending = 0
+
+            except Exception as e:
+                errors.append(f"Row {i}: {str(e)[:200]}")
+                try:
+                    self.db.rollback()
+                    self._ensure_rls()
+                except Exception:
+                    pass
+
+        if batch_pending:
+            self.db.commit()
+            self.db.expunge_all()
+            self._report_progress("pitch_note", batch_pending)
 
         return {"created": created, "updated": 0, "skipped": skipped, "errors": errors[:50]}
 
