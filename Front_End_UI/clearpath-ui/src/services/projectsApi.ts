@@ -63,6 +63,28 @@ export interface PinnedArtifactCreate {
   source_conversation_id?: number
 }
 
+/** Auto-detected recurring topic for a project. Populated by the Track B
+ *  nightly project_memory worker; the right-rail surfaces these so users can
+ *  click into a topic they've revisited multiple times. */
+export interface RecurringTopic {
+  topic: string
+  last_seen?: string | null
+  mention_count: number
+  thread_ids: number[]
+}
+
+/** One bucket per data source. Mirrors the backend's
+ *  `_compute_data_source_health` rubric. */
+export type DataSourceHealthStatus = 'connected' | 'stale' | 'disconnected'
+
+/** The knowledge-panel composite payload — one fetch backs all three sections
+ *  in the right rail. */
+export interface KnowledgePanelData {
+  pinned_artifacts: PinnedArtifact[]
+  recurring_topics: RecurringTopic[]
+  data_source_health: Record<string, DataSourceHealthStatus>
+}
+
 class ProjectsApiService {
   private baseUrl: string
 
@@ -167,6 +189,16 @@ class ProjectsApiService {
       `/${projectId}/artifacts/${artifactId}/refresh`,
       { method: 'POST' }
     )
+  }
+
+  // ---------- Knowledge panel composite ----------
+
+  /** Single round-trip that backs the Analyst V3 right-rail KnowledgePanel:
+   *  pinned artifacts, recurring topics from project_memory, and per-source
+   *  connection health. The endpoint is defensive — recurring_topics is []
+   *  when Track B's project_memory hasn't been generated yet. */
+  getKnowledgePanel(projectId: number): Promise<KnowledgePanelData> {
+    return this.request<KnowledgePanelData>(`/${projectId}/knowledge-panel`)
   }
 }
 

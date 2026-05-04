@@ -12,13 +12,17 @@ import { PinButton } from '../PinButton'
 export function HeadlineBlockView({
   block,
   projectId,
+  projectName,
   sourceMessageId,
   sourceConversationId,
+  onViewPinned,
 }: {
   block: HeadlineBlock
   projectId: number | null
+  projectName?: string | null
   sourceMessageId?: number
   sourceConversationId?: number
+  onViewPinned?: () => void
 }) {
   const confidenceTone =
     block.confidence === 'high' ? 'good' : block.confidence === 'low' ? 'warn' : 'info'
@@ -45,8 +49,10 @@ export function HeadlineBlockView({
         <PinButton
           block={block}
           projectId={projectId}
+          projectName={projectName}
           sourceMessageId={sourceMessageId}
           sourceConversationId={sourceConversationId}
+          onViewPinned={onViewPinned}
         />
       </div>
       <h2 className="cla-headline-title">

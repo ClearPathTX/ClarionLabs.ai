@@ -49,6 +49,10 @@ interface ChatStreamProps {
    * view, flashes it, and clears the ref. One-shot.
    */
   pendingScrollMessageIdRef?: React.MutableRefObject<number | null>
+  /** Phase 4 Track C — forwarded to PinButton via BlockDispatcher.
+   *  AnalystV3 wires it to uncollapse the KnowledgeCanvas and scroll to
+   *  the new pin. */
+  onViewPinned?: () => void
 }
 
 function findHeroHeadline(messages: AnalystMessage[]): {
@@ -147,6 +151,7 @@ export function ChatStream({
   composerBanner,
   onConversationUpdated,
   pendingScrollMessageIdRef,
+  onViewPinned,
 }: ChatStreamProps) {
   const streamRef = useRef<HTMLDivElement>(null)
   const [shareOpen, setShareOpen] = useState(false)
@@ -292,10 +297,12 @@ export function ChatStream({
             <BlockDispatcher
               block={hero.block}
               projectId={project?.id ?? null}
+              projectName={project?.name ?? null}
               sourceMessageId={
                 typeof hero.messageId === 'number' ? hero.messageId : undefined
               }
               sourceConversationId={conversationId ?? undefined}
+              onViewPinned={onViewPinned}
             />
           </div>
         ) : null}
@@ -309,12 +316,14 @@ export function ChatStream({
               message={{ ...msg, parts: partsToRender }}
               messageId={typeof msg.id === 'number' ? msg.id : undefined}
               projectId={project?.id ?? null}
+              projectName={project?.name ?? null}
               conversationId={conversationId}
               onRegenerate={onRegenerate}
               regenerateDisabled={isStreaming}
               onChipClick={onChipClick}
               onChangeTimeWindow={onChangeTimeWindow}
               timeWindowDisabled={isStreaming}
+              onViewPinned={onViewPinned}
             />
           )
         })}

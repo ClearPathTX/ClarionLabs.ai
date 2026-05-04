@@ -13,8 +13,13 @@ import { TrendSummaryBlockView } from './TrendSummaryBlockView'
 interface BlockDispatcherProps {
   block: AnalystBlock
   projectId: number | null
+  /** Project display name — surfaced in the pin-success toast. */
+  projectName?: string | null
   sourceMessageId?: number
   sourceConversationId?: number
+  /** Optional callback for the pin-toast "View" button — opens the right
+   *  rail and scrolls the new pin into view. Wired by AnalystV3. */
+  onViewPinned?: () => void
 }
 
 export function BlockDispatcher(props: BlockDispatcherProps) {
