@@ -140,16 +140,20 @@ export const GoogleAdsDashboard = () => {
       />
 
       <div className="gads-page">
-        <div key={`${activeTab}-${refreshNonce}`}>
-          {activeTab === 'overview' && <OverviewTab {...panelProps} />}
-          {activeTab === 'campaigns' && <CampaignsTab {...panelProps} />}
-          {activeTab === 'ad-groups' && <AdGroupsTab {...panelProps} />}
-          {activeTab === 'ads' && <AdsTab {...panelProps} />}
-          {activeTab === 'keywords' && <KeywordsTab {...panelProps} />}
-          {activeTab === 'search-terms' && <SearchTermsTab {...panelProps} />}
-          {activeTab === 'conversions' && <ConversionsTab {...panelProps} />}
-          {activeTab === 'ga4' && <GA4InsightsTab {...panelProps} />}
-        </div>
+        {/* No `key={activeTab}-${refreshNonce}` here — that forced React to
+         * unmount and remount every panel on every tab/refresh switch,
+         * flashing the loading skeletons even when the cache had warm data.
+         * `refreshNonce` is already threaded through `panelProps` so panels
+         * refetch when the user explicitly hits Refresh; the tab change
+         * itself is just a cheap conditional render. */}
+        {activeTab === 'overview' && <OverviewTab {...panelProps} />}
+        {activeTab === 'campaigns' && <CampaignsTab {...panelProps} />}
+        {activeTab === 'ad-groups' && <AdGroupsTab {...panelProps} />}
+        {activeTab === 'ads' && <AdsTab {...panelProps} />}
+        {activeTab === 'keywords' && <KeywordsTab {...panelProps} />}
+        {activeTab === 'search-terms' && <SearchTermsTab {...panelProps} />}
+        {activeTab === 'conversions' && <ConversionsTab {...panelProps} />}
+        {activeTab === 'ga4' && <GA4InsightsTab {...panelProps} />}
       </div>
     </div>
   )
