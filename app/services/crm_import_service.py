@@ -531,16 +531,16 @@ class CRMImportOrchestrator:
         skip_cols: set,
         mode: str,
     ) -> dict:
-        BATCH_SIZE = 5000
+        BATCH_SIZE = 10000
         created, updated, skipped = 0, 0, 0
-        batch_pending = 0
         errors = []
+        now = datetime.utcnow()
+        bulk_batch: List[dict] = []
 
         for i, row in enumerate(rows, start=2):
             try:
                 mapped = self._apply_mappings(row, field_map, custom_map, skip_cols)
                 name = mapped.get("name", "").strip()
-                # PersonAccount fallback: construct name from FirstName + LastName
                 if not name:
                     first = row.get("FirstName", "").strip()
                     last = row.get("LastName", "").strip()
@@ -549,77 +549,74 @@ class CRMImportOrchestrator:
                     skipped += 1
                     continue
 
-                # Track SF Id for cross-object resolution
                 sf_id = row.get("Id", "").strip()
-
-                # Dedup by name
                 norm_name = name.lower()
                 existing_id = self.account_name_map.get(norm_name)
 
                 if existing_id and mode == "insert":
-                    # Map SF Id to existing account
                     if sf_id:
                         self.sf_account_id_map[sf_id] = existing_id
                     skipped += 1
                     continue
 
                 if existing_id and mode == "upsert":
-                    # Update existing
                     acc = self.db.query(CRMAccount).get(existing_id)
                     if acc:
                         self._update_account_fields(acc, mapped)
                         if sf_id:
                             self.sf_account_id_map[sf_id] = existing_id
                         updated += 1
-                        continue
+                    continue
 
-                # Create new
                 custom_fields = mapped.pop("_custom_fields", None)
-                acc = CRMAccount(
-                    id=str(uuid.uuid4()),
-                    organization_id=self.org_id,
-                    name=name,
-                    account_type=mapped.get("account_type"),
-                    industry=mapped.get("industry"),
-                    website=mapped.get("website"),
-                    phone=mapped.get("phone"),
-                    billing_address=mapped.get("billing_address"),
-                    billing_city=mapped.get("billing_city"),
-                    billing_state=mapped.get("billing_state"),
-                    billing_zip=mapped.get("billing_zip"),
-                    description=mapped.get("description"),
-                    custom_fields=custom_fields or {},
-                    owner_user_id=self.user_id,
-                    created_by_user_id=self.user_id,
-                )
-                self.db.add(acc)
-                # id is pre-assigned via uuid4() above — no flush needed
-                self.account_name_map[norm_name] = acc.id
+                new_id = str(uuid.uuid4())
+                self.account_name_map[norm_name] = new_id
                 if sf_id:
-                    self.sf_account_id_map[sf_id] = acc.id
+                    self.sf_account_id_map[sf_id] = new_id
 
+                bulk_batch.append({
+                    "id": new_id,
+                    "organization_id": self.org_id,
+                    "name": name,
+                    "account_type": mapped.get("account_type"),
+                    "industry": mapped.get("industry"),
+                    "website": mapped.get("website"),
+                    "phone": mapped.get("phone"),
+                    "billing_address": mapped.get("billing_address"),
+                    "billing_city": mapped.get("billing_city"),
+                    "billing_state": mapped.get("billing_state"),
+                    "billing_zip": mapped.get("billing_zip"),
+                    "description": mapped.get("description"),
+                    "custom_fields": custom_fields or {},
+                    "owner_user_id": self.user_id,
+                    "created_by_user_id": self.user_id,
+                    "created_at": now,
+                    "updated_at": now,
+                })
                 created += 1
-                batch_pending += 1
 
-                if batch_pending >= BATCH_SIZE:
+                if len(bulk_batch) >= BATCH_SIZE:
+                    self.db.bulk_insert_mappings(CRMAccount, bulk_batch)
                     self.db.commit()
-                    self.db.expunge_all()
                     self._ensure_rls()
-                    self._report_progress("account", batch_pending)
-                    logger.info(f"Account import batch commit: {created} created so far")
-                    batch_pending = 0
+                    self._report_progress("account", len(bulk_batch))
+                    logger.info(f"Account bulk insert: {created} created so far")
+                    bulk_batch = []
+
             except Exception as e:
                 errors.append(f"Row {i}: {str(e)[:200]}")
                 try:
                     self.db.rollback()
                     self._ensure_rls()
+                    bulk_batch = []
                 except Exception:
                     pass
 
-        if batch_pending:
+        if bulk_batch:
+            self.db.bulk_insert_mappings(CRMAccount, bulk_batch)
             self.db.commit()
-            self.db.expunge_all()
-            self._report_progress("account", batch_pending)
+            self._ensure_rls()
+            self._report_progress("account", len(bulk_batch))
 
         return {"created": created, "updated": updated, "skipped": skipped, "errors": errors[:50]}
 
@@ -648,10 +645,11 @@ class CRMImportOrchestrator:
         skip_cols: set,
         mode: str,
     ) -> dict:
-        BATCH_SIZE = 5000
+        BATCH_SIZE = 10000
         created, updated, skipped = 0, 0, 0
-        batch_pending = 0
         errors = []
+        now = datetime.utcnow()
+        bulk_batch: List[dict] = []
 
         # Pre-load existing contact hashes for dedup
         existing_email_hashes = set(
@@ -671,7 +669,6 @@ class CRMImportOrchestrator:
 
                 last_name = mapped.get("last_name", "").strip()
                 if not last_name:
-                    # Try to derive from full_name
                     full = mapped.get("_full_name", "").strip()
                     if full:
                         parts = full.rsplit(" ", 1)
@@ -681,102 +678,92 @@ class CRMImportOrchestrator:
                         errors.append(f"Row {i}: missing last_name — skipped")
                         continue
 
-                # PII hashing for dedup
                 email = mapped.get("email", "").strip()
                 phone = mapped.get("phone", "").strip() or mapped.get("mobile", "").strip()
                 email_hash = compute_pii_hash(email, "email") if email else None
                 phone_hash = compute_pii_hash(phone, "phone") if phone else None
 
-                # Dedup
-                is_dup = False
-                if email_hash and email_hash in existing_email_hashes:
-                    is_dup = True
-                if phone_hash and phone_hash in existing_phone_hashes:
-                    is_dup = True
-
+                is_dup = (
+                    (email_hash and email_hash in existing_email_hashes) or
+                    (phone_hash and phone_hash in existing_phone_hashes)
+                )
                 if is_dup and mode == "insert":
                     skipped += 1
                     if (skipped + created) % 25000 == 0:
                         self._report_progress("contact", 0)
-                        logger.debug(f"Contact import: {skipped} skipped, {created} created so far")
                     continue
 
-                # Resolve account reference
                 account_id = None
                 account_ref = mapped.pop("_account_ref", None)
                 if account_ref:
-                    # Try SF Id map first, then name lookup
-                    account_id = self.sf_account_id_map.get(account_ref)
-                    if not account_id:
-                        account_id = self.account_name_map.get(account_ref.strip().lower())
+                    account_id = self.sf_account_id_map.get(account_ref) or \
+                                 self.account_name_map.get(account_ref.strip().lower())
 
                 custom_fields = mapped.pop("_custom_fields", None)
-                now = datetime.utcnow()
 
-                contact = CRMContact(
-                    id=str(uuid.uuid4()),
-                    organization_id=self.org_id,
-                    account_id=account_id,
-                    salutation=mapped.get("salutation"),
-                    first_name=mapped.get("first_name"),
-                    middle_name=mapped.get("middle_name"),
-                    last_name=last_name,
-                    suffix=mapped.get("suffix"),
-                    title=mapped.get("title"),
-                    department=mapped.get("department"),
-                    email=email or None,
-                    phone=phone or None,
-                    mobile=mapped.get("mobile"),
-                    fax=mapped.get("fax"),
-                    gclid=mapped.get("gclid"),
-                    mailing_street=mapped.get("mailing_street"),
-                    mailing_city=mapped.get("mailing_city"),
-                    mailing_state=mapped.get("mailing_state"),
-                    mailing_zip=mapped.get("mailing_zip"),
-                    mailing_country=mapped.get("mailing_country"),
-                    email_hash=email_hash,
-                    phone_hash=phone_hash,
-                    nurture_stage=mapped.get("nurture_stage") or "cold",
-                    source=mapped.get("source") or "import",
-                    description=mapped.get("description"),
-                    custom_fields=custom_fields or {},
-                    owner_user_id=self.user_id,
-                    created_by_user_id=self.user_id,
-                    created_at=now,
-                    updated_at=now,
-                    is_deleted=False,
-                    activity_count=0,
-                )
-                self.db.add(contact)
-
-                # Track hashes for in-batch dedup
                 if email_hash:
                     existing_email_hashes.add(email_hash)
                 if phone_hash:
                     existing_phone_hashes.add(phone_hash)
 
+                bulk_batch.append({
+                    "id": str(uuid.uuid4()),
+                    "organization_id": self.org_id,
+                    "account_id": account_id,
+                    "salutation": mapped.get("salutation"),
+                    "first_name": mapped.get("first_name"),
+                    "middle_name": mapped.get("middle_name"),
+                    "last_name": last_name,
+                    "suffix": mapped.get("suffix"),
+                    "title": mapped.get("title"),
+                    "department": mapped.get("department"),
+                    "email": email or None,
+                    "phone": phone or None,
+                    "mobile": mapped.get("mobile"),
+                    "fax": mapped.get("fax"),
+                    "gclid": mapped.get("gclid"),
+                    "mailing_street": mapped.get("mailing_street"),
+                    "mailing_city": mapped.get("mailing_city"),
+                    "mailing_state": mapped.get("mailing_state"),
+                    "mailing_zip": mapped.get("mailing_zip"),
+                    "mailing_country": mapped.get("mailing_country"),
+                    "email_hash": email_hash,
+                    "phone_hash": phone_hash,
+                    "nurture_stage": mapped.get("nurture_stage") or "cold",
+                    "source": mapped.get("source") or "import",
+                    "description": mapped.get("description"),
+                    "custom_fields": custom_fields or {},
+                    "owner_user_id": self.user_id,
+                    "created_by_user_id": self.user_id,
+                    "created_at": now,
+                    "updated_at": now,
+                    "is_deleted": False,
+                    "activity_count": 0,
+                })
                 created += 1
-                batch_pending += 1
 
-                if batch_pending >= BATCH_SIZE:
+                if len(bulk_batch) >= BATCH_SIZE:
+                    self.db.bulk_insert_mappings(CRMContact, bulk_batch)
                     self.db.commit()
-                    self.db.expunge_all()
                     self._ensure_rls()
-                    self._report_progress("contact", batch_pending)
-                    logger.info(f"Contact import batch commit: {created} created so far")
-                    batch_pending = 0
+                    self._report_progress("contact", len(bulk_batch))
+                    logger.info(f"Contact bulk insert: {created} created so far")
+                    bulk_batch = []
+
             except Exception as e:
                 errors.append(f"Row {i}: {str(e)[:200]}")
                 try:
                     self.db.rollback()
                     self._ensure_rls()
+                    bulk_batch = []
                 except Exception:
                     pass
 
-        if batch_pending:
+        if bulk_batch:
+            self.db.bulk_insert_mappings(CRMContact, bulk_batch)
             self.db.commit()
-            self.db.expunge_all()
-            self._report_progress("contact", batch_pending)
+            self._ensure_rls()
+            self._report_progress("contact", len(bulk_batch))
 
         return {"created": created, "updated": updated, "skipped": skipped, "errors": errors[:50]}
 
@@ -798,7 +785,7 @@ class CRMImportOrchestrator:
         errors = []
 
         # Pre-load existing lead hashes for dedup
-        existing_hashes = set()
+        existing_hashes: set = set()
         for h in (
             self.db.query(CRMLead.contact_phone_hash, CRMLead.contact_email_hash)
             .filter(CRMLead.organization_id == self.org_id)
@@ -809,138 +796,126 @@ class CRMImportOrchestrator:
             if h[1]:
                 existing_hashes.add(("email", h[1]))
 
+        now = datetime.utcnow()
+        bulk_batch: List[dict] = []
+
         for i, row in enumerate(rows, start=2):
             try:
                 mapped = self._apply_mappings(row, field_map, custom_map, skip_cols)
 
-                # Handle FirstName + LastName concatenation
                 first = mapped.pop("_first_name", "").strip()
                 last = mapped.pop("_last_name", "").strip()
                 contact_name = mapped.get("contact_name", "").strip()
                 if not contact_name and (first or last):
                     contact_name = f"{first} {last}".strip()
-                    mapped["contact_name"] = contact_name
 
-                # Handle timestamp fields
-                updated_at_str = mapped.pop("_updated_at", None)
-                last_activity_str = mapped.pop("_last_activity_at", None)
+                mapped.pop("_updated_at", None)
+                mapped.pop("_last_activity_at", None)
 
-                if not any(mapped.get(f) for f in ("contact_name", "contact_phone", "contact_email")):
+                if not any([contact_name, mapped.get("contact_phone"), mapped.get("contact_email")]):
                     errors.append(f"Row {i}: missing name, phone, or email — skipped")
                     continue
 
-                # PII hashing for dedup
                 phone = mapped.get("contact_phone", "").strip()
                 email = mapped.get("contact_email", "").strip()
-                name = mapped.get("contact_name", "").strip()
+                name = contact_name
 
                 phone_hash = compute_pii_hash(phone, "phone") if phone else None
                 email_hash = compute_pii_hash(email, "email") if email else None
                 name_hash = compute_pii_hash(name, "name") if name else None
 
-                # Dedup
-                is_dup = False
-                if phone_hash and ("phone", phone_hash) in existing_hashes:
-                    is_dup = True
-                if email_hash and ("email", email_hash) in existing_hashes:
-                    is_dup = True
-
+                is_dup = (
+                    (phone_hash and ("phone", phone_hash) in existing_hashes) or
+                    (email_hash and ("email", email_hash) in existing_hashes)
+                )
                 if is_dup and mode == "insert":
                     skipped += 1
-                    # Periodic progress ping so Redis TTL stays alive during large skip runs
                     if (skipped + created) % 25000 == 0:
                         self._report_progress("lead", 0)
-                        logger.debug(f"Lead import: {skipped} skipped, {created} created so far")
                     continue
 
-                # Parse dates
                 lead_created_at = self._parse_datetime(mapped.get("lead_created_at"))
-                now = datetime.utcnow()
-
                 custom_fields = mapped.pop("_custom_fields", None)
 
-                # Handle vob_verified as boolean
                 vob_verified = mapped.get("vob_verified")
                 if isinstance(vob_verified, str):
                     vob_verified = vob_verified.lower() in ("true", "1", "yes")
+                elif not isinstance(vob_verified, bool):
+                    vob_verified = False
 
-                lead = CRMLead(
-                    organization_id=self.org_id,
-                    lead_id=f"SF-IMPORT-{uuid.uuid4().hex[:12].upper()}",
-                    lead_source=mapped.get("lead_source") or "crm_import",
-                    status=_normalize_status(mapped.get("status", "")),
-                    contact_name=name or None,
-                    contact_phone=phone or None,
-                    contact_email=email or None,
-                    contact_address=mapped.get("contact_address"),
-                    contact_city=mapped.get("contact_city"),
-                    contact_state=mapped.get("contact_state"),
-                    contact_zip=mapped.get("contact_zip"),
-                    contact_phone_hash=phone_hash,
-                    contact_email_hash=email_hash,
-                    contact_name_hash=name_hash,
-                    disposition=mapped.get("disposition"),
-                    notes=mapped.get("notes"),
-                    facility_name=mapped.get("facility_name"),
-                    company=mapped.get("company"),
-                    referred_by=mapped.get("referred_by"),
-                    referral_source=mapped.get("referral_source"),
-                    how_did_you_hear=mapped.get("how_did_you_hear"),
-                    gclid=mapped.get("gclid"),
-                    campaign_id=self._safe_int(mapped.get("campaign_id")),
-                    campaign_name=mapped.get("campaign_name"),
-                    ad_group_name=mapped.get("ad_group_name"),
-                    qualifying_factors=mapped.get("qualifying_factors") or [],
-                    vob_status=mapped.get("vob_status"),
-                    vob_verified=vob_verified if isinstance(vob_verified, bool) else False,
-                    lead_score=self._safe_int(mapped.get("lead_score")) or 0,
-                    custom_fields=custom_fields or {},
-                    is_manual_entry=True,
-                    created_by_user_id=self.user_id,
-                    lead_created_at=lead_created_at or now,
-                    created_at=now,
-                    updated_at=now,
-                    is_deleted=False,
-                    lead_status_flag="none",
-                    last_activity_at=now,
-                    insurance_name=mapped.get("insurance_name"),
-                    policy_number=mapped.get("policy_number"),
-                    group_id=mapped.get("group_id"),
-                    primary_subscriber=mapped.get("primary_subscriber"),
-                )
-                self.db.add(lead)
-
-                # Track hashes for in-batch dedup
                 if phone_hash:
                     existing_hashes.add(("phone", phone_hash))
                 if email_hash:
                     existing_hashes.add(("email", email_hash))
 
+                bulk_batch.append({
+                    "organization_id": self.org_id,
+                    "lead_id": f"SF-IMPORT-{uuid.uuid4().hex[:12].upper()}",
+                    "lead_source": mapped.get("lead_source") or "crm_import",
+                    "status": _normalize_status(mapped.get("status", "")),
+                    "contact_name": name or None,
+                    "contact_phone": phone or None,
+                    "contact_email": email or None,
+                    "contact_address": mapped.get("contact_address"),
+                    "contact_city": mapped.get("contact_city"),
+                    "contact_state": mapped.get("contact_state"),
+                    "contact_zip": mapped.get("contact_zip"),
+                    "contact_phone_hash": phone_hash,
+                    "contact_email_hash": email_hash,
+                    "contact_name_hash": name_hash,
+                    "disposition": mapped.get("disposition"),
+                    "notes": mapped.get("notes"),
+                    "facility_name": mapped.get("facility_name"),
+                    "company": mapped.get("company"),
+                    "referred_by": mapped.get("referred_by"),
+                    "referral_source": mapped.get("referral_source"),
+                    "how_did_you_hear": mapped.get("how_did_you_hear"),
+                    "gclid": mapped.get("gclid"),
+                    "campaign_id": self._safe_int(mapped.get("campaign_id")),
+                    "campaign_name": mapped.get("campaign_name"),
+                    "ad_group_name": mapped.get("ad_group_name"),
+                    "qualifying_factors": mapped.get("qualifying_factors") or [],
+                    "vob_status": mapped.get("vob_status"),
+                    "vob_verified": vob_verified,
+                    "lead_score": self._safe_int(mapped.get("lead_score")) or 0,
+                    "custom_fields": custom_fields or {},
+                    "is_manual_entry": True,
+                    "created_by_user_id": self.user_id,
+                    "lead_created_at": lead_created_at or now,
+                    "created_at": now,
+                    "updated_at": now,
+                    "is_deleted": False,
+                    "lead_status_flag": "none",
+                    "last_activity_at": now,
+                    "insurance_name": mapped.get("insurance_name"),
+                    "policy_number": mapped.get("policy_number"),
+                    "group_id": mapped.get("group_id"),
+                    "primary_subscriber": mapped.get("primary_subscriber"),
+                })
                 created += 1
-                batch_pending += 1
 
-                # Batch commit to limit memory pressure on large imports
-                if batch_pending >= BATCH_SIZE:
+                if len(bulk_batch) >= BATCH_SIZE:
+                    self.db.bulk_insert_mappings(CRMLead, bulk_batch)
                     self.db.commit()
-                    self.db.expunge_all()  # Release ORM objects from session memory
                     self._ensure_rls()
-                    self._report_progress("lead", batch_pending)
-                    logger.info(f"Lead import batch commit: {created} created so far")
-                    batch_pending = 0
+                    self._report_progress("lead", len(bulk_batch))
+                    logger.info(f"Lead bulk insert: {created} created so far")
+                    bulk_batch = []
+
             except Exception as e:
                 errors.append(f"Row {i}: {str(e)[:200]}")
                 try:
                     self.db.rollback()
                     self._ensure_rls()
-                    batch_pending = 0
+                    bulk_batch = []
                 except Exception:
                     pass
 
-        # Final batch
-        if batch_pending:
+        if bulk_batch:
+            self.db.bulk_insert_mappings(CRMLead, bulk_batch)
             self.db.commit()
-            self.db.expunge_all()
-            self._report_progress("lead", batch_pending)
+            self._ensure_rls()
+            self._report_progress("lead", len(bulk_batch))
 
         return {"created": created, "updated": updated, "skipped": skipped, "errors": errors[:50]}
 
