@@ -164,26 +164,21 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
             background: stageHalos,
           }} />
 
-          {/* Top spacer — gives the lockup breathing room from the
-              top edge on tall viewports so the brand+stage block reads
-              as upper-third rather than top-jammed. Weighted ~0.4
-              against the bottom spacer's 1.0 so the bulk of leftover
-              height still pushes the tagline down (preserving the
-              prior fix's "anchored tagline" intent). Skipped in
-              compact mode where vertical room is already tight. */}
-          {!isCompact && <div style={{ flex: '0.4 0 0', minHeight: 16 }} aria-hidden />}
-
-          {/* Lockup, left-aligned. `sm` size in compact mode so the
-              brand doesn't dominate cramped 13" stages. */}
+          {/* Top — lockup, left-aligned, anchored to the top of the
+              column. `sm` size in compact mode so the brand doesn't
+              dominate cramped 13" stages. */}
           <div style={{ position: 'relative', zIndex: 2, flexShrink: 0 }}>
             <AuthLockup accent={ROLE.logo} size={isCompact ? 'sm' : 'md'} animated />
           </div>
 
-          {/* LiveProductStage — sits immediately below the lockup so the
-              two read as a continuous brand+preview block. The wrapper
-              clips its width but doesn't grab vertical space; if the
-              stage is shorter than the viewport, the spacer below
-              absorbs the leftover. */}
+          {/* Top spacer — equal-weight to the bottom spacer so the
+              LiveProductStage sits centered between the lockup and
+              the tagline rather than top-jammed under the lockup. */}
+          <div style={{ flex: 1, minHeight: 16 }} aria-hidden />
+
+          {/* LiveProductStage — vertically centered between the lockup
+              and the tagline. Equal flex spacers above and below
+              distribute leftover height symmetrically. */}
           <div style={{
             position: 'relative', zIndex: 2,
             display: 'flex', justifyContent: 'center',
@@ -201,8 +196,9 @@ export function AuthFrame({ label, tall = false, children, onDemoClick }: AuthFr
             </div>
           </div>
 
-          {/* Spacer — eats the leftover height. Without this the bottom
-              row would butt up against the stage on tall viewports. */}
+          {/* Bottom spacer — equal-weight pair with the top spacer.
+              Together they center the stage; tagline remains anchored
+              at the bottom by virtue of being the last child. */}
           <div style={{ flex: 1, minHeight: 16 }} aria-hidden />
 
           {/* Bottom — tagline + compliance line, left-aligned. Anchored
