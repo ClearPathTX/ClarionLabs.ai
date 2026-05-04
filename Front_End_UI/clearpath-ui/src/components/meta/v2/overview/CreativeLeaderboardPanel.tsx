@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowRight } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
-import { MACreative } from '../primitives'
+import { MACreative, useDrillState } from '../primitives'
 import {
   metaAdsApi,
   type MetaAd,
@@ -19,16 +19,21 @@ const fmtCurrency = (n: number): string =>
     : `$${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}`
 
 export const CreativeLeaderboardPanel = ({ accountId, days, refreshNonce }: Props) => {
-  const [searchParams, setSearchParams] = useSearchParams()
+  const drill = useDrillState()
+  const [, setSearchParams] = useSearchParams()
   const [ads, setAds] = useState<MetaAd[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  const goToAdsTab = (adId?: string) => {
-    const next = new URLSearchParams(searchParams)
-    next.set('tab', 'ads')
-    if (adId) next.set('ad_id', adId)
-    setSearchParams(next, { replace: false })
+  const goToAdsTab = (adId?: string): void => {
+    if (adId) {
+      drill.focusOn('ad', adId, { switchTab: 'ads' })
+    } else {
+      const next = new URLSearchParams(window.location.search)
+      next.set('tab', 'ads')
+      next.delete('focus_ad')
+      setSearchParams(next, { replace: false })
+    }
   }
 
   useEffect(() => {

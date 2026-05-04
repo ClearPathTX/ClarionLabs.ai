@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { MASelect } from '../primitives'
+import { MASelect, useDrillState } from '../primitives'
 import {
   metaAdsApi,
   type DemographicPerformance,
@@ -37,6 +37,7 @@ export const InterestAffinityPanel = ({
   device,
   refreshNonce,
 }: Props) => {
+  const drill = useDrillState()
   const [rows, setRows] = useState<InterestRow[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -126,17 +127,34 @@ export const InterestAffinityPanel = ({
             return (
               <div
                 key={`${r.segment}-${idx}`}
+                role="button"
+                tabIndex={0}
+                onClick={() => drill.openDrawer({ kind: 'interest', id: r.segment })}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' || e.key === ' ')
+                    drill.openDrawer({ kind: 'interest', id: r.segment })
+                }}
+                title="Click for interest details"
                 style={{
                   display: 'grid',
                   gridTemplateColumns: '20px minmax(120px, 1.6fr) 1fr 56px 56px',
                   alignItems: 'center',
                   gap: 10,
-                  padding: '10px 0',
+                  padding: '10px 6px',
+                  borderRadius: 6,
                   borderBottom:
                     idx === sorted.length - 1
                       ? 'none'
                       : '1px solid var(--hairline)',
                   fontSize: 12,
+                  cursor: 'pointer',
+                  transition: 'background 120ms ease-out',
+                }}
+                onMouseEnter={e => {
+                  e.currentTarget.style.background = 'var(--surface-2)'
+                }}
+                onMouseLeave={e => {
+                  e.currentTarget.style.background = 'transparent'
                 }}
               >
                 <span

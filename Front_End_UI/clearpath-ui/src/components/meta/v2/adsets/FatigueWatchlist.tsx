@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Wand2 } from 'lucide-react'
-import { MASpark } from '../primitives'
+import { ArrowRight } from 'lucide-react'
+import { MASpark, useDrillState } from '../primitives'
 import {
   metaDashboardV2Api,
   type FatigueRow,
@@ -23,6 +23,7 @@ const RISK_COLOR: Record<FatigueRow['risk'], string> = {
 }
 
 export const FatigueWatchlist = ({ accountId, days, refreshNonce }: Props) => {
+  const drill = useDrillState()
   const [rows, setRows] = useState<FatigueRow[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -86,15 +87,33 @@ export const FatigueWatchlist = ({ accountId, days, refreshNonce }: Props) => {
           return (
             <div
               key={r.adset_id}
+              role="button"
+              tabIndex={0}
+              onClick={() =>
+                drill.focusOn('adset', r.adset_id, { switchTab: 'ad-sets' })
+              }
+              onKeyDown={e => {
+                if (e.key === 'Enter' || e.key === ' ')
+                  drill.focusOn('adset', r.adset_id, { switchTab: 'ad-sets' })
+              }}
+              title="Click to view this ad set's ads"
               style={{
                 display: 'grid',
                 gridTemplateColumns: '1.8fr 80px 1fr 80px auto',
                 alignItems: 'center',
                 gap: 14,
                 padding: 12,
-                background: 'rgba(30,38,49,0.35)',
+                background: 'var(--surface-2)',
                 borderRadius: 10,
-                border: '1px solid rgba(30,58,95,0.3)',
+                border: '1px solid var(--hairline)',
+                cursor: 'pointer',
+                transition: 'background 120ms ease-out, border-color 120ms ease-out',
+              }}
+              onMouseEnter={e => {
+                e.currentTarget.style.borderColor = 'var(--accent-line)'
+              }}
+              onMouseLeave={e => {
+                e.currentTarget.style.borderColor = 'var(--hairline)'
               }}
             >
               <div>
@@ -158,7 +177,7 @@ export const FatigueWatchlist = ({ accountId, days, refreshNonce }: Props) => {
               >
                 {r.cpl > 0 ? `$${r.cpl.toFixed(0)}` : '—'}
               </div>
-              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 <span
                   className="ma-pill"
                   style={{
@@ -169,16 +188,7 @@ export const FatigueWatchlist = ({ accountId, days, refreshNonce }: Props) => {
                 >
                   {r.risk.toUpperCase()}
                 </span>
-                <button
-                  className="ma-btn ma-btn-ghost"
-                  style={{ padding: '6px 10px', fontSize: 11 }}
-                  type="button"
-                  disabled
-                  title="Audience refresh not yet wired"
-                >
-                  <Wand2 size={10} />
-                  Refresh
-                </button>
+                <ArrowRight size={14} style={{ color: 'var(--ink-mute)' }} />
               </div>
             </div>
           )

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
 import {
   metaAdsApi,
   type MetaCampaign,
   type CampaignPacingData,
 } from '../../../../services/metaAdsApi'
+import { useDrillState } from '../primitives'
 
 interface Props {
   accountId?: string
@@ -95,19 +95,17 @@ const statusLabel = (pacingPct: number | undefined, status: string): string => {
 }
 
 export const TopCampaignsTable = ({ accountId, days, refreshNonce }: Props) => {
-  const [searchParams, setSearchParams] = useSearchParams()
+  const drill = useDrillState()
   const [campaigns, setCampaigns] = useState<MetaCampaign[]>([])
   const [pacing, setPacing] = useState<CampaignPacingData[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  // Click handler: navigate to the Campaigns tab and pre-focus the row
-  // that was clicked so the user lands on the deep-dive context.
-  const focusCampaign = (campaignId: string) => {
-    const next = new URLSearchParams(searchParams)
-    next.set('tab', 'campaigns')
-    next.set('campaign_id', campaignId)
-    setSearchParams(next, { replace: false })
+  // Click handler: navigate to the Campaigns tab and pre-focus the row that
+  // was clicked so the user lands on the deep-dive context. Campaigns tab
+  // consumes `focus_campaign` and scroll-to-rows + highlights it on mount.
+  const focusCampaign = (campaignId: string): void => {
+    drill.focusOn('campaign', campaignId, { switchTab: 'campaigns' })
   }
 
   useEffect(() => {

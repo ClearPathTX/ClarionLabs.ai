@@ -1,12 +1,12 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
-import { ChevronRight, Search } from 'lucide-react'
+import { ArrowRight, ChevronRight, Search } from 'lucide-react'
 import {
   metaAdsApi,
   type CampaignPacingData,
-  type MetaAd,
   type MetaAdSet,
   type MetaCampaign,
 } from '../../../../services/metaAdsApi'
+import { useDrillState } from '../primitives'
 
 type StatusFilter = 'all' | 'active' | 'paused' | 'issues'
 
@@ -93,6 +93,18 @@ const classify = (pacingPct: number | undefined, status: string): StatusFilter =
   return 'active'
 }
 
+/**
+ * Two-level cascade: campaign → ad-set.
+ *
+ * Click a campaign chevron to expand its ad sets in place. Click an
+ * ad-set row to leave the Campaigns tab and continue drilling on the
+ * Ad Sets tab (which knows how to expand the ad-set into its ads,
+ * shows fatigue/freq context, etc). This avoids a 3-level nested
+ * table and keeps each tab the home for its own kind.
+ *
+ * Expand state lives in the URL (`?expanded_campaigns=id1,id2`) so
+ * refresh + share preserve the user's drill context.
+ */
 export const CampaignsManagerTable = ({
   accountId,
   days,
@@ -101,6 +113,9 @@ export const CampaignsManagerTable = ({
   refreshNonce,
   onSelectCampaign,
 }: Props) => {
+  const drill = useDrillState()
+  const focusedId = drill.focus.campaign
+
   const [campaigns, setCampaigns] = useState<MetaCampaign[]>([])
   const [pacing, setPacing] = useState<CampaignPacingData[]>([])
   const [loading, setLoading] = useState(true)
@@ -108,19 +123,9 @@ export const CampaignsManagerTable = ({
 
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<StatusFilter>('all')
-  const [focusedId, setFocusedId] = useState<string | null>(null)
 
-  /**
-   * Drill-down state. Keys are `${level}:${id}` so a campaign and an ad-set
-   * with colliding numeric IDs never confuse each other.
-   */
-  const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
-  const [adsetsByCampaign, setAdsetsByCampaign] = useState<Record<string, MetaAdSet[]>>(
-    {},
-  )
-  const [adsByAdset, setAdsByAdset] = useState<Record<string, MetaAd[]>>({})
+  const [adsetsByCampaign, setAdsetsByCampaign] = useState<Record<string, MetaAdSet[]>>({})
   const [adsetLoading, setAdsetLoading] = useState<Set<string>>(new Set())
-  const [adsLoading, setAdsLoading] = useState<Set<string>>(new Set())
 
   // Build the options object once per render so child fetches stay consistent.
   const drillOpts = useMemo(
@@ -137,11 +142,7 @@ export const CampaignsManagerTable = ({
     let cancelled = false
     setLoading(true)
     setError(null)
-    // Reset cascade state whenever the underlying account/window/filter changes
-    // — stale ad-sets from a different account would be misleading.
-    setExpandedRows(new Set())
     setAdsetsByCampaign({})
-    setAdsByAdset({})
     Promise.all([
       metaAdsApi.getCampaigns({
         account_id: accountId || undefined,
@@ -156,10 +157,16 @@ export const CampaignsManagerTable = ({
         const sorted = c.slice().sort((a, b) => b.spend - a.spend)
         setCampaigns(sorted)
         setPacing(p)
-        // Auto-select the top spender for the deep-dive panel.
+        // Auto-select the top spender for the deep-dive panel below if
+        // nothing is focused via URL.
         if (sorted.length > 0 && !focusedId) {
-          setFocusedId(sorted[0].campaign_id)
+          drill.focusOn('campaign', sorted[0].campaign_id)
           onSelectCampaign?.(sorted[0])
+        } else if (focusedId) {
+          // Re-emit the focused campaign so the parent's deep-dive panel
+          // gets the right MetaCampaign object after a refresh / direct nav.
+          const match = sorted.find(c => c.campaign_id === focusedId)
+          if (match) onSelectCampaign?.(match)
         }
       })
       .catch(err => {
@@ -175,6 +182,17 @@ export const CampaignsManagerTable = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accountId, days, placement, device, refreshNonce])
+
+  // When `focus_campaign` arrives via URL (e.g. user clicked a row on the
+  // Overview tab), scroll the row into view + highlight it once campaigns
+  // have loaded.
+  useEffect(() => {
+    if (!focusedId || loading || campaigns.length === 0) return
+    const el = document.querySelector<HTMLTableRowElement>(
+      `tr[data-campaign-id="${focusedId}"]`,
+    )
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [focusedId, loading, campaigns.length])
 
   const pacingById = useMemo(() => {
     const m = new Map<string, CampaignPacingData>()
@@ -216,82 +234,49 @@ export const CampaignsManagerTable = ({
     })
   }, [enriched, filter, query])
 
-  const focus = (c: MetaCampaign) => {
-    setFocusedId(c.campaign_id)
+  const focus = (c: MetaCampaign): void => {
+    drill.focusOn('campaign', c.campaign_id)
     onSelectCampaign?.(c)
-    // Scroll the deep-dive panel below the table into view so the user can
-    // see they're now drilling into this campaign. Without this the user can
-    // miss that anything happened — the deep-dive lives below the table.
     requestAnimationFrame(() => {
       const el = document.getElementById('meta-campaign-deep-dive')
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
     })
   }
 
-  // ---------- Drill-down helpers ----------
-
-  const isExpanded = (level: 'campaign' | 'adset', id: string): boolean =>
-    expandedRows.has(`${level}:${id}`)
-
-  const toggleExpand = (level: 'campaign' | 'adset', id: string): void => {
-    const key = `${level}:${id}`
-    const next = new Set(expandedRows)
-    if (next.has(key)) {
-      next.delete(key)
-    } else {
-      next.add(key)
-    }
-    setExpandedRows(next)
-
-    // Lazy-load child rows on first expand. Cache afterwards.
-    if (!expandedRows.has(key)) {
-      if (level === 'campaign' && !adsetsByCampaign[id]) {
-        setAdsetLoading(prev => {
-          const ns = new Set(prev)
-          ns.add(id)
-          return ns
+  const toggleCampaignExpand = (campaignId: string): void => {
+    const wasOpen = drill.isExpanded('campaigns', campaignId)
+    drill.toggleExpand('campaigns', campaignId)
+    // Lazy-load ad sets on first expand. Cached afterwards.
+    if (!wasOpen && !adsetsByCampaign[campaignId]) {
+      setAdsetLoading(prev => {
+        const ns = new Set(prev)
+        ns.add(campaignId)
+        return ns
+      })
+      metaAdsApi
+        .getAdSetsForCampaign(campaignId, drillOpts)
+        .then(rows => {
+          setAdsetsByCampaign(prev => ({ ...prev, [campaignId]: rows }))
         })
-        metaAdsApi
-          .getAdSetsForCampaign(id, drillOpts)
-          .then(rows => {
-            setAdsetsByCampaign(prev => ({ ...prev, [id]: rows }))
-          })
-          .catch(err => {
-            console.error('Drill-down ad-sets load failed', err)
-            setAdsetsByCampaign(prev => ({ ...prev, [id]: [] }))
-          })
-          .finally(() => {
-            setAdsetLoading(prev => {
-              const ns = new Set(prev)
-              ns.delete(id)
-              return ns
-            })
-          })
-      }
-      if (level === 'adset' && !adsByAdset[id]) {
-        setAdsLoading(prev => {
-          const ns = new Set(prev)
-          ns.add(id)
-          return ns
+        .catch(err => {
+          console.error('Drill-down ad-sets load failed', err)
+          setAdsetsByCampaign(prev => ({ ...prev, [campaignId]: [] }))
         })
-        metaAdsApi
-          .getAdsForAdSet(id, drillOpts)
-          .then(rows => {
-            setAdsByAdset(prev => ({ ...prev, [id]: rows }))
+        .finally(() => {
+          setAdsetLoading(prev => {
+            const ns = new Set(prev)
+            ns.delete(campaignId)
+            return ns
           })
-          .catch(err => {
-            console.error('Drill-down ads load failed', err)
-            setAdsByAdset(prev => ({ ...prev, [id]: [] }))
-          })
-          .finally(() => {
-            setAdsLoading(prev => {
-              const ns = new Set(prev)
-              ns.delete(id)
-              return ns
-            })
-          })
-      }
+        })
     }
+  }
+
+  const goToAdSet = (adsetId: string): void => {
+    // Hand off to the Ad Sets tab — that's the home for ad-set-level work
+    // (fatigue, frequency, learning, ad-level cascade). Avoids a 3-deep
+    // nested table here.
+    drill.focusOn('adset', adsetId, { switchTab: 'ad-sets' })
   }
 
   return (
@@ -328,10 +313,6 @@ export const CampaignsManagerTable = ({
           ))}
         </div>
         <div style={{ flex: 1 }} />
-        {/* Read-only app: campaign mutation endpoints (pause / duplicate /
-            adjust budget) aren't wired and aren't planned for this phase.
-            Removed the bulk-action selection + buttons entirely so the UI
-            doesn't imply we can change anything. */}
       </div>
 
       {loading && (
@@ -365,32 +346,33 @@ export const CampaignsManagerTable = ({
           <tbody>
             {filtered.map(({ campaign: c, pacingPct, pacingRow }) => {
               const isFocused = focusedId === c.campaign_id
-              const campOpen = isExpanded('campaign', c.campaign_id)
+              const isOpen = drill.isExpanded('campaigns', c.campaign_id)
               const childAdsets = adsetsByCampaign[c.campaign_id] ?? []
               const adsetsLoadingNow = adsetLoading.has(c.campaign_id)
               const TOTAL_COLS = 8
               return (
                 <Fragment key={c.campaign_id}>
                   <tr
+                    data-campaign-id={c.campaign_id}
                     style={{
                       background: isFocused ? 'var(--accent-soft)' : undefined,
                       cursor: 'pointer',
                     }}
                     onClick={() => focus(c)}
-                    title="Click anywhere on the row to deep-dive below"
+                    title="Click row to focus the deep-dive · click chevron to expand ad sets"
                   >
                     <td
                       onClick={e => {
                         e.stopPropagation()
-                        toggleExpand('campaign', c.campaign_id)
+                        toggleCampaignExpand(c.campaign_id)
                       }}
                       style={{ paddingRight: 0 }}
                     >
                       <button
                         type="button"
                         className="ma-iconbtn"
-                        title={campOpen ? 'Collapse ad sets' : 'Expand ad sets'}
-                        aria-expanded={campOpen}
+                        title={isOpen ? 'Collapse ad sets' : 'Expand ad sets'}
+                        aria-expanded={isOpen}
                         style={{
                           width: 22,
                           height: 22,
@@ -403,7 +385,7 @@ export const CampaignsManagerTable = ({
                         <ChevronRight
                           size={12}
                           style={{
-                            transform: campOpen ? 'rotate(90deg)' : 'rotate(0deg)',
+                            transform: isOpen ? 'rotate(90deg)' : 'rotate(0deg)',
                             transition: 'transform 140ms ease-out',
                           }}
                         />
@@ -498,8 +480,10 @@ export const CampaignsManagerTable = ({
                     </td>
                   </tr>
 
-                  {/* Drill-down: ad-sets under this campaign */}
-                  {campOpen && adsetsLoadingNow && (
+                  {/* Ad-set children (single level — clicking an ad-set
+                      navigates to the Ad Sets tab where the ad-level cascade
+                      lives). */}
+                  {isOpen && adsetsLoadingNow && (
                     <tr key={`${c.campaign_id}-loading`}>
                       <td
                         colSpan={TOTAL_COLS}
@@ -514,249 +498,84 @@ export const CampaignsManagerTable = ({
                       </td>
                     </tr>
                   )}
-                  {campOpen &&
+                  {isOpen && !adsetsLoadingNow && childAdsets.length === 0 && (
+                    <tr key={`${c.campaign_id}-empty`}>
+                      <td
+                        colSpan={TOTAL_COLS}
+                        style={{
+                          padding: '10px 14px 10px 56px',
+                          color: 'var(--ink-mute)',
+                          fontSize: 12,
+                          background: 'var(--surface-2)',
+                        }}
+                      >
+                        No ad sets in this window.
+                      </td>
+                    </tr>
+                  )}
+                  {isOpen &&
                     !adsetsLoadingNow &&
-                    childAdsets.length === 0 && (
-                      <tr key={`${c.campaign_id}-empty`}>
-                        <td
-                          colSpan={TOTAL_COLS}
-                          style={{
-                            padding: '10px 14px 10px 56px',
-                            color: 'var(--ink-mute)',
-                            fontSize: 12,
-                            background: 'var(--surface-2)',
-                          }}
-                        >
-                          No ad sets in this window.
-                        </td>
-                      </tr>
-                    )}
-                  {campOpen &&
-                    !adsetsLoadingNow &&
-                    childAdsets.map(as => {
-                      const adsOpen = isExpanded('adset', as.adset_id)
-                      const childAds = adsByAdset[as.adset_id] ?? []
-                      const adsLoadingNow = adsLoading.has(as.adset_id)
-                      return (
-                        <Fragment key={`as-${as.adset_id}`}>
-                          <tr
+                    childAdsets.map(as => (
+                      <tr
+                        key={`as-${as.adset_id}`}
+                        onClick={() => goToAdSet(as.adset_id)}
+                        style={{
+                          background: 'var(--surface-2)',
+                          cursor: 'pointer',
+                        }}
+                        title="Click to drill into this ad set on the Ad Sets tab"
+                      >
+                        <td style={{ paddingLeft: 28, paddingRight: 0 }} />
+                        <td>
+                          <div
                             style={{
-                              background: 'var(--surface-2)',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              paddingLeft: 8,
                             }}
                           >
-                            <td
-                              onClick={e => {
-                                e.stopPropagation()
-                                toggleExpand('adset', as.adset_id)
-                              }}
-                              style={{ paddingLeft: 28, paddingRight: 0 }}
-                            >
-                              <button
-                                type="button"
-                                className="ma-iconbtn"
-                                title={adsOpen ? 'Collapse ads' : 'Expand ads'}
-                                aria-expanded={adsOpen}
-                                style={{
-                                  width: 20,
-                                  height: 20,
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  padding: 0,
-                                }}
-                              >
-                                <ChevronRight
-                                  size={11}
-                                  style={{
-                                    transform: adsOpen
-                                      ? 'rotate(90deg)'
-                                      : 'rotate(0deg)',
-                                    transition: 'transform 140ms ease-out',
-                                  }}
-                                />
-                              </button>
-                            </td>
-                            <td />
-                            <td>
-                              <div
-                                style={{
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  paddingLeft: 8,
-                                }}
-                              >
-                                <span
-                                  style={{
-                                    color: 'var(--ink-soft)',
-                                    fontSize: 12.5,
-                                    fontWeight: 500,
-                                  }}
-                                >
-                                  {as.adset_name}
-                                </span>
-                                <span
-                                  style={{ color: 'var(--ink-mute)', fontSize: 10.5 }}
-                                >
-                                  Ad set
-                                </span>
-                              </div>
-                            </td>
-                            <td className="r ma-mono" style={{ color: 'var(--ink-soft)' }}>
-                              {fmtCurrency(as.spend)}
-                            </td>
-                            <td
-                              className="r ma-mono"
-                              style={{ color: 'var(--ink-soft)', fontSize: 12 }}
-                            >
-                              {fmtCompact(as.impressions)}
-                            </td>
-                            <td className="r ma-mono" style={{ color: 'var(--ink-soft)' }}>
-                              {as.ctr.toFixed(2)}%
-                            </td>
-                            <td className="r ma-mono" style={{ color: 'var(--ink-soft)' }}>
-                              {as.leads || '—'}
-                            </td>
-                            <td
-                              className="r ma-mono"
+                            <span
                               style={{
-                                color: as.cpl === 0 ? 'var(--ink-mute)' : 'var(--accent)',
+                                color: 'var(--ink-soft)',
+                                fontSize: 12.5,
+                                fontWeight: 500,
                               }}
                             >
-                              {as.cpl ? fmtCurrency(as.cpl) : '—'}
-                            </td>
-                            <td />
-                          </tr>
-
-                          {/* Drill-down: ads under this ad set */}
-                          {adsOpen && adsLoadingNow && (
-                            <tr key={`${as.adset_id}-loading`}>
-                              <td
-                                colSpan={TOTAL_COLS}
-                                style={{
-                                  padding: '8px 14px 8px 84px',
-                                  color: 'var(--ink-mute)',
-                                  fontSize: 12,
-                                  background:
-                                    'var(--surface-2)',
-                                }}
-                              >
-                                Loading ads…
-                              </td>
-                            </tr>
-                          )}
-                          {adsOpen && !adsLoadingNow && childAds.length === 0 && (
-                            <tr key={`${as.adset_id}-empty`}>
-                              <td
-                                colSpan={TOTAL_COLS}
-                                style={{
-                                  padding: '8px 14px 8px 84px',
-                                  color: 'var(--ink-mute)',
-                                  fontSize: 12,
-                                  background:
-                                    'var(--surface-2)',
-                                }}
-                              >
-                                No ads matched this ad set in the selected
-                                window.
-                              </td>
-                            </tr>
-                          )}
-                          {adsOpen &&
-                            !adsLoadingNow &&
-                            childAds.map(ad => (
-                              <tr
-                                key={`ad-${ad.ad_id}`}
-                                style={{
-                                  background:
-                                    'var(--surface-2)',
-                                }}
-                              >
-                                <td />
-                                <td />
-                                <td>
-                                  <div
-                                    style={{
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      gap: 10,
-                                      paddingLeft: 36,
-                                    }}
-                                  >
-                                    {ad.thumbnail_url ? (
-                                      <img
-                                        src={ad.thumbnail_url}
-                                        alt=""
-                                        style={{
-                                          width: 32,
-                                          height: 32,
-                                          borderRadius: 6,
-                                          objectFit: 'cover',
-                                          border:
-                                            '1px solid var(--hairline)',
-                                        }}
-                                      />
-                                    ) : (
-                                      <div
-                                        style={{
-                                          width: 32,
-                                          height: 32,
-                                          borderRadius: 6,
-                                          background: 'var(--surface-3)',
-                                        }}
-                                      />
-                                    )}
-                                    <div
-                                      style={{
-                                        display: 'flex',
-                                        flexDirection: 'column',
-                                        minWidth: 0,
-                                      }}
-                                    >
-                                      <span
-                                        title={ad.ad_name}
-                                        style={{
-                                          color: 'var(--ink-soft)',
-                                          fontSize: 12,
-                                          whiteSpace: 'nowrap',
-                                          overflow: 'hidden',
-                                          textOverflow: 'ellipsis',
-                                          maxWidth: 320,
-                                        }}
-                                      >
-                                        {ad.ad_name}
-                                      </span>
-                                      <span
-                                        style={{ color: 'var(--ink-mute)', fontSize: 10 }}
-                                      >
-                                        Ad
-                                      </span>
-                                    </div>
-                                  </div>
-                                </td>
-                                <td className="r ma-mono" style={{ color: 'var(--ink-soft)' }}>
-                                  {fmtCurrency(ad.spend)}
-                                </td>
-                                <td />
-                                <td className="r ma-mono" style={{ color: 'var(--ink-soft)' }}>
-                                  {ad.ctr.toFixed(2)}%
-                                </td>
-                                <td className="r ma-mono" style={{ color: 'var(--ink-soft)' }}>
-                                  {ad.leads || '—'}
-                                </td>
-                                <td
-                                  className="r ma-mono"
-                                  style={{
-                                    color: ad.cpl === 0 ? 'var(--ink-mute)' : 'var(--accent)',
-                                  }}
-                                >
-                                  {ad.cpl ? fmtCurrency(ad.cpl) : '—'}
-                                </td>
-                                <td />
-                              </tr>
-                            ))}
-                        </Fragment>
-                      )
-                    })}
+                              {as.adset_name}
+                            </span>
+                            <span style={{ color: 'var(--ink-mute)', fontSize: 10.5 }}>
+                              Ad set · click to view ads
+                            </span>
+                          </div>
+                        </td>
+                        <td className="r ma-mono" style={{ color: 'var(--ink-soft)' }}>
+                          {fmtCurrency(as.spend)}
+                        </td>
+                        <td
+                          className="r ma-mono"
+                          style={{ color: 'var(--ink-soft)', fontSize: 12 }}
+                        >
+                          {fmtCompact(as.impressions)}
+                        </td>
+                        <td className="r ma-mono" style={{ color: 'var(--ink-soft)' }}>
+                          {as.ctr.toFixed(2)}%
+                        </td>
+                        <td className="r ma-mono" style={{ color: 'var(--ink-soft)' }}>
+                          {as.leads || '—'}
+                        </td>
+                        <td
+                          className="r ma-mono"
+                          style={{
+                            color: as.cpl > 0 ? 'var(--accent)' : 'var(--ink-mute)',
+                          }}
+                        >
+                          {as.cpl ? fmtCurrency(as.cpl) : '—'}
+                        </td>
+                        <td className="r" style={{ paddingLeft: 0 }}>
+                          <ArrowRight size={12} style={{ color: 'var(--ink-mute)' }} />
+                        </td>
+                      </tr>
+                    ))}
                 </Fragment>
               )
             })}

@@ -4,7 +4,7 @@ import {
   metaAdsApi,
   type MetaAd,
 } from '../../../../services/metaAdsApi'
-import { MADrawer } from '../primitives'
+import { MADrawer, useDrillState } from '../primitives'
 
 interface Props {
   accountId?: string
@@ -85,6 +85,9 @@ export const CreativeLibraryGrid = ({
   device,
   refreshNonce,
 }: Props) => {
+  const drill = useDrillState()
+  const focusedAdId = drill.focus.ad
+
   const [ads, setAds] = useState<MetaAd[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -97,6 +100,16 @@ export const CreativeLibraryGrid = ({
   const [drawerCreative, setDrawerCreative] = useState<MetaAd | null>(null)
   const [drawerAds, setDrawerAds] = useState<MetaAd[] | null>(null)
   const [drawerLoading, setDrawerLoading] = useState(false)
+
+  // When the user navigates here from another tab with `?focus_ad=X`,
+  // scroll the matching card into view + outline it once data has loaded.
+  useEffect(() => {
+    if (!focusedAdId || loading || ads.length === 0) return
+    const el = document.querySelector<HTMLDivElement>(
+      `div[data-ad-id="${focusedAdId}"]`,
+    )
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [focusedAdId, loading, ads.length])
 
   useEffect(() => {
     let cancelled = false
@@ -262,7 +275,16 @@ export const CreativeLibraryGrid = ({
                     ? '#ff8a8a'
                     : '#fff'
             return (
-              <div key={a.ad_id} className="ma-adcreative">
+              <div
+                key={a.ad_id}
+                data-ad-id={a.ad_id}
+                className="ma-adcreative"
+                style={
+                  focusedAdId === a.ad_id
+                    ? { outline: '2px solid var(--accent)', outlineOffset: 2 }
+                    : undefined
+                }
+              >
                 <div className="ma-adcreative-media">
                   {a.thumbnail_url ? (
                     <img src={a.thumbnail_url} alt="" />

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { USMapChart } from '../../../../components/USMapChart'
-import { MASelect } from '../primitives'
+import { MASelect, useDrillState } from '../primitives'
 import {
   metaAdsApi,
   type StatePerformance,
@@ -39,12 +39,20 @@ export const USStateChoropleth = ({
   device,
   refreshNonce,
 }: Props) => {
+  const drill = useDrillState()
   const [states, setStates] = useState<StatePerformance[]>([])
   const [cities, setCities] = useState<CityPerformance[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [metric, setMetric] = useState<MetricMode>('leads')
-  const [selectedState, setSelectedState] = useState<string | null>(null)
+  // Selected state for the choropleth highlight; the detail drawer itself
+  // is owned by AudienceDetailDrawer reading drill.drawer.
+  const selectedState =
+    drill.drawer?.kind === 'state' ? drill.drawer.id : null
+  const setSelectedState = (s: string | null): void => {
+    if (s) drill.openDrawer({ kind: 'state', id: s })
+    else drill.closeDrawer()
+  }
 
   useEffect(() => {
     let cancelled = false

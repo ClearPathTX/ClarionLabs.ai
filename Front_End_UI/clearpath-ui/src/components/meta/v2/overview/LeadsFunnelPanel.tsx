@@ -11,6 +11,8 @@ import {
   metaAdsApi,
   type ConversionFunnel,
 } from '../../../../services/metaAdsApi'
+import { useDrillState } from '../primitives'
+import { LeadsByStatusDrawer } from '../leads/LeadsByStatusDrawer'
 
 interface Props {
   accountId?: string
@@ -20,29 +22,36 @@ interface Props {
 
 const fmt = (n: number): string => n.toLocaleString(undefined, { maximumFractionDigits: 0 })
 
+// Each step optionally maps to an OrganizationMetaLead status that the
+// drawer can filter on. Steps without a status (impressions, clicks) are
+// not click-targets — they don't correspond to lead-list rows.
 const STEPS = [
-  { icon: Eye, label: 'Impressions', color: 'ma-funnel-s1' as const, key: 'impressions' as const },
+  { icon: Eye, label: 'Impressions', color: 'ma-funnel-s1' as const, key: 'impressions' as const, drillStatus: null as string | null },
   {
     icon: MousePointerClick,
     label: 'Link clicks',
     color: 'ma-funnel-s2' as const,
     key: 'clicks' as const,
+    drillStatus: null as string | null,
   },
   {
     icon: UserPlus,
     label: 'Lead form submits',
     color: 'ma-funnel-s3' as const,
     key: 'leads' as const,
+    drillStatus: 'all' as string | null,
   },
   {
     icon: PhoneCall,
     label: 'Qualified',
     color: 'ma-funnel-s4' as const,
     key: 'vob_verified' as const,
+    drillStatus: 'qualified' as string | null,
   },
 ] as const
 
 export const LeadsFunnelPanel = ({ accountId, days, refreshNonce }: Props) => {
+  const drill = useDrillState()
   const [funnel, setFunnel] = useState<ConversionFunnel | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -123,9 +132,36 @@ export const LeadsFunnelPanel = ({ accountId, days, refreshNonce }: Props) => {
         <div className="ma-funnel">
           {STEPS.map((s, i) => {
             const Icon = s.icon
+            const clickable = s.drillStatus !== null
             return (
               <div key={s.label}>
-                <div className={`ma-funnel-step ${s.color}`}>
+                <div
+                  className={`ma-funnel-step ${s.color}`}
+                  role={clickable ? 'button' : undefined}
+                  tabIndex={clickable ? 0 : undefined}
+                  onClick={
+                    clickable
+                      ? () =>
+                          drill.openDrawer({
+                            kind: 'lead-status',
+                            status: s.drillStatus as string,
+                          })
+                      : undefined
+                  }
+                  onKeyDown={
+                    clickable
+                      ? e => {
+                          if (e.key === 'Enter' || e.key === ' ')
+                            drill.openDrawer({
+                              kind: 'lead-status',
+                              status: s.drillStatus as string,
+                            })
+                        }
+                      : undefined
+                  }
+                  title={clickable ? `Click to view ${s.label.toLowerCase()}` : undefined}
+                  style={{ cursor: clickable ? 'pointer' : 'default' }}
+                >
                   <Icon size={15} />
                   <div>
                     <div className="ma-funnel-label">{s.label}</div>
@@ -199,16 +235,25 @@ export const LeadsFunnelPanel = ({ accountId, days, refreshNonce }: Props) => {
             <div className="ma-win-note">
               <TrendingUp
                 size={12}
-                style={{ display: 'inline', verticalAlign: 'middle', marginRight: 6, color: '#9ccc65' }}
+                style={{
+                  display: 'inline',
+                  verticalAlign: 'middle',
+                  marginRight: 6,
+                  color: 'var(--ok)',
+                }}
               />
-              <span style={{ color: '#9ccc65', fontWeight: 600 }}>
+              <span style={{ color: 'var(--ok)', fontWeight: 600 }}>
                 {((qualified / leads) * 100).toFixed(1)}% of submitted leads
               </span>{' '}
-              are VOB-verified in the last {days} days.
+              are qualified in the last {days} days.
             </div>
           )}
         </div>
       </div>
+
+      {/* Drawer rendered here so the funnel panel owns its own drill state.
+          Reads the drawer target from useDrillState. */}
+      <LeadsByStatusDrawer />
     </div>
   )
 }

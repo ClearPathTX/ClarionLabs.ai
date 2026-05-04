@@ -5,6 +5,7 @@ import { USStateChoropleth } from '../audiences/USStateChoropleth'
 import { DMAPerformancePanel } from '../audiences/DMAPerformancePanel'
 import { InterestAffinityPanel } from '../audiences/InterestAffinityPanel'
 import { RadiusBandPanel } from '../audiences/RadiusBandPanel'
+import { AudienceDetailDrawer } from '../audiences/AudienceDetailDrawer'
 
 interface AudiencesTabProps {
   accountId?: string
@@ -54,6 +55,11 @@ export const AudiencesTab = ({
         <AgeGenderPyramid {...common} />
         <TopGeographies {...common} />
       </div>
+
+      {/* Single drawer for state / DMA / interest detail. Reads target
+          from useDrillState so any audience panel can call
+          drill.openDrawer(...) and the right detail renders. */}
+      <AudienceDetailDrawer {...common} />
     </>
   )
 }

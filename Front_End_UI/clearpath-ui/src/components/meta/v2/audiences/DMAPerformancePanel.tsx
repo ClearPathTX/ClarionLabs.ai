@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { MASelect } from '../primitives'
+import { MASelect, useDrillState } from '../primitives'
 import {
   metaAdsApi,
   type DMAPerformance,
@@ -34,6 +34,7 @@ export const DMAPerformancePanel = ({
   device,
   refreshNonce,
 }: Props) => {
+  const drill = useDrillState()
   const [rows, setRows] = useState<DMAPerformance[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -120,17 +121,34 @@ export const DMAPerformancePanel = ({
             return (
               <div
                 key={`${r.dma_code}-${r.dma_name}`}
+                role="button"
+                tabIndex={0}
+                onClick={() => drill.openDrawer({ kind: 'dma', id: r.dma_name })}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' || e.key === ' ')
+                    drill.openDrawer({ kind: 'dma', id: r.dma_name })
+                }}
+                title="Click for DMA details"
                 style={{
                   display: 'grid',
                   gridTemplateColumns: '20px minmax(140px, 1.4fr) 1fr 56px 56px',
                   alignItems: 'center',
                   gap: 10,
-                  padding: '8px 0',
+                  padding: '8px 6px',
+                  borderRadius: 6,
                   borderBottom:
                     idx === sorted.length - 1
                       ? 'none'
                       : '1px solid var(--hairline)',
                   fontSize: 12,
+                  cursor: 'pointer',
+                  transition: 'background 120ms ease-out',
+                }}
+                onMouseEnter={e => {
+                  e.currentTarget.style.background = 'var(--surface-2)'
+                }}
+                onMouseLeave={e => {
+                  e.currentTarget.style.background = 'transparent'
                 }}
               >
                 <span

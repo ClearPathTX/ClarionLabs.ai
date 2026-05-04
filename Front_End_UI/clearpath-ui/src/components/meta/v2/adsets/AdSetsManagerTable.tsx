@@ -6,6 +6,7 @@ import {
   type LearningLabel,
 } from '../../../../services/metaDashboardV2Api'
 import { metaAdsApi, type MetaAd } from '../../../../services/metaAdsApi'
+import { useDrillState } from '../primitives'
 
 interface Props {
   accountId?: string
@@ -45,12 +46,15 @@ export const AdSetsManagerTable = ({
   device,
   refreshNonce,
 }: Props) => {
+  const drill = useDrillState()
+  const focusedAdsetId = drill.focus.adset
+
   const [rows, setRows] = useState<AdSetRow[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  // Drill-down: which ad-sets are expanded, and their child ads.
-  const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  // Per-ad-set lazy-loaded child ads. Expand state itself lives in the URL
+  // via useDrillState so refresh + share preserve drill context.
   const [adsByAdset, setAdsByAdset] = useState<Record<string, MetaAd[]>>({})
   const [adsLoading, setAdsLoading] = useState<Set<string>>(new Set())
 
@@ -58,7 +62,6 @@ export const AdSetsManagerTable = ({
     let cancelled = false
     setLoading(true)
     setError(null)
-    setExpanded(new Set())
     setAdsByAdset({})
     metaDashboardV2Api
       .getAdSets({ account_id: accountId || undefined, days, limit: 100 })
@@ -78,12 +81,24 @@ export const AdSetsManagerTable = ({
     }
   }, [accountId, days, refreshNonce])
 
+  // When an `?focus_adset=X` param arrives (cross-tab nav from Campaigns),
+  // expand that row + scroll to it once the list has loaded.
+  useEffect(() => {
+    if (!focusedAdsetId || loading || rows.length === 0) return
+    if (!drill.isExpanded('adsets', focusedAdsetId)) {
+      // Auto-expand the focused row to surface its ads immediately.
+      toggleExpand(focusedAdsetId)
+    }
+    const el = document.querySelector<HTMLTableRowElement>(
+      `tr[data-adset-id="${focusedAdsetId}"]`,
+    )
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusedAdsetId, loading, rows.length])
+
   const toggleExpand = (adsetId: string): void => {
-    const next = new Set(expanded)
-    const wasOpen = next.has(adsetId)
-    if (wasOpen) next.delete(adsetId)
-    else next.add(adsetId)
-    setExpanded(next)
+    const wasOpen = drill.isExpanded('adsets', adsetId)
+    drill.toggleExpand('adsets', adsetId)
     // Lazy-load on first expand. Cache after.
     if (!wasOpen && !adsByAdset[adsetId]) {
       setAdsLoading(prev => {
@@ -155,14 +170,19 @@ export const AdSetsManagerTable = ({
                   : a.frequency > 3
                     ? 'var(--warn)'
                     : 'var(--ok)'
-              const isOpen = expanded.has(a.adset_id)
+              const isOpen = drill.isExpanded('adsets', a.adset_id)
+              const isFocused = focusedAdsetId === a.adset_id
               const childAds = adsByAdset[a.adset_id] ?? []
               const adsLoadingNow = adsLoading.has(a.adset_id)
               const TOTAL_COLS = 11
               return (
                 <Fragment key={a.adset_id}>
                   <tr
-                    style={{ cursor: 'pointer' }}
+                    data-adset-id={a.adset_id}
+                    style={{
+                      cursor: 'pointer',
+                      background: isFocused ? 'var(--accent-soft)' : undefined,
+                    }}
                     onClick={() => toggleExpand(a.adset_id)}
                     title="Click to drill into this ad set's ads"
                   >
