@@ -33,6 +33,20 @@ router = APIRouter(prefix="/meta", tags=["Meta Ads Dashboard"])
 security = HTTPBearer(auto_error=False)
 
 
+def _strip_act(account_id: Optional[str]) -> Optional[str]:
+    """Normalize a Meta ad-account id to the bare numeric form.
+
+    `OrganizationMetaAdsAccount.account_id` is written WITH the `act_` prefix
+    (the form Meta's Graph API returns), but `meta_ads_campaigns.account_id`
+    and `meta_ads_insights_daily.account_id` are written WITHOUT the prefix
+    by the Meta Ads Pipeline. Filters that compare to the insights/campaigns
+    tables must strip first or they will match zero rows.
+    """
+    if account_id and account_id.startswith("act_"):
+        return account_id[4:]
+    return account_id
+
+
 # =============================================================================
 # Pydantic Response Models
 # =============================================================================
@@ -256,8 +270,13 @@ async def get_meta_accounts(
             OrganizationMetaAdsAccount.organization_id == ctx.org_id,
             OrganizationMetaAdsAccount.is_active == True
         ).outerjoin(
+            # OrganizationMetaAdsAccount.account_id is stored WITH the `act_`
+            # prefix; MetaAdsCampaign.account_id is stored WITHOUT it.
+            # Compare the stripped form so the join actually matches —
+            # otherwise total_spend / total_leads come back zero for every
+            # account and the dropdown sorts arbitrarily.
             MetaAdsCampaign, and_(
-                OrganizationMetaAdsAccount.account_id == MetaAdsCampaign.account_id,
+                func.replace(OrganizationMetaAdsAccount.account_id, 'act_', '') == MetaAdsCampaign.account_id,
                 MetaAdsCampaign.organization_id == OrganizationMetaAdsAccount.organization_id,
             )
         ).outerjoin(
@@ -302,6 +321,7 @@ async def get_meta_kpis(
 ):
     """Get Meta Ads KPI metrics with trends"""
     try:
+        account_id = _strip_act(account_id)
         start, end = get_date_range(days, start_date, end_date)
         prev_start = start - (end - start)
 
@@ -451,13 +471,26 @@ async def get_conversion_funnel(
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
-    app_db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context)
 ):
-    """Get conversion funnel data"""
-    from app.models.sqlalchemy_models import PowerDialerLead
+    """Get conversion funnel data.
+
+    Lead-stage counts come from `organization_meta_leads`, the canonical
+    Meta-leads CRM table. The dialer-specific PowerDialerLead table is
+    intentionally not consulted here — those are two separate pipelines and
+    the dashboard surfaces the CRM view.
+
+    Status mapping (OrganizationMetaLead.status → funnel field):
+      - 'qualified' or 'promoted' → vob_verified  (qualified-or-better count)
+      - 'promoted'                → admitted      (advanced past qualified)
+
+    The funnel response keeps the legacy field names (`vob_verified`,
+    `admitted`) for FE compatibility.
+    """
+    from app.models.sqlalchemy_models import OrganizationMetaLead
 
     try:
+        account_id = _strip_act(account_id)
         start, end = get_date_range(days, start_date, end_date)
 
         base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(start, end)]
@@ -476,17 +509,37 @@ async def get_conversion_funnel(
         all_insights = db.query(MetaAdsInsightsDaily.actions).filter(*base_filter).limit(10000).all()
         leads = sum(extract_leads_from_actions(i.actions) for i in all_insights)
 
-        # Get vob_verified and admitted counts from PowerDialerLead table
-        # Filter for Meta leads (sheet_name starts with 'meta_') in the date range
+        # Stage counts from OrganizationMetaLead — single SQL aggregation.
+        # campaign_id filter passes through; OML stores `campaign_id` per lead
+        # (set when the webhook arrives) so the filter applies cleanly. Note
+        # OML doesn't store account_id, so account-scoped funnel filtering
+        # only takes effect when a campaign_id is also provided.
         lead_filter = [
-            PowerDialerLead.organization_id == ctx.org_id,
-            PowerDialerLead.created_at.between(start, end),
-            PowerDialerLead.meta_lead_id.isnot(None)
+            OrganizationMetaLead.organization_id == ctx.org_id,
+            OrganizationMetaLead.created_at.between(start, end),
         ]
+        if campaign_id:
+            lead_filter.append(OrganizationMetaLead.campaign_id == campaign_id)
 
-        lead_counts = app_db.query(
-            func.coalesce(func.sum(case((PowerDialerLead.vob_verified == True, 1), else_=0)), 0).label('vob_count'),
-            func.coalesce(func.sum(case((PowerDialerLead.admitted == True, 1), else_=0)), 0).label('admitted_count')
+        lead_counts = db.query(
+            func.coalesce(
+                func.sum(
+                    case(
+                        (OrganizationMetaLead.status.in_(['qualified', 'promoted']), 1),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label('qualified_count'),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (OrganizationMetaLead.status == 'promoted', 1),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label('promoted_count'),
         ).filter(*lead_filter).first()
 
         return ConversionFunnel(
@@ -494,8 +547,8 @@ async def get_conversion_funnel(
             clicks=int(insights.clicks or 0),
             landing_page_views=int(insights.lpv or 0),
             leads=leads,
-            vob_verified=int(lead_counts.vob_count or 0) if lead_counts else 0,
-            admitted=int(lead_counts.admitted_count or 0) if lead_counts else 0
+            vob_verified=int(lead_counts.qualified_count or 0) if lead_counts else 0,
+            admitted=int(lead_counts.promoted_count or 0) if lead_counts else 0,
         )
     except Exception as e:
         logger.error(f"Error getting funnel: {e}")
@@ -516,6 +569,7 @@ async def get_timeseries(
 ):
     """Get time series data for charts with optional pagination"""
     try:
+        account_id = _strip_act(account_id)
         start, end = get_date_range(days, start_date, end_date)
 
         base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(start, end)]
@@ -587,6 +641,7 @@ async def get_campaigns(
 ):
     """Get all campaigns with performance metrics, optionally filtered by account"""
     try:
+        account_id = _strip_act(account_id)
         start, end = get_date_range(days, start_date, end_date)
 
         # Build base filter for insights
@@ -684,6 +739,7 @@ async def get_campaign_pacing(
     Falls back to latest available date if today's data hasn't synced yet (pipeline lag).
     """
     try:
+        account_id = _strip_act(account_id)
         now = datetime.utcnow()
 
         # Strip act_ prefix — DB stores bare numeric account IDs
@@ -838,6 +894,7 @@ async def get_top_campaigns(
     a FastAPI handler function directly bypasses dep resolution, so defaults stay
     as `Query(...)` sentinels and blow up downstream (e.g. strptime on Query).
     """
+    account_id = _strip_act(account_id)
     campaigns = await get_campaigns(
         days=days,
         start_date=None,
@@ -867,6 +924,7 @@ async def get_top_ads_by_leads(
     from app.services.s3_meta_media import get_image_url_cached, get_thumbnail_url_cached
 
     try:
+        account_id = _strip_act(account_id)
         start, end = get_date_range(days, start_date, end_date)
 
         base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(start, end)]
@@ -915,7 +973,11 @@ async def get_top_ads_by_leads(
         if not top_ad_ids:
             return []
 
-        # Get ad metadata for top ads only
+        # Get ad metadata for top ads only — also pull the creative's
+        # thumbnail_url so we have a Meta-CDN fallback when neither image_hash
+        # nor video_id is on file (the Meta Ads Pipeline doesn't always
+        # populate those FKs, so the S3 lookup returns nothing for those ads).
+        # This mirrors the synth-report pattern in synth_report_api.py:2448.
         ads = db.query(
             MetaAdsAd.ad_id,
             MetaAdsAd.name.label('ad_name'),
@@ -925,7 +987,8 @@ async def get_top_ads_by_leads(
             MetaAdsAd.status,
             func.coalesce(MetaAdsAd.image_hash, MetaAdsCreative.image_hash).label('image_hash'),
             func.coalesce(MetaAdsAd.video_id, MetaAdsCreative.video_id).label('video_id'),
-            func.coalesce(MetaAdsAd.media_type, MetaAdsCreative.creative_type).label('media_type')
+            func.coalesce(MetaAdsAd.media_type, MetaAdsCreative.creative_type).label('media_type'),
+            MetaAdsCreative.thumbnail_url.label('creative_thumbnail_url'),
         ).join(
             MetaAdsCampaign, MetaAdsAd.campaign_id == MetaAdsCampaign.campaign_id
         ).outerjoin(
@@ -957,6 +1020,13 @@ async def get_top_ads_by_leads(
                     thumbnail_url = video_thumb
                     preview_url = video_thumb
                     media_type = 'video'
+
+            # Last-resort fallback: the creative's Meta-hosted thumbnail URL.
+            # These tokens expire (Meta CDN), but they're better than the
+            # gradient placeholder. Synth report uses the same fallback.
+            if not thumbnail_url and a.creative_thumbnail_url:
+                thumbnail_url = a.creative_thumbnail_url
+                preview_url = a.creative_thumbnail_url
 
             result.append(MetaAdSummary(
                 ad_id=a.ad_id,
@@ -995,6 +1065,7 @@ async def get_top_ads_by_efficiency(
     ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get top ads by CPL efficiency (lowest CPL with minimum leads)"""
+    account_id = _strip_act(account_id)
     ads = await get_top_ads_by_leads(days, start_date, end_date, account_id, campaign_id, 100, db, ctx)
     efficient_ads = [a for a in ads if a.leads >= 1]
     return sorted(efficient_ads, key=lambda a: a.cpl)[:limit]
@@ -1125,6 +1196,7 @@ async def get_performance_by_age(
 ):
     """Get performance breakdown by age group"""
     try:
+        account_id = _strip_act(account_id)
         start, end = get_date_range(days, start_date, end_date)
 
         base_filter = [MetaAdsInsightsDemographics.organization_id == ctx.org_id, MetaAdsInsightsDemographics.date.between(start, end)]
@@ -1181,6 +1253,7 @@ async def get_performance_by_gender(
 ):
     """Get performance breakdown by gender"""
     try:
+        account_id = _strip_act(account_id)
         start, end = get_date_range(days, start_date, end_date)
 
         base_filter = [MetaAdsInsightsDemographics.organization_id == ctx.org_id, MetaAdsInsightsDemographics.date.between(start, end)]
@@ -1238,6 +1311,7 @@ async def get_age_gender_heatmap(
 ):
     """Get age x gender CPL heatmap data"""
     try:
+        account_id = _strip_act(account_id)
         start, end = get_date_range(days, start_date, end_date)
 
         base_filter = [MetaAdsInsightsDemographics.organization_id == ctx.org_id, MetaAdsInsightsDemographics.date.between(start, end)]
@@ -1290,6 +1364,7 @@ async def get_performance_by_platform(
 ):
     """Get performance breakdown by publisher platform (Facebook vs Instagram) derived from adset targeting config"""
     try:
+        account_id = _strip_act(account_id)
         start, end = get_date_range(days, start_date, end_date)
 
         base_filter = [MetaAdsInsightsDemographics.organization_id == ctx.org_id, MetaAdsInsightsDemographics.date.between(start, end)]
@@ -1361,6 +1436,7 @@ async def get_day_of_week_heatmap(
     No schema changes required — DOW is extracted from existing date column.
     """
     try:
+        account_id = _strip_act(account_id)
         start, end = get_date_range(days, start_date, end_date)
 
         base_filter = [
@@ -1437,6 +1513,7 @@ async def get_performance_by_interest(
     preventing inflated totals from double-counting.
     """
     try:
+        account_id = _strip_act(account_id)
         start, end = get_date_range(days, start_date, end_date)
 
         # Get all adsets with their targeting
@@ -1602,6 +1679,7 @@ async def get_performance_by_location(
 ):
     """Get performance by location from adset targeting data"""
     try:
+        account_id = _strip_act(account_id)
         start, end = get_date_range(days, start_date, end_date)
 
         # Get all adsets with their targeting
@@ -1701,6 +1779,7 @@ async def get_performance_by_state(
     so paused campaigns with state targeting still show on the map.
     """
     try:
+        account_id = _strip_act(account_id)
         start, end = get_date_range(days, start_date, end_date)
 
         # Get all adsets with their targeting
@@ -2116,6 +2195,7 @@ async def get_performance_by_city(
     If no data exists for the requested date range, falls back to all historical data.
     """
     try:
+        account_id = _strip_act(account_id)
         start, end = get_date_range(days, start_date, end_date)
         city_data = _get_city_targeting_with_insights(
             db, ctx, start, end, campaign_id, require_coords=True
@@ -2168,6 +2248,7 @@ async def get_performance_by_radius_band(
     Includes ALL cities from targeting, not just those with map coordinates.
     """
     try:
+        account_id = _strip_act(account_id)
         start, end = get_date_range(days, start_date, end_date)
         city_data = _get_city_targeting_with_insights(
             db, ctx, start, end, campaign_id, require_coords=False
@@ -2245,6 +2326,7 @@ async def get_performance_by_dma(
     Results are labeled as estimated since Meta does not provide DMA-level data directly.
     """
     try:
+        account_id = _strip_act(account_id)
         start, end = get_date_range(days, start_date, end_date)
         city_data = _get_city_targeting_with_insights(
             db, ctx, start, end, campaign_id, require_coords=False
@@ -2318,6 +2400,7 @@ async def get_quality_rankings(
 ):
     """Get quality ranking distribution for ads"""
     try:
+        account_id = _strip_act(account_id)
         start, end = get_date_range(days, start_date, end_date)
 
         base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(start, end)]
@@ -2378,6 +2461,7 @@ async def get_cta_performance(
 ):
     """Get performance by CTA type using meta_ads_creatives table"""
     try:
+        account_id = _strip_act(account_id)
         start, end = get_date_range(days, start_date, end_date)
 
         base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(start, end)]
@@ -2474,6 +2558,7 @@ async def get_landing_page_performance(
     ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get performance by landing page - link_url data not yet synced from Meta API"""
+    account_id = _strip_act(account_id)
     # Check if we have any landing page data
     has_urls = db.query(MetaAdsCreative.link_url).filter(
         MetaAdsCreative.organization_id == ctx.org_id,

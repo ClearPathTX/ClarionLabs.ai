@@ -21,7 +21,12 @@ import { AdSetsTab } from '../components/meta/v2/tabs/AdSetsTab'
 import { AdsTab } from '../components/meta/v2/tabs/AdsTab'
 import { AudiencesTab } from '../components/meta/v2/tabs/AudiencesTab'
 import { LeadsTab } from '../components/meta/v2/tabs/LeadsTab'
-import { metaAdsApi, type MetaAccount } from '../services/metaAdsApi'
+import {
+  metaAdsApi,
+  type MetaAccount,
+  clearMetaAdsCache,
+} from '../services/metaAdsApi'
+import { clearMetaDashboardV2Cache } from '../services/metaDashboardV2Api'
 
 type TabId = 'overview' | 'campaigns' | 'ad-sets' | 'ads' | 'audiences' | 'leads'
 
@@ -92,9 +97,13 @@ export const MetaDashboard = () => {
       .then(a => {
         if (cancelled) return
         setAccounts(a)
-        // Auto-select first account if URL doesn't already have one and we have
-        // candidates — better UX than making the user re-pick on every visit.
-        if (!accountId && a.length > 0) {
+        // Only auto-select when the user has >1 account. Single-account
+        // orgs see the same data with `account_id=''` (no filter, scoped to
+        // the org via tenant context). Auto-selecting in the single-account
+        // case caused a visible flicker (panels fetched once with empty id,
+        // then refetched when the URL updated) — leaving "All accounts" as
+        // the default avoids it.
+        if (!accountId && a.length > 1) {
           setParam('account_id', a[0].account_id)
         }
       })
@@ -119,8 +128,12 @@ export const MetaDashboard = () => {
     [accounts, accountsLoading],
   )
 
+  // `cla cla-cp` carries `height: 100vh; overflow: hidden` from analyst-v3.css
+  // — correct for AnalystV3's locked 3-pane shell, fatal for a long top-down
+  // dashboard like Meta Ads. Use only `mc-shell` (which uses `min-height:
+  // 100vh`, scrollable) — same pattern as google-ads-v2.
   return (
-    <div className="cla cla-cp mc-shell meta-v2">
+    <div className="mc-shell meta-v2">
       {/* Global nav: ClarionMark, breadcrumb (Home > Meta Ads), module
           switcher, profile dropdown. Same header used by Analyst V3 and
           Google Ads V2 so the dashboard reads as a sibling surface. */}
@@ -189,7 +202,14 @@ export const MetaDashboard = () => {
           <button
             className="ma-btn ma-btn-primary"
             type="button"
-            onClick={() => setRefreshNonce(n => n + 1)}
+            onClick={() => {
+              // Drop the in-memory caches so the next fetch wave hits the
+              // network — without this, refresh would return cached data
+              // and look like a no-op.
+              clearMetaAdsCache()
+              clearMetaDashboardV2Cache()
+              setRefreshNonce(n => n + 1)
+            }}
           >
             <RefreshCw size={14} />
             Refresh
@@ -198,7 +218,12 @@ export const MetaDashboard = () => {
       </MAFilters>
 
       <div className="ma-page">
-        <div className="ma-tabbody" key={`${activeTab}-${refreshNonce}`}>
+        {/* Tab key intentionally excludes refreshNonce — bumping the nonce
+            already triggers each panel's useEffect to refetch via deps; if
+            we also rekeyed the entire subtree we'd remount and throw away
+            in-progress drawer / drill-down state. The cache wipe in the
+            Refresh button's onClick above is what makes the refetch real. */}
+        <div className="ma-tabbody" key={activeTab}>
           {activeTab === 'overview' && (
             <OverviewTab
               accountId={accountId}

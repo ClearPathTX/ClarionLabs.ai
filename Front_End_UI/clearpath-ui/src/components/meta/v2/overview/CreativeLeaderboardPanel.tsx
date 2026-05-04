@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ArrowRight } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
 import { MACreative } from '../primitives'
 import {
   metaAdsApi,
@@ -18,9 +19,17 @@ const fmtCurrency = (n: number): string =>
     : `$${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}`
 
 export const CreativeLeaderboardPanel = ({ accountId, days, refreshNonce }: Props) => {
+  const [searchParams, setSearchParams] = useSearchParams()
   const [ads, setAds] = useState<MetaAd[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+
+  const goToAdsTab = (adId?: string) => {
+    const next = new URLSearchParams(searchParams)
+    next.set('tab', 'ads')
+    if (adId) next.set('ad_id', adId)
+    setSearchParams(next, { replace: false })
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -51,7 +60,11 @@ export const CreativeLeaderboardPanel = ({ accountId, days, refreshNonce }: Prop
           <h3>Top creative</h3>
           <p>By cost per lead · {days} days</p>
         </div>
-        <button className="ma-linkbtn" type="button">
+        <button
+          className="ma-linkbtn"
+          type="button"
+          onClick={() => goToAdsTab()}
+        >
           View all
           <ArrowRight size={11} />
         </button>
@@ -76,7 +89,13 @@ export const CreativeLeaderboardPanel = ({ accountId, days, refreshNonce }: Prop
             const isTopThree = rank <= 3
             const rankClass = isTopThree ? `ma-rank-${rank}` : ''
             return (
-              <div key={c.ad_id} className="ma-ad-card">
+              <div
+                key={c.ad_id}
+                className="ma-ad-card"
+                onClick={() => goToAdsTab(c.ad_id)}
+                style={{ cursor: 'pointer' }}
+                title="Click to drill into this ad on the Ads tab"
+              >
                 <div className={`ma-rank ${rankClass}`}>{rank}</div>
                 <MACreative
                   imageUrl={c.thumbnail_url || null}

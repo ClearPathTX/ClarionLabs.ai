@@ -36,7 +36,7 @@ const STEPS = [
   },
   {
     icon: PhoneCall,
-    label: 'CRM-qualified',
+    label: 'Qualified',
     color: 'ma-funnel-s4' as const,
     key: 'vob_verified' as const,
   },

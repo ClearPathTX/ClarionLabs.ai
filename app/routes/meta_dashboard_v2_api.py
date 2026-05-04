@@ -36,6 +36,7 @@ from app.models.sqlalchemy_models import (
     MetaAdsCampaign,
     MetaAdsInsightsDaily,
 )
+from app.routes.meta_api import _strip_act
 
 router = APIRouter(prefix="/meta/dashboard", tags=["Meta Ads Dashboard V2"])
 
@@ -210,6 +211,7 @@ async def get_account_health(
     - **Frequency**: 100 - max(0, (avg_freq - 3) × 15); degrades above 3.0.
     - **ROAS consistency**: 100 - coefficient of variation × 100 of per-campaign CPL.
     """
+    account_id = _strip_act(account_id)
     campaigns = _campaign_metrics(db, tenant.org_id, account_id, days)
 
     if not campaigns:
@@ -338,6 +340,7 @@ async def get_dashboard_insights(
     - **winning_creative** (win): ad with CPL <50% of median AND >=5 leads.
     - **no_recent_data** (info): account has no insights in the last 3 days.
     """
+    account_id = _strip_act(account_id)
     campaigns = _campaign_metrics(db, tenant.org_id, account_id, days)
     insights: List[InsightCard] = []
 
@@ -707,6 +710,7 @@ async def get_ad_set_summary(
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
 ):
+    account_id = _strip_act(account_id)
     rows = _adset_metrics(db, tenant.org_id, account_id, days)
 
     done = active = limited = paused = 0
@@ -745,6 +749,7 @@ async def get_ad_sets(
     db: Session = Depends(get_db),
     tenant: TenantContext = Depends(get_tenant_context),
 ):
+    account_id = _strip_act(account_id)
     rows = _adset_metrics(db, tenant.org_id, account_id, days)
     if campaign_id:
         rows = [r for r in rows if r["campaign_id"] == campaign_id]
@@ -787,6 +792,7 @@ async def get_ad_set_fatigue(
              med  if freq>=3 OR  ctr_delta <= -5%
              low  otherwise
     """
+    account_id = _strip_act(account_id)
     base = _adset_metrics(db, tenant.org_id, account_id, days)
     if not base:
         return []
@@ -919,6 +925,7 @@ async def get_frequency_heatmap(
     'audience × day' heatmap since Meta doesn't expose per-audience-segment
     daily breakdowns in our pipeline.
     """
+    account_id = _strip_act(account_id)
     now = datetime.utcnow()
     start = now - timedelta(days=days)
 
@@ -1030,6 +1037,7 @@ async def get_ads_format_mix(
     Joins insights → ads → creatives to get media_type. 'carousel' is detected
     from the object_story_spec structure when media_type is missing.
     """
+    account_id = _strip_act(account_id)
     start, end = _date_range(days)
 
     filters = [
@@ -1109,6 +1117,7 @@ async def get_ads_rotation_health(
     - fatigued → >21 days running AND last-7-day CTR dropped ≥5% vs the
       preceding 7 days
     """
+    account_id = _strip_act(account_id)
     start, end = _date_range(days)
     now = end
 
@@ -1244,6 +1253,7 @@ async def get_leads_source_attribution(
 
     Source label = campaign_name. CPL joins from daily insights (same window).
     """
+    account_id = _strip_act(account_id)
     from app.models.sqlalchemy_models import OrganizationMetaLead
 
     start = datetime.utcnow() - timedelta(days=days)

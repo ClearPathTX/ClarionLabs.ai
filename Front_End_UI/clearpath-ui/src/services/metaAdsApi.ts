@@ -8,6 +8,19 @@ if (!API_KEY && import.meta.env.MODE === 'production') {
   console.error('VITE_API_KEY environment variable is not set in production!')
 }
 
+/**
+ * Normalize a Meta ad-account id for the backend.
+ *
+ * `OrganizationMetaAdsAccount.account_id` is stored WITH the `act_` prefix
+ * (Meta Graph API format), but `meta_ads_insights_daily.account_id` and
+ * `meta_ads_campaigns.account_id` are written WITHOUT it. Backend handlers
+ * also strip via `_strip_act`, but stripping here avoids cache-key splits
+ * between the two forms and keeps query strings consistent in DevTools.
+ */
+export function stripActPrefix(accountId: string): string {
+  return accountId.startsWith('act_') ? accountId.slice(4) : accountId
+}
+
 // ============================================================================
 // Request Cache for Performance Optimization
 // ============================================================================
@@ -22,8 +35,28 @@ interface CacheEntry<T> {
 const CACHE_TTL = 2 * 60 * 1000  // 2 minutes in milliseconds
 const requestCache = new Map<string, CacheEntry<unknown>>()
 
+// In-flight request dedup. If three panels mount simultaneously and all
+// call the same endpoint with the same params, they share one fetch promise
+// instead of firing three identical requests over the wire.
+const inflight = new Map<string, Promise<unknown>>()
+
 function getCacheKey(endpoint: string, options: Record<string, unknown>): string {
-  return `${endpoint}:${JSON.stringify(options)}`
+  // Normalize so equivalent option sets produce the same key:
+  //   • drop undefined / null values
+  //   • drop placement/device sentinel 'all' (matches buildParams behavior)
+  //   • sort keys so order-of-spread doesn't matter
+  // Without this, callers passing `{ placement: 'all' }` would miss cached
+  // entries written by callers that omit the field entirely, causing
+  // duplicate requests across panels.
+  const normalized: Record<string, unknown> = {}
+  const keys = Object.keys(options).sort()
+  for (const k of keys) {
+    const v = options[k]
+    if (v === undefined || v === null) continue
+    if ((k === 'placement' || k === 'device') && v === 'all') continue
+    normalized[k] = v
+  }
+  return `${endpoint}:${JSON.stringify(normalized)}`
 }
 
 function getFromCache<T>(key: string): T | null {
@@ -39,6 +72,14 @@ function getFromCache<T>(key: string): T | null {
 
 function setInCache<T>(key: string, data: T): void {
   requestCache.set(key, { data, timestamp: Date.now() })
+}
+
+/** Drop everything from the in-memory cache and abort dedup tracking.
+ *  Used by the dashboard's Refresh button so the next fetch wave actually
+ *  reaches the network instead of returning the previous response. */
+export function clearMetaAdsCache(): void {
+  requestCache.clear()
+  inflight.clear()
 }
 
 // Clear cache when it gets too large (prevent memory leaks)
@@ -446,7 +487,7 @@ class MetaAdsApiService {
     if (options.days) params.append('days', options.days.toString())
     if (options.start_date) params.append('start_date', options.start_date)
     if (options.end_date) params.append('end_date', options.end_date)
-    if (options.account_id) params.append('account_id', options.account_id)
+    if (options.account_id) params.append('account_id', stripActPrefix(options.account_id))
     if (options.campaign_id) params.append('campaign_id', options.campaign_id)
     if (options.min_spend) params.append('min_spend', options.min_spend.toString())
     if (options.min_leads) params.append('min_leads', options.min_leads.toString())
@@ -467,37 +508,42 @@ class MetaAdsApiService {
   private async fetch<T>(endpoint: string, options: MetaApiOptions = {}, useCache: boolean = true): Promise<T> {
     const params = this.buildParams(options)
     const url = `${this.baseUrl}/meta${endpoint}${params.toString() ? '?' + params.toString() : ''}`
+    const cacheKey = getCacheKey(endpoint, options as Record<string, unknown>)
 
     // Check cache first
-    const cacheKey = getCacheKey(endpoint, options as Record<string, unknown>)
     if (useCache) {
       const cached = getFromCache<T>(cacheKey)
-      if (cached) {
-        return cached
+      if (cached) return cached
+      const pending = inflight.get(cacheKey)
+      if (pending) return pending as Promise<T>
+    }
+
+    const promise = (async () => {
+      const response = await apiFetch(url, {
+        method: 'GET',
+        headers: {
+          'Authorization': this.getAuthHeader(),
+          'Content-Type': 'application/json',
+        },
+      })
+      if (!response.ok) {
+        throw new Error(`Failed to fetch ${endpoint}: ${response.statusText}`)
       }
-    }
+      const data = await response.json()
+      if (useCache) {
+        setInCache(cacheKey, data)
+        pruneCache()
+      }
+      return data as T
+    })()
 
-    const response = await apiFetch(url, {
-      method: 'GET',
-      headers: {
-        'Authorization': this.getAuthHeader(),
-        'Content-Type': 'application/json',
-      },
-    })
-
-    if (!response.ok) {
-      throw new Error(`Failed to fetch ${endpoint}: ${response.statusText}`)
-    }
-
-    const data = await response.json()
-
-    // Cache the response
     if (useCache) {
-      setInCache(cacheKey, data)
-      pruneCache()
+      inflight.set(cacheKey, promise)
+      promise.finally(() => {
+        if (inflight.get(cacheKey) === promise) inflight.delete(cacheKey)
+      })
     }
-
-    return data
+    return promise
   }
 
   // ============================================================================
@@ -647,9 +693,11 @@ class MetaAdsApiService {
   ): Promise<MetaAd[]> {
     if (!creativeId) return []
     const params = this.buildParams(opts)
-    params.append('limit', '60')
-    params.append('include_visuals', 'true')
-    const url = `${this.baseUrl}/meta/ads?${params.toString()}`
+    // Backend caps limit at 50 on /ads/top/leads (meta_api.py:862). The
+    // route /meta/ads doesn't exist; /ads/top/leads already returns S3
+    // media URLs from creatives when present.
+    params.append('limit', '50')
+    const url = `${this.baseUrl}/meta/ads/top/leads?${params.toString()}`
 
     try {
       const response = await apiFetch(url, {
@@ -682,7 +730,7 @@ class MetaAdsApiService {
 
   async getPacingData(accountId?: string): Promise<CampaignPacingData[]> {
     const params = new URLSearchParams()
-    if (accountId) params.append('account_id', accountId)
+    if (accountId) params.append('account_id', stripActPrefix(accountId))
     const url = `${this.baseUrl}/meta/campaigns/pacing?${params.toString()}`
     const response = await apiFetch(url, {
       method: 'GET',
@@ -816,12 +864,13 @@ class MetaAdsApiService {
     return []
   }
 
-  // Get ads with visual previews (images/videos from S3)
+  // Get ads with visual previews (images/videos from S3).
+  // Backend caps limit at 50 on /ads/top/leads. /meta/ads doesn't exist;
+  // /meta/ads/top/leads is the canonical "ads with visuals" endpoint.
   async getAdsWithVisuals(options: MetaApiOptions = {}, limit: number = 20): Promise<MetaAd[]> {
     const params = this.buildParams(options)
-    params.append('limit', limit.toString())
-    params.append('include_visuals', 'true')
-    const url = `${this.baseUrl}/meta/ads?${params.toString()}`
+    params.append('limit', Math.min(limit, 50).toString())
+    const url = `${this.baseUrl}/meta/ads/top/leads?${params.toString()}`
 
     const response = await apiFetch(url, {
       method: 'GET',
@@ -840,7 +889,7 @@ class MetaAdsApiService {
 
   // Get S3 media gallery for an account
   async getMediaGallery(accountId: string, limit: number = 50): Promise<MediaGalleryResponse> {
-    const url = `${this.baseUrl}/meta/media/gallery/${accountId}?limit=${limit}`
+    const url = `${this.baseUrl}/meta/media/gallery/${stripActPrefix(accountId)}?limit=${limit}`
 
     const response = await apiFetch(url, {
       method: 'GET',
